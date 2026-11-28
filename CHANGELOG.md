@@ -8,6 +8,10 @@ CHANGELOG for FlatCAM Evo
 
 28.11.2026
 
+Excellon:
+
+- added: select one or more Excellon objects and click 3D View to see their holes and slots cut through the same board. The preview uses a recognized board outline when available; otherwise it leaves a 1 mm margin around the cuts.
+
 Canvas and plots:
 
 - fixed: after a project load, the first enable of a hidden CNCJob showed only the annotations; the redraw that the background updater makes now always asks the GUI thread for a repaint

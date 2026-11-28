@@ -299,7 +299,11 @@ class PCBGeometry:
             array = np.array(bounds_list)
             bounds = np.r_[np.nanmin(array[:, :2], axis=0), np.nanmax(array[:, 2:], axis=0)]
         if not np.isfinite(bounds).all() or bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
-            raise ValueError('Select a Gerber object with nonempty geometry.')
+            raise ValueError('Select a Gerber or Excellon object with nonempty geometry.')
+        if outline is None and all(name.startswith('drills') for name in sources):
+            # Drill files have no board edge. Leave 1 mm of material around the outermost cuts.
+            margin = 1 / 25.4 if units.upper() == 'IN' else 1
+            bounds += np.array([-margin, -margin, margin, margin])
         reference = tuple(bounds)
         drills = tuple(dict.fromkeys(src for name, src in sources.items() if name.startswith('drills')))
         plated = tuple(dict.fromkeys(src for name, src in sources.items() if name.startswith('drills_pth_')))

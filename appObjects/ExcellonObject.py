@@ -325,6 +325,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
 
         # Properties
         self.ui.info_button.toggled.connect(self.on_properties)
+        self.ui.view_3d_button.clicked.connect(lambda: self.app.pcb_viewer_tool.run(toggle=False, source=self))
         self.calculations_finished.connect(self.update_area_chull)
         self.ui.treeWidget.itemExpanded.connect(self.on_properties_expanded)
         self.ui.treeWidget.itemCollapsed.connect(self.on_properties_expanded)

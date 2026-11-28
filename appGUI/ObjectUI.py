@@ -644,7 +644,13 @@ class ExcellonObjectUI(ObjectUI):
         self.info_button = FCButton('%s' % _("INFO"), checkable=True, bold=True)
         self.info_button.setIcon(QtGui.QIcon(self.app.resource_location + '/properties32.png'))
         self.info_button.setToolTip(_("Show the Object Attributes."))
-        self.custom_box.addWidget(self.info_button)
+        info_row = QtWidgets.QHBoxLayout()
+        info_row.addWidget(self.info_button)
+        self.view_3d_button = FCButton(_("3D View"), bold=True)
+        self.view_3d_button.setIcon(QtGui.QIcon(self.app.resource_location + '/3d_area32.png'))
+        self.view_3d_button.setToolTip(_("View the board with this object's drill holes and slots."))
+        info_row.addWidget(self.view_3d_button)
+        self.custom_box.addLayout(info_row)
 
         # INFO Frame
         self.info_frame = QtWidgets.QFrame()

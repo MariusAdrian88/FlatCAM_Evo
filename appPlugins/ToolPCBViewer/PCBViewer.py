@@ -96,7 +96,18 @@ class ToolPCBViewer(AppTool):
         self.ui = PCBViewerUI(self.layout, self.app)
         self.ui.export_pdf_button.clicked.connect(self.on_export_pdf)
         self.ui.export_step_button.clicked.connect(self.on_export_step)
+        drill_preview = source is not None and source.kind == 'excellon'
         source = source or self.app.collection.get_active()
+        if drill_preview:
+            selected = [obj for obj in self.app.collection.get_selected() if obj.kind == 'excellon']
+            drill_names = iter(dict.fromkeys(obj.obj_options['name'] for obj in [source, *selected]))
+            for name, combo in self.ui.combos.items():
+                if name.startswith('drills'):
+                    drill_name = next(drill_names, None)
+                    if drill_name is None:
+                        combo.setCurrentIndex(-1)
+                    else:
+                        combo.set_value(drill_name)
         if source is not None and source.kind == 'gerber':
             for name in ('copper_top', 'copper_bottom', 'overlay_top', 'overlay_bottom'):
                 self.ui.combos[name].set_value(source.obj_options['name'])
@@ -111,6 +122,8 @@ class ToolPCBViewer(AppTool):
                 ('soldermask_top', ('gts', 'topsolder', 'fmask')),
                 ('soldermask_bottom', ('gbs', 'bottomsolder', 'bmask'))):
             # The first alias wins: a Profile layer is a better outline than a Keep-out layer.
+            if drill_preview and role != 'outline':
+                continue
             match = next((name for alias in aliases for name, normalized in gerbers if alias in normalized), None)
             if match is not None:
                 self.ui.combos[role].set_value(match)

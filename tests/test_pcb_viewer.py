@@ -1545,6 +1545,31 @@ def test_filename_aliases_select_the_board_stack(viewer_app, subtests):
                 assert tool.ui.combos[role].currentText() == name
 
 
+def _check_excellon_selection(app, qapp, tool):
+    from PyQt6 import QtGui
+    holes = [Point(1000, 2005).buffer(0.5), LineString([(1010, 2004), (1010, 2006)]).buffer(0.4)]
+    source = SimpleNamespace(kind='excellon', obj_options={'name': 'selected'}, units='MM', solid_geometry=holes)
+    app.collection.objects.append(source)
+    app.collection.item(1).appendRow(QtGui.QStandardItem('selected'))
+    selected = [source]
+    app.collection.get_selected = lambda: selected
+    tool.run(source=source)
+    qapp.processEvents()
+    assert set(tool.view.layers) == {'board'}
+    board = tool.view.layers['board'][0].geometry
+    assert board.covers(Point(1005, 2005))  # the other drill file is not selected
+    assert len(board.interiors) == 2
+    assert all(not board.contains(hole.representative_point()) for hole in holes)
+
+    selected.extend(app.collection.objects[:2])  # also select the Gerber and the other drill file
+    tool.run(source=source)
+    qapp.processEvents()
+    assert set(tool.view.layers) == {'board'}
+    board = tool.view.layers['board'][0].geometry
+    assert len(board.interiors) == 3
+    assert not board.covers(Point(1005, 2005))
+
+
 def test_all_drill_files_cut_board_and_pth_walls_use_copper_color(viewer_app):
     from PyQt6 import QtGui
     from appPlugins.ToolPCBViewer.PCBViewer import ToolPCBViewer
@@ -1600,6 +1625,7 @@ def test_all_drill_files_cut_board_and_pth_walls_use_copper_color(viewer_app):
     qapp.processEvents()
     assert 'plating' not in tool.view.layers
     assert tool.view.layers['board'][0].geometry.covers(Point(1010, 2005))
+    _check_excellon_selection(app, qapp, tool)
 
 
 @pytest.mark.parametrize('closed', ['plugin', 'plot'])
