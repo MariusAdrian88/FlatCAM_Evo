@@ -5,6 +5,7 @@ import pickle
 from collections.abc import Mapping
 from hashlib import sha256
 
+from shapely import union_all
 from shapely.affinity import scale
 from shapely.errors import GEOSException
 
@@ -196,3 +197,20 @@ def make_output(app, result, name, plot):
             return 'fail'
 
     return app.app_obj.new_object('gerber', name, initialize, plot=plot)
+
+
+def make_findings_output(app, result, name, plot):
+    """Publish all finding regions; give point and line markers a visible width."""
+    if result.error is not None or not result.violations:
+        return None
+    radius = 0.1 / (25.4 if result.units == 'IN' else 1)
+    regions = []
+    for finding in result.violations:
+        geometry = finding.geometry
+        if geometry is None or geometry.is_empty:
+            geometry = finding.marker
+        if geometry.area == 0:
+            geometry = geometry.buffer(radius, quad_segs=6)
+        regions.append(geometry)
+    output = CheckResult(remaining=union_all(regions), units=result.units)
+    return make_output(app, output, name, plot)

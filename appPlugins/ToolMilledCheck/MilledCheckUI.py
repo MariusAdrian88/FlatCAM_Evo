@@ -68,6 +68,7 @@ class MilledCheckUI:
         layout.addWidget(self.check_button)
 
         results = section(_("Results"))
+        results.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
         self.summary_label, self.warnings_label = FCLabel(''), FCLabel('')
         for row, label in enumerate((self.summary_label, self.warnings_label)):
             label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -75,14 +76,22 @@ class MilledCheckUI:
             results.addWidget(label, row, 0, 1, 2)
         self.results_table = QtWidgets.QTableWidget(0, 6)
         self.results_table.setHorizontalHeaderLabels(['#', _("Kind"), _("Identities"), _("Value"), 'X', 'Y'])
+        self.results_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        self.results_table.horizontalHeader().setStretchLastSection(True)
         self.results_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.results_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.results_table.verticalHeader().hide()
+        self.results_table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results_table.horizontalScrollBar().rangeChanged.connect(self.fit_results_table)
         results.addWidget(self.results_table, 2, 0, 1, 2)
         self.make_button = FCButton(_("Make object"))
+        self.make_button.setToolTip(_("Create a Gerber with all findings in the results table."))
         self.clear_button = FCButton(_("Clear markers"))
         results.addWidget(self.make_button, 3, 0)
         results.addWidget(self.clear_button, 3, 1)
+        self.remaining_button = FCButton(_("Remaining Copper"))
+        self.remaining_button.setToolTip(_("Create a Gerber with all copper predicted to remain after milling."))
+        layout.addWidget(self.remaining_button)
         layout.addStretch()
         self.clear_result()
 
@@ -93,18 +102,35 @@ class MilledCheckUI:
         rows = max(rows, listing.fontMetrics().height() + 4)
         listing.setFixedHeight(rows + 2 * listing.frameWidth())
 
+    def fit_results_table(self, *args):
+        table = self.results_table
+        height = table.horizontalHeader().height() + 2 * table.frameWidth()
+        height += sum(table.rowHeight(row) for row in range(table.rowCount()))
+        scrollbar = table.horizontalScrollBar()
+        if scrollbar.maximum() > 0:
+            height += scrollbar.sizeHint().height()
+        table.setFixedHeight(height)
+
     def set_units(self, units):
         for caption, label, squared in self.unit_labels:
             caption.setText(f'{label} ({units}{"²" if squared else ""})')
 
     def clear_result(self):
         self.summary_label.clear()
+        self.summary_label.hide()
         self.warnings_label.clear()
+        self.warnings_label.hide()
         self.results_table.setRowCount(0)
+        self.results_table.horizontalHeader().setStretchLastSection(False)
+        self.results_table.resizeColumnsToContents()
+        self.results_table.horizontalHeader().setStretchLastSection(True)
+        self.fit_results_table()
         self.make_button.setEnabled(False)
+        self.remaining_button.setEnabled(False)
         self.clear_button.setEnabled(False)
 
     def show_result(self, result):
+        self.summary_label.show()
         if result.error is not None:
             self.summary_label.setText(_("Check failed: %s") % result.error)
             return
@@ -114,6 +140,7 @@ class MilledCheckUI:
             summary = _("Conflicts detected: %d") % len(rows)
         self.summary_label.setText(f'{result.status_text}\n{summary}')
         self.warnings_label.setText('\n'.join(dict.fromkeys((*result.reasons, *result.warnings))))
+        self.warnings_label.setVisible(bool(self.warnings_label.text()))
 
         kinds = {'short': _("Short"), 'open': _("Open"), 'source_conflict': _("Source conflict"),
                  'thin_neck': _("Thin neck"), 'cut_copper': _("Cut copper"),
@@ -129,5 +156,9 @@ class MilledCheckUI:
                      f'{violation.x:.{self.decimals}f} {result.units}', f'{violation.y:.{self.decimals}f} {result.units}')
             for column, text in enumerate(cells):
                 self.results_table.setItem(row, column, QtWidgets.QTableWidgetItem(text))
+        self.results_table.horizontalHeader().setStretchLastSection(False)
         self.results_table.resizeColumnsToContents()
-        self.make_button.setEnabled(result.remaining is not None and not result.remaining.is_empty)
+        self.results_table.horizontalHeader().setStretchLastSection(True)
+        self.fit_results_table()
+        self.make_button.setEnabled(bool(rows))
+        self.remaining_button.setEnabled(result.remaining is not None and not result.remaining.is_empty)

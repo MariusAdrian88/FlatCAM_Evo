@@ -44,6 +44,7 @@ class ToolMilledCheck(AppTool):
             entry.toggled.connect(self._invalidate)
         self.ui.check_button.clicked.connect(self._check)
         self.ui.make_button.clicked.connect(self._make_object)
+        self.ui.remaining_button.clicked.connect(self._make_remaining_object)
         self.ui.clear_button.clicked.connect(self.clear_markers)
         self.ui.results_table.cellClicked.connect(self._select_row)
         self.job_done.connect(self._show_result, QtCore.Qt.ConnectionType.QueuedConnection)
@@ -237,6 +238,7 @@ class ToolMilledCheck(AppTool):
             return
         self._units = snapshot.units
         self.ui.summary_label.setText(_("Working..."))
+        self.ui.summary_label.show()
         self.app.worker_task.emit({'fcn': self._worker, 'params': [run_id, snapshot]})
 
     def _worker(self, run_id, snapshot):
@@ -263,6 +265,7 @@ class ToolMilledCheck(AppTool):
             return
         if result is None:
             self.ui.summary_label.setText(_("Cancelled."))
+            self.ui.summary_label.show()
             return
         self.ui.show_result(result)
         if result.error is not None:
@@ -277,6 +280,15 @@ class ToolMilledCheck(AppTool):
                 self.ui.clear_button.setEnabled(True)
 
     def _make_object(self):
+        if not self._active or self._result is None:
+            return
+        if not self._sources_current():
+            self._invalidate()
+            return
+        name = self._sources[0].obj_options['name'] + '_findings'
+        jobs.make_findings_output(self.app, self._result, name, plot=True)
+
+    def _make_remaining_object(self):
         if not self._active or self._result is None:
             return
         if not self._sources_current():

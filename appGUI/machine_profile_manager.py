@@ -15,7 +15,8 @@ from PyQt6 import QtCore, QtWidgets
 from appCommon.machine_profile.facts import active_profile_of, design_to_machine
 from appCommon.machine_profile.profile import AXIS_NAMES, CORNERS, MachineProfile, delete_profile, list_profiles, save_profile
 from appCommon.machine_profile.records import ViolationKind
-from appGUI.GUIElements import FCButton, FCCheckBox, FCComboBox, FCDoubleSpinner, FCEntry, FCFileSaveDialog, FCLabel
+from appGUI.GUIElements import FCButton, FCCheckBox, FCComboBox, FCDoubleSpinner, FCEntry, FCFileSaveDialog, FCFrame, \
+    FCLabel, GLay
 from appGUI.machine_profile_ui import ExclusionDrawer, apply_machine_profile_locks, profiles_folder, \
     refresh_profile_selector
 
@@ -87,8 +88,17 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.tabs.addTab(page, title)
         return form
 
+    def _section(self, page, title, row, column=0, column_span=1):
+        page.addWidget(FCLabel(title, bold=True), row * 2, column, 1, column_span)
+        frame = FCFrame()
+        page.addWidget(frame, row * 2 + 1, column, 1, column_span)
+        grid = GLay(v_spacing=5, h_spacing=3)
+        frame.setLayout(grid)
+        return grid
+
     def _build_general(self):
-        form = self._page(_("General"))
+        page = self._page(_("General"))
+        form = self._section(page, _("Profile details"), 0)
         self.name_entry = FCEntry()
         form.addWidget(FCLabel(_("Name")), 0, 0)
         form.addWidget(self.name_entry, 0, 1)
@@ -96,7 +106,9 @@ class MachineProfilesTab(QtWidgets.QWidget):
         form.addWidget(FCLabel("mm"), 1, 1)
 
     def _build_bed(self):
-        form = self._page(_("Bed"))
+        page = self._page(_("Bed"))
+        bed = self._section(page, _("Machine dimensions"), 0)
+        offset = self._section(page, _("Work offset [mm]"), 1)
         self.bed_x = _spin(0.0)
         self.bed_y = _spin(0.0)
         self.origin_corner = FCComboBox()
@@ -104,53 +116,80 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.z_travel = _spin(0.0)
         self.work_offset = [_spin() for _i in range(3)]
         rows = ((_("Bed X"), [self.bed_x]), (_("Bed Y"), [self.bed_y]), (_("Origin corner"), [self.origin_corner]),
-                (_("Z travel"), [self.z_travel]), (_("Work offset X, Y, Z"), self.work_offset))
+                (_("Z travel"), [self.z_travel]))
         for row, (text, widgets) in enumerate(rows):
-            form.addWidget(FCLabel(text), row, 0)
+            bed.addWidget(FCLabel(text), row, 0)
             for col, widget in enumerate(widgets):
-                form.addWidget(widget, row, 1 + col)
+                bed.addWidget(widget, row, 1 + col)
+        for row, (axis, spin) in enumerate(zip(AXIS_NAMES[:3], self.work_offset)):
+            offset.addWidget(FCLabel(axis), row, 0)
+            offset.addWidget(spin, row, 1)
+        GLay.set_common_column_size([bed, offset], 0)
 
     def _build_stations(self):
-        form = self._page(_("Fixed stations"))
+        page = self._page(_("Fixed stations"))
         self.station = {}
+        grids = []
         for row, (field, text, count) in enumerate(_STATIONS):
+            form = self._section(page, _(text), row)
+            grids.append(form)
             spins = [_spin() for _i in range(count)]
             unset = FCCheckBox(_("unset"))
             unset.toggled.connect(lambda checked, spins=spins: [s.setEnabled(not checked) for s in spins])
             self.station[field] = (spins, unset)
-            form.addWidget(FCLabel(text), row, 0)
-            for col, spin in enumerate(spins):
-                form.addWidget(spin, row, 1 + col)
-            form.addWidget(unset, row, 4)
+            for axis_row, (axis, spin) in enumerate(zip(AXIS_NAMES[:count], spins)):
+                form.addWidget(FCLabel('%s [mm]' % axis), axis_row, 0)
+                form.addWidget(spin, axis_row, 1)
+            form.addWidget(unset, 0, 2, count, 1)
+        GLay.set_common_column_size(grids, 0)
 
     def _build_limits(self):
-        form = self._page(_("Limits"))
+        page = self._page(_("Limits"))
+        feeds = self._section(page, _("Feed rates [mm/min]"), 0)
+        spindle = self._section(page, _("Spindle speed [rpm]"), 1)
+        cutting = self._section(page, _("Cutting depth [mm]"), 2)
         self.limit = {}
         for row, (field, text) in enumerate(_LIMITS):
+            if row < 3:
+                form, group_row = feeds, row
+            elif row < 5:
+                form, group_row = spindle, row - 3
+            else:
+                form, group_row = cutting, 0
             spin = _spin(0.0)
             unset = FCCheckBox(_("unset"))
             unset.toggled.connect(lambda checked, spin=spin: spin.setEnabled(not checked))
             self.limit[field] = (spin, unset)
-            form.addWidget(FCLabel(_(text)), row, 0)
-            form.addWidget(spin, row, 1)
-            form.addWidget(unset, row, 2)
+            form.addWidget(FCLabel(_(text)), group_row, 0)
+            form.addWidget(spin, group_row, 1)
+            form.addWidget(unset, group_row, 2)
+        GLay.set_common_column_size([feeds, spindle, cutting], 0)
 
     def _build_ecut(self):
-        form = self._page(_("E-Cut"))
+        page = self._page(_("E-Cut"))
         self.ecut = {}
-        form.addWidget(FCLabel(_("Per axis limits of the E-Cut. Machine frame. Apply them in the E-Cut machine "
-                                 "settings of the G-code Sender.")), 0, 0, 1, 5)
-        for col, name in enumerate(AXIS_NAMES):
-            form.addWidget(FCLabel(name), 1, 1 + col * 2)
-        for row, (field, text) in enumerate(_ECUT_FIELDS, 2):
-            form.addWidget(FCLabel(_(text)), row, 0)
+        motion = self._section(page, _("Axis motion limits"), 1)
+        limits = self._section(page, _("Soft limits"), 2)
+        description = FCLabel(_("Per axis limits of the E-Cut. Machine frame. Apply them in the E-Cut machine "
+                                "settings of the G-code Sender."))
+        description.setWordWrap(True)
+        page.addWidget(description, 0, 0)
+        for form in (motion, limits):
+            for col, name in enumerate(AXIS_NAMES):
+                form.addWidget(FCLabel(name, bold=True), 0, 1 + col * 2, 1, 2)
+                form.setColumnStretch(1 + col * 2, 1)
+        for row, (field, text) in enumerate(_ECUT_FIELDS):
+            form = motion if row < 2 else limits
+            group_row = row % 2 + 1
+            form.addWidget(FCLabel(_(text)), group_row, 0)
             for col, axis in enumerate(AXIS_NAMES):
                 spin = _spin()
                 unset = FCCheckBox(_("unset"))
                 unset.toggled.connect(lambda checked, spin=spin: spin.setEnabled(not checked))
                 self.ecut[(field, axis)] = (spin, unset)
-                form.addWidget(spin, row, 1 + col * 2)
-                form.addWidget(unset, row, 2 + col * 2)
+                form.addWidget(spin, group_row, 1 + col * 2)
+                form.addWidget(unset, group_row, 2 + col * 2)
+        GLay.set_common_column_size([motion, limits], 0)
 
     def _build_exclusions(self):
         form = self._page(_("Exclusions"))
@@ -244,7 +283,13 @@ class MachineProfilesTab(QtWidgets.QWidget):
 
     # ---- the calibration wizard: Pattern, Measure, Result, Check cut ----
     def _build_calibration(self):
-        form = self._page(_("Calibration"))
+        page = self._page(_("Calibration"))
+        pattern = self._section(page, _("1. Pattern"), 0)
+        measure = self._section(page, _("2. Measurements [mm]"), 0, column=1)
+        result = self._section(page, _("3. Result"), 1, column_span=2)
+        check_cut = self._section(page, _("4. Check cut"), 2, column_span=2)
+        page.setColumnStretch(0, 1)
+        page.setColumnStretch(1, 1)
         self.cal_side = _spin(1.0)
         self.cal_side.setValue(100.0)
         self.cal_depth = _spin()
@@ -257,40 +302,41 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.cal_travel.setValue(2.0)
         self.cal_pp = FCComboBox()
         self.cal_pp.addItems(sorted(self.app.__dict__.get('preprocessors') or {}))
-        rows = ((_("1. Pattern: side L [mm]"), self.cal_side), (_("Cut depth [mm]"), self.cal_depth),
+        rows = ((_("Side L [mm]"), self.cal_side), (_("Cut depth [mm]"), self.cal_depth),
                 (_("Travel Z [mm]"), self.cal_travel), (_("Feed [mm/min]"), self.cal_feed),
                 (_("Tool diameter [mm]"), self.cal_tooldia), (_("Preprocessor"), self.cal_pp))
         for row, (text, widget) in enumerate(rows):
-            form.addWidget(FCLabel(text), row, 0)
-            form.addWidget(widget, row, 1)
+            pattern.addWidget(FCLabel(text), row, 0)
+            pattern.addWidget(widget, row, 1)
         make = FCButton(_("Make G-code"))
         make.clicked.connect(self.on_cal_make)
-        form.addWidget(make, len(rows), 0, 1, 2)
+        pattern.addWidget(make, len(rows), 0, 1, 2)
 
-        row = len(rows) + 1
-        form.addWidget(FCLabel(_("2. Measure the cut square [mm]. d1 is the diagonal from the zero corner "
-                                 "to the opposite corner, d2 the other one.")), row, 0, 1, 2)
+        description = FCLabel(_("Measure the cut square. d1 is the diagonal from the zero corner "
+                                "to the opposite corner, d2 the other one."))
+        description.setWordWrap(True)
+        measure.addWidget(description, 0, 0, 1, 2)
         self.cal_measure = {}
         for i, (key, text) in enumerate((('a', _("a (X side)")), ('b', _("b (Y side)")),
                                          ('d1', _("d1 (zero corner diagonal)")), ('d2', _("d2 (other diagonal)")))):
             spin = _spin(0.0)
             self.cal_measure[key] = spin
-            form.addWidget(FCLabel(text), row + 1 + i, 0)
-            form.addWidget(spin, row + 1 + i, 1)
-        row += 5
+            measure.addWidget(FCLabel(text), 1 + i, 0)
+            measure.addWidget(spin, 1 + i, 1)
+        measure.setRowStretch(5, 1)
         solve = FCButton(_("3. Result"))
         solve.clicked.connect(self.on_cal_solve)
-        form.addWidget(solve, row, 0, 1, 2)
+        result.addWidget(solve, 0, 0)
         self.cal_result = FCLabel('')
         self.cal_result.setWordWrap(True)
-        form.addWidget(self.cal_result, row + 1, 0, 1, 2)
+        result.addWidget(self.cal_result, 1, 0, 1, 2)
         self.cal_solution = None
         apply_btn = FCButton(_("Apply"))
         apply_btn.clicked.connect(self.on_cal_apply)
         check = FCButton(_("4. Check cut"))
         check.clicked.connect(self.on_cal_check_cut)
-        form.addWidget(apply_btn, row + 2, 0)
-        form.addWidget(check, row + 2, 1)
+        result.addWidget(apply_btn, 0, 1)
+        check_cut.addWidget(check, 0, 0)
 
     def _cal_inform(self, kind, text):
         self.app.inform.emit('[%s] %s' % (kind, text))
@@ -385,14 +431,22 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self._cal_save_text(_("Save the check cut"), gate.text if gate.text is not None else self._cal_pattern())
 
     def _build_check(self):
-        form = self._page(_("Check"))
+        page = self._page(_("Check"))
+        geometry = self._section(page, _("Travel and geometry"), 0)
+        machining = self._section(page, _("Machining limits"), 1)
+        verification = self._section(page, _("Verification"), 2)
+        groups = {ViolationKind.OUT_OF_BED: geometry, ViolationKind.EXCLUSION: geometry,
+                  ViolationKind.Z_TRAVEL: geometry, ViolationKind.UNVERIFIED: verification}
         self.rule = {}
-        for row, kind in enumerate(ViolationKind):
+        for kind in ViolationKind:
+            form = groups.get(kind, machining)
+            row = form.rowCount()
             combo = FCComboBox()
             combo.addItems(['warn', 'reject'])
             self.rule[kind.value] = combo
             form.addWidget(FCLabel(_(_KIND_LABELS[kind])), row, 0)
             form.addWidget(combo, row, 1)
+        GLay.set_common_column_size([geometry, machining, verification], 0)
 
     # ---- the list ----
     def refresh_list(self, select=None):

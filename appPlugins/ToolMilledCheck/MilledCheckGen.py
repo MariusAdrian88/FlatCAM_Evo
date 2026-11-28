@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 import math
 
@@ -221,14 +221,15 @@ class Violation:
     value: float | int | None
     unit: str
     identities: tuple[Identity, ...]
+    geometry: BaseGeometry | None = field(default=None, compare=False, repr=False)
 
     @property
     def marker(self):
         return shapely.Point(self.x, self.y)
 
 
-def _violation(kind, marker, value=None, unit='', identities=()):
-    return Violation(kind, marker.x, marker.y, value, unit, identities)
+def _violation(kind, marker, value=None, unit='', identities=(), geometry=None):
+    return Violation(kind, marker.x, marker.y, value, unit, identities, geometry)
 
 
 @dataclass(frozen=True)
@@ -346,7 +347,8 @@ def _source_evidence(records, islands, cancelled):
         _check_cancelled(cancelled)
         identities = tuple(('net', name) for name in sorted(names))
         if len(identities) > 1:
-            conflicts.append(_violation('source_conflict', island.representative_point(), identities=identities))
+            conflicts.append(_violation('source_conflict', island.representative_point(), identities=identities,
+                                        geometry=island))
         if identities:
             for identity in identities:
                 # Keep distant pieces separate in the index, but dissolve overlaps for area tests.
@@ -402,7 +404,7 @@ def _neck_markers(piece, design_opened, removed_nearby, width, quad_segs, eps, c
         if loss.area <= eps:
             continue
         if opened.is_empty or len(cores.query(loss, predicate='intersects')) > 1:
-            yield loss.representative_point()
+            yield loss.representative_point(), loss
             continue
         coords = shapely.get_coordinates(shapely.segmentize(loss, width / 4))
         marker, distance = None, half
@@ -414,7 +416,7 @@ def _neck_markers(piece, design_opened, removed_nearby, width, quad_segs, eps, c
             if distances[furthest] > distance:
                 marker, distance = points[furthest], distances[furthest]
         if marker is not None:
-            yield marker
+            yield marker, loss
 
 
 def compute(snapshot: Snapshot, cancelled=lambda: False) -> CheckResult:
@@ -491,7 +493,8 @@ def compute(snapshot: Snapshot, cancelled=lambda: False) -> CheckResult:
                             if nearest is None or line.length < nearest.length:
                                 nearest = line
                     if nearest is not None:
-                        violations.append(_violation('short', nearest.interpolate(0.5, normalized=True), identities=pair))
+                        violations.append(_violation('short', nearest.interpolate(0.5, normalized=True),
+                                                     identities=pair, geometry=nearest))
 
         quad_segs = snapshot.steps_per_circle // 4
         if params.cuts:
@@ -499,7 +502,8 @@ def compute(snapshot: Snapshot, cancelled=lambda: False) -> CheckResult:
                 _check_cancelled(cancelled)
                 if params.cut_tol == 0 or not shapely.buffer(piece, -params.cut_tol / 2,
                                                              quad_segs=quad_segs).is_empty:
-                    violations.append(_violation('cut_copper', piece.representative_point(), piece.area, area_unit))
+                    violations.append(_violation('cut_copper', piece.representative_point(), piece.area, area_unit,
+                                                 geometry=piece))
 
         reference_area = defaultdict(float)
         inspect_survivors = params.opens or params.necks or params.slivers
@@ -533,27 +537,30 @@ def compute(snapshot: Snapshot, cancelled=lambda: False) -> CheckResult:
                     if neck_reference is not None:
                         design_opened, removed_nearby = neck_reference
                         if piece.intersects(removed_nearby):
-                            for marker in _neck_markers(piece, design_opened, removed_nearby, params.min_width,
-                                                        quad_segs, eps, cancelled):
-                                violations.append(_violation('thin_neck', marker, params.min_width, length_unit))
+                            for marker, region in _neck_markers(piece, design_opened, removed_nearby, params.min_width,
+                                                                quad_segs, eps, cancelled):
+                                violations.append(_violation('thin_neck', marker, params.min_width, length_unit,
+                                                             geometry=region))
                 if params.opens and significant:
                     groups[j] = significant
             if params.opens:
                 if surviving_area <= eps:
                     violations.append(_violation('copper_removed', island.representative_point(), island.area,
-                                                 area_unit))
+                                                 area_unit, geometry=island))
                 elif len(groups) > 1:
                     # Only disconnected survivors need geometry for an open marker.
                     nearest = _nearest_pair({j: shapely.union_all(parts) for j, parts in groups.items()}, cancelled)
                     if nearest is not None:
                         line, _ = nearest
-                        violations.append(_violation('open', line.interpolate(0.5, normalized=True), len(groups)))
+                        violations.append(_violation('open', line.interpolate(0.5, normalized=True), len(groups),
+                                                     geometry=line))
 
         if params.slivers:
             for j, remainder in enumerate(remainders):
                 _check_cancelled(cancelled)
                 if reference_area[j] <= eps and remainder.area < params.sliver_area:
-                    violations.append(_violation('sliver', remainder.representative_point(), remainder.area, area_unit))
+                    violations.append(_violation('sliver', remainder.representative_point(), remainder.area, area_unit,
+                                                 geometry=remainder))
 
         _check_cancelled(cancelled)
         stats = CheckStats(len(islands), len(remainders), copper.area, remaining.area)

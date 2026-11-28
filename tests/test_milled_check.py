@@ -445,7 +445,7 @@ def test_milled_panel_reports_and_publishes_current_results(milled_panel, monkey
         summary = tool.ui.summary_label.text()
         assert 'approximate: shorts can be hidden' in summary
         assert 'No conflicts' not in summary
-    with subtests.test('short shown in table and plotted copper created'):
+    with subtests.test('short shown in table and findings and remaining copper created'):
         tool.run(toggle=False, cncjob=job)
         tool.ui.check_button.click()
         finish()
@@ -456,6 +456,10 @@ def test_milled_panel_reports_and_publishes_current_results(milled_panel, monkey
         table.cellClicked.emit(0, 1)  # NullCanvas has no marker collection.
         tool.ui.clear_button.click()
         tool.ui.make_button.click()
+        findings = app.collection.get_by_name('board_findings')
+        assert findings.obj_options['plot'] is True
+        assert 0 < findings.solid_geometry.area < board.solid_geometry.area
+        tool.ui.remaining_button.click()
         output = app.collection.get_by_name('board_milled')
         assert output.obj_options['plot'] is True
         xmin, ymin, xmax, ymax = board.solid_geometry.bounds

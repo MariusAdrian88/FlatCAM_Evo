@@ -6,6 +6,29 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+29.11.2026
+
+Milled Check:
+
+- changed: Make object creates a Gerber of all findings in the results table; a separate Remaining Copper button creates the Gerber of the copper predicted to remain after milling
+- changed: findings retain their affected copper regions or connecting lines; point and line findings get a visible width in the generated Gerber, in either project unit system
+- changed: the results table fits its rows and column contents without an inner vertical scrollbar; empty summary and warning labels are hidden, and working and cancelled messages remain visible
+- changed: each output button is enabled only when its corresponding findings or remaining copper are available; both refuse results whose sources have changed
+
+Machine profiles:
+
+- changed: grouped profile details, machine dimensions, work offsets, fixed stations, feed rates, spindle speeds, cutting depth and check rules into labelled frames with aligned fields
+- changed: E-Cut settings separate axis motion limits from soft limits; calibration shows Pattern and Measurements side by side, followed by Result and Check cut sections, with wrapping instructions
+
+Translations:
+
+- updated: refreshed all 12 language catalogs from the current source; each now covers 6981 strings, including the new Milled Check, machine-profile and G-code Sender texts
+- changed: reviewed the new translations for PCB and CNC terminology and shortened labels, tooltips and messages where possible without losing meaning
+- updated: rebuilt all compiled translation catalogs; all languages have no untranslated or fuzzy entries, placeholder errors or validation warnings
+
+- updated the version string and the splash screen images
+- RELEASE 1.11
+
 28.11.2026
 
 Milled Check:
