@@ -9,7 +9,7 @@ import shapely
 from PyQt6 import QtWidgets     # noqa
 from PyQt6.QtCore import QThread
 
-from appCommon.Common import GracefulException as grace
+from appCommon.Common import GracefulException as grace, invert_hex_color
 from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
@@ -3340,9 +3340,9 @@ class CNCjob(Geometry):
                 v['solid_geometry'] = unary_union([geo['geom'] for geo in v['gcode_parsed']])
 
         for name in ('xy_toolchange', 'xy_end'):
-            pos = getattr(self, name, None)
-            if isinstance(pos, (list, tuple)) and len(pos) == 2:
-                setattr(self, name, [float(pos[0]) * factor, float(pos[1]) * factor])
+            pos = _xy_pair(getattr(self, name, None))
+            if pos:
+                setattr(self, name, [pos[0] * factor, pos[1] * factor])
 
         self.create_geometry()
         self.file_units_factor = factor
@@ -6720,12 +6720,32 @@ class CNCjob(Geometry):
         if not obj.annotations_dict:
             return
 
-        if visible is True:
-            obj.annotation.clear(update=True)
-            obj.text_col.visible = True
-        else:
+        if visible is not True:
             obj.text_col.visible = False
             return
+
+        font_size = self._app_option("cncjob_annotation_fontsize")
+        color = self._app_option("cncjob_annotation_fontcolor")
+        theme = self._app_option('global_theme')
+
+        # A new text makes VisPy lay out all the glyphs again at the next draw (a GUI freeze for a big job). Show the
+        # text of the group if it was made from the same annotations: plot() makes a new annotations_dict, plot2()
+        # only adds labels (the counts change), a transform maps the group and the dict together.
+        key = (tuple(len(item['pos']) for item in obj.annotations_dict.values()), font_size, color, theme,
+               obj.obj_options['plot'])
+        shown = obj.annotations_shown
+        # FlatCAMObj.visible hides the text of the group itself (not the collection): that text is set again
+        if obj.annotation.has_text and obj.annotation.visible is not False and \
+                shown is not None and shown[0] is obj.annotations_dict and shown[1] == key:
+            obj.text_col.visible = True
+            return
+
+        if theme not in ['default', 'light']:
+            color = invert_hex_color(color)
+
+        obj.annotation.clear(update=True)
+        obj.annotations_shown = None
+        obj.text_col.visible = True
 
         text = []
         pos = []
@@ -6737,26 +6757,8 @@ class CNCjob(Geometry):
             return
 
         try:
-            if self._app_option('global_theme') in ['default', 'light']:
-                obj.annotation.set(text=text, pos=pos, visible=obj.obj_options['plot'],
-                                   font_size=self._app_option("cncjob_annotation_fontsize"),
-                                   color=self._app_option("cncjob_annotation_fontcolor"))
-            else:
-                # invert the color
-                old_color = self._app_option("cncjob_annotation_fontcolor").lower()
-                new_color = ''
-                code = {}
-                l1 = "#;0123456789abcdef"
-                l2 = "#;fedcba9876543210"
-                for i in range(len(l1)):
-                    code[l1[i]] = l2[i]
-
-                for x in range(len(old_color)):
-                    new_color += code[old_color[x]]
-
-                obj.annotation.set(text=text, pos=pos, visible=obj.obj_options['plot'],
-                                   font_size=self._app_option("cncjob_annotation_fontsize"),
-                                   color=new_color)
+            obj.annotation.set(text=text, pos=pos, visible=obj.obj_options['plot'], font_size=font_size, color=color)
+            obj.annotations_shown = (obj.annotations_dict, key)
         except Exception as e:
             self.app.log.error("CNCJob.plot2() --> annotations --> %s" % str(e))
             obj.annotation.clear(update=True)
@@ -7480,13 +7482,21 @@ class CNCjob(Geometry):
 
     # TODO This function should be replaced at some point with a "real" function. Until then it's an ugly hack ...
     @staticmethod
-    def _affine_gcode_parsed(gcode_parsed, matrix):
+    def _affine_gcode_parsed(gcode_parsed, matrix, keep_start=()):
         """
         Applies one affine matrix to the 'geom' of every dict of a gcode_parsed list in ONE vectorized call.
+
+        :param keep_start:  the dicts whose first vertex stays where it is (the machine start of a travel line); every
+                            other vertex of them is transformed
         """
         dicts = list(gcode_parsed)
+        keep = {id(d) for d in keep_start}
         results = affine_geometry_many([d['geom'] for d in dicts], matrix)
         for d, geom in zip(dicts, results):
+            if id(d) in keep and getattr(geom, 'coords', None) and len(geom.coords) > 1 and geom is not d['geom']:
+                coords = list(geom.coords)
+                coords[0] = tuple(d['geom'].coords[0][:2]) + tuple(coords[0][2:])
+                geom = LineString(coords)
             d['geom'] = geom
 
     def _units_factor_to_file(self):
@@ -7508,7 +7518,9 @@ class CNCjob(Geometry):
         k = self._units_factor_to_file()
         decimals = getattr(self, 'coords_decimals', None) or 4
         text = ''.join(tool.get('gcode') or '' for tool in self.tools.values())
-        new, warns = transform_gcode(text, (a, b, d, e, xoff * k, yoff * k), decimals, self.steps_per_circle)
+        # the park moves of the start and the end of the program (file units) stay where they are
+        new, warns = transform_gcode(text, (a, b, d, e, xoff * k, yoff * k), decimals, self.steps_per_circle,
+                                     park_moves=True)
         for msg in warns:
             self.app.log.warning("CNCjob transform: %s" % msg)
         self._program_feature_cache = (), None
@@ -7558,11 +7570,9 @@ class CNCjob(Geometry):
         """The toolchange and end positions of a native job, as [(x, y)]: a transform keeps them where they are."""
         points = []
         for pos in (self.xy_toolchange, self.xy_end):
-            try:
-                x, y = pos
-                points.append((float(x), float(y)))
-            except (TypeError, ValueError):
-                pass
+            xy = _xy_pair(pos)
+            if xy:
+                points.append(tuple(xy))
         return points
 
     def _transform_native(self, matrix):
@@ -7595,15 +7605,19 @@ class CNCjob(Geometry):
         for parsed in [self.gcode_parsed] + [v.get('gcode_parsed') or [] for v in (self.tools or {}).values()]:
             for item in parsed or ():
                 unique[id(item)] = item
-        CNCjob._affine_gcode_parsed(list(unique.values()), matrix)
+        # the machine start: the first point of the first travel of every tool does not move
+        travels = [first for first in ((v.get('gcode_parsed') or [None])[0] for v in (self.tools or {}).values())
+                   if first is not None and first.get('kind') and first['kind'][0] == 'T']
+        CNCjob._affine_gcode_parsed(list(unique.values()), matrix, keep_start=travels)
 
         # Lines that kept their X/Y are not an affine image of the old plot: the plot is parsed again from the new
         # text with the parser that built it, so it matches the text. Without kept lines the affine path is exact.
         for holder in kept_in:
-            old = holder.get('gcode_parsed') or []
             start_pt = (0, 0)
-            if old and getattr(old[0].get('geom'), 'coords', None):
-                start_pt = tuple(old[0]['geom'].coords[0][:2])
+            first = (holder.get('gcode_parsed') or [None])[0]
+            coords = getattr(first.get('geom'), 'coords', None) if first is not None else None
+            if coords is not None and len(coords) > 0:
+                start_pt = tuple(coords[0][:2])
             fresh = self._reparse_native(holder['gcode'], holder, start_pt)
             if fresh is None:
                 continue
@@ -8041,6 +8055,15 @@ def affine_geometry_many(objs, matrix, any_iterable=False):
 
     results = iter(out)
     return [_affine_rebuild(o, results, any_iterable) for o in objs]
+
+
+def _xy_pair(pos):
+    """[x, y] of a position (a project load leaves the text of the field: "0.0,0.0", "(0, 0)", "[0,0]") or None."""
+    from appCommon.solderpaste import parse_numbers
+    try:
+        return parse_numbers(pos, count=2, allow_empty=True) or None
+    except ValueError:
+        return None
 
 
 def affine_geometry(obj, matrix, any_iterable=False):

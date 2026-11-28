@@ -230,6 +230,9 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         self.fr_decimals = 2
 
         self.annotations_dict = {}
+        # (annotations_dict, key of the options) that made the text of self.annotation, None if it shows none
+        # (see plot_annotations())
+        self.annotations_shown = None
 
         self.text_col = self.app.plotcanvas.new_text_collection()
         self.text_col.enabled = True
@@ -689,7 +692,8 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         self.ui.snippets_cb.toggled.connect(self.on_update_source_file)
 
         self.ui.autolevel_button.clicked.connect(lambda: self.app.levelling_tool.run(toggle=True))
-        self.ui.grbl_sender_button.clicked.connect(lambda: self.app.grbl_sender_tool.run(toggle=True))
+        self.ui.grbl_sender_button.clicked.connect(
+            lambda: self.app.grbl_sender_tool.run(toggle=False, cncjob=self))
 
         # ###################################### END Signal connections ###############################################
         # #############################################################################################################
@@ -1516,25 +1520,23 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         if self.muted_ui:
             return
 
-        kind = self.ui.cncplot_method_combo.get_value()
         self.read_form_item('plot')
+        if self.obj_options['plot']:
+            self.app.set_plot_visibility([self], [])
+        else:
+            self.app.set_plot_visibility([], [self])
 
+    def sync_tool_plot_checkboxes(self, flag):
+        """The plot checkbox of every tool follows the object plot checkbox."""
         self.ui_disconnect()
-        # cb_flag = self.ui.plot_cb.isChecked()
-        cb_flag = bool(self.obj_options['plot'])
-
         try:
-            # the plot checkbox of every tool follows the object plot checkbox
             for table_cb in self._tool_plot_checkboxes():
-                table_cb.setChecked(cb_flag)
+                table_cb.setChecked(flag)
         except AttributeError:
             # TODO from Tcl commands - should fix it sometime
             pass
-        self.ui_connect()
-
-        # a toggle only changes the visibility; a new plot of a big object blocks the UI
-        if not self.show_plotted_shapes(cb_flag, kind=kind):
-            self.plot(kind=kind)
+        finally:
+            self.ui_connect()
 
     def show_plotted_shapes(self, visible, kind=None):
         """

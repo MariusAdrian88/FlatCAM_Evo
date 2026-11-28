@@ -224,6 +224,21 @@ def color_variant(hex_color, bright_factor=1):
     return "#" + "".join([i for i in new_rgb])
 
 
+_INVERT_HEX = str.maketrans("#;0123456789abcdef", "#;fedcba9876543210")
+
+
+def invert_hex_color(hex_color):
+    """
+    The color of the dark theme for a color of the light theme: every hex digit is mirrored (0 <-> f, 1 <-> e ...).
+
+    :param hex_color:   color in HEX format, e.g. #FF00FF or #FF00FFAA
+    :type hex_color:    str
+    :return:            the inverted color, lower case
+    :rtype:             str
+    """
+    return hex_color.lower().translate(_INVERT_HEX)
+
+
 class ExclusionAreas(QtCore.QObject):
     """
     Functionality for adding Exclusion Areas for the Excellon and Geometry FlatCAM Objects

@@ -5,6 +5,8 @@ from appObjects.ObjectDispatch import dispatch_attr
 from appGUI.GUIElements import FCInputDialogSlider
 from appCommon.Common import color_variant
 from copy import deepcopy
+from threading import Lock
+from weakref import WeakKeyDictionary
 import builtins
 import gettext
 
@@ -20,6 +22,7 @@ class AppPlotManager(QtCore.QObject):
     def __init__(self, app):
         super().__init__()
         self.app = app
+        self._visibility_locks = WeakKeyDictionary()
         self.plot_finished.connect(self.on_plot_finished)
 
         # Facades for App attributes used by handler methods
@@ -124,53 +127,7 @@ class AppPlotManager(QtCore.QObject):
         """
         if silent is False:
             self.log.debug("Enabling plots ...")
-        # self.inform.emit('%s...' % _("Working"))
-
-        for obj in objects:
-            if obj.obj_options['plot'] is False:
-                obj.obj_options.set_change_callback(lambda x: None)
-                try:
-                    obj.obj_options['plot'] = True
-                    obj.ui.plot_cb.stateChanged.disconnect(obj.on_plot_cb_click)
-                    # disable this cb while disconnected,
-                    # in case the operation takes time the user is not allowed to change it
-                    obj.ui.plot_cb.setDisabled(True)
-                except AttributeError:
-                    # try to build the ui
-                    obj.build_ui()
-                    # and try again
-                    self.enable_plots(objects)
-                    return
-
-                obj.set_form_item("plot")
-                try:
-                    obj.ui.plot_cb.stateChanged.connect(obj.on_plot_cb_click)
-                    obj.ui.plot_cb.setDisabled(False)
-                except AttributeError:
-                    # try to build the ui
-                    obj.build_ui()
-                    # and try again
-                    self.enable_plots(objects)
-                    return
-                obj.obj_options.set_change_callback(obj.on_options_change)
-        self.collection.update_view()
-
-        def worker_task(objs):
-            with self.proc_container.new(_("Enabling plots ...")):
-                for plot_obj in objs:
-                    # obj.obj_options['plot'] = True
-                    # only change the visibility if the shapes of the last full plot are still on the canvas
-                    if isinstance(plot_obj, CNCJobObject):
-                        try:
-                            kind = plot_obj.ui.cncplot_method_combo.get_value()
-                        except AttributeError:
-                            kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
-                        if not plot_obj.show_plotted_shapes(True, kind=kind):
-                            plot_obj.plot(visible=True, kind=kind)
-                    elif not plot_obj.show_plotted_shapes(True):
-                        plot_obj.plot(visible=True)
-
-        self.worker_task.emit({'fcn': worker_task, 'params': [objects]})
+        self.set_plot_visibility(objects, [])
 
     def disable_plots(self, objects):
         """
@@ -181,57 +138,82 @@ class AppPlotManager(QtCore.QObject):
         """
 
         self.log.debug("Disabling plots ...")
-        # self.inform.emit('%s...' % _("Working"))
+        self.set_plot_visibility([], objects)
 
-        for obj in objects:
-            if obj.obj_options['plot'] is True:
+    def _plot_checkbox(self, obj):
+        """The plot checkbox of the object; its UI is made again when it is deleted or not built yet."""
+        try:
+            plot_cb = obj.ui.plot_cb
+            plot_cb.isChecked()
+        except RuntimeError:
+            obj.set_ui(obj.ui_type(app=self.app))
+            plot_cb = obj.ui.plot_cb
+        except AttributeError:
+            obj.build_ui()
+            plot_cb = obj.ui.plot_cb
+        return plot_cb
+
+    def set_plot_visibility(self, enabled, disabled):
+        """Apply the objects to show and hide in one batch, reusing their plotted shapes when possible."""
+        requests = [(obj, True) for obj in enabled] + [(obj, False) for obj in disabled]
+        if not requests:
+            return
+
+        active = self.collection.get_active()
+        for obj, visible in requests:
+            if self._visibility_locks.get(obj) is None:
+                self._visibility_locks.setdefault(obj, Lock())
+            if obj.obj_options['plot'] is not visible:
+                plot_cb = self._plot_checkbox(obj)
                 obj.obj_options.set_change_callback(lambda x: None)
                 try:
-                    obj.obj_options['plot'] = False
-                    obj.ui.plot_cb.stateChanged.disconnect(obj.on_plot_cb_click)
-                    obj.ui.plot_cb.setDisabled(True)
-                except (AttributeError, TypeError):
-                    # try to build the ui
-                    obj.build_ui()
-                    # and try again
-                    self.disable_plots(objects)
-                    return
-
-                obj.set_form_item("plot")
+                    # Unopened panels may not have a plot handler connected yet.
+                    with QtCore.QSignalBlocker(plot_cb):
+                        obj.obj_options['plot'] = visible
+                        obj.set_form_item("plot")
+                finally:
+                    obj.obj_options.set_change_callback(obj.on_options_change)
+                obj.sync_tool_plot_checkboxes(visible)
+            else:
+                # a click on the plot checkbox wrote the option already; objects without a built panel stay as they are
                 try:
-                    obj.ui.plot_cb.stateChanged.connect(obj.on_plot_cb_click)
-                    obj.ui.plot_cb.setDisabled(False)
-                except (AttributeError, TypeError):
-                    # try to build the ui
-                    obj.build_ui()
-                    # and try again
-                    self.disable_plots(objects)
-                    return
-                obj.obj_options.set_change_callback(obj.on_options_change)
+                    obj.ui.plot_cb.isChecked()
+                except (AttributeError, RuntimeError):
+                    continue
+                obj.sync_tool_plot_checkboxes(visible)
 
-        try:
-            self.app.delete_selection_shape()
-        except Exception as e:
-            self.log.error("App.disable_plots() --> %s" % str(e))
+        if disabled:
+            try:
+                self.app.delete_selection_shape()
+            except Exception as e:
+                self.log.error("App.set_plot_visibility() --> %s" % str(e))
 
         self.collection.update_view()
 
-        def worker_task(objs):
-            with self.proc_container.new(_("Disabling plots ...")):
-                for plot_obj in objs:
-                    # obj.obj_options['plot'] = True
-                    # only change the visibility if the shapes of the last full plot are still on the canvas
-                    if isinstance(plot_obj, CNCJobObject):
-                        try:
-                            kind = plot_obj.ui.cncplot_method_combo.get_value()
-                        except AttributeError:
-                            kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
-                        if not plot_obj.show_plotted_shapes(False, kind=kind):
-                            plot_obj.plot(visible=False, kind=kind)
-                    elif not plot_obj.show_plotted_shapes(False):
-                        plot_obj.plot(visible=False)
+        def worker_task(items):
+            with self.proc_container.new(_("Updating plots ...")):
+                for plot_obj, visible in items:
+                    # Only conflicting work on the same object waits; other objects can run in parallel.
+                    with self._visibility_locks[plot_obj]:
+                        if plot_obj.obj_options['plot'] is not visible:
+                            continue
+                        if isinstance(plot_obj, CNCJobObject):
+                            try:
+                                kind = plot_obj.ui.cncplot_method_combo.get_value()
+                            except AttributeError:
+                                kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
+                            if not plot_obj.show_plotted_shapes(visible, kind=kind):
+                                if visible:
+                                    plot_obj.plot(visible=True, kind=kind)
+                                else:
+                                    # Hiding an incomplete plot does not need new toolpath buffers.
+                                    plot_obj.clear(update=True)
+                            if visible and active is plot_obj:
+                                plot_obj.bring_to_top()
+                        elif not plot_obj.show_plotted_shapes(visible):
+                            plot_obj.plot(visible=visible)
 
-        self.worker_task.emit({'fcn': worker_task, 'params': [objects]})
+        self.worker_task.emit({'fcn': worker_task, 'params': [requests]})
 
     def toggle_plots(self, objects):
         """
@@ -247,16 +229,13 @@ class AppPlotManager(QtCore.QObject):
 
         self.log.debug("Toggling plots ...")
         # self.inform.emit('%s...' % _("Working"))
-        for obj in objects:
-            if obj.obj_options['plot'] is False:
-                obj.obj_options['plot'] = True
-            else:
-                obj.obj_options['plot'] = False
+        enable = [obj for obj in objects if obj.obj_options['plot'] is False]
+        disable = [obj for obj in objects if obj.obj_options['plot'] is not False]
+        self.set_plot_visibility(enable, disable)
         try:
             self.app.delete_selection_shape()
         except Exception:
             pass
-        self.app_obj.plots_updated.emit()
 
     def clear_plots(self):
         """

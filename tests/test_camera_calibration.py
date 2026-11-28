@@ -416,9 +416,13 @@ def make_public_app():
     app.app_units = 'MM'
     app.plugin_tab_locked = False
     app.ui.notebook.count.return_value = 0
+    app.ui.notebook.indexOf.return_value = 0
     app.ui.splitter.sizes.return_value = [1, 1]
-    app.ui.plugin_scroll_area.widget.return_value = MagicMock()
+    app.ui.plugin_scroll_area.widget.return_value = None
+    app.ui.plugin_scroll_area.setWidget.side_effect = lambda widget: app.ui.plugin_scroll_area.widget.configure_mock(
+        return_value=widget)
     app.ui.plot_tab_area.indexOf.return_value = -1
+    app.plotcanvas3d = None
     return app
 
 

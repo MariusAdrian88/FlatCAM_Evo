@@ -325,21 +325,7 @@ def app_escape(ui, key):
 
 
 def app_toggle_plot(ui, key):
-    for select in ui.app.collection.get_selected():
-        try:
-            select.ui.plot_cb.toggle()
-        except RuntimeError:
-            # the UI of the object was deleted by Qt; rebuild it, then change the option and plot
-            # directly because not all objects connect the plot checkbox in set_ui()
-            select.set_ui(select.ui_type(app=ui.app))
-            select.muted_ui = True
-            select.obj_options['plot'] = not select.obj_options['plot']
-            select.muted_ui = False
-            kind = ui.app.options.get("cncjob_plot_kind", "all") if select.kind == 'cncjob' else None
-            if not select.show_plotted_shapes(select.obj_options['plot'], kind=kind):
-                select.plot(kind=kind) if kind else select.plot()
-        QtWidgets.QApplication.processEvents()
-    ui.app.collection.update_view()
+    ui.app.toggle_plots(ui.app.collection.get_selected())
     ui.app.delete_selection_shape()
 
 

@@ -415,7 +415,7 @@ class GrblConsole(QtWidgets.QWidget):
         self._selected_lines = set()
         self._selection_anchor = None
         self._progress_selections = []
-        # the whole dock content (header, jog block, pages) scrolls as one under a short dock
+        # the header, jog block and pages scroll together; the emergency-stop footer stays visible
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.scroll_area = QtWidgets.QScrollArea()
@@ -423,7 +423,8 @@ class GrblConsole(QtWidgets.QWidget):
         self.scroll_area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.scroll_area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll_area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        outer.addWidget(self.scroll_area)
+        outer.addWidget(self.scroll_area, 1)
+        self._footer_widget = None
         self._content = QtWidgets.QWidget()
         self.scroll_area.setWidget(self._content)
         lay = QtWidgets.QVBoxLayout(self._content)
@@ -447,7 +448,7 @@ class GrblConsole(QtWidgets.QWidget):
         self.jog_collapse_button.setCheckable(True)
         self.jog_collapse_button.setAutoRaise(True)
         self.jog_collapse_button.setArrowType(QtCore.Qt.ArrowType.DownArrow)
-        self.jog_collapse_button.setToolTip(_("Collapse or expand the jog controls. Tab does the same."))
+        self.jog_collapse_button.setToolTip(_("Collapse or expand the jog controls."))
         jog_title_row.addWidget(self.jog_collapse_button)
         jog_title_row.addWidget(QtWidgets.QLabel(_("Jog")), 1)
         jog_block_lay.addLayout(jog_title_row)
@@ -567,13 +568,25 @@ class GrblConsole(QtWidgets.QWidget):
         """Put the widget in the fixed header above the pages; a previous header widget is deleted."""
         if widget is None or widget is self._header_widget:
             return
-        old = self._header_widget
-        if old is not None:
-            self._header_lay.removeWidget(old)
-            old.setParent(None)
-            old.deleteLater()
+        self._discard(self._header_lay, self._header_widget)
         self._header_widget = widget
         self._header_lay.addWidget(widget)
+
+    def set_footer(self, widget):
+        """Mount the emergency-stop button below the scroll area, replacing an older UI's button."""
+        if widget is None or widget is self._footer_widget:
+            return
+        self._discard(self.layout(), self._footer_widget)
+        self._footer_widget = widget
+        self.layout().addWidget(widget)
+
+    @staticmethod
+    def _discard(layout, widget):
+        """Take a mounted widget out of its layout and delete it (None: nothing to do)."""
+        if widget is not None:
+            layout.removeWidget(widget)
+            widget.setParent(None)
+            widget.deleteLater()
 
     def set_jog_block(self, widget):
         """Put the jog widget in the fixed jog block; a previous one is deleted. The collapsed state is read from
@@ -616,9 +629,6 @@ class GrblConsole(QtWidgets.QWidget):
 
     def expand_jog(self):
         self.jog_collapse_button.setChecked(False)
-
-    def collapse_jog(self):
-        self.jog_collapse_button.setChecked(True)
 
     def set_page(self, key, title, widget):
         """Mount a page under its key; a page with the same key is replaced at its position (and stays current).
@@ -713,15 +723,14 @@ class GrblConsole(QtWidgets.QWidget):
         self.set_page_enabled('console', enabled)
 
     def clear_mounted(self):
-        """The Sender UI that mounted the header, the jog block, the command row and the camera and overrides pages
+        """The Sender UI that mounted the header, footer, jog block, command row and camera and overrides pages
         is gone: remove them, so no click reaches a widget of the deleted UI. The Program and Console pages belong
         to the dock and stay."""
         self._stop_continuous_jog()
-        if self._header_widget is not None:
-            self._header_lay.removeWidget(self._header_widget)
-            self._header_widget.setParent(None)
-            self._header_widget.deleteLater()
-            self._header_widget = None
+        self._discard(self.layout(), self._footer_widget)
+        self._footer_widget = None
+        self._discard(self._header_lay, self._header_widget)
+        self._header_widget = None
         if self._jog_widget is not None:
             self._jog_body_lay.removeWidget(self._jog_widget)
             self._jog_widget.setParent(None)

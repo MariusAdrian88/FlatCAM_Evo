@@ -380,28 +380,85 @@ class TestShapeGroupVisibility(unittest.TestCase):
 
 class TestShowPlottedShapes(unittest.TestCase):
 
-    def test_after_full_plot(self):
-        from appGUI.VisPyVisuals import ShapeGroup
-        from appObjects.AppObjectTemplate import FlatCAMObj
+    def test_toggle_of_a_cncjob_shows_and_hides_its_shapes(self):
+        from appGUI.VisPyVisuals import ShapeGroup, TextCollectionVisual, TextGroup
+        from appHandlers.appPlotManager import AppPlotManager
+        from tests.helpers_objects import make_app_0b
+        from tests.test_cncjob_export_gcode import _ui_job
 
+        app = make_app_0b()
+        app.clear_pool = Mock()
+        app.resource_location = 'assets/resources'
+        app.version = app.version_date = app.version_name = 'test'
+        app.dec_format = round
+        app.delete_selection_shape = Mock()
+        app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+        obj = _ui_job(app)
         collection = _new_collection()
-        obj = SimpleNamespace(app=SimpleNamespace(), shapes=ShapeGroup(collection), _full_plot_sig=None)
-        for name in ('_shapes_signature', '_has_full_plot', 'mark_full_plot', 'show_plotted_shapes', 'bring_to_top'):
-            setattr(obj, name, getattr(FlatCAMObj, name).__get__(obj))
-        _add_squares(obj.shapes, 4)
-        obj.shapes.redraw()
+        obj.shapes = ShapeGroup(collection)
+        obj.zone_shapes = ShapeGroup(collection)
+        obj.text_col = TextCollectionVisual()
+        obj.annotation = TextGroup(obj.text_col)
+        obj.tools[1]['gcode_parsed'] = make_paths(4)
+        obj.ui.annotation_cb.setChecked(True)
+        app.collection.get_selected.return_value = [obj]
+        app.collection.get_active.return_value = obj
+        app.plotcanvas.shape_collection = collection
+        manager = AppPlotManager(app)
 
-        def flags():
-            return [collection.data[k]['visible'] for k in obj.shapes._indexes]
+        def check_visible(visible):
+            collection.flush()
+            self.assertEqual([collection.data[k]['visible'] for k in obj.shapes._indexes], [visible] * 4)
+            self.assertEqual(collection._top_line.visible, visible)
+            self.assertEqual(obj.obj_options['plot'], visible)
+            self.assertEqual(obj.ui.plot_cb.isChecked(), visible)
 
-        buffers = {k: collection.data[k]['mesh_vertices'] for k in obj.shapes._indexes}
-        obj.mark_full_plot()
-        self.assertTrue(obj.show_plotted_shapes(False))
-        self.assertEqual(flags(), [False] * 4)
-        self.assertTrue(obj.show_plotted_shapes(True))
-        self.assertEqual(flags(), [True] * 4)
-        for key, vertices in buffers.items():
-            self.assertIs(collection.data[key]['mesh_vertices'], vertices)
+        # a job of a loaded project: hidden and never plotted; the first enable shows its cuts
+        obj.obj_options['plot'] = False
+        obj.ui.plot_cb.setChecked(False)
+        manager.toggle_plots([obj])
+        self.assertEqual(len(obj.shapes._indexes), 4)
+        check_visible(True)
+
+        # a plotted job: the context menu and the selected-plots actions hide and show it again
+        for action in (manager.toggle_plots, lambda objs: manager.on_disable_sel_plots()):
+            action([obj])
+            check_visible(False)
+            manager.on_enable_sel_plots()
+            check_visible(True)
+        manager.toggle_plots([obj])
+        check_visible(False)
+        self.assertFalse(obj.text_col.visible and obj.text_col.text)
+
+        # the plot checkbox click and the Space key use the same path; none of them zooms; the tool checkboxes follow
+        from PyQt6 import QtCore, QtWidgets
+        from appGUI.shortcut_actions import app_toggle_plot
+        app.set_plot_visibility = manager.set_plot_visibility
+        app.toggle_plots = manager.toggle_plots
+        app.on_zoom_fit = Mock()
+        app.plots_updated = Mock()
+        table = obj.ui.exc_cnc_tools_table if obj.obj_options['type'].lower() == "excellon" else obj.ui.cnc_tools_table
+        table.setRowCount(2)
+        for row in range(2):
+            table.setCellWidget(row, 6, QtWidgets.QCheckBox())
+        tool_cbs = obj._tool_plot_checkboxes()
+        self.assertEqual(len(tool_cbs), 2)
+
+        def click_plot_checkbox(flag):
+            with QtCore.QSignalBlocker(obj.ui.plot_cb):
+                obj.ui.plot_cb.setChecked(flag)
+            obj.on_plot_cb_click()
+
+        for show in (True, False, True):
+            click_plot_checkbox(show)
+            check_visible(show)
+            self.assertEqual([cb.isChecked() for cb in tool_cbs], [show] * len(tool_cbs))
+        for show in (False, True):
+            app_toggle_plot(SimpleNamespace(app=app), 'Space')
+            check_visible(show)
+            self.assertEqual([cb.isChecked() for cb in tool_cbs], [show] * len(tool_cbs))
+        app.on_zoom_fit.assert_not_called()
+        app.plots_updated.emit.assert_not_called()
 
 
 class TestHiddenObjectAnnotation(unittest.TestCase):
@@ -423,6 +480,51 @@ class TestHiddenObjectAnnotation(unittest.TestCase):
         FlatCAMObj.visible.fset(obj, True)
         self.assertTrue(texts.data[0]['visible'])
         self.assertEqual(list(texts.text), ['1', '2'])
+
+    def test_show_keeps_the_laid_out_text_until_the_annotations_change(self):
+        # A new text makes VisPy lay out all the glyphs again (a GUI freeze for a big job): an unchanged job shows
+        # its text again; new labels, a new plot or a new color give a new text.
+        from appGUI.VisPyVisuals import TextCollectionVisual, TextGroup
+        from appObjects.AppObjectTemplate import FlatCAMObj
+        from camlib import CNCjob
+        options = {'cncjob_annotation_fontsize': 9, 'cncjob_annotation_fontcolor': '#990000', 'global_theme': 'light'}
+        maker = SimpleNamespace(_app_option=options.get, app=SimpleNamespace(log=Mock()))
+        texts = TextCollectionVisual()
+        app = SimpleNamespace(log=Mock(), worker_task=SimpleNamespace(emit=lambda job: job['fcn'](*job['params'])))
+
+        class Job(SimpleNamespace):
+            def __getattr__(self, name):    # the state of the shown text is not set yet
+                return None
+
+        job = Job(app=app, text_col=texts, annotation=TextGroup(texts), obj_options={'plot': True},
+                  shapes=ShapeGroup(_new_collection()),
+                  annotations_dict={0.2: {'pos': [(0, 0), (1, 1)], 'text': ['1', '2']}})
+        layouts = []
+        set_text = job.annotation.set
+        job.annotation.set = lambda **kw: (layouts.append(kw['text']), set_text(**kw))[1]
+
+        def show():
+            CNCjob.plot_annotations(maker, job, visible=False)
+            CNCjob.plot_annotations(maker, job, visible=True)
+            self.assertTrue(texts.visible)
+            return texts.text
+
+        self.assertEqual(list(show()), ['1', '2'])
+        self.assertEqual(len(layouts), 1)
+        show()
+        self.assertEqual(len(layouts), 1)    # an unchanged job is not laid out again
+
+        job.annotations_dict[0.2]['pos'].append((2, 2))
+        job.annotations_dict[0.2]['text'].append('3')
+        self.assertEqual(list(show()), ['1', '2', '3'])
+        job.annotations_dict = {0.2: {'pos': [(5, 5)], 'text': ['1']}}
+        self.assertEqual(list(show()), ['1'])
+        options['cncjob_annotation_fontcolor'] = '#000099'
+        show()
+        self.assertEqual(texts.data[job.annotation._index]['color'], '#000099')
+        # a plugin hid the object (FlatCAMObj.visible): its text comes back on the next show
+        FlatCAMObj.visible.fset(job, False)
+        self.assertEqual(list(show()), ['1'])
 
 
 # ======================================================================
@@ -1836,3 +1938,60 @@ def test_fit_view_uses_the_bounds_of_a_pending_deferred_redraw(blocking):
     rect = canvas.view.camera.rect
     assert (rect.left, rect.bottom, rect.right, rect.top) == pytest.approx((-2.0, -2.0, 102.0, 102.0))
     assert not canvas.shape_collection.update_lock.locked()
+
+
+@pytest.mark.parametrize('anchor_x,anchor_y', [('center', 'center'), ('left', 'top'), ('right', 'bottom')])
+def test_label_layout_matches_the_vispy_layout(monkeypatch, anchor_x, anchor_y):
+    # The CNCJob path numbers are laid out for all the labels at once (VisPy lays out one label at a time: 1.3 s for
+    # 20000 labels). The glyph quads must stay the same, with the kerning and the anchors.
+    import vispy.visuals.text.text as vispy_text
+    import appGUI.VisPyVisuals as VV
+    rng = np.random.default_rng(3)
+    chars = '0123456789AVTo-ÅÉÑŐjgpqy '
+
+    class Font:
+        ratio, slop = 2.0, 1.5
+
+        def __init__(self):
+            self.glyphs = {c: {'offset': tuple(rng.uniform(-3, 12, 2)), 'size': tuple(rng.uniform(1, 14, 2)),
+                               'texcoords': tuple(rng.random(4)), 'advance': float(rng.uniform(4, 16)),
+                               'kerning': {p: float(rng.uniform(-2, 1)) for p in 'AVTo1'}} for c in chars}
+
+        def __getitem__(self, char):
+            return self.glyphs[char]
+
+    canvas = SimpleNamespace(context=SimpleNamespace(flush_commands=lambda: None, get_viewport=lambda: None))
+    monkeypatch.setattr(vispy_text.context, 'get_current_canvas', lambda: canvas)
+    font = Font()
+    # characters above and below the reference characters of the vertical alignment
+    font.glyphs['-'].update(offset=(1.0, -30.0), size=(4.0, 6.0))
+    font.glyphs['V'].update(offset=(1.0, 40.0), size=(9.0, 12.0))
+    labels = ['1', '42', '', 'AVTo', 'To-1', '1234567890', 'gjy', 'V'] + [str(i) for i in range(95, 130)]
+    expected = np.concatenate([vispy_text._text_to_vbo(t, font, anchor_x, anchor_y, 7.0, 1.2) for t in labels])
+    got = VV._labels_to_vbo(labels, font, anchor_x, anchor_y, 7.0)
+    np.testing.assert_allclose(got['a_position'], expected['a_position'], rtol=1e-5, atol=1e-5)
+    np.testing.assert_array_equal(got['a_texcoord'], expected['a_texcoord'])
+    # a label with a line break keeps the VisPy layout
+    assert VV._labels_to_vbo(['1\n2'], font, anchor_x, anchor_y, 7.0) is None
+
+
+def test_deferred_redraw_asks_the_gui_thread_for_a_repaint():
+    # The updater thread sets the new buffers; its canvas update requests are lost while the GUI thread paints (the
+    # first enable of a hidden CNCJob of an opened project showed only the annotations). The repaint request must
+    # come from the GUI thread.
+    import threading
+    import time
+    from appGUI.VisPyVisuals import ShapeCollectionVisual
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    collection = ShapeCollectionVisual(linewidth=1, layers=3, pool=None, deferred=True,
+                                       fcoptions={"global_graphic_engine_3d_no_mp": True})
+    callers = []
+    collection.update = lambda *a, **k: callers.append(threading.current_thread())
+    _add_squares(collection, 3)
+    collection.redraw()
+    end = time.time() + 5
+    while threading.main_thread() not in callers and time.time() < end:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.01)
+    assert collection._lines[1]._pos is not None and len(collection._lines[1]._pos) > 0
+    assert threading.main_thread() in callers

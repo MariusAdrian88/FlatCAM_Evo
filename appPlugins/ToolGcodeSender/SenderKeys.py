@@ -77,7 +77,8 @@ def actions():
         sc('jog_a_minus', _("Jog A-"), ',', _jog('aminus')),
         sc('hold_resume', _("Hold / Resume"), 'Space', _pressed(_hold_resume)),
         sc('stop', _("Stop"), 'Esc', _pressed(lambda tool: tool.on_stream_stop())),
-        sc('jog_block', _("Show or hide the jog block"), 'Tab', _pressed(lambda tool: tool.toggle_jog_page())),
+        # Keep the stored action id so existing custom key bindings continue to work.
+        sc('jog_block', _("Show or hide the machine panel"), 'Tab', _pressed(lambda tool: tool.toggle_machine_panel())),
         sc('start', _("Start"), '', _pressed(lambda tool: tool.on_start())),
         sc('next_block', _("Next block"), '', _pressed(lambda tool: tool.on_next_block())),
         sc('home', _("Home"), '', _pressed(lambda tool: tool.on_grbl_homing())),

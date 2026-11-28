@@ -9,6 +9,7 @@ from appHandlers.appHistory import history_of
 from appEditors.grb_plugins.GrbCommon import (gerber_steps, gerber_quad, stored_quad_candidates, DrawToolUtilityShape,
                                                    DrawToolShape, DrawTool, ShapeToolEditorGrb, numeric_aperture_codes)
 from appCommon.clipper_ops import MIN_SHAPES as CLIPPER_MIN_SHAPES, boolean_geometry as clipper_boolean
+from appCommon.Common import invert_hex_color
 from appCommon.ExclusionZones import copy_zones, map_zones
 from appParsers.clipper_fuse import fuse_parts
 
@@ -7708,13 +7709,7 @@ class AppGerberEditor(QtCore.QObject):
             return orig_color
 
         # in the "dark" theme we invert the color
-        lowered_color = orig_color.lower()
-        group1 = "#0123456789abcdef"
-        group2 = "#fedcba9876543210"
-        # create color dict
-        color_dict = {group1[i]: group2[i] for i in range(len(group1))}
-        new_color = ''.join([color_dict[j] for j in lowered_color])
-        return new_color
+        return invert_hex_color(orig_color)
 
     def get_sel_color(self):
         return self.app.options.get(

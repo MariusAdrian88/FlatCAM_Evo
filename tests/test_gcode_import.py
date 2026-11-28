@@ -535,6 +535,50 @@ def test_native_transforms_keep_the_toolchange_and_end_positions(transform):
         assert w['X'] == pytest.approx(ex) and w['Y'] == pytest.approx(ey)
 
 
+def test_native_offset_keeps_string_positions_of_a_loaded_project_and_the_machine_start_in_the_plot():
+    # after a project load the positions are strings ('5,6'): the tool change and end moves still stay
+    text = "G21 G90\nG00 X5 Y6\nM6\nG00 X1 Y2\nG1 Z-0.1 F50\nG1 X3 Y4 F100\nG00 Z5\nG00 X-7 Y8\n"
+    job = _native_job(text)
+    job.xy_toolchange = '5.0,6.0'
+    job.xy_end = '(-7, 8)'
+    job.offset((10, 20))
+    lines = _native_text(job).splitlines()
+    assert (_native_words(lines[1])['X'], _native_words(lines[1])['Y']) == pytest.approx((5, 6))
+    assert (_native_words(lines[7])['X'], _native_words(lines[7])['Y']) == pytest.approx((-7, 8))
+    assert (_native_words(lines[3])['X'], _native_words(lines[3])['Y']) == pytest.approx((11, 22))
+    # the plot is parsed again (kept lines): its first travel still starts at the machine start (0, 0)
+    first = job.tools[1]['gcode_parsed'][0]['geom']
+    assert first.coords[0][:2] == pytest.approx((0, 0)) and (5, 6) in [c[:2] for c in first.coords]
+    # without kept lines the plot follows the matrix, except the start point of the first travel
+    job = _native_job("G21 G90\nG00 X2 Y3\nG1 Z-0.1 F50\nG1 X4 Y3 F100\n")
+    job.tools[1]['gcode_parsed'].insert(0, {'geom': shapely.geometry.LineString([(0, 0), (2, 3)]), 'kind': ['T', 'F']})
+    job.offset((10, 20))
+    first = job.tools[1]['gcode_parsed'][0]['geom']
+    assert first.coords[0][:2] == pytest.approx((0, 0)) and first.coords[-1][:2] == pytest.approx((12, 23))
+
+
+def test_native_convert_units_scales_string_positions_of_a_loaded_project():
+    job = _native_job("G20\nG1 X1 Y2 F10\n")
+    job.units = 'IN'
+    job.xy_toolchange = '5.0,6.0'
+    job.xy_end = '(-7, 8)'
+    job.convert_units('MM')
+    assert job.xy_toolchange == pytest.approx([127.0, 152.4])
+    assert job.xy_end == pytest.approx([-177.8, 203.2])
+
+
+def test_imported_offset_keeps_the_park_moves_and_moves_the_approach_and_the_cuts():
+    text = ("G21 G90\nG00 X0 Y0\nG00 X2 Y3\nG01 Z-0.1 F50\nG01 X4 Y3 F100\nG00 Z5\n"
+            "G00 X0 Y0\nG00 X5 Y200\nM05\n")
+    job = _native_job(text)
+    job.gcode_imported = True
+    job.offset((10, 20))
+    lines = job.tools[1]['gcode'].splitlines()
+    xy = [(_native_words(ln).get('X'), _native_words(ln).get('Y')) for ln in lines]
+    assert xy[1] == pytest.approx((0, 0)) and xy[6] == pytest.approx((0, 0)) and xy[7] == pytest.approx((5, 200))
+    assert xy[2] == pytest.approx((12, 23)) and xy[4] == pytest.approx((14, 23))
+
+
 _SQUARE_TWO_PASSES = (
     "G21 G90\nG00 Z1\nG00 X0 Y0\nG01 Z-0.1 F50\nG01 X4 Y0 F100\nG01 X4 Y4\nG01 X0 Y4\nG01 X0 Y0\nG00 Z1\n"
     "G00 X0 Y0\nG01 Z-0.2 F50\nG01 X4 Y0 F100\nG01 X4 Y4\nG01 X0 Y4\nG01 X0 Y0\nG00 Z5\nG00 X0 Y0\nM05\n"

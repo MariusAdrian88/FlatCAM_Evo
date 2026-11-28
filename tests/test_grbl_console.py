@@ -943,6 +943,11 @@ class TestDockedJogPage(unittest.TestCase):
     def console(self):
         return self.dock.widget()
 
+    def show_jog_page(self):
+        self.dock.show()
+        self.dock.raise_()
+        self.console().expand_jog()
+
     def test_dock_is_visible_after_run_and_follows_the_machine_panel_checkbox(self):
         cb = self.tool.ui.console_cb
         self.assertTrue(self.dock.isVisible())
@@ -1026,27 +1031,20 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool.on_plugin_cleanup()
         self.assertFalse(self.dock.isVisible())
 
-    def test_tab_shortcut_shows_the_block_and_collapses_it(self):
+    def test_tab_shortcut_toggles_the_panel_without_changing_the_jog_section(self):
+        from appPlugins.ToolGcodeSender import SenderKeys
+
         self.connect(DockJogFake())
-        console = self.console()
-        self.dock.hide()
-        for unused in range(2):
-            self.tool.show_jog_page()
-            self.assertTrue(self.dock.isVisible())
-            self.assertTrue(console.jog_block_visible())
-        self.tool.toggle_jog_page()
+        action = next(action for action in SenderKeys.actions() if action.default == 'Tab')
+        self.show_jog_page()
+        action.run(self.tool, True)
+        self.assertFalse(self.dock.isVisible())
+        action.run(self.tool, True)
         self.assertTrue(self.dock.isVisible())
-        self.assertFalse(console.jog_block_visible())
-        self.tool.toggle_jog_page()
-        self.assertTrue(console.jog_block_visible())
-        self.dock.hide()
-        self.tool.toggle_jog_page()
-        self.assertTrue(self.dock.isVisible())
-        self.assertTrue(console.jog_block_visible())
 
     def test_jog_pad_is_visible_with_the_program_page_current(self):
         console = self.console()
-        self.tool.show_jog_page()
+        self.show_jog_page()
         console.show_page('program')
         _qapp.processEvents()
         self.assertTrue(self.tool.ui.jog_wdg.isVisible())
@@ -1060,11 +1058,13 @@ class TestDockedJogPage(unittest.TestCase):
                        zero.grbl_zero_all_button, ui.spindle_button):
             self.assertFalse(button.isVisible(), button)
         self.assertTrue(zero.grbl_homing_button.isVisible())
+        self.assertEqual(zero.grbl_homing_button.text(), 'All')
+        self.assertTrue(all(button.isHidden() for button in ui.axis_home_buttons.values()))
         # the full workflow: all of them inside the dock, with the Program page current
         self.tool._camera_public_mode = False
         with patch('appPlugins.Common.levelling_core.ShapeCollection'):
             self.tool.set_tool_ui()
-        self.tool.show_jog_page()
+        self.show_jog_page()
         console = self.console()
         console.show_page('program')
         _qapp.processEvents()
@@ -1080,7 +1080,7 @@ class TestDockedJogPage(unittest.TestCase):
         port = DockJogFake()
         self.connect(port)
         self.tool.ui.continuous_jog_cb.setChecked(True)
-        self.tool.show_jog_page()
+        self.show_jog_page()
         console = self.console()
         button = self.tool.ui.jog_wdg.jog_right_button
         QtTest.QTest.mousePress(button, QtCore.Qt.MouseButton.LeftButton)
@@ -1641,7 +1641,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
         self.tool.ui.jog_step_entry.set_value(1.5)
         self.tool.ui.jog_fr_entry.set_value(200)
-        self.tool.show_jog_page()
+        self.show_jog_page()
         QtTest.QTest.mouseClick(self.tool.ui.jog_wdg.jog_right_button,
                                 QtCore.Qt.MouseButton.LeftButton)
         _qapp.processEvents()
@@ -1737,7 +1737,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool.ui.jog_fr_entry.set_value(120)
         self.tool.ui.jog_step_entry.set_value(1)
         self.tool.ui.continuous_jog_cb.setChecked(True)
-        self.tool.show_jog_page()
+        self.show_jog_page()
         self.window.activateWindow()
         if _qapp.platformName() == 'offscreen':
             # Offscreen has no desktop activation; model the held jog's active application.
@@ -1760,7 +1760,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(DockJogFake())
         self.tool._plugin_active = True
         self.app.ui.notebook.setCurrentWidget(self.app.ui.plugin_tab)
-        self.tool.show_jog_page()
+        self.show_jog_page()
         self.addCleanup(shortcuts.registry().set_key, 'sender.jog_x_plus', 'Right')
         with patch.object(self.tool, 'on_grbl_jog') as jog:
             self.assertTrue(self.send_key(self.dock, Key.Key_Right)[0])
@@ -1903,7 +1903,7 @@ class TestDockedJogPage(unittest.TestCase):
                 if exit_name == 'hide':
                     self.dock.hide()
                 elif exit_name == 'collapse':
-                    self.console().collapse_jog()
+                    self.console().jog_collapse_button.setChecked(True)
                 elif exit_name == 'close':
                     self.dock.close()
                 elif exit_name == 'focus':
@@ -2009,7 +2009,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(port)
         self.tool.ui.jog_fr_entry.set_value(150)
         self.tool.ui.continuous_jog_cb.setChecked(True)
-        self.tool.show_jog_page()
+        self.show_jog_page()
         button = self.tool.ui.jog_wdg.jog_right_button
 
         def press():
@@ -2044,7 +2044,7 @@ class TestDockedJogPage(unittest.TestCase):
 
         self.dock.show()
         press()
-        self.console().collapse_jog()
+        self.console().jog_collapse_button.setChecked(True)
         self.assertEqual(port.stopped, 3)
         self.assertIsNone(self.tool._continuous_jog)
         release_op()
@@ -2067,7 +2067,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(port)
         self.tool.ui.continuous_jog_cb.setChecked(True)
         press()
-        self.tool.ui.jog_stop_button.click()
+        self.tool.ui.estop_dock_button.click()
         _qapp.processEvents()
         self.assertEqual(port.stopped, 6)
         self.assertIn(b'!', port.written)

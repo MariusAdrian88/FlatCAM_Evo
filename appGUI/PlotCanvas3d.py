@@ -192,6 +192,7 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         self.shape_collections = []
         # A material preview can fit its own bounds instead of the machine workspace.
         self.content_bounds = None
+        self._last_fit = (None, None)
 
         # deferred: the redraws of a burst of object plots are joined into one rebuild
         self.shape_collection = self.new_shape_collection(
@@ -211,6 +212,7 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         self.view.events.resize.connect(self.on_view_resize)
         self.context_menu = self.create_context_menu()
         self.graph_event_connect('mouse_release', self.on_mouse_release)
+        self.graph_event_connect('key_press', self.on_fit_key)
         hold_gc_during_drag(self)
         self._camera_reference = 'lmb'
         self.camera_reference = camera_reference
@@ -229,13 +231,17 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         return menu
 
     def on_fit_view(self):
-        sender = getattr(self.fcapp, 'grbl_sender_tool', None)
-        view = getattr(sender, 'view3d', None)
-        if self.content_bounds is None and view is not None and view.canvas is self:
-            sender.on_fit_view()
-        else:
-            self.view.camera.set_view('iso')
+        self.view.camera.set_view('iso')
+        self.fit_view()
+
+    def on_fit_key(self, event):
+        key = event.native
+        if key is None or key.isAutoRepeat():
+            return
+        binding = shortcuts.registry().key('app.zoom_fit')
+        if binding and shortcuts.combination_text(key.key(), key.modifiers()) == binding:
             self.fit_view()
+            event.handled = True
 
     def set_context_menu(self, menu):
         """Replace the current QMenu."""
@@ -455,19 +461,19 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
     def _scene_corners(self, rect=None):
         if rect is not None:
             return np.array(list(product((rect.left, rect.right), (rect.bottom, rect.top), (0,))))
-        if self.content_bounds is not None:
-            return np.array(list(product(*zip(*self.content_bounds))))
-        bounds = np.array([(0, 0, 0), (*self.workspace_size, 0)], dtype=float)
-        # the bounds need the buffers of the deferred redraws
-        self.shape_collection.flush()
+        bounds = self.content_bounds
+        decorations = frozenset(id(node) for node in (self.grid, self.workspace_line, self.xaxis, self.yaxis,
+                                                      self.xyz_axis, self.c, self.text_collection))
         nodes = list(self.view.scene.children)
         while nodes:
             node = nodes.pop()
-            if not node.visible:
+            if not node.visible or id(node) in decorations or isinstance(node, Text):
                 continue
             nodes.extend(node.children)
             if not hasattr(node, 'bounds'):
                 continue
+            if isinstance(node, ShapeCollection):
+                node.flush()
             # A VisPy Markers visual without data has no bounds and raises in bounds().
             if isinstance(node, MarkersVisual) and node._data is None:
                 continue
@@ -484,12 +490,16 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
             points = points[:, :3] / points[:, 3:]
             points = points[np.isfinite(points).all(axis=1)]
             if len(points):
-                bounds[0] = np.minimum(bounds[0], points.min(axis=0))
-                bounds[1] = np.maximum(bounds[1], points.max(axis=0))
-        return np.array(list(product(*bounds.T)))
+                low, high = points.min(axis=0), points.max(axis=0)
+                bounds = (low, high) if bounds is None else (np.minimum(bounds[0], low), np.maximum(bounds[1], high))
+        if bounds is None:
+            return self._workspace_corners()
+        return np.array(list(product(*zip(*bounds))))
+
+    def _workspace_corners(self):
+        return np.array(list(product((0, self.workspace_size[0]), (0, self.workspace_size[1]), (0,))))
 
     def fit_view(self, rect=None, points=None, margin=None):
-        fit_bounds = rect is not None or points is not None
         width, height = self.view.size
         padding = self.axis_padding
         left, bottom = padding, padding
@@ -508,6 +518,7 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
             if not len(points):
                 return
             points = np.array(list(product(*zip(points.min(axis=0), points.max(axis=0)))))
+        self._last_fit = (points, margin)
         points = camera.transform.imap(points)
         points = points[:, :3] / points[:, 3:]
         lower, upper = points.min(axis=0), points.max(axis=0)
@@ -522,18 +533,14 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         camera.center = center[:3] / center[3]
         camera.fitted_scene_size = units_per_pixel * min(width, height)
         camera.scale_factor = camera.fitted_scene_size
-        camera.maximum_scene_size = camera.fitted_scene_size
-        if fit_bounds:
-            # Fitting a toolpath must still allow zooming out to the full workspace.
-            scene_points = camera.transform.imap(self._scene_corners())
-            scene_points = scene_points[:, :3] / scene_points[:, 3:]
-            scene_size = np.ptp(scene_points, axis=0)
-            camera.maximum_scene_size = max(
-                camera.scale_factor,
-                scene_size[0] / max(1, width - padding - 20) * min(width, height),
-                scene_size[1] / max(1, height - padding - 20) * min(width, height)
-            )
-        camera.maximum_scene_size *= 10
+        # A tight fit must still allow zooming out to the full workspace.
+        scene_points = camera.transform.imap(self._workspace_corners())
+        scene_size = np.ptp(scene_points[:, :3] / scene_points[:, 3:], axis=0)
+        camera.maximum_scene_size = 10 * max(
+            camera.scale_factor,
+            scene_size[0] / max(1, width - padding - 20) * min(width, height),
+            scene_size[1] / max(1, height - padding - 20) * min(width, height)
+        )
         camera._view_modified = False
 
     def on_view_resize(self, event):
@@ -541,7 +548,9 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         center = camera.center
         zoom = camera.scale_factor / camera.fitted_scene_size
         modified = camera._view_modified
-        self.fit_view()
+        # Resizing (including detaching a tab) preserves the last framing target.
+        points, margin = self._last_fit
+        self.fit_view(points=points, margin=margin)
         if modified:
             camera.zoom(zoom)
             camera.center = center

@@ -44,7 +44,8 @@ from appPlugins.ToolGcodeSender import SenderGen, SenderKeys, SenderEstimate, Se
 from appPlugins.Common.grbl.grbl_client import (
     GrblClientMixin, STATUS_POLL, IO_STATUS, IO_STATUS_PERIOD, MONITOR_OPS, is_controller_banner, is_grblhal_banner, is_native_jog_banner,
     stream_lines, StepGate, validate_stream_lines, _GrblProbeAbort, GRBL_RX_BUFFER, GRBL_MAX_LINE)
-from appPlugins.Common.grbl.grbl_protocol import parse_grbl_identity, grbl_capabilities
+from appPlugins.Common.grbl.grbl_protocol import parse_grbl_identity, grbl_capabilities, single_axis_homing_axes
+from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
 from appPlugins.Common.grbl.grbl_messages import code_text
 from appCommon.machine_profile.correct import CorrectionRefused
 from appCommon.machine_profile.facts import active_profile_of
@@ -82,8 +83,10 @@ SENDER_DEV_ENV = 'FLATCAM_SENDER_DEV'
 
 
 def sender_enabled():
-    """:return: True if the G-code Sender can open (development switch FLATCAM_SENDER_DEV=1)."""
-    return os.environ.get(SENDER_DEV_ENV) == '1'
+    """:return: True if the G-code Sender can open (development switch
+    FLATCAM_SENDER_DEV=1 or FLATCAM_SENDER_DEV=true or FLATCAM_SENDER_DEV=yes).
+    """
+    return os.environ.get(SENDER_DEV_ENV, '').strip().lower() in ('1', 'true', 'yes')
 
 
 SENDER_ACTIONS = (
@@ -116,7 +119,7 @@ RAPID_OVERRIDE_BYTES = (b'\x95', b'\x96', b'\x97')
 # The override buttons (ui.ov_buttons) take the action 'override'; ui.jog_wdg takes 'jog' (see _apply_machine_state).
 WIDGET_ACTIONS = {
     'start_button': 'start', 'hold_button': 'hold', 'resume_button': 'resume', 'step_button': 'next_block',
-    'stop_button': 'stop', 'jog_stop_button': 'stop', 'stop_probing_button': 'stop',
+    'stop_button': 'stop', 'stop_probing_button': 'stop',
     'estop_button': 'estop', 'estop_dock_button': 'estop',
     'controller_reset_button': 'reset', 'unlock_button': 'unlock',
     'zero_axs_wdg.grbl_homing_button': 'home',
@@ -491,7 +494,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     def install(self, icon=None, separator=None, **kwargs):
         AppTool.install(self, icon, separator, shortcut='', **kwargs)
 
-    def run(self, toggle=True):
+    def run(self, toggle=True, cncjob=None):
         if self.app.plugin_tab_locked is True or getattr(self.app, 'headless', False) is True:
             return
         if not sender_enabled():
@@ -500,35 +503,27 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
         self.app.defaults.report_usage("ToolGcodeSender()")
 
-        if toggle:
-            # if the splitter is hidden, display it
-            if self.app.ui.splitter.sizes()[0] == 0:
-                self.app.ui.splitter.setSizes([1, 1])
+        if self.app.ui.splitter.sizes()[0] == 0:
+            self.app.ui.splitter.setSizes([1, 1])
 
-            # if the Tool Tab is hidden display it, else hide it but only if the objectName is the same
-            found_idx = None
-            for idx in range(self.app.ui.notebook.count()):
-                if self.app.ui.notebook.widget(idx).objectName() == "plugin_tab":
-                    found_idx = idx
-                    break
-            # show the Tab
-            if not found_idx:
-                try:
-                    self.app.ui.notebook.addTab(self.app.ui.plugin_tab, _("Plugin"))
-                except RuntimeError:
-                    self.app.ui.plugin_tab = QtWidgets.QWidget()
-                    self.app.ui.plugin_tab.setObjectName("plugin_tab")
-                    self.app.ui.plugin_tab_layout = QtWidgets.QVBoxLayout(self.app.ui.plugin_tab)
-                    self.app.ui.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
+        notebook = self.app.ui.notebook
+        found_idx = next((idx for idx in range(notebook.count())
+                          if notebook.widget(idx).objectName() == 'plugin_tab'), -1)
+        try:
+            if found_idx < 0:
+                notebook.addTab(self.app.ui.plugin_tab, _("Plugin"))
+        except RuntimeError:
+            self.app.ui.plugin_tab = QtWidgets.QWidget()
+            self.app.ui.plugin_tab.setObjectName("plugin_tab")
+            self.app.ui.plugin_tab_layout = QtWidgets.QVBoxLayout(self.app.ui.plugin_tab)
+            self.app.ui.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
+            self.app.ui.plugin_scroll_area = VerticalScrollArea()
+            self.app.ui.plugin_tab_layout.addWidget(self.app.ui.plugin_scroll_area)
+            notebook.addTab(self.app.ui.plugin_tab, _("Plugin"))
 
-                    self.app.ui.plugin_scroll_area = VerticalScrollArea()
-                    self.app.ui.plugin_tab_layout.addWidget(self.app.ui.plugin_scroll_area)
-                    self.app.ui.notebook.addTab(self.app.ui.plugin_tab, _("Plugin"))
-                # focus on Tool Tab
-                self.app.ui.notebook.setCurrentWidget(self.app.ui.plugin_tab)
-
+        if toggle and found_idx >= 0:
             try:
-                if self.app.ui.plugin_scroll_area.widget().objectName() == self.pluginName and found_idx:
+                if self.app.ui.plugin_scroll_area.widget().objectName() == self.pluginName:
                     # if the Tool Tab is not focused, focus on it
                     if not self.app.ui.notebook.currentWidget() is self.app.ui.plugin_tab:
                         # focus on Tool Tab
@@ -547,19 +542,21 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         return
             except AttributeError:
                 pass
-        else:
-            if self.app.ui.splitter.sizes()[0] == 0:
-                self.app.ui.splitter.setSizes([1, 1])
-
         self._kept_across_reset = False
         self._camera_public_mode = True
         self._plugin_active = True
         self._sync_console_filter()
         super().run()
         self.set_tool_ui()
+        supported = self._is_supported_target(cncjob)
+        if supported:
+            self.ui.object_combo.set_value(cncjob.obj_options['name'])
         self.show_console_if_wanted()
+        if supported:
+            self._console().show_page('program')
+        self._schedule_3d_preview()
 
-        self.app.ui.notebook.setTabText(2, self.pluginName)
+        notebook.setTabText(notebook.indexOf(self.app.ui.plugin_tab), self.pluginName)
         self._fit_notebook_width()
         # the layout is polished when the panel is first shown: fit again once the event loop settled
         QtCore.QTimer.singleShot(0, self._fit_notebook_width)
@@ -754,7 +751,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                                    self._on_jog_clicked(button, direction))
         self.ui.continuous_jog_cb.toggled.connect(
             lambda checked: None if checked else self._stop_continuous_jog())
-        self.ui.jog_stop_button.clicked.connect(self.on_stream_stop)
         self.ui.jog_wdg.jog_origin_button.clicked.connect(lambda: self.on_grbl_jog(direction='origin'))
         for button, direction in ((self.ui.jog_wdg.jog_up_left_button, 'xminus_yplus'),
                                   (self.ui.jog_wdg.jog_up_right_button, 'xplus_yplus'),
@@ -773,6 +769,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.zero_axs_wdg.grbl_zeroa_button.clicked.connect(lambda: self.on_grbl_zero(axis='a'))
         self.ui.zero_axs_wdg.grbl_zero_all_button.clicked.connect(lambda: self.on_grbl_zero(axis='all'))
         self.ui.zero_axs_wdg.grbl_homing_button.clicked.connect(self.on_grbl_homing)
+        for axis, button in self.ui.axis_home_buttons.items():
+            button.clicked.connect(lambda checked=False, letter=axis: self._start_homing(letter))
         self.ui.wcs_combo.activated.connect(self.on_wcs_selected)
         self.ui.status_strip.dro.dro_clicked.connect(self.on_dro_clicked)
 
@@ -917,12 +915,12 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             'SOFTWARE emergency-stop request: abort motion, then reset to stop spindle and outputs.\n'
             'Not a replacement for a physical E-stop circuit. Communication failure can prevent hardware response.'))
         self.layout.addWidget(self.ui.estop_button)
-        # the same E-Stop at the bottom of the dock header, visible on every tab
+        # the same E-Stop in the fixed dock footer, outside the scrolling content
         self.ui.estop_dock_button = QtWidgets.QPushButton(self.ui.estop_button.text())
-        self.ui.estop_dock_button.setMinimumHeight(40)
+        self.ui.estop_dock_button.setMinimumHeight(self.ui.estop_button.minimumHeight())
+        self.ui.estop_dock_button.setSizePolicy(self.ui.estop_button.sizePolicy())
         self.ui.estop_dock_button.setStyleSheet(self.ui.estop_button.styleSheet())
         self.ui.estop_dock_button.setToolTip(self.ui.estop_button.toolTip())
-        self.ui.operate_header.layout().addWidget(self.ui.estop_dock_button)
         # the $$ table fills the free height of the Configuration page
         self.ui.configuration = GrblConfiguration(self)
         self.ui.config_tab_layout.addWidget(self.ui.configuration, 1)
@@ -1105,6 +1103,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._camera_refresh_ui()
         self._grbl_set_ui_connected(self._grbl_port_ready())
         self._apply_camera_public_mode()
+        self._reload_console_program(loaded_obj)
 
     def on_object_changed(self):
         # first: a pending levelled Start request is old before the new target is published
@@ -2877,23 +2876,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         else:
             self.on_grbl_jog(direction)
 
-    def toggle_jog_page(self):
-        """Tab while the Sender is the Plugin tab: show the dock with the jog block open; a shown dock collapses or expands the
-        block and stays visible."""
+    def toggle_machine_panel(self):
+        """Toggle the machine panel without changing its page or the jog section's expanded state."""
         dock = self.app.ui.grbl_console_dock
-        console = self._console()
-        if dock.isVisible() and console.jog_block_visible():
-            console.collapse_jog()
+        if dock.isVisible():
+            self.hide_console()
             return
-        self.show_jog_page()
-
-    def show_jog_page(self):
-        """Show the dock and open its jog block without toggling an already visible dock."""
-        dock = self.app.ui.grbl_console_dock
-        console = self._console()
+        self._console()
         dock.show()
         dock.raise_()
-        console.expand_jog()
 
     def on_grbl_jog(self, direction=None, step=None):
         """Jog by the step entry, or by `step` (the web pendant) in the display units; degrees for A."""
@@ -4432,8 +4423,20 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self._camera_new_session('zero')
             self._toolchange_new_session('zero')
 
+    def _single_axis_homing_axes(self):
+        if not self._grbl_connected:
+            return ''
+        if isinstance(self.grbl_ser_port, EcutSenderPort):
+            return self.grbl_ser_port.single_axis_homing_axes()
+        return single_axis_homing_axes(self._grbl_settings, self._grbl_identity, self._grbl_caps)
+
     def on_grbl_homing(self):
+        self._start_homing()
+
+    def _start_homing(self, axis=None):
         if not self._action_ok('home'):
+            return
+        if axis is not None and axis not in self._single_axis_homing_axes():
             return
         self._stop_continuous_jog()
 
@@ -4444,13 +4447,14 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller reset was not confirmed. Press Reset, then Home."))
                 return False
             # a home cycle can take a long time; GRBL answers 'ok' at the end
-            text, status = self._grbl_transact(op, '$H', timeout=120.0)
+            text, status = self._grbl_transact(op, '$H' + (axis or ''), timeout=120.0)
             if status == 'ok' and self._grbl_wait_idle(op):
                 with self._grbl_op_lock:
                     if not self._grbl_active_locked(op) or op.safety_generation != self._grbl_safety_generation:
                         return False
-                    self._grbl_recovery = None
-                    self._homed_this_session = True
+                    if axis is None:
+                        self._grbl_recovery = None
+                        self._homed_this_session = True
                     self.app.inform.emit('[success] %s' % _("Home cycle finished."))
                 return
             if 'alarm' in (text or '').lower() or status in ('timeout', 'port_error'):
@@ -4560,6 +4564,13 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         for path, action in WIDGET_ACTIONS.items():
             widget = operator.attrgetter(path)(ui)
             widget.setEnabled(allowed[action] or widget is held)
+        home_axes = self._single_axis_homing_axes()
+        for axis, button in ui.axis_home_buttons.items():
+            visible = axis in home_axes
+            if button.isHidden() == visible:
+                button.setVisible(visible)
+            if button.isEnabled() != allowed['home']:
+                button.setEnabled(allowed['home'])
         if self.macro_page is not None:
             try:
                 self.macro_page.set_run_enabled(allowed['macro'])
@@ -8041,8 +8052,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self.view3d.probing_shapes.clear(update=True)
 
     def _schedule_3d_preview(self):
-        if self.__dict__.get('_camera_public_mode', False):
-            return
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
         generation = self._preview_generation
 
@@ -8395,6 +8404,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         header = getattr(getattr(self, 'ui', None), 'operate_header', None)
         if isinstance(header, QtWidgets.QWidget):
             console.set_header(header)
+        footer = getattr(getattr(self, 'ui', None), 'estop_dock_button', None)
+        if isinstance(footer, QtWidgets.QWidget):
+            console.set_footer(footer)
         camera_page = getattr(getattr(self, 'ui', None), 'camera_page', None)
         if isinstance(camera_page, QtWidgets.QWidget):
             console.set_page('camera', _("Camera"), camera_page)
@@ -8419,8 +8431,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         return console
 
     def _reload_console_program(self, target_obj):
-        if self.__dict__.get('_camera_public_mode', False):
-            return
         # A running stream keeps its own program and acknowledgement indexes.
         if self.__dict__.get('_simulation') is not None and self._simulation.running:
             return

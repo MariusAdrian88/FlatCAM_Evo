@@ -1316,17 +1316,20 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
     def on_plot_cb_click(self):
         if self.muted_ui:
             return
-        # self.plot()
         self.read_form_item('plot')
+        if self.obj_options['plot']:
+            self.app.set_plot_visibility([self], [])
+        else:
+            self.app.set_plot_visibility([], [self])
 
+    def sync_tool_plot_checkboxes(self, flag):
+        """The plot checkbox of every tool follows the object plot checkbox."""
         self.ui_disconnect()
-        cb_flag = self.ui.plot_cb.isChecked()
-        for row in range(self.ui.tools_table.rowCount() - 2):
-            table_cb = self.ui.tools_table.cellWidget(row, 5)
-            table_cb.setChecked(True) if cb_flag else table_cb.setChecked(False)
-
-        self.ui_connect()
-        self.on_plot_cb_click_table()
+        try:
+            for row in range(self.ui.tools_table.rowCount() - 2):
+                self.ui.tools_table.cellWidget(row, 5).setChecked(flag)
+        finally:
+            self.ui_connect()
 
     def on_plot_cb_click_table(self):
         self.ui_disconnect()

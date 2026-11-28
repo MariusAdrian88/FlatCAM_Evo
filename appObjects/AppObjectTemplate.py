@@ -716,6 +716,9 @@ class FlatCAMObj(QtCore.QObject):
         # a plot that did not use the buffers of the plot before it must not keep them in memory
         self._own_plot = None
 
+    def sync_tool_plot_checkboxes(self, flag):
+        """Set the plot checkbox of every tool row to the object state; objects without a tool table do nothing."""
+
     def show_plotted_shapes(self, visible, kind=None):
         """
         Show or hide the shapes of the last full plot. There is no new tessellation of the geometry,

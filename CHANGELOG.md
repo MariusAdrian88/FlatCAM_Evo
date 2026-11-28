@@ -6,7 +6,29 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
-27.11.2026
+28.11.2026
+
+Canvas and plots:
+
+- fixed: after a project load, the first enable of a hidden CNCJob showed only the annotations; the redraw that the background updater makes now always asks the GUI thread for a repaint
+- changed: one path shows and hides objects on the canvas: the Plot checkbox, the context menu, the Space key and Enable/Disable selected plots; a new plot of a big object runs in the background and does not block the UI; the tool plot checkboxes follow the object in all cases
+- changed: a show or hide of plots does not zoom the view (use Zoom Fit)
+- changed: a show of a CNCJob keeps the laid-out annotation text when the annotations did not change; a new layout of the annotation labels is about 100 times faster (20000 labels: 1.3 s -> 12 ms)
+- changed: 3D view: the Zoom Fit key fits the 3D view; a resize keeps the last fit; the fit takes all visible shapes
+- changed: the Recent files menus show the full path as a tooltip
+
+CNCJob:
+
+- fixed: a move, rotate, skew or mirror of a CNCJob keeps the machine start (the start of the first travel), the toolchange and the end positions in the plot; it moves only the cuts and their approach moves
+- fixed: after a project load, a transform of a CNCJob moved the toolchange and end moves of the G-code, and a units change did not convert the toolchange and end positions
+- changed: a transform of an imported G-code job keeps its park moves (the rapid moves before the first cut, except the approach, and after the last cut)
+
+G-code Sender:
+
+- added: single-axis homing buttons (X, Y, Z, A) below the jog pad, shown when the controller supports it (grblHAL $22 bits 0 and 1, Grbl with the H option, E-Cut with configured home inputs); E-Cut runs $HA
+- changed: the Tab key shows or hides the machine panel; the E-Stop is in a fixed footer of the panel that does not scroll
+- changed: the Sender button of a CNCJob opens the Sender with that job
+- added: Camera registration: a right click on an object entry can delete it
 
 Drilling:
 

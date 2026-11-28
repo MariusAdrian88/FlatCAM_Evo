@@ -177,6 +177,9 @@ class EcutSenderPort:
                                             time.monotonic() + self.JOG_LEASE_SECONDS)
             self._condition.notify_all()
 
+    def single_axis_homing_axes(self):
+        return self._engine.single_axis_homing_axes()
+
     def get_motion_settings(self):
         with self._condition:
             if self._motion_settings_snapshot is None:

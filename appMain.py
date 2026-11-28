@@ -4558,6 +4558,8 @@ class App(QtCore.QObject):
         # Reset menu
         self.ui.recent.clear()
         self.ui.recent_projects.clear()
+        self.ui.recent.setToolTipsVisible(True)
+        self.ui.recent_projects.setToolTipsVisible(True)
 
         # Create menu items for projects
         for recent in self.recent_projects:
@@ -4566,6 +4568,7 @@ class App(QtCore.QObject):
             if recent['kind'] == 'project':
                 try:
                     action = QtGui.QAction(QtGui.QIcon(icons[recent["kind"]]), filename, self)
+                    action.setToolTip(recent['filename'])
 
                     # Attach callback
                     o = make_callback(openers[recent["kind"]], recent['filename'])
@@ -4590,6 +4593,7 @@ class App(QtCore.QObject):
             if recent['kind'] != 'project':
                 try:
                     action = QtGui.QAction(QtGui.QIcon(icons[recent["kind"]]), filename, self)
+                    action.setToolTip(recent['filename'])
 
                     # Attach callback
                     o = make_callback(openers[recent["kind"]], recent['filename'])
@@ -4778,6 +4782,10 @@ class App(QtCore.QObject):
     def disable_plots(self, objects):
         """Facade: delegate to plot_manager."""
         self.plot_manager.disable_plots(objects=objects)
+
+    def set_plot_visibility(self, enabled, disabled):
+        """Facade: delegate to plot_manager."""
+        self.plot_manager.set_plot_visibility(enabled=enabled, disabled=disabled)
 
     def toggle_plots(self, objects):
         """Facade: delegate to plot_manager."""

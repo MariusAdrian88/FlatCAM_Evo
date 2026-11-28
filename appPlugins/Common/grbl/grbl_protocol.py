@@ -545,6 +545,30 @@ def grbl_capabilities(identity):
     }
 
 
+def single_axis_homing_axes(settings, identity, caps):
+    """
+    The axes that a GRBL / grblHAL controller homes one at a time (``$HX`` ...).
+
+    :param settings: dict of the '$$' settings (number -> value; the value may be int, float or a numeric string), or None.
+    :param identity: a dict from parse_grbl_identity(), or None.
+    :param caps: a dict from grbl_capabilities(), or None.
+    :return: the axis letters, '' if single-axis homing is not available.
+    """
+    try:
+        setting = float((settings or {}).get(22))
+    except (TypeError, ValueError):
+        return ''
+    caps = caps or {}
+    if caps.get('grblhal'):
+        # $22 bits 0 and 1 enable homing and single-axis commands respectively.
+        if 0 <= setting < 256 and int(setting) & 3 == 3:
+            return caps.get('axes') or ''
+    elif setting == 1 and 'H' in ((identity or {}).get('opt_flags') or ()):
+        # Legacy Grbl reports HOMING_SINGLE_AXIS_COMMANDS in [OPT:...].
+        return caps.get('axes', 'XYZ') or 'XYZ'
+    return ''
+
+
 # Pn letters of GRBL 1.1 and grblHAL -> display name
 _PIN_NAMES = {'X': 'X Limit', 'Y': 'Y Limit', 'Z': 'Z Limit', 'A': 'A Limit', 'P': 'Probe', 'D': 'Door', 'H': 'Hold',
               'R': 'Reset', 'S': 'Cycle Start', 'E': 'E-stop'}

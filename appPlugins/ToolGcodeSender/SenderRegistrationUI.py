@@ -18,7 +18,7 @@ import builtins
 import logging
 import math
 
-from PyQt6 import QtWidgets, QtCore
+from PyQt6 import QtWidgets, QtCore, QtGui
 from shapely import affinity
 
 from appGUI.GUIElements import FCLabel, FCButton, FCDoubleSpinner
@@ -97,6 +97,8 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         self.objects_list = QtWidgets.QListWidget()
         self.objects_list.setMaximumHeight(70)
         self.objects_list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        self.objects_list.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.objects_list.customContextMenuRequested.connect(self._on_object_context_menu)
         layout.addWidget(self.objects_list)
 
         # buttons above the coordinates: on one row they are wider than the plugin panel
@@ -377,6 +379,45 @@ class SenderRegistrationUI(QtWidgets.QWidget):
                 len(self.registration.objects), ignored), error=True)
         else:
             self._set_message(_("Objects chosen. Pick the first design point."))
+        self._update_buttons()
+
+    def _on_object_context_menu(self, position):
+        if self._busy or self._awaiting is not None:
+            return
+        item = self.objects_list.itemAt(position)
+        if item is None:
+            return
+        row = self.objects_list.row(item)
+        obj = self.registration.objects[row]
+        menu = QtWidgets.QMenu(self)
+        menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        delete_action = menu.addAction(
+            QtGui.QIcon(self.app.resource_location + '/delete32.png'), _("Delete entry"))
+        delete_action.setIconVisibleInMenu(True)
+        delete_action.triggered.connect(lambda: self._remove_object_entry(obj))
+        menu.exec(self.objects_list.viewport().mapToGlobal(position))
+
+    def _remove_object_entry(self, obj):
+        if self._busy or self._awaiting is not None:
+            return
+        row = next((index for index, chosen in enumerate(self.registration.objects) if chosen is obj), None)
+        if row is None:
+            return
+        self._cancel_operation()
+        self._stop_pick()
+        del self.registration.objects[row]
+        self.objects_list.takeItem(row)
+        self.fit = None
+        self.clear_preview()
+        if self.registration.objects:
+            self.registration.invalidate('selection_changed', clear_points=False)
+            self.object_count_label.setText(_("%d object(s) chosen.") % len(self.registration.objects))
+            self._set_message(_("Entry removed. Preview the remaining objects again."))
+        else:
+            self.registration.reset()
+            self.object_count_label.setText(_("No objects chosen."))
+            self._set_message(_("Entry removed. Choose the project objects first."))
+        self.refresh_table()
         self._update_buttons()
 
     def _on_selection_changed(self, *args):

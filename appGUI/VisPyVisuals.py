@@ -11,7 +11,7 @@ from vispy.visuals.gridlines import GridLinesVisual as VisPyGridLinesVisual, _GR
 from vispy.visuals.shaders import Function
 from vispy.scene.visuals import VisualNode, generate_docstring, visuals
 from vispy.visuals.visual import Visual
-from vispy.gloo import set_state, VertexBuffer, IndexBuffer
+from vispy.gloo import set_state, VertexBuffer, IndexBuffer, context
 from vispy.color import Color
 from shapely import Polygon, LineString, LinearRing
 import itertools
@@ -22,6 +22,7 @@ import time
 import numpy as np
 from functools import lru_cache
 from appGUI.VisPyTesselators import GLUTess
+from PyQt6 import QtCore
 
 # set_gl_state() replaces the whole state and set_state() sends only the given keys, so a visual without these
 # draws with the blend of the previous visual (the grid uses 'additive')
@@ -488,6 +489,51 @@ class _DeferredUpdater(object):
 
 
 _deferred_updater = _DeferredUpdater()
+
+
+class _RepaintBridge(QtCore.QObject):
+    """
+    Lives in the GUI thread. The updater thread sets new buffers, but its canvas update requests (QWidget.update()
+    from a foreign thread) are lost while the GUI thread paints: the canvas kept the old picture until the next
+    repaint. The bridge asks for the repaint again from the GUI thread.
+    """
+    repaint = QtCore.pyqtSignal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.repaint.connect(self._on_repaint)
+
+    # a bound slot: the queued call runs in the thread of the bridge (a static method gets a proxy in the thread that
+    # made the connection, the updater thread, which has no event loop)
+    @QtCore.pyqtSlot(object)
+    def _on_repaint(self, collection):
+        try:
+            collection.update()
+        except Exception as e:
+            # a canvas that closed after the update
+            log.debug("VisPyVisuals repaint after a deferred update --> %s" % str(e))
+
+
+_REPAINT_BRIDGE = None
+_REPAINT_BRIDGE_LOCK = threading.Lock()
+
+
+def _repaint_bridge():
+    """The bridge, made on the first call; None without a Qt application."""
+    global _REPAINT_BRIDGE
+    qt_app = QtCore.QCoreApplication.instance()
+    if qt_app is None:
+        return None
+    if _REPAINT_BRIDGE is not None:
+        return _REPAINT_BRIDGE
+    with _REPAINT_BRIDGE_LOCK:
+        if _REPAINT_BRIDGE is None:
+            bridge = _RepaintBridge()
+            if bridge.thread() is not qt_app.thread():
+                # only possible from the thread that made it: here
+                bridge.moveToThread(qt_app.thread())
+            _REPAINT_BRIDGE = bridge
+    return _REPAINT_BRIDGE
 
 
 def stop_deferred_updates():
@@ -1854,6 +1900,9 @@ class ShapeCollectionVisual(CompoundVisual):
         Called by the deferred updater thread.
         """
         self.__update()
+        bridge = _repaint_bridge()
+        if bridge is not None:
+            bridge.repaint.emit(self)
 
     def flush(self):
         """
@@ -1965,6 +2014,11 @@ class TextGroup(object):
         """
         self._index = self._collection.add(**kwargs)
 
+    @property
+    def has_text(self):
+        """True if the group holds a text (set() and no clear() after it)."""
+        return self._index is not None
+
     def clear(self, update=False):
         """
         Removes text from collection, clear index
@@ -2020,6 +2074,108 @@ class TextGroup(object):
             self._collection.redraw()
 
 
+_TEXT_VTYPE = np.dtype([('a_position', np.float32, 2), ('a_texcoord', np.float32, 2)])
+# the control characters that VisPy lays out as line breaks or tabs
+_TEXT_ESCAPES = frozenset(chr(c) for c in (7, 8, 9, 10, 11, 12, 13))
+
+
+def _labels_to_vbo(labels, font, anchor_x, anchor_y, lowres_size):
+    """
+    The glyph quads of many one-line labels, as the concatenated vispy.visuals.text.text._text_to_vbo() of each label,
+    in numpy. VisPy lays out one label at a time in Python and reads the GL viewport for each one: 1.3 s for 20000
+    CNCJob path numbers, in the GUI thread.
+
+    :return: the vertices, or None if a label has a line break or a tab (only the VisPy layout knows them)
+    """
+    joined = ''.join(labels)
+    uniq = sorted(set(joined))
+    if _TEXT_ESCAPES.intersection(uniq):
+        return None
+    n = len(joined)
+    vertices = np.zeros(n * 4, dtype=_TEXT_VTYPE)
+    if n == 0:
+        return vertices
+
+    ratio, slop = 1. / font.ratio, font.slop
+    # font[char] can render a new glyph (SDF) on the GPU, which changes the viewport
+    canvas = context.get_current_canvas()
+    canvas.context.flush_commands()
+    orig_viewport = canvas.context.get_viewport()
+    # as VisPy: these characters set the vertical alignment of every label
+    ascender = descender = 0.
+    for char in 'ÅÉÑŐjgpqy':
+        glyph = font[char]
+        y0 = glyph['offset'][1] * ratio + slop
+        ascender = max(ascender, y0 - slop)
+        descender = min(descender, y0 - glyph['size'][1] + slop)
+    glyphs = [font[c] for c in uniq]
+    if orig_viewport is not None:
+        canvas.context.set_viewport(*orig_viewport)
+
+    off = np.array([g['offset'] for g in glyphs], dtype=np.float64).reshape(-1, 2)
+    size = np.array([g['size'] for g in glyphs], dtype=np.float64).reshape(-1, 2)
+    tex = np.array([g['texcoords'] for g in glyphs], dtype=np.float64).reshape(-1, 4)
+    advance = np.array([g['advance'] for g in glyphs], dtype=np.float64)
+
+    codes = np.frombuffer(joined.encode('utf-32-le'), dtype=np.uint32)
+    idx = np.searchsorted(np.array([ord(c) for c in uniq], dtype=np.uint32), codes)
+    lengths = np.fromiter((len(t) for t in labels), dtype=np.int64, count=len(labels))
+    lengths = lengths[lengths > 0]
+    starts = np.cumsum(lengths) - lengths
+    label_of = np.repeat(np.arange(len(lengths)), lengths)
+
+    # the kerning of a character after the one before it in the same label (one lookup per distinct pair)
+    kern = np.zeros(n)
+    follows = np.ones(n, dtype=bool)
+    follows[starts] = False
+    after = np.flatnonzero(follows)
+    if len(after):
+        pairs = idx[after - 1].astype(np.int64) * len(uniq) + idx[after]
+        distinct, inverse = np.unique(pairs, return_inverse=True)
+        kern_of = np.array([glyphs[p % len(uniq)]['kerning'].get(uniq[p // len(uniq)], 0.) for p in distinct.tolist()])
+        kern[after] = kern_of[inverse.reshape(-1)] * ratio
+
+    move = advance[idx] * ratio + kern
+    before = np.cumsum(move) - move
+    x0 = -slop + (before - before[starts][label_of]) + off[idx, 0] * ratio + kern
+    y0 = off[idx, 1] * ratio + slop
+    x1 = x0 + size[idx, 0]
+    y1 = y0 - size[idx, 1]
+
+    width = np.add.reduceat(move, starts)
+    label_asc = np.maximum(np.maximum.reduceat(y0 - slop, starts), ascender)
+    label_desc = np.minimum(np.minimum.reduceat(y1 + slop, starts), descender)
+    dy = np.zeros(len(lengths))
+    if anchor_y == 'top':
+        dy = -label_desc
+    elif anchor_y in ('center', 'middle'):
+        dy = (-label_desc - label_asc) / 2
+    elif anchor_y == 'bottom':
+        dy = -label_asc
+    dx = np.zeros(len(lengths))
+    if anchor_x == 'right':
+        dx = -width
+    elif anchor_x == 'center':
+        dx = -width / 2.
+    dx, dy = dx[label_of], dy[label_of]
+
+    # the 4 corners of each glyph, in the VisPy order
+    pos = vertices['a_position'].reshape(n, 4, 2)
+    pos[:, 0] = np.column_stack((x0, y0))
+    pos[:, 1] = np.column_stack((x0, y1))
+    pos[:, 2] = np.column_stack((x1, y1))
+    pos[:, 3] = np.column_stack((x1, y0))
+    pos += np.column_stack((dx, dy))[:, None, :].astype(np.float32)
+    pos /= np.float32(lowres_size)
+    uv = vertices['a_texcoord'].reshape(n, 4, 2)
+    u0, v0, u1, v1 = tex[idx].T
+    uv[:, 0] = np.column_stack((u0, v0))
+    uv[:, 1] = np.column_stack((u0, v1))
+    uv[:, 2] = np.column_stack((u1, v1))
+    uv[:, 3] = np.column_stack((u1, v0))
+    return vertices
+
+
 class TextCollectionVisual(TextVisual):
 
     def __init__(self, **kwargs):
@@ -2038,6 +2194,19 @@ class TextCollectionVisual(TextVisual):
         self.freeze()
 
     def _prepare_draw(self, view):
+        if self._vertices is None and len(self.text) and not isinstance(self.text, str):
+            # the VisPy layout of TextVisual._prepare_draw(), for all the labels at once; it skips its own layout
+            # when the vertices are set
+            data = _labels_to_vbo(self.text, self._font, self._anchors[0], self._anchors[1], self._font._lowres_size)
+            if data is not None:
+                self._vertices_data = data
+                self._vertices = VertexBuffer(data)
+                quads = np.arange(0, len(data), 4, dtype=np.uint32)[:, np.newaxis]
+                self._index_buffer = IndexBuffer((np.array([0, 1, 2, 0, 2, 3], np.uint32) + quads).ravel())
+                self.shared_program.bind(self._vertices)
+                # as VisPy: the GL state after a new glyph was rendered
+                self._configure_gl_state()
+
         result = super(TextCollectionVisual, self)._prepare_draw(view)
         if result is False:
             return False

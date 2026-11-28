@@ -1171,19 +1171,19 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
             return
 
         self.read_form_item('plot')
-        # a toggle only changes the visibility; a new plot of a big object blocks the UI
-        if not self.show_plotted_shapes(self.obj_options['plot']):
-            self.plot()
+        if self.obj_options['plot']:
+            self.app.set_plot_visibility([self], [])
+        else:
+            self.app.set_plot_visibility([], [self])
 
+    def sync_tool_plot_checkboxes(self, flag):
+        """The plot checkbox of every tool follows the object plot checkbox."""
         self.ui_disconnect()
-        cb_flag = self.ui.plot_cb.isChecked()
-        for row in range(self.ui.geo_tools_table.rowCount()):
-            table_cb = self.ui.geo_tools_table.cellWidget(row, 6)
-            if cb_flag:
-                table_cb.setChecked(True)
-            else:
-                table_cb.setChecked(False)
-        self.ui_connect()
+        try:
+            for row in range(self.ui.geo_tools_table.rowCount()):
+                self.ui.geo_tools_table.cellWidget(row, 6).setChecked(flag)
+        finally:
+            self.ui_connect()
 
     def on_plot_cb_click_table(self):
         # self.ui.cnc_tools_table.cellWidget(row, 2).widget().setCheckState(QtCore.Qt.Unchecked)

@@ -7,7 +7,22 @@ import unittest
 
 from appPlugins.Common.grbl.grbl_protocol import (
     decode_grbl_accessory, decode_grbl_pins, grbl_capabilities, grbl_io_signals, parse_grbl_active_wcs, parse_grbl_identity, parse_grbl_offsets,
-    parse_grbl_status_report, parse_grbl_work_offset, work_position)
+    parse_grbl_status_report, parse_grbl_work_offset, single_axis_homing_axes, work_position)
+
+
+class TestSingleAxisHoming(unittest.TestCase):
+    def test_rules(self):
+        hal = {'grblhal': True, 'axes': 'XYZA'}
+        legacy_flags = {'opt_flags': 'VNH'}
+        self.assertEqual(single_axis_homing_axes({22: 3.0}, {}, hal), 'XYZA')
+        self.assertEqual(single_axis_homing_axes({22: '3'}, {}, hal), 'XYZA')
+        self.assertEqual(single_axis_homing_axes({22: 1.0}, {}, hal), '')
+        self.assertEqual(single_axis_homing_axes({22: 259.0}, {}, hal), '')
+        self.assertEqual(single_axis_homing_axes({22: 1.0}, legacy_flags, {'grblhal': False, 'axes': None}), 'XYZ')
+        self.assertEqual(single_axis_homing_axes({22: 1.0}, {'opt_flags': 'VN'}, {'grblhal': False}), '')
+        self.assertEqual(single_axis_homing_axes({22: 0.0}, legacy_flags, {'grblhal': False}), '')
+        self.assertEqual(single_axis_homing_axes({}, legacy_flags, {'grblhal': False}), '')
+        self.assertEqual(single_axis_homing_axes(None, None, None), '')
 
 
 class TestCodeText(unittest.TestCase):

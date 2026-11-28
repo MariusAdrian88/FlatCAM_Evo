@@ -1643,53 +1643,38 @@ def _case(letter, ref):
     return letter.lower() if ref.islower() else letter
 
 
-def fixed_rapid_lines(lines, fixed_points, decimals):
+def _move_lines(lines):
     """
-    Pre-scan of a G-code text: the indexes of the lines whose X/Y a transform must keep. A line is kept when it is an
-    absolute G0 to one of the fixed points and
-      (a) it is not the last X/Y line before the next feed move (G1/G2/G3 or a canned cycle, a Z-only plunge too):
-          the approach to a cut always follows the transform, and
-      (b) its non-cutting window (between two feed moves) has no previous feed move (program start), or no next feed
-          move (program end), or holds a tool change (a T word or M6).
+    The line scan shared by _park_points() and fixed_rapid_lines(): follows the modal state (G90/G91, the motion
+    group, G92) of a G-code text and yields (index, tool change, move) for every line it reads. Skipped: a '%' line
+    and a line with a parameter or an expression (# or [).
 
-    :param lines:           the lines of the text (comments are excluded here)
-    :param fixed_points:    [(x, y)]
-    :param decimals:        the tolerance of the point match is 10 ** -decimals
-    :return:                set of line indexes
+    tool change:    the line has a T word or M6
+    move:           None when the line is not a move; else (rapid, absolute, target) with the target (x, y) of the
+                    line or None when the line has no X/Y word
     """
-    keep = set()
-    fixed = [(float(x), float(y)) for x, y in fixed_points]
-    if not fixed:
-        return keep
-    tol = 10.0 ** -max(int(decimals), 0)
     absolute = True
     motion = None
     cur = [None, None]
-    state = {'prev_feed': False, 'cands': [], 'last_xy': None, 'tc': False}
-
-    def close(next_feed):
-        for i in state['cands']:
-            if next_feed and i == state['last_xy']:
-                continue
-            if not state['prev_feed'] or not next_feed or state['tc']:
-                keep.add(i)
-        state.update(cands=[], last_xy=None, tc=False)
-
     for idx, raw in enumerate(lines):
         body = raw.rstrip('\r\n')
         if body.lstrip()[:1] == '%':
             continue
-        masked = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+        if '(' in body or ';' in body:
+            masked = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+        else:
+            masked = body
         if '#' in masked or '[' in masked:
             continue
         gl = []
         w = {}
+        tool_change = False
         for m in WORD_ANY_RE.finditer(masked):
             letter, val = m.group(1).upper(), float(m.group(2))
             if letter == 'G':
                 gl.append(val)
             elif letter == 'T' or (letter == 'M' and val == 6.0):
-                state['tc'] = True
+                tool_change = True
             elif letter in 'XYZIJKR' and letter not in w:
                 w[letter] = val
 
@@ -1713,18 +1698,96 @@ def fixed_rapid_lines(lines, fixed_points, decimals):
             elif ig == 38:
                 point_only = True
         if skip or (motion is None and not point_only) or not w:
+            yield idx, tool_change, None
             continue
 
-        rapid = motion == 0.0 and not point_only
+        target = None
         if 'X' in w or 'Y' in w:
             cx, cy = cur[0] or 0.0, cur[1] or 0.0
             tx = (w['X'] if absolute else cx + w['X']) if 'X' in w else cx
             ty = (w['Y'] if absolute else cy + w['Y']) if 'Y' in w else cy
             cur = [tx, ty]
-            if rapid:
-                state['last_xy'] = idx
-                if absolute and any(abs(tx - fx) <= tol and abs(ty - fy) <= tol for fx, fy in fixed):
-                    state['cands'].append(idx)
+            target = (tx, ty)
+        yield idx, tool_change, (motion == 0.0 and not point_only, absolute, target)
+
+
+def _park_points(lines):
+    """
+    The X/Y targets of the absolute G0 moves of a G-code text that are park moves: those of the program-start window
+    (before the first feed move, without the approach move: the last X/Y rapid before the first feed) and of the
+    program-end window (after the last feed move). Same line rules as fixed_rapid_lines().
+
+    :param lines:   the lines of the text
+    :return:        [(x, y)] without duplicates
+    """
+    points = []
+    state = {'prev_feed': False, 'cands': []}   # cands: the X/Y rapid targets of the window (None: relative)
+
+    def close(next_feed):
+        if not state['prev_feed'] or not next_feed:
+            for k, pt in enumerate(state['cands']):
+                if next_feed and k == len(state['cands']) - 1:
+                    continue
+                if pt is not None and pt not in points:
+                    points.append(pt)
+        state['cands'] = []
+
+    for _, _, move in _move_lines(lines):
+        if move is None:
+            continue
+        rapid, absolute, target = move
+        if target is not None:
+            if rapid and absolute:
+                state['cands'].append(target)
+            elif rapid:
+                state['cands'].append(None)     # keeps the position of the last X/Y rapid, never a park point
+        if not rapid:
+            close(True)
+            state['prev_feed'] = True
+    close(False)
+    return points
+
+
+def fixed_rapid_lines(lines, fixed_points, decimals):
+    """
+    Pre-scan of a G-code text: the indexes of the lines whose X/Y a transform must keep. A line is kept when it is an
+    absolute G0 to one of the fixed points and
+      (a) it is not the last X/Y line before the next feed move (G1/G2/G3 or a canned cycle, a Z-only plunge too):
+          the approach to a cut always follows the transform, and
+      (b) its non-cutting window (between two feed moves) has no previous feed move (program start), or no next feed
+          move (program end), or holds a tool change (a T word or M6).
+
+    :param lines:           the lines of the text (comments are excluded here)
+    :param fixed_points:    [(x, y)]
+    :param decimals:        the tolerance of the point match is 10 ** -decimals
+    :return:                set of line indexes
+    """
+    keep = set()
+    fixed = [(float(x), float(y)) for x, y in fixed_points]
+    if not fixed:
+        return keep
+    tol = 10.0 ** -max(int(decimals), 0)
+    state = {'prev_feed': False, 'cands': [], 'last_xy': None, 'tc': False}
+
+    def close(next_feed):
+        for i in state['cands']:
+            if next_feed and i == state['last_xy']:
+                continue
+            if not state['prev_feed'] or not next_feed or state['tc']:
+                keep.add(i)
+        state.update(cands=[], last_xy=None, tc=False)
+
+    for idx, tool_change, move in _move_lines(lines):
+        if tool_change:
+            state['tc'] = True
+        if move is None:
+            continue
+        rapid, absolute, target = move
+        if target is not None and rapid:
+            state['last_xy'] = idx
+            tx, ty = target
+            if absolute and any(abs(tx - fx) <= tol and abs(ty - fy) <= tol for fx, fy in fixed):
+                state['cands'].append(idx)
         if not rapid:
             close(True)
             state['prev_feed'] = True
@@ -2050,7 +2113,8 @@ class _Transformer:
         return body + eol
 
 
-def transform_gcode(text, matrix, decimals=4, steps_per_circle=64, fixed_points=(), kept_lines=None):
+def transform_gcode(text, matrix, decimals=4, steps_per_circle=64, fixed_points=(), kept_lines=None,
+                    park_moves=False):
     """
     Applies an affine transform to the X/Y coordinates of a G-code text. Comments, line endings, line order and
     every word that is not a coordinate of the transform are kept as they are.
@@ -2063,12 +2127,16 @@ def transform_gcode(text, matrix, decimals=4, steps_per_circle=64, fixed_points=
     :param fixed_points:    [(x, y)] positions (the toolchange and end positions of a native job): the absolute rapid
                             moves to one of them that fixed_rapid_lines() selects are not transformed
     :param kept_lines:      optional list: receives the indexes of the lines that kept their X/Y
+    :param park_moves:      the park moves of the start and the end of the program (_park_points()) are the fixed
+                            points, instead of fixed_points
     :return:                (new text, [warning])
     """
     m = tuple(float(v) for v in matrix)
     if m == AFFINE_ID:
         return text, []
     parts = text.split('\n')
+    if park_moves:
+        fixed_points = _park_points(parts)
     keep = fixed_rapid_lines(parts, fixed_points, decimals) if fixed_points else ()
     if kept_lines is not None:
         kept_lines.extend(sorted(keep))

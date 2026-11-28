@@ -5,6 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from appCommon.Common import invert_hex_color
 from appHandlers.appHistory import history_of
 from camlib import distance, arc, translate_geometry, object_circle_steps, circle_quad_segs
 from camlib import deepcopy_keep_geometry
@@ -5307,13 +5308,7 @@ class AppExcEditor(QtCore.QObject):
             return orig_color
 
         # in the "dark" theme we invert the color
-        lowered_color = orig_color.lower()
-        group1 = "#0123456789abcdef"
-        group2 = "#fedcba9876543210"
-        # create color dict
-        color_dict = {group1[i]: group2[i] for i in range(len(group1))}
-        new_color = ''.join([color_dict[j] for j in lowered_color])
-        return new_color
+        return invert_hex_color(orig_color)
 
     def get_sel_color(self):
         return self.app.options.get(

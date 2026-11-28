@@ -347,14 +347,6 @@ class GcodeSenderUI:
         self.jog_wdg.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         grbl_ctrl_grid.addWidget(self.jog_wdg, 0, 0)
 
-        # STOP
-        self.jog_stop_button = FCButton(_("Stop"))
-        self.jog_stop_button.setToolTip(_("Feed hold, then controller reset. The spindle stops."))
-        self.jog_stop_button.setStyleSheet("QPushButton {background-color: red; color: white;}")
-        self.jog_stop_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
-                                           QtWidgets.QSizePolicy.Policy.Fixed)
-        grbl_ctrl2_grid.addWidget(self.jog_stop_button, 4, 0, 1, 2)
-
         # the step presets (mm, from the preferences) sit above the step; the Sender labels and wires them
         self.jog_presets_wdg = QtWidgets.QWidget()
         presets_layout = QtWidgets.QHBoxLayout(self.jog_presets_wdg)
@@ -455,8 +447,22 @@ class GcodeSenderUI:
         # #############################################################################################################
         # GRBL CONTROL
         # #############################################################################################################
-        # the zero / home buttons and the spindle controls form the bottom row of the jog block (built below)
+        # the zero buttons and spindle controls form the bottom row; Home sits below the jog pad
         self.zero_axs_wdg = FCZeroAxes(self.app)
+        home_row = QtWidgets.QHBoxLayout()
+        home_all = self.zero_axs_wdg.grbl_homing_button
+        home_all.setText(_("All"))
+        self.axis_home_buttons = {}
+        for axis in 'XYZA':
+            button = QtWidgets.QToolButton()
+            button.setText(axis)
+            button.setToolTip(_("Home only the %s axis") % axis)
+            button.hide()
+            self.axis_home_buttons[axis] = button
+        for button in (home_all, *self.axis_home_buttons.values()):
+            button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+            home_row.addWidget(button, 1)
+        grbl_ctrl_grid.addLayout(home_row, 1, 0)
         self.zero_axs_wdg.setStyleSheet("""
                             FCZeroAxes
                             {

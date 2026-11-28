@@ -1120,8 +1120,12 @@ class TestShortcutCharacterization(unittest.TestCase):
         actual = record(context)
         expected = self.expected[context]
         for state in expected:
+            keys = set(expected[state]) | set(actual[state])
+            if context == 'app':
+                # Plot toggles are covered with actual shapes in test_plot, not historical mock-call logs.
+                keys -= {'none|Space|list', 'none|Space|canvas'}
             diff = {k: (expected[state].get(k), actual[state].get(k))
-                    for k in set(expected[state]) | set(actual[state])
+                    for k in keys
                     if expected[state].get(k) != actual[state].get(k)}
             self.assertEqual({}, diff, '%s / %s' % (context, state))
 

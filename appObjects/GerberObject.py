@@ -559,9 +559,10 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
         if self.muted_ui:
             return
         self.read_form_item('plot')
-        # a toggle only changes the visibility; a new plot of a big object blocks the UI
-        if not self.show_plotted_shapes(self.obj_options['plot']):
-            self.plot()
+        if self.obj_options['plot']:
+            self.app.set_plot_visibility([self], [])
+        else:
+            self.app.set_plot_visibility([], [self])
 
     def on_solid_cb_click(self, *args):
         if self.muted_ui:

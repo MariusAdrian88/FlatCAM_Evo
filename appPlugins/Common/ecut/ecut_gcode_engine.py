@@ -1021,7 +1021,7 @@ class EcutGcodeEngine:
                 raise GcodeError(9, 'Unlock refused: reset and fresh safe inputs required')
             self.api._check_resume_inputs()
             return ['[MSG:Caution: Unlocked]', 'ok']
-        if text in ('$H', '$HX', '$HY', '$HZ'):
+        if text in ('$H', '$HX', '$HY', '$HZ', '$HA'):
             return self._home_cycle(text[2:])
         if text.startswith('$H'):
             raise GcodeError(3, 'Unsupported system command')
@@ -1068,15 +1068,32 @@ class EcutGcodeEngine:
             return ['ok']
         raise GcodeError(3, 'Unsupported system command')
 
+    def single_axis_homing_axes(self):
+        """Configured axes that can use the host adapter's single-axis sensor cycle."""
+        config = self.api.config
+        if not config.unverified.homing or config.homing_mode not in (0, 1, 2, 3):
+            return ''
+        axes = []
+        for index, axis in enumerate('XYZA'):
+            homing = config.homing[index]
+            if not config.axes[index].enabled or not homing.enabled or homing.use_index_pulse:
+                continue
+            if config.homing_mode:
+                signal = config.inputs[axis + '_HOME']
+                if not signal.enabled or signal.port != 1:
+                    continue
+            axes.append(axis)
+        return ''.join(axes)
+
     def _home_cycle(self, letter):
-        """$H / $HX / $HY / $HZ: the sensor homing cycle, Z first, then X and Y (configured axes only)."""
+        """Run a single-axis sensor cycle, or the existing configured Z/X/Y sequence."""
         if not self.api.config.unverified.homing:
             raise GcodeError(20, 'Homing refused: physical input cycle capture is not verified')
         if self.check_mode or self.pending_tool_change is not None:
             raise GcodeError(8, 'Homing requires check mode disabled and no tool change pending')
         config = self.api.config
         if letter:
-            axes = ['XYZ'.index(letter)]
+            axes = ['XYZA'.index(letter)]
         else:
             axes = [axis for axis in (2, 0, 1) if config.homing[axis].enabled and config.axes[axis].enabled]
         if not axes:
