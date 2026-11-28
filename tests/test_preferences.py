@@ -1140,6 +1140,29 @@ def test_search_filters_the_pages_by_label_and_tooltip(pref_app):
     assert not feedrate_label.styleSheet()
 
 
+def test_cncjob_sparse_annotations_can_be_applied_saved_and_reset(pref_app):
+    window = pref_app.ui.preferences_window
+    group = pref_app.ui.cncjob_pref_form.cncjob_adv_opt_group
+    checkbox = group.sparse_annotations_cb
+    key = 'cncjob_sparse_annotations'
+    assert checkbox.text() == 'Sparse Annotations'
+    assert checkbox.isChecked()
+    checkbox.setChecked(False)
+    window.apply_button.click()
+    assert pref_app.options[key] is False
+
+    window.save_button.click()
+    saved = AppDefaults()
+    saved.load(os.path.join(pref_app.data_path, AppDefaults.defaults_filename), FakeSignal())
+    assert saved[key] is False
+    pref_app.on_preferences()
+    assert not checkbox.isChecked()
+
+    window.show_page(window.page_of(group))
+    window.reset_page_button.click()
+    assert checkbox.isChecked()
+
+
 def test_changed_settings_are_marked_and_reset_page_puts_the_factory_values(pref_app):
     from PyQt6.QtTest import QTest
     window = pref_app.ui.preferences_window

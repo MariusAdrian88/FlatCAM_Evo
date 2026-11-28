@@ -2310,7 +2310,7 @@
  "tests/test_grbl_console.py::TestDockedJogPage::test_rebuilt_sender_ui_replaces_the_jog_block": "passed",
  "tests/test_grbl_console.py::TestDockedJogPage::test_sender_keys": "passed",
  "tests/test_grbl_console.py::TestDockedJogPage::test_status_strip_state_alarm_position_and_disconnect": "passed",
- "tests/test_grbl_console.py::TestDockedJogPage::test_tab_shortcut_shows_the_block_and_collapses_it": "passed",
+ "tests/test_grbl_console.py::TestDockedJogPage::test_tab_shortcut_toggles_the_panel_without_changing_the_jog_section": "passed",
  "tests/test_grbl_console.py::TestDockedJogPage::test_the_command_entry_is_the_only_one_and_sits_in_the_console_page": "passed",
  "tests/test_grbl_console.py::TestDockedJogPage::test_the_mode_table_sets_the_pages_of_the_plugin_tab_and_the_dock": "passed",
  "tests/test_grbl_console.py::TestDockedJogPage::test_unidentified_or_old_grbl_cannot_offer_continuous": "passed",

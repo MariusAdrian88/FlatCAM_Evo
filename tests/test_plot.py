@@ -461,6 +461,109 @@ class TestShowPlottedShapes(unittest.TestCase):
         app.plots_updated.emit.assert_not_called()
 
 
+def test_cncjob_labels_reveal_whole_annotations_on_zoom():
+    from vispy.scene import SceneCanvas, PanZoomCamera
+    from appGUI.VisPyVisuals import TextCollection
+
+    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
+    try:
+        view = canvas.central_widget.add_view()
+        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
+        visual = TextCollection(parent=view.scene, color='white')
+        visual.add(['1111', '2', '33'], [(100, 80), (110, 80), (145, 80)], color='white')
+        canvas.render()
+        assert visual._index_buffer.size // 6 == 7  # opt-out is the default
+        visual.declutter = True
+        crowded = canvas.render()
+        assert visual._index_buffer.size // 6 == 6
+
+        view.camera.rect = (94, 65, 60, 40)  # all three anchors remain in view
+        canvas.render()
+        assert visual._index_buffer.size // 6 == 7
+        view.camera.rect = (0, 0, 240, 160)
+        assert (canvas.render() == crowded).all()
+
+        view.camera.rect = (1000, 1000, 240, 160)
+        assert not canvas.render(alpha=False).any()
+        visual.clear(update=True)
+        view.camera.rect = (0, 0, 240, 160)
+        assert not canvas.render(alpha=False).any()
+        visual.add(['99'], [(100, 80)], color='white')
+        assert canvas.render(alpha=False).any()
+        assert visual._index_buffer.size // 6 == 2
+    finally:
+        canvas.close()
+
+
+def test_cncjob_sparse_annotation_preference_updates_cached_plot():
+    from vispy.scene import SceneCanvas, PanZoomCamera
+    from appGUI.VisPyVisuals import TextCollection, TextGroup
+    from camlib import CNCjob
+
+    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
+    try:
+        view = canvas.central_widget.add_view()
+        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
+        visual = TextCollection(parent=view.scene)
+        options = {'cncjob_annotation_fontsize': 12, 'cncjob_annotation_fontcolor': '#ffffff',
+                   'global_theme': 'light', 'cncjob_sparse_annotations': False}
+        maker = SimpleNamespace(_app_option=options.get)
+        job = SimpleNamespace(text_col=visual, annotation=TextGroup(visual), obj_options={'plot': True},
+                              annotations_shown=None,
+                              annotations_dict={1: {'pos': [(100, 80), (110, 80)], 'text': ['1111', '2']}})
+        CNCjob.plot_annotations(maker, job)
+        full = canvas.render()
+        options['cncjob_sparse_annotations'] = True
+        CNCjob.plot_annotations(maker, job)
+        sparse = canvas.render()
+        assert (full != sparse).any()
+
+        options['cncjob_sparse_annotations'] = False
+        CNCjob.plot_annotations(maker, job)
+        assert (canvas.render() == full).all()
+    finally:
+        canvas.close()
+
+
+def test_cncjob_labels_prefer_readable_text_at_viewport_edge():
+    from vispy.scene import SceneCanvas, PanZoomCamera
+    from appGUI.VisPyVisuals import TextCollection
+
+    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
+    try:
+        view = canvas.central_widget.add_view()
+        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
+        visual = TextCollection(parent=view.scene, text=['12345', '6'], pos=[(-15, 80), (8, 80)],
+                                color='white', font_size=12)
+        visual.declutter = True
+        canvas.render()
+        assert visual._index_buffer.size // 6 == 1
+        visual.text = ['12345']
+        assert canvas.render(alpha=False).any()  # a fragment is fine without a readable competitor
+    finally:
+        canvas.close()
+
+
+def test_cncjob_bottom_anchored_label_can_extend_into_viewport():
+    from vispy.scene import SceneCanvas, PanZoomCamera
+    from appGUI.VisPyVisuals import TextCollection
+
+    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
+    try:
+        view = canvas.central_widget.add_view()
+        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
+        visual = TextCollection(parent=view.scene, text=['123'], pos=[(120, 162)],
+                                anchor_y='bottom', color='white')
+        unfiltered = canvas.render(alpha=False)
+        assert unfiltered.any()
+        # Use a fresh layout to isolate bounds from the late opt-in behavior.
+        visual.declutter = True
+        visual.text = ['123']
+        assert (canvas.render(alpha=False) == unfiltered).all()
+    finally:
+        canvas.close()
+
+
 class TestHiddenObjectAnnotation(unittest.TestCase):
 
     def test_hiding_an_object_hides_the_first_text_group_of_its_collection(self):

@@ -543,6 +543,7 @@ class AppDefaults:
         # CNC Job Advanced Options
         "cncjob_annotation_fontsize": 9,
         "cncjob_annotation_fontcolor": '#990000',
+        "cncjob_sparse_annotations": True,
 
         # CNC Job (GCode) Editor
         "cncjob_prepend": "",

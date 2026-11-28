@@ -367,6 +367,7 @@ class PreferencesUIManager(QtCore.QObject):
             # CNC Job Advanced Options
             "cncjob_annotation_fontsize":   self.ui.cncjob_pref_form.cncjob_adv_opt_group.annotation_fontsize_sp,
             "cncjob_annotation_fontcolor": self.ui.cncjob_pref_form.cncjob_adv_opt_group.annotation_fontcolor_entry,
+            "cncjob_sparse_annotations": self.ui.cncjob_pref_form.cncjob_adv_opt_group.sparse_annotations_cb,
 
             # CNC Job Preprocessors Options
             "cncjob_bed_max_x":     self.ui.cncjob_pref_form.cncjob_pp_group.bed_max_x_entry,
@@ -1297,9 +1298,18 @@ class PreferencesUIManager(QtCore.QObject):
         # ############################  Here is done the actual preferences updates  ##################################
         # #############################################################################################################
         # update the `defaults` dict from the Preferences UI form
+        old_sparse_annotations = self._pref('cncjob_sparse_annotations')
         self.defaults_read_form()
         self.defaults.current_defaults.update(self.defaults)
         # #############################################################################################################
+
+        sparse_annotations = self._pref('cncjob_sparse_annotations')
+        collection = getattr(self.ui.app, 'collection', None)
+        if old_sparse_annotations != sparse_annotations and collection is not None:
+            for obj in collection.get_list():
+                if obj.kind == 'cncjob':
+                    obj.text_col.declutter = sparse_annotations
+                    obj.text_col.update()
 
         # the keyboard shortcuts of the form work now; the menus and the F3 list show them
         shortcuts.apply_options(self.ui.app)

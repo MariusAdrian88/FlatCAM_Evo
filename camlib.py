@@ -6727,6 +6727,10 @@ class CNCjob(Geometry):
         font_size = self._app_option("cncjob_annotation_fontsize")
         color = self._app_option("cncjob_annotation_fontcolor")
         theme = self._app_option('global_theme')
+        sparse_annotations = self._app_option('cncjob_sparse_annotations', True)
+        if obj.text_col.declutter != sparse_annotations:
+            obj.text_col.declutter = sparse_annotations
+            obj.text_col.update()
 
         # A new text makes VisPy lay out all the glyphs again at the next draw (a GUI freeze for a big job). Show the
         # text of the group if it was made from the same annotations: plot() makes a new annotations_dict, plot2()

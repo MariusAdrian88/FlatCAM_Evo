@@ -235,6 +235,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         self.annotations_shown = None
 
         self.text_col = self.app.plotcanvas.new_text_collection()
+        self.text_col.declutter = self._app_option('cncjob_sparse_annotations', True)
         self.text_col.enabled = True
         self.annotation = self.app.plotcanvas.new_text_group(collection=self.text_col)
 

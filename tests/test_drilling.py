@@ -677,6 +677,7 @@ def test_new_excellon_drilling_uses_preferred_preprocessor(fc_drilling_ui, monke
 def test_database_drilling_settings_survive_project_reopen(
         fc_drilling_ui, monkeypatch, tmp_path, edit_before_save):
     import json
+    from PyQt6 import QtCore, QtTest
     from appHandlers.appIO import appIO
     from appCommon.ProjectFile import load_project_file
     from appHandlers.appHistory import history_of
@@ -746,6 +747,13 @@ def test_database_drilling_settings_survive_project_reopen(
     assert next_job is not None
     assert next_job.pp_excellon_name == 'Fanuc'
     assert 'F234.00' in next_job.gcode
+
+    # The inline drilling worker does not drain completion signals from the real plot worker.
+    timer = QtCore.QElapsedTimer()
+    timer.start()
+    while fc.projects.is_busy() and timer.elapsed() < 2000:
+        QtTest.QTest.qWait(1)
+    assert not fc.projects.is_busy(), 'Project did not become idle before the tool DB reload'
 
     # Explicit reload remains available and undoable in the interactive application.
     with monkeypatch.context() as interactive:

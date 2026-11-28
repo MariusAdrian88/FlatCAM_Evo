@@ -1,6 +1,8 @@
 # Format: <test id>  # <reason>   (one per line; blank and # lines are ignored)
 # Tests removed on purpose.
 
+tests/test_plot.py::TestShowPlottedShapes::test_after_full_plot  # 83e76b4d retired the direct shape-buffer reuse check; the CNCJob plot-toggle test checks visibility through the UI paths.
+
 # 2026-11-27: owner-approved removal of general GUI tests to meet the existing test budget.
 tests/test_gui.py::DialogFilterTests::test_excellon_gcode_and_hpgl2_dialogs_show_upper_case_files  # GUI tests retired by owner
 tests/test_gui.py::DialogFilterTests::test_gerber_dialog_shows_upper_and_lower_case_files  # GUI tests retired by owner

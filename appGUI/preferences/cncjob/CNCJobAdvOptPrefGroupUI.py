@@ -1,6 +1,6 @@
 from PyQt6 import QtGui
 
-from appGUI.GUIElements import FCSpinner, FCColorEntry, FCLabel, GLay, FCFrame
+from appGUI.GUIElements import FCSpinner, FCColorEntry, FCLabel, GLay, FCFrame, FCCheckBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 
 import gettext
@@ -58,6 +58,12 @@ class CNCJobAdvOptPrefGroupUI(OptionsGroupUI):
 
         param_grid.addWidget(self.annotation_color_label, 2, 0)
         param_grid.addWidget(self.annotation_fontcolor_entry, 2, 1)
+
+        self.sparse_annotations_cb = FCCheckBox(_('Sparse Annotations'))
+        self.sparse_annotations_cb.setToolTip(
+            _('Automatically hide crowded labels. Zoom in to reveal them.')
+        )
+        param_grid.addWidget(self.sparse_annotations_cb, 3, 0, 1, 2)
 
         self.layout.addStretch(1)
 

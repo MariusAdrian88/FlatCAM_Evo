@@ -2178,6 +2178,8 @@ def _labels_to_vbo(labels, font, anchor_x, anchor_y, lowres_size):
 
 class TextCollectionVisual(TextVisual):
 
+    declutter = False
+
     def __init__(self, **kwargs):
         """
         Represents collection of shapes to draw on VisPy scene
@@ -2189,11 +2191,16 @@ class TextCollectionVisual(TextVisual):
         self.lock = threading.Lock()
         self.method = 'gpu'
         self._annotation_scale = None
+        self._label_layout = None
+        self._label_view = None
+        self._displayed_labels = None
         super(TextCollectionVisual, self).__init__(**kwargs)
 
         self.freeze()
 
     def _prepare_draw(self, view):
+        if self.declutter and self._label_layout and self._label_layout[0] is not self._font:
+            self._vertices = None
         if self._vertices is None and len(self.text) and not isinstance(self.text, str):
             # the VisPy layout of TextVisual._prepare_draw(), for all the labels at once; it skips its own layout
             # when the vertices are set
@@ -2206,23 +2213,142 @@ class TextCollectionVisual(TextVisual):
                 self.shared_program.bind(self._vertices)
                 # as VisPy: the GL state after a new glyph was rendered
                 self._configure_gl_state()
+            # Unsupported multiline/tab layouts are handled by VisPy, not by the selector.
+            self._label_layout = None if data is not None else False
+            self._label_view = None
+            self._displayed_labels = None
+        if (self.declutter and self._label_layout is None and self._vertices is not None
+                and self.text and not isinstance(self.text, str)):
+            counts = np.fromiter(map(len, self.text), dtype=np.intp, count=len(self.text))
+            ends = 4 * np.cumsum(counts)
+            starts = ends - 4 * counts
+            labels = np.flatnonzero(counts)
+            xy = self._vertices_data['a_position']
+            lo = np.minimum.reduceat(xy, starts[labels], axis=0)
+            hi = np.maximum.reduceat(xy, starts[labels], axis=0)
+            # Glyph offsets point up, but document Y increases downwards.
+            lo[:, 1], hi[:, 1] = -hi[:, 1], -lo[:, 1]
+            self._label_layout = self._font, labels, starts, ends, lo, hi
 
         result = super(TextCollectionVisual, self)._prepare_draw(view)
         if result is False:
             return False
 
         transform = view.transforms.get_transform('visual', 'document')
-        points = transform.map([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
-        points = points[:, :2] / points[:, 3:4]
+        basis = transform.map([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            points = basis[:, :2] / basis[:, 3:4]
         # The largest projected scale follows zoom without depending on camera rotation.
-        scale = np.linalg.norm(points[1:] - points[0], ord=2)
+        scale = np.linalg.norm(points[1:] - points[0], ord=2) if np.isfinite(points).all() else 0.
+        pixels = self.font_size / 72. * self.transforms.dpi
         if np.isfinite(scale) and scale > 0:
-            if self._annotation_scale is None:
+            if self._annotation_scale is None and not self.declutter:
                 self._annotation_scale = scale
-            zoom = min(1.0, scale / self._annotation_scale)
-            self.shared_program['u_npix'] = self.font_size / 72. * self.transforms.dpi * zoom
+            zoom = min(1.0, scale / self._annotation_scale) if self._annotation_scale else 1.0
+            pixels *= zoom
+            self.shared_program['u_npix'] = pixels
+
+        if self.declutter and self._label_layout:
+            screen = view.transforms.get_transform('document', 'render')
+            corners = screen.imap([(-1, -1), (1, 1)])[:, :2]
+            clip = np.sort(corners, axis=0)
+            # The plot ViewBox can be smaller than the framebuffer (axes, margins).
+            parent = getattr(self, 'parent', None)
+            viewbox = getattr(parent, 'parent', None)
+            if parent is not None and getattr(viewbox, 'scene', None) is parent:
+                rect = viewbox.inner_rect
+                to_document = viewbox.get_transform('visual', 'document')
+                bounds = to_document.map([(rect.left, rect.bottom), (rect.right, rect.top)])[:, :2]
+                bounds = np.sort(bounds, axis=0)
+                clip[0] = np.maximum(clip[0], bounds[0])
+                clip[1] = np.minimum(clip[1], bounds[1])
+            # For both camera types the homogeneous images of four basis points
+            # determine the projection, including pan and perspective changes.
+            depth = screen.map(basis)[:, (2, 3)]
+            key = basis.tobytes(), depth.tobytes(), clip.tobytes(), pixels
+            if self._label_view is None or self._label_view[0] != key or self._label_view[1] is not self.pos:
+                self._select_labels(basis, depth, clip, pixels)
+                self._label_view = key, self.pos
+            if self._displayed_labels and self._annotation_scale is None and np.isfinite(scale) and scale > 0:
+                self._annotation_scale = scale
+            return bool(self._displayed_labels)
+
+        if self._displayed_labels is not None:
+            quads = np.arange(0, len(self._vertices_data), 4, dtype=np.uint32)[:, None]
+            self._index_buffer.set_data((quads + np.array([0, 1, 2, 0, 2, 3], np.uint32)).ravel())
+            self._displayed_labels = None
+            self._label_view = None
 
         return result
+
+    def _select_labels(self, basis, depth, clip, pixels):
+        _, labels, starts, ends, lo, hi = self._label_layout
+        selected = []
+        if len(labels) and pixels > 0 and (clip[1] > clip[0]).all():
+            pos = self.pos
+            if len(labels) != len(self.text) or len(pos) != len(labels):
+                pos = pos[np.minimum(labels, len(pos) - 1)]
+            # The cameras are projective. Reuse the four mapped basis points instead of
+            # walking the transform chain for every anchor. Only anchors are projected.
+            projection = np.column_stack((basis[:, (0, 1, 3)], depth))
+            anchors = pos @ (projection[1:] - projection[0]) + projection[0]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                x, y = anchors[:, 0] / anchors[:, 2], anchors[:, 1] / anchors[:, 2]
+            x0, x1 = x + pixels * lo[:, 0], x + pixels * hi[:, 0]
+            y0, y1 = y + pixels * lo[:, 1], y + pixels * hi[:, 1]
+            (left, top), (right, bottom) = clip
+            visible = ((anchors[:, 4] > 0) & (np.abs(anchors[:, 3]) <= anchors[:, 4])
+                       & (x1 > left) & (x0 < right) & (y1 > top) & (y0 < bottom))
+            inside = visible & (x0 >= left) & (x1 <= right) & (y0 >= top) & (y1 <= bottom)
+            # Fully visible first; preserve source order within both sets.
+            candidates = np.r_[np.flatnonzero(inside), np.flatnonzero(visible & ~inside)]
+            pad = pixels * 0.3  # half a typical character advance on each side
+            if len(candidates):
+                x0, x1 = x0[candidates] - pad, x1[candidates] + pad
+                y0, y1 = y0[candidates] - pad, y1[candidates] + pad
+                # Two padded rectangles in the same center bin must overlap: each
+                # bin dimension is at most the smallest rectangle on that axis.
+                # Keep its first candidate, then check exact overlap across bins.
+                width, height = (x1 - x0).min(), (y1 - y0).min()
+                if width >= 1. and height >= 1.:
+                    cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+                    col = ((cx - cx.min()) / width).astype(np.intp)
+                    row = ((cy - cy.min()) / height).astype(np.intp)
+                    keys = col + (col.max() + 1) * row
+                    size = int(keys.max()) + 1
+                    if size <= len(keys):
+                        order = np.arange(len(keys))
+                        first_in_bin = np.full(size, len(keys), dtype=np.intp)
+                        np.minimum.at(first_in_bin, keys, order)
+                        keep = order == first_in_bin[keys]
+                    else:
+                        keep = np.sort(np.unique(keys, return_index=True)[1])
+                    candidates = candidates[keep]
+                    x0, x1, y0, y1 = x0[keep], x1[keep], y0[keep], y1[keep]
+
+                low, high = np.column_stack((x0, y0)), np.column_stack((x1, y1))
+                cell = max(1., float((high - low).max()))
+                first = np.floor((np.maximum(low, clip[0]) - clip[0]) / cell).astype(int)
+                last = np.floor((np.minimum(high, clip[1]) - clip[0]) / cell).astype(int)
+                grid = {}
+                for label, (x0, y0), (x1, y1), (i0, j0), (i1, j1) in zip(
+                        labels[candidates].tolist(), low.tolist(), high.tolist(), first.tolist(), last.tolist()):
+                    cells = [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
+                    if any(x0 < bx1 and x1 > bx0 and y0 < by1 and y1 > by0
+                           for key in cells for bx0, by0, bx1, by1 in grid.get(key, ())):
+                        continue
+                    selected.append(label)
+                    rect = x0, y0, x1, y1
+                    for key in cells:
+                        grid.setdefault(key, []).append(rect)
+
+        if selected != self._displayed_labels:
+            self._displayed_labels = selected
+            if selected:
+                lengths = (ends[selected] - starts[selected]) // 4
+                offsets = starts[selected] // 4 - (np.cumsum(lengths) - lengths)
+                quads = (4 * (np.repeat(offsets, lengths) + np.arange(lengths.sum()))).astype(np.uint32)
+                self._index_buffer.set_data((quads[:, None] + np.array([0, 1, 2, 0, 2, 3], np.uint32)).ravel())
 
     def add(self, text, pos, visible=True, update=True, font_size=9, color='black'):
         """
@@ -2318,7 +2444,8 @@ class TextCollectionVisual(TextVisual):
 
         # Updating text
         if len(labels) > 0:
-            self.text = labels
+            if not self.declutter or labels != self.text:
+                self.text = labels
             self.pos = pos
             self.font_size = font_s
             self.color = color

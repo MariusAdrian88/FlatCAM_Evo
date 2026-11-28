@@ -19,6 +19,9 @@ Canvas and plots:
 
 CNCJob:
 
+- added: "Sparse Annotations" in Preferences -> CNCJob -> Adv. Options, enabled by default; crowded labels are hidden with about one character of space between them, and zooming in reveals more labels
+- changed: sparse annotations keep a stable selection and prefer fully readable labels over clipped labels at the edge of the plot; the glyph layout is kept in memory, and only the labels to draw change with the view
+- changed: Apply updates sparse annotations on existing CNCJobs at once; turning the preference off restores all labels, and Save remembers the choice
 - fixed: a move, rotate, skew or mirror of a CNCJob keeps the machine start (the start of the first travel), the toolchange and the end positions in the plot; it moves only the cuts and their approach moves
 - fixed: after a project load, a transform of a CNCJob moved the toolchange and end moves of the G-code, and a units change did not convert the toolchange and end positions
 - changed: a transform of an imported G-code job keeps its park moves (the rapid moves before the first cut, except the approach, and after the last cut)
@@ -35,6 +38,11 @@ Drilling:
 - fixed: with Excellon "Auto load from DB" enabled, database-loaded tool settings and later edits (including the postprocessor and feed rate) are saved in the project; before, the form could change while the saved Excellon tools kept the previous values
 - changed: automatic database loading initializes a newly imported object once; reopening Drilling or a saved project keeps its stored choices, including older projects; the "Load from DB" button still applies current database settings explicitly and supports Undo
 - fixed: a database tolerance match that changes a drill diameter also updates the source object's geometry, tool table, plot and bounds; loading settings from the database marks the project as modified
+
+Tests:
+
+- fixed: the drilling project-reopen test waits for the plot worker's completion before testing Undo; Undo is still refused while a task is running
+- updated: the outcome gate follows the renamed Sender Tab shortcut test and records the retired plot-buffer reuse test
 
 G-code Sender:
 
