@@ -52,6 +52,7 @@ import tclCommands.TclCommandListPP
 import tclCommands.TclCommandListProjects
 import tclCommands.TclCommandMillDrills
 import tclCommands.TclCommandMillSlots
+import tclCommands.TclCommandMilledCheck
 import tclCommands.TclCommandMirror
 import tclCommands.TclCommandNew
 import tclCommands.TclCommandNregions

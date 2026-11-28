@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from appPlugins.Common.ecut.ecut_config import AxisConfig, EcutBoardConfig, EcutConfigError
+from appPlugins.Common.ecut.ecut_config import EcutBoardConfig, EcutConfigError
 from appPlugins.Common.ecut.ecut_planner import LinearMove, plan_linear_path, iter_jog_segments
 
 
@@ -19,14 +19,6 @@ def config(acceleration=4, deceleration=1):
 
 def move(x, y=None):
     return LinearMove((x, y, None, None, None, None), False, 120)
-
-
-def test_axis_braking_limit_survives_configuration_roundtrip():
-    cfg = config()
-    restored = EcutBoardConfig.from_dict(cfg.to_dict())
-    assert getattr(restored.axes[0], 'deceleration_mm_s2', None) == 1
-    legacy = AxisConfig.from_dict({'acceleration_mm_s2': 7})
-    assert getattr(legacy, 'deceleration_mm_s2', 'missing') is None
 
 
 @pytest.mark.parametrize('value', [0, float('nan'), True, '1', 10 ** 1000])
@@ -68,7 +60,11 @@ def test_coordinated_braking_projects_each_axis_limit():
 
 
 def test_omitted_braking_limit_keeps_symmetric_motion_records():
-    cfg = config(deceleration=None)
+    legacy = config().to_dict()
+    for axis in legacy['axes']:
+        del axis['deceleration_mm_s2']
+    cfg = EcutBoardConfig.from_dict(legacy)
+    assert all(axis.deceleration_mm_s2 is None for axis in cfg.axes)
     implicit = plan_linear_path(cfg, (0,) * 6, [move(1), move(2)])
     for axis in cfg.axes:
         axis.deceleration_mm_s2 = axis.acceleration_mm_s2

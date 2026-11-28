@@ -558,6 +558,12 @@ def test_junction_setting_is_host_only_and_persists(tmp_path):
     restored = module.EcutGcodeEngine(pwm_api(), path)
     assert restored.settings[11] == .025
 
+    data = json.loads(path.read_text(encoding='utf-8'))
+    del data['native']['11']
+    path.write_text(json.dumps(data), encoding='utf-8')
+    restored = module.EcutGcodeEngine(pwm_api(), path)
+    assert restored.settings[11] == .025
+
 def test_negative_junction_setting_is_refused_before_effects():
     module = importlib.import_module('appPlugins.Common.ecut.ecut_gcode_engine')
     engine, api = engine_api()

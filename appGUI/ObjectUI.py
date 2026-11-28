@@ -1467,6 +1467,10 @@ class CNCObjectUI(ObjectUI):
         # self.autolevel_button.setDisabled(True)
         # self.autolevel_button.setToolTip("DISABLED. Work in progress!")
 
+        self.milled_check_button = FCButton(_('Milled Check'), bold=True)
+        self.milled_check_button.setIcon(QtGui.QIcon(self.app.resource_location + '/rules32.png'))
+        plugins_grid.addWidget(self.milled_check_button, 3, 0)
+
         # #############################################################################################################
         # ## Export G-Code ##
         # #############################################################################################################

@@ -17,6 +17,7 @@ from appGUI.preferences.tools.ToolsFilmPrefGroupUI import ToolsFilmPrefGroupUI
 from appGUI.preferences.tools.ToolsCutoutPrefGroupUI import ToolsCutoutPrefGroupUI
 from appGUI.preferences.tools.ToolsDrillPrefGroupUI import ToolsDrillPrefGroupUI
 from appGUI.preferences.tools.ToolsMillPrefGroupUI import ToolsMillPrefGroupUI
+from appGUI.preferences.tools.ToolsMilledCheckPrefGroupUI import ToolsMilledCheckPrefGroupUI
 
 from appGUI.ColumnarFlowLayout import ColumnarFlowLayout
 
@@ -41,6 +42,9 @@ class PluginsPreferencesUI(QtWidgets.QWidget):
 
         self.tools_mill_group = ToolsMillPrefGroupUI(app=app)
         self.tools_mill_group.setMinimumWidth(250)
+
+        self.tools_milledcheck_group = ToolsMilledCheckPrefGroupUI(app=app)
+        self.tools_milledcheck_group.setMinimumWidth(250)
 
         self.tools_cutout_group = ToolsCutoutPrefGroupUI(app=app)
         self.tools_cutout_group.setMinimumWidth(250)
@@ -80,6 +84,7 @@ class PluginsPreferencesUI(QtWidgets.QWidget):
 
         self.vlay1 = QtWidgets.QVBoxLayout()
         self.vlay1.addWidget(self.tools_mill_group)
+        self.vlay1.addWidget(self.tools_milledcheck_group)
         self.vlay1.addWidget(self.tools_follow_group)
 
         self.vlay2 = QtWidgets.QVBoxLayout()

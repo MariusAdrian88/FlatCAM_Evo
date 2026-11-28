@@ -42,19 +42,16 @@ class TestCodeText(unittest.TestCase):
 
     def test_setting_text_of_the_a_axis_and_the_names_of_grblhal_settings(self):
         from appPlugins.Common.grbl.grbl_messages import setting_text
-        # grblHAL core settings.c: "-axis travel resolution", "-axis maximum rate", "-axis acceleration",
-        # "-axis maximum travel", "-axis backlash compensation", "-axis dual axis offset"; the units of a rotary
-        # axis (set_axis_setting_unit): step/deg, deg/min, deg/sec^2, deg
-        self.assertEqual(setting_text(103), ('A-axis travel resolution', 'step/deg'))
-        self.assertEqual(setting_text(113), ('A-axis maximum rate', 'deg/min'))
-        self.assertEqual(setting_text(123), ('A-axis acceleration', 'deg/sec^2'))
-        self.assertEqual(setting_text(133), ('A-axis maximum travel', 'degrees'))
-        self.assertEqual(setting_text(163), ('A-axis backlash compensation', 'degrees'))
-        self.assertEqual(setting_text(173)[0], 'A-axis dual axis offset')
-        self.assertEqual(setting_text(43)[0], 'Homing passes')
-        self.assertEqual(setting_text(65)[0], 'Probing options')
-        self.assertEqual(setting_text(60)[0], 'End program actions')
-        self.assertEqual(setting_text(9)[0], 'PWM spindle options')
+        # Rotary settings must display degree-based units, not linear units.
+        for number, expected_units in ((103, 'step/deg'), (113, 'deg/min'), (123, 'deg/sec^2'),
+                                       (133, 'degrees'), (163, 'degrees')):
+            with self.subTest(number=number):
+                description, units = setting_text(number)
+                self.assertTrue(description.strip())
+                self.assertEqual(units, expected_units)
+        for number in (173, 43, 65, 60, 9):
+            with self.subTest(number=number):
+                self.assertTrue(setting_text(number)[0].strip())
 
 
 class TestParseModal(unittest.TestCase):

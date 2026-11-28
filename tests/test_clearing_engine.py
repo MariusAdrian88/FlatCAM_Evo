@@ -487,20 +487,6 @@ def test_zones_stay_hidden_after_the_tab_closes(zone_panel):
     assert stays_hidden(panel)
 
 
-def test_the_exclusion_option_clears_the_preview(zone_panel):
-    panel = zone_panel
-    panel.tool.zones.on_drawn([ZONE_A])
-    panel.tool.ui.excl_cb.set_value(True)
-    panel.tool.ui.select_method_combo.set_value(0)
-    panel.tool.on_preview()
-    store = panel.tool._preview_shapes
-    assert store is not None and store.add.called
-    store.clear.reset_mock()
-    panel.tool.ui.excl_cb.set_value(False)
-    # the region of the next run changed: the old preview is off the canvas
-    store.clear.assert_called()
-
-
 def drawn_preview(panel):
     """The polygons that the Preview put on the canvas."""
     store = panel.tool._preview_shapes
@@ -571,8 +557,15 @@ def test_basic_mode_hides_and_ignores_the_exclusion_areas(zone_panel):
     tool.change_level('a')
     assert not tool.ui.excl_cb.isHidden() and not tool.ui.excl_frame.isHidden()
     assert panel.a.zones_wanted()                         # Advanced asks for the zones again
+    tool.ui.excl_cb.set_value(True)
+    store.add.reset_mock()
+    tool.on_preview()
+    store = tool._preview_shapes
+    assert store is not None and store.add.called
+    store.clear.reset_mock()
     tool.ui.excl_cb.set_value(False)
     assert tool.ui.excl_frame.isHidden() and zones_in_run() == empty
+    store.clear.assert_called()
 
 
 def test_all_selected_objects_share_one_edit_and_the_run_uses_the_union(zone_panel):

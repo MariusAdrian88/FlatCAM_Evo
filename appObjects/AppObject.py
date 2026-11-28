@@ -18,6 +18,7 @@ from appObjects.ExcellonObject import ExcellonObject
 from appObjects.GeometryObject import GeometryObject
 from appObjects.GerberObject import GerberObject
 from appObjects.ScriptObject import ScriptObject
+from appCommon.SourceProvenance import OBJECT_UID
 
 import math
 import time
@@ -25,6 +26,7 @@ import traceback
 import threading
 from collections import deque
 from copy import deepcopy
+from uuid import uuid4
 
 # FlatCAM Translation
 import gettext
@@ -422,6 +424,11 @@ class AppObject(QtCore.QObject):
         if return_value == 'fail' or return_value is False:
             self.app.log.debug("Object (%s) parsing and/or geometry creation failed." % kind)
             return "fail"
+
+        # A new derivative may have copied the whole options dictionary. Only reconstruction of
+        # the very same project object is allowed to keep its own source identity.
+        if OBJECT_UID in obj.obj_options and OBJECT_UID not in provided:
+            obj.obj_options[OBJECT_UID] = uuid4().hex
 
         # ############################################################################################################
         # Check units and convert if necessary

@@ -32,6 +32,7 @@ from shapely import affinity, Point, LineString
 from appHandlers.appHistory import history_of
 from appParsers.ParseGCode import safe_comment_text
 from appCommon.SafeEval import safe_eval
+from appCommon.SourceProvenance import resolve_source
 from appCommon.machine_profile.facts import active_profile_of, is_stale, mm_to_app_units
 from appCommon.machine_profile.profile import RESERVED_NAME
 from appCommon.machine_profile.records import ViolationKind
@@ -119,6 +120,10 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
     build_al_table_sig = QtCore.pyqtSignal()
 
     ui_type = CNCObjectUI
+
+    def get_source_object(self):
+        """Return the original clearing source if it is still in this project."""
+        return resolve_source(self)
 
     def __init__(self, name, app, units="in", kind="generic", z_move=0.1,
                  feedrate=3.0, feedrate_rapid=3.0, z_cut=-0.002, tooldia=0.0,
@@ -695,6 +700,17 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         self.ui.autolevel_button.clicked.connect(lambda: self.app.levelling_tool.run(toggle=True))
         self.ui.grbl_sender_button.clicked.connect(
             lambda: self.app.grbl_sender_tool.run(toggle=False, cncjob=self))
+
+        milled_check_button = self.ui.milled_check_button
+        milled_check_button.setVisible(
+            self.obj_options.get('source_operation') in ('isolation', 'ncc', 'paint', 'mixed_clearing'))
+        # This button's action is owned here; replace the connection if the UI is reused.
+        try:
+            milled_check_button.clicked.disconnect()
+        except TypeError:
+            pass
+        milled_check_button.clicked.connect(
+            lambda: self.app.milled_check_tool.run(toggle=False, cncjob=self))
 
         # ###################################### END Signal connections ###############################################
         # #############################################################################################################

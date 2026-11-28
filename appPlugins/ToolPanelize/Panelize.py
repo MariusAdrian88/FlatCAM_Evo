@@ -424,6 +424,10 @@ class Panelize(AppTool):
 
                 def job_init_geometry(new_obj, app_obj):
                     if panel_source_obj.kind == 'geometry':
+                        # The operation still applies, but the original board is not panel copper.
+                        operation = panel_source_obj.obj_options.get('source_operation')
+                        if operation is not None:
+                            new_obj.obj_options['source_operation'] = operation
                         if to_optimize is True:
                             app_obj.inform.emit('%s' % _("Optimizing the overlapping paths."))
                         # the Geometry object keeps only the shapes of its tools: no composed copy to translate

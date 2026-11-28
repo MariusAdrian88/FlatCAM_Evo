@@ -36,11 +36,6 @@ def test_find_boards_lists_entries_of_the_given_vid_pid(monkeypatch):
     assert boards[0]['serial_number'] == 'A1' and boards[0]['path'] == b'p1'
 
 
-def test_find_boards_empty_when_no_board(monkeypatch):
-    monkeypatch.setitem(sys.modules, 'hid', SimpleNamespace(enumerate=lambda vid, pid: []))
-    assert find_boards() == []
-
-
 def test_find_boards_without_hidapi_raises(monkeypatch):
     monkeypatch.setitem(sys.modules, 'hid', None)  # makes "import hid" fail
     with pytest.raises(EcutUsbError, match='hidapi is not installed'):

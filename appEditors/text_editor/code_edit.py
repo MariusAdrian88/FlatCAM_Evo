@@ -311,8 +311,8 @@ class CodeEdit(FCPlainTextAreaExtended):
     def highlight_shown_blocks(self, *args):
         """
         Highlights the blocks shown that were never highlighted (their state is still -1).
-        Runs at once: load(), resizeEvent() and the folding call it outside a document change; updateRequest
-        schedules it through _schedule_highlight().
+        Runs at once for load() and folding outside a document change; updateRequest and resizeEvent
+        schedule it through _schedule_highlight().
         """
         if self.highlighting_shown:
             return
@@ -372,8 +372,9 @@ class CodeEdit(FCPlainTextAreaExtended):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._place_gutter()
-        # a resize that changes only the height emits no updateRequest: the lines that come into view
-        self.highlight_shown_blocks()
+        # A gutter-width change can resize the viewport inside setPlainText/clear. Format only afterwards.
+        # A height-only resize emits no updateRequest, so it needs the same scheduled highlight.
+        self._schedule_highlight()
 
     def print(self, printer):
         """

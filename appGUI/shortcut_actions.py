@@ -155,6 +155,7 @@ def app_actions():
         Shortcut('app.disable_others', _("Disable Non-selected Objects"), app, 'Alt+4',
                  lambda ui, key: ui.app.disable_other_plots()),
         Shortcut('app.compare', _("Compare"), app, 'Alt+5', plugin('compare_tool')),
+        Shortcut('app.milled_check', _("Milled Check"), app, None, plugin('milled_check_tool')),
         Shortcut('app.align', _("Align Objects"), app, 'Alt+A', plugin('align_objects_tool')),
         Shortcut('app.markers', _("Markers"), app, 'Alt+B', plugin('markers_tool')),
         Shortcut('app.calculators', _("Calculators"), app, 'Alt+C', plugin('calculator_tool')),
@@ -1073,7 +1074,8 @@ MENU_HINTS = (
     ('ui.grb_move_menuitem', 'grb_editor.move'),
 )
 # the plugins of the Plugins menu (AppTool.install()): their menuAction shows the key of the action that opens them
-for _attribute, _aid in (('compare_tool', 'app.compare'), ('align_objects_tool', 'app.align'),
+for _attribute, _aid in (('compare_tool', 'app.compare'), ('milled_check_tool', 'app.milled_check'),
+                         ('align_objects_tool', 'app.align'),
                          ('markers_tool', 'app.markers'), ('calculator_tool', 'app.calculators'),
                          ('drilling_tool', 'app.drilling'), ('extract_tool', 'app.extract'),
                          ('fiducial_tool', 'app.fiducials'), ('invert_tool', 'app.invert'),

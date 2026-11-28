@@ -24,6 +24,7 @@ from camlib import (voronoi_path_signature, Geometry, flatten_shapely_geometry, 
                     buffer_geometry_many, scale_geometries_by_center)
 from appCommon.SafeEval import safe_eval
 from appCommon.ExclusionZones import copy_zones
+from appCommon.SourceProvenance import OBJECT_UID, SOURCE_KEYS, ensure_object_uid, resolve_source, source_options
 from defaults import AppDefaults, is_project_key
 
 import shapely
@@ -439,14 +440,14 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         self.units = getattr(src, 'units', self.units)
         self.exclusion_zones = copy_zones(getattr(src, 'exclusion_zones', None))
         self.zones_always_drawn = bool(getattr(src, 'zones_always_drawn', False))
+        self.obj_options.update(source_options(src))
         if 'photocarve' in src.obj_options:
             self.obj_options['photocarve'] = deepcopy(src.obj_options['photocarve'])
         if hasattr(src, 'source_file'):
             self.source_file = deepcopy(src.source_file)
 
     def record_source(self, source):
-        """Remember the object this generated Geometry came from. The name is persisted in obj_options; the live
-        object is held through a weak reference only and is never serialized."""
+        """Persist the source identity and keep a weak reference for descriptive rename updates."""
         previous = self._source_ref() if self._source_ref is not None else None
         if isinstance(previous, FlatCAMObj):
             try:
@@ -456,7 +457,11 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         if source is None:
             self._source_ref = None
             self.obj_options.pop('source_name', None)
+            self.obj_options.pop('source_uid', None)
             return
+        self.obj_options.pop('source_uid', None)
+        if isinstance(source, FlatCAMObj) and source.kind in ('gerber', 'geometry') and source is not self:
+            self.obj_options['source_uid'] = ensure_object_uid(source)
         name = getattr(source, 'obj_options', None) or {}
         name = name.get('name', '') or getattr(source, 'name', '')
         try:
@@ -475,6 +480,8 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
 
     def get_source_object(self):
         """The live source object, if it still exists and is still in the project; else None."""
+        if self.obj_options.get('source_uid'):
+            return resolve_source(self)
         if self._source_ref is None:
             return None
         source = self._source_ref()
@@ -494,7 +501,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
 
     def get_source_name(self):
         """The descriptive name of the object this Geometry came from, or ''."""
-        source = self._source_ref() if self._source_ref is not None else None
+        source = self._source_ref() if self._source_ref is not None else self.get_source_object()
         if source is not None:
             options = getattr(source, 'obj_options', None) or {}
             name = options.get('name', '') or getattr(source, 'name', '')
@@ -1259,7 +1266,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
 
         for geo_obj in geo_list:
             for option in geo_obj.obj_options:
-                if option != 'name':
+                if option not in ('name', OBJECT_UID, *SOURCE_KEYS):
                     try:
                         new_options[option] = deepcopy(geo_obj.obj_options[option])
                     except Exception as e:
@@ -1291,6 +1298,18 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                     new_tools[max_uid + 1]['solid_geometry'] = deepcopy_keep_geometry(geo_obj.solid_geometry)
 
         geo_final.obj_options.update(new_options)
+        for key in SOURCE_KEYS:
+            geo_final.obj_options.pop(key, None)
+        clearing_ops = {'isolation', 'ncc', 'paint', 'mixed_clearing'}
+        operations = {obj.obj_options.get('source_operation') for obj in geo_list}
+        if operations and operations <= clearing_ops:
+            geo_final.obj_options['source_operation'] = next(iter(operations)) if len(operations) == 1 else 'mixed_clearing'
+        uids = {obj.obj_options.get('source_uid') for obj in geo_list}
+        if len(uids) == 1 and None not in uids:
+            geo_final.obj_options['source_uid'] = uids.pop()
+            name = next((obj.obj_options['source_name'] for obj in geo_list if obj.obj_options.get('source_name')), '')
+            if name:
+                geo_final.obj_options['source_name'] = name
 
         if new_tools and fuse_tools is True:
             # merge the geometries of the tools that share the same tool diameter and the same tool_type

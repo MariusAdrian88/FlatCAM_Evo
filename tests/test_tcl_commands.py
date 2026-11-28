@@ -303,7 +303,7 @@ def test_cncjob_rejects_wrong_milling_options(argv):
     app.milling_tool.generate_cnc_job_handler.assert_not_called()
 
 def test_split_geometry_populates_root_and_only_the_selected_tool():
-    obj = SimpleNamespace(kind='geometry', tools={7: {'solid_geometry': [box(0, 0, 1, 1)]}})
+    obj = SimpleNamespace(kind='geometry', obj_options={}, tools={7: {'solid_geometry': [box(0, 0, 1, 1)]}})
     app = factory_app(obj)
     output = SimpleNamespace(tools={1: {'solid_geometry': []}})
     app.app_obj.new_object.side_effect = lambda kind, name, init, **kw: init(output, app)

@@ -454,15 +454,6 @@ def test_plugin_spot_pass_comes_first_over_all_the_holes_with_its_own_tool_numbe
 def xy(points):
     return sorted((round(p.x, 4), round(p.y, 4)) for p in points)
 
-def test_transform_points_mirror_then_offset_then_array():
-    src = {1: [Point(0, 0), Point(4, 2)], 2: [Point(2, 4)]}
-    out = DrillingGen.transform_points(src, offset=(10, 0), mirror='x', columns=2, rows=1, pitch=(100, 0))
-    # mirror X flips Y about the bbox center (y = 2); then the offset; then the array copies at +100 in X
-    assert xy(out[1]) == [(10, 4), (14, 2), (110, 4), (114, 2)]
-    assert xy(out[2]) == [(12, 0), (112, 0)]
-    assert all(isinstance(p, Point) for pts in out.values() for p in pts)
-    assert xy(src[1]) == [(0, 0), (4, 2)]
-
 def plugin_job_positions(fc, plugin, monkeypatch, **data):
     for tool_data in plugin.excellon_tools.values():
         tool_data['data'].update(data)
@@ -496,6 +487,14 @@ def test_plugin_job_offset_mirror_and_array_move_the_holes_not_the_object(fc, pl
     assert sorted(set(grid)) == sorted(set((round(x + c * 100, 4), round(y + r * 50, 4))
                                             for x, y in base for c in range(2) for r in range(3)))
     assert sum(t['nr_drills'] for t in job.tools.values()) == 6 * len(base)
+
+    # Both the offset and the row pitch must stay positive after mirroring Y coordinates.
+    __, __, combined = plugin_job_positions(fc, plugin, monkeypatch, tools_drill_mirror='x',
+                                            tools_drill_mirror_point=(0.0, 0.0),
+                                            tools_drill_job_offset_xy=(0.0, 5.0),
+                                            tools_drill_array_columns=1, tools_drill_array_rows=2,
+                                            tools_drill_array_pitch=(0.0, 50.0))
+    assert combined == sorted((round(x, 4), round(-y + 5 + r * 50, 4)) for x, y in base for r in range(2))
     assert {k: xy(v['drills']) for k, v in plugin.excellon_tools.items()} == original
     assert plugin.excellon_obj.obj_options.get('name') == 'gen_xf'
 

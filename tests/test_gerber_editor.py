@@ -2499,26 +2499,6 @@ def _gerber():
     return app, obj
 
 
-def _aperture_with_solid(obj):
-    for ap, tool in obj.tools.items():
-        if any('solid' in el for el in tool['geometry']):
-            return ap
-    raise AssertionError('no aperture with solid geometry')
-
-
-def test_plot_aperture_without_storage_key_stores_shape_keys():
-    app, obj = _gerber()
-    ap = _aperture_with_solid(obj)
-    obj.mark_shapes_storage.clear()
-
-    obj.plot_aperture(run_thread=False, marked_aperture=ap, color='#ff0000')
-
-    assert obj.mark_shapes_storage[ap]
-    assert len(obj.mark_shapes_storage[ap]) == len(obj.mark_shapes.add_batch.call_args.args[0])
-    app.log.error.assert_not_called()
-    obj.mark_shapes.redraw.assert_called_once()
-
-
 @pytest.mark.parametrize('only_flashes, run_thread', [(False, False), (True, True)])
 def test_marking_batches_shapes_and_keeps_aperture_keys(only_flashes, run_thread):
     app, obj = _gerber()
@@ -2531,7 +2511,10 @@ def test_marking_batches_shapes_and_keeps_aperture_keys(only_flashes, run_thread
         {'solid': first, 'follow': Point(0, 0)}, {'follow': Point(0, 0)}]}}
     expected = [first, second, first] if only_flashes else [first, second, line, first]
     keys = list(range(100, 100 + len(expected)))
-    obj.mark_shapes_storage = {10: ['existing'], 20: ['other']}
+    existing_keys = ['existing'] if run_thread else []
+    obj.mark_shapes_storage = {20: ['other']}
+    if run_thread:
+        obj.mark_shapes_storage[10] = existing_keys.copy()
     obj.mark_shapes.add_batch.side_effect = None
     obj.mark_shapes.add_batch.return_value = keys
 
@@ -2548,13 +2531,24 @@ def test_marking_batches_shapes_and_keeps_aperture_keys(only_flashes, run_thread
     assert all(item['color'] == item['face_color'] == '#12345678' for item in batch)
     assert obj.mark_shapes.add_batch.call_args.kwargs == {
         'tolerance': obj.drawing_tolerance, 'layer': 0, 'visible': False}
-    assert obj.mark_shapes_storage == {10: ['existing'] + keys, 20: ['other']}
+    assert obj.mark_shapes_storage == {10: existing_keys + keys, 20: ['other']}
+    retained_keys = existing_keys + keys
+    redraws = 1
+    if not run_thread:
+        next_keys = list(range(200, 200 + len(expected)))
+        obj.mark_shapes.add_batch.return_value = next_keys
+        obj.plot_aperture(only_flashes=only_flashes, run_thread=run_thread,
+                          marked_aperture=10, color='#12345678', visible=False)
+        assert obj.mark_shapes.add_batch.call_count == 2
+        retained_keys += next_keys
+        assert obj.mark_shapes_storage == {10: retained_keys, 20: ['other']}
+        redraws = 2
     obj.add_mark_shape.assert_not_called()
-    obj.mark_shapes.redraw.assert_called_once()
+    assert obj.mark_shapes.redraw.call_count == redraws
     app.log.error.assert_not_called()
 
     obj.clear_plot_apertures(10)
-    assert [call.args[0] for call in obj.mark_shapes.remove.call_args_list] == ['existing'] + keys
+    assert [call.args[0] for call in obj.mark_shapes.remove.call_args_list] == retained_keys
     assert obj.mark_shapes_storage == {10: [], 20: ['other']}
 
 

@@ -301,21 +301,6 @@ class PluginObjectCreationTests(unittest.TestCase):
             obj_options={'name': 'result'}, kind='geometry', has_plot_colors=False, status_color=None
         )
 
-    def complete(self, hide, switch, source=True):
-        self.obj._plugin_creation_context = (self.source if source else None, hide, switch)
-        holder = SimpleNamespace(app=self.app)
-        AppObject.on_object_created(holder, self.obj, False, False, None, [])
-
-    def test_success_hides_only_primary_source_and_switches_after_selection(self):
-        reference = SimpleNamespace(obj_options={'plot': True}, visible=True)
-        self.complete(True, True)
-        self.assertFalse(self.source.obj_options['plot'])
-        self.assertFalse(self.source.visible)
-        self.assertTrue(reference.visible)
-        self.app.collection.set_active.assert_called_once_with('result')
-        self.app.ui.notebook.setCurrentWidget.assert_called_once_with(self.app.ui.properties_tab)
-
-
     def test_failed_initialization_does_not_hide_or_switch(self):
         tool = AppTool(self.app)
         tool.ui = SimpleNamespace()
@@ -371,6 +356,7 @@ class PluginObjectCreationTests(unittest.TestCase):
             tool.ui.object_autohide_cb.set_value(False)
             tool.ui.object_autoswitch_cb.set_value(False)
             self.qt_app.processEvents()
+        self.assertFalse(self.source.obj_options['plot'])
         self.assertFalse(self.source.visible)
         self.app.collection.set_active.assert_called_once_with('result')
         self.app.ui.notebook.setCurrentWidget.assert_called_once_with(self.app.ui.properties_tab)

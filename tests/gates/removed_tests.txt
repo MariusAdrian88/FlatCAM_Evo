@@ -1,6 +1,24 @@
 # Format: <test id>  # <reason>   (one per line; blank and # lines are ignored)
 # Tests removed on purpose.
 
+# Suite-wide pruning: folded behavior checks and retired narrow assertions.
+tests/ecut/test_ecut_connect.py::test_find_boards_empty_when_no_board  # Trivial empty enumeration; board discovery is retained in test_find_boards_lists_entries_of_the_given_vid_pid.
+tests/ecut/test_ecut_controller.py::test_axis_a_is_off_by_default_and_a_saved_value_is_kept  # Default and saved axis A checks folded into test_a_configuration_with_the_marker_keeps_axis_a_and_a_saved_one_keeps_the_marker.
+tests/ecut/test_ecut_motion_tuning.py::test_axis_braking_limit_survives_configuration_roundtrip  # Explicit persistence covered by test_independent_braking_persists_through_sender_settings; legacy omission folded into test_omitted_braking_limit_keeps_symmetric_motion_records.
+tests/ecut/test_ecut_streaming.py::test_junction_deviation_configuration_roundtrips  # Profile persistence folded into test_junction_setting_is_host_only_and_persists.
+tests/test_camera_calibration.py::TestCameraPane::test_two_opens_make_one_pane  # Repeated open folded into test_the_splitter_exists_only_while_the_pane_is_open.
+tests/test_clearing_engine.py::test_the_exclusion_option_clears_the_preview[ncc]  # Preview clearing folded into test_basic_mode_hides_and_ignores_the_exclusion_areas[ncc].
+tests/test_clearing_engine.py::test_the_exclusion_option_clears_the_preview[paint]  # Preview clearing folded into test_basic_mode_hides_and_ignores_the_exclusion_areas[paint].
+tests/test_drilling.py::test_transform_points_mirror_then_offset_then_array  # Transform order and hole multiplicity checked on generated G-code in test_plugin_job_offset_mirror_and_array_move_the_holes_not_the_object.
+tests/test_gerber_editor.py::test_plot_aperture_without_storage_key_stores_shape_keys  # Missing-key storage and append folded into test_marking_batches_shapes_and_keeps_aperture_keys[False-False].
+tests/test_grbl_console.py::TestDockedJogPage::test_job_page_holds_the_job_controls  # Widget parenting assertion retired; availability folded into test_the_mode_table_sets_the_pages_of_the_plugin_tab_and_the_dock.
+tests/test_grbl_view3d.py::ShowIn3dTest::test_fit_view_toggle_updates_defaults_and_options  # Retired a narrow check of mirrored settings writes, not rendered view behavior.
+tests/test_i18n_tool.py::TestExtract::test_grbl_messages_reach_the_template  # Retired a full-tree scan that pinned two GRBL strings rather than extraction rules.
+tests/test_object_workflow.py::PluginObjectCreationTests::test_success_hides_only_primary_source_and_switches_after_selection  # Mock-only success check folded into test_worker_creation_uses_captured_options_on_gui_thread_only_after_success.
+tests/test_pdf_viewer.py::test_pdf_menu_actions_have_icons  # Icon check folded into test_right_drag_pans_without_menu_but_right_click_opens_it.
+tests/test_plot.py::test_pending_ready_is_true_without_a_pending_batch  # Idle readiness folded into the pending-to-ready batch test.
+tests/test_preferences.py::TestSuccessfulReadOnlyUpdate::test_read_only_snapshot_updated_successfully  # Content and restored read-only mode checked in test_factory_snapshot_matches_current_defaults.
+
 tests/test_plot.py::TestShowPlottedShapes::test_after_full_plot  # 83e76b4d retired the direct shape-buffer reuse check; the CNCJob plot-toggle test checks visibility through the UI paths.
 
 # 2026-11-27: owner-approved removal of general GUI tests to meet the existing test budget.

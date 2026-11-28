@@ -627,8 +627,11 @@ def make_geometry(app):
 
 def test_geometry_plugin_merges_the_shared_borders(app):
     src = make_geometry(app)
+    src.obj_options.update(source_operation='isolation', source_uid='original-board', source_name='board')
     created, informs = run_plugin(app, src, panel_type='geometry', rows=1, cols=2, spacing=0.0, optimize=True)
     pan = created['src_panelized']
+    assert pan.obj_options['source_operation'] == 'isolation'
+    assert not {'source_uid', 'source_name'} & pan.obj_options.keys()
     fused = pan.tools[1]['solid_geometry']
     assert len(fused) == 1 and fused[0].length == pytest.approx(70.0)
     # the composed solid_geometry is flat

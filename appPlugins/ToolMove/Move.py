@@ -315,6 +315,8 @@ class ToolMove(AppTool):
 
         self.app.should_we_save = True
         self._move_in_progress = True
+        # The selection shapes show the old position: remove them before the move, not after it.
+        self.app.delete_selection_shape()
         try:
             self.app.worker_task.emit({'fcn': job_move, 'params': [self]})
         except Exception:

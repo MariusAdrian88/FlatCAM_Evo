@@ -1697,14 +1697,10 @@ def _pooled(pool):
 def test_pending_ready_is_false_while_batch_pending_and_true_after_it_finishes_without_blocking():
     pool = _FakePool(forbid_block=True)
     c = _pooled(pool)
+    assert c.pending_ready() is True
     c.add_batch([{'shape': SQUARE, 'color': '#000000', 'face_color': '#ff0000'}])
     assert c.pending_ready() is False
     pool.batches[-1].finish()
-    assert c.pending_ready() is True
-
-
-def test_pending_ready_is_true_without_a_pending_batch():
-    c = _pooled(_FakePool())
     assert c.pending_ready() is True
 
 

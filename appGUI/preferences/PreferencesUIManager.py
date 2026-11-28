@@ -772,6 +772,19 @@ class PreferencesUIManager(QtCore.QObject):
             # Compare Plugin
             "tools_compare_tolerance": self.ui.plugin_pref_form.tools_compare_group.tolerance_entry,
 
+            # Milled Check Plugin
+            "tools_milledcheck_margin": self.ui.plugin_pref_form.tools_milledcheck_group.margin_entry,
+            "tools_milledcheck_min_width": self.ui.plugin_pref_form.tools_milledcheck_group.min_width_entry,
+            "tools_milledcheck_sliver_area": self.ui.plugin_pref_form.tools_milledcheck_group.sliver_area_entry,
+            "tools_milledcheck_cut_tolerance": self.ui.plugin_pref_form.tools_milledcheck_group.cut_tolerance_entry,
+            "tools_milledcheck_shorts": self.ui.plugin_pref_form.tools_milledcheck_group.shorts_cb,
+            "tools_milledcheck_opens": self.ui.plugin_pref_form.tools_milledcheck_group.opens_cb,
+            "tools_milledcheck_cuts": self.ui.plugin_pref_form.tools_milledcheck_group.cuts_cb,
+            "tools_milledcheck_necks": self.ui.plugin_pref_form.tools_milledcheck_group.necks_cb,
+            "tools_milledcheck_slivers": self.ui.plugin_pref_form.tools_milledcheck_group.slivers_cb,
+            "tools_milledcheck_marker_color": self.ui.plugin_pref_form.tools_milledcheck_group.marker_color_entry,
+            "tools_milledcheck_highlight_color": self.ui.plugin_pref_form.tools_milledcheck_group.highlight_color_entry,
+
             # Distance Plugin
             "tools_dist_line_width": self.ui.plugin_pref_form.tools_distance_group.line_width_entry,
             "tools_dist_text_size": self.ui.plugin_pref_form.tools_distance_group.text_size_entry,

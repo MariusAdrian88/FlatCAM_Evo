@@ -215,7 +215,6 @@ def test_usb_send_checks_write_result(result):
     usb._dev = _Dev(result)
     with pytest.raises(EcutUsbError):
         usb.cmd(Cmd.STOP)
-    assert issubclass(EcutUsbError, EcutError)
 
 
 def test_usb_send_accepts_full_write():

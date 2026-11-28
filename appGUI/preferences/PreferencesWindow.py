@@ -31,6 +31,7 @@ def _sections():
     plugins = [
         ('plugin_pref_form', 'tools_drill_group', _("Drilling")),
         ('plugin_pref_form', 'tools_mill_group', _("Milling")),
+        ('plugin_pref_form', 'tools_milledcheck_group', _("Milled Check")),
         ('plugin_pref_form', 'tools_cutout_group', _("Cutout")),
         ('plugin_pref_form', 'tools_film_group', _("Film")),
         ('plugin_pref_form', 'tools_panelize_group', _("Panelize")),

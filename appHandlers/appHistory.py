@@ -196,6 +196,8 @@ def restore_object_state(obj, state):
     """Restore atomically with respect to option callbacks; callers refresh the UI afterwards."""
 
     options = obj.obj_options
+    # Undoing an earlier edit must not erase identity assigned by a later clearing job.
+    object_uid = options.get('object_uid')
     callback = getattr(options, 'callback', None)
     if isinstance(options, LoudDict):
         options.set_change_callback(lambda key: None)
@@ -208,6 +210,8 @@ def restore_object_state(obj, state):
             obj.restore_program_feature_cache(program_cache)
         options.clear()
         dict.update(options, restored.get('obj_options', restored.get('options', {})))
+        if object_uid:
+            dict.__setitem__(options, 'object_uid', object_uid)
         obj.obj_options = options
         restore_extra(obj, restored)
         obj.history_uid = state['history_uid']
@@ -967,7 +971,9 @@ class HistoryManager:
                 # as on project open: keep the object's own header and snippets (not the Preferences ones)
                 new_obj.is_loaded_from_project = True
 
-        name = state.get('obj_options', state.get('options', {})).get('name', state['kind'])
+        options = state.get('obj_options', state.get('options', {}))
+        obj_init.provided_options = ('object_uid',) if 'object_uid' in options else ()
+        name = options.get('name', state['kind'])
         ret = self.app.app_obj.new_object(state['kind'], name, obj_init, plot=True, autoselected=False,
                                           record_history=False)
         if ret == 'fail' or self.find(state['history_uid']) is None:

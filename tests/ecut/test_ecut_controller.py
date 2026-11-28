@@ -132,13 +132,6 @@ def test_config():
     assert EcutBoardConfig.from_dict({}).motion_period_s == 0.001
 
 
-def test_axis_a_is_off_by_default_and_a_saved_value_is_kept():
-    assert [a.enabled for a in EcutBoardConfig().axes] == [True, True, True, False, True, True]
-    config = EcutBoardConfig()
-    config.axes[3].enabled = True
-    assert EcutBoardConfig.from_dict(config.to_dict()).axes[3].enabled
-
-
 def test_a_configuration_without_the_version_marker_loads_with_axis_a_off():
     old = EcutBoardConfig().to_dict()
     old.pop('config_version', None)               # saved by a version where all six axes were on
@@ -151,6 +144,7 @@ def test_a_configuration_without_the_version_marker_loads_with_axis_a_off():
 
 def test_a_configuration_with_the_marker_keeps_axis_a_and_a_saved_one_keeps_the_marker():
     config = EcutBoardConfig()
+    assert [a.enabled for a in config.axes] == [True, True, True, False, True, True]
     config.axes[3].enabled = True
     saved = config.to_dict()
     assert saved['config_version'] >= 2

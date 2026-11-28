@@ -8,12 +8,27 @@ CHANGELOG for FlatCAM Evo
 
 28.11.2026
 
+Milled Check:
+
+- added: Milled Check in the Plugins menu and on CNCJobs generated from isolation, NCC or Paint; select a Gerber and one or more Geometry CNCJobs to inspect the copper left after milling
+- added: checks for shorts, opens, cuts through copper, removed copper, thin necks and slivers, with coordinates, identities and values in the results table; selecting a result highlights it on the canvas
+- added: configurable margin, minimum width, sliver area, cut tolerance, enabled checks and marker colors in Preferences; length and area thresholds follow the project units, including older inch preferences
+- added: Make object creates a Gerber of the remaining copper with Undo support; the milledcheck Tcl command returns a report and can create an unplotted result with -outname
+- changed: checks use the executable G-code, tool diameters and cutting depth, including V-cutters, full-circle arcs and moves crossing the board surface; incomplete evidence is reported as approximate, and invalid tools or units changes within a program are refused
+- changed: editing or removing a source retires stale results and markers; changing the selected jobs or check parameters cancels the previous result
+
+Geometry and Milling:
+
+- fixed: links from clearing Geometry and its CNCJobs to their source survive saving, reopening, renaming and Undo; replacing a deleted source with an object of the same name does not link to it
+- changed: copying, joining and splitting Geometry retain applicable clearing information; a join keeps a source link only when all inputs share it, and a panel keeps the operation without treating the original board as panel copper
+
 Excellon:
 
 - added: select one or more Excellon objects and click 3D View to see their holes and slots cut through the same board. The preview uses a recognized board outline when available; otherwise it leaves a 1 mm margin around the cuts.
 
 Canvas and plots:
 
+- fixed: Move clears the selection outlines before moving the objects, so the outlines do not remain at the old position
 - fixed: after a project load, the first enable of a hidden CNCJob showed only the annotations; the redraw that the background updater makes now always asks the GUI thread for a repaint
 - changed: one path shows and hides objects on the canvas: the Plot checkbox, the context menu, the Space key and Enable/Disable selected plots; a new plot of a big object runs in the background and does not block the UI; the tool plot checkboxes follow the object in all cases
 - changed: a show or hide of plots does not zoom the view (use Zoom Fit)
@@ -45,6 +60,8 @@ Drilling:
 
 Tests:
 
+- fixed: loading or clearing program text could format text blocks during a line-number gutter resize, corrupting Qt's document memory and crashing later Sender tests; resize highlighting now waits until the text change finishes
+- changed: folded duplicate checks into existing behavior tests across E-Cut, drilling, Gerber editing, Sender, PDF viewing, plotting and preferences; retired source scans and narrow implementation assertions and updated the gate's removed-test record
 - fixed: the drilling project-reopen test waits for the plot worker's completion before testing Undo; Undo is still refused while a task is running
 - updated: the outcome gate follows the renamed Sender Tab shortcut test and records the retired plot-buffer reuse test
 

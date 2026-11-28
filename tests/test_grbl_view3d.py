@@ -508,14 +508,6 @@ class ShowIn3dTest(unittest.TestCase):
         np.testing.assert_equal(args['points'], tool.view3d.path.pos)
         self.assertEqual(args['margin'], 0.1)
 
-    def test_fit_view_toggle_updates_defaults_and_options(self):
-        tool = show_tool(SPLIT_ARC_JOB, 'send')
-        tool.app.defaults = {}
-        for checked in (False, True):
-            tool.on_fit_view_toggled(checked)
-            self.assertIs(tool.app.options['tools_gcode_fit_view'], checked)
-            self.assertIs(tool.app.defaults['tools_gcode_fit_view'], checked)
-
     def test_probe_shapes_follow_toggle_refresh_and_reopen(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
         tool.probing_shapes = ShapeCollection(layers=1)

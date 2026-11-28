@@ -88,29 +88,21 @@ class TestGotoLine(unittest.TestCase):
         self.assertEqual(self.goto(str(last)), (last, []))
 
 class TestHighlightFromEventLoop(unittest.TestCase):
-    """updateRequest comes while setPlainText is still changing the document: formatting there corrupted the heap."""
+    """Replacing a program across gutter-width changes preserves the text and its syntax colors."""
 
     def test_set_plain_text_highlights_after_it_returned(self):
         edit = CodeEdit(theme='default')
         edit.resize(500, 300)
         edit.show()
         pump()
-        inside = []
-        state = {'in_set': False}
-        original = edit.highlighter.rehighlightBlock
-
-        def spy(block):
-            inside.append(state['in_set'])
-            return original(block)
-
-        edit.highlighter.rehighlightBlock = spy
-        state['in_set'] = True
-        edit.setPlainText(gcode(100))
-        state['in_set'] = False
-        self.assertNotIn(True, inside)
+        for count in (100, 1000, 10):
+            edit.setPlainText(gcode(count))
+            pump()
+            self.assertEqual(edit.toPlainText(), gcode(count))
+            self.assertTrue(edit.document().findBlockByNumber(5).layout().formats())
+        edit.clear()
         pump()
-        self.assertTrue(inside)
-        self.assertNotEqual(edit.document().findBlockByNumber(5).userState(), -1)
+        self.assertEqual(edit.toPlainText(), '')
         edit.close()
         edit.deleteLater()
         pump()

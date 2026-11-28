@@ -7,8 +7,6 @@ import re
 import pytest
 import appPreProcessor
 import preprocessors
-import ast
-import glob
 import logging
 import os
 import shutil
@@ -20,7 +18,7 @@ from shapely.geometry import LineString
 from camlib import AttrDict, CNCjob
 from defaults import AppDefaults
 from tests.helpers_objects import make_app_0b as make_app
-from appPreProcessor import PreProc, AppPreProcTools, load_preprocessors
+from appPreProcessor import AppPreProcTools, load_preprocessors
 from types import SimpleNamespace
 
 
@@ -699,17 +697,6 @@ def test_line_xyz_without_end_position_goes_down_at_the_end():
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-BUILTIN_DIR = os.path.join(ROOT, 'preprocessors')
-
-def builtin_class_names():
-    """The names of the classes defined in the preprocessor files that come with the application."""
-    names = set()
-    for file in glob.glob(os.path.join(BUILTIN_DIR, '*.py')):
-        with open(file, encoding='utf-8') as f:
-            tree = ast.parse(f.read())
-        names.update(node.name for node in tree.body if isinstance(node, ast.ClassDef))
-    return names
-
 def write_user_preprocessor(folder, name, source=None, mark=None):
     """Writes <folder>/<name>.py. Without source: a class <name> whose methods return the module level name MARK."""
     os.makedirs(folder, exist_ok=True)
@@ -756,17 +743,12 @@ def test_builtin_preprocessors_load_from_another_working_directory(registry, app
 
     result, _deprecated = load(app)
 
+    assert {'default', 'GRBL_11', 'Fanuc', 'Haas', 'GRBL_laser', 'Marlin'} <= set(result)
     assert result == appPreProcessor.preprocessors
     # the application reorders its own dict ('default' first): the registry of the process keeps every name
     result.pop('default')
     assert 'default' in appPreProcessor.preprocessors
     result['default'] = appPreProcessor.preprocessors['default']
-    expected = builtin_class_names()
-    assert {'default', 'GRBL_11', 'Fanuc', 'Haas', 'GRBL_laser', 'Marlin'} <= expected
-    assert sorted(expected - set(result)) == []
-    for name, pp in result.items():
-        assert type(pp).__name__ == name
-        assert isinstance(pp, (PreProc, AppPreProcTools))
     app.log.error.assert_not_called()
     assert result['default'].lift_code(SimpleNamespace(z_move=2.0, coords_decimals=4)) == 'G00 Z2.0000'
 

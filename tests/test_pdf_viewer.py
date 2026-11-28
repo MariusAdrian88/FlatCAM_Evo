@@ -164,39 +164,29 @@ def test_right_drag_pans_without_menu_but_right_click_opens_it(viewer_app, appli
     viewport = tab.view.viewport()
     start = viewport.rect().center()
     end = start + QtCore.QPoint(0, 50)
-    with patch.object(QtWidgets.QMenu, 'exec', return_value=None) as menu:
+    menus = []
+    with patch.object(QtWidgets.QMenu, 'exec', lambda menu, position: menus.append(menu)):
         QtTest.QTest.mousePress(viewport, QtCore.Qt.MouseButton.RightButton, pos=start)
         context_event = QtGui.QContextMenuEvent(
             QtGui.QContextMenuEvent.Reason.Mouse, start, viewport.mapToGlobal(start))
         QtWidgets.QApplication.sendEvent(viewport, context_event)
-        assert not menu.called
+        assert not menus
         QtTest.QTest.mouseMove(viewport, end)
         QtTest.QTest.mouseRelease(viewport, QtCore.Qt.MouseButton.RightButton, pos=end)
         assert bar.value() == before - 50
         QtWidgets.QApplication.sendEvent(viewport, context_event)
-        assert not menu.called
+        assert not menus
         QtTest.QTest.mouseClick(viewport, QtCore.Qt.MouseButton.RightButton, pos=start)
-        assert menu.call_count == 1
+        menu, = menus
+        actions = [action for action in menu.actions() if not action.isSeparator()]
+        assert actions
+        assert all(not action.icon().isNull() for action in actions)
     before = bar.value()
     QtWidgets.QApplication.sendEvent(viewport, QtGui.QWheelEvent(
         QtCore.QPointF(start), QtCore.QPointF(viewport.mapToGlobal(start)), QtCore.QPoint(),
         QtCore.QPoint(0, -120), QtCore.Qt.MouseButton.NoButton,
         QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.ScrollPhase.NoScrollPhase, False))
     assert bar.value() > before
-    viewer_app.ui.plot_tab_area.closeTab(0)
-
-
-def test_pdf_menu_actions_have_icons(viewer_app):
-    from appPlugins.ToolPDFViewer.PDFViewer import PDFViewer
-    viewer = PDFViewer(viewer_app)
-    tab = viewer.open_bytes(pdf_bytes(), 'menu.pdf')
-    menus = []
-    with patch.object(QtWidgets.QMenu, 'exec', lambda menu, position: menus.append(menu)):
-        viewer.context_menu(tab, QtCore.QPoint())
-        menu = menus[0]
-        actions = [action for action in menu.actions() if not action.isSeparator()]
-        assert actions
-        assert all(not action.icon().isNull() for action in actions)
     viewer_app.ui.plot_tab_area.closeTab(0)
 
 

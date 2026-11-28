@@ -946,6 +946,10 @@ class TestCameraPane(unittest.TestCase):
         self.assertIs(self.right_lay.itemAt(1).widget(), splitter)
         self.assertEqual(self.pane.pane.tabText(0), 'Camera')
         self.assertIs(self.view.parentWidget(), self.pane.page)
+        first = self.pane.pane
+        self.pane.open()
+        self.assertIs(self.pane.pane, first)
+        self.assertEqual(self.right_lay.count(), 2)
         self.pane.close()
         self.assertIsNone(self.pane.splitter)
         self.assertEqual(self.right_lay.indexOf(self.area), 1)
@@ -970,13 +974,6 @@ class TestCameraPane(unittest.TestCase):
         QtWidgets.QApplication.processEvents()
         self.assertLess(self.pane.splitter.sizes()[1], self.pane.splitter.width())
         self.assertGreater(self.pane.splitter.sizes()[0], 0)
-
-    def test_two_opens_make_one_pane(self):
-        self.pane.open()
-        first = self.pane.pane
-        self.pane.open()
-        self.assertIs(self.pane.pane, first)
-        self.assertEqual(self.right_lay.count(), 2)
 
     def test_the_resized_width_is_kept_for_the_next_open(self):
         self.pane.open()

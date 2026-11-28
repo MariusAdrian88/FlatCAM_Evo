@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from appPlugins.Common.ecut import EcutError, EcutBoardConfig
+from appPlugins.Common.ecut import EcutError
 from test_ecut_spindle import pwm_api
 
 
@@ -39,12 +39,6 @@ def test_absent_status_refuses_before_motion_submission(monkeypatch):
     with pytest.raises(EcutError, match='FIFO|status'):
         api._submit_segments([(1,0,0,0,0,0)]*8)
     assert not any(event[0]=='motion' for event in api._usb.events)
-
-
-def test_junction_deviation_configuration_roundtrips():
-    cfg = EcutBoardConfig()
-    cfg.junction_deviation_mm = .025
-    assert EcutBoardConfig.from_dict(cfg.to_dict()).junction_deviation_mm == .025
 
 
 @pytest.mark.parametrize('value', [-1, float('nan'), True, '0.01'])

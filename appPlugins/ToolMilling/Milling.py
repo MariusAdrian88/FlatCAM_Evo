@@ -34,6 +34,7 @@ from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
 from appPlugins.ToolMilling.MillingUI import MillingUI
 from appPlugins.ToolMilling import MillingGen
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, resolve_job_facts
+from appCommon.SourceProvenance import source_options
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -3298,6 +3299,7 @@ class ToolMilling(Geometry, AppTool):
             'disable_offset': disable_offset, 'from_tcl': from_tcl,
             'overrides': overrides, 'options': options, 'decimals': self.decimals,
             'units': self.units,
+            'source_options': source_options(geo_obj),
             'geo_options': self._job_wide_settings(geo_obj, tools_dict, app_defaults)}
 
     def _tool_settings_allow_a_job(self, tools_dict):
@@ -3350,6 +3352,7 @@ class ToolMilling(Geometry, AppTool):
         assert new_cncjob_obj.kind == 'cncjob', "Initializer expected a CNCJobObject, got %s" % type(new_cncjob_obj)
         geo_obj, tools_dict = context['geo_obj'], context['tools_dict']
         new_cncjob_obj.obj_options.update(context['bounds'])
+        new_cncjob_obj.obj_options.update(context['source_options'])
         if context.get('machine_profile'):
             new_cncjob_obj.obj_options['machine_profile'] = context['machine_profile']
             new_cncjob_obj.apply_machine_profile()

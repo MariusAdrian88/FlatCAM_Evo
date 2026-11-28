@@ -1,4 +1,6 @@
 """Motion tuning through the existing API and E-Cut sender settings channel."""
+import json
+
 import pytest
 
 from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine, GcodeError
@@ -60,6 +62,13 @@ def test_independent_braking_persists_through_sender_settings(tmp_path):
     assert replacement.config.axes[0].deceleration_mm_s2 == .75
     assert restored.settings[140] == .75
 
+    data = json.loads(path.read_text(encoding='utf-8'))
+    del data['native']['140']
+    path.write_text(json.dumps(data), encoding='utf-8')
+    _, replacement = engine_api()
+    restored = EcutGcodeEngine(replacement, settings_path=path)
+    assert replacement.config.axes[0].deceleration_mm_s2 == .75
+    assert restored.settings[140] == .75
 
 def test_host_braking_setting_cannot_hide_an_uninitialized_axis_change():
     engine, api = engine_api()

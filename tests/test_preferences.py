@@ -51,6 +51,9 @@ class TestVersionIndependentPreferences:
         defaults_v1["units"] = "IN"
         defaults_v1["global_version_check"] = False
         defaults_v1["global_update_url"] = "https://custom.example.com"
+        milled = {'margin': 0, 'opens': False, 'marker_color': '#123456', 'highlight_color': '#654321'}
+        for name, value in milled.items():
+            defaults_v1['tools_milledcheck_' + name] = value
 
         filename = tmp_path / AppDefaults.defaults_filename
         defaults_v1.write(str(filename))
@@ -62,6 +65,8 @@ class TestVersionIndependentPreferences:
         assert defaults_v2["units"] == "IN"
         assert defaults_v2["global_version_check"] is False
         assert defaults_v2["global_update_url"] == "https://custom.example.com"
+        for name, value in milled.items():
+            assert defaults_v2['tools_milledcheck_' + name] == value, name
 
     def test_user_overrides_win_and_missing_keys_fall_back_to_factory_defaults(self, tmp_path):
         """Falsy user overrides (False, 0, '') are kept; keys missing from an old file get factory values."""
@@ -72,6 +77,9 @@ class TestVersionIndependentPreferences:
         defaults = AppDefaults(beta=False, version="2.0")
         defaults.load(str(filename), FakeSignal())
 
+        for name, value in {'margin': 1 / 25.4, 'min_width': 0.1 / 25.4,
+                            'cut_tolerance': 0.005 / 25.4, 'sliver_area': 0.05 / 25.4**2}.items():
+            assert defaults['tools_milledcheck_' + name] == pytest.approx(value), name
         assert defaults["global_version_check"] is False
         assert defaults["global_worker_number"] == 0
         assert defaults["global_last_folder"] == ""
@@ -523,6 +531,8 @@ def test_factory_snapshot_matches_current_defaults(tmp_path, change):
         assert json.loads(path.read_text()) == AppDefaults.factory_defaults
         if change == "unchanged":
             assert path.stat().st_mtime_ns == original_mtime
+        else:
+            assert path.stat().st_mode & stat.S_IWRITE == 0
     finally:
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
 
@@ -724,14 +734,23 @@ class TestAppOptionsMergedView(unittest.TestCase):
                    'tools_iso_vtipdia', 'tools_ncc_simplification', 'tools_paint_simplification')
         for key in lengths:
             defaults[key] = 2.54
-        options.load_project({'units': 'IN', 'gerber_bboxmargin': 0.5})
+        options.load_project({'units': 'IN', 'gerber_bboxmargin': 0.5, 'tools_milledcheck_opens': False})
         self.assertAlmostEqual(options['excellon_drill_tooldia'], 0.8 / 25.4)
         for key in lengths:
             self.assertAlmostEqual(options[key], 0.1, msg=key)
         self.assertIs(options['tools_iso_simplification'], defaults['tools_iso_simplification'])
         self.assertEqual(options['gerber_bboxmargin'], 0.5)
+        metric = {'margin': 1.0, 'min_width': 0.1, 'cut_tolerance': 0.005, 'sliver_area': 0.05}
+        assert options['units'] == 'IN'
+        for name, value in metric.items():
+            power = 2 if name == 'sliver_area' else 1
+            assert options['tools_milledcheck_' + name] == pytest.approx(value / 25.4**power)
+        assert options['tools_milledcheck_opens'] is False
+        assert options['tools_milledcheck_marker_color'] == '#FF0000'
         options.load_project({'units': 'MM'})
         self.assertEqual(options['excellon_drill_tooldia'], 0.8)
+        for name, value in metric.items():
+            assert options['tools_milledcheck_' + name] == defaults['tools_milledcheck_' + name] == value
 
     def test_load_keeps_only_project_keys_unless_asked(self):
         defaults, options, _calls = self.make()
@@ -1422,18 +1441,3 @@ class TestMissingDestinationFailure:
             AppDefaults.save_factory_defaults(str(dest), "2.0")
 
         assert not dest.exists()
-
-# -- successful write to read-only existing ---------------------------------
-
-class TestSuccessfulReadOnlyUpdate:
-    """Successful update of a read-only snapshot produces correct content and mode."""
-
-    def test_read_only_snapshot_updated_successfully(self, tmp_path):
-        dest = tmp_path / "factory_defaults.FlatConfig"
-        _write_read_only_snapshot(dest, OLD_VALUES)
-
-        AppDefaults.save_factory_defaults(str(dest), "2.0")
-
-        assert json.loads(dest.read_text()) == AppDefaults.factory_defaults
-        mode = dest.stat().st_mode
-        assert mode & stat.S_IWRITE == 0  # read-only again

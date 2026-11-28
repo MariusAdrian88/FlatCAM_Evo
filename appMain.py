@@ -572,6 +572,7 @@ class App(QtCore.QObject):
         self.rules_tool = None
         self.sub_tool = None
         self.compare_tool = None
+        self.milled_check_tool = None
         self.move_tool = None
         self.cutout_tool = None
         self.ncclear_tool = None
@@ -2267,6 +2268,10 @@ class App(QtCore.QObject):
         self.compare_tool.install(icon=QtGui.QIcon(self.resource_location + '/compare64.png'),
                                   pos=self.ui.menu_plugins)
 
+        self.milled_check_tool = ToolMilledCheck(self)
+        self.milled_check_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'),
+                                       pos=self.ui.menu_plugins)
+
         self.rules_tool = RulesCheck(self)
         self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'),
                                 pos=self.ui.menu_plugins, separator=False)
@@ -2399,6 +2404,7 @@ class App(QtCore.QObject):
             self.rules_tool,
             self.sub_tool,
             self.compare_tool,
+            self.milled_check_tool,
             self.move_tool,
 
             self.cutout_tool,

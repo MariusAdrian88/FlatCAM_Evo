@@ -5,7 +5,6 @@ scripts/i18n_tool.py: extraction of the strings, .po read / write / merge, .mo c
 """
 
 import contextlib
-import functools
 import gettext
 import io
 import os
@@ -19,12 +18,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
 import i18n_tool as t       # noqa: E402
-
-
-@functools.lru_cache(maxsize=None)
-def extract_program_strings():
-    """1 extraction of the strings of the program (about 4 seconds) for the tests that only read the result."""
-    return t.extract()
 
 
 PO = textwrap.dedent('''\
@@ -204,11 +197,6 @@ class TestExtract(unittest.TestCase):
         self.assertEqual(['Marked', 'Both'], list(strings))
         self.assertEqual(['mod.py:1'], strings['Marked'])
         self.assertEqual([], problems)
-
-    def test_grbl_messages_reach_the_template(self):
-        strings = extract_program_strings()[0]
-        self.assertIn('Step pulse time must be greater or equal to 2 microseconds.', strings)
-        self.assertIn('Homing passes', strings)
 
 
 if __name__ == '__main__':

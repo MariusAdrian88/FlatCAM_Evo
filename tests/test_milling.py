@@ -89,11 +89,11 @@ def tool_data(app, uid, pp, min_power=0):
 
 def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, per_tool=None,
                 attrs=None, separate_selection=False, ui=None, travels=None, drop=(), options=None, pps=(),
-                router=None):
+                router=None, target=None):
     """The job of the real Milling code. data / per_tool: tool data of every tool / of the tool uid; attrs: methods
     of the plugin to replace; separate_selection: the selected tools are a copy of the tools of the object, as in the
     plugin; travels: receives the start point of every travel. A job that fails comes back as 'fail'."""
-    app = make_app()
+    app = target.app if target is not None else make_app()
     app.preprocessors = {name: preprocessor(name) for name in ('default', pp, *pps)}
     app.options.update(options or {})
     app.dec_format = lambda value, decimals: round(value, decimals)
@@ -106,7 +106,9 @@ def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, 
         return [(None, kw['end_point'])]
 
     app.exc_areas = SimpleNamespace(exclusion_areas_storage=[], travel_coordinates=travel_coordinates)
-    app.regFK, app.ui, app.inform_no_echo = Mock(), Mock(), Mock()
+    app.regFK, app.inform_no_echo = Mock(), Mock()
+    if target is None:
+        app.ui = Mock()
     tools = {uid: {'tooldia': 0.1 * uid, 'solid_geometry': list(PATHS),
                    'data': dict(tool_data(app, uid, pp, min_power[uid - 1] if min_power else 0),
                                 **(data or {}), **(per_tool or {}).get(uid, {}))}
@@ -114,8 +116,14 @@ def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, 
     for tool in tools.values():
         for key in drop:
             tool["data"].pop(key, None)
-    source = SimpleNamespace(tools=tools, solid_geometry=list(PATHS),
-                             obj_options=dict(tools[1]['data'], name='board', xmin=0, ymin=0, xmax=30, ymax=10))
+    source = target if target is not None else SimpleNamespace(
+        tools=tools, solid_geometry=list(PATHS),
+        obj_options=dict(tools[1]['data'], name='board', xmin=0, ymin=0, xmax=30, ymax=10))
+    if target is not None:
+        tools = target.tools
+        for uid, tool in tools.items():
+            tool['data'].update(tool_data(app, uid, pp))
+            tool['data']['tools_mill_tooldia'] = tool['tooldia']
     jobs = []
 
     def new_object(kind, name, initializer, **kwargs):
@@ -140,6 +148,78 @@ def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, 
     job.gc_header = ''
     return app, job
 
+def test_milling_clearing_source_survives_project_reopen_but_not_replacement(tmp_path):
+    from appCommon.ProjectFile import load_project_file
+    from appHandlers.appIO import appIO
+    from appObjects.GerberObject import GerberObject
+    from camlib import dict2obj
+    from tests.helpers_objects import make_app as make_project_app, make_gerber
+    from tests.test_isolation import run_isolate
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        app = make_project_app()
+        copper = make_gerber(app, name='copper')
+        paths = run_isolate(app, copper, outname='paths')[0]['paths']
+        assert paths.obj_options['source_uid'] == copper.obj_options['object_uid']
+        paths.obj_options.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), paths.bounds()))
+        app, job = milling_job(1, target=paths)
+        assert isinstance(job, CNCJobObject), app.inform.mock_calls[-5:]
+        app.collection.get_list.return_value = [copper, paths, job]
+        app.collection.get_active.return_value = None
+        path = str(tmp_path / 'project.FlatPrj')
+        io = appIO(app)
+        assert io.save_project(path, silent=True), app.log.mock_calls[-5:]
+        project = load_project_file(path, object_hook=dict2obj)
+        classes = {obj.kind: type(obj) for obj in (copper, paths, job)}
+        restored = []
+
+        def restore(kind, name, initialize, *args, **kwargs):
+            obj = classes[kind](name, app)
+            if initialize(obj, app) == 'fail':
+                return 'fail'
+            restored.append(obj)
+            return obj
+
+        app.app_obj.new_object.side_effect = restore
+        app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+        io.restore_project_objects(project, path, True, False)
+        copper, paths, job = restored
+        app.collection.get_list.return_value = restored
+        assert job.obj_options['source_operation'] == 'isolation'
+        assert job.get_source_object() is copper
+        copper.obj_options['name'] = 'renamed copper'
+        assert job.get_source_object() is copper
+        app.collection.get_list.return_value = [paths, job, GerberObject('renamed copper', app)]
+        assert job.get_source_object() is None
+        assert job.obj_options['source_operation'] == 'isolation'
+
+
+def test_clearing_join_and_copy_keep_only_shared_provenance():
+    from appObjects.GeometryObject import GeometryObject
+
+    app = make_app()
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        copper, iso, ncc, plain, result, copied = [GeometryObject(name, app) for name in
+                                                  ('copper', 'iso', 'ncc', 'plain', 'result', 'copied')]
+    for obj, operation in ((iso, 'isolation'), (ncc, 'ncc')):
+        obj.obj_options['source_operation'] = operation
+        obj.record_source(copper)
+    iso.record_source(copper)
+    GeometryObject.merge([iso, ncc], result)
+    assert result.obj_options['source_operation'] == 'mixed_clearing'
+    assert result.obj_options['source_uid'] == iso.obj_options['source_uid']
+    GeometryObject.merge([iso, plain], result)
+    assert not {'source_operation', 'source_uid'} & result.obj_options.keys()
+    copper.record_source(plain)
+    copied.copy_from(copper)
+    app.collection.get_list.return_value = [copper, iso, ncc, plain, result, copied]
+    iso.record_source(copied)
+    assert iso.get_source_object() is copied
+    copied.offset((1, 1))
+    assert iso.get_source_object() is copied
+    assert copied.obj_options['source_uid'] == copper.obj_options['source_uid']
+    assert iso.obj_options['source_uid'] != ncc.obj_options['source_uid']
+
 def exported(job):
     """The text of the exported file (File -> Save CNC Code, Tcl write_gcode, View Source)."""
     return job.export_gcode(to_file=True).getvalue()
@@ -161,6 +241,7 @@ def expected_marks(tool_numbers, laser=False):
 @pytest.mark.parametrize('n_tools', [2])
 def test_the_exported_file_has_every_path_once(n_tools, pp):
     __, job = milling_job(n_tools, pp, from_tcl=True)
+    assert not {'source_operation', 'source_uid', 'source_name'} & job.obj_options.keys()
     laser = 'laser' in pp
     body = ''.join(tool['gcode'] for tool in job.tools.values())
     for text in (exported(job), job.source_file):

@@ -1142,15 +1142,6 @@ class TestDockedJogPage(unittest.TestCase):
         _qapp.processEvents()
         return self.console()
 
-    def test_job_page_holds_the_job_controls(self):
-        self.full_mode()
-        ui = self.tool.ui
-        bar = ui.al_toolbar
-        self.assertTrue(bar.isTabEnabled(bar.indexOf(ui.job_tab)))
-        for widget in (ui.object_combo, ui.fit_view_cb, ui.check_mode_cb, ui.autolevel_cb, ui.sim_button,
-                       ui.view3d_button, ui.save_levelled_button):
-            self.assertTrue(ui.job_tab.isAncestorOf(widget))
-
     def test_check_mode_is_shown_in_the_header(self):
         self.full_mode()
         ui = self.tool.ui
@@ -1241,6 +1232,9 @@ class TestDockedJogPage(unittest.TestCase):
         self.full_mode()
         with self.subTest(mode='full'):
             self.assertEqual(self.visible_pages(), (every_plugin_page, every_dock_page, True))
+            ui = self.tool.ui
+            bar = ui.al_toolbar
+            self.assertTrue(bar.isTabEnabled(bar.indexOf(ui.job_tab)))
 
     def test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock(self):
         console = self.full_mode()

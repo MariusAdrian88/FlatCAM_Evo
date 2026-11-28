@@ -1,5 +1,6 @@
 from tclCommands.TclCommand import TclCommand
 from appObjects.GeometryObject import GeometryObject
+from appCommon.SourceProvenance import source_options
 
 import collections
 from copy import deepcopy
@@ -54,9 +55,12 @@ class TclCommandSplitGeometry(TclCommand):
         if obj is None or obj.kind != 'geometry':
             self.raise_tcl_error('Expected an existing Geometry object: %s' % args['source_name'])
 
+        provenance = source_options(obj)
         for uid in list(obj.tools.keys()):
             def initialize(new_obj, app):
                 new_obj.tools = {uid: deepcopy(obj.tools[uid])}
+                if provenance:
+                    new_obj.obj_options.update(provenance)
             name = "{0}_tool_{1}".format(args['source_name'], uid)
             self.check_result(self.app.app_obj.new_object(
                 "geometry", name, initialize, plot=False))

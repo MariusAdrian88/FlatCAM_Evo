@@ -80,11 +80,13 @@ def normalize_units(value):
 _LENGTH_KEY_TAIL = re.compile(
     r'(tooldia|_dia|tipdia|newdia|margin|cutz|travelz|toolchangez|endz|startz|depth|feedrate\w*|offset|offset_value'
     r'|_simplification)$')
+_LENGTH_KEYS = frozenset(('tools_milledcheck_min_width', 'tools_milledcheck_cut_tolerance'))
+_AREA_KEYS = frozenset(('tools_milledcheck_sliver_area',))
 
 
 def convert_length_options(options, from_units, to_units):
     """
-    Return the entries of "options" that hold a length (a diameter, a margin, a depth, a feed rate), converted from
+    Return the entries of "options" that hold a length or area, converted from
     "from_units" to "to_units". The values of the project file are in the units of the project and need no conversion:
     this is for the values that come from the application defaults, which are in the units of the defaults.
     """
@@ -92,8 +94,9 @@ def convert_length_options(options, from_units, to_units):
     if from_units is None or to_units is None or from_units == to_units:
         return {}
     factor = 25.4 if to_units == 'MM' else 1 / 25.4
-    return {k: v * factor for k, v in options.items()
-            if isinstance(k, str) and _LENGTH_KEY_TAIL.search(k) and isinstance(v, (int, float))
+    return {k: v * (factor**2 if k in _AREA_KEYS else factor) for k, v in options.items()
+            if isinstance(k, str) and (k in _AREA_KEYS or k in _LENGTH_KEYS or _LENGTH_KEY_TAIL.search(k))
+            and isinstance(v, (int, float))
             and not isinstance(v, bool)}
 
 
@@ -1006,6 +1009,19 @@ class AppDefaults:
         "tools_compare_removed_color": '#800020FF',
         "tools_compare_added_color": '#228B22FF',
 
+        # Milled Check Plugin (lengths in mm, area in mm²)
+        "tools_milledcheck_margin": 1.0,
+        "tools_milledcheck_min_width": 0.1,
+        "tools_milledcheck_sliver_area": 0.05,
+        "tools_milledcheck_cut_tolerance": 0.005,
+        "tools_milledcheck_shorts": True,
+        "tools_milledcheck_opens": True,
+        "tools_milledcheck_cuts": True,
+        "tools_milledcheck_necks": True,
+        "tools_milledcheck_slivers": True,
+        "tools_milledcheck_marker_color": '#FF0000',
+        "tools_milledcheck_highlight_color": '#FFB000',
+
         # Distance Tool
         "tools_dist_snap_center": False,
         "tools_dist_snap_vertex": True,
@@ -1559,6 +1575,12 @@ class AppDefaults:
         self.defaults.clear()
         self.defaults.update(deepcopy(self.factory_defaults))
         self.defaults.update(defaults)
+
+        # Older preferences may use inches but lack the new metric factory thresholds.
+        missing_thresholds = {key: value for key, value in self.factory_defaults.items()
+                              if key.startswith('tools_milledcheck_') and key not in defaults}
+        self.defaults.update(convert_length_options(missing_thresholds, self.factory_defaults['units'],
+                                                    self.defaults['units']))
 
         # Exact legacy Digi share default migrates to the GitHub repository; custom URLs survive.
         if self.defaults.get("global_update_url") == LEGACY_DIGI_UPDATE_URL:

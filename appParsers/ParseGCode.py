@@ -61,7 +61,7 @@ def _split_lines(text):
     return lines
 
 
-def _prepare(text):
+def _prepare(text, separate_preamble=False):
     """
     One pass over the text: lines (with their line endings), the words of every line (comments removed),
     the comments and the tool blocks.
@@ -96,9 +96,12 @@ def _prepare(text):
         tool = None
         for letter, val in found:
             if letter == 'T':
-                tool = int(float(val))
+                number = float(val)
+                if separate_preamble and (not number.is_integer() or number < 0):
+                    raise ValueError(f'Invalid tool number T{val}')
+                tool = int(number)
         if tool is not None and tool != active:
-            if active is None:
+            if active is None and (not separate_preamble or i == 0):
                 blocks[0][1] = tool
             else:
                 blocks.append([i, tool])
@@ -243,6 +246,8 @@ class _Interpreter:
         self.blk = 0
         self.items = []     # runs [kind, block, points, tag] and hits ['H', block, (x, y), None], in file order
         self.run = None
+        self.keep_z = False
+        self.arc_z = None
         self.warnings = []
         self.units = None
         self.bounds = None
@@ -287,6 +292,8 @@ class _Interpreter:
                 gl.append(float(val))
             elif letter in 'XYZIJKRFSQP':
                 w[letter] = float(val)
+        if self.keep_z and not all(math.isfinite(value) for value in w.values()):
+            raise ValueError('Nonfinite G-code motion parameter')
         if 'F' in w:
             self.f = w['F']
         if 'S' in w and 4.0 not in gl and acc['spindle'] is None:
@@ -322,6 +329,8 @@ class _Interpreter:
                 if self.units is None:
                     self.units = units
                 elif units != self.units:
+                    if self.keep_z:
+                        raise ValueError('Units change inside the executable program is not supported for milling checks')
                     self.warn('Units change inside the file ignored: the first units are kept.')
             elif g == 90.0:
                 self.absolute = True
@@ -349,7 +358,10 @@ class _Interpreter:
         if not move_ok or motion is None:
             return
         if 'X' not in w and 'Y' not in w and 'Z' not in w and not (cycle_start and motion in CANNED):
-            return
+            # A center-format full circle can leave all endpoint axes implicit.
+            if not (self.keep_z and motion in (2.0, 3.0) and
+                    any(axis in w for axis in PLANE_AXES[self.plane][2:4])):
+                return
         if motion in CANNED:
             self._canned(w, cycle_start)
         else:
@@ -402,9 +414,10 @@ class _Interpreter:
             return
         # a Z that is not known yet stays None (it is not a cut or a travel height)
         s = list(self.cur)
-        if s[2] is None:
+        if s[2] is None and not self.keep_z:
             s[2] = t[2]
 
+        self.arc_z = None
         pts = None
         length = None
         if g in (2.0, 3.0):
@@ -432,6 +445,10 @@ class _Interpreter:
         for p in pts3:
             length += math.dist(prev, p)
             prev = p
+        if self.keep_z and s[2] is not None and t[2] is not None:
+            depths = [s[2], *(p[2] for p in pts3), t[2]]
+            self.arc_z = min(depths), max(depths)
+            self.arc_xyz = pts3
         return [(p[0], p[1]) for p in pts3], length
 
     def _emit(self, rapid, s, e, pts=None, arc_length=None):
@@ -488,7 +505,20 @@ class _Interpreter:
             self._bound(s[0], s[1])
             for x, y in new:
                 self._bound(x, y)
+            depth = None
+            if self.keep_z and not rapid and s[2] is not None and e[2] is not None:
+                depth = self.arc_z if pts is not None else None
+                if depth is None:
+                    depth = min(s[2], e[2]), max(s[2], e[2])
+            if self.keep_z and not rapid and self.run is not None:
+                # Keep each varying-depth move separate from its constant-depth neighbors.
+                if depth is None or depth[0] != depth[1] or self.run[4] != depth:
+                    self._flush()
             self._add(kind, (s[0], s[1]), new)
+            if self.keep_z and self.run is not None:
+                self.run[4:] = [depth]
+                if depth is not None and depth[0] < 0 < depth[1]:
+                    self.run.append([s, *self.arc_xyz] if pts is not None else [s, e])
         elif self.run is not None and self.run[0] != kind:
             self._flush()
 
@@ -1489,7 +1519,7 @@ def expand_program(text, max_lines=200000, max_loops=10000):
 
 
 def parse_gcode(text, steps_per_circle=64, default_tooldia=0.4, feedrate_rapid=None, target_units=None,
-                scan_features=False):
+                scan_features=False, *, keep_z=False):
     """
     Parse the G-code text of any machine/CAM into per-tool geometry and metadata.
 
@@ -1500,13 +1530,16 @@ def parse_gcode(text, steps_per_circle=64, default_tooldia=0.4, feedrate_rapid=N
     :param feedrate_rapid:  rapid feed rate in target units/min; the rapid time is skipped when None
     :param target_units:    'MM' or 'IN': every returned number is converted to it
     :param scan_features:   always return the program_features() scan (else only when the text needs it)
+    :param keep_z:          include z_range on XY paths; None if unknown or rapid, otherwise (min, max)
+                            in target units. Split cuts at depth changes and keep the pre-T block separate.
     :return: dict with units, factor, type, flatcam, preprocessor, tools {1..n: {...}}, bounds,
              travel_distance, routing_time, warnings, motion_count, features (None: not scanned)
     """
-    lines, words, comments, blocks, macro = _prepare(text)
+    lines, words, comments, blocks, macro = _prepare(text, separate_preamble=keep_z)
     meta = _tool_comments(comments, words, blocks)
 
     it = _Interpreter(len(blocks), steps_per_circle)
+    it.keep_z = keep_z
     preprocessor = (meta['preprocessor'] or '').lower()
     if preprocessor:
         it.dwell_p_scale = 0.001 if 'marlin' in preprocessor or 'repetier' in preprocessor else 1.0
@@ -1525,6 +1558,9 @@ def parse_gcode(text, steps_per_circle=64, default_tooldia=0.4, feedrate_rapid=N
                 last_top = top
             found = WORD_RE.findall(ltext)
             if found:
+                if keep_z and any(letter == 'T' and float(value) != blocks[it.blk][1]
+                                  for letter, value in found):
+                    raise ValueError('Cannot map tool selection inside expanded G-code to a tool block')
                 it.line(found)
         for msg in ewarn:
             it.warn(msg)
@@ -1612,7 +1648,13 @@ def parse_gcode(text, steps_per_circle=64, default_tooldia=0.4, feedrate_rapid=N
             if gtype == 'Excellon' and item[3] == 'S':
                 geom = shapely.buffer(geom, d / 2.0, quad_segs=q).exterior
                 kind = ['C', 'F']
-        tool['gcode_parsed'].append({'geom': geom, 'kind': kind})
+        path = {'geom': geom, 'kind': kind}
+        if keep_z:
+            depth = item[4] if len(item) > 4 else None
+            path['z_range'] = tuple(z * factor for z in depth) if depth is not None else None
+            if len(item) > 5:
+                path['crossing_xyz'] = np.asarray(item[5]) * factor
+        tool['gcode_parsed'].append(path)
         tool['solid_geometry'].append(geom)
 
     bounds = tuple(v * factor for v in it.bounds) if it.bounds else None
