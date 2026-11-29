@@ -10,7 +10,8 @@ def refresh_unit_views(app) -> None:
         entry = getattr(ui, name, None)
         if entry is not None:
             with QSignalBlocker(entry):
-                entry.set_value(app.options[key], decimals=app.options.get('units_precision', 4))
+                # Gerber snapping reads the grid spacing from this text.
+                entry.setText(str(app.options[key]))
     preferences = getattr(app, 'preferencesUiManager', None)
     if preferences is not None:
         preferences.defaults_write_form(source_dict=dict(app.options))

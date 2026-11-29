@@ -70,8 +70,9 @@ class TestProjectManagerCore(unittest.TestCase):
         from appGUI.GUIElements import FCEntry2
 
         app, manager = make_manager()
-        app.defaults['global_gridx'] = 2.54
-        app.defaults['global_gridy'] = 5.08
+        grid_x_mm, grid_y_mm = 0.123456789, 0.234567891
+        app.defaults['global_gridx'] = grid_x_mm
+        app.defaults['global_gridy'] = grid_y_mm
         app.ui.grid_gap_x_entry = FCEntry2()
         app.ui.grid_gap_y_entry = FCEntry2()
         first = manager.active
@@ -87,9 +88,10 @@ class TestProjectManagerCore(unittest.TestCase):
         self.assertIs(manager.active, second)
         self.assertIs(app.collection, second.collection)
         self.assertEqual(app.options['units'], 'IN')
-        self.assertAlmostEqual(app.options['global_gridx'], 0.1)
-        self.assertAlmostEqual(float(app.ui.grid_gap_x_entry.text()), 0.1)
-        self.assertAlmostEqual(float(app.ui.grid_gap_y_entry.text()), 0.2)
+        self.assertAlmostEqual(app.options['global_gridx'], grid_x_mm / 25.4)
+        with self.subTest(switch='MM to IN'):
+            self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), app.options['global_gridx'])
+            self.assertEqual(float(app.ui.grid_gap_y_entry.get_value()), app.options['global_gridy'])
         self.assertEqual(app.project_filename, 'b.FlatPrj')
         self.assertTrue(app.should_we_save)
         self.assertEqual(app.all_objects_list, [])
@@ -101,6 +103,12 @@ class TestProjectManagerCore(unittest.TestCase):
         manager.deactivate.assert_called_once_with(first)
         manager.activate.assert_called_once_with(second)
         app.ui.set_ui_title.assert_called_with(name='Board_B')
+
+        self.assertTrue(manager.switch(first))
+        self.assertEqual(app.options['units'], 'MM')
+        with self.subTest(switch='IN to MM'):
+            self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), grid_x_mm)
+            self.assertEqual(float(app.ui.grid_gap_y_entry.get_value()), grid_y_mm)
 
 class TestProjectManagerLifecycle(unittest.TestCase):
     @classmethod
