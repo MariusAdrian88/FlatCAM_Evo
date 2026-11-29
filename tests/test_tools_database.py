@@ -312,12 +312,35 @@ class EditorChecks(DatabaseCase):
         self.assertEqual('external edit', appDatabase.load_tools_database(destination, self.app.options)['7']['name'])
 
     def test_failed_first_write_leaves_no_file_and_migration_retries(self):
-        from appCommon.ToolDatabase import write_database
+        from appCommon.ToolDatabase import read_state, write_database
         destination = self.path.with_suffix('.sqlite3')
         with self.assertRaises(OSError):
             write_database(destination, {'7': {'name': 'x', 'tooldia': -1.0, 'data': {'tool_target': 1}}},
                            units='MM')
         self.assertFalse(destination.exists())
+        for units, opposite in (('MM', 'IN'), ('IN', 'MM')):
+            with self.subTest(first_library_units=units):
+                first = destination.with_name(f'first-{units}.sqlite3')
+                defaults = dict(self.app.options, global_default_units=units)
+                appDatabase.initialize_tools_database(first, [], defaults)
+                initial_state = read_state(first)
+                self.assertEqual(units, initial_state[1])
+                self.assertEqual({}, appDatabase.load_tools_database(first, defaults, units=units))
+
+                defaults['global_default_units'] = opposite
+                legacy = first.with_suffix('.FlatDB')
+                legacy.write_text('invalid JSON', encoding='utf-8')
+                appDatabase.initialize_tools_database(first, [legacy], defaults)
+                self.assertEqual(initial_state, read_state(first))
+                with self.assertRaises(appDatabase.UnitsMismatchError):
+                    appDatabase.load_tools_database(first, defaults, units=opposite)
+
+                source = {'7': record(4)}
+                legacy.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': units,
+                                              'tools': source}), encoding='utf-8')
+                appDatabase.initialize_tools_database(first, [legacy], defaults)
+                self.assertEqual(source, appDatabase.load_tools_database(first, defaults, units=units))
+
         # An empty file from an older failed start must not block the migration.
         destination.write_bytes(b'')
         self.path.write_text(json.dumps({'7': record(4)}), encoding='utf-8')

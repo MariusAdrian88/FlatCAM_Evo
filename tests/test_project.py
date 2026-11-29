@@ -127,14 +127,42 @@ def test_inch_project_save_load_is_exact(tmp_path):
     app.options.reset_from_defaults('IN')
     app.options['tools_cutout_z'] = -0.12345678912345678
     expected = project_options(app.options)
-    from unittest.mock import patch
+    destination = make_app()
+    destination.options = AppOptions(version=1.0, defaults=destination.defaults)
+    destination.options.reset_from_defaults('MM')
+    destination.ui.grid_gap_x_entry = destination.ui.grid_gap_y_entry = None
+    assert destination.app_units == destination.options['units'] == 'MM'
+    reader = appIO(destination)
+    restored_objects = []
+    destination.collection.get_list.return_value = restored_objects
+
+    def new_object(kind, name, initialize, *args, **kwargs):
+        assert kind == 'geometry'
+        obj = GeometryObject(name, destination)
+        if initialize(obj, destination) == 'fail':
+            return 'fail'
+        restored_objects.append(obj)
+        return obj
+
+    destination.app_obj.new_object.side_effect = new_object
+    destination.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+    destination.restore_project_objects_sig = Mock()
+    destination.restore_project_objects_sig.emit.side_effect = reader.restore_project_objects
+    path = str(tmp_path / 'project.FlatPrj')
     with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
         geo = GeometryObject('geo', app)
         geo.tools[1]['solid_geometry'] = [LineString([(0.12345678912345678, 0.25), (1.25, 0.75)])]
         geo.tools[1]['tooldia'] = 0.012345678912345678
-        proj, (restored,) = save_and_load(app, [geo], tmp_path)
+        app.collection.get_list.return_value = [geo]
+        app.collection.get_active.return_value = None
+        appIO(app).save_project(path, silent=True)
+        proj = load_project_file(path, object_hook=dict2obj)
+        with patch.object(reader, 'on_file_new_project', return_value=None):
+            assert reader._restore_project_handler(proj, path, False, True, True, False)
+    (restored,) = restored_objects
     assert proj['options'] == expected
-    assert project_options(app.options) == expected
+    assert project_options(destination.options) == expected
+    assert destination.app_units == destination.options['units'] == 'IN'
     assert restored.units == geo.units == 'IN'
     assert restored.bounds() == geo.bounds()
     assert restored.tools == geo.tools

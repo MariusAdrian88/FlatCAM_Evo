@@ -285,7 +285,7 @@ def tools_database_migration_revision(filename):
     """Revision a legacy migration may write over, or None when the library holds the user's data.
 
     A missing or empty file is a failed start (0). A library that a start without legacy tools left empty
-    (revision 1, no units, no tools) is not the user's work, so a later start retries the migration (1).
+    (revision 1, no tools) is not the user's work, so a later start retries in its recorded units (1).
     """
     path = Path(filename)
     if not (path.is_file() and path.stat().st_size):
@@ -295,7 +295,7 @@ def tools_database_migration_revision(filename):
     except (OSError, ValueError, KeyError) as error:
         log.error('Tools DB migration check skipped %s: %s', filename, error)
         return None
-    return 1 if (revision, units, count) == (1, '', 0) else None
+    return 1 if (revision, count) == (1, 0) and units in ('', 'MM', 'IN') else None
 
 
 def initialize_tools_database(filename, legacy_filenames, defaults):
@@ -305,22 +305,29 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
         return
     if isinstance(legacy_filenames, (str, Path)):
         legacy_filenames = [legacy_filenames]
-    units = dict(_database_option_items(defaults)).get('global_default_units', 'MM')
+    stored_units = read_state(filename)[1] if expected_revision else ''
+    units = stored_units or dict(_database_option_items(defaults)).get('global_default_units', 'MM')
     records = {}
+    migration_failed = False
     for legacy_filename in legacy_filenames:
         if not Path(legacy_filename).is_file():
             continue
         try:
-            records = load_tools_database(legacy_filename, defaults, units=units)
+            skipped = {}
+            records = load_tools_database(legacy_filename, defaults, units=units, skipped=skipped)
+            migration_failed = migration_failed or bool(skipped)
         except (OSError, TypeError, ValueError) as error:
             log.error('Tools DB migration skipped %s: %s', legacy_filename, error)
+            migration_failed = True
             continue
         if records:
             log.info('Tools DB migrated from %s', legacy_filename)
             break
     if not records and expected_revision:
         return  # Keep the untouched empty library, so that a later start can still migrate.
-    write_tools_database(filename, records, units=units if records else None, expected_revision=expected_revision)
+    # A failed import on first start keeps the historical unbound retry placeholder.
+    write_tools_database(filename, records, units=units if records or not migration_failed else None,
+                         expected_revision=expected_revision)
 
 
 def load_tools_database(filename, defaults, *, target=None, diameter=None, units=None, skipped=None):
