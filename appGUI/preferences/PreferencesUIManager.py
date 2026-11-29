@@ -35,6 +35,7 @@ class PreferencesUIManager(QtCore.QObject):
     locked = {}
     locked_values = {}
     _lock_tips = {}
+    _locked_drafts = {}
 
     def set_locked(self, keys_notes: dict, values: dict = None):
         """
@@ -43,6 +44,10 @@ class PreferencesUIManager(QtCore.QObject):
         the stored values again.
         """
         previous = self.locked
+        drafts = dict(self._locked_drafts)
+        if self._shown_values is not None and keys_notes.keys() - previous.keys():
+            edits = self._edited_values()
+            drafts.update({key: edits[key] for key in keys_notes if key in edits})
         values = values or {}
         self.locked = dict(keys_notes)
         self.locked_values = {key: values[key] for key in keys_notes if key in values}
@@ -52,7 +57,12 @@ class PreferencesUIManager(QtCore.QObject):
                 widget = self.defaults_form_fields[key]
                 widget.setEnabled(True)
                 widget.setToolTip(tips.pop(key, ''))
-                self.defaults_write_form_field(key)
+                if key in drafts:
+                    widget.set_value(drafts.pop(key))
+                else:
+                    self.defaults_write_form_field(key)
+                    if self._shown_values is not None:
+                        self._shown_values[key] = widget.get_value()
         for key, note in self.locked.items():
             if key not in self.defaults_form_fields:
                 continue
@@ -64,6 +74,7 @@ class PreferencesUIManager(QtCore.QObject):
             if key in self.locked_values:
                 widget.set_value(self.locked_values[key])
         self._lock_tips = tips
+        self._locked_drafts = drafts
 
     def __init__(self, defaults: AppDefaults, data_path: str, ui, inform, options):
         """
@@ -1026,7 +1037,7 @@ class PreferencesUIManager(QtCore.QObject):
         return edited
 
     def has_pending_edits(self) -> bool:
-        return self._shown_values is not None and bool(self._edited_values())
+        return self._shown_values is not None and bool(self._locked_drafts or self._edited_values())
 
     def defaults_read_form(self):
         """
@@ -1038,6 +1049,14 @@ class PreferencesUIManager(QtCore.QObject):
         options = self.ui.app.options
         edited = self._edited_values()
         units = options.get('units', 'MM')
+        # A Film entry and its shown mode make up one setting. Keep them together
+        # when the destination project or the defaults use a different mode.
+        if self._shown_values is not None:
+            for key, (mode, _) in CONDITIONAL.items():
+                if key in edited and mode not in edited and mode in self._shown_values:
+                    shown_mode = self._shown_values[mode]
+                    if shown_mode != options.get(mode) or shown_mode != self.defaults.get(mode):
+                        edited[mode] = shown_mode
         effective = {mode: options.get(mode) for mode, _ in CONDITIONAL.values()}
         effective.update(edited)
         canonical = convert_options(effective, self._shown_units, 'MM', edited)
@@ -1085,6 +1104,7 @@ class PreferencesUIManager(QtCore.QObject):
 
         self._shown_units = self.ui.app.options.get('units', 'MM')
         self._shown_values = {}
+        self._locked_drafts = {}
         for option in self.defaults_form_fields:
             self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
         for option, widget in self.defaults_form_fields.items():
@@ -1113,6 +1133,9 @@ class PreferencesUIManager(QtCore.QObject):
             value = self._pref(field, def_dict)
             if defaults_dict is not None or not is_project_key(field):
                 value = convert_options(def_dict, 'MM', self._shown_units, (field,)).get(field, value)
+            elif self._shown_values is not None and def_dict.get('units', 'MM') != self._shown_units:
+                value = convert_options(def_dict, def_dict.get('units', 'MM'), self._shown_units,
+                                        (field,)).get(field, value)
             if field == 'tools_grbl_toolchange_plate' and value in (None, 'none'):
                 value = 'disabled'
             if (field.startswith('tools_grbl_toolchange_') and isinstance(value, (int, float)) and

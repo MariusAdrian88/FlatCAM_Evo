@@ -1082,13 +1082,17 @@ def test_preferences_save_writes_only_changed_fields_in_mm():
     assert field.get_value() == pytest.approx(0.0039, rel=1e-12)
 
 
-def test_pending_preferences_edits_survive_a_units_switch():
+def test_pending_preferences_edits_survive_a_units_switch(subtests):
     from appHandlers.appProjects import ProjectManager
     from appHandlers.appUnits import refresh_unit_views
 
     manager, defaults, mm = make_manager()
     inch = AppOptions(version='test', baseline=defaults, defaults=defaults)
-    inch.load_project({'units': 'IN'})
+    film_mode = 'tools_film_scale_type'
+    film_x = 'tools_film_scale_x_entry'
+    mill_z = 'tools_mill_toolchangez'
+    inch.load_project({'units': 'IN', film_mode: 1, mill_z: 1.0})
+    mm[film_mode] = 0
     app = manager.ui.app
     app.ui = manager.ui
     app.inform = FakeSignal()
@@ -1097,9 +1101,14 @@ def test_pending_preferences_edits_survive_a_units_switch():
     app.init_tools = Mock()
     grid = manager.defaults_form_fields['global_gridx']
     cut = manager.defaults_form_fields['tools_cutout_z'] = Field()
+    z = manager.defaults_form_fields[mill_z] = LockField()
+    scale = manager.defaults_form_fields[film_x] = Field()
+    manager.defaults_form_fields[film_mode] = Field()
+    manager.set_locked({mill_z: 'Profile'}, {mill_z: 10.0})
     manager.defaults_write_form()
     grid.set_value(2.0)
     cut.set_value(-1.0)
+    scale.set_value(2.54)
     app.options = inch
     refresh_unit_views(app)
     ProjectManager.activate(SimpleNamespace(app=app, contexts=[], _set_view_rect=Mock()),
@@ -1111,6 +1120,29 @@ def test_pending_preferences_edits_survive_a_units_switch():
     assert inch['tools_cutout_z'] == pytest.approx(-1.0 / 25.4, rel=1e-12)
     assert defaults['tools_cutout_z'] == -1.0
     assert mm['tools_cutout_z'] != -1.0
+
+    # The scale was shown as a length, although the destination used a ratio.
+    with subtests.test('Film length edit'):
+        assert inch[film_x] == pytest.approx(0.1, rel=1e-12)
+        assert defaults[film_x] == 2.54
+        assert inch[film_mode] == defaults[film_mode] == 0
+        assert mm[film_x] != 2.54
+
+    # Unlock on the retained MM form. A reload is not an edit.
+    with subtests.test('profile unlock'):
+        old_z = defaults[mill_z]
+        manager.set_locked({})
+        manager.defaults_read_form()
+        assert (z.get_value(), inch[mill_z], defaults[mill_z]) == (25.4, 1.0, old_z)
+        z.set_value(50.8)
+        manager.set_locked({mill_z: 'Profile'}, {mill_z: 10.0})
+        assert manager.has_pending_edits()
+        manager.defaults_read_form()
+        assert inch[mill_z] == 1.0
+        manager.set_locked({})
+        manager.defaults_read_form()
+        assert inch[mill_z] == 50.8 * (1 / 25.4)
+        assert defaults[mill_z] == 50.8
 
 
 def make_manager():
