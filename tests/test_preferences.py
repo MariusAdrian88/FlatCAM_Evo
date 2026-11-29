@@ -15,6 +15,7 @@ version changes, and all reads use .get() with factory-default fallbacks.
 
 import json
 import os
+import re
 import stat
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -32,6 +33,64 @@ from Bookmark import BookmarkManager
 from defaults import AppDefaults, AppOptions, Excellon, Gerber, Geometry
 import appDatabase
 from appDatabase import initialize_tools_database, load_tools_database, write_tools_database
+
+
+def test_every_numeric_default_has_a_unit_kind():
+    from appCommon.units_registry import UNIT_KINDS
+
+    defaults = AppDefaults.factory_defaults
+    candidates = {key for key, value in defaults.items()
+                  if (isinstance(value, (int, float, list, tuple)) and not isinstance(value, bool))
+                  or (isinstance(value, str) and re.search(r'\d', value))}
+    assert not candidates - UNIT_KINDS.keys()
+    assert not UNIT_KINDS.keys() - defaults.keys()
+
+
+def test_convert_value_keeps_bad_strings():
+    from appCommon.units_registry import convert_value
+
+    factor = 1 / 25.4
+    for value in ('', 'abc', '0.1,'):
+        assert convert_value('length_list', value, factor) == value
+    assert convert_value('length_list', '0.1, 0.2', factor) == f'{0.1 * factor!r}, {0.2 * factor!r}'
+    point = convert_value('point', '25.4, 50.8', factor)
+    assert isinstance(point, str)
+    assert [float(part) for part in point.split(', ')] == pytest.approx([1.0, 2.0], rel=1e-12)
+    assert convert_value('area', 645.16, factor) == pytest.approx(1.0, rel=1e-12)
+    assert convert_value('fixed', 5, factor) == 5
+
+
+def test_film_entries_convert_only_in_length_mode():
+    from appCommon.units_registry import convert_options
+    from appPlugins.ToolFilm.FilmGen import transform_geometry
+    from shapely.geometry import box
+
+    scale_x = 'tools_film_scale_x_entry'
+    scale_type = 'tools_film_scale_type'
+    skew_x = 'tools_film_skew_x_entry'
+    skew_type = 'tools_film_skew_type'
+    converted = convert_options({scale_type: 0, scale_x: 2.54, skew_type: 0, skew_x: 2.54}, 'MM', 'IN')
+    assert converted == pytest.approx({scale_x: 0.1, skew_x: 0.1})
+    for mode in (1, 2):
+        assert convert_options({scale_type: 1, scale_x: 1.02, skew_type: mode, skew_x: 1.02}, 'MM', 'IN') == {}
+
+    mm, = transform_geometry([box(0, 0, 10, 10)], scale_factor_x=2.54, scale_type=0)
+    inch, = transform_geometry([box(0, 0, 10 / 25.4, 10 / 25.4)], scale_factor_x=converted[scale_x], scale_type=0)
+    assert mm.bounds[2] - mm.bounds[0] == pytest.approx((inch.bounds[2] - inch.bounds[0]) * 25.4, rel=1e-9)
+
+    from defaults import AppOptions
+
+    defaults = AppDefaults()
+    defaults[scale_x] = defaults[skew_x] = 2.54
+    defaults[scale_type] = defaults[skew_type] = 1
+    options = AppOptions(version=1.0, defaults=defaults)
+    for scale_mode, skew_mode in ((0, 0), (1, 1), (1, 2)):
+        saved = {'units': 'IN', scale_type: scale_mode, skew_type: skew_mode,
+                 'tools_film_scale_y_entry': 0.123456789, 'tools_film_skew_y_entry': 0.987654321}
+        options.load_project(saved)
+        assert options[scale_x] == pytest.approx(0.1 if scale_mode == 0 else 2.54)
+        assert options[skew_x] == pytest.approx(0.1 if skew_mode == 0 else 2.54)
+        assert {key: options[key] for key in saved} == saved
 
 
 class FakeSignal:
@@ -729,15 +788,18 @@ class TestAppOptionsMergedView(unittest.TestCase):
     def test_load_project_converts_default_lengths_the_file_lacks(self):
         defaults, options, _calls = self.make()
         defaults['units'] = 'MM'
-        # the clearing lengths: offset value, V-tip / new diameters, simplification (all in the units of the defaults)
+        # Offsets and diameters follow project units; clearing simplification preferences stay in mm.
         lengths = ('tools_ncc_offset_value', 'tools_mill_offset_value', 'tools_ncc_tipdia', 'tools_paint_newdia',
-                   'tools_iso_vtipdia', 'tools_ncc_simplification', 'tools_paint_simplification')
-        for key in lengths:
+                   'tools_iso_vtipdia')
+        fixed_mm = ('tools_ncc_simplification', 'tools_paint_simplification')
+        for key in lengths + fixed_mm:
             defaults[key] = 2.54
         options.load_project({'units': 'IN', 'gerber_bboxmargin': 0.5, 'tools_milledcheck_opens': False})
         self.assertAlmostEqual(options['excellon_drill_tooldia'], 0.8 / 25.4)
         for key in lengths:
             self.assertAlmostEqual(options[key], 0.1, msg=key)
+        for key in fixed_mm:
+            self.assertEqual(options[key], 2.54, msg=key)
         self.assertIs(options['tools_iso_simplification'], defaults['tools_iso_simplification'])
         self.assertEqual(options['gerber_bboxmargin'], 0.5)
         metric = {'margin': 1.0, 'min_width': 0.1, 'cut_tolerance': 0.005, 'sliver_area': 0.05}

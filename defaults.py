@@ -6,6 +6,7 @@ import tempfile
 from copy import deepcopy
 from appCommon.Common import LoudDict
 from appCommon.PhotoCarveDefaults import DEFAULTS as PHOTOCARVE_DEFAULTS
+from appCommon.units_registry import convert_options as convert_length_options, normalize_units
 from camlib import to_dict, Geometry
 import json
 import logging
@@ -63,41 +64,6 @@ def is_project_key(key):
 def project_options(options):
     """Return a dict with only the project keys of "options", for the project file."""
     return {k: v for k, v in options.items() if is_project_key(k)}
-
-
-def normalize_units(value):
-    """Return 'MM' or 'IN' for a units value, or None if the value is not a valid unit."""
-    if not isinstance(value, str):
-        return None
-    value = value.strip().upper()
-    if value in ('MM', 'METRIC'):
-        return 'MM'
-    if value in ('IN', 'INCH', 'INCHES'):
-        return 'IN'
-    return None
-
-
-_LENGTH_KEY_TAIL = re.compile(
-    r'(tooldia|_dia|tipdia|newdia|margin|cutz|travelz|toolchangez|endz|startz|depth|feedrate\w*|offset|offset_value'
-    r'|_simplification)$')
-_LENGTH_KEYS = frozenset(('tools_milledcheck_min_width', 'tools_milledcheck_cut_tolerance'))
-_AREA_KEYS = frozenset(('tools_milledcheck_sliver_area',))
-
-
-def convert_length_options(options, from_units, to_units):
-    """
-    Return the entries of "options" that hold a length or area, converted from
-    "from_units" to "to_units". The values of the project file are in the units of the project and need no conversion:
-    this is for the values that come from the application defaults, which are in the units of the defaults.
-    """
-    from_units, to_units = normalize_units(from_units), normalize_units(to_units)
-    if from_units is None or to_units is None or from_units == to_units:
-        return {}
-    factor = 25.4 if to_units == 'MM' else 1 / 25.4
-    return {k: v * (factor**2 if k in _AREA_KEYS else factor) for k, v in options.items()
-            if isinstance(k, str) and (k in _AREA_KEYS or k in _LENGTH_KEYS or _LENGTH_KEY_TAIL.search(k))
-            and isinstance(v, (int, float))
-            and not isinstance(v, bool)}
 
 
 def clean_project_options(options):
@@ -1797,11 +1763,12 @@ class AppOptions:
         """Set the project keys from a project file. The application keys in the file are ignored."""
         self.reset_from_defaults()
         clean = clean_project_options(project_options)
-        # a key that the file does not have keeps the default value, which is in the units of the defaults
+        # Saved modes determine how missing defaults are interpreted; saved values are already in project units.
         source = self.app_defaults if self.app_defaults is not None else self.baseline
+        effective_options = {**self.options, **clean}
+        missing_keys = (key for key in self.options if key not in clean)
         for key, value in convert_length_options(
-                {k: v for k, v in self.options.items() if k not in clean}, source.get('units'),
-                clean.get('units')).items():
+                effective_options, source.get('units'), clean.get('units'), keys=missing_keys).items():
             self.options[key] = value
         for key, value in clean.items():
             self.options[key] = value

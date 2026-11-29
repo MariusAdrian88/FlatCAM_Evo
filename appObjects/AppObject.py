@@ -390,10 +390,12 @@ class AppObject(QtCore.QObject):
         fill = {key: self._app_option(option) for key, option in sources.items()}
 
         # the application keys are in the units of the defaults, the object is in the units of the project
-        app_keys = {key: value for key, value in fill.items() if not is_project_key(sources[key])}
+        app_keys = {option: fill[key] for key, option in sources.items() if not is_project_key(option)}
         defaults = getattr(self.app, "defaults", None)
         if defaults is not None:
-            fill.update(convert_length_options(app_keys, defaults.get('units'), self._app_option("units")))
+            converted = convert_length_options(app_keys, defaults.get('units'), self._app_option("units"))
+            if converted:
+                fill.update((key, converted[option]) for key, option in sources.items() if option in converted)
         dict.update(obj.obj_options, fill)
         # ############################################################################################################
         # ############################################################################################################
