@@ -1564,6 +1564,8 @@ class AppDefaults:
             effective_options = {**self.factory_defaults, **defaults}
             defaults.update(convert_length_options(effective_options, 'IN', 'MM', keys=defaults))
             defaults.setdefault('global_default_units', 'IN')
+        if 'global_default_units' in defaults:
+            defaults['global_default_units'] = normalize_units(defaults['global_default_units']) or 'MM'
         defaults['units'] = 'MM'
 
         # ponytail: merge saved data over factory defaults. Missing keys get factory values,

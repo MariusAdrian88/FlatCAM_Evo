@@ -8,7 +8,7 @@ from appCommon.ToolDatabase import read_database, read_library, write_database, 
     UnitsMismatchError, read_state
 from appGUI.ToolLibrary import ToolLibraryModel, ToolLibraryFilter, operation_names
 from appGUI.ApertureLibrary import open_aperture_library
-from defaults import AppDefaults
+from defaults import AppDefaults, normalize_units
 
 import sys
 import json
@@ -306,7 +306,8 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
     if isinstance(legacy_filenames, (str, Path)):
         legacy_filenames = [legacy_filenames]
     stored_units = read_state(filename)[1] if expected_revision else ''
-    units = stored_units or dict(_database_option_items(defaults)).get('global_default_units', 'MM')
+    preferred_units = dict(_database_option_items(defaults)).get('global_default_units')
+    units = stored_units or normalize_units(preferred_units) or 'MM'
     records = {}
     migration_failed = False
     for legacy_filename in legacy_filenames:

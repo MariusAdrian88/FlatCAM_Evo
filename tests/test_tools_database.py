@@ -318,14 +318,24 @@ class EditorChecks(DatabaseCase):
             write_database(destination, {'7': {'name': 'x', 'tooldia': -1.0, 'data': {'tool_target': 1}}},
                            units='MM')
         self.assertFalse(destination.exists())
-        for units, opposite in (('MM', 'IN'), ('IN', 'MM')):
-            with self.subTest(first_library_units=units):
-                first = destination.with_name(f'first-{units}.sqlite3')
-                defaults = dict(self.app.options, global_default_units=units)
+        from defaults import AppOptions
+        for preference, units, opposite in (('MM', 'MM', 'IN'), ('IN', 'IN', 'MM'),
+                                             ('INCH', 'IN', 'MM'), (None, 'MM', 'IN'), ('invalid', 'MM', 'IN')):
+            with self.subTest(first_library_preference=preference):
+                first = destination.with_name(f'first-{preference}.sqlite3')
+                defaults = dict(self.app.options, global_default_units=preference)
                 appDatabase.initialize_tools_database(first, [], defaults)
                 initial_state = read_state(first)
                 self.assertEqual(units, initial_state[1])
                 self.assertEqual({}, appDatabase.load_tools_database(first, defaults, units=units))
+
+                saved = first.with_suffix('.FlatConfig')
+                saved.write_text(json.dumps({'global_default_units': preference}), encoding='utf-8')
+                app_defaults = AppDefaults()
+                self.assertTrue(app_defaults.load(str(saved), inform=None))
+                options = AppOptions(version=app_defaults.version, baseline=app_defaults, defaults=app_defaults)
+                options.reset_from_defaults(app_defaults['global_default_units'])
+                self.assertEqual(initial_state[1], options['units'])
 
                 defaults['global_default_units'] = opposite
                 legacy = first.with_suffix('.FlatDB')
