@@ -47,7 +47,9 @@ class PreferencesUIManager(QtCore.QObject):
         drafts = dict(self._locked_drafts)
         if self._shown_values is not None and keys_notes.keys() - previous.keys():
             edits = self._edited_values()
-            drafts.update({key: edits[key] for key in keys_notes if key in edits})
+            for key in keys_notes.keys() & edits.keys():
+                if key not in drafts or edits[key] != drafts[key][2]:
+                    drafts[key] = (edits[key], self._shown_units, None)
         values = values or {}
         self.locked = dict(keys_notes)
         self.locked_values = {key: values[key] for key in keys_notes if key in values}
@@ -58,7 +60,10 @@ class PreferencesUIManager(QtCore.QObject):
                 widget.setEnabled(True)
                 widget.setToolTip(tips.pop(key, ''))
                 if key in drafts:
-                    widget.set_value(drafts.pop(key))
+                    value, units, _ = drafts[key]
+                    shown = convert_options({key: value}, units, self._shown_units).get(key, value)
+                    widget.set_value(shown)
+                    drafts[key] = (value, units, widget.get_value())
                 else:
                     self.defaults_write_form_field(key)
                     if self._shown_values is not None:
@@ -1022,6 +1027,7 @@ class PreferencesUIManager(QtCore.QObject):
 
     _shown_values = None
     _shown_units = 'MM'
+    _shown_film_axes = None
 
     def _edited_values(self):
         edited = {}
@@ -1030,7 +1036,8 @@ class PreferencesUIManager(QtCore.QObject):
                 continue
             try:
                 value = field.get_value()
-                if self._shown_values is None or key not in self._shown_values or value != self._shown_values[key]:
+                if (key in self._locked_drafts or self._shown_values is None or key not in self._shown_values or
+                        value != self._shown_values[key]):
                     edited[key] = value
             except Exception as err:
                 self.ui.app.log.error("Preferences: could not read %s: %s", key, err)
@@ -1061,6 +1068,24 @@ class PreferencesUIManager(QtCore.QObject):
         effective.update(edited)
         canonical = convert_options(effective, self._shown_units, 'MM', edited)
         project = convert_options(effective, self._shown_units, units, edited)
+        # A changed mode also changes the meaning of its untouched axes. Use the numbers
+        # from the form before display rounding, in the selected mode, not the destination's old numbers.
+        for key, value in (self._shown_film_axes or {}).items():
+            mode, _ = CONDITIONAL[key]
+            if mode not in edited or key in edited or key in self.locked:
+                continue
+            group = {mode: edited[mode], key: value}
+            for destination, target_units in ((options, units), (self.defaults, 'MM')):
+                if destination.get(mode) != edited[mode]:
+                    destination[key] = convert_options(group, self._shown_units, target_units).get(key, value)
+
+        drafts = dict(self._locked_drafts)
+        for key in drafts.keys() & edited.keys():
+            value, draft_units, displayed = drafts[key]
+            if edited[key] == displayed:
+                # Convert straight from the original draft, not from the rounded restored widget.
+                canonical[key] = convert_options({key: value}, draft_units, 'MM').get(key, value)
+                project[key] = convert_options({key: value}, draft_units, units).get(key, value)
         grbl_lengths = ('tools_grbl_toolchange_probe_distance', 'tools_grbl_toolchange_clearance',
                         'tools_grbl_toolchange_probe_feed', 'tools_grbl_toolchange_xy_tolerance',
                         'tools_grbl_toolchange_thickness')
@@ -1088,10 +1113,14 @@ class PreferencesUIManager(QtCore.QObject):
                     self.defaults[option] = canonical.get(option, value)
                 if self._shown_values is not None:
                     self._shown_values[option] = edited[option]
+                if self._shown_film_axes is not None and option in CONDITIONAL:
+                    self._shown_film_axes[option] = edited[option]
+                drafts.pop(option, None)
             except Exception as e:
                 self.ui.app.log.error("App.defaults_read_form() --> %s" % str(e))
+        self._locked_drafts = drafts
 
-    def defaults_write_form(self, factor=None, fl_units=None, source_dict=None):
+    def defaults_write_form(self, factor=None, fl_units=None, source_dict=None, *, keep_locked_drafts=False):
         """
         Will set the values for all the GUI elements in Preferences GUI based on the values found in the
         self.defaults dictionary.
@@ -1099,12 +1128,15 @@ class PreferencesUIManager(QtCore.QObject):
         :param factor:          will apply a factor to the values that written in the GUI elements
         :param fl_units:        current measuring units in FlatCAM: Metric or Inch
         :param source_dict:     the repository of options, usually is the self.defaults
+        :param keep_locked_drafts: keep edits hidden by profile locks during an Apply refresh
         :return: None
         """
 
         self._shown_units = self.ui.app.options.get('units', 'MM')
         self._shown_values = {}
-        self._locked_drafts = {}
+        self._shown_film_axes = {}
+        self._locked_drafts = {key: self._locked_drafts[key] for key in self.locked.keys() & self._locked_drafts.keys()
+                               } if keep_locked_drafts else {}
         for option in self.defaults_form_fields:
             self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
         for option, widget in self.defaults_form_fields.items():
@@ -1149,6 +1181,8 @@ class PreferencesUIManager(QtCore.QObject):
             form_field = self.defaults_form_fields[field]
             if units is None:
                 form_field.set_value(value)
+                if self._shown_film_axes is not None and field in CONDITIONAL:
+                    self._shown_film_axes[field] = value
             elif (units == 'IN' or units == 'MM') and (field == 'global_gridx' or field == 'global_gridy'):
                 form_field.set_value(value)
         except KeyError:
@@ -1379,7 +1413,7 @@ class PreferencesUIManager(QtCore.QObject):
         old_sparse_annotations = self._pref('cncjob_sparse_annotations')
         self.defaults_read_form()
         if self._shown_units != self.ui.app.options.get('units', 'MM'):
-            self.defaults_write_form()
+            self.defaults_write_form(keep_locked_drafts=True)
         self.defaults.current_defaults.update(self.defaults)
         # #############################################################################################################
 

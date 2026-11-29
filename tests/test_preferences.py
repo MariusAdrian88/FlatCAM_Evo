@@ -1082,7 +1082,7 @@ def test_preferences_save_writes_only_changed_fields_in_mm():
     assert field.get_value() == pytest.approx(0.0039, rel=1e-12)
 
 
-def test_pending_preferences_edits_survive_a_units_switch(subtests):
+def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
     from appHandlers.appProjects import ProjectManager
     from appHandlers.appUnits import refresh_unit_views
 
@@ -1143,6 +1143,51 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests):
         manager.defaults_read_form()
         assert inch[mill_z] == 50.8 * (1 / 25.4)
         assert defaults[mill_z] == 50.8
+
+    film_y = 'tools_film_scale_y_entry'
+    exact_y = 3.123456789
+    for project_mode, default_mode, explicit in ((1, 0, False), (0, 1, False), (0, 0, False), (0, 1, True)):
+        with subtests.test(project_mode=project_mode, default_mode=default_mode, explicit=explicit):
+            manager, defaults, mm = make_manager()
+            defaults.update({film_mode: default_mode, film_y: 1.2})
+            mm[film_mode], mm[film_y] = 0, exact_y
+            inch.load_project({'units': 'IN', film_mode: project_mode, film_y: 1.3})
+            manager.defaults_form_fields.update({film_mode: Field(), film_x: Field(), film_y: RoundedField()})
+            manager.defaults_write_form()
+            manager.ui.app.options = inch
+            if explicit:
+                manager.defaults_form_fields[film_mode].set_value(1)
+            else:
+                manager.defaults_form_fields[film_x].set_value(2.54)
+            manager.defaults_read_form()
+            mode = int(explicit)
+            assert inch[film_mode] == defaults[film_mode] == mode
+            assert inch[film_y] == (exact_y if explicit else exact_y * (1 / 25.4) if project_mode else 1.3)
+            assert defaults[film_y] == (exact_y if default_mode != mode else 1.2)
+
+    with subtests.test('Apply with profile still locked'):
+        manager = pref_app.preferencesUiManager
+        mm = pref_app.options
+        mm.load_project({'units': 'MM'})
+        inch = AppOptions(version='test', defaults=pref_app.defaults)
+        inch.load_project({'units': 'IN', mill_z: 1.0})
+        z = manager.defaults_form_fields[mill_z]
+        manager.defaults_write_form()
+        z.set_value(50.8123)
+        draft = z.get_value()
+        manager.set_locked({mill_z: 'Profile'}, {mill_z: 10.0})
+        pref_app.options = inch
+        refresh_unit_views(pref_app)
+        window = pref_app.ui.preferences_window
+        window.apply_button.click()
+        assert not z.isEnabled()
+        assert z.get_value() == 10.0
+        assert inch[mill_z] == 1.0
+        manager.set_locked({})
+        window.apply_button.click()
+        assert inch[mill_z] == draft * (1 / 25.4)
+        assert pref_app.defaults[mill_z] == draft
+        pref_app.options = mm
 
 
 def make_manager():
