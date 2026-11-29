@@ -476,6 +476,34 @@ class RenameStep(HistoryStep):
             history.rename(history.find_or_fail(uid), new)
 
 
+class PlotVisibilityStep(HistoryStep):
+    """Object plot visibility before and after one batch."""
+
+    def __init__(self, label, items):
+        self.label = label
+        self.items = items      # [(uid, before, after)]
+
+    def uids(self):
+        return {uid for uid, _before, _after in self.items}
+
+    def geometry_sizes(self):
+        return retained_sizes(self.items, self.label)
+
+    def _run(self, history, undo):
+        enabled, disabled = [], []
+        for uid, before, after in self.items:
+            obj = history.find_or_fail(uid)
+            visible = before if undo else after
+            (enabled if visible else disabled).append(obj)
+        history.app.set_plot_visibility(enabled, disabled)
+
+    def undo(self, history):
+        self._run(history, True)
+
+    def redo(self, history):
+        self._run(history, False)
+
+
 class ZonesStep(HistoryStep):
     """The zone store (all plugins) before and after one edit (add, clear)."""
 

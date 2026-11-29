@@ -1177,8 +1177,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         if self.muted_ui:
             return
 
-        self.read_form_item('plot')
-        if self.obj_options['plot']:
+        if self.ui.plot_cb.get_value():
             self.app.set_plot_visibility([self], [])
         else:
             self.app.set_plot_visibility([], [self])

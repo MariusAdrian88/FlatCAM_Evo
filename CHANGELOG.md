@@ -8,6 +8,14 @@ CHANGELOG for FlatCAM Evo
 
 29.11.2026
 
+Added Enable/Disable Plot to undo/redo history.
+- Covers selected, non-selected, all-object commands, toggles, and the main Plot checkbox.
+- Batch actions create one history entry.
+- Undo restores each object’s previous visibility; redo reapplies the change.
+- Actions that don’t change visibility add no entry.
+
+29.11.2026
+
 Milled Check:
 
 - changed: Make object creates a Gerber of all findings in the results table; a separate Remaining Copper button creates the Gerber of the copper predicted to remain after milling

@@ -4,6 +4,7 @@ from appObjects.ObjectCollection import CNCJobObject
 from appObjects.ObjectDispatch import dispatch_attr
 from appGUI.GUIElements import FCInputDialogSlider
 from appCommon.Common import color_variant
+from appHandlers.appHistory import history_of, PlotVisibilityStep
 from copy import deepcopy
 from threading import Lock
 from weakref import WeakKeyDictionary
@@ -159,6 +160,13 @@ class AppPlotManager(QtCore.QObject):
         if not requests:
             return
 
+        history = history_of(self.app)
+        changes = []
+        if history.is_recording():
+            for obj, visible in requests:
+                if obj.obj_options['plot'] != visible and history.find(obj.history_uid) is obj:
+                    changes.append((obj.history_uid, obj.obj_options['plot'], visible))
+
         active = self.collection.get_active()
         for obj, visible in requests:
             if self._visibility_locks.get(obj) is None:
@@ -214,6 +222,16 @@ class AppPlotManager(QtCore.QObject):
                             plot_obj.plot(visible=visible)
 
         self.worker_task.emit({'fcn': worker_task, 'params': [requests]})
+
+        if changes:
+            states = {after for _uid, _before, after in changes}
+            if states == {True}:
+                label = _("Enable plots")
+            elif states == {False}:
+                label = _("Disable plots")
+            else:
+                label = _("Toggle plots")
+            history.push(PlotVisibilityStep(label, changes))
 
     def toggle_plots(self, objects):
         """

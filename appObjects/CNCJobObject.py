@@ -1537,8 +1537,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         if self.muted_ui:
             return
 
-        self.read_form_item('plot')
-        if self.obj_options['plot']:
+        if self.ui.plot_cb.get_value():
             self.app.set_plot_visibility([self], [])
         else:
             self.app.set_plot_visibility([], [self])

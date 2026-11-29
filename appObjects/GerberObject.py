@@ -558,8 +558,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
     def on_plot_cb_click(self, *args):
         if self.muted_ui:
             return
-        self.read_form_item('plot')
-        if self.obj_options['plot']:
+        if self.ui.plot_cb.get_value():
             self.app.set_plot_visibility([self], [])
         else:
             self.app.set_plot_visibility([], [self])
