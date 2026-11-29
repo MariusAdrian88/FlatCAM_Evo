@@ -913,7 +913,8 @@ class App(QtCore.QObject):
                         with open(def_path, encoding='utf-8') as stream:
                             saved_defaults = json.load(stream)
                         if isinstance(saved_defaults, dict):
-                            migration_defaults['units'] = saved_defaults.get('units', 'MM')
+                            migration_defaults['global_default_units'] = saved_defaults.get(
+                                'global_default_units', saved_defaults.get('units', 'MM'))
                     # Prefer versioned libraries as before; 8.994 used the unversioned name.
                     current_legacy = Path(self.data_path) / ('tools_db_%s.FlatDB' % self.version)
                     older_legacy = sorted((path for path in Path(self.data_path).glob('tools_db_*.FlatDB')
@@ -972,6 +973,7 @@ class App(QtCore.QObject):
         # ######################################## UPDATE THE OPTIONS ###############################################
         # The options store only the project keys. They read and write the application keys in self.defaults.
         self.options = AppOptions(version=self.version, baseline=self.defaults, defaults=self.defaults)
+        self.options.reset_from_defaults(self.defaults['global_default_units'])
 
         # Set global_theme based on appearance
         appearance = self.options.get("global_appearance", self.defaults.get("global_appearance"))
@@ -995,8 +997,8 @@ class App(QtCore.QObject):
 
         self._apply_color_scheme(theme)
 
-        self.app_units = self.options.get("units", self.defaults.get("units"))
-        self.default_units = self.defaults.get("units")
+        self.app_units = self.options['units']
+        self.default_units = self.app_units
         self.decimals = int(self.options.get('units_precision', self.defaults.get('units_precision')))
 
         self.resource_location = 'assets/resources/dark_resources' if theme == 'dark' else 'assets/resources'

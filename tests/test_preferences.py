@@ -108,6 +108,7 @@ class TestVersionIndependentPreferences:
         """User preferences saved in version 1.0 load correctly in version 2.0."""
         defaults_v1 = AppDefaults(beta=False, version="1.0")
         defaults_v1["units"] = "IN"
+        defaults_v1.defaults.pop("global_default_units")  # This snapshot predates the new setting.
         defaults_v1["global_version_check"] = False
         defaults_v1["global_update_url"] = "https://custom.example.com"
         milled = {'margin': 0, 'opens': False, 'marker_color': '#123456', 'highlight_color': '#654321'}
@@ -121,7 +122,8 @@ class TestVersionIndependentPreferences:
         inform = FakeSignal()
         defaults_v2.load(str(filename), inform)
 
-        assert defaults_v2["units"] == "IN"
+        assert defaults_v2["units"] == "MM"
+        assert defaults_v2["global_default_units"] == "IN"
         assert defaults_v2["global_version_check"] is False
         assert defaults_v2["global_update_url"] == "https://custom.example.com"
         for name, value in milled.items():
@@ -130,20 +132,39 @@ class TestVersionIndependentPreferences:
     def test_user_overrides_win_and_missing_keys_fall_back_to_factory_defaults(self, tmp_path):
         """Falsy user overrides (False, 0, '') are kept; keys missing from an old file get factory values."""
         filename = tmp_path / "current_defaults.FlatConfig"
-        filename.write_text(json.dumps({"global_version_check": False, "global_worker_number": 0,
-                                        "global_last_folder": "", "units": "IN"}))
+        saved = {"global_version_check": False, "global_worker_number": 0, "global_last_folder": "",
+                 "units": "IN", "global_gridx": 0.05, "tools_clearing_error": 2.0,
+                 "tools_milledcheck_margin": 0.125, "tools_milledcheck_sliver_area": 0.25,
+                 "custom_preference": {"value": 0.05}}
+        filename.write_text(json.dumps(saved))
 
         defaults = AppDefaults(beta=False, version="2.0")
         defaults.load(str(filename), FakeSignal())
 
-        for name, value in {'margin': 1 / 25.4, 'min_width': 0.1 / 25.4,
-                            'cut_tolerance': 0.005 / 25.4, 'sliver_area': 0.05 / 25.4**2}.items():
-            assert defaults['tools_milledcheck_' + name] == pytest.approx(value), name
+        assert defaults['tools_milledcheck_margin'] == pytest.approx(0.125 * 25.4)
+        assert defaults['tools_milledcheck_sliver_area'] == pytest.approx(0.25 * 25.4**2)
+        for key in ('tools_milledcheck_min_width', 'tools_milledcheck_cut_tolerance', 'tools_cutout_z'):
+            assert defaults[key] == AppDefaults.factory_defaults[key]
+        assert defaults['global_gridx'] == pytest.approx(1.27)
+        assert defaults['tools_clearing_error'] == 2.0
+        assert defaults['custom_preference'] == saved['custom_preference']
         assert defaults["global_version_check"] is False
         assert defaults["global_worker_number"] == 0
         assert defaults["global_last_folder"] == ""
-        assert defaults["units"] == "IN"
+        assert defaults["units"] == "MM"
+        assert defaults["global_default_units"] == "IN"
         assert defaults["global_update_url"] == AppDefaults.factory_defaults["global_update_url"]
+
+        defaults.write(str(filename))
+        reloaded = AppDefaults()
+        assert reloaded.load(str(filename), FakeSignal())
+        assert dict(reloaded.defaults) == dict(defaults.defaults)
+
+        saved['global_default_units'] = 'MM'
+        filename.write_text(json.dumps(saved))
+        assert reloaded.load(str(filename), FakeSignal())
+        assert reloaded['global_default_units'] == 'MM'
+        assert reloaded['global_gridx'] == pytest.approx(1.27)
 
     def test_old_preference_choices_are_migrated(self, tmp_path):
         """Old 'delete sources' becomes 'keep target' off and 'delete subtractors' on; the old PNG DPI 96 becomes 300."""
@@ -221,12 +242,13 @@ class TestStartupDefaultsIsolation:
 
         database_units = []
         monkeypatch.setattr('appMain.initialize_tools_database',
-                            lambda path, sources, defaults: database_units.append(defaults['units']))
+                            lambda path, sources, defaults: database_units.append(defaults['global_default_units']))
         self.setup_paths(tmp_path, monkeypatch)
 
         evo = tmp_path / 'current_defaults_evo.FlatConfig'
         saved = json.loads(evo.read_text())
-        assert saved['units'] == 'IN'
+        assert saved['units'] == 'MM'
+        assert saved['global_default_units'] == 'IN'
         assert saved['global_version_check'] is False
         assert saved['global_worker_number'] == 0
         assert 'version' not in saved
@@ -259,7 +281,7 @@ class TestStartupDefaultsIsolation:
         open_file = builtins.open
 
         def initialize(path, sources, defaults):
-            database_units.append(defaults['units'])
+            database_units.append(defaults['global_default_units'])
             initialize_database(path, sources, defaults)
 
         def locked_open(filename, *args, **kwargs):
@@ -309,12 +331,15 @@ class TestStartupDefaultsIsolation:
 
         app = self.setup_paths(tmp_path, monkeypatch)
         manager = runtime_manager(app)
-        assert app.defaults['units'] == 'IN'
+        assert app.defaults['units'] == 'MM'
+        assert app.defaults['global_default_units'] == app.app_units == 'IN'
         assert app.defaults['global_version_check'] is False
         assert database_units == ['IN']
         assert os.path.isfile(app.tools_database_path())
         assert PreferencesUIManager.save_defaults(manager) is None
-        assert json.loads(evo.read_text())['units'] == 'IN'
+        saved = json.loads(evo.read_text())
+        assert saved['units'] == 'MM'
+        assert saved['global_default_units'] == 'IN'
         assert legacy.read_bytes() == legacy_bytes
 
     @pytest.mark.parametrize('source,units', [('clean', 'MM'), ('fallback', 'IN'), ('concurrent', 'IN')])
@@ -348,11 +373,14 @@ class TestStartupDefaultsIsolation:
 
         database_units = []
         monkeypatch.setattr('appMain.initialize_tools_database',
-                            lambda path, sources, defaults: database_units.append(defaults['units']))
+                            lambda path, sources, defaults: database_units.append(defaults['global_default_units']))
         self.setup_paths(tmp_path, monkeypatch)
         saved = json.loads(evo.read_text())
         if source == 'clean':
             assert saved == {}
+        elif source == 'fallback':
+            assert saved['units'] == 'MM'
+            assert saved['global_default_units'] == units
         else:
             assert saved['units'] == units
         assert database_units == [units]
@@ -371,7 +399,8 @@ class TestStartupDefaultsIsolation:
         inform = FakeSignal()
         defaults.migrate_legacy_defaults(str(evo), inform)
 
-        assert json.loads(evo.read_text())['units'] == 'IN'
+        assert json.loads(evo.read_text())['units'] == 'MM'
+        assert json.loads(evo.read_text())['global_default_units'] == 'IN'
         assert exact.read_text() == 'not JSON'
         assert inform.emissions
         assert AppDefaults.find_legacy_defaults_file(str(tmp_path), 'evo') == str(exact)
@@ -441,7 +470,7 @@ class TestPreferencesFileWrite:
         inform = FakeSignal()
         loaded.load(str(filename), inform)
         assert inform.emissions == []
-        assert loaded["units"] == "IN"
+        assert loaded["units"] == "MM"
 
 
 class TestSafeGetFallbacks:
@@ -499,7 +528,13 @@ class TestLegacyCompatibility:
         monkeypatch.setattr(appMain.darkdetect, "isDark", lambda: False)
 
         appMain.App._setup_defaults_and_preferences(app, user_defaults=apply_saved)
-        assert app.defaults["units"] == units
+        assert app.app_units == app.options['units'] == units
+        assert app.defaults['units'] == 'MM'
+        assert app.defaults['global_default_units'] == units
+        factor = 25.4 if units == 'IN' else 1
+        assert [float(dia) for dia in app.options['tools_iso_tooldia'].split(',')] == pytest.approx(
+            [float(dia) / factor for dia in app.defaults['tools_iso_tooldia'].split(',')])
+        assert app.options['tools_cutout_z'] == pytest.approx(app.defaults['tools_cutout_z'] / factor)
         assert app.defaults["global_version_check"] is True
 
 
@@ -603,7 +638,8 @@ def test_load_drops_the_removed_autosave_keys(tmp_path):
     defaults.load(str(path), SimpleNamespace(emit=lambda *args: None))
     assert "global_autosave" not in defaults
     assert "global_autosave_timeout" not in defaults
-    assert defaults["units"] == "IN"
+    assert defaults["units"] == "MM"
+    assert defaults["global_default_units"] == "IN"
 
 
 @pytest.mark.parametrize("saved, kept", [
@@ -619,7 +655,8 @@ def test_load_replaces_the_broken_gerber_save_filters(tmp_path, saved, kept):
     expected = saved if kept else AppDefaults.factory_defaults["gerber_save_filters"]
     assert defaults["gerber_save_filters"] == expected
     assert "All Files (*.*)" in defaults["gerber_save_filters"].split(";;")
-    assert defaults["units"] == "IN"
+    assert defaults["units"] == "MM"
+    assert defaults["global_default_units"] == "IN"
 
 
 # ======================================================================
@@ -816,6 +853,7 @@ class TestAppOptionsMergedView(unittest.TestCase):
             self.assertEqual(options[key], 2.54, msg=key)
         self.assertIs(options['tools_iso_simplification'], defaults['tools_iso_simplification'])
         self.assertEqual(options['gerber_bboxmargin'], 0.5)
+        self.assertEqual(options['tools_cutout_z'], defaults['tools_cutout_z'] * (1 / 25.4))
         metric = {'margin': 1.0, 'min_width': 0.1, 'cut_tolerance': 0.005, 'sliver_area': 0.05}
         assert options['units'] == 'IN'
         for name, value in metric.items():
@@ -827,6 +865,24 @@ class TestAppOptionsMergedView(unittest.TestCase):
         self.assertEqual(options['excellon_drill_tooldia'], 0.8)
         for name, value in metric.items():
             assert options['tools_milledcheck_' + name] == defaults['tools_milledcheck_' + name] == value
+
+        self.assertEqual(defaults['global_default_units'], 'MM')
+        defaults['global_default_units'] = 'IN'
+        defaults['tools_iso_tooldia'] = '0.1, 0.2'
+        options.reset_from_defaults(defaults['global_default_units'])
+        self.assertEqual(options['units'], 'IN')
+        self.assertEqual([float(value) for value in options['tools_iso_tooldia'].split(',')],
+                         pytest.approx([0.1 / 25.4, 0.2 / 25.4]))
+        self.assertEqual(options['tools_cutout_z'], defaults['tools_cutout_z'] * (1 / 25.4))
+
+        defaults['tools_film_scale_type'] = 1
+        defaults['tools_film_scale_x_entry'] = 2.54
+        exact = 0.12345678912345678
+        options.load_project({'units': 'IN', 'tools_film_scale_type': 0, 'tools_cutout_z': exact})
+        self.assertAlmostEqual(options['tools_film_scale_x_entry'], 0.1)
+        self.assertEqual(options['tools_cutout_z'], exact)
+        options.load_project({'units': 'IN'})
+        self.assertEqual(options['tools_film_scale_x_entry'], 2.54)
 
     def test_load_keeps_only_project_keys_unless_asked(self):
         defaults, options, _calls = self.make()

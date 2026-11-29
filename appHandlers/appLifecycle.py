@@ -641,7 +641,7 @@ class AppLifecycle(QtCore.QObject):
         :return:    None
         """
 
-        self.options.reset_from_defaults()
+        self.options.reset_from_defaults(self.options['global_default_units'])
         self.app.preferencesUiManager.defaults_write_form()
 
     # --------------------------------------------------------------------------

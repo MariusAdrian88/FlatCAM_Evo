@@ -305,7 +305,7 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
         return
     if isinstance(legacy_filenames, (str, Path)):
         legacy_filenames = [legacy_filenames]
-    units = dict(_database_option_items(defaults)).get('units', 'MM')
+    units = dict(_database_option_items(defaults)).get('global_default_units', 'MM')
     records = {}
     for legacy_filename in legacy_filenames:
         if not Path(legacy_filename).is_file():

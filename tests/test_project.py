@@ -116,11 +116,28 @@ class TestProjectFile(unittest.TestCase):
             load_project_file(self.filename)
 
 
-def test_saved_project_has_only_project_options(tmp_path):
-    from defaults import is_project_key
+def test_inch_project_save_load_is_exact(tmp_path):
+    from defaults import is_project_key, project_options
+    from appObjects.GeometryObject import GeometryObject
+    from shapely.geometry import LineString
+
     app = make_app()
-    proj, _restored = save_and_load(app, [], tmp_path)
-    assert 'units' in proj['options']
+    app.app_units = 'IN'
+    app.options = AppOptions(version=1.0, defaults=AppDefaults())
+    app.options.reset_from_defaults('IN')
+    app.options['tools_cutout_z'] = -0.12345678912345678
+    expected = project_options(app.options)
+    from unittest.mock import patch
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        geo = GeometryObject('geo', app)
+        geo.tools[1]['solid_geometry'] = [LineString([(0.12345678912345678, 0.25), (1.25, 0.75)])]
+        geo.tools[1]['tooldia'] = 0.012345678912345678
+        proj, (restored,) = save_and_load(app, [geo], tmp_path)
+    assert proj['options'] == expected
+    assert project_options(app.options) == expected
+    assert restored.units == geo.units == 'IN'
+    assert restored.bounds() == geo.bounds()
+    assert restored.tools == geo.tools
     assert 'global_save_compressed' not in proj['options']
     assert all(is_project_key(key) for key in proj['options'])
 

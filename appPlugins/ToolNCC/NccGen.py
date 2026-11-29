@@ -867,6 +867,7 @@ class NccGen:
         """
         base = dict(freeze_options(self.app))
         base.update(values)
+        base.pop('global_default_units', None)
         base.update(name=outname, plot=plot, seg_x=self._option('geometry_seg_x'),
                     seg_y=self._option('geometry_seg_y'))
         rows = {}

@@ -1736,6 +1736,7 @@ class appIO(QtCore.QObject):
 
         # Re-fresh project options
         self.app.on_defaults2options()
+        self._apply_units()
 
         if use_thread is True:
             self.app.new_project_signal.emit()

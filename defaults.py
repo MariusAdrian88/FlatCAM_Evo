@@ -143,6 +143,7 @@ class AppDefaults:
 
         # General APP Preferences
         "units": "MM",
+        "global_default_units": "MM",
         "units_precision": 4,
         "global_graphic_engine_3d_no_mp": False,
         "global_backface_culling": True,
@@ -1557,18 +1558,20 @@ class AppDefaults:
             defaults.setdefault('tools_sub_keep_target', not delete_sources)
             defaults.setdefault('tools_sub_delete_subtractors', delete_sources)
 
+        if normalize_units(defaults.get('units')) == 'IN':
+            # Use the effective modes, but convert only saved values. Missing thresholds
+            # (including MilledCheck lengths and areas) already come from the metric factory.
+            effective_options = {**self.factory_defaults, **defaults}
+            defaults.update(convert_length_options(effective_options, 'IN', 'MM', keys=defaults))
+            defaults.setdefault('global_default_units', 'IN')
+        defaults['units'] = 'MM'
+
         # ponytail: merge saved data over factory defaults. Missing keys get factory values,
         # user overrides (including falsy values) are preserved. No version gating.
         self.old_defaults_found = False
         self.defaults.clear()
         self.defaults.update(deepcopy(self.factory_defaults))
         self.defaults.update(defaults)
-
-        # Older preferences may use inches but lack the new metric factory thresholds.
-        missing_thresholds = {key: value for key, value in self.factory_defaults.items()
-                              if key.startswith('tools_milledcheck_') and key not in defaults}
-        self.defaults.update(convert_length_options(missing_thresholds, self.factory_defaults['units'],
-                                                    self.defaults['units']))
 
         # Exact legacy Digi share default migrates to the GitHub repository; custom URLs survive.
         if self.defaults.get("global_update_url") == LEGACY_DIGI_UPDATE_URL:
@@ -1791,12 +1794,15 @@ class AppOptions:
             return default
         return self._from_metric(key, deepcopy(self.baseline.get(key)))
 
-    def reset_from_defaults(self):
-        """Copy each project key from the linked defaults, or from the baseline if no defaults are linked."""
+    def reset_from_defaults(self, units: str | None = None):
+        """Copy project defaults, converting the metric values when units are supplied."""
         source = self.app_defaults if self.app_defaults is not None else self.baseline
+        converted = {} if units is None else convert_length_options(source, 'MM', units)
         for key in list(source):
             if is_project_key(key):
-                self.options[key] = deepcopy(source[key])
+                self.options[key] = deepcopy(converted[key] if key in converted else source[key])
+        if units is not None:
+            self.options['units'] = units
 
     def load_project(self, project_options):
         """Set the project keys from a project file. The application keys in the file are ignored."""
@@ -1804,10 +1810,10 @@ class AppOptions:
         clean = clean_project_options(project_options)
         # Saved modes determine how missing defaults are interpreted; saved values are already in project units.
         source = self.app_defaults if self.app_defaults is not None else self.baseline
-        effective_options = {**self.options, **clean}
-        missing_keys = (key for key in self.options if key not in clean)
+        effective_options = {**dict(source), **clean}
+        missing_keys = (key for key in source if is_project_key(key) and key not in clean)
         for key, value in convert_length_options(
-                effective_options, source.get('units'), clean.get('units'), keys=missing_keys).items():
+                effective_options, 'MM', clean.get('units'), keys=missing_keys).items():
             self.options[key] = value
         for key, value in clean.items():
             self.options[key] = value
