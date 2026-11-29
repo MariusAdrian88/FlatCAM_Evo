@@ -9,7 +9,7 @@
 
 from appCommon.Common import GracefulException
 from appHandlers.appHistory import history_of
-from defaults import convert_length_options, is_project_key
+from defaults import AppOptions, convert_length_options, is_project_key
 from PyQt6 import QtCore, QtWidgets
 
 from appObjects.CNCJobObject import CNCJobObject
@@ -392,7 +392,8 @@ class AppObject(QtCore.QObject):
         # the application keys are in the units of the defaults, the object is in the units of the project
         app_keys = {option: fill[key] for key, option in sources.items() if not is_project_key(option)}
         defaults = getattr(self.app, "defaults", None)
-        if defaults is not None:
+        if defaults is not None and not (isinstance(self.app.options, AppOptions)
+                                         and self.app.options.app_defaults is not None):
             converted = convert_length_options(app_keys, defaults.get('units'), self._app_option("units"))
             if converted:
                 fill.update((key, converted[option]) for key, option in sources.items() if option in converted)

@@ -7,6 +7,7 @@ from copy import deepcopy
 from appCommon.Common import LoudDict
 from appCommon.PhotoCarveDefaults import DEFAULTS as PHOTOCARVE_DEFAULTS
 from appCommon.units_registry import convert_options as convert_length_options, normalize_units
+from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
 from camlib import to_dict, Geometry
 import json
 import logging
@@ -1300,6 +1301,27 @@ class AppDefaults:
         return deepcopy(self.factory_defaults.get(key))
 
     # #### Additional Methods #####
+    def store_from_options(self, options: 'AppOptions') -> None:
+        """Remember project settings in MM without round-tripping unchanged defaults."""
+        project = project_options(options)
+        units = project.get('units')
+        to_metric = unit_factor(units, 'MM')
+        from_metric = unit_factor('MM', units)
+        for key, value in project.items():
+            if key == 'units':
+                continue
+            current = self.defaults.get(key, _ABSENT)
+            if to_metric is not None:
+                kind = kind_of(key, project)
+                if kind in CONVERTED_KINDS:
+                    if current is not _ABSENT and convert_value(kind, current, from_metric) == value:
+                        continue
+                    value = convert_value(kind, value, to_metric)
+            if current is _ABSENT or current != value:
+                self.defaults[key] = value
+        if self.defaults.get('units') != 'MM':
+            self.defaults['units'] = 'MM'
+
     def write(self, filename: str, *, overwrite=True):
         """Saves the defaults to a file on disk"""
         # ponytail: strip obsolete 'version' field before saving
@@ -1676,16 +1698,29 @@ class AppOptions:
     def __len__(self):
         return len(self.keys())
 
+    def _from_metric(self, key, value):
+        factor = unit_factor('MM', self.options.get('units'))
+        if factor is not None:
+            kind = kind_of(key, self)
+            if kind in CONVERTED_KINDS:
+                return convert_value(kind, value, factor)
+        return value
+
     def __getitem__(self, item):
         if self._is_app_key(item):
-            return self.app_defaults[item]
+            return self._from_metric(item, self.app_defaults[item])
         return self.options.__getitem__(item)
 
     def __setitem__(self, key, value):
         if self._is_app_key(key):
             current = self.app_defaults.get(key, _ABSENT)
-            if current is not _ABSENT and current == value:
+            if current is not _ABSENT and self._from_metric(key, current) == value:
                 return
+            factor = unit_factor(self.options.get('units'), 'MM')
+            if factor is not None:
+                kind = kind_of(key, self)
+                if kind in CONVERTED_KINDS:
+                    value = convert_value(kind, value, factor)
             self.app_defaults[key] = value
             self.options.callback(key)
             return
@@ -1741,6 +1776,10 @@ class AppOptions:
 
     def pop(self, key, *default):
         if self._is_app_key(key):
+            if key in self:
+                value = self[key]
+                del self[key]
+                return value
             return self.app_defaults.pop(key, *default)
         return self.options.pop(key, *default)
 
@@ -1750,7 +1789,7 @@ class AppOptions:
             return self[key]
         if default is not _MISSING:
             return default
-        return deepcopy(self.baseline.get(key))
+        return self._from_metric(key, deepcopy(self.baseline.get(key)))
 
     def reset_from_defaults(self):
         """Copy each project key from the linked defaults, or from the baseline if no defaults are linked."""

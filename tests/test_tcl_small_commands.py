@@ -31,7 +31,7 @@ class TestTclSetSys(unittest.TestCase):
         command.app.preferencesUiManager = SimpleNamespace(
             save_defaults=lambda: written.update(units=defaults['units'], global_gridx=defaults['global_gridx']))
         TclCommandSaveSys.execute(command, {}, [])
-        self.assertEqual(written, {'units': other, 'global_gridx': 2.5})
+        self.assertEqual(written, {'units': 'MM', 'global_gridx': 63.5 if other == 'IN' else 2.5})
 
 # ---- check_rules --------------------------------------------------------------------------------------------------
 def make_check_rules(tmp_objects):

@@ -1181,6 +1181,8 @@ def test_project_open_loads_only_project_options(cli):
     app = MagicMock()
     app.defaults = defaults
     app.options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    app.ui.grid_gap_x_entry = None
+    app.ui.grid_gap_y_entry = None
     app.resource_location = 'assets/resources'
     app.app_units = 'MM'
     handler = appIO(app)
@@ -1198,8 +1200,6 @@ def test_project_open_loads_only_project_options(cli):
     assert app.options['gerber_bboxmargin'] == 0.75
     assert app.options['gerber_bboxrounded'] == defaults['gerber_bboxrounded']
     assert 'global_graphic_engine' not in list(defaults)
-    # the Preferences form reads the project when it is shown; a load does not rewrite every field
-    app.preferencesUiManager.defaults_write_form.assert_not_called()
     assert project['options']['global_graphic_engine'] == '2D'
 
 

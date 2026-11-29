@@ -304,7 +304,7 @@ def restart_program(app):
     except Exception as err:
         log.error("FlatCAMTranslation.restart_program() --> %s" % str(err))
 
-    app.defaults.update(app.options)
+    app.defaults.store_from_options(app.options)
     app.preferencesUiManager.save_defaults()
 
     try:

@@ -1474,7 +1474,10 @@ def restart(qt_app, tmp_path, monkeypatch):
     window.set_ui_title = Mock()
     window.general_pref_form = SimpleNamespace(general_app_group=SimpleNamespace(
         language_combo=SimpleNamespace(currentText=lambda: 'Deutsch')))
-    defaults = Defaults_m7({'units': 'MM', 'global_systray_icon': True})
+    from defaults import AppDefaults
+    defaults = AppDefaults(beta=False)
+    defaults.clear()
+    defaults.update({'units': 'MM', 'global_systray_icon': True, 'global_save_compressed': False})
     workers = Workers()
     app = SimpleNamespace(
         log=Mock(), inform=Mock(), splash=Mock(), defaults=defaults, app_units='MM', version='test',

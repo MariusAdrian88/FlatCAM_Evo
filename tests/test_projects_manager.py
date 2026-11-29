@@ -67,7 +67,13 @@ class TestProjectManagerCore(unittest.TestCase):
         self.assertTrue(manager.switch(second))
 
     def test_switch_swaps_the_app_state(self):
+        from appGUI.GUIElements import FCEntry2
+
         app, manager = make_manager()
+        app.defaults['global_gridx'] = 2.54
+        app.defaults['global_gridy'] = 5.08
+        app.ui.grid_gap_x_entry = FCEntry2()
+        app.ui.grid_gap_y_entry = FCEntry2()
         first = manager.active
         second = manager.add_context('Board_B')
         second.options = {'units': 'IN'}
@@ -81,6 +87,9 @@ class TestProjectManagerCore(unittest.TestCase):
         self.assertIs(manager.active, second)
         self.assertIs(app.collection, second.collection)
         self.assertEqual(app.options['units'], 'IN')
+        self.assertAlmostEqual(app.options['global_gridx'], 0.1)
+        self.assertAlmostEqual(float(app.ui.grid_gap_x_entry.text()), 0.1)
+        self.assertAlmostEqual(float(app.ui.grid_gap_y_entry.text()), 0.2)
         self.assertEqual(app.project_filename, 'b.FlatPrj')
         self.assertTrue(app.should_we_save)
         self.assertEqual(app.all_objects_list, [])

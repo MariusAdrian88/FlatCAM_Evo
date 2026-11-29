@@ -416,7 +416,7 @@ class AppLifecycle(QtCore.QObject):
         # make sure that any change we made while working in the app is saved to the defaults
         # WARNING !!! Do not hide UI before saving the state of the UI in the defaults file !!!
         # TODO in the future we need to make a difference between settings that need to be persistent all the time
-        self.defaults.update(self.options)
+        self.defaults.store_from_options(self.options)
         saved = self.app.preferencesUiManager.save_defaults(silent=True)
 
         if silent is False and saved is not False:

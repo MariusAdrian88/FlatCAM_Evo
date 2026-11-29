@@ -764,7 +764,21 @@ class TestAppOptionsMergedView(unittest.TestCase):
         self.assertIn('global_gridx', options)
         self.assertEqual(calls, ['global_gridx'])
         defaults['global_gridx'] = 3.0
-        self.assertEqual(options['global_gridx'], 3.0)
+        self.assertIs(options['global_gridx'], defaults['global_gridx'])
+
+    def test_inch_project_converts_app_lengths_both_ways(self):
+        defaults, options, _ = self.make()
+        options['units'] = 'IN'
+        defaults['global_gridx'] = 2.54
+        for view in (options, dict(options.items()), options.copy()):
+            assert view['global_gridx'] == pytest.approx(0.1, rel=1e-12)
+        assert options.get('global_gridx') == pytest.approx(0.1, rel=1e-12)
+        assert list(options.values()) == list(options.copy().values())
+        assert options['tools_clearing_error'] is defaults['tools_clearing_error']
+        options['global_gridx'] = 0.2
+        assert defaults['global_gridx'] == pytest.approx(5.08, rel=1e-12)
+        del options['tools_cutout_z']
+        assert options.get('tools_cutout_z') == pytest.approx(defaults['tools_cutout_z'] / 25.4, rel=1e-12)
 
     def test_project_key_stays_in_own_storage(self):
         defaults, options, calls = self.make()
@@ -826,6 +840,77 @@ class TestAppOptionsMergedView(unittest.TestCase):
             options.load(path, Mock(), include_app_keys=True)
             self.assertEqual(defaults['global_gridx'], 42.0)
         self.assertTrue(all(is_project_key(key) for key in options.options))
+
+
+def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
+    import appTranslation
+    from appMain import App
+    from appHandlers.appIO import appIO
+    from appHandlers.appLifecycle import AppLifecycle
+    from tclCommands.TclCommandSaveSys import TclCommandSaveSys
+    from unittest.mock import Mock
+
+    class Saved(Exception):
+        pass
+
+    monkeypatch.setattr(appTranslation, 'save_before_restart', lambda app: True)
+    callers = (
+        lambda app: App._open_startup_item(app, 'save'),
+        lambda app: AppLifecycle.quit_application(app),
+        appTranslation.restart_program,
+        lambda app: appIO.on_file_save_defaults(app),
+        lambda app: TclCommandSaveSys.execute(app, {}, []),
+    )
+    path = tmp_path / 'defaults.json'
+    for run in callers:
+        defaults = AppDefaults(beta=False)
+        options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+        options.load_project({'units': 'IN', 'tools_cutout_z': -0.07})
+        grid = defaults['global_gridx']
+
+        def save(**kwargs):
+            defaults.write(path)
+            raise Saved
+
+        app = SimpleNamespace(defaults=defaults, options=options, log=Mock(), ui=Mock(), new_launch=None,
+                              preferencesUiManager=SimpleNamespace(save_defaults=save),
+                              _confirm_tools_database=lambda: True)
+        app.app = app
+        with pytest.raises(Saved):
+            run(app)
+        reloaded = AppDefaults(beta=False)
+        reloaded.load(str(path), FakeSignal())
+        assert reloaded['units'] == 'MM', run
+        assert reloaded['tools_cutout_z'] == pytest.approx(-0.07 * 25.4, rel=1e-12), run
+        assert reloaded['global_gridx'] == grid, run
+
+
+def test_unit_switches_keep_the_defaults_file_identical(tmp_path):
+    from appCommon.units_registry import CONVERTED_KINDS, convert_options, kind_of
+
+    defaults = AppDefaults(beta=False)
+    defaults['global_gridx'] = 3.141592653589793
+    defaults['tools_cutout_z'] = -0.1234567891234567
+    original = dict(defaults)
+    mm = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    project = project_options(mm)
+    inch = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    inch.load_project({**project, **convert_options(project, 'MM', 'IN'), 'units': 'IN'})
+    path = tmp_path / 'defaults.json'
+    defaults.write(path)
+    initial_bytes = path.read_bytes()
+    for options in (mm, inch) * 25:
+        for key, value in options.items():
+            if not is_project_key(key):
+                options[key] = value
+        defaults.store_from_options(options)
+        defaults.write(path)
+        saved = json.loads(path.read_bytes())
+        assert saved['units'] == 'MM'
+        for key in original:
+            if kind_of(key, original) in CONVERTED_KINDS:
+                assert saved[key] == original[key]
+    assert path.read_bytes() == initial_bytes
 
 
 class TestNewObjectOptionFill(unittest.TestCase):

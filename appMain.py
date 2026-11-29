@@ -1998,7 +1998,7 @@ class App(QtCore.QObject):
 
         elif arg_word == 'save':
             self.log.debug("App.on_startup_args() --> Save event. App Defaults saved.")
-            self.defaults.update(self.options)
+            self.defaults.store_from_options(self.options)
             self.preferencesUiManager.save_defaults()
         else:
             # the file type is searched in the lists in turn; a file opens once and the next argument follows
