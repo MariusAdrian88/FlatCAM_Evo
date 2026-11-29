@@ -42,8 +42,13 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         # Grid0 Frame
         # #############################################################################################################
         self.unitslabel = FCLabel('%s' % _("Units"), bold=True)
-        self.unitslabel.setToolTip(_("The application dimensional units is millimeter."))
+        tooltip = _("The units of new projects. To change the units of the open project, use Edit -> Convert Project Units.")
+        self.unitslabel.setToolTip(tooltip)
         self.layout.addWidget(self.unitslabel)
+        self.units_radio = RadioSet([{'label': _('Metric (mm)'), 'value': 'MM'},
+                                     {'label': _('Imperial (in)'), 'value': 'IN'}])
+        self.units_radio.setToolTip(tooltip)
+        self.layout.addWidget(self.units_radio)
 
         grid0_frame = FCFrame()
         self.layout.addWidget(grid0_frame)

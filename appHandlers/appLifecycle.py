@@ -58,9 +58,8 @@ class AppLifecycle(QtCore.QObject):
         ]:
             self.app.on_properties_tab_click()
 
-        # TODO handle changing the units in the Preferences
-        # if key_changed == "units":
-        #     self.on_toggle_units(no_pref=False)
+        if key_changed == 'global_default_units':
+            self.inform.emit(_("New projects use: %s") % self.app.options[key_changed])
 
     # --------------------------------------------------------------------------
     # Method 2: on_app_restart

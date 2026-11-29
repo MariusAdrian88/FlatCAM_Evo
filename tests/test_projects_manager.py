@@ -322,7 +322,7 @@ class TestProjectRendering(unittest.TestCase):
                 app, manager = make_manager()
                 app.defaults['global_project_caching'] = caching
                 app.setup_default_properties_tab = Mock()
-                app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock())
+                app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=lambda: False)
                 app.init_tools = Mock()
                 app.plotcanvas = SimpleNamespace(redraw=Mock())
                 app.proc_container.new = lambda *args: nullcontext()

@@ -6,6 +6,7 @@ import os
 import re
 
 from defaults import AppDefaults, is_project_key
+from appCommon.units_registry import CONDITIONAL, convert_options
 from appGUI.GUIElements import FCMessageBox
 from appGUI import shortcuts
 
@@ -90,6 +91,7 @@ class PreferencesUIManager(QtCore.QObject):
         self.defaults_form_fields = {
             # General App
             "units_precision": self.ui.general_pref_form.general_app_group.precision_metric_entry,
+            "global_default_units": self.ui.general_pref_form.general_app_group.units_radio,
             "global_graphic_engine_3d_no_mp": self.ui.general_pref_form.general_app_group.ge_comp_cb,
             "global_project_caching": self.ui.general_pref_form.general_app_group.project_caching_cb,
             "svg_drill_detect": self.ui.general_pref_form.general_app_group.svg_drill_detect_cb,
@@ -1007,6 +1009,25 @@ class PreferencesUIManager(QtCore.QObject):
                 return color if len(color) == 9 else color + '%02x' % self._pref_alpha(key)
         return value
 
+    _shown_values = None
+    _shown_units = 'MM'
+
+    def _edited_values(self):
+        edited = {}
+        for key, field in self.defaults_form_fields.items():
+            if key in self.locked:
+                continue
+            try:
+                value = field.get_value()
+                if self._shown_values is None or key not in self._shown_values or value != self._shown_values[key]:
+                    edited[key] = value
+            except Exception as err:
+                self.ui.app.log.error("Preferences: could not read %s: %s", key, err)
+        return edited
+
+    def has_pending_edits(self) -> bool:
+        return self._shown_values is not None and bool(self._edited_values())
+
     def defaults_read_form(self):
         """
         Will read all the values in the Preferences GUI. An application key is written to the defaults. A project key
@@ -1015,24 +1036,41 @@ class PreferencesUIManager(QtCore.QObject):
         :return: None
         """
         options = self.ui.app.options
-        for option in self.defaults_form_fields:
-            if option in self.locked:
-                continue
+        edited = self._edited_values()
+        units = options.get('units', 'MM')
+        effective = {mode: options.get(mode) for mode, _ in CONDITIONAL.values()}
+        effective.update(edited)
+        canonical = convert_options(effective, self._shown_units, 'MM', edited)
+        project = convert_options(effective, self._shown_units, units, edited)
+        grbl_lengths = ('tools_grbl_toolchange_probe_distance', 'tools_grbl_toolchange_clearance',
+                        'tools_grbl_toolchange_probe_feed', 'tools_grbl_toolchange_xy_tolerance',
+                        'tools_grbl_toolchange_thickness')
+        # The Sender form always shows mm, independent of the project. If a legacy inch setting
+        # is edited, move the whole group to mm without rounding its untouched values.
+        if self.defaults.get('tools_grbl_toolchange_units') == 'IN' and any(key in edited for key in grbl_lengths):
+            for key in grbl_lengths:
+                if key not in edited:
+                    value = self._pref(key)
+                    if isinstance(value, (int, float)):
+                        self.defaults[key] = value * 25.4
+            self.defaults['tools_grbl_toolchange_units'] = 'MM'
+        for option, value in edited.items():
             try:
-                value = self.defaults_form_fields[option].get_value()
                 if option in self.alpha_color_keys:
                     value = self._alpha_color(option, value)
                 if not is_project_key(option):
-                    self.defaults[option] = value
-                elif option not in options or options[option] != value:
+                    if option == 'global_default_units':
+                        options[option] = value
+                    else:
+                        self.defaults[option] = canonical.get(option, value)
+                elif self._shown_values is not None or options.get(option) != value:
                     # a changed project key goes to the project and becomes the default for new projects
-                    options[option] = value
-                    self.defaults[option] = value
+                    options[option] = project.get(option, value)
+                    self.defaults[option] = canonical.get(option, value)
+                if self._shown_values is not None:
+                    self._shown_values[option] = edited[option]
             except Exception as e:
                 self.ui.app.log.error("App.defaults_read_form() --> %s" % str(e))
-        if ('tools_grbl_toolchange_thickness' in self.defaults_form_fields and
-                self.defaults.get('tools_grbl_toolchange_units', 'MM') in ('MM', 'IN')):
-            self.defaults['tools_grbl_toolchange_units'] = 'MM'
 
     def defaults_write_form(self, factor=None, fl_units=None, source_dict=None):
         """
@@ -1045,13 +1083,15 @@ class PreferencesUIManager(QtCore.QObject):
         :return: None
         """
 
-        options_storage = self.defaults if source_dict is None else source_dict
-
-        for option in options_storage:
-            if source_dict:
-                self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
-            else:
-                self.defaults_write_form_field(option, factor=factor, units=fl_units)
+        self._shown_units = self.ui.app.options.get('units', 'MM')
+        self._shown_values = {}
+        for option in self.defaults_form_fields:
+            self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
+        for option, widget in self.defaults_form_fields.items():
+            try:
+                self._shown_values[option] = widget.get_value()
+            except Exception as err:
+                self.ui.app.log.debug("Preferences: could not snapshot %s: %s", option, err)
 
     def defaults_write_form_field(self, field, factor=None, units=None, defaults_dict=None):
         """
@@ -1071,6 +1111,8 @@ class PreferencesUIManager(QtCore.QObject):
                 self.defaults_form_fields[field].set_value(self.locked_values[field])
                 return
             value = self._pref(field, def_dict)
+            if defaults_dict is not None or not is_project_key(field):
+                value = convert_options(def_dict, 'MM', self._shown_units, (field,)).get(field, value)
             if field == 'tools_grbl_toolchange_plate' and value in (None, 'none'):
                 value = 'disabled'
             if (field.startswith('tools_grbl_toolchange_') and isinstance(value, (int, float)) and
@@ -1313,6 +1355,8 @@ class PreferencesUIManager(QtCore.QObject):
         # update the `defaults` dict from the Preferences UI form
         old_sparse_annotations = self._pref('cncjob_sparse_annotations')
         self.defaults_read_form()
+        if self._shown_units != self.ui.app.options.get('units', 'MM'):
+            self.defaults_write_form()
         self.defaults.current_defaults.update(self.defaults)
         # #############################################################################################################
 
@@ -1376,9 +1420,9 @@ class PreferencesUIManager(QtCore.QObject):
         self.ui.app.log.debug("on_restore_defaults_preferences()")
         self.defaults.reset_to_factory_defaults()
         # show the factory values for all keys; a save writes the changed project keys to the project
-        self.defaults_write_form(source_dict=self.defaults)
+        for key in self.defaults_form_fields:
+            self.defaults_write_form_field(key, defaults_dict=self.defaults)
         self.on_preferences_edited()
-        self.ui.units_label.setText("[mm]")
         self.inform.emit('[success] %s' % _("Preferences default values are restored."))
 
     def save_defaults(self, silent=False, data_path=None, first_time=False):

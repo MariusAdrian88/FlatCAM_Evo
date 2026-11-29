@@ -496,7 +496,8 @@ class ProjectManager(QtCore.QObject):
         app.setup_default_properties_tab()
 
         # show the project keys of this project in the Preferences form
-        app.preferencesUiManager.defaults_write_form()
+        if not app.preferencesUiManager.has_pending_edits():
+            app.preferencesUiManager.defaults_write_form()
 
         # Reinstalling every plugin dominates warm switches, even when no geometry is plotted. Keep their
         # widgets with caching enabled; their normal run() methods reset the forms when opened again.

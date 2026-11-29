@@ -1,3 +1,6 @@
+import builtins
+import gettext
+
 from PyQt6.QtCore import QSignalBlocker
 
 
@@ -14,4 +17,8 @@ def refresh_unit_views(app) -> None:
                 entry.setText(str(app.options[key]))
     preferences = getattr(app, 'preferencesUiManager', None)
     if preferences is not None:
-        preferences.defaults_write_form(source_dict=dict(app.options))
+        if preferences.has_pending_edits():
+            _ = getattr(builtins, '_', gettext.gettext)
+            app.inform.emit(_("Preferences show values in %s") % preferences._shown_units)
+        else:
+            preferences.defaults_write_form()

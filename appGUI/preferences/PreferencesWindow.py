@@ -453,6 +453,7 @@ class PreferencesWindow(QtWidgets.QWidget):
             if page is not None:
                 page.keys.append(key)
         self._factory_shown = {}
+        self._factory_units = self.manager._shown_units
         self._mark_icon = _mark_icon()
         self.unmarked_keys = []     # the keys that get no mark: their field cannot show the factory value reliably
         self._markers_timer = QtCore.QTimer(self)
@@ -708,6 +709,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         same is left without a mark (unmarked_keys).
         """
         factory = self.app.defaults.factory_defaults
+        self._factory_units = self.manager._shown_units
         self._factory_shown = {}
         self.unmarked_keys = []
         for key, field in self.fields.items():
@@ -768,6 +770,8 @@ class PreferencesWindow(QtWidgets.QWidget):
     def refresh_markers(self):
         """Mark the changed settings: the pages in the tree, and the rows of the page that is shown."""
         self._markers_timer.stop()
+        if self._factory_units != self.manager._shown_units:
+            self.probe_factory_values()
         for page in self.pages:
             page.changed = self.changed_keys(page)
             self._update_item(page)

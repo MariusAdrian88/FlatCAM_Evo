@@ -955,7 +955,13 @@ def test_unit_switches_keep_the_defaults_file_identical(tmp_path):
     path = tmp_path / 'defaults.json'
     defaults.write(path)
     initial_bytes = path.read_bytes()
+    manager, _, _ = make_manager()
+    manager.defaults = defaults
+    manager.defaults_form_fields = {'global_gridx': RoundedField(), 'tools_cutout_z': RoundedField()}
     for options in (mm, inch) * 25:
+        manager.ui.app.options = options
+        manager.defaults_write_form()
+        manager.defaults_read_form()
         for key, value in options.items():
             if not is_project_key(key):
                 options[key] = value
@@ -1039,6 +1045,72 @@ class Field:
 
     def set_value(self, value):
         self.value = value
+
+
+class RoundedField(Field):
+    def set_value(self, value):
+        super().set_value(round(value, 4))
+
+
+def test_preferences_save_with_no_edit_keeps_every_value(tmp_path, subtests):
+    for units in ('MM', 'IN'):
+        with subtests.test(units=units):
+            manager, defaults, options = make_manager()
+            options.load_project({'units': units})
+            defaults['global_gridx'] = 0.123456789
+            manager.defaults_form_fields['global_gridx'] = RoundedField()
+            before = deepcopy(dict(defaults))
+            manager.defaults_write_form()
+            manager.defaults_read_form()
+            defaults.store_from_options(options)
+            path = tmp_path / 'defaults.json'
+            defaults.write(path)
+            assert dict(defaults) == before
+
+
+def test_preferences_save_writes_only_changed_fields_in_mm():
+    manager, defaults, options = make_manager()
+    options.load_project({'units': 'IN'})
+    before = deepcopy(dict(defaults))
+    manager.defaults_write_form()
+    field = manager.defaults_form_fields['global_gridx']
+    field.set_value(0.0039)
+    manager.defaults_read_form()
+    assert defaults['global_gridx'] == pytest.approx(0.0039 * 25.4, rel=1e-12)
+    assert all(defaults[key] == value for key, value in before.items() if key != 'global_gridx')
+    manager.defaults_write_form()
+    assert field.get_value() == pytest.approx(0.0039, rel=1e-12)
+
+
+def test_pending_preferences_edits_survive_a_units_switch():
+    from appHandlers.appProjects import ProjectManager
+    from appHandlers.appUnits import refresh_unit_views
+
+    manager, defaults, mm = make_manager()
+    inch = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    inch.load_project({'units': 'IN'})
+    app = manager.ui.app
+    app.ui = manager.ui
+    app.inform = FakeSignal()
+    app.preferencesUiManager = manager
+    app.setup_default_properties_tab = Mock()
+    app.init_tools = Mock()
+    grid = manager.defaults_form_fields['global_gridx']
+    cut = manager.defaults_form_fields['tools_cutout_z'] = Field()
+    manager.defaults_write_form()
+    grid.set_value(2.0)
+    cut.set_value(-1.0)
+    app.options = inch
+    refresh_unit_views(app)
+    ProjectManager.activate(SimpleNamespace(app=app, contexts=[], _set_view_rect=Mock()),
+                            SimpleNamespace(collection=SimpleNamespace(get_list=list), view_rect=None))
+    assert grid.get_value() == 2.0
+    assert cut.get_value() == -1.0
+    manager.defaults_read_form()
+    assert defaults['global_gridx'] == 2.0
+    assert inch['tools_cutout_z'] == pytest.approx(-1.0 / 25.4, rel=1e-12)
+    assert defaults['tools_cutout_z'] == -1.0
+    assert mm['tools_cutout_z'] != -1.0
 
 
 def make_manager():
