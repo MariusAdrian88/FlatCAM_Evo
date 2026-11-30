@@ -53,44 +53,12 @@ def test_convert_value_keeps_bad_strings():
     for value in ('', 'abc', '0.1,'):
         assert convert_value('length_list', value, factor) == value
     assert convert_value('length_list', '0.1, 0.2', factor) == f'{0.1 * factor!r}, {0.2 * factor!r}'
+    assert convert_value('length_list', ' [2,  4,] ', 0.5) == ' [1.0,  2.0,] '
     point = convert_value('point', '25.4, 50.8', factor)
     assert isinstance(point, str)
     assert [float(part) for part in point.split(', ')] == pytest.approx([1.0, 2.0], rel=1e-12)
     assert convert_value('area', 645.16, factor) == pytest.approx(1.0, rel=1e-12)
     assert convert_value('fixed', 5, factor) == 5
-
-
-def test_film_entries_convert_only_in_length_mode():
-    from appCommon.units_registry import convert_options
-    from appPlugins.ToolFilm.FilmGen import transform_geometry
-    from shapely.geometry import box
-
-    scale_x = 'tools_film_scale_x_entry'
-    scale_type = 'tools_film_scale_type'
-    skew_x = 'tools_film_skew_x_entry'
-    skew_type = 'tools_film_skew_type'
-    converted = convert_options({scale_type: 0, scale_x: 2.54, skew_type: 0, skew_x: 2.54}, 'MM', 'IN')
-    assert converted == pytest.approx({scale_x: 0.1, skew_x: 0.1})
-    for mode in (1, 2):
-        assert convert_options({scale_type: 1, scale_x: 1.02, skew_type: mode, skew_x: 1.02}, 'MM', 'IN') == {}
-
-    mm, = transform_geometry([box(0, 0, 10, 10)], scale_factor_x=2.54, scale_type=0)
-    inch, = transform_geometry([box(0, 0, 10 / 25.4, 10 / 25.4)], scale_factor_x=converted[scale_x], scale_type=0)
-    assert mm.bounds[2] - mm.bounds[0] == pytest.approx((inch.bounds[2] - inch.bounds[0]) * 25.4, rel=1e-9)
-
-    from defaults import AppOptions
-
-    defaults = AppDefaults()
-    defaults[scale_x] = defaults[skew_x] = 2.54
-    defaults[scale_type] = defaults[skew_type] = 1
-    options = AppOptions(version=1.0, defaults=defaults)
-    for scale_mode, skew_mode in ((0, 0), (1, 1), (1, 2)):
-        saved = {'units': 'IN', scale_type: scale_mode, skew_type: skew_mode,
-                 'tools_film_scale_y_entry': 0.123456789, 'tools_film_skew_y_entry': 0.987654321}
-        options.load_project(saved)
-        assert options[scale_x] == pytest.approx(0.1 if scale_mode == 0 else 2.54)
-        assert options[skew_x] == pytest.approx(0.1 if skew_mode == 0 else 2.54)
-        assert {key: options[key] for key in saved} == saved
 
 
 class FakeSignal:
@@ -814,6 +782,10 @@ class TestAppOptionsMergedView(unittest.TestCase):
         assert options['tools_clearing_error'] is defaults['tools_clearing_error']
         options['global_gridx'] = 0.2
         assert defaults['global_gridx'] == pytest.approx(5.08, rel=1e-12)
+        with pytest.raises(TypeError):
+            options.pop('global_gridx', None, None)
+        assert options['global_gridx'] == pytest.approx(0.2, rel=1e-12)
+        assert defaults['global_gridx'] == pytest.approx(5.08, rel=1e-12)
         del options['tools_cutout_z']
         assert options.get('tools_cutout_z') == pytest.approx(defaults['tools_cutout_z'] / 25.4, rel=1e-12)
 
@@ -875,14 +847,22 @@ class TestAppOptionsMergedView(unittest.TestCase):
                          pytest.approx([0.1 / 25.4, 0.2 / 25.4]))
         self.assertEqual(options['tools_cutout_z'], defaults['tools_cutout_z'] * (1 / 25.4))
 
-        defaults['tools_film_scale_type'] = 1
-        defaults['tools_film_scale_x_entry'] = 2.54
+        # Saved modes control conversion of missing lengths; saved coordinates are already in project units.
+        scale_x, scale_type = 'tools_film_scale_x_entry', 'tools_film_scale_type'
+        skew_x, skew_type = 'tools_film_skew_x_entry', 'tools_film_skew_type'
+        defaults[scale_x] = defaults[skew_x] = 2.54
+        defaults[scale_type] = defaults[skew_type] = 1
         exact = 0.12345678912345678
-        options.load_project({'units': 'IN', 'tools_film_scale_type': 0, 'tools_cutout_z': exact})
-        self.assertAlmostEqual(options['tools_film_scale_x_entry'], 0.1)
-        self.assertEqual(options['tools_cutout_z'], exact)
+        for scale_mode, skew_mode in ((0, 0), (1, 1), (1, 2)):
+            with self.subTest(scale_mode=scale_mode, skew_mode=skew_mode):
+                saved = {'units': 'IN', scale_type: scale_mode, skew_type: skew_mode, 'tools_cutout_z': exact,
+                         'tools_film_scale_y_entry': 0.123456789, 'tools_film_skew_y_entry': 0.987654321}
+                options.load_project(saved)
+                assert options[scale_x] == pytest.approx(0.1 if scale_mode == 0 else 2.54)
+                assert options[skew_x] == pytest.approx(0.1 if skew_mode == 0 else 2.54)
+                assert {key: options[key] for key in saved} == saved
         options.load_project({'units': 'IN'})
-        self.assertEqual(options['tools_film_scale_x_entry'], 2.54)
+        self.assertEqual(options[scale_x], 2.54)
 
     def test_load_keeps_only_project_keys_unless_asked(self):
         defaults, options, _calls = self.make()

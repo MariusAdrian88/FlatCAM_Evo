@@ -2154,16 +2154,28 @@ def test_busy_app_with_changes_does_not_ask_and_does_not_restart(restart, busy):
     assert 'FlatCAM did not restart.' in text
 
 
-def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatch, subtests):
+def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatch, subtests, tmp_path):
     from tkinter import TclError
     from PyQt6 import QtCore
+    from shapely.geometry import box
     from appGUI.MainGUI import MainGUI
     from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
     from appHandlers.appSignalConnector import AppSignalConnector
+    from appObjects.GeometryObject import GeometryObject
+    from tests.test_cncjob_export_gcode import gcode_job
+    from tests.test_isolation import _two_bodies, run_isolate
     from tests.test_tcl_audit_regressions import make_app as make_tcl_app
     from tclCommands import register_all_commands
 
-    app, objects, _ = unit_conversion_project
+    app, _, _ = unit_conversion_project
+    objects = app.collection.objects
+    app.options['cncjob_coords_decimals'] = 4
+    source = make_gerber(app, name='voronoi_source')
+    source.solid_geometry = _two_bodies()
+    created, _, _ = run_isolate(app, source, strategy='voronoi', voronoi_spacing=0.1,
+                                boundary=box(-2, -2, 12, 12))
+    isolation, = created.values()
+    objects.insert(-1, isolation)
     original = [obj.bounds() for obj in objects]
     defaults = dict(app.defaults.defaults)
     app.headless = False
@@ -2184,17 +2196,83 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
             assert obj.bounds() == pytest.approx([coord * factor for coord in bounds], rel=1e-12)
         assert app.defaults.defaults == defaults
 
+    def generate(obj, decimals=None):
+        job = gcode_job('default')
+        job.units = app.options['units']
+        job.coords_decimals = app.options['cncjob_coords_decimals'] if decimals is None else decimals
+        uid, = obj.tools
+        result = job.geometry_tool_gcode_gen(uid, obj.tools, (0, 0), (0, 0), 0.005, is_first=True, is_last=True)
+        return result, job.app.inform.emit.call_args_list
+
     with subtests.test(entry='Tcl'):
+        result, messages = generate(isolation)
+        assert result != 'fail', messages
         question = Mock(return_value=QtWidgets.QMessageBox.StandardButton.No)
         monkeypatch.setattr(QtWidgets.QMessageBox, 'question', question)
+        original_data = dict(isolation.tools[1]['data'])
+        attempted_grids = []
+
+        def reject_after_isolation(units, exact):
+            attempted_grids.append(isolation.tools[1]['data']['tools_iso_voronoi_coord_decimals'])
+            return 'fail'
+
+        with monkeypatch.context() as m:
+            m.setattr(objects[-1], 'convert_units', reject_after_isolation)
+            assert tcl.eval('convert_units -units IN') == 'fail'
+        assert attempted_grids == [6]
+        assert_project('MM', 1)
+        assert isolation.tools[1]['data'] == original_data
+
         assert tcl.eval('convert_units -units IN') == 'ok'
         assert_project('IN', 1 / 25.4)
+        assert generate(isolation, 5)[0] == 'fail'
+        result, messages = generate(isolation, 6)
+        assert result != 'fail', messages
         assert tcl.eval('convert_units -units CM') == 'fail'
         for invalid in ('convert_units', 'convert_units -units', 'convert_units -unit IN',
                         'convert_units -units MM extra'):
             with pytest.raises(TclError):
                 tcl.eval(invalid)
         assert_project('IN', 1 / 25.4)
+        path = str(tmp_path / 'voronoi-inch.FlatPrj')
+        state = {'objs': [isolation.to_dict()], 'options': {'units': 'IN'}, 'version': 9.0}
+        save_project_file(path, state, default=project_json_default(geometry_wkt_cache(state)))
+        assert tcl.eval('convert_units -units MM') == 'ok'
+        assert_project('MM', 1)
+        assert app.options['cncjob_coords_decimals'] == 4
+        result, messages = generate(isolation)
+        assert result != 'fail', messages
+
+        assert tcl.eval('convert_units -units IN') == 'ok'
+        loaded = load_project_file(path, object_hook=dict2obj)
+        restored_isolation = GeometryObject('restored', app)
+        restored_isolation.from_dict(loaded['objs'][0])
+        objects[-2] = restored_isolation
+        result, messages = generate(restored_isolation, 6)
+        assert result != 'fail', messages
+
+        # Also start with a four-decimal grid certified natively in inches.
+        source.units = 'IN'
+        inch_created, _, _ = run_isolate(app, source, strategy='voronoi', voronoi_spacing=0.1,
+                                        boundary=box(-2, -2, 12, 12))
+        inch_isolation, = inch_created.values()
+        result, messages = generate(inch_isolation)
+        assert result != 'fail', messages
+        # Older tool data may lack the unit stamp; conversion still knows the source object's units.
+        inch_isolation.tools[1]['data'].pop('tools_iso_voronoi_units')
+        objects.append(inch_isolation)
+        assert tcl.eval('convert_units -units MM') == 'ok'
+        assert_project('MM', 1)
+        assert app.options['cncjob_coords_decimals'] == 4
+        result, messages = generate(restored_isolation)
+        assert result != 'fail', messages
+        assert generate(inch_isolation, 2)[0] == 'fail'
+        result, messages = generate(inch_isolation, 3)
+        assert result != 'fail', messages
+        assert tcl.eval('convert_units -units IN') == 'ok'
+        result, messages = generate(inch_isolation)
+        assert result != 'fail', messages
+        objects.pop()
         assert tcl.eval('convert_units -units MM') == 'ok'
         assert_project('MM', 1)
         question.assert_not_called()

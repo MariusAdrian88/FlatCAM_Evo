@@ -1780,6 +1780,8 @@ class AppOptions:
         return self[key]
 
     def pop(self, key, *default):
+        if len(default) > 1:
+            raise TypeError('pop expected at most 2 arguments, got %d' % (1 + len(default)))
         if self._is_app_key(key):
             if key in self:
                 value = self[key]

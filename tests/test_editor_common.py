@@ -293,6 +293,8 @@ def test_window_close_saves_normal_layout_without_disturbing_an_editor_if_exit_s
 
 @pytest.mark.parametrize('source', SOURCES)
 def test_confirmed_quit_restores_and_saves_layout_before_editor_cleanup_can_replace_it(shutdown, monkeypatch, source):
+    from appGUI import VisPyVisuals
+
     s = shutdown
     tools, editor, normal = toolbar_states(s.window)
     s.app.call_source = source
@@ -306,6 +308,9 @@ def test_confirmed_quit_restores_and_saves_layout_before_editor_cleanup_can_repl
     monkeypatch.setattr(QtCore, 'QSettings', Mock(return_value=s.settings))
     monkeypatch.setattr(QtWidgets.QApplication, 'quit', Mock())
     monkeypatch.setattr(QtCore.QTimer, 'singleShot', Mock())
+    # A simulated quit must stop only this test's updater, not the live pytest process's updater.
+    updater = VisPyVisuals._DeferredUpdater()
+    monkeypatch.setattr(VisPyVisuals, '_deferred_updater', updater)
 
     def deactivate(kind):
         # Editor shutdown can change both toolbar visibility and call_source.

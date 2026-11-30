@@ -8,6 +8,12 @@ CHANGELOG for FlatCAM Evo
 
 29.11.2026
 
+Project units:
+- added: the Units preference sets millimeters or inches for new projects without converting the open project
+- added: use Edit > Convert Project Units or Tcl `convert_units -units IN` (or `MM`) to convert the active project; successful conversion clears its undo history, and a failed conversion rolls back changes to the project data
+- fixed: inch projects use the correct PDF margins, editor tolerance (`global_tolerance`), and Film length values; missing settings in older project files load with defaults in the project's units
+- fixed: quitting or using Save Defaults keeps stored defaults in millimeters, even with an inch project open
+
 Added Enable/Disable Plot to undo/redo history.
 - Covers selected, non-selected, all-object commands, toggles, and the main Plot checkbox.
 - Batch actions create one history entry.

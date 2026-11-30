@@ -474,8 +474,13 @@ def test_a_closed_contour_erosion_that_splits_keeps_every_piece():
     assert sorted(Polygon(part).area for part in geo.solid_geometry) == pytest.approx([4.0, 4.0])
 
 
-@pytest.mark.parametrize('exact', [False, True], ids=['import', 'exact'])
-def test_geometry_unit_conversion_preserves_each_tool_geometry_and_data(exact):
+def test_geometry_unit_conversion_preserves_each_tool_geometry_and_data(subtests):
+    for exact in (False, True):
+        with subtests.test(mode='exact' if exact else 'import'):
+            _check_geometry_unit_conversion(exact)
+
+
+def _check_geometry_unit_conversion(exact):
     from copy import deepcopy
     from unittest.mock import patch
 
@@ -544,8 +549,13 @@ def test_geometry_object_shows_in_place_changes_of_tool_shapes():
     assert geo.bounds() == (-3, 0, 1, 9)
 
 
-@pytest.mark.parametrize('exact', [False, True], ids=['import', 'exact'])
-def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips(exact):
+def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips(subtests):
+    for exact in (False, True):
+        with subtests.test(mode='exact' if exact else 'import'):
+            _check_cncjob_unit_conversion(exact)
+
+
+def _check_cncjob_unit_conversion(exact):
     import re
     from unittest.mock import patch
     from appObjects.CNCJobObject import CNCJobObject

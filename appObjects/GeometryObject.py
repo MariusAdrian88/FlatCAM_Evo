@@ -979,7 +979,9 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         self.app.log.debug("FlatCAMObj.GeometryObject.convert_units()")
         if not exact:
             self.ui_disconnect()
-        if units.upper() not in ('MM', 'IN') or units.upper() == self.units.upper():
+        source_units = self.units.upper()
+        target_units = units.upper()
+        if target_units not in ('MM', 'IN') or target_units == source_units:
             return Geometry.convert_units(self, units)
         factor = 25.4 if units.upper() == 'MM' else 1 / 25.4
         length_keys = ('cutz', 'depthperpass', 'travelz', 'feedrate', 'feedrate_z', 'feedrate_rapid',
@@ -1049,10 +1051,20 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                 tool['solid_geometry'] = convert_z(geometry) if mark and not mark['z_is_power'] else deepcopy_keep_geometry(geometry)
         for uid in generated:
             data = tools[uid]['data']
-            data['tools_iso_voronoi_units'] = units.upper()
-            # the output grid of the validated paths: a coarser unit needs fewer decimals, a finer one more
             decimals = int(data.get('tools_iso_voronoi_coord_decimals', 0))
-            data['tools_iso_voronoi_coord_decimals'] = decimals + 2 if units.upper() == 'IN' else max(decimals - 1, 0)
+            grid_key = 'tools_iso_voronoi_validation_grid'
+            grid_units = source_units
+            if exact:
+                # Keep the original grid in tool data: the integer floor in the other unit loses information.
+                grid_units, decimals = data.setdefault(grid_key, [source_units, decimals])
+            else:
+                data.pop(grid_key, None)
+                grid_units = 'IN' if target_units == 'MM' else 'MM'
+            if grid_units != target_units:
+                # 10 < 25.4 < 100: use the coarsest decimal grid no larger than the certified step.
+                decimals = decimals + 2 if target_units == 'IN' else max(decimals - 1, 0)
+            data['tools_iso_voronoi_units'] = target_units
+            data['tools_iso_voronoi_coord_decimals'] = decimals
             data['tools_iso_voronoi_path_signature'] = voronoi_path_signature(tools[uid]['solid_geometry'])
         if mark:
             mark['xy_err'] = convert_length(mark['xy_err'])
