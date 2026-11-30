@@ -6,6 +6,20 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+30.11.2026
+
+Project units:
+- changed: a tool library keeps the units it was made in; tools from a library in other units are converted when they are added to a project, and the Tools Database shows and saves a library in its own units
+- changed: a legacy tool library with stored units migrates with its own units, not the units preference
+- changed: Tcl `set_sys units` converts the project like `convert_units`; both commands report a failed conversion as a Tcl error
+- fixed: a small tool from the Tools Database keeps its exact diameter in an inch project (Milling, Isolation, NCC, Paint, Cut Out)
+- fixed: CNC jobs from Geometry in an inch project use the same simplification tolerance as in a metric project (they had too many points)
+- fixed: Import Preferences keeps the units and the objects of the open project; the values of the file are read in the units of the file
+- fixed: an HPGL2 file imported into an inch project is converted once
+- fixed: Convert Project Units keeps the feed rate precision of the CNC job G-code and a coordinate precision of 0
+- fixed: a new project keeps unsaved Preferences edits; Restore Defaults drops the drafts of profile-locked settings; Import Preferences tells you when it discards unsaved edits
+- changed: faster reading of the settings in metric projects
+
 29.11.2026
 
 Project units:
@@ -19,6 +33,20 @@ Added Enable/Disable Plot to undo/redo history.
 - Batch actions create one history entry.
 - Undo restores each object’s previous visibility; redo reapplies the change.
 - Actions that don’t change visibility add no entry.
+
+Added Open folder on the Welcome screen.
+- Right-click a recent-file row to show the action with a folder-open icon.
+- Opens its containing folder in the system’s default file manager using Qt’s cross-platform API.
+- Keeps the Welcome screen open; empty space shows no menu.
+
+Machine profiles:
+
+- fixed: selecting a machine profile no longer fails when drawing its bed outline on the VisPy canvas
+- changed: violation markers use their own drawing collection; clearing them leaves other tools' markings and the machine-bed outline untouched
+- added: Clear markers beside Show on canvas in the check results window; results stay open and Show on canvas can draw the markers again
+- changed: closing the check results window or opening replacement results clears its markers; delayed cleanup of an old window does not remove newer markers
+- added: the check results window minimizes to the taskbar on Windows and uses the main application's icon; minimizing and restoring preserves markers, results and assumptions
+- fixed: the independent check results window closes with the application and does not keep it running
 
 29.11.2026
 

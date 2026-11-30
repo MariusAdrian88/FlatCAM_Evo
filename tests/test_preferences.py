@@ -185,7 +185,8 @@ class TestStartupDefaultsIsolation:
         self.setup_paths(tmp_path, monkeypatch)
         assert load_tools_database(path, defaults) == {}
 
-    def test_startup_skips_invalid_or_wrong_units_tool_exports(self, tmp_path, monkeypatch):
+    def test_startup_migrates_a_metric_export_into_a_metric_library_despite_inch_preference(
+            self, tmp_path, monkeypatch):
         legacy = {'7': {'name': 'Inch tool', 'tooldia': 0.125, 'data': {'tool_target': 1}}}
         (tmp_path / 'current_defaults.FlatConfig').write_text('{"version":"8.994","units":"IN"}')
         (tmp_path / 'tools_db.FlatDB').write_text(json.dumps(legacy))
@@ -195,8 +196,13 @@ class TestStartupDefaultsIsolation:
         (tmp_path / 'tools_db_1.0.FlatDB').write_text(json.dumps({**exported, 'tools': wrong_units}))
 
         app = self.setup_paths(tmp_path, monkeypatch)
-        records = load_tools_database(app.tools_database_path(), AppDefaults().defaults, units='IN')
-        assert list(records) == ['7']
+        from appCommon.ToolDatabase import read_state
+        path = app.tools_database_path()
+        # the invalid file is skipped; the metric export keeps its units and records
+        assert read_state(path)[1] == 'MM'
+        records = load_tools_database(path, AppDefaults().defaults, units='MM')
+        assert list(records) == ['8']
+        assert records['8']['tooldia'] == 3
 
     def test_startup_copies_shared_preferences_and_recovers_readonly_factory(self, tmp_path, monkeypatch):
         legacy = tmp_path / 'current_defaults.FlatConfig'
@@ -1063,7 +1069,6 @@ def test_preferences_save_writes_only_changed_fields_in_mm():
 
 
 def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
-    from appHandlers.appProjects import ProjectManager
     from appHandlers.appUnits import refresh_unit_views
 
     manager, defaults, mm = make_manager()
@@ -1077,8 +1082,6 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
     app.ui = manager.ui
     app.inform = FakeSignal()
     app.preferencesUiManager = manager
-    app.setup_default_properties_tab = Mock()
-    app.init_tools = Mock()
     grid = manager.defaults_form_fields['global_gridx']
     cut = manager.defaults_form_fields['tools_cutout_z'] = Field()
     z = manager.defaults_form_fields[mill_z] = LockField()
@@ -1091,8 +1094,6 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
     scale.set_value(2.54)
     app.options = inch
     refresh_unit_views(app)
-    ProjectManager.activate(SimpleNamespace(app=app, contexts=[], _set_view_rect=Mock()),
-                            SimpleNamespace(collection=SimpleNamespace(get_list=list), view_rect=None))
     assert grid.get_value() == 2.0
     assert cut.get_value() == -1.0
     manager.defaults_read_form()
@@ -1168,6 +1169,80 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
         assert inch[mill_z] == draft * (1 / 25.4)
         assert pref_app.defaults[mill_z] == draft
         pref_app.options = mm
+
+
+def test_restore_defaults_drops_a_locked_draft(pref_app):
+    manager = pref_app.preferencesUiManager
+    key = 'tools_mill_toolchangez'
+    z = manager.defaults_form_fields[key]
+    manager.defaults_write_form()
+    factory = AppDefaults(beta=False)[key]
+    z.set_value(50.8123)
+    manager.set_locked({key: 'Profile'}, {key: 10.0})
+    manager.defaults_read_form()
+    manager.on_restore_defaults_preferences()
+    manager.set_locked({})
+    manager.defaults_read_form()
+    assert z.get_value() == factory
+    assert pref_app.defaults[key] == factory
+
+
+def test_new_project_reset_keeps_a_pending_draft_and_refreshes_a_clean_form():
+    from appHandlers.appLifecycle import AppLifecycle
+
+    key = 'tools_cutout_z'
+    manager, defaults, options = make_manager()
+    field = manager.defaults_form_fields[key] = Field()
+    options['units'] = 'MM'
+    options['global_default_units'] = 'IN'
+    manager.defaults_write_form()
+    field.set_value(-1.0)
+    assert manager.has_pending_edits()
+    app = SimpleNamespace(options=options, preferencesUiManager=manager, log=Mock())
+    AppLifecycle.on_defaults2options(SimpleNamespace(options=options, app=app))
+    assert field.get_value() == -1.0
+    assert options['units'] == 'IN'
+    manager.defaults_read_form()
+    assert options[key] == pytest.approx(-1.0 / 25.4, rel=1e-12)
+    assert defaults[key] == pytest.approx(-1.0, rel=1e-12)
+
+    # a clean form still follows the new project's units
+    manager, defaults, options = make_manager()
+    field = manager.defaults_form_fields[key] = Field()
+    options['units'] = 'MM'
+    options['global_default_units'] = 'IN'
+    manager.defaults_write_form()
+    assert not manager.has_pending_edits()
+    app = SimpleNamespace(options=options, preferencesUiManager=manager, log=Mock())
+    AppLifecycle.on_defaults2options(SimpleNamespace(options=options, app=app))
+    assert options['units'] == 'IN'
+    assert field.get_value() == pytest.approx(options[key], rel=1e-12)
+    assert not manager.has_pending_edits()
+
+
+def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
+    from appHandlers.appUnits import refresh_unit_views
+
+    manager = pref_app.preferencesUiManager
+    window = pref_app.ui.preferences_window
+    mm = pref_app.options
+    film_mode = 'tools_film_scale_type'
+    film_y = 'tools_film_scale_y_entry'
+    exact_y = 3.123456789
+    mm['units'] = 'MM'
+    manager.defaults_write_form()
+    assert not manager.has_pending_edits()
+    inch = AppOptions(version='test', baseline=pref_app.defaults, defaults=pref_app.defaults)
+    inch.load_project({'units': 'IN', film_mode: 0, film_y: exact_y})
+    pref_app.options = inch
+    refresh_unit_views(pref_app)
+    window.probe_factory_values()
+    assert not manager.has_pending_edits()
+    manager.defaults_form_fields[film_mode].set_value(1)     # Length -> Factor; Y untouched and unlocked
+    manager.defaults_read_form()
+    assert inch[film_y] == pytest.approx(exact_y, rel=1e-12)
+    assert pref_app.defaults[film_y] == pytest.approx(exact_y, rel=1e-12)
+    pref_app.options = mm
 
 
 def make_manager():

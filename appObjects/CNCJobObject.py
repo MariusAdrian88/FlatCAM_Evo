@@ -1881,15 +1881,6 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                                      'gcode_parsed', 'solid_geometry'):
                     tool_dia_copy[dia_key] = dia_value
 
-                # if dia_key == 'solid_geometry':
-                #     tool_dia_copy[dia_key] = affinity.scale(dia_value, xfact=factor, origin=(0, 0))
-                # if dia_key == 'gcode_parsed':
-                #     for g in dia_value:
-                #         g['geom'] = affinity.scale(g['geom'], factor, factor, origin=(0, 0))
-                #
-                #     tool_dia_copy['gcode_parsed'] = deepcopy(dia_value)
-                #     tool_dia_copy['solid_geometry'] = unary_union([geo['geom'] for geo in dia_value])
-
             # Photo Carve converted its canonical data and XY in camlib.CNCjob.convert_units already
             if exact:
                 record_values, data_values = exact_tools[tooluid_key]

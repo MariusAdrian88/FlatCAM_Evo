@@ -27,6 +27,7 @@ from preprocessors.GRBL_laser import GRBL_laser
 from preprocessors.Toolchange_Probe_MACH3 import Toolchange_Probe_MACH3
 from tclCommands.TclCommandDrillcncjob import TclCommandDrillcncjob
 from tclCommands.TclCommandMillDrills import TclCommandMillDrills
+from tests.test_project import unit_conversion_project
 from tests.helpers_objects import make_app_0b, app, _headless_qt, assert_xy_close, drill_xy, make_app_0b as make_app, make_excellon_0b as make_excellon, make_gerber, parts
 from appObjects.GerberObject import GerberObject
 from tclCommands.TclCommandSkew import TclCommandSkew
@@ -52,6 +53,47 @@ def factory_app(obj):
     app.proc_container.new.side_effect = lambda *args: nullcontext()
     app.file_opened = Mock()
     return app
+
+def test_set_sys_units_converts_like_convert_units_and_fails_with_a_tcl_error(unit_conversion_project):
+    from tclCommands.TclCommandConvertUnits import TclCommandConvertUnits
+    from tclCommands.TclCommandSetSys import TclCommandSetSys
+
+    class TclFailure(Exception):
+        pass
+
+    def raise_tcl_error(text):
+        raise TclFailure(text)
+
+    app, objects, _ = unit_conversion_project
+    app.shell = SimpleNamespace(raise_tcl_error=raise_tcl_error)
+    app.call_source = 'app'
+    set_sys, convert_units = TclCommandSetSys(app), TclCommandConvertUnits(app)
+
+    def state():
+        return (app.options['units'], app.options['tools_cutout_z'], *[c for obj in objects for c in obj.bounds()])
+
+    start = state()
+    assert set_sys.execute({'name': 'units', 'value': 'in'}, []) == 'ok'
+    via_set_sys = state()
+    assert via_set_sys[0] == 'IN'
+    assert via_set_sys[1] == pytest.approx(start[1] / 25.4, rel=1e-12)
+    assert set_sys.execute({'name': 'units', 'value': 'MM'}, []) == 'ok'
+    assert convert_units.execute({'units': 'IN'}, []) == 'ok'
+    again = state()
+    assert again[0] == 'IN'
+    assert again[1:] == pytest.approx(via_set_sys[1:], rel=1e-12)
+
+    assert convert_units.execute({'units': 'MM'}, []) == 'ok'
+    start = state()
+    for command, args in ((set_sys, {'name': 'units', 'value': 'CM'}), (convert_units, {'units': 'CM'})):
+        with pytest.raises(TclFailure, match='MM or IN'):
+            command.execute(args, [])
+    app.proc_container.get_procs_count.return_value = 1
+    for command, args in ((set_sys, {'name': 'units', 'value': 'IN'}), (convert_units, {'units': 'IN'})):
+        with pytest.raises(TclFailure, match='Cannot convert project units'):
+            command.execute(args, [])
+    assert state() == start
+
 
 def test_export_gcode_accepts_both_documented_options_and_legacy_positionals():
     from tclCommands.TclCommandExportGcode import TclCommandExportGcode

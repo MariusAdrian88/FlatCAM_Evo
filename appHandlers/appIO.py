@@ -2565,8 +2565,12 @@ class appIO(QtCore.QObject):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
             return
 
-        # Load in the options from the chosen file. The application settings go into the defaults.
-        self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True)
+        # Load in the options from the chosen file. The application settings go into the defaults; the active project
+        # keeps its units and its objects, and the file values are normalized from their own units.
+        self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True,
+                          keep_project_units=True)
+        if self.app.preferencesUiManager.has_pending_edits():
+            self.inform.emit('[WARNING_NOTCL] %s' % _("The unsaved Preferences edits were discarded by the import."))
         self.app.preferencesUiManager.defaults_write_form()
 
         self.app.preferencesUiManager.on_preferences_edited()
@@ -3624,8 +3628,17 @@ class appIO(QtCore.QObject):
 
             geo_obj.tools = deepcopy_keep_geometry(obj.tools)
             geo_obj.source_file = deepcopy(obj.source_file)
+            native_units = obj.units
 
             del obj
+
+            project_units = geo_obj.units
+            if native_units.upper() != project_units.upper():
+                # The parser records are native; the factory already filled the object options in the project units.
+                # Convert the records once with the normal import rounding, leaving those options as they are.
+                geo_obj.units = native_units
+                if geo_obj.convert_units(project_units, convert_options=False) == 'fail':
+                    return "fail"
 
             if not geo_obj.solid_geometry:
                 app_obj.inform.emit('[ERROR_NOTCL] %s' %

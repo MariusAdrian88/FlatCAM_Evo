@@ -523,8 +523,9 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
     original = parse_gcode(text)
     app.preprocessors = {'default': default()}
     app.ui = None
-    for imported in (False, True):
-        with subtests.test(imported=imported):
+    cases = ((False, 'fallback', ''), (False, 'per-tool', text), (True, 'fallback', ''))
+    for imported, mode, tool_gcode in cases:
+        with subtests.test(imported=imported, mode=mode):
             app.options = AppOptions('test', baseline=app.options, defaults=app.defaults)
             app.options['units'] = 'MM'
             app.app_units = 'MM'
@@ -535,7 +536,7 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
             job.gcode_imported = imported
             job.gcode = text
             job.gcode_parsed = parse_gcode(text)['tools'][1]['gcode_parsed']
-            job.tools = {1: {'gcode': '', 'data': {}, 'tooldia': 0.8}}
+            job.tools = {1: {'gcode': tool_gcode, 'data': {}, 'tooldia': 0.8}}
             job.gc_start = 'G21\nG0 Z2.53\n'
             job.source_file = job.edited_source_file = text
             job.prepend_snippet = 'G0 Z2.53\n'
@@ -556,13 +557,20 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
                 assert program.startswith(word)
                 quantum = 10 ** -job.coords_decimals
                 tolerance = 0.5 * quantum * (25.4 + (units == 'MM'))
+                feeds_in = {key: round(original['tools'][1][key] / 25.4, job.fr_decimals)
+                            for key in ('feedrate', 'feedrate_z')}
+                expected_feeds = {key: (value * 25.4 if units == 'IN'
+                                        else float('%.*f' % (job.fr_decimals, value * 25.4)))
+                                  for key, value in feeds_in.items()}
                 for stored in (program, job.source_file, job.edited_source_file):
                     result = parse_gcode(stored, target_units='MM')
                     assert result['units'] == units
                     assert _end(result) == pytest.approx(_end(original), rel=0, abs=tolerance)
-                    for key in ('z_move', 'z_cut', 'feedrate', 'feedrate_z'):
+                    for key in ('z_move', 'z_cut'):
                         assert result['tools'][1][key] == pytest.approx(
                             original['tools'][1][key], rel=0, abs=tolerance)
+                    for key in ('feedrate', 'feedrate_z'):
+                        assert result['tools'][1][key] == pytest.approx(expected_feeds[key], rel=0, abs=1e-9)
                 assert job.gc_start.startswith(word)
                 for line in (job.gc_start.splitlines()[-1], job.prepend_snippet, job.append_snippet):
                     assert _native_words(line)['Z'] * factor == pytest.approx(2.53, rel=0, abs=tolerance)

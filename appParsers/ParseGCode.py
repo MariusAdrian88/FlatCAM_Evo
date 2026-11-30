@@ -2197,18 +2197,20 @@ def transform_gcode(text, matrix, decimals=4, steps_per_circle=64, fixed_points=
 LENGTH_WORDS = frozenset('XYZIJKRFQ')
 
 
-def convert_gcode_units(text, factor, to_units, decimals=4):
+def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None):
     """
     Converts the G-code text to other units: every length word (X Y Z I J K R F and the Q of the canned cycles) is
     multiplied by the factor and G20/G21 is set to the new units. Comments and line endings are kept as they are.
 
-    :param text:        the G-code
-    :param factor:      units factor (25.4 for IN -> MM)
-    :param to_units:    'MM' or 'IN'
-    :param decimals:    decimals of the rewritten words
-    :return:            the new text
+    :param text:            the G-code
+    :param factor:          units factor (25.4 for IN -> MM)
+    :param to_units:        'MM' or 'IN'
+    :param decimals:        decimals of the rewritten coordinates and the other distance words
+    :param feed_decimals:   decimals of the feed word F; None uses the same decimals as the other words
+    :return:                the new text
     """
     dec = max(int(decimals), 0)
+    feed_dec = dec if feed_decimals is None else max(int(feed_decimals), 0)
     g_new = 21 if str(to_units).upper() == 'MM' else 20
     out = []
     for raw in text.splitlines(True):
@@ -2222,7 +2224,8 @@ def convert_gcode_units(text, factor, to_units, decimals=4):
         for m in WORD_ANY_RE.finditer(masked):
             letter, val = m.group(1).upper(), float(m.group(2))
             if letter in LENGTH_WORDS:
-                edits.append((m.start(), m.end(), body[m.start()] + _fmt(val * factor, dec)))
+                word_dec = feed_dec if letter == 'F' else dec
+                edits.append((m.start(), m.end(), body[m.start()] + _fmt(val * factor, word_dec)))
             elif letter == 'G' and val in (20.0, 21.0):
                 edits.append((m.start(), m.end(), body[m.start()] + str(g_new)))
         for s, e, t in sorted(edits, reverse=True):

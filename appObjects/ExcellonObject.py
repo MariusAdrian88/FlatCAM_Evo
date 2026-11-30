@@ -1242,30 +1242,6 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             return 'fail'
         return factor
 
-        # factor = Excellon.convert_units(self, units)
-        # self.obj_options['drillz'] = float(self.obj_options['drillz']) * factor
-        # self.obj_options['travelz'] = float(self.obj_options['travelz']) * factor
-        # self.obj_options['feedrate'] = float(self.obj_options['feedrate']) * factor
-        # self.obj_options['feedrate_rapid'] = float(self.obj_options['feedrate_rapid']) * factor
-        # self.obj_options['toolchangez'] = float(self.obj_options['toolchangez']) * factor
-        #
-        # if self.app.options["excellon_toolchangexy"] == '':
-        #     self.obj_options['toolchangexy'] = "0.0, 0.0"
-        # else:
-        #     coords_xy = [float(eval(coord)) for coord in self.app.options["excellon_toolchangexy"].split(",")]
-        #     if len(coords_xy) < 2:
-        #         self.app.inform.emit('[ERROR] %s' % _("The Toolchange X,Y field in Edit -> Preferences has to be "
-        #                                               "in the format (x, y) \n"
-        #                                               "but now there is only one value, not two. "))
-        #         return 'fail'
-        #     coords_xy[0] *= factor
-        #     coords_xy[1] *= factor
-        #     self.obj_options['toolchangexy'] = "%f, %f" % (coords_xy[0], coords_xy[1])
-        #
-        # if self.obj_options['startz'] is not None:
-        #     self.obj_options['startz'] = float(self.obj_options['startz']) * factor
-        # self.obj_options['endz'] = float(self.obj_options['endz']) * factor
-
     def on_solid_cb_click(self):
         if self.muted_ui:
             return

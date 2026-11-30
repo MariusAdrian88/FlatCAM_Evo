@@ -1509,6 +1509,8 @@ class PreferencesUIManager(QtCore.QObject):
         # show the factory values for all keys; a save writes the changed project keys to the project
         for key in self.defaults_form_fields:
             self.defaults_write_form_field(key, defaults_dict=self.defaults)
+        # a draft hidden by a profile lock belongs to the replaced values
+        self._locked_drafts = {}
         self.on_preferences_edited()
         self.inform.emit('[success] %s' % _("Preferences default values are restored."))
 

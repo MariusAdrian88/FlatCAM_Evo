@@ -24,14 +24,12 @@ def make_set_sys_command():
 class TestTclSetSys(unittest.TestCase):
     def test_save_sys_saves_the_project_key_that_set_sys_changed(self):
         command, defaults, options = make_set_sys_command()
-        other = 'IN' if defaults['units'] == 'MM' else 'MM'
-        TclCommandSetSys.execute(command, {'name': 'units', 'value': other.lower()}, [])
-        TclCommandSetSys.execute(command, {'name': 'global_gridx', 'value': 2.5}, [])
+        TclCommandSetSys.execute(command, {'name': 'tools_cutout_z', 'value': -2.5}, [])
         written = {}
         command.app.preferencesUiManager = SimpleNamespace(
-            save_defaults=lambda: written.update(units=defaults['units'], global_gridx=defaults['global_gridx']))
+            save_defaults=lambda: written.update(tools_cutout_z=defaults['tools_cutout_z']))
         TclCommandSaveSys.execute(command, {}, [])
-        self.assertEqual(written, {'units': 'MM', 'global_gridx': 63.5 if other == 'IN' else 2.5})
+        self.assertEqual(written, {'tools_cutout_z': -2.5})
 
 # ---- check_rules --------------------------------------------------------------------------------------------------
 def make_check_rules(tmp_objects):

@@ -712,22 +712,32 @@ class PreferencesWindow(QtWidgets.QWidget):
         self._factory_units = self.manager._shown_units
         self._factory_shown = {}
         self.unmarked_keys = []
-        for key, field in self.fields.items():
-            ok = False
-            if key in factory:
-                with _SignalsBlocked(field):
-                    try:
-                        current = field.get_value()
-                        self.manager.defaults_write_form_field(key, defaults_dict=factory)
-                        shown = field.get_value()
-                        field.set_value(current)
-                        ok = _same(field.get_value(), current, _tolerance(field))
-                    except Exception as err:
-                        self.app.log.debug("PreferencesWindow.probe_factory_values() %s --> %s" % (key, str(err)))
-            if ok:
-                self._factory_shown[key] = shown
-            else:
-                self.unmarked_keys.append(key)
+        # the probe only reads the fields, so the full-precision sibling values it writes through the form must not
+        # replace the ones that the untouched widgets still show
+        shown_axes = self.manager._shown_film_axes
+        saved_axes = None if shown_axes is None else dict(shown_axes)
+        try:
+            for key, field in self.fields.items():
+                ok = False
+                if key in factory:
+                    with _SignalsBlocked(field):
+                        try:
+                            current = field.get_value()
+                            self.manager.defaults_write_form_field(key, defaults_dict=factory)
+                            shown = field.get_value()
+                            field.set_value(current)
+                            ok = _same(field.get_value(), current, _tolerance(field))
+                        except Exception as err:
+                            self.app.log.debug("PreferencesWindow.probe_factory_values() %s --> %s" % (key, str(err)))
+                if ok:
+                    self._factory_shown[key] = shown
+                else:
+                    self.unmarked_keys.append(key)
+        finally:
+            if shown_axes is not None:
+                shown_axes.clear()
+                shown_axes.update(saved_axes)
+            self.manager._shown_film_axes = shown_axes
 
     def schedule_markers(self, *_args):
         """Refresh the marks soon: an edit gives several signals, the marks are drawn once after them."""

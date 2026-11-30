@@ -1048,3 +1048,40 @@ def test_polygon_selection_keeps_only_the_clicked_polygons():
     sel.on_click_release(click(3, 3))       # inside both: the click picks the first one only
     sel.finish()
     assert len(got) == 1 and len(got[0]) == 1 and got[0][0] is big
+
+
+def _db_insert_stub(tools_attr):
+    from types import SimpleNamespace
+    stub = MagicMock()
+    stub.app = SimpleNamespace(
+        app_units='IN', inform=MagicMock(), dec_format=lambda v, d=None: float('%.*f' % (4 if d is None else d, float(v))))
+    stub.decimals = 4
+    stub.default_data = {}
+    stub.tool_dia_in_table.return_value = False
+    stub.ui.tools_table.rowCount.return_value = 0
+    stub.ui.tools_table_mill_geo.rowCount.return_value = 0
+    setattr(stub, tools_attr, {})
+    return stub
+
+
+@pytest.mark.parametrize('plugin, tools_attr', [
+    ('appPlugins.ToolPaint.Paint.ToolPaint', 'paint_tools'),
+    ('appPlugins.ToolNCC.Ncc.ToolNcc', 'ncc_tools'),
+    ('appPlugins.ToolIsolation.Isolation.ToolIsolation', 'iso_tools'),
+    ('appPlugins.ToolCutOut.CutOut.CutOut', 'cutout_tools'),
+    ('appPlugins.ToolMilling.Milling.ToolMilling', 'target_obj.tools'),
+])
+def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tools_attr):
+    import importlib
+    module, name = plugin.rsplit('.', 1)
+    cls = getattr(importlib.import_module(module), name)
+    method = getattr(cls, 'on_tool_from_db_inserted', None) or cls._on_tool_from_db_inserted
+    stub = _db_insert_stub(tools_attr.split('.')[0])
+    tools = {}
+    if '.' in tools_attr:
+        stub.target_obj = MagicMock(tools=tools, solid_geometry=[], ser_attrs=[], obj_options={'name': 'x'})
+    else:
+        tools = getattr(stub, tools_attr)
+    small = 0.1 / 25.4      # a 0.1 mm tool of a metric library in an inch project
+    method(stub, {'tooldia': small, 'data': {}})
+    assert [t['tooldia'] for t in tools.values()] == [pytest.approx(small, rel=1e-12)]

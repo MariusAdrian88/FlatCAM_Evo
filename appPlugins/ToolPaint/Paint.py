@@ -1202,7 +1202,11 @@ class ToolPaint(Geometry, ClearingToolBase):
             max_uid = max(tool_uid_list)
         tooluid = max_uid + 1
 
+        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
+        stored_tooldia = tooldia
         tooldia = self.app.dec_format(tooldia, self.decimals)
+        if self.app.app_units != 'IN':
+            stored_tooldia = tooldia
 
         tool_dias = []
         for k, v in self.paint_tools.items():
@@ -1223,7 +1227,7 @@ class ToolPaint(Geometry, ClearingToolBase):
 
         self.paint_tools.update({
             tooluid: {
-                'tooldia': float('%.*f' % (self.decimals, tooldia)),
+                'tooldia': stored_tooldia,
                 'data': new_data,
                 'solid_geometry': []
             }

@@ -20,6 +20,7 @@ from PyQt6 import QtCore, QtWidgets
 from appDatabase import ToolsDB2
 import appDatabase
 from appDatabase import initialize_tools_database, load_tools_database
+from appCommon.ToolDatabase import read_state
 from defaults import AppDefaults
 
 
@@ -298,8 +299,6 @@ class EditorChecks(DatabaseCase):
         appDatabase.write_tools_database(destination, changed, units='MM', expected_revision=1)
         with self.assertRaises(ValueError):
             appDatabase.write_tools_database(destination, source, units='MM', expected_revision=1)
-        with self.assertRaises(ValueError):
-            appDatabase.load_tools_database(destination, self.app.options, units='IN')
         self.assertEqual('changed', appDatabase.load_tools_database(destination, self.app.options)['7']['name'])
 
         self.path = destination
@@ -342,8 +341,6 @@ class EditorChecks(DatabaseCase):
                 legacy.write_text('invalid JSON', encoding='utf-8')
                 appDatabase.initialize_tools_database(first, [legacy], defaults)
                 self.assertEqual(initial_state, read_state(first))
-                with self.assertRaises(appDatabase.UnitsMismatchError):
-                    appDatabase.load_tools_database(first, defaults, units=opposite)
 
                 source = {'7': record(4)}
                 legacy.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': units,
@@ -395,6 +392,64 @@ class EditorChecks(DatabaseCase):
         self.path.write_text(json.dumps(source), encoding='utf-8')
         self.assertEqual(['7'], list(appDatabase.load_tools_database(
             self.path, self.app.options, target=4, diameter=2.4)))
+
+    def test_mm_library_in_inch_project_converts_on_read(self):
+        destination = self.path.with_suffix('.sqlite3')
+        source = {'7': record(4, 0.1)}
+        source['7']['data'].update(tol_min=0.05, tol_max=0.2, tools_mill_cutz=-1.5, tools_mill_vtipangle=30.0)
+        appDatabase.write_tools_database(destination, source, units='MM')
+        before = destination.read_bytes()
+        tool = appDatabase.load_tools_database(destination, self.app.options, units='IN')['7']
+        self.assertAlmostEqual(0.1 / 25.4, tool['tooldia'], delta=0.1 / 25.4 * 1e-12)
+        self.assertAlmostEqual(-1.5 / 25.4, tool['data']['tools_mill_cutz'], delta=1.5 / 25.4 * 1e-12)
+        self.assertAlmostEqual(0.05 / 25.4, tool['data']['tol_min'], delta=1e-15)
+        self.assertAlmostEqual(0.2 / 25.4, tool['data']['tol_max'], delta=1e-15)
+        self.assertEqual(30.0, tool['data']['tools_mill_vtipangle'])
+        self.assertEqual(source['7']['data']['tools_ncc_overlap'], tool['data']['tools_ncc_overlap'])
+        self.assertEqual(before, destination.read_bytes())
+
+    def test_diameter_lookup_across_units(self):
+        source = {'7': record(4, 0.8), '8': record(4, 1.0)}
+        source['8']['data'].update(tol_min=0.9, tol_max=1.1)
+        for path in (self.path.with_suffix('.sqlite3'), self.path.with_suffix('.json')):
+            with self.subTest(path=path.suffix):
+                appDatabase.write_tools_database(path, source, units='MM')
+                found = appDatabase.load_tools_database(path, self.app.options, target=4,
+                                                        diameter=0.8 / 25.4, units='IN')
+                self.assertEqual(['7'], list(found))
+                found = appDatabase.load_tools_database(path, self.app.options, target=4,
+                                                        diameter=1.05 / 25.4, units='IN')
+                self.assertEqual(['8'], list(found))
+
+    def test_editor_keeps_library_units_in_inch_project(self):
+        destination = self.path.with_suffix('.sqlite3')
+        source = {'7': record(4, 0.1)}
+        appDatabase.write_tools_database(destination, source, units='MM')
+        self.path = destination
+        self.app.app_units = 'IN'
+        db = self.database()
+        self.assertEqual('MM', db.library_units)
+        self.assertTrue(db.on_save_tools_db())
+        self.assertEqual('MM', read_state(destination)[1])
+        self.assertEqual(source, appDatabase.load_tools_database(destination, self.app.options))
+        db.select_tool('7')
+        db.ui.dia_entry.set_value(0.25)
+        self.assertTrue(db.on_save_tools_db())
+        self.assertEqual('MM', read_state(destination)[1])
+        self.assertEqual(0.25, appDatabase.load_tools_database(destination, self.app.options)['7']['tooldia'])
+
+    def test_import_inch_file_into_mm_library_converts_once(self):
+        db = self.database({'7': record(4)})
+        imported = self.path.with_name('inch.json')
+        source = {'8': record(4, 0.1)}
+        source['8']['data'].update(tol_min=0.01, tol_max=0.02)
+        appDatabase.write_tools_database(imported, source, units='IN')
+        with patch('appDatabase.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(imported), '')):
+            self.assertTrue(db.on_import_tools_db_file())
+        tool = db.db_tool_dict['8']
+        self.assertAlmostEqual(2.54, tool['tooldia'], delta=1e-12)
+        self.assertAlmostEqual(0.254, tool['data']['tol_min'], delta=1e-12)
+        self.assertEqual('MM', db.library_units)
 
     def test_normalization_preserves_input_and_repairs_aliases(self):
         normalize = getattr(appDatabase, 'normalize_tools_database', None)
@@ -510,8 +565,6 @@ class EditorChecks(DatabaseCase):
         source = {'7': record(4)}
         appDatabase.write_tools_database(path, source, units='MM')
         self.assertEqual(source, appDatabase.load_tools_database(path, self.app.options, units='MM'))
-        with self.assertRaises(ValueError):
-            appDatabase.load_tools_database(path, self.app.options, units='IN')
         before = path.read_bytes()
         source['7']['vendor_note'] = float('nan')
         with self.assertRaises(ValueError):

@@ -574,7 +574,8 @@ class CutOut(AppTool):
 
         tooldia = float(tool['tooldia'])
 
-        truncated_tooldia = self.app.dec_format(tooldia, self.decimals)
+        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
+        truncated_tooldia = tooldia if self.app.app_units == 'IN' else self.app.dec_format(tooldia, self.decimals)
         self.cutout_tools.update({
             1: {
                 'tooldia':          truncated_tooldia,

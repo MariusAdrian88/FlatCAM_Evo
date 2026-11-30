@@ -2676,7 +2676,9 @@ class ToolMilling(Geometry, AppTool):
             max_uid = max(tool_uid_list)
         self.tooluid = max_uid + 1
 
-        tooldia = float('%.*f' % (self.decimals, tooldia))
+        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
+        if self.app.app_units != 'IN':
+            tooldia = float('%.*f' % (self.decimals, tooldia))
 
         # the DB data over the defaults: a key that the DB tool does not have is still there for the CNC job
         new_data = deepcopy(self.default_data)
@@ -3472,11 +3474,8 @@ class ToolMilling(Geometry, AppTool):
             new_cncjob_obj.obj_options['tooldia'] = tooldia_val
             new_cncjob_obj.obj_options['type'] = 'Geometry'
             new_cncjob_obj.obj_options['tool_dia'] = tooldia_val
-            glob_tol = float(context['options']['global_tolerance'])
-            tol = glob_tol
+            tol = float(context['options']['global_tolerance'])
             metric_vertices = context.get('excellon_metric_vertices', {}).get(tool_uid_key)
-            if context['units'].upper() == 'IN' and metric_vertices is None:
-                tol = glob_tol / 20
             first_pt = previous_end
             if context['toolchange'] and tool_uid_key != used_tools[0]:
                 # the toolchange moves the tool to the toolchange position

@@ -1378,6 +1378,31 @@ class TestImportedJobParse:
         assert job.gcode == text
         assert max(x for x, __ in points_of(job)) == pytest.approx(10 / 25.4)
 
+def test_exact_native_unit_conversion_uses_the_feed_precision_and_keeps_a_zero_coordinate_precision():
+    body = 'G21\nG1 X25.4 Y0 F127.13\n'
+
+    def converted(coords_decimals, fr_decimals, exact, tool_body=False):
+        job = gcode_job('default')
+        job.units = 'MM'
+        job.coords_decimals, job.fr_decimals = coords_decimals, fr_decimals
+        job.gcode, job.gcode_parsed = body, []
+        job.tools = ({1: {'gcode': body, 'gcode_parsed': [], 'solid_geometry': [], 'tooldia': 0.1, 'data': {}}}
+                     if tool_body else {})
+        if tool_body:
+            job.gcode = ''
+        job.convert_units('IN', exact=exact)
+        return job.tools[1]['gcode'] if tool_body else job.gcode
+
+    # F is a feed, not a coordinate: an explicit project conversion keeps its own precision
+    assert 'G20' in converted(4, 2, True)
+    assert 'X1.0000 Y0.0000 F5.01' in converted(4, 2, True)
+    assert 'X1.0000 Y0.0000 F5.01' in converted(4, 2, True, tool_body=True)
+    # a configured zero is a precision, not a missing value
+    assert 'X1 Y0 F5.01' in converted(0, 2, True)
+    # the legacy (not exact) conversion keeps its single precision for every word
+    assert 'X1.0000 Y0.0000 F5.0051' in converted(0, 2, False, tool_body=True)
+
+
 def test_long_line_is_segmented_for_autolevelling():
     # the autolevelling segments were made by a recursion, one level for each new point: a 300 mm line in steps of
     # 0.25 mm failed with RecursionError and the CNC job was not made

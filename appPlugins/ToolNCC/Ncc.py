@@ -1410,6 +1410,8 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
             self.ui_connect()
             return 'fail'
+        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
+        stored_tooldia = tooldia if self.app.app_units == 'IN' else truncated_tooldia
 
         # a Tools Database record may lack parameters of the plugin: start from the same defaults as a default tool
         new_data = deepcopy(self.default_data)
@@ -1417,7 +1419,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         new_data['name'] = '_ncc'
         self.ncc_tools.update({
             tooluid: {
-                'tooldia':          truncated_tooldia,
+                'tooldia':          stored_tooldia,
                 'data':             new_data,
                 'solid_geometry':   []
             }

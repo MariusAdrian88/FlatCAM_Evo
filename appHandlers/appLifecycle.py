@@ -635,13 +635,14 @@ class AppLifecycle(QtCore.QObject):
     def on_defaults2options(self):
         """
         Set the project options of a new project from the application defaults
-        and show them in the Preferences form.
+        and show them in the Preferences form, unless the form has a pending draft.
 
         :return:    None
         """
 
         self.options.reset_from_defaults(self.options['global_default_units'])
-        self.app.preferencesUiManager.defaults_write_form()
+        if not self.app.preferencesUiManager.has_pending_edits():
+            self.app.preferencesUiManager.defaults_write_form()
 
     # --------------------------------------------------------------------------
     # Method 10: setup_obj_classes

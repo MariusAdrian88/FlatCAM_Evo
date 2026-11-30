@@ -2915,6 +2915,9 @@ class ToolIsolation(Geometry, AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
             self.ui_connect()
             return 'fail'
+        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
+        if self.app.app_units == 'IN':
+            truncated_tooldia = tooldia
 
         # the DB data over the defaults: a key that the DB tool does not have is still there for the isolation
         new_data = deepcopy(self.default_data)

@@ -1,4 +1,6 @@
+from appHandlers.appUnits import convert_project_units
 from tclCommands.TclCommand import TclCommand
+from tclCommands.TclCommandConvertUnits import CONVERT_FAILED
 
 import collections
 import math
@@ -34,7 +36,8 @@ class TclCommandSetSys(TclCommand):
 
     # structured help for current command, args needs to be ordered
     help = {
-        'main': "Sets the value of the specified system variable.",
+        'main': "Sets the value of the specified system variable. Setting units converts the whole project "
+                "like convert_units and clears the undo history of the project.",
         'args': collections.OrderedDict([
             ('name', 'Name of the system variable. Required.'),
             ('value', 'Value to set.')
@@ -52,6 +55,16 @@ class TclCommandSetSys(TclCommand):
 
         param = args['name']
         value = args['value']
+
+        if param == 'units':
+            # The project units change only through the conversion transaction (objects and options scale together).
+            if str(value).upper() not in ('MM', 'IN'):
+                self.raise_tcl_error('Invalid value for units: Expected MM or IN')
+                return 'fail'
+            if convert_project_units(self.app, str(value).upper(), interactive=False) == 'fail':
+                self.raise_tcl_error(CONVERT_FAILED)
+                return 'fail'
+            return 'ok'
 
         if param in self.app.options:
             current = self.app.options[param]

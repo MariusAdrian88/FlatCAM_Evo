@@ -975,9 +975,10 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         self.app.proc_container.new_text = ''
         self.app.inform.emit('[success] %s' % _("Done."))
 
-    def convert_units(self, units, exact: bool = False):
+    def convert_units(self, units, exact: bool = False, *, convert_options: bool = True):
         self.app.log.debug("FlatCAMObj.GeometryObject.convert_units()")
-        if not exact:
+        # An object that is still being built has no UI yet: there are no signals to disconnect.
+        if not exact and self.ui is not None:
             self.ui_disconnect()
         source_units = self.units.upper()
         target_units = units.upper()
@@ -1014,7 +1015,8 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                             raise ValueError('XY coordinates require two values')
                         storage[key] = type(value)(convert_length(coord) for coord in value)
 
-        options = deepcopy(dict(self.obj_options))
+        # An import of native records already has its project options in the target units: scale only the records.
+        options = deepcopy(dict(self.obj_options)) if convert_options else {}
         tools = deepcopy_keep_geometry(self.tools)
         mark = options.get('photocarve')
         try:

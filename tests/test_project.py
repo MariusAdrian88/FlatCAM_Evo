@@ -2218,7 +2218,8 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
 
         with monkeypatch.context() as m:
             m.setattr(objects[-1], 'convert_units', reject_after_isolation)
-            assert tcl.eval('convert_units -units IN') == 'fail'
+            with pytest.raises(TclError):
+                tcl.eval('convert_units -units IN')
         assert attempted_grids == [6]
         assert_project('MM', 1)
         assert isolation.tools[1]['data'] == original_data
@@ -2228,7 +2229,8 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
         assert generate(isolation, 5)[0] == 'fail'
         result, messages = generate(isolation, 6)
         assert result != 'fail', messages
-        assert tcl.eval('convert_units -units CM') == 'fail'
+        with pytest.raises(TclError):
+            tcl.eval('convert_units -units CM')
         for invalid in ('convert_units', 'convert_units -units', 'convert_units -unit IN',
                         'convert_units -units MM extra'):
             with pytest.raises(TclError):
@@ -2309,3 +2311,130 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
         finally:
             ui.deleteLater()
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
+
+
+def test_import_preferences_normalizes_to_the_project_units(tmp_path):
+    import pytest
+    from appObjects.GeometryObject import GeometryObject
+    from defaults import AppOptions
+    from shapely.geometry import LineString
+
+    app = make_app()
+    app.app_units = 'IN'
+    app.options = AppOptions(version=1.0, defaults=app.defaults)
+    app.options.reset_from_defaults('IN')
+    app.options['gerber_bboxmargin'] = 0.01                  # project option, inches
+    app.options['global_gridx'] = 0.05                       # application option, inches
+    app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=Mock(return_value=False),
+                                                on_preferences_edited=Mock())
+    app.data_path = str(tmp_path)
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        geo = GeometryObject('geo', app)
+    geo.units = 'IN'
+    geo.tools = {1: {'tooldia': 0.1, 'data': {},
+                     'solid_geometry': [LineString([(0, 0), (1, 0)])]}}
+    bounds = geo.bounds()
+    app.collection = FakeCollection([geo])
+
+    # A current export is canonical MM: the project label and the inch object do not change.
+    config = tmp_path / 'preferences.FlatConfig'
+    config.write_text(json.dumps({'units': 'MM', 'gerber_bboxmargin': 0.254, 'global_gridx': 0.508,
+                                  'tools_film_scale_type': 0, 'tools_film_scale_x_entry': 25.4}))
+    handler = appIO(app)
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
+        handler.on_import_preferences()
+
+    assert app.options['units'] == app.app_units == 'IN'
+    assert geo.units == 'IN' and geo.bounds() == bounds
+    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
+    assert app.options['global_gridx'] == pytest.approx(0.508 / 25.4)
+    assert app.options['tools_film_scale_x_entry'] == pytest.approx(1.0)
+    # The application keys are stored canonical MM; keys missing from the file keep their project-unit default.
+    assert app.defaults.get('global_gridx') == pytest.approx(0.508)
+    assert app.options['gerber_noncoppermargin'] == pytest.approx(
+        app.defaults.get('gerber_noncoppermargin') / 25.4)
+
+    # Importing the same file again does not scale a value that is already in the project units.
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
+        handler.on_import_preferences()
+    assert app.options['units'] == app.app_units == 'IN'
+    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
+    assert app.options['global_gridx'] == pytest.approx(0.508 / 25.4)
+    assert app.options['tools_film_scale_x_entry'] == pytest.approx(1.0)
+
+    # A partial file without units is read as the canonical MM, not as the project label.
+    partial = tmp_path / 'partial.FlatConfig'
+    partial.write_text(json.dumps({'gerber_bboxmargin': 0.254}))
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(partial), '')):
+        handler.on_import_preferences()
+    assert app.options['units'] == app.app_units == 'IN'
+    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
+
+
+def test_import_preferences_reads_a_legacy_inch_file_as_inches(tmp_path):
+    import pytest
+    from defaults import AppOptions
+
+    app = make_app()
+    app.app_units = 'MM'
+    app.options = AppOptions(version=1.0, defaults=app.defaults)
+    app.options.reset_from_defaults('MM')
+    app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=Mock(return_value=False),
+                                                on_preferences_edited=Mock())
+    app.data_path = str(tmp_path)
+    config = tmp_path / 'legacy.FlatConfig'
+    config.write_text(json.dumps({'units': 'IN', 'gerber_bboxmargin': 0.01, 'global_gridx': 0.02}))
+    handler = appIO(app)
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
+        handler.on_import_preferences()
+
+    assert app.options['units'] == app.app_units == 'MM'
+    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254)
+    assert app.options['global_gridx'] == pytest.approx(0.508)
+
+
+@pytest.mark.parametrize('project_units, tooldia_option, expected_span, expected_tool', [
+    ('IN', 0.1, 1.0, 0.1),
+    ('MM', 2.54, 25.4, 2.54),
+])
+def test_hpgl2_import_converts_the_native_mm_records_once(tmp_path, project_units, tooldia_option,
+                                                          expected_span, expected_tool):
+    from PyQt6 import QtCore
+    from appObjects.AppObject import AppObject
+    from defaults import AppOptions
+
+    app = make_app()
+    app.app_units = project_units
+    app.options = AppOptions(version=1.0, defaults=app.defaults)
+    app.options.reset_from_defaults(project_units)
+    app.options['tools_mill_tooldia'] = tooldia_option
+    app.on_plots_updated = Mock()
+    app.inform_shell = Mock()
+    app.main_thread = QtCore.QThread.currentThread()
+    app.app_obj = AppObject(app)
+    app.app_obj.object_created.disconnect()
+    created = []
+    real_new_object = app.app_obj.new_object
+
+    def capture(*args, **kwargs):
+        result = real_new_object(*args, **kwargs)
+        created.append(result)
+        return result
+
+    app.app_obj.new_object = capture
+    # 1016 plotter units are 25.4 mm, 1 inch.
+    path = tmp_path / 'plot.plt'
+    path.write_text('IN;SP1;PU;PA0,0;PD;PA1016,0;PU;')
+
+    handler = appIO(app)
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        handler.open_hpgl2(str(path))
+
+    obj, = created
+    assert obj.units == project_units
+    xmin, _ymin, xmax, _ymax = obj.bounds()
+    assert xmax - xmin == pytest.approx(expected_span, rel=1e-12)
+    uid, = obj.tools
+    assert obj.tools[uid]['tooldia'] == pytest.approx(expected_tool, rel=1e-12)
+    # The project-initialized options are not converted a second time.
+    assert obj.obj_options['tools_mill_cutz'] == app.options['tools_mill_cutz']

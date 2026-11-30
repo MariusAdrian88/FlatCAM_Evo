@@ -1704,7 +1704,10 @@ class AppOptions:
         return len(self.keys())
 
     def _from_metric(self, key, value):
-        factor = unit_factor('MM', self.options.get('units'))
+        units = self.options.get('units')
+        if units == 'MM':
+            return value
+        factor = unit_factor('MM', units)
         if factor is not None:
             kind = kind_of(key, self)
             if kind in CONVERTED_KINDS:
@@ -1721,11 +1724,13 @@ class AppOptions:
             current = self.app_defaults.get(key, _ABSENT)
             if current is not _ABSENT and self._from_metric(key, current) == value:
                 return
-            factor = unit_factor(self.options.get('units'), 'MM')
-            if factor is not None:
-                kind = kind_of(key, self)
-                if kind in CONVERTED_KINDS:
-                    value = convert_value(kind, value, factor)
+            units = self.options.get('units')
+            if units != 'MM':
+                factor = unit_factor(units, 'MM')
+                if factor is not None:
+                    kind = kind_of(key, self)
+                    if kind in CONVERTED_KINDS:
+                        value = convert_value(kind, value, factor)
             self.app_defaults[key] = value
             self.options.callback(key)
             return
@@ -1822,7 +1827,7 @@ class AppOptions:
         for key, value in clean.items():
             self.options[key] = value
 
-    def load(self, filename: str, inform, baseline=None, include_app_keys=False):
+    def load(self, filename: str, inform, baseline=None, include_app_keys=False, keep_project_units=False):
         """
         Loads the options from a file on disk, performing migration if required.
 
@@ -1831,6 +1836,8 @@ class AppOptions:
         :param baseline:            the values used for the keys that the file does not have
         :param include_app_keys:    if defaults are linked, also write the application keys of the file
                                     into the defaults, except the update source (UPDATE_SOURCE_KEYS)
+        :param keep_project_units:  the file is an imported preferences file: keep the units and the settings of
+                                    the active project, normalizing the file values from their own units
         """
 
         # Read in the file
@@ -1859,6 +1866,11 @@ class AppOptions:
         self.baseline.pop('global_graphic_engine', None)
         options.pop('global_graphic_engine', None)
 
+        if keep_project_units and self.app_defaults is not None:
+            self._load_import(options, include_app_keys)
+            self.current_options = deepcopy(dict(self.options))
+            return
+
         # Save the resulting defaults
         self.options.clear()
         self.options.update(deepcopy(self._own(self.baseline)))
@@ -1871,3 +1883,40 @@ class AppOptions:
                 elif include_app_keys and key not in UPDATE_SOURCE_KEYS:
                     self[key] = value
         self.current_options = deepcopy(dict(self.options))
+
+    def _load_import(self, options, include_app_keys):
+        """Apply an imported preferences file without changing the units of the active project."""
+        project_units = normalize_units(self.options.get('units')) or 'MM'
+        # A partial file without units is canonical MM, the same migration rule as AppDefaults.load().
+        source_units = normalize_units(options.get('units')) or 'MM'
+
+        # The project settings that the file does not name keep their default, converted to the project units.
+        seed = self._own(self.baseline)
+        effective = {**dict(self.baseline), **seed}
+        seed.update(convert_length_options(effective, 'MM', project_units, keys=seed))
+        self.options.clear()
+        self.options.update(deepcopy(seed))
+
+        # The project values of the file are in the units of the file; store them in the project units.
+        file_project = {key: value for key, value in options.items() if is_project_key(key) and key != 'units'}
+        effective = {**dict(self.baseline), **options}
+        converted = convert_length_options(effective, source_units, project_units, keys=file_project)
+        for key, value in file_project.items():
+            self.options[key] = converted.get(key, value)
+        self.options['units'] = project_units
+
+        if not include_app_keys:
+            return
+        # The application settings are stored canonical MM; the file values are in the units of the file.
+        for key, value in options.items():
+            if is_project_key(key) or key in UPDATE_SOURCE_KEYS:
+                continue
+            kind = kind_of(key, effective)
+            factor = unit_factor(source_units, 'MM')
+            if factor is not None and kind in CONVERTED_KINDS:
+                value = convert_value(kind, value, factor)
+            current = self.app_defaults.get(key, _ABSENT)
+            if current is not _ABSENT and current == value:
+                continue
+            self.app_defaults[key] = value
+            self.options.callback(key)

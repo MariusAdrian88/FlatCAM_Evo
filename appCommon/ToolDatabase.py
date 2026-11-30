@@ -5,8 +5,16 @@ import json
 import math
 from pathlib import Path
 import sqlite3
+from copy import deepcopy
+
+from appCommon.units_registry import convert_options, unit_factor
 
 
+# a diameter that crossed units differs from the stored one by float noise only
+EXACT_WINDOW = 1e-9
+# record-level and data-level lengths that the units registry does not list
+RECORD_LENGTHS = ('tooldia',)
+DATA_LENGTHS = ('tol_min', 'tol_max')
 SCHEMA_VERSION = 1
 APPLICATION_ID = 0x46435444
 OPERATION_PREFIXES = {
@@ -69,9 +77,18 @@ def read_state(filename):
 
 
 def read_database(filename, target=None, diameter=None, units=None):
+    """Return the stored records and metadata. ``units`` and ``diameter`` are the caller's: a diameter in other
+    units than the library's is converted for the lookup only; the records stay in the library units."""
     with _connection(filename) as connection:
         _check_schema(connection)
-        metadata = _metadata(connection, units)
+        metadata = _metadata(connection)
+        window = None
+        stored = metadata.get('units')
+        if diameter is not None and units and stored and units.upper() != stored:
+            factor = unit_factor(units, stored)
+            if factor is not None:
+                diameter = diameter * factor
+                window = (diameter * (1 - EXACT_WINDOW), diameter * (1 + EXACT_WINDOW))
         sql = 'SELECT id, record FROM tools'
         clauses = []
         values = []
@@ -84,8 +101,12 @@ def read_database(filename, target=None, diameter=None, units=None):
             rows = connection.execute(sql + ' ORDER BY position', values).fetchall()
         else:
             conjunction = ' AND ' if clauses else ' WHERE '
-            rows = connection.execute(sql + conjunction + 'diameter = ? ORDER BY position',
-                                      values + [diameter]).fetchall()
+            if window is None:
+                rows = connection.execute(sql + conjunction + 'diameter = ? ORDER BY position',
+                                          values + [diameter]).fetchall()
+            else:
+                rows = connection.execute(sql + conjunction + 'diameter BETWEEN ? AND ? ORDER BY position',
+                                          values + list(window)).fetchall()
             if not rows:
                 rows = connection.execute(sql + conjunction + 'tol_min <= ? AND tol_max >= ? ORDER BY position',
                                           values + [diameter, diameter]).fetchall()
@@ -93,11 +114,11 @@ def read_database(filename, target=None, diameter=None, units=None):
     return records, metadata
 
 
-def read_library(filename, units=None):
-    """Keep the snapshot payloads opaque until their properties are needed."""
+def read_library(filename):
+    """Keep the snapshot payloads opaque until their properties are needed. Records stay in the library units."""
     with _connection(filename) as connection:
         _check_schema(connection)
-        metadata = _metadata(connection, units)
+        metadata = _metadata(connection)
         records = {}
         payloads = {}
         for key, name, diameter, target, shape, payload in connection.execute(
@@ -172,15 +193,18 @@ def _write_rows(filename, rows, retained, units, expected_revision):
     return revision + 1
 
 
-def matching_tools(records, target=None, diameter=None):
+def matching_tools(records, target=None, diameter=None, exact_window=0.0):
     """Exact diameter wins over tolerance; specific operations win over General.
 
-    Multiple equally suitable records are returned so callers can reject ambiguity.
+    Multiple equally suitable records are returned so callers can reject ambiguity. ``exact_window`` is a relative
+    window for a diameter that was converted from other units; 0 compares for equality.
     """
     candidates = {key: tool for key, tool in records.items()
                   if target is None or tool['data']['tool_target'] in (0, target)}
     if diameter is not None:
-        exact = {key: tool for key, tool in candidates.items() if tool['tooldia'] == diameter}
+        exact = {key: tool for key, tool in candidates.items()
+                 if tool['tooldia'] == diameter or (
+                     exact_window and abs(tool['tooldia'] - diameter) <= abs(diameter) * exact_window)}
         candidates = exact or {key: tool for key, tool in candidates.items()
                                if tool['data'].get('tol_min', 0.0) <= diameter <=
                                tool['data'].get('tol_max', 0.0)}
@@ -189,6 +213,21 @@ def matching_tools(records, target=None, diameter=None):
                         if tool['data']['tool_target'] == target}
             candidates = specific or candidates
     return candidates
+
+
+def convert_tool_record(record, from_units, to_units):
+    """New copy of a normalized tool record in other units, at full precision (no rounding)."""
+    converted = deepcopy(record)
+    factor = unit_factor(from_units, to_units)
+    if factor is None:
+        return converted
+    data = converted['data']
+    data.update(convert_options(data, from_units, to_units))
+    for key in DATA_LENGTHS:
+        data[key] *= factor
+    for key in RECORD_LENGTHS:
+        converted[key] *= factor
+    return converted
 
 
 def normalize_apertures(records):

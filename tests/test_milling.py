@@ -481,11 +481,19 @@ def test_inch_excellon_milling_keeps_cnc_path_stages(subtests):
                 assert move == pytest.approx(expected, abs=1.4e-6)
 
 
-def test_ordinary_inch_milling_keeps_legacy_simplification_tolerance():
-    path = LineString([(0, 0), (1, 0.01), (2, 0)])
-    with patch(f'{__name__}.PATHS', [path]):
-        _, job = milling_job(1, from_tcl=True, options={'units': 'IN', 'global_tolerance': 0.1})
-    assert (1.0, 0.01) in xy_cuts(job.source_file)
+def test_inch_milling_simplifies_the_same_path_as_metric_milling():
+    from shapely.affinity import scale
+
+    cuts = {}
+    for units, factor in [('MM', 1), ('IN', 1 / 25.4)]:
+        path = scale(LineString([(0, 0), (1, 0.01), (2, 0)]), xfact=factor, yfact=factor, origin=(0, 0))
+        with patch(f'{__name__}.PATHS', [path]):
+            _, job = milling_job(1, from_tcl=True,
+                                 options={'units': units, 'global_tolerance': 0.1 * factor,
+                                          'cncjob_coords_decimals': 7})
+        cuts[units] = xy_cuts(job.source_file)
+    assert cuts['MM']
+    assert len(cuts['IN']) == len(cuts['MM'])
 
 @pytest.mark.parametrize('optimization, last_cut', [('N', (30.0, 10.0)), ('R', (20.0, 0.0))])
 def test_the_optimization_of_the_tool_orders_its_paths(optimization, last_cut):

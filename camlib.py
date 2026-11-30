@@ -14,6 +14,7 @@ from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
+from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
 # from scipy.spatial import Delaunay
@@ -3237,6 +3238,15 @@ class CNCjob(Geometry):
         """
         return self.__dict__
 
+    def _gcode_text_precisions(self, exact):
+        """Coordinate and feed precision of the rewritten native G-code text. A configured zero is kept; only a
+        missing value takes the default. The legacy conversion keeps one precision for every word."""
+        coords = getattr(self, 'coords_decimals', None)
+        if not exact:
+            return coords or 4, None
+        feed = getattr(self, 'fr_decimals', None)
+        return (4 if coords is None else int(coords)), (2 if feed is None else int(feed))
+
     def convert_units(self, units, *, exact=False):
         """
         Will convert the parameters in the class that are relevant, from metric to imperial and reverse
@@ -3304,11 +3314,12 @@ class CNCjob(Geometry):
                         data[key] = type(value)(coord * factor for coord in value)
         if factor != 1 and (mark or (exact and not self.gcode_imported)):
             from appParsers.ParseGCode import convert_gcode_units
+            coords_decimals, feed_decimals = self._gcode_text_precisions(exact)
             for key in ('gc_start', 'source_file', 'edited_source_file', 'prepend_snippet', 'append_snippet'):
                 text = getattr(self, key, '')
                 if text:
                     setattr(self, key, convert_gcode_units(text, factor, self.units,
-                                                        getattr(self, 'coords_decimals', None) or 4))
+                                                        coords_decimals, feed_decimals))
 
         return factor
 
@@ -3331,13 +3342,13 @@ class CNCjob(Geometry):
             return 1.0
 
         self.units = units
-        decimals = getattr(self, 'coords_decimals', None) or 4
+        coords_decimals, feed_decimals = self._gcode_text_precisions(exact)
         for v in self.tools.values():
             if isinstance(v.get('gcode'), str) and v['gcode']:
-                v['gcode'] = convert_gcode_units(v['gcode'], factor, units, decimals)
+                v['gcode'] = convert_gcode_units(v['gcode'], factor, units, coords_decimals, feed_decimals)
         # program_text() falls back to the job body when no tool supplies code.
         if exact and self.gcode and not any(tool.get('gcode') for tool in self.tools.values()):
-            self.gcode = convert_gcode_units(self.gcode, factor, units, decimals)
+            self.gcode = convert_gcode_units(self.gcode, factor, units, coords_decimals, feed_decimals)
 
         # the same dict can be in the list of the job and in the list of a tool: scale it once
         unique = {}
@@ -8885,8 +8896,6 @@ def app_option(app, key, fallback=None, *, units=None, copy_factory=False):
 
     Shared by Geometry._app_option and FlatCAMObj._app_option.
     """
-    from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
-
     options = getattr(app, 'options', {})
     missing = object()
     value = options.get(key, missing)

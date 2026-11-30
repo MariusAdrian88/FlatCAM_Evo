@@ -5,7 +5,8 @@ from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, F
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.ToolDatabase import read_database, read_library, write_database, matching_tools, OPERATION_PREFIXES, \
-    UnitsMismatchError, read_state
+    UnitsMismatchError, read_state, convert_tool_record, EXACT_WINDOW
+from appCommon.units_registry import convert_options, unit_factor
 from appGUI.ToolLibrary import ToolLibraryModel, ToolLibraryFilter, operation_names
 from appGUI.ApertureLibrary import open_aperture_library
 from defaults import AppDefaults, normalize_units
@@ -298,12 +299,17 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
     units = stored_units or normalize_units(preferred_units) or 'MM'
     records = {}
     migration_failed = False
+    library_units = units
     for legacy_filename in legacy_filenames:
         if not Path(legacy_filename).is_file():
             continue
         try:
             skipped = {}
-            records = load_tools_database(legacy_filename, defaults, units=units, skipped=skipped)
+            # A library keeps the units it was made in: a new library takes the units of the file it is made from,
+            # a file without units is read in the preferred ones.
+            file_units = None if stored_units else tools_database_units(legacy_filename)
+            library_units = file_units or units
+            records = load_tools_database(legacy_filename, defaults, units=library_units, skipped=skipped)
             migration_failed = migration_failed or bool(skipped)
         except (OSError, TypeError, ValueError) as error:
             log.error('Tools DB migration skipped %s: %s', legacy_filename, error)
@@ -315,29 +321,59 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
     if not records and expected_revision:
         return  # Keep the untouched empty library, so that a later start can still migrate.
     # A failed import on first start keeps the historical unbound retry placeholder.
-    write_tools_database(filename, records, units=units if records or not migration_failed else None,
+    if not records:
+        library_units = units
+    write_tools_database(filename, records, units=library_units if records or not migration_failed else None,
                          expected_revision=expected_revision)
 
 
 def load_tools_database(filename, defaults, *, target=None, diameter=None, units=None, skipped=None):
-    """Bad records are left out and logged; ``skipped`` collects their reasons."""
+    """Bad records are left out and logged; ``skipped`` collects their reasons.
+
+    ``units`` and ``defaults`` are the caller's. A library keeps the units it was made in: records of other
+    units are converted here, at full precision, and the file is not changed. A file without units is read as ``units``.
+    """
+    wanted = normalize_units(units)
+    stored = None
     if Path(filename).suffix.lower() == '.sqlite3':
-        records, metadata = read_database(filename, target=target, diameter=diameter, units=units)
+        records, metadata = read_database(filename, target=target, diameter=diameter, units=wanted)
+        stored = normalize_units(metadata.get('units'))
     else:
         with open(filename, encoding='utf-8-sig') as stream:
             records = json.load(stream)
         if isinstance(records, dict) and records.get('format') == 'flatcam-tools':
             if records.get('version') != 1:
                 raise ValueError('Unsupported tools JSON version')
-            stored_units = records.get('units')
-            if units and stored_units and units.upper() != stored_units:
-                raise UnitsMismatchError(stored_units, units.upper())
+            stored = normalize_units(records.get('units'))
             records = records.get('tools')  # A missing payload fails the same validation as a non-dict root.
+    window = 0.0
+    mixed = wanted is not None and stored is not None and wanted != stored
+    if mixed:
+        # missing fields are filled in the library units
+        defaults = dict(_database_option_items(defaults))
+        defaults.update(convert_options(defaults, wanted, stored))
+        if diameter is not None:
+            diameter = diameter * unit_factor(wanted, stored)
+            window = EXACT_WINDOW
     skipped = {} if skipped is None else skipped
     normalized = normalize_tools_database(records, defaults, skipped=skipped)
     for tool_id, reason in skipped.items():
         log.warning('Tools DB %s: skipped record %s: %s', filename, tool_id, reason)
-    return matching_tools(normalized, target=target, diameter=diameter)
+    found = matching_tools(normalized, target=target, diameter=diameter, exact_window=window)
+    if not mixed:
+        return found
+    return {key: convert_tool_record(tool, stored, wanted) for key, tool in found.items()}
+
+
+def tools_database_units(filename):
+    """The units a library file was made in, or None for a file that has none (legacy, empty)."""
+    if Path(filename).suffix.lower() == '.sqlite3':
+        return normalize_units(read_state(filename)[1])
+    with open(filename, encoding='utf-8-sig') as stream:
+        records = json.load(stream)
+    if isinstance(records, dict) and records.get('format') == 'flatcam-tools':
+        return normalize_units(records.get('units'))
+    return None
 
 
 def write_tools_database(filename, records, *, units=None, expected_revision=None, retained_ids=None):
@@ -1966,6 +2002,7 @@ class ToolsDB2(QtWidgets.QWidget):
         self.decimals = self.app.decimals
 
         self.on_tool_request = callback_on_tool_request
+        # The library keeps the units it was made in; setup_db_ui() reads them from the file.
         self.library_units = self.app.app_units
         self.library_defaults = deepcopy(dict(_database_option_items(self.app.options)))
 
@@ -2254,6 +2291,32 @@ class ToolsDB2(QtWidgets.QWidget):
         self._close_decision = None
         self.setup_db_ui()
 
+    def _apply_unit_suffixes(self):
+        units = self.library_units.lower()
+        self.ui.ncc_offset_spinner.setSingleStep(0.1 if units == 'mm' else 0.01)
+        lengths = ('tooldia', 'tol_min', 'tol_max', 'tools_mill_cutz', 'tools_mill_depthperpass',
+                   'tools_mill_travelz', 'tools_mill_offset_value', 'tools_mill_vtipdia',
+                   'tools_mill_extracut_length', 'tools_drill_cutz', 'tools_drill_depthperpass',
+                   'tools_drill_travelz', 'tools_drill_offset', 'tools_ncc_margin',
+                   'tools_ncc_offset_value', 'tools_paint_offset', 'tools_cutout_margin',
+                   'tools_cutout_gapsize', 'tools_cutout_gap_depth', 'tools_cutout_mb_dia',
+                   'tools_cutout_mb_spacing')
+        for key in lengths:
+            self.form_fields[key].setSuffix(' ' + units)
+        for key, widget in self.form_fields.items():
+            if 'feedrate' in key:
+                widget.setSuffix(' %s/min' % units)
+            if key.endswith('spindlespeed'):
+                widget.setSuffix(' rpm')
+
+    def _set_library_units(self, units):
+        """The library is shown and saved in its own units; the defaults of a new tool follow them."""
+        self.library_units = units
+        defaults = dict(_database_option_items(self.app.options))
+        defaults.update(convert_options(defaults, self.app.app_units, units))
+        self.library_defaults = deepcopy(defaults)
+        self._apply_unit_suffixes()
+
     def _setup_property_details(self):
         self.ui.grid0.removeWidget(self.ui.shape_label)
         self.ui.grid0.removeWidget(self.ui.mill_shape_combo)
@@ -2301,21 +2364,7 @@ class ToolsDB2(QtWidgets.QWidget):
             for frame in box.findChildren(QtWidgets.QFrame):
                 if frame.frameShape() == QtWidgets.QFrame.Shape.HLine:
                     frame.hide()
-        units = self.app.app_units.lower()
-        lengths = ('tooldia', 'tol_min', 'tol_max', 'tools_mill_cutz', 'tools_mill_depthperpass',
-                   'tools_mill_travelz', 'tools_mill_offset_value', 'tools_mill_vtipdia',
-                   'tools_mill_extracut_length', 'tools_drill_cutz', 'tools_drill_depthperpass',
-                   'tools_drill_travelz', 'tools_drill_offset', 'tools_ncc_margin',
-                   'tools_ncc_offset_value', 'tools_paint_offset', 'tools_cutout_margin',
-                   'tools_cutout_gapsize', 'tools_cutout_gap_depth', 'tools_cutout_mb_dia',
-                   'tools_cutout_mb_spacing')
-        for key in lengths:
-            self.form_fields[key].setSuffix(' ' + units)
-        for key, widget in self.form_fields.items():
-            if 'feedrate' in key:
-                widget.setSuffix(' %s/min' % units)
-            if key.endswith('spindlespeed'):
-                widget.setSuffix(' rpm')
+        self._apply_unit_suffixes()
         # one label column width for all sections: the fields of all sections start at the same x
         grids = [grid for grid in vars(self.ui).values() if isinstance(grid, QtWidgets.QGridLayout)]
         label_width = 0
@@ -2579,8 +2628,9 @@ class ToolsDB2(QtWidgets.QWidget):
         filename = self.app.tools_database_path()
 
         try:
+            self._set_library_units(tools_database_units(filename) or self.library_units)
             if Path(filename).suffix.lower() == '.sqlite3':
-                candidate, self._raw_records, metadata = read_library(filename, units=self.app.app_units)
+                candidate, self._raw_records, metadata = read_library(filename)
                 self._loaded_ids = set()
                 self._revision = int(metadata['revision'])
             else:
@@ -2634,9 +2684,6 @@ class ToolsDB2(QtWidgets.QWidget):
 
         if self.context_target is not None:
             return
-        if self.library_units != self.app.app_units:
-            self.ui.status_label.setText(_("Application units changed. Reopen the tool library before adding tools."))
-            return
         target = self.ui.filter_combo.currentData() or 0
         default_data = {key: deepcopy(value) for key, value in self.library_defaults.items()
                         if key.startswith(OPERATION_PREFIXES[target])}
@@ -2670,6 +2717,10 @@ class ToolsDB2(QtWidgets.QWidget):
             dict_elem['tooldia'] = _finite_database_number(tools_diameters[0], 'tools_mill_tooldia')
             if dict_elem['tooldia'] <= 0:
                 raise ValueError('tools_mill_tooldia: the diameter must be greater than zero')
+            # the preference is in the project units, the library in its own
+            factor = unit_factor(self.app.app_units, self.library_units)
+            if factor is not None:
+                dict_elem['tooldia'] *= factor
         except Exception as e:
             self.app.log.error("ToolDB.on_tool_add() --> %s" % str(e))
             # name the preference to correct: without a message the button seemed to do nothing
@@ -2860,12 +2911,10 @@ class ToolsDB2(QtWidgets.QWidget):
             return False
 
         try:
-            if self.library_units != self.app.app_units:
-                raise ValueError(_("Application units changed. Reopen the tool library before saving it."))
             candidate = normalize_tools_database(
                 {key: tool for key, tool in self.db_tool_dict.items() if key in self._loaded_ids},
                 self.library_defaults)
-            revision = write_tools_database(filename, candidate, units=self.app.app_units,
+            revision = write_tools_database(filename, candidate, units=self.library_units,
                                             expected_revision=self._revision, retained_ids=self.db_tool_dict)
         except Exception as error:
             self.app.log.error("ToolsDB.on_save_tools_db() --> %s" % str(error))
@@ -2877,7 +2926,7 @@ class ToolsDB2(QtWidgets.QWidget):
         self._revision = revision
         self.model.sync(self.db_tool_dict)
         self.app.tools_db_changed_flag = False
-        self.ui.status_label.setText(_("Saved · Units: %s · %s") % (self.app.app_units, filename))
+        self.ui.status_label.setText(_("Saved · Units: %s · %s") % (self.library_units, filename))
         self.ui.save_db_btn.restore_stylesheet()
         for idx in range(self.app_ui.plot_tab_area.count()):
             if self.app_ui.plot_tab_area.tabText(idx) == _("Tools Database"):
@@ -3141,12 +3190,14 @@ class ToolsDB2(QtWidgets.QWidget):
             return False
 
         try:
-            if self.library_units != self.app.app_units:
-                raise ValueError(_("Application units changed. Reopen the tool library before using it."))
             if not self.ensure_tools_loaded(self.selected_tool_ids()):
                 return False
             selected_tools = list(normalize_tools_database(
                 {key: self.db_tool_dict[key] for key in self.selected_tool_ids()}, self.library_defaults).values())
+            if unit_factor(self.library_units, self.app.app_units) is not None:
+                # the project asks for its own units; the library record is not changed
+                selected_tools = [convert_tool_record(tool, self.library_units, self.app.app_units)
+                                  for tool in selected_tools]
             if self.context_target is not None:
                 for tool in selected_tools:
                     if tool['data']['tool_target'] not in (0, self.context_target):

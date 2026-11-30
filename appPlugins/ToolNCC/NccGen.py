@@ -128,7 +128,10 @@ class NccGen:
             value = self.app.defaults.factory_defaults.get(key, None)
         if value is None:
             return fallback
-        return convert_options({key: value}, 'MM', project_units(self.app)).get(key, value)
+        units = project_units(self.app)
+        if units == 'MM':
+            return value
+        return convert_options({key: value}, 'MM', units).get(key, value)
 
     def _circle_steps_for(self, kind, radius=None):
         """
