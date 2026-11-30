@@ -105,7 +105,7 @@ def iso_tools(options, diameters, decimals, data=None, defaults=None, warn=None)
 
     :param options:     the application options (the Isolation preferences are the tool data)
     :param diameters:   the tool diameters; None or 0 takes the effective diameter of a V-shape tool. A diameter that
-                        is already in the table (after the rounding) is skipped, as the plugin refuses it
+                        is already in the table (after legacy MM rounding) is skipped
     :param decimals:    decimals of the tool diameters
     :param data:        values that replace the default data of every tool
     :param defaults:    the application defaults
@@ -117,6 +117,7 @@ def iso_tools(options, diameters, decimals, data=None, defaults=None, warn=None)
     base = iso_default_data(options, defaults)
     if data:
         base.update(deepcopy(data))
+    in_inches = str(options.get('units', 'MM')).upper() == 'IN'
     tools = {}
     for dia in diameters:
         derive_v_dia = dia is None or dia == 0
@@ -124,14 +125,14 @@ def iso_tools(options, diameters, decimals, data=None, defaults=None, warn=None)
             dia = v_effective_diameter(base) if is_v_shape_data(base) else None
             if dia is None:
                 raise ValueError('The tool diameter is not valid.')
-        truncated = dec_format(dia, decimals)
-        if any(tool['tooldia'] == truncated for tool in tools.values()):
+        new_dia = float(dia) if in_inches else dec_format(dia, decimals)
+        if any(tool['tooldia'] == new_dia for tool in tools.values()):
             if warn:
-                warn('Tool %s is already in the tool table.' % truncated)
+                warn('Tool %s is already in the tool table.' % new_dia)
             continue
-        new_data, new_dia = deepcopy(base), truncated
+        new_data = deepcopy(base)
         if derive_v_dia and is_v_shape_data(new_data):
-            new_data['tools_iso_tooldia'] = deepcopy(truncated)
+            new_data['tools_iso_tooldia'] = new_dia
         tools[len(tools) + 1] = {'tooldia': new_dia, 'data': new_data, 'solid_geometry': []}
     return tools
 

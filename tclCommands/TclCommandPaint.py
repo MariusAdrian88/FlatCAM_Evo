@@ -283,8 +283,10 @@ class TclCommandPaint(TclCommand):
             tools = []
         if not tools or any(not math.isfinite(dia) or dia <= 0 for dia in tools):
             self.raise_tcl_error('Tool diameters must be positive and finite.')
-        # the same diameter twice, after the rounding, is one tool
-        tools = list(dict.fromkeys(self.app.dec_format(dia, self.app.decimals) for dia in tools))
+        # Keep the model diameter in inches; retain legacy MM rounding before deduplication.
+        if str(self.app.app_units).upper() != 'IN':
+            tools = [self.app.dec_format(dia, self.app.decimals) for dia in tools]
+        tools = list(dict.fromkeys(tools))
 
         # store here the default data for Geometry Data
         default_data = self.app.options.copy()

@@ -10,7 +10,8 @@ from appTool import AppTool
 from defaults import AppDefaults
 from appGUI.GUIElements import VerticalScrollArea, FCFileSaveDialog
 from appGUI.ImagePreview import ImagePreview
-from camlib import deepcopy_keep_geometry
+from camlib import app_option, deepcopy_keep_geometry, project_units
+from appCommon.units_registry import convert_value, kind_of, unit_factor
 from appHandlers.appHistory import history_of, object_state, restore_object_state
 from appPlugins.ToolFilm.FilmUI import FilmUI
 from appPlugins.ToolFilm import FilmGen
@@ -189,8 +190,7 @@ class Film(AppTool):
         self.close_image_preview()
 
     def app_option(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     def on_type_obj_index_changed(self, val):
         obj_type = 2 if val == 'geo' else 0
@@ -336,12 +336,13 @@ class Film(AppTool):
         self.ui.film_scale_stroke_entry.set_value(float(scale_stroke_width))
         self.ui.punch_cb.set_value(False)
         self.ui.source_punch.set_value('exc')
+        self.ui.film_scale_type_combo.set_value(app_option("tools_film_scale_type"))
+        self.ui.film_skew_type_combo.set_value(app_option("tools_film_skew_type"))
         self.ui.film_scale_cb.set_value(app_option("tools_film_scale_cb"))
         self.ui.film_scalex_entry.set_value(float(app_option("tools_film_scale_x_entry")))
         self.ui.film_scaley_entry.set_value(float(app_option("tools_film_scale_y_entry")))
         self.ui.scale_ref_combo.set_value(app_option("tools_film_scale_ref"))
         self.ui.film_skew_cb.set_value(app_option("tools_film_skew_cb"))
-        self.ui.film_skew_type_combo.set_value(app_option("tools_film_skew_type"))
         self.ui.film_skewx_entry.set_value(float(app_option("tools_film_skew_x_entry")))
         self.ui.film_skewy_entry.set_value(float(app_option("tools_film_skew_y_entry")))
         self.ui.skew_ref_combo.set_value(app_option("tools_film_skew_ref"))
@@ -476,7 +477,7 @@ class Film(AppTool):
             'tools': self.input_tools(obj) if punch else {}, 'holes': holes, 'punch': punch,
             'circle_steps': self.app_option('geometry_circle_steps') or 32,
             'punch_size': self.ui.punch_size_spinner.get_value(),
-            'transform': self.read_transform_params(), 'page_size': page_size, 'format': file_type,
+            'transform': self.read_transform_params(obj.units), 'page_size': page_size, 'format': file_type,
             'dpi': self.ui.png_dpi_spinner.get_value(), 'name': obj.obj_options['name'],
             'negative': self.ui.film_type.get_value() == 'neg',
             'margin': self.ui.boundary_entry.get_value() or 0,
@@ -639,8 +640,17 @@ class Film(AppTool):
         self.app.inform.emit('[success] %s: %s' % (_("Film saved"), filename))
         return True
 
-    def read_transform_params(self):
-        """Read the scale, skew and mirror settings from the UI."""
+    def read_transform_params(self, units=None):
+        """Read the form in project units, expressing length modes in the geometry's units."""
+        factor = unit_factor(project_units(self.app), units)
+        modes = {}
+
+        def transform_value(key, widget):
+            value = widget.get_value()
+            if factor is not None and kind_of(key, modes) == 'length':
+                return convert_value('length', value, factor)
+            return value
+
         reference_list = ['center', 'bottomleft', 'topleft', 'bottomright', 'topright']
         params = {
             'scale_factor_x': None, 'scale_factor_y': None, 'scale_type': 0,
@@ -651,17 +661,18 @@ class Film(AppTool):
         if self.ui.film_scale_cb.get_value():
             scale_type = self.ui.film_scale_type_combo.get_value()
             params['scale_type'] = scale_type
+            modes['tools_film_scale_type'] = scale_type
             neutral_val = 0.0 if scale_type == 0 else 1.0
             if self.ui.film_scalex_entry.get_value() != neutral_val:
-                params['scale_factor_x'] = self.ui.film_scalex_entry.get_value()
+                params['scale_factor_x'] = transform_value('tools_film_scale_x_entry', self.ui.film_scalex_entry)
             if self.ui.film_scaley_entry.get_value() != neutral_val:
-                params['scale_factor_y'] = self.ui.film_scaley_entry.get_value()
+                params['scale_factor_y'] = transform_value('tools_film_scale_y_entry', self.ui.film_scaley_entry)
         if self.ui.film_skew_cb.get_value():
+            params['skew_type'] = modes['tools_film_skew_type'] = self.ui.film_skew_type_combo.get_value()
             if self.ui.film_skewx_entry.get_value() != 0.0:
-                params['skew_factor_x'] = self.ui.film_skewx_entry.get_value()
+                params['skew_factor_x'] = transform_value('tools_film_skew_x_entry', self.ui.film_skewx_entry)
             if self.ui.film_skewy_entry.get_value() != 0.0:
-                params['skew_factor_y'] = self.ui.film_skewy_entry.get_value()
-            params['skew_type'] = self.ui.film_skew_type_combo.get_value()
+                params['skew_factor_y'] = transform_value('tools_film_skew_y_entry', self.ui.film_skewy_entry)
         if self.ui.film_mirror_cb.get_value():
             params['mirror'] = self.ui.film_mirror_axis.get_value()
         return params

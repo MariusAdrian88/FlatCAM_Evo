@@ -9,7 +9,7 @@ import shapely
 from shapely import LineString
 from shapely.ops import unary_union
 
-from camlib import flatten_shapely_geometry, deepcopy_keep_geometry
+from camlib import app_option, flatten_shapely_geometry, deepcopy_keep_geometry
 from defaults import AppDefaults
 import appTranslation as fcTranslate
 
@@ -51,7 +51,7 @@ def next_tool_id(tools):
     return max((int(tool_id) for tool_id in tools), default=0) + 1
 
 
-def spot_tool(data, spot_dia=None, spot_cutz=None, spot_feedrate_z=None):
+def spot_tool(data, spot_dia=None, spot_cutz=None, spot_feedrate_z=None, *, app=None):
     """
     The tool of the spot drilling pass, in the format of the Excellon tools (it has no drills of its own: the pass
     drills the holes of all the selected tools). Its data are the data of a drilling tool, with the spot Cut Z and
@@ -63,7 +63,12 @@ def spot_tool(data, spot_dia=None, spot_cutz=None, spot_feedrate_z=None):
     def option(key, value):
         if value is not None:
             return value
-        return data.get(key) if data.get(key) is not None else AppDefaults.factory_defaults[key]
+        value = data.get(key)
+        if value is not None:
+            return value
+        if app is not None:
+            return app_option(app, key)
+        return AppDefaults.factory_defaults[key]
 
     spot_data = dict(data)
     spot_data.update({

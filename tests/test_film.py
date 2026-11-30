@@ -417,6 +417,38 @@ class TestFilmGeneration(unittest.TestCase):
         self.assertEqual(self.film.ui.tf_object_combo.get_value(), '')
         self.assertEqual(self.film.ui.tf_box_combo.get_value(), '')
 
+    def test_saved_transform_modes_preserve_physical_geometry(self):
+        # Leave the source in MM so the inch form must convert only length inputs back to MM.
+        self.part.solid_geometry = box(0, 0, 50.8, 25.4)
+        cases = (
+            ('scale', 0, 12.7, 6.35, (63.5, 31.75)),
+            ('scale', 1, 1.5, 0.5, (76.2, 12.7)),
+            ('skew', 0, 12.7, 6.35, (63.5, 31.75)),
+            ('skew', 1, 45.0, -45.0, (76.2, 76.2)),
+            ('skew', 2, 1.5, 0.5, (76.2, 38.1)),
+        )
+        # The lengths are exactly displayable in both units (0.5 and 0.25 in).
+        for units in ('MM', 'IN'):
+            for transform, mode, x, y, (width, height) in cases:
+                with self.subTest(units=units, transform=transform, mode=mode):
+                    self.app.app_units = self.app.options['units'] = units
+                    self.app.options.update(global_app_level='a', tools_film_scale_cb=transform == 'scale',
+                                            tools_film_skew_cb=transform == 'skew', tools_film_skew_ref=1)
+                    self.app.options[f'tools_film_{transform}_type'] = mode
+                    for axis, value in (('x', x), ('y', y)):
+                        key = f'tools_film_{transform}_{axis}_entry'
+                        self.app.options.pop(key, None)
+                        self.app.defaults[key] = value
+
+                    self.film.set_tool_ui()
+                    snapshot = self.film.capture_snapshot()
+                    source = unary_union(snapshot['geometry'])
+                    result, = FilmGen.transform_geometry([source], **snapshot['transform'])
+                    xmin, ymin, xmax, ymax = result.bounds
+                    self.assertAlmostEqual(xmax - xmin, width)
+                    self.assertAlmostEqual(ymax - ymin, height)
+                    self.assertEqual(snapshot['transform'][f'{transform}_type'], mode)
+
     def finish(self, threaded=False):
         job = self.jobs.pop(0)
         if threaded:

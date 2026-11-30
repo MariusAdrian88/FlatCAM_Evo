@@ -1268,7 +1268,9 @@ class ToolIsolation(Geometry, AppTool):
                 except Exception as e:
                     self.app.log.error("ToolIsolation.storage_to_form() --> %s" % str(e))
                     pass
-            elif form_key in ('tools_iso_strategy', 'tools_iso_voronoi_spacing', 'tools_iso_voronoi_pads'):
+            elif form_key == 'tools_iso_voronoi_spacing':
+                self.form_fields[form_key].set_value(self._app_option(form_key))
+            elif form_key in ('tools_iso_strategy', 'tools_iso_voronoi_pads'):
                 # an old saved tool has no strategy: it is an Offset tool
                 self.form_fields[form_key].set_value(AppDefaults.factory_defaults.get(form_key))
 

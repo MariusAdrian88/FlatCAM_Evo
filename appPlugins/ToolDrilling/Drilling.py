@@ -2347,7 +2347,7 @@ class ToolDrilling(Geometry, AppTool):
                     "The spot drilling pass needs a toolchange: it is left out. Enable the toolchange to use it."))
             else:
                 spot_id = DrillingGen.next_tool_id(self.excellon_tools)
-                gen_tools[spot_id] = DrillingGen.spot_tool(gen_tools[gen_ids[0]]['data'])
+                gen_tools[spot_id] = DrillingGen.spot_tool(gen_tools[gen_ids[0]]['data'], app=self.app)
                 points[spot_id] = [pt for t_id in gen_ids for pt in points[t_id]]
                 gen_ids = [spot_id] + gen_ids
 

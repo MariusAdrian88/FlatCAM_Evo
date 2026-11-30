@@ -27,7 +27,7 @@ from appCommon.solderpaste import parse_numbers, extract_pads, parameters, PREFI
 from appPlugins.ToolSolderPaste.SolderPasteUI import SolderUI
 from appPlugins.ToolSolderPaste.SolderPasteGen import pad_geometry, cnc_tools, gcode_header
 
-from camlib import grace
+from camlib import app_option, grace
 from appEditors.appTextEditor import AppTextEditor
 
 from io import StringIO
@@ -593,7 +593,7 @@ class SolderPaste(AppTool):
             if key in val:
                 self.form_fields[key].set_value(val[key])
             elif key.startswith(PREFIX) and key in AppDefaults.factory_defaults:
-                self.form_fields[key].set_value(AppDefaults.factory_defaults[key])
+                self.form_fields[key].set_value(app_option(self.app, key))
         show_locked_fields(self)
 
     def on_tool_add(self, dia=None, muted=None):

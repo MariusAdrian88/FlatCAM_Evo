@@ -14,6 +14,7 @@ from typing import Literal
 from shapely.geometry.base import BaseGeometry
 
 from appCommon.ExclusionZones import distinct_zones, zones_of
+from appCommon.units_registry import convert_options
 
 
 @dataclass(frozen=True)
@@ -99,11 +100,26 @@ def freeze_options(app) -> Mapping:
     A read-only copy of the options a job reads: the factory defaults, the application defaults and the project
     options, in this order of precedence (a missing key takes the next source, like the `_option` lookups do).
     """
+    from camlib import project_units
+
     merged = {}
     defaults = getattr(app, 'defaults', None)
-    for source in (getattr(defaults, 'factory_defaults', None), defaults, getattr(app, 'options', None)):
-        if isinstance(source, Mapping):
-            merged.update({key: value for key, value in source.items() if value is not None or key not in merged})
+    factory = getattr(defaults, 'factory_defaults', {})
+    options = getattr(app, 'options', {}) or {}
+    keys = dict.fromkeys(key for source in (factory, defaults, options) if isinstance(source, Mapping) for key in source)
+    canonical = []
+    for key in keys:
+        if key in options:
+            value = options[key]
+            if value is not None:
+                merged[key] = value
+                continue
+        if isinstance(defaults, Mapping) and key in defaults and defaults[key] is not None:
+            merged[key] = defaults[key]
+        else:
+            merged[key] = factory.get(key)
+        canonical.append(key)
+    merged.update(convert_options(merged, 'MM', project_units(app), keys=canonical))
     return MappingProxyType(merged)
 
 

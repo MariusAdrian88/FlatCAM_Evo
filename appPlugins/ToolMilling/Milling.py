@@ -18,8 +18,10 @@ import sys
 import math
 import traceback
 from contextlib import contextmanager
+from functools import partial
 
-from shapely import LineString, box
+from shapely import LineString, Point, box
+from shapely.affinity import scale
 
 import gettext
 import appTranslation as fcTranslate
@@ -27,7 +29,7 @@ import builtins
 
 from appDatabase import load_tools_database, tools_database_error_message
 from defaults import AppDefaults
-from camlib import Geometry, grace, deepcopy_keep_geometry, object_circle_steps
+from camlib import Geometry, app_option, grace, deepcopy_keep_geometry, object_circle_steps
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
@@ -2977,11 +2979,19 @@ class ToolMilling(Geometry, AppTool):
         if context is None:
             return 'fail'
 
+        inch_job = context['units'].upper() == 'IN'
+        if inch_job:
+            context['excellon_metric_vertices'] = {}
+
         def make_paths(job_context):
             """In the job: the paths of every tool; the tools without any are left out (and told)."""
             skipped = []
             for uid, source in source_tools.items():
-                geometry = self._paint_excellon_tool_geometry(source)
+                if inch_job:
+                    vertices = job_context['excellon_metric_vertices'][uid] = {}
+                    geometry = self._inch_excellon_paths(source, vertices)
+                else:
+                    geometry = self._paint_excellon_tool_geometry(source)
                 if not geometry:
                     skipped.append(str(source['tooldia']))
                     del new_obj.tools[uid]
@@ -3017,7 +3027,29 @@ class ToolMilling(Geometry, AppTool):
                     option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
         return new_obj
 
-    def _paint_excellon_tool_geometry(self, tool, circle_steps=None):
+    def _inch_excellon_paths(self, source, metric_vertices):
+        # Use MM working coordinates for GEOS's ring connections, which are sensitive to scaling.
+        inch_per_mm = 1 / 25.4
+
+        def metric_point(point):
+            return Point(point.x / inch_per_mm, point.y / inch_per_mm)
+
+        def inch_path(path):
+            result = scale(path, xfact=inch_per_mm, yfact=inch_per_mm, origin=(0, 0))
+            # Retain exact MM coordinates for later simplification, even if CNC reverses the path.
+            metric_vertices.update(zip(result.coords, path.coords))
+            return result
+
+        tool = dict(source, tooldia=source['tooldia'] / inch_per_mm, data=dict(source['data']))
+        tool['data']['tools_mill_milling_dia'] /= inch_per_mm
+        if 'drills' in source:
+            tool['drills'] = [metric_point(point) for point in source['drills']]
+        if 'slots' in source:
+            tool['slots'] = [(metric_point(a), metric_point(b)) for a, b in source['slots']]
+        paths = self._paint_excellon_tool_geometry(tool, working_units='MM')
+        return [inch_path(path) for path in paths] if paths else None
+
+    def _paint_excellon_tool_geometry(self, tool, circle_steps=None, working_units=None):
         """
         :param tool:            the Excellon tool record
         :param circle_steps:    the segments of a full circle for the holes and the tool paths; None: the preferences
@@ -3027,8 +3059,9 @@ class ToolMilling(Geometry, AppTool):
         mill_dia = data['tools_mill_milling_dia']
         hole_steps = path_steps = circle_steps
         if circle_steps is None:
-            hole_steps = object_circle_steps(self.app.options, 'excellon', tool['tooldia'] / 2, self.units)
-            path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, self.units)
+            units = working_units or self.app.options.get('units', 'MM')
+            hole_steps = object_circle_steps(self.app.options, 'excellon', tool['tooldia'] / 2, units)
+            path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, units)
         over = data['tools_mill_milling_overlap'] / 100
         conn = data['tools_mill_milling_connect']
         total_paint_geo = MillingGen.excellon_paint_polygons(tool, line_string=LineString, circle_steps=hole_steps)
@@ -3039,11 +3072,14 @@ class ToolMilling(Geometry, AppTool):
         old_disp_number = 0
         total_geometry = []
         has_geometry = False
+        clear_seed = self.clear_polygon_seed
+        if working_units is not None:
+            clear_seed = partial(clear_seed, geometry_units=working_units)
         for pol_nr, pp in enumerate(total_paint_geo, 1):
             if self.app.abort_flag:
                 raise grace
             geo_res = MillingGen.clear_excellon_polygon(
-                pp, mill_dia, over, conn, path_steps, self.clear_polygon_seed)
+                pp, mill_dia, over, conn, path_steps, clear_seed)
             if geo_res:
                 has_geometry = True
                 # Retain paths, not every feature's RTree index, until the tool finishes.
@@ -3170,7 +3206,6 @@ class ToolMilling(Geometry, AppTool):
 
     def _complete_milling_tool_data(self, tools_dict, tool_pp_used, warn=True):
         """Resolve missing legacy settings before the CNC job reads the tool data."""
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         missing_pp = set()
         for tool in tools_dict.values():
             data = tool['data']
@@ -3188,8 +3223,7 @@ class ToolMilling(Geometry, AppTool):
                         if tool_pp_used:
                             self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
                                 _("The saved preprocessor is not available, the one from Preferences is used"), value))
-                data[key] = value if found else deepcopy(self.app.options.get(
-                    key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))))
+                data[key] = value if found else deepcopy(app_option(self.app, key))
 
     def _capture_cnc_job_context(self, geo_obj, outname, tools_dict, seg_x, seg_y,
                                  toolchange, disable_offset, from_tcl):
@@ -3298,7 +3332,7 @@ class ToolMilling(Geometry, AppTool):
             'seg_x': seg_x, 'seg_y': seg_y, 'toolchange': toolchange,
             'disable_offset': disable_offset, 'from_tcl': from_tcl,
             'overrides': overrides, 'options': options, 'decimals': self.decimals,
-            'units': self.units,
+            'units': self.app.options.get('units', 'MM'),
             'source_options': source_options(geo_obj),
             'geo_options': self._job_wide_settings(geo_obj, tools_dict, app_defaults)}
 
@@ -3378,7 +3412,9 @@ class ToolMilling(Geometry, AppTool):
             data = tools_dict[tool_uid_key]['data']
             # the tool record of the job: its own data (the diameter and the offset change), the rest is shared
             dia_cnc_dict = dict(tools_dict[tool_uid_key], data=dict(data))
-            tooldia_val = app_obj.dec_format(float(data['tools_mill_tooldia']), context['decimals'])
+            tooldia_val = float(data['tools_mill_tooldia'])
+            if context['units'].upper() != 'IN':
+                tooldia_val = app_obj.dec_format(tooldia_val, context['decimals'])
             dia_cnc_dict['data']['tools_mill_tooldia'] = tooldia_val
             data.setdefault('tools_mill_optimization_type', context['geo_options']['tools_mill_optimization_type'])
 
@@ -3437,16 +3473,23 @@ class ToolMilling(Geometry, AppTool):
             new_cncjob_obj.obj_options['type'] = 'Geometry'
             new_cncjob_obj.obj_options['tool_dia'] = tooldia_val
             glob_tol = float(context['options']['global_tolerance'])
-            tol = glob_tol / 20 if context['units'].lower() == 'in' else glob_tol
+            tol = glob_tol
+            metric_vertices = context.get('excellon_metric_vertices', {}).get(tool_uid_key)
+            if context['units'].upper() == 'IN' and metric_vertices is None:
+                tol = glob_tol / 20
             first_pt = previous_end
             if context['toolchange'] and tool_uid_key != used_tools[0]:
                 # the toolchange moves the tool to the toolchange position
                 first_pt = MillingGen.xy_pair(data.get('tools_mill_toolchangexy')) or previous_end
-            gen = new_cncjob_obj.geometry_tool_gcode_gen(
-                tool_uid_key, tools_dict, first_pt=first_pt, last_pt=data['tools_mill_endxy'],
-                tolerance=tol, is_first=tool_uid_key == used_tools[0],
-                is_last=tool_uid_key == used_tools[-1], toolchange=context['toolchange'],
-                use_ui=not context['from_tcl'])
+            new_cncjob_obj.excellon_metric_vertices = metric_vertices
+            try:
+                gen = new_cncjob_obj.geometry_tool_gcode_gen(
+                    tool_uid_key, tools_dict, first_pt=first_pt, last_pt=data['tools_mill_endxy'],
+                    tolerance=tol, is_first=tool_uid_key == used_tools[0],
+                    is_last=tool_uid_key == used_tools[-1], toolchange=context['toolchange'],
+                    use_ui=not context['from_tcl'])
+            finally:
+                new_cncjob_obj.excellon_metric_vertices = None
             if gen == 'fail':
                 self.app.log.debug("ToolMilling.generate_cnc_job_handler() --> "
                                    "Failed to generate GCode for tool: %s" % tool_uid_key)

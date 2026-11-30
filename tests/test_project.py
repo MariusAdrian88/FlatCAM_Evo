@@ -116,7 +116,7 @@ class TestProjectFile(unittest.TestCase):
             load_project_file(self.filename)
 
 
-def test_inch_project_save_load_is_exact(tmp_path):
+def test_saved_project_has_only_project_options(tmp_path):
     from defaults import is_project_key, project_options
     from appObjects.GeometryObject import GeometryObject
     from shapely.geometry import LineString
@@ -168,6 +168,201 @@ def test_inch_project_save_load_is_exact(tmp_path):
     assert restored.tools == geo.tools
     assert 'global_save_compressed' not in proj['options']
     assert all(is_project_key(key) for key in proj['options'])
+
+
+import pytest
+
+
+@pytest.mark.parametrize('workflow', [
+    'isolate', 'ncc', 'paint', 'cutout', 'drillcncjob', 'cncjob', 'film_length_scale', 'text_pdf_margins',
+    'gerber_buffer_render',
+])
+def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp_path):
+    from appMain import App
+    from defaults import AppDefaults
+    from tests.helpers_objects import inch_twin
+
+    def app_factory(global_default_units):
+        def load(defaults, *args, **kwargs):
+            defaults['global_default_units'] = global_default_units
+            if workflow == 'film_length_scale':
+                defaults['tools_film_scale_x_entry'] = 2.54
+
+        with monkeypatch.context() as setup:
+            setup.setattr(AppDefaults, 'load', load)
+            return App(qapp=qt_app, headless=True)
+
+    board = tmp_path / 'board.gbr'
+    # The outline needs room for the factory four tabs; the other paths only need one small pad.
+    aperture, center = ('20.0X16.0', '150000') if workflow == 'cutout' else ('4.0X3.0', '050000')
+    board.write_text(f'%FSLAX24Y24*%\n%MOMM*%\n%ADD10R,{aperture}*%\n'
+                     f'D10*\nX{center}Y{center}D03*\nM02*\n', encoding='ascii')
+    drills = tmp_path / 'drills.drl'
+    drills.write_text('M48\nMETRIC,TZ\nT01C1.270\n%\nT01\nX5.000Y5.000\nM30\n', encoding='ascii')
+    mm, inch = inch_twin(app_factory, (('open_gerber', board, 'board'),
+                                     ('open_excellon', drills, 'drills')))
+
+    if workflow == 'film_length_scale':
+        from shapely.ops import unary_union
+        from appPlugins.ToolFilm.Film import Film
+
+        def film_bounds(app):
+            film = Film(app)
+            film.set_tool_ui()
+            film.ui.film_scale_type_combo.set_value(0)
+            film.ui.scale_ref_combo.set_value(0)
+            film.ui.film_scale_cb.set_value(True)
+            source = unary_union(film.film_shapes(app.collection.get_by_name('board')))
+            return source.bounds, film.transform_geometry([source], **film.read_transform_params())[0].bounds
+
+        (xmin, ymin, xmax, ymax), metric_bounds = film_bounds(mm)
+        _, inch_bounds = film_bounds(inch)
+        assert metric_bounds == pytest.approx((xmin - 1.27, ymin, xmax + 1.27, ymax), rel=1e-9, abs=0)
+        assert [value * 25.4 for value in inch_bounds] == pytest.approx(metric_bounds, rel=1e-9, abs=0)
+        return
+
+    if workflow == 'gerber_buffer_render':
+        import numpy as np
+        from shapely.ops import unary_union
+        from vispy.gloo.context import FakeCanvas
+        from appEditors.grb_plugins.GrbCommon import DrawToolShape, gerber_quad
+        from appEditors.grb_plugins.GrbTransformationPlugin import buffer_selection
+        from appGUI.VisPyVisuals import GLUTess, ShapeCollectionVisual
+
+        tessellate = GLUTess.triangulate
+
+        def render_buffer(app):
+            editor = app.grb_editor
+            source = unary_union(app.collection.get_by_name('board').solid_geometry)
+            shape = DrawToolShape({'solid': source})
+            distance = app.options['gerber_editor_buff_f']
+            buffer_selection([shape], distance, 'round', gerber_quad(app, distance))
+            buffered = shape.geo['solid']
+            vertices = []
+
+            # Observe real mesh vertices before VisPy packs them into float32 GPU buffers.
+            def collect_vertices(tess, polygon):
+                triangles, points = tessellate(tess, polygon)
+                vertices.extend(points[index] for index in triangles)
+                return triangles, points
+
+            canvas = FakeCanvas()
+            with monkeypatch.context() as setup:
+                collection = ShapeCollectionVisual(linewidth=1, layers=3, pool=None,
+                                                   fcoptions={'global_graphic_engine_3d_no_mp': True})
+                setup.setattr(editor, 'shapes', collection)
+                setup.setattr(GLUTess, 'triangulate', collect_vertices)
+                indexes = editor.plot_shape(buffered)
+                assert all(collection.data[index]['mesh_tris'].size for index in indexes)
+            assert vertices
+            return source, buffered, np.unique(vertices, axis=0)
+
+        source, metric_buffer, metric_vertices = render_buffer(mm)
+        _, inch_buffer, inch_vertices = render_buffer(inch)
+        assert metric_buffer.area > source.area
+        assert len(metric_vertices) < len(metric_buffer.exterior.coords) - 1
+        assert [value * 25.4 for value in inch_buffer.bounds] == pytest.approx(
+            metric_buffer.bounds, rel=1e-9, abs=0)
+        assert inch_vertices.shape == metric_vertices.shape
+        metric_bounds = (*metric_vertices.min(axis=0), *metric_vertices.max(axis=0))
+        inch_bounds = (*inch_vertices.min(axis=0), *inch_vertices.max(axis=0))
+        assert [value * 25.4 for value in inch_bounds] == pytest.approx(metric_bounds, rel=1e-9, abs=0)
+        return
+
+    if workflow == 'text_pdf_margins':
+        from types import SimpleNamespace
+        from reportlab.lib.units import mm as points_per_mm
+        from appEditors import appTextEditor
+
+        def pdf_layout(app):
+            output = tmp_path / f'{app.app_units}.pdf'
+            layout = {}
+            writer = appTextEditor.SimpleDocTemplate
+
+            def write_pdf(filename, **kwargs):
+                layout.update(kwargs)
+                return writer(filename, **kwargs)
+
+            with monkeypatch.context() as setup:
+                # The headless canvas has no workspace paper catalog. Supply the factory A4 entry.
+                setup.setattr(app, 'plotcanvas', SimpleNamespace(pagesize_dict={'A4': (210, 297)}))
+                setup.setattr(appTextEditor, 'SimpleDocTemplate', write_pdf)
+                setup.setattr(appTextEditor.FCFileSaveDialog, 'get_saved_filename',
+                              lambda **kwargs: (str(output), ''))
+                editor = appTextEditor.AppTextEditor(app=app, plain_text=True)
+                editor.code_editor.setPlainText('FlatCAM text export')
+                editor.handleSaveGCode(name='board')
+
+            assert output.read_bytes().startswith(b'%PDF-')
+            return (*layout['pagesize'], layout['leftMargin'], layout['rightMargin'],
+                    layout['topMargin'], layout['bottomMargin'])
+
+        metric_layout = pdf_layout(mm)
+        assert metric_layout == pytest.approx([v * points_per_mm for v in (210, 297, 20, 20, 15, 10)],
+                                              rel=1e-9, abs=0)
+        assert pdf_layout(inch) == pytest.approx(metric_layout, rel=1e-9, abs=0)
+        return
+
+    def run(app):
+        tcl = app.shell.tcl
+        source = 'drills' if workflow in ('cncjob', 'drillcncjob') else 'board'
+        args = {'ncc': ('-all',), 'cutout': ('-type', 'rect')}.get(workflow, ())
+        tcl.call(workflow, source, *args, '-outname', 'result')
+        result = app.collection.get_by_name('result')
+        assert result is not None, workflow
+        return result
+
+    metric_output, inch_output = run(mm), run(inch)
+    from shapely.ops import unary_union
+    from tests.helpers_objects import parts, gcode_motion
+
+    errors = []
+
+    def compare(label, metric, inches, *, rel=1e-9, abs_tol=0):
+        converted = [value * 25.4 for value in inches]
+        if converted != pytest.approx(metric, rel=rel, abs=abs_tol):
+            errors.append(f'{label}: MM {metric!r}; IN in mm {converted!r}')
+
+    is_job = workflow in ('cncjob', 'drillcncjob')
+    if not is_job:
+        compare('geometry bounds', metric_output.bounds(), inch_output.bounds())
+    if not metric_output.tools or inch_output.tools.keys() != metric_output.tools.keys():
+        errors.append(f'tool IDs: MM {list(metric_output.tools)}; IN {list(inch_output.tools)}')
+    for key in metric_output.tools.keys() & inch_output.tools.keys():
+        tool, twin = metric_output.tools[key], inch_output.tools[key]
+        compare(f'tool {key} diameter', [tool['tooldia']], [twin['tooldia']])
+        if not is_job:
+            continue
+        # CNCJob.bounds() can reflect parsed, rounded toolpaths rather than source geometry.
+        geometries = [unary_union(list(parts(t['solid_geometry']))) for t in (tool, twin)]
+        if any(geometry.is_empty for geometry in geometries):
+            errors.append(f'tool {key} missing pre-text geometry')
+        else:
+            compare(f'tool {key} pre-text bounds', *(geometry.bounds for geometry in geometries))
+        prefix = 'tools_drill_' if workflow == 'drillcncjob' else 'tools_mill_'
+        for name in ('cutz', 'travelz', 'endz', 'depthperpass'):
+            setting = prefix + name
+            compare(f'tool {key} {setting}', [tool['data'][setting]], [twin['data'][setting]])
+
+        metric_moves, metric_feeds = gcode_motion(metric_output.gc_start + '\n' + tool['gcode'], 'MM')
+        inch_moves, inch_feeds = gcode_motion(inch_output.gc_start + '\n' + twin['gcode'], 'IN')
+        for label, left, right, decimals in (
+            ('XYZ moves', metric_moves, inch_moves, 'cncjob_coords_decimals'),
+            ('feeds', metric_feeds, inch_feeds, 'cncjob_fr_decimals'),
+        ):
+            if len(left) != len(right):
+                errors.append(f'tool {key} {label} count: MM {len(left)}; IN {len(right)}')
+            digits = mm.options[decimals]
+            assert digits == inch.options[decimals]
+            tolerance = 0.5 * 10 ** -digits * 25.4 + 0.5 * 10 ** -digits
+            for index, (a, b) in enumerate(zip(left, right)):
+                metric_values, inch_values = (a, b) if label == 'XYZ moves' else ([a], [b])
+                previous_errors = len(errors)
+                compare(f'tool {key} emitted {label} #{index + 1}', metric_values, inch_values,
+                        rel=0, abs_tol=tolerance)
+                if len(errors) != previous_errors:
+                    break
+    assert not errors, '\n' + '\n'.join(errors)
 
 
 def test_geometry_tool_defaults_exclude_private_options():

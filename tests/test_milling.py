@@ -390,21 +390,28 @@ def test_no_detour_around_a_permanent_forbid_area_stops_the_job_with_the_area_na
 
 HOLES_1, HOLES_2 = [(0.0, 0.0), (10.0, 0.0)], [(20.0, 0.0)]
 
-def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5):
+def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=None, settings=None, areas=()):
     """paint_excellon_cncjpb() of the real Milling code on an Excellon with 1 tool for each hole size (tool 1: the
     holes HOLES_1; tool 2: HOLES_2). Returns (app, milling, jobs, result, seed_calls)."""
     from shapely.geometry import Point
     from appPlugins.ToolMilling import MillingGen  # noqa: F401
     app = make_app()
+    app.options.update(options or {})
+    units = app.options['units']
+    factor = 1 / 25.4 if units == 'IN' else 1
     app.preprocessors = {'default': preprocessor('default')}
     app.dec_format = lambda value, decimals: round(value, decimals)
-    app.exc_areas = SimpleNamespace(exclusion_areas_storage=[], travel_coordinates=lambda **kw: [(None, kw['end_point'])])
+    app.exc_areas = SimpleNamespace(exclusion_areas_storage=list(areas),
+                                    travel_coordinates=lambda **kw: [(None, kw['end_point'])])
     app.regFK, app.ui, app.inform_no_echo = Mock(), Mock(), Mock()
     tools = {}
     for uid, (dia, holes) in enumerate(zip(sizes, (HOLES_1, HOLES_2)), 1):
-        data = dict(tool_data(app, uid, 'default'), tools_mill_milling_type='drills', tools_mill_milling_dia=mill_dia,
-                    tools_mill_milling_overlap=10.0, tools_mill_milling_connect=False, tools_mill_cutz=-1.0)
-        tools[uid] = {'tooldia': dia, 'drills': [Point(h) for h in holes], 'slots': [], 'data': data}
+        data = dict(tool_data(app, uid, 'default'), tools_mill_milling_type='drills',
+                    tools_mill_milling_dia=mill_dia * factor, tools_mill_milling_overlap=10.0,
+                    tools_mill_milling_connect=False, tools_mill_cutz=-factor)
+        data.update(settings or {})
+        tools[uid] = {'tooldia': dia * factor, 'drills': [Point(x * factor, y * factor) for x, y in holes],
+                      'slots': [], 'data': data}
     target = SimpleNamespace(kind='excellon', tools=tools, obj_options={'name': 'holes', 'xmin': 0, 'ymin': 0, 'xmax': 20, 'ymax': 0})
     jobs, seed_calls = [], []
 
@@ -420,7 +427,7 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5):
         seed_calls.append(1)
         return ToolMilling.clear_polygon_seed(milling, *args, **kwargs)
 
-    milling = MillingHarness(app=app, target_obj=target, units='MM', decimals=4, circle_steps=16, new_object=new_object,
+    milling = MillingHarness(app=app, target_obj=target, units=units, decimals=4, circle_steps=16, new_object=new_object,
                              sel_tools=deepcopy_keep_geometry(tools), clear_polygon_seed=seed)
     result = milling.paint_excellon_cncjpb(tools_dict=deepcopy_keep_geometry(tools), from_tcl=True, plot=False,
                                            use_thread=use_thread)
@@ -438,6 +445,47 @@ def test_excellon_paint_job_clears_the_holes_and_names_the_skipped_tools():
     cuts = xy_cuts(job.source_file)
     assert cuts and all(min(abs(x - hx) for hx, __ in HOLES_1) < 1.5 for x, __ in cuts)
     assert '0.4' in messages(app)
+
+
+def test_inch_excellon_milling_keeps_cnc_path_stages(subtests):
+    from shapely.affinity import scale
+    from shapely.geometry import Point
+
+    # Supply an asymmetric clearing path at the paint boundary; exercise the real CNC generation below it.
+    for extra, multiple, exclusion in [(True, False, False), (False, True, False), (False, False, True)]:
+        with subtests.test(extra=extra, multiple=multiple, exclusion=exclusion):
+            # The open path has tied peaks: simplifying in the reverse direction keeps the other peak.
+            path = (LineString([(0, 0), (1, 0.2), (2, 0.2), (3, 0)]) if multiple else
+                    LineString([(0, 0), (1, -0.2), (2, 0), (2, 2), (0, 2), (0, 0)]))
+            cuts = {}
+            for units, factor in [('MM', 1), ('IN', 1 / 25.4)]:
+                settings = dict(tools_mill_extracut=extra, tools_mill_extracut_length=0.7 * factor,
+                                tools_mill_multidepth=multiple, tools_mill_depthperpass=0.4 * factor,
+                                tools_mill_area_exclusion=exclusion, tools_mill_keep_direction=False)
+                areas = [{'shape': Point(factor, -0.4 * factor).buffer(0.01 * factor)}] if exclusion else []
+                with patch.object(ToolMilling, '_paint_excellon_tool_geometry', return_value=[path]):
+                    app, _, jobs, result, _ = excellon_paint(
+                        sizes=(2.0,), options={'units': units, 'global_tolerance': (0.15 if multiple else 0.3) * factor,
+                                              'cncjob_coords_decimals': 7}, settings=settings, areas=areas)
+                assert result is None and len(jobs) == 1
+                assert ('crosses an exclusion area' in messages(app)) == exclusion
+                cuts[units] = [(x / factor, y / factor) for x, y in xy_cuts(jobs[0].source_file)]
+                if units == 'IN':
+                    assert jobs[0].tools[1]['solid_geometry'][0].equals_exact(
+                        scale(path, xfact=factor, yfact=factor, origin=(0, 0)), 1e-15)
+            assert cuts['MM']
+            if multiple:
+                assert cuts['MM'] == [(1, 0.2), (3, 0), (2, 0.2), (0, 0), (1, 0.2), (3, 0)]
+            assert len(cuts['IN']) == len(cuts['MM'])
+            for move, expected in zip(cuts['IN'], cuts['MM']):
+                assert move == pytest.approx(expected, abs=1.4e-6)
+
+
+def test_ordinary_inch_milling_keeps_legacy_simplification_tolerance():
+    path = LineString([(0, 0), (1, 0.01), (2, 0)])
+    with patch(f'{__name__}.PATHS', [path]):
+        _, job = milling_job(1, from_tcl=True, options={'units': 'IN', 'global_tolerance': 0.1})
+    assert (1.0, 0.01) in xy_cuts(job.source_file)
 
 @pytest.mark.parametrize('optimization, last_cut', [('N', (30.0, 10.0)), ('R', (20.0, 0.0))])
 def test_the_optimization_of_the_tool_orders_its_paths(optimization, last_cut):

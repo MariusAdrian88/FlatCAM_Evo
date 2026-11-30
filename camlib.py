@@ -1707,6 +1707,7 @@ class Geometry(object):
             simplify_tol: float = 0.0,
             prog_plot: bool = False,
             direction=None,
+            geometry_units=None,
     ):
         """
         Creates geometry inside a polygon for a tool to cover
@@ -1754,7 +1755,7 @@ class Geometry(object):
 
         # Path margin
         # The contour touches the outline: its arcs follow the clearing error of the Preferences (clearing_edge()).
-        edge_segs, strict = clearing_edge(self.app, tooldia / 2, quad_segs)
+        edge_segs, strict = clearing_edge(self.app, tooldia / 2, quad_segs, geometry_units)
         buffered_margin = clearing_margin(polygon_to_clear, tooldia / 2, edge_segs, strict)
         path_margin = flatten_shapely_geometry(buffered_margin, simplify_tolerance=simplify_tol)
         path_margin = MultiPolygon(path_margin)
@@ -3097,6 +3098,7 @@ class CNCjob(Geometry):
 
         self.extracut = False
         self.extracut_length = None
+        self.excellon_metric_vertices = None  # IN-to-MM vertex map, scoped to one Excellon milling tool.
 
         self.tolerance = self.drawing_tolerance
 
@@ -4949,7 +4951,8 @@ class CNCjob(Geometry):
         # in its own direction and the extra cut looks at the path before the simplification.
         simplified = None
         if not self.multidepth and self.extracut is False and self.tolerance > 0:
-            simplified = simplify_paths([geo for __, geo in oriented_path], self.tolerance, app=self.app)
+            simplified = simplify_paths([geo for __, geo in oriented_path], self.tolerance, app=self.app,
+                                        metric_vertices=self.excellon_metric_vertices)
 
         self.warn_cut_through_exclusion([geo for __, geo in oriented_path], current_tooldia)
 
@@ -5322,7 +5325,7 @@ class CNCjob(Geometry):
                 from appPlugins.ToolDrilling.DrillingGen import next_tool_id, spot_tool
                 spot_id = next_tool_id(exobj.tools)
                 spot = spot_tool(first_data, spot_value('tools_drill_spot_dia'), spot_value('tools_drill_spot_cutz'),
-                                 spot_value('tools_drill_spot_feedrate_z'))
+                                 spot_value('tools_drill_spot_feedrate_z'), app=self.app)
                 self.exc_tools[spot_id] = spot
                 points[spot_id] = [pt for t_id in tools for pt in points.get(t_id, [])]
                 spot_points = np.empty(len(points[spot_id]), dtype=object)
@@ -6899,7 +6902,9 @@ class CNCjob(Geometry):
             feedrate_rapid = self.feedrate_rapid
 
         # Simplify paths?
-        if tolerance > 0:
+        if tolerance > 0 and self.excellon_metric_vertices is not None:
+            target_linear, = simplify_paths([linear], tolerance, metric_vertices=self.excellon_metric_vertices)
+        elif tolerance > 0:
             target_linear = linear.simplify(tolerance)
         else:
             target_linear = linear
@@ -7062,7 +7067,9 @@ class CNCjob(Geometry):
             feedrate_rapid = self.feedrate_rapid
 
         # Simplify paths?
-        if tolerance > 0:
+        if tolerance > 0 and self.excellon_metric_vertices is not None:
+            target_linear, = simplify_paths([linear], tolerance, metric_vertices=self.excellon_metric_vertices)
+        elif tolerance > 0:
             target_linear = linear.simplify(tolerance)
         else:
             target_linear = linear
@@ -8955,7 +8962,7 @@ CLEARING_EDGE_TOUCH = 'touch'
 CLEARING_EDGE_STRICT = 'strict'
 
 
-def clearing_edge(app, radius, quad_segs):
+def clearing_edge(app, radius, quad_segs, geometry_units=None):
     """
     The accuracy of the contour of a clearing (the pass that touches the outline), from the Preferences:
     "tools_clearing_error" (micrometers; 0 uses the circle steps) and "tools_clearing_edge" (touch or strict).
@@ -8971,7 +8978,7 @@ def clearing_edge(app, radius, quad_segs):
     """
     options = getattr(app, 'options', None) or {}
     strict = options.get('tools_clearing_edge', CLEARING_EDGE_TOUCH) == CLEARING_EDGE_STRICT
-    error = clearing_error(app)
+    error = clearing_error(app, geometry_units)
     if error is not None and radius > 0:
         quad_segs = error_quad_segs(radius, error)
     return quad_segs, strict
@@ -8997,7 +9004,7 @@ def accepted_error(error, radius, quad_segs):
     return error if error else circle_error(radius, quad_segs)
 
 
-def clearing_error(app):
+def clearing_error(app, geometry_units=None):
     """
     The Clearing Error of the Preferences in the units of the project geometry; None if it is 0 (the circle steps).
     """
@@ -9008,7 +9015,8 @@ def clearing_error(app):
         return None
     if error_um <= 0:
         return None
-    return error_um / (25400.0 if project_units(app) == 'IN' else 1000.0)
+    units = project_units(app) if geometry_units is None else geometry_units
+    return error_um / (25400.0 if units == 'IN' else 1000.0)
 
 
 def clearing_simplification(app, tolerance):
@@ -9568,7 +9576,7 @@ def arc_angle(start, stop, direction):
 #     return None
 
 
-def simplify_paths(paths, tolerance, app=None):
+def simplify_paths(paths, tolerance, app=None, *, metric_vertices=None):
     """
     The same as [path.simplify(tolerance) for path in paths], made with vectorized calls on several threads (GEOS
     releases the GIL). A geometry that is more than once in the list is simplified once, by one thread, and the same
@@ -9579,13 +9587,27 @@ def simplify_paths(paths, tolerance, app=None):
     :param tolerance:   simplification tolerance
     :type tolerance:    float
     :param app:         optional application for cancellation checks between simplification chunks
+    :param metric_vertices: exact MM coordinates keyed by IN vertex, for IN Excellon paths only
     :return:            the simplified geometries, in the same order
     :rtype:             list
     """
+    inch_per_mm = 1 / 25.4
+
+    def metric_point(point):
+        if point in metric_vertices:
+            return metric_vertices[point]
+        # A vertex introduced by the CNC generator has no original MM coordinate.
+        return tuple(value / inch_per_mm for value in point)
+
     def simplify_piece(piece):
         if app is not None and app.abort_flag:
             raise grace
-        result = shapely.simplify(piece, tolerance)
+        if metric_vertices is None:
+            result = shapely.simplify(piece, tolerance)
+        else:
+            metric = [type(path)([metric_point(point) for point in path.coords]) for path in piece]
+            result = np.asarray([affinity.scale(path, xfact=inch_per_mm, yfact=inch_per_mm, origin=(0, 0))
+                                 for path in shapely.simplify(metric, tolerance / inch_per_mm)], dtype=object)
         if app is not None and app.abort_flag:
             raise grace
         return result

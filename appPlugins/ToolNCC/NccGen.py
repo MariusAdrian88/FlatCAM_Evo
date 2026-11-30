@@ -19,6 +19,7 @@ from camlib import grace, residual_cleanup, object_circle_steps, clearing_simpli
     project_units, clearing_error, crosshatch_angle
 from appParsers.feature_access import fused_solid
 from appCommon.SafeEval import safe_eval
+from appCommon.units_registry import convert_options
 from appPlugins.ToolNCC import NccModel
 from appPlugins.Common.clearing import regions
 from appPlugins.Common.clearing.job import (
@@ -120,11 +121,14 @@ class NccGen:
     def _option(self, key, fallback=None):
         """The option of the project, else the application default, else the factory default, else fallback."""
         value = self.app.options.get(key, None)
-        if value is None:
-            value = self.app.defaults.get(key, None)
+        if value is not None:
+            return value
+        value = self.app.defaults.get(key, None)
         if value is None:
             value = self.app.defaults.factory_defaults.get(key, None)
-        return fallback if value is None else value
+        if value is None:
+            return fallback
+        return convert_options({key: value}, 'MM', project_units(self.app)).get(key, value)
 
     def _circle_steps_for(self, kind, radius=None):
         """
@@ -870,12 +874,14 @@ class NccGen:
         base.pop('global_default_units', None)
         base.update(name=outname, plot=plot, seg_x=self._option('geometry_seg_x'),
                     seg_y=self._option('geometry_seg_y'))
+        in_inches = project_units(self.app) == 'IN'
         rows = {}
         for uid, (dia, operation) in enumerate(
                 [(dia, 'clear') for dia in diameters] + [(dia, 'iso') for dia in iso_diameters], 1):
             data = dict(base)
-            data.update(tooldia=round(dia, self.decimals), tools_ncc_operation=operation)
-            rows[uid] = {'tooldia': round(dia, self.decimals), 'data': data, 'solid_geometry': []}
+            tool_dia = dia if in_inches else round(dia, self.decimals)
+            data.update(tooldia=tool_dia, tools_ncc_operation=operation)
+            rows[uid] = {'tooldia': tool_dia, 'data': data, 'solid_geometry': []}
         return rows
 
     def resolve_tcl_job(

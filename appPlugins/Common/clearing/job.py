@@ -59,7 +59,7 @@ class SnapshotDefaults:
 
 
 class AppSnapshot:
-    """The application as a job sees it: the options and the units of the spec; the live services and the abort flag."""
+    """Expose the frozen project-unit options, including through the legacy defaults facade."""
     _own = ('_app', 'options', 'defaults', 'units', 'app_units')
 
     def __init__(self, app, spec):

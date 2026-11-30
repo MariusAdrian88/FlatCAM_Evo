@@ -66,6 +66,65 @@ def _headless_qt():
         yield qapp
 
 
+def inch_twin(app_factory, fixture):
+    """Import the same named Gerber/Excellon files into two fresh headless apps.
+
+    The factory takes the new-project preference as a keyword; fixture entries
+    are (Tcl import command, file path, object name).
+    """
+    apps = []
+    for units in ('MM', 'IN'):
+        app = app_factory(global_default_units=units)
+        assert app.app_units == app.options['units'] == units
+        for command, path, name in fixture:
+            app.shell.tcl.call(command, Path(path).resolve().as_posix(), '-outname', name)
+            obj = app.collection.get_by_name(name)
+            assert obj is not None and obj.units.upper() == units, (name, units)
+        apps.append(app)
+    return tuple(apps)
+
+
+def gcode_motion(text, units):
+    """Extract modal XYZ endpoints and feed words from the factory G-code dialect."""
+    import re
+
+    moves, feeds = [], []
+    position = dict.fromkeys('XYZ', 0.0)
+    expected_mode = {'MM': 21, 'IN': 20}[units]
+    unit_mode_seen = False
+    motion = 0
+    absolute = True
+    axes_moved = set()
+    for line in re.sub(r'\([^)]*\)', '', text).upper().splitlines():
+        words = [(axis, float(value)) for axis, value in
+                 re.findall(r'([A-Z])\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))', line.split(';', 1)[0])]
+        codes = {value for axis, value in words if axis == 'G'}
+        modes = codes & {20, 21}
+        if modes:
+            assert modes == {expected_mode}, (units, 'unexpected G-code unit mode', modes)
+            unit_mode_seen = True
+        if any(axis in 'XYZF' for axis, _ in words):
+            assert unit_mode_seen, (units, f'missing G{expected_mode} before coordinates or feeds')
+        if 90 in codes or 91 in codes:
+            absolute = 90 in codes
+        for code in codes & {0, 1, 2, 3}:
+            motion = code
+        feeds.extend(value for axis, value in words if axis == 'F')
+        axes = {axis: value for axis, value in words if axis in position}
+        if axes and motion in (0, 1, 2, 3) and not (codes - {0, 1, 2, 3, 20, 21, 90, 91}):
+            for axis, value in axes.items():
+                endpoint = value if absolute else position[axis] + value
+                if endpoint != position[axis]:
+                    axes_moved.add(axis)
+                position[axis] = endpoint
+            moves.append(tuple(position.values()))
+    assert unit_mode_seen, (units, f'missing G{expected_mode} header')
+    assert {'X', 'Y'} <= axes_moved, (units, 'expected motion on both X and Y')
+    assert any(feed > 0 for feed in feeds), (units, 'expected a positive emitted feed')
+    assert any(z < 0 for _, _, z in moves), (units, 'expected a negative emitted cut depth')
+    return moves, feeds
+
+
 def make_app():
     defaults = AppDefaults()
     options = dict(defaults.defaults)
