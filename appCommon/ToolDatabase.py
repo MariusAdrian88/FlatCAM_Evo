@@ -15,7 +15,15 @@ EXACT_WINDOW = 1e-9
 # record-level and data-level lengths that the units registry does not list
 RECORD_LENGTHS = ('tooldia',)
 DATA_LENGTHS = ('tol_min', 'tol_max')
-SCHEMA_VERSION = 1
+SEGMENT_LENGTHS = ('seg_x', 'seg_y')
+# 8.994 stored these milling options under their unprefixed names.
+LEGACY_MILL_KEYS = (
+    'cutz', 'multidepth', 'depthperpass', 'vtipdia', 'vtipangle', 'travelz', 'feedrate', 'feedrate_z',
+    'feedrate_rapid', 'spindlespeed', 'dwell', 'dwelltime', 'extracut', 'extracut_length', 'toolchange',
+    'toolchangexy', 'toolchangez', 'startz', 'endz', 'endxy', 'search_time', 'spindledir', 'optimization_type',
+    'feedrate_probe', 'area_exclusion', 'area_shape', 'area_strategy', 'area_overz', 'polish', 'polish_margin',
+    'polish_overlap', 'polish_method')
+SCHEMA_VERSION = 2
 APPLICATION_ID = 0x46435444
 OPERATION_PREFIXES = {
     0: ('tools_mill_', 'tools_drill_', 'tools_iso_', 'tools_paint_', 'tools_ncc_', 'tools_cutout_'),
@@ -52,11 +60,14 @@ def _connection(filename, write=False):
         raise OSError('Tools database: %s' % error) from error
 
 
-def _check_schema(connection):
+def _check_schema(connection, *, writing=False):
     version = connection.execute('PRAGMA user_version').fetchone()[0]
     application = connection.execute('PRAGMA application_id').fetchone()[0]
-    if version != SCHEMA_VERSION or application != APPLICATION_ID:
+    if version not in (1, SCHEMA_VERSION) or application != APPLICATION_ID:
         raise ValueError('Unsupported tools database schema: %s' % version)
+    if writing and version != SCHEMA_VERSION:
+        # Same tables; mark the library only if this write transaction commits.
+        connection.execute('PRAGMA user_version = %d' % SCHEMA_VERSION)
 
 
 def _metadata(connection, units=None):
@@ -173,7 +184,7 @@ def _write_rows(filename, rows, retained, units, expected_revision):
                                    [('revision', '0'), ('units', '')])
             connection.execute('PRAGMA application_id = %d' % APPLICATION_ID)
             connection.execute('PRAGMA user_version = %d' % SCHEMA_VERSION)
-        _check_schema(connection)
+        _check_schema(connection, writing=True)
         metadata = _metadata(connection, units)
         revision = int(metadata['revision'])
         if expected_revision is not None and revision != expected_revision:
@@ -222,9 +233,25 @@ def convert_tool_record(record, from_units, to_units):
     if factor is None:
         return converted
     data = converted['data']
-    data.update(convert_options(data, from_units, to_units))
+    if 'units' in converted:
+        converted['units'] = to_units
+    options = convert_options(data, from_units, to_units)
+    data.update(options)
+    for key in LEGACY_MILL_KEYS:
+        option = 'tools_mill_' + key
+        if key in data and option in options:
+            data[key] = data[option]
+    if 'z_pdepth' in data:
+        data['z_pdepth'] = data['tools_mill_z_p_depth']
+    if 'offset_value' in converted:
+        converted['offset_value'] = data['tools_mill_offset_value']
+    if 'tools_mill_offset_value' in converted:
+        converted['tools_mill_offset_value'] = data['tools_mill_offset_value']
     for key in DATA_LENGTHS:
         data[key] *= factor
+    for key in SEGMENT_LENGTHS:
+        if type(data.get(key)) in (int, float):
+            data[key] *= factor
     for key in RECORD_LENGTHS:
         converted[key] *= factor
     return converted
@@ -278,7 +305,7 @@ def write_apertures(filename, records, *, expected):
     rows = [(code, json.dumps(record, separators=(',', ':'), allow_nan=False))
             for code, record in records.items()]
     with _connection(filename, write=True) as connection:
-        _check_schema(connection)
+        _check_schema(connection, writing=True)
         if _read_apertures(connection) != expected:
             raise ValueError('The aperture database changed outside this window. Reopen it before saving.')
         connection.execute('CREATE TABLE IF NOT EXISTS apertures (code INTEGER PRIMARY KEY, record TEXT NOT NULL)')

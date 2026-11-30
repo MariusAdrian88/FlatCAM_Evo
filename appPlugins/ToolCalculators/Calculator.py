@@ -13,6 +13,7 @@ from appPlugins.ToolCalculators.CalculatorGen import (
     MM_PER_INCH, G_PER_OZ, ML_PER_FLOZ, v_shape_diameter, v_shape_depth,
     plating_current, plating_time, tinning_quantities, solve_feeds_speeds
 )
+from camlib import app_option
 from defaults import AppDefaults
 
 import gettext
@@ -151,11 +152,10 @@ class ToolCalculator(AppTool):
         self.ui.ml_entry.set_value('%.*f' % (self.decimals, 0))
         self.ui.fl_oz_entry.set_value('%.*f' % (self.decimals, 0))
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         def pref(key):
             # options first, then the saved defaults, then the factory defaults
-            return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+            return app_option(self.app, key)
 
         self.ui.pcblength_entry.set_value(pref("tools_calc_electro_length"))
         self.ui.pcbwidth_entry.set_value(pref("tools_calc_electro_width"))

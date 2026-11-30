@@ -7,7 +7,7 @@ from appGUI.GUIElements import DialogBoxChoice
 from appCommon.SafeEval import safe_eval
 from appHandlers.appJoinConvert import JOIN_KINDS, join_sources
 from appHandlers.appObjectOps import _finish_origin_move, history_guard
-from camlib import affine_translate_matrix, deepcopy_keep_geometry, merge_zones
+from camlib import affine_translate_matrix, app_option, deepcopy_keep_geometry, merge_zones
 
 from copy import deepcopy
 from shapely import MultiPolygon, Polygon, LinearRing, LineString, Point, unary_union
@@ -66,16 +66,11 @@ class appEditor(QtCore.QObject):
         for opt_key, opt_val in self.options.items():
             if opt_key.find('geometry' + "_") == 0:
                 o_name = opt_key[len('geometry') + 1:]
-                default_data[o_name] = self.options.get(
-                    opt_key, self.defaults.get(opt_key, self.defaults.factory_defaults.get(opt_key)))
+                default_data[o_name] = opt_val
             else:
-                default_data[opt_key] = self.options.get(
-                    opt_key, self.defaults.get(opt_key, self.defaults.factory_defaults.get(opt_key)))
+                default_data[opt_key] = opt_val
 
-        tool_dia = self.options.get(
-            "tools_mill_tooldia",
-            self.defaults.get("tools_mill_tooldia", self.defaults.factory_defaults.get("tools_mill_tooldia"))
-        )
+        tool_dia = app_option(self, "tools_mill_tooldia")
         if isinstance(tool_dia, float):
             tools_diameters = [tool_dia]
         else:
@@ -471,11 +466,7 @@ class appEditor(QtCore.QObject):
                              (_("At least two objects are required for join. Objects currently selected"), len(objs)))
             return 'fail'
 
-        fuse_tools = self.options.get(
-            "geometry_merge_fuse_tools",
-            self.defaults.get("geometry_merge_fuse_tools",
-                              self.defaults.factory_defaults.get("geometry_merge_fuse_tools"))
-        )
+        fuse_tools = app_option(self, "geometry_merge_fuse_tools")
 
         # Define initialize function once
         def initialize(geo_obj, app):
@@ -522,11 +513,7 @@ class appEditor(QtCore.QObject):
                              (_("At least two objects are required for join. Objects currently selected"), len(objs)))
             return 'fail'
 
-        fuse_tools = self.options.get(
-            "excellon_merge_fuse_tools",
-            self.defaults.get("excellon_merge_fuse_tools",
-                              self.defaults.factory_defaults.get("excellon_merge_fuse_tools"))
-        )
+        fuse_tools = app_option(self, "excellon_merge_fuse_tools")
 
         def initialize(exc_obj, app):
             ExcellonObject.merge(exc_list=objs, exc_final=exc_obj, decimals=self.decimals, fuse_tools=fuse_tools,
@@ -591,7 +578,7 @@ class appEditor(QtCore.QObject):
             return 'fail'
 
         def option(key):
-            return self.options.get(key, self.defaults.get(key, self.defaults.factory_defaults.get(key)))
+            return app_option(self, key)
 
         geo_tools = {}
         default_data = {}

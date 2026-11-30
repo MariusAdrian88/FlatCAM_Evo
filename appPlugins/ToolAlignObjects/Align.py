@@ -14,6 +14,7 @@ from appPlugins.ToolAlignObjects.AlignGen import (
     AlignError, build_snap_index, snap, solve_translate, solve_rigid, solve_similarity, solve_affine, residuals,
     auto_align, is_ambiguous
 )
+from camlib import app_option
 from defaults import AppDefaults
 
 from shapely import LineString
@@ -233,13 +234,13 @@ class AlignObjects(AppTool):
         """
         The stored preference, or the factory default if the stored value is not one of the allowed ones.
         """
-        factory = AppDefaults.factory_defaults.get(key)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         try:
-            value = self.app.options.get(key, app_defaults.get(key, factory))
+            value = app_option(self.app, key)
+            if value in allowed:
+                return value
         except Exception:
-            value = factory
-        return value if value in allowed else factory
+            pass
+        return app_option(None, key)
 
     def on_type_obj_changed(self, val):
         obj_type, obj_name = OBJ_TYPES[val]

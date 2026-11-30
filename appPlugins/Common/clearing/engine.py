@@ -207,12 +207,13 @@ def run_tools(diameters, resolve: Callable, clear: Callable, store: Callable, ch
     exception of clear (default: raise)
     """
     out = ToolsResult()
-    for diameter in diameters:
+    for tool in diameters:
+        diameter = getattr(tool, 'dia', tool)
         check_abort()
         out.last = diameter
         if begin is not None:
             begin(diameter)
-        run = resolve(diameter)
+        run = resolve(tool)
         if isinstance(run, str):
             out.status = FAIL
             return out
@@ -304,15 +305,16 @@ def run_rest_tools(diameters, resolve: Callable, sweep: Callable, store: Callabl
     on_fail(diameter) after a polygon that failed; on_error(err, diameter) after an exception of sweep (default: raise)
     """
     out = ToolsResult()
-    ordered = sorted(diameters, reverse=True)
+    ordered = sorted(diameters, key=lambda tool: getattr(tool, 'dia', tool), reverse=True)
     stock = None
-    for index, diameter in enumerate(ordered):
+    for index, tool in enumerate(ordered):
+        diameter = getattr(tool, 'dia', tool)
         has_next_tool = index + 1 < len(ordered)
         check_abort()
         out.last = diameter
         if begin is not None:
             begin(diameter)
-        run = resolve(diameter)
+        run = resolve(tool)
         if isinstance(run, str):
             out.status = FAIL
             return out

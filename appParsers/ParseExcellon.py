@@ -21,6 +21,7 @@ import traceback
 from copy import deepcopy
 
 from appParsers.gerber_attributes import AttributeState, file_attributes
+from appCommon.tool_diameter import same_tool_diameter, same_tool_properties, table_diameter
 
 # import AppTranslation as fcTranslate
 
@@ -31,6 +32,33 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 log = logging.getLogger('base')
+
+
+def fuse_tool_records(tools, *, units, decimals):
+    """Copy matching operations into the first owner's record, keeping per-hole arrays in step."""
+    result = {}
+    precision = {'units': units, 'decimals': decimals}
+    with_ids = any(k + '_to' in t for t in tools.values() for k in ('drills', 'slots'))
+    for number, original in tools.items():
+        tool = deepcopy(original)
+        tool['tooldia'] = table_diameter(tool['tooldia'], **precision)
+        if with_ids:
+            for kind in ('drills', 'slots'):
+                count = len(tool.get(kind) or [])
+                ids = list(tool.get(kind + '_to') or [])[:count]
+                tool[kind + '_to'] = ids + [0] * (count - len(ids))
+        target = next((t for t in result.values() if same_tool_diameter(t['tooldia'], tool['tooldia'], **precision)
+                       and same_tool_properties(t, tool)), None)
+        if target is None:
+            result[number] = tool
+            continue
+        if tool.get('_2sided_generated'):
+            offset = len(target.get('drills') or [])
+            target.setdefault('_2sided_generated', []).extend(offset + i for i in tool['_2sided_generated'])
+        for key in ('drills', 'slots', 'drills_to', 'slots_to', 'solid_geometry'):
+            if tool.get(key):
+                target.setdefault(key, []).extend(tool[key])
+    return result
 
 
 def hole_ids(tool, kind):
@@ -181,7 +209,7 @@ class Excellon(Geometry):
 
         # Trailing "T" or leading "L" (default)
         # self.zeros = "T"
-        self.zeros = zeros or self.defaults["zeros"]
+        self.zeros = self.defaults['zeros'] if zeros is None else zeros
         self.zeros_found = deepcopy(self.zeros)
 
         # this will serve as a default if the Excellon file has no info regarding of tool diameters (this info may be
@@ -191,11 +219,14 @@ class Excellon(Geometry):
         self.diameterless = False
 
         # Excellon format
-        self.excellon_format_upper_in = excellon_format_upper_in or self.defaults["excellon_format_upper_in"]
-        self.excellon_format_lower_in = excellon_format_lower_in or self.defaults["excellon_format_lower_in"]
-        self.excellon_format_upper_mm = excellon_format_upper_mm or self.defaults["excellon_format_upper_mm"]
-        self.excellon_format_lower_mm = excellon_format_lower_mm or self.defaults["excellon_format_lower_mm"]
-        self.excellon_units = excellon_units or self.defaults["excellon_units"]
+        def format_option(key, override):
+            return self._app_option(key) if override is None else override
+
+        self.excellon_format_upper_in = format_option('excellon_format_upper_in', excellon_format_upper_in)
+        self.excellon_format_lower_in = format_option('excellon_format_lower_in', excellon_format_lower_in)
+        self.excellon_format_upper_mm = format_option('excellon_format_upper_mm', excellon_format_upper_mm)
+        self.excellon_format_lower_mm = format_option('excellon_format_lower_mm', excellon_format_lower_mm)
+        self.excellon_units = format_option('excellon_units', excellon_units)
         self.excellon_units_found = None
 
         # detected Excellon format is stored here:
@@ -1215,20 +1246,7 @@ class Excellon(Geometry):
         Tools with the same diameter (and the same plated flag) become one tool: the one with the lowest number,
         with the drills and the slots of all of them.
         """
-        keepers = {}
-        for key in sorted(self.tools):
-            tool = self.tools[key]
-            signature = (round(tool['tooldia'], 6), tool.get('plated'))
-            keeper = keepers.get(signature)
-            if keeper is None:
-                keepers[signature] = key
-                continue
-            self.tools[keeper]['drills'].extend(tool['drills'])
-            self.tools[keeper]['slots'].extend(tool['slots'])
-            for key_to in ('drills_to', 'slots_to'):
-                if key_to in self.tools[keeper] and key_to in tool:
-                    self.tools[keeper][key_to].extend(tool[key_to])
-            del self.tools[key]
+        self.tools = fuse_tool_records(dict(sorted(self.tools.items())), units=self.units, decimals=6)
 
     def parse_number(self, number_str):
         """

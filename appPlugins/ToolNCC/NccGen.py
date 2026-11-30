@@ -15,16 +15,16 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
-from camlib import grace, residual_cleanup, object_circle_steps, clearing_simplification, \
-    project_units, clearing_error, crosshatch_angle
+from camlib import app_option, grace, residual_cleanup, object_circle_steps, clearing_simplification, \
+    project_units, clearing_error, crosshatch_angle, clearing_metric_geometry, clearing_inch_geometry
 from appParsers.feature_access import fused_solid
 from appCommon.SafeEval import safe_eval
-from appCommon.units_registry import convert_options
 from appPlugins.ToolNCC import NccModel
 from appPlugins.Common.clearing import regions
 from appPlugins.Common.clearing.job import (
     ClearingJob, MainThreadCall, NCC_GUI, NCC_TCL, clear_temp_shapes, stock_is_left)
 from appPlugins.Common.clearing.params import (
+    clearing_diameter, project_tool_data, selected_specs,
     JobSpec, SourceSnapshot, copy_geometry, distinct_zones, freeze_options, object_zones, tool_spec,
     tool_direction)
 from appObjects.ProjectContext import unique_name
@@ -120,18 +120,7 @@ class NccGen:
 
     def _option(self, key, fallback=None):
         """The option of the project, else the application default, else the factory default, else fallback."""
-        value = self.app.options.get(key, None)
-        if value is not None:
-            return value
-        value = self.app.defaults.get(key, None)
-        if value is None:
-            value = self.app.defaults.factory_defaults.get(key, None)
-        if value is None:
-            return fallback
-        units = project_units(self.app)
-        if units == 'MM':
-            return value
-        return convert_options({key: value}, 'MM', units).get(key, value)
+        return app_option(self.app, key, fallback)
 
     def _circle_steps_for(self, kind, radius=None):
         """
@@ -164,13 +153,7 @@ class NccGen:
         self.check_validity = bool(self.ui.valid_cb.get_value())
         self.parent_tool.clear_preview()
 
-        prog_plot = True if self.app.options.get(
-            "tools_ncc_plotting",
-            self.app.defaults.get(
-                "tools_ncc_plotting",
-                self.app.defaults.factory_defaults.get("tools_ncc_plotting")
-            )
-        ) == 'progressive' else False
+        prog_plot = self._option('tools_ncc_plotting') == 'progressive'
         if prog_plot:
             self.temp_shapes.clear(update=True)
 
@@ -252,22 +235,26 @@ class NccGen:
         table_items = self.ui.tools_table.selectedItems()
         sel_rows = {t.row() for t in table_items}
         if len(sel_rows) > 0:
-            for row in sel_rows:
-                # try to convert comma to decimal point. if it's still not working error message and return
+            for row in sorted(sel_rows):
+                # the exact stored diameter, not the rounded text the table shows
+                uid_item = self.ui.tools_table.item(row, 3)
                 try:
-                    self.tooldia = float(self.ui.tools_table.item(row, 1).text().replace(',', '.'))
-                except ValueError:
-                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
+                    uid = int(uid_item.text()) if uid_item is not None else None
+                except (TypeError, ValueError):
+                    uid = None
+                tool = self.ncc_tools.get(uid) if uid is not None else None
+                if tool is None or clearing_diameter(self.app, tool.get('tooldia')) is None:
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Selected tool row is missing."))
                     continue
+                self.tooldia = float(tool['tooldia'])
+                selected = tool_spec(uid, self.tooldia, tool['data'], 'tools_ncc_', 'offset_value')
 
                 # find out which tools are for isolation and which are for copper clearing
-                for uid_k, uid_v in self.ncc_tools.items():
-                    if round(uid_v['tooldia'], self.decimals) == round(self.tooldia, self.decimals):
-                        if uid_v['data']['tools_ncc_operation'] == "iso":
-                            self.iso_dia_list.append(self.tooldia)
-                        else:
-                            self.ncc_dia_list.append(self.tooldia)
-            return True
+                if tool['data']['tools_ncc_operation'] == "iso":
+                    self.iso_dia_list.append(selected)
+                else:
+                    self.ncc_dia_list.append(selected)
+            return bool(self.iso_dia_list or self.ncc_dia_list)
         self.app.inform.emit('[ERROR_NOTCL] %s' % _("There are no tools selected in the Tool Table."))
         return False
 
@@ -389,8 +376,15 @@ class NccGen:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The reference object type is not supported."))
             return 'fail'
         try:
+            # Mitred joins on short Gerber edges amplify even unit-conversion roundoff.
+            inches = project_units(self.app) == 'IN'
+            if inches:
+                clipping_region = clearing_metric_geometry(clipping_region)
+                margin *= 25.4
             result = regions.apply_margin(
                 clipping_region, box_kind, clipping_type, margin, lambda: NccGen._check_abort(self))
+            if inches and result is not None:
+                result = clearing_inch_geometry(result)
         except grace:
             raise
         except Exception as err:
@@ -421,9 +415,7 @@ class NccGen:
             isolation = []
             milling_type = None
         elif cleared_object.kind == 'gerber':
-            buffering_off = not iso_tooldia and self.app.options.get(
-                'gerber_buffering', self.app.defaults.get(
-                    'gerber_buffering', self.app.defaults.factory_defaults.get('gerber_buffering'))) == 'no'
+            buffering_off = not iso_tooldia and self._option('gerber_buffering') == 'no'
             geometry = ncc_gerber_copper(cleared_object, 1e-9 if buffering_off and not iso_tooldia else None)
             isolation = iso_tooldia or []
             milling_type = (geo_obj['milling_type'] if isinstance(geo_obj, dict)
@@ -599,8 +591,9 @@ class NccGen:
         tools = NccModel.copy_tools(tools)
         if mill_data:
             for value in tools.values():
-                value['data'].update(mill_data)
+                value['data'] = {**mill_data, **value['data']}
         for value in tools.values():
+            value['data'] = project_tool_data(value['data'])
             # the G-code keeps the cut direction of the clearing: no reversal of a path
             if tool_direction(value['data'], 'tools_ncc_') != 'none':
                 value['data']['tools_mill_keep_direction'] = True
@@ -642,7 +635,7 @@ class NccGen:
                 "Check validity is skipped: the source is not a Gerber object."))
             return False
         level, gap, too_big, note = NccModel.check_tools_fit(
-            getattr(source, 'tools', {}), clear_diameters, iso_diameters, self.decimals)
+            getattr(source, 'tools', {}), clear_diameters, iso_diameters, self.decimals, project_units(self.app))
         if note:
             self.app.inform.emit('[WARNING_NOTCL] %s %s' % (note, _("Check validity is skipped.")))
             return False
@@ -661,12 +654,7 @@ class NccGen:
         return False
 
     def _tool_specs(self, tool_settings, diameters):
-        specs = []
-        for diameter in diameters:
-            uid = NccModel.tool_uid(tool_settings, diameter, self.decimals)
-            if uid is not None:
-                specs.append(tool_spec(uid, diameter, tool_settings[uid]['data'], 'tools_ncc_', 'offset_value'))
-        return specs
+        return selected_specs(diameters, tool_settings, 'tools_ncc_', 'offset_value')
 
     def _mill_data(self):
         """The NCC preferences for Cut Z and the V-tip go to the output tools, like in the Isolation plugin."""
@@ -714,21 +702,21 @@ class NccGen:
         has_offset = self.ui.rest_offset_choice_cb.get_value() if rest else False
         offset = self.ui.rest_offset_entry.get_value() if rest else 0.0
         milling_type = self.ui.milling_type_radio.get_value() if iso_tooldia_list else None
-        prog_plot = self.app.options.get('tools_ncc_plotting', self.app.defaults.get(
-            'tools_ncc_plotting', self.app.defaults.factory_defaults.get('tools_ncc_plotting'))) == 'progressive'
+        prog_plot = self._option('tools_ncc_plotting') == 'progressive'
         mill_data = self._mill_data()
         storage = tools_storage if tools_storage is not None else self.ncc_tools
         # the job reads these copies: the table may be rebuilt while it waits or runs
         snapshot = NccModel.copy_tools(storage)
         tool_settings = NccModel.copy_tools(self.ncc_tools)
-        diameters = list(clear_tooldia_list)
-        if not diameters:
+        specs = self._tool_specs(tool_settings, clear_tooldia_list)
+        iso_tools = self._tool_specs(tool_settings, iso_tooldia_list)
+        if not specs:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Failed."))
             return 'fail'
         if rest or order == 2:
-            diameters.sort(reverse=True)
+            specs.sort(key=lambda tool: tool.dia, reverse=True)
         elif order == 1:
-            diameters.sort()
+            specs.sort(key=lambda tool: tool.dia)
         # the option of the panel is on: this source is limited by its own zones only (not by the ones of the other
         # sources of an "All selected objects" run)
         own = self.parent_tool.zones.zones_of_source(cleared_object)
@@ -736,14 +724,15 @@ class NccGen:
         exclusion = unary_union(zones) if zones else None
         name = outname if outname is not None else self.obj_name + '_ncc'
         return self._ncc_spec(
-            freeze_options(self.app), tools=self._tool_specs(tool_settings, diameters), rest=bool(rest),
+            freeze_options(self.app), tools=specs, rest=bool(rest),
             order=order, selection={0: 'all', 1: 'area', 2: 'reference', 3: 'click'}.get(clipping_type, 'all'),
             margin=margin, points=tuple(tuple(point) for point in click_points or ()) or None,
             simplification=tolerance, plot=True, outname=name, areas=copy_geometry(areas_to_clear),
             exclusion=exclusion, exclusion_zones=tuple(zones), source=SourceSnapshot.of(cleared_object),
             origin=cleared_object,
             reference_source=SourceSnapshot.of(sel_obj), storage=snapshot, tool_table=tool_settings,
-            diameters=tuple(diameters), iso_diameters=tuple(iso_tooldia_list), milling_type=milling_type,
+            diameters=tuple(t.dia for t in specs), iso_diameters=tuple(t.dia for t in iso_tools),
+            iso_tools=tuple(iso_tools), milling_type=milling_type,
             has_offset=has_offset, offset=offset, check_validity=check_validity,
             prog_plot=prog_plot, mill_data=mill_data)
 
@@ -798,11 +787,9 @@ class NccGen:
         prepared = {}
         areas = {}
         warning = 0
-        for diameter in diameters:
+        for tool in spec.tools:
             NccGen._process_events_and_check_abort(self)
-            uid = NccModel.tool_uid(tool_settings, diameter, self.decimals)
-            if uid is None:
-                continue
+            uid = tool.uid
             data = tool_settings[uid]['data']
             use_offset = spec.has_offset if rest else data['tools_ncc_offset_choice']
             distance = spec.offset if rest else float(data['tools_ncc_offset_value'])
@@ -810,7 +797,7 @@ class NccGen:
             if key not in prepared:
                 prepared[key] = self.compute_area_to_clear(
                     name=name, cleared_object=cleared_object, geo_obj=staged,
-                    iso_tooldia=list(spec.iso_diameters), has_offset=use_offset, offset=distance,
+                    iso_tooldia=spec.iso_tools, has_offset=use_offset, offset=distance,
                     margin=spec.margin, clipping_region=boundary, tools_storage=snapshot, exclusion=spec.exclusion)
             areas[uid], warning = prepared[key]
             if rest and isinstance(areas[uid], str):
@@ -818,7 +805,7 @@ class NccGen:
         if areas and all(isinstance(area, str) for area in areas.values()):
             return 'fail'
         generated, domains, residual, failed, last = NccModel.generate_tools(
-            'rest' if rest else 'normal', tool_settings, snapshot, diameters, areas,
+            'rest' if rest else 'normal', tool_settings, snapshot, spec.tools, areas,
             name, self.decimals, self.circle_steps, self.clear_polygon_worker,
             lambda: NccGen._process_events_and_check_abort(self),
             self.app.proc_container.update_view_text,
@@ -826,7 +813,7 @@ class NccGen:
             clearing_error=clearing_error(self.app),
             tool_progress=lambda diameter: self._tool_progress(diameter, spec.units))
         if not rest:
-            self._warn_unused_tools(tool_settings, diameters, generated)
+            self._warn_unused_tools(tool_settings, spec.tools, generated)
         generated, cleanup_residual, cleanup_diameter = self._cleanup_result(
             snapshot, generated, domains, name, cleared_object)
         if spec.prog_plot:
@@ -873,16 +860,22 @@ class NccGen:
         values on top. The tool table of the plugin is never read.
         """
         base = dict(freeze_options(self.app))
+        # Tcl constructs its rows from preferences; the generic milling depth is not a row override.
+        cutz = self._option('tools_ncc_cutz')
+        if cutz is not None:
+            base['tools_mill_cutz'] = cutz
         base.update(values)
-        base.pop('global_default_units', None)
+        base = project_tool_data(base)
         base.update(name=outname, plot=plot, seg_x=self._option('geometry_seg_x'),
                     seg_y=self._option('geometry_seg_y'))
-        in_inches = project_units(self.app) == 'IN'
         rows = {}
         for uid, (dia, operation) in enumerate(
                 [(dia, 'clear') for dia in diameters] + [(dia, 'iso') for dia in iso_diameters], 1):
             data = dict(base)
-            tool_dia = dia if in_inches else round(dia, self.decimals)
+            tool_dia = clearing_diameter(self.app, dia)
+            if tool_dia is None:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
+                continue
             data.update(tooldia=tool_dia, tools_ncc_operation=operation)
             rows[uid] = {'tooldia': tool_dia, 'data': data, 'solid_geometry': []}
         return rows
@@ -982,16 +975,23 @@ class NccGen:
         if angle is not None:
             values['tools_ncc_crosshatch_angle'] = angle
         rows = self._tcl_rows(diameters, list(iso_tooldia or ()), name, bool(plot), **values)
+        clear_specs, iso_specs = [], []
+        for uid, row in rows.items():
+            specs = iso_specs if row['data']['tools_ncc_operation'] == 'iso' else clear_specs
+            specs.append(tool_spec(uid, row['tooldia'], row['data'], 'tools_ncc_', 'offset_value'))
+        if not clear_specs:
+            return 'fail'
         # a script: the ones of its -exclude, and the zones stored on the cleared object with -use_zones
         zones = distinct_zones((object_zones(ncc_obj, 'ncc') if use_zones else []) + list(exclusion_areas or []))
         exclusion = unary_union(zones) if zones else None
         return self._ncc_spec(
-            freeze_options(self.app), tools=self._tool_specs(rows, diameters), rest=rest, order=order,
+            freeze_options(self.app), tools=clear_specs, rest=rest, order=order,
             selection={0: 'all', 1: 'area', 2: 'reference', 3: 'click'}[select_method], margin=margin,
             points=tuple(tuple(point) for point in click_points or ()) or None, simplification=simplify_tol, plot=bool(plot), outname=name, areas=copy_geometry(areas_to_clear_list),
             exclusion=exclusion, exclusion_zones=tuple(zones), source=SourceSnapshot.of(ncc_obj), origin=ncc_obj,
             reference_source=SourceSnapshot.of(reference), storage=NccModel.copy_tools(rows), tool_table=rows,
-            diameters=tuple(diameters), iso_diameters=tuple(iso_tooldia or ()), milling_type=milling_type,
+            diameters=tuple(t.dia for t in clear_specs), iso_diameters=tuple(t.dia for t in iso_specs),
+            iso_tools=tuple(iso_specs), milling_type=milling_type,
             has_offset=has_offset, offset=offset, prog_plot=False,
             mill_data=self._mill_data())
 
@@ -1044,8 +1044,8 @@ class NccGen:
         return ClearingJob(self, NCC_TCL).run(spec, run_threaded)
 
     def _warn_unused_tools(self, tool_settings, diameters, generated):
-        for diameter in diameters:
-            uid = NccModel.tool_uid(tool_settings, diameter, self.decimals)
+        for tool in diameters:
+            uid = tool.uid
             if uid is not None and uid not in generated:
                 self.app.inform.emit('[WARNING_NOTCL] %s %s: %s %s: %s' % (
                     _("Could not use the tool for copper clear."), _("Tool"), str(uid),

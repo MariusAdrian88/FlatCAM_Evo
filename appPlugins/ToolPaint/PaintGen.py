@@ -35,13 +35,14 @@ from camlib import (
     clearing_error,
     project_units,
 )
-from defaults import AppDefaults
+from camlib import app_option
 from appParsers.feature_access import fused_solid
 from appCommon.SafeEval import safe_eval
 from appPlugins.ToolPaint import PaintModel
 from appPlugins.Common.clearing import regions
 from appPlugins.Common.clearing.job import ClearingJob, MainThreadCall as _MainThreadCall, PAINT, stock_is_left
 from appPlugins.Common.clearing.params import (
+    clearing_diameter, project_tool_data, selected_specs,
     JobSpec, SourceSnapshot, copy_geometry, distinct_zones, freeze_options, object_zones, tool_spec,
     tool_direction)
 
@@ -140,8 +141,7 @@ class PaintGen:
     temp_shapes = _live_state('temp_shapes')
 
     def _option(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     def _ui_value(self, widget_name, option_key):
         """The value of a form widget, or the application option when there is no form (headless / Tcl)."""
@@ -155,15 +155,11 @@ class PaintGen:
         """
 
         self.app.defaults.report_usage("on_paint_button_click")
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         self.parent_tool.end_selection()
         self.parent_tool.clear_preview()
 
-        prog_plot = True if self.app.options.get(
-            "tools_paint_plotting",
-            app_defaults.get("tools_paint_plotting", AppDefaults.factory_defaults.get("tools_paint_plotting"))
-        ) == 'progressive' else False
+        prog_plot = self._option('tools_paint_plotting') == 'progressive'
         if prog_plot:
             self.temp_shapes.clear(update=True)
 
@@ -204,16 +200,11 @@ class PaintGen:
         table_items = self.ui.tools_table.selectedItems()
         sel_rows = {t.row() for t in table_items}
         if len(sel_rows) > 0:
-            for row in sel_rows:
-                try:
-                    self.tooldia = float(self.ui.tools_table.item(row, 1).text())
-                except ValueError:
-                    # try to convert comma to decimal point. if it's still not working error message and return
-                    try:
-                        self.tooldia = float(self.ui.tools_table.item(row, 1).text().replace(',', '.'))
-                    except ValueError:
-                        self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
-                        continue
+            for row in sorted(sel_rows):
+                self.tooldia = self._row_diameter(row)
+                if self.tooldia is None:
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
+                    continue
                 self.tooldia_list.append(self.tooldia)
         else:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("There are no tools selected in the Tool Table."))
@@ -380,11 +371,13 @@ class PaintGen:
         options = freeze_options(self.app)
         units = self.app.units
         app_units = getattr(self.app, 'app_units', units)
-        specs = []
-        for diameter in sorted_paint_tools:
-            uid = self._find_tool_uid(diameter, params.tools_storage)
-            if uid is not None:
-                specs.append(tool_spec(uid, diameter, params.tools_storage[uid]['data'], 'tools_paint_', 'offset'))
+        specs = selected_specs(sorted_paint_tools, params.tools_storage, 'tools_paint_', 'offset')
+        if any(clearing_diameter(self.app, tool.dia) is None for tool in specs):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
+            return 'fail'
+        if len(specs) != len(sorted_paint_tools):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Selected tool row is missing."))
+            return 'fail'
         if extra is GUI_ZONES:
             # the panel option is on: each painted object is limited by its own zones only
             zones = self.parent_tool.zones.zones_of_source(painted_object)
@@ -401,8 +394,9 @@ class PaintGen:
             simplification=params.simplification_value, plot=plot, outname=params.output_object_name,
             options=options, source=SourceSnapshot.of(painted_object),
             origin=painted_object, selection_fn=geometry if callable(geometry) else None,
-            geometry=None if callable(geometry) else copy_geometry(geometry), storage=params.tools_storage,
-            diameters=tuple(sorted_paint_tools), check_validity=check_valid, prog_plot=params.prog_plot,
+            geometry=None if callable(geometry) else copy_geometry(geometry),
+            storage={tool.uid: params.tools_storage[tool.uid] for tool in specs},
+            diameters=tuple(t.dia for t in specs), check_validity=check_valid, prog_plot=params.prog_plot,
             decimals=self.decimals, units=units, app_units=app_units, method=params.paint_method,
             method_explicit=params.paint_method_explicit, rest_offset=params.rest_offset)
 
@@ -429,7 +423,7 @@ class PaintGen:
                 self.app.inform.emit('[WARNING] %s' % _('No polygon found.'))
                 self._failure_reported = True
                 return False, None
-        if spec.check_validity and self._tools_do_not_fit(selected, list(spec.diameters), params):
+        if spec.check_validity and self._tools_do_not_fit(selected, spec.tools, params):
             self._failure_reported = True
             return False, None
         return True, selected
@@ -443,7 +437,7 @@ class PaintGen:
         if isinstance(obj_options, dict):
             obj_options['source_operation'] = 'paint'
         worker = self._generate_rest_paint_worker if spec.rest else self._generate_paint_worker
-        return worker(output, app_obj, self._job_params, list(spec.diameters), prepared, spec.source, spec.plot)
+        return worker(output, app_obj, self._job_params, spec.tools, prepared, spec.source, spec.plot)
 
     def paint_handler(
             self,
@@ -499,16 +493,8 @@ class PaintGen:
         them (after the offset). Runs in the job, before the generation.
         :return: True if the run has to stop (no tool fits inside any selected polygon)
         """
-        offsets = {}
-        for dia in diameters:
-            if params.rest_machining_choice:
-                # rest machining buffers the selection once, by the rest offset
-                offsets[dia] = params.rest_offset
-                continue
-            uid = self._find_tool_uid(dia, params.tools_storage)
-            data = params.tools_storage[uid]['data'] if uid is not None else {}
-            offsets[dia] = float(data.get('tools_paint_offset', 0.0))
-        level, narrow, unused = PaintModel.check_tools_fit(selected, diameters, offsets)
+        offsets = [params.rest_offset if params.rest_machining_choice else t.offset for t in diameters]
+        level, narrow, unused = PaintModel.check_tools_fit(selected, [t.dia for t in diameters], offsets)
         if level == 'error':
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "Check validity: no tool fits inside the polygons to paint."))
@@ -565,20 +551,27 @@ class PaintGen:
         else:
             table = getattr(self.ui, 'tools_table', None) if self.ui is not None else None
             sel_rows = {t.row() for t in table.selectedItems()} if table is not None else set()
-            for row in sel_rows:
-                try:
-                    self.tooldia = float(self.ui.tools_table.item(row, 1).text())
-                except ValueError:
-                    try:
-                        self.tooldia = float(self.ui.tools_table.item(row, 1).text().replace(',', '.'))
-                    except ValueError:
-                        self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
-                        continue
+            for row in sorted(sel_rows):
+                self.tooldia = self._row_diameter(row)
+                if self.tooldia is None:
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
+                    continue
                 sorted_paint_tools.append(self.tooldia)
             if not sorted_paint_tools:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("There are no tools selected in the Tool Table."))
                 return 'fail'
         return sorted_paint_tools
+
+    def _row_diameter(self, row):
+        """The exact stored diameter of a table row, not the rounded text the table shows."""
+        uid_item = self.ui.tools_table.item(row, 3)
+        uid = int(uid_item.text()) if uid_item is not None and uid_item.text() else None
+        tools = getattr(self, 'paint_tools', None)
+        if tools is None:
+            tools = getattr(self.parent_tool, 'paint_tools', None) or {}
+        if uid is not None and uid in tools:
+            return tool_spec(uid, tools[uid]['tooldia'], tools[uid]['data'], 'tools_paint_', 'offset')
+        return None
 
     def _find_tool_uid(self, tool_dia, tools_storage):
         return PaintModel.find_tool_uid(tool_dia, tools_storage, self.decimals)
@@ -751,7 +744,7 @@ class PaintGen:
 
         try:
             common = dict(check_abort=self._check_abort, progress=self._update_progress, tool_started=self._tool_started,
-                          find_uid=self._find_tool_uid, get_params=self._get_tool_params,
+                          get_params=self._get_tool_params,
                           buffer=self._buffer_geometry, simplify=self._simplify_geometry,
                           # a simplified path and the rest stock keep the Clearing Error of the Preferences, or
                           # the error of the circle steps of the tool
@@ -796,6 +789,7 @@ class PaintGen:
             self._enforce_exclusion(finished['output_tools'] if rest else tools, painted_object)
             output.tools = finished['output_tools'] if rest else dict(tools)
             for tool in output.tools.values():
+                tool['data'] = project_tool_data(tool['data'])
                 tool['data']['output_object_name'] = params.output_object_name
                 # the G-code keeps the cut direction of the clearing (the laser lines have none)
                 if (tool_direction(tool['data'], 'tools_paint_') != 'none' and self._tool_method(
@@ -857,7 +851,7 @@ class PaintGen:
 
         return PaintModel.final_cleanup(
             geometry, tools, output_tools, diameters, self.decimals, process_polygon, cleanup,
-            rest_offset=rest_offset, check_abort=self._check_abort, find_uid=self._find_tool_uid,
+            rest_offset=rest_offset, check_abort=self._check_abort,
             get_params=self._get_tool_params, buffer=self._buffer_geometry)
 
     @staticmethod

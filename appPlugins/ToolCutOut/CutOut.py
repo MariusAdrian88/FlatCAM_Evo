@@ -17,6 +17,7 @@ from appPlugins.ToolCutOut.CutOutGen import (
 )
 from appDatabase import load_tools_database, tools_database_error_message
 from defaults import AppDefaults
+from camlib import app_option
 from camlib import deepcopy_keep_geometry
 
 import math
@@ -37,6 +38,32 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
+from appCommon.tool_diameter import table_diameter
+
+
+def _cutter_diameter(entry, stored, units='MM', decimals=4):
+    displayed = entry.get_value()
+    if units == 'IN' and stored is not None and hasattr(entry, 'decimals') and displayed == round(float(stored), entry.decimals()):
+        return float(stored)
+    return table_diameter(displayed, units=units, decimals=decimals)
+
+
+def _complete_db_settings(app, data, selected):
+    # Library cutters use the milling depth controls; don't replace an explicit
+    # CutOut depth with a preference when a sparse record omits the milling key.
+    for cutout, mill in (('tools_cutout_z', 'tools_mill_cutz'),
+                         ('tools_cutout_mdepth', 'tools_mill_multidepth'),
+                         ('tools_cutout_depthperpass', 'tools_mill_depthperpass')):
+        if mill in selected:
+            data[cutout] = data[mill]
+        elif cutout not in selected:
+            data[cutout] = data[mill] if mill in data else app_option(app, mill)
+
+    for key in AppDefaults.factory_defaults:
+        if key.startswith('tools_cutout_') and key not in data:
+            data[key] = app_option(app, key)
+
+
 class CutOut(AppTool):
 
     def __init__(self, app):
@@ -45,7 +72,6 @@ class CutOut(AppTool):
         self.app = app
         self.canvas = app.plotcanvas
         self.decimals = self.app.decimals
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         # #############################################################################
         # ######################### Tool GUI ##########################################
@@ -81,14 +107,10 @@ class CutOut(AppTool):
         self.default_data = {}
 
         # store the current cursor type to be restored after manual geo
-        self.old_cursor_type = self.app.options.get(
-            "global_cursor_type", app_defaults.get(
-                "global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+        self.old_cursor_type = app_option(self.app, 'global_cursor_type')
 
         # store the current selection shape status to be restored after manual geo
-        self.old_selection_state = self.app.options.get(
-            "global_selection_shape", app_defaults.get(
-                "global_selection_shape", AppDefaults.factory_defaults.get("global_selection_shape")))
+        self.old_selection_state = app_option(self.app, 'global_selection_shape')
 
         # store original geometry for manual cutout
         self.manual_solid_geo = None
@@ -304,30 +326,21 @@ class CutOut(AppTool):
 
         # init the working variables
         self.default_data.clear()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         kind = 'geometry'
-        for option in self.app.options:
+        for option in set(self.app.options).union(k for k in AppDefaults.factory_defaults if k.startswith('tools_cutout_')):
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.default_data[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[oname] = app_option(self.app, option)
 
             if option.find('tools_') == 0:
-                self.default_data[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[option] = app_option(self.app, option)
 
-        self.ui.gaptype_combo.set_value(self.app.options.get(
-            "tools_cutout_gap_type",
-            app_defaults.get("tools_cutout_gap_type", AppDefaults.factory_defaults.get("tools_cutout_gap_type"))))
+        self.ui.gaptype_combo.set_value(app_option(self.app, 'tools_cutout_gap_type'))
         self.ui.on_gap_type_radio(self.ui.gaptype_combo.get_value())
 
         # add a default tool
-        self.ui.dia.set_value(float(self.app.options.get(
-            "tools_cutout_tooldia",
-            app_defaults.get("tools_cutout_tooldia", AppDefaults.factory_defaults.get("tools_cutout_tooldia")))))
-        tool_dia = float(self.app.options.get(
-            "tools_cutout_tooldia",
-            app_defaults.get("tools_cutout_tooldia", AppDefaults.factory_defaults.get("tools_cutout_tooldia"))))
+        tool_dia = float(app_option(self.app, 'tools_cutout_tooldia'))
+        self.ui.dia.set_value(tool_dia)
         self.on_tool_add(custom_dia=tool_dia)
 
         # set as default the automatic adding of gaps
@@ -338,28 +351,19 @@ class CutOut(AppTool):
         self.on_cutout_shape_changed(self.ui.cutout_shape_cb.get_value())
 
         # the inner contours: the mark is off, the other two come from the preferences
-        self.ui.inner_cb.set_value(bool(self.app.options.get(
-            "tools_cutout_inner", app_defaults.get("tools_cutout_inner", False))))
-        self.ui.inner_gaps_cb.set_value(bool(self.app.options.get(
-            "tools_cutout_inner_gaps", app_defaults.get("tools_cutout_inner_gaps", False))))
+        self.ui.inner_cb.set_value(bool(app_option(self.app, 'tools_cutout_inner', False)))
+        self.ui.inner_gaps_cb.set_value(bool(app_option(self.app, 'tools_cutout_inner_gaps', False)))
         self.reset_outline_mark()
         if len(sel_list) == 1:
             self.apply_outline_mark(active.obj_options['name'])
 
         # set the Cut By Drilling parameters
-        self.ui.drill_dia_entry.set_value(float(self.app.options.get(
-            "tools_cutout_drill_dia",
-            app_defaults.get("tools_cutout_drill_dia", AppDefaults.factory_defaults.get("tools_cutout_drill_dia")))))
-        self.ui.drill_pitch_entry.set_value(float(self.app.options.get(
-            "tools_cutout_drill_pitch",
-            app_defaults.get("tools_cutout_drill_pitch", AppDefaults.factory_defaults.get("tools_cutout_drill_pitch")))))
-        self.ui.drill_margin_entry.set_value(float(self.app.options.get(
-            "tools_cutout_drill_margin",
-            app_defaults.get("tools_cutout_drill_margin", AppDefaults.factory_defaults.get("tools_cutout_drill_margin")))))
+        self.ui.drill_dia_entry.set_value(float(app_option(self.app, 'tools_cutout_drill_dia')))
+        self.ui.drill_pitch_entry.set_value(float(app_option(self.app, 'tools_cutout_drill_pitch')))
+        self.ui.drill_margin_entry.set_value(float(app_option(self.app, 'tools_cutout_drill_margin')))
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
     def change_level(self, level):
@@ -377,7 +381,6 @@ class CutOut(AppTool):
         self.on_level_changed(self.ui.level.isChecked())
 
     def on_level_changed(self, checked):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         if not checked:
             # Beginner level hides the gap type and the convex shape: use the basic values, keep the user's ones
@@ -391,12 +394,8 @@ class CutOut(AppTool):
                 tool_data = self.cut_tool_dict['data']
                 gap_type, convex = tool_data['tools_cutout_gap_type'], tool_data['tools_cutout_convexshape']
             else:
-                gap_type = self.app.options.get(
-                    "tools_cutout_gap_type",
-                    app_defaults.get("tools_cutout_gap_type", AppDefaults.factory_defaults.get("tools_cutout_gap_type")))
-                convex = self.app.options.get(
-                    "tools_cutout_convexshape",
-                    app_defaults.get("tools_cutout_convexshape", AppDefaults.factory_defaults.get("tools_cutout_convexshape")))
+                gap_type = app_option(self.app, 'tools_cutout_gap_type')
+                convex = app_option(self.app, 'tools_cutout_convexshape')
             self._advanced_values = None
 
         self.ui.on_level_changed(checked)
@@ -406,10 +405,11 @@ class CutOut(AppTool):
 
     def update_ui(self, tool_dict):
         self._advanced_values = None
-        self.ui.obj_kind_combo.set_value(self.default_data["tools_cutout_kind"])
-        self.ui.big_cursor_cb.set_value(self.default_data['tools_cutout_big_cursor'])
+        self.ui.obj_kind_combo.set_value(tool_dict["tools_cutout_kind"])
+        self.ui.big_cursor_cb.set_value(tool_dict['tools_cutout_big_cursor'])
 
         # Entries that may be updated from database
+        self.ui.dia.set_value(float(self.cut_tool_dict['tooldia']))
         self.ui.margin.set_value(float(tool_dict["tools_cutout_margin"]))
         self.ui.gapsize.set_value(float(tool_dict["tools_cutout_gapsize"]))
         self.ui.gaptype_combo.set_value(tool_dict["tools_cutout_gap_type"])
@@ -435,28 +435,23 @@ class CutOut(AppTool):
     def on_tool_add(self, custom_dia=None):
         self.blockSignals(True)
 
-        filename = self.app.tools_database_path()
-
         new_tools_dict = deepcopy(self.default_data)
-        updated_tooldia = None
 
         # determine the new tool diameter
         if custom_dia is None:
-            tool_dia = self.ui.dia.get_value()
+            tool_dia = self._generation_diameter()
         else:
-            tool_dia = custom_dia
+            tool_dia = table_diameter(custom_dia, units=self.app.app_units, decimals=self.decimals)
 
-        if tool_dia is None or tool_dia == 0:
+        if not math.isfinite(tool_dia) or tool_dia == 0:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
                                                           "in Float format."))
             self.blockSignals(False)
             return
 
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-
         try:
-            tools_db_dict = load_tools_database(filename, self.app.options, target=6,
-                                               diameter=truncated_tooldia,
+            tools_db_dict = load_tools_database(self.app.tools_database_path(), self.app.options, target=6,
+                                               diameter=tool_dia,
                                                units=getattr(self.app, 'app_units', None))
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
@@ -467,14 +462,6 @@ class CutOut(AppTool):
             return
 
         tool_found = len(tools_db_dict)
-
-        # look in database tools
-        for db_tool, db_tool_val in tools_db_dict.items():
-            db_tooldia = db_tool_val['tooldia']
-            updated_tooldia = db_tooldia if db_tooldia != truncated_tooldia else None
-            for d in db_tool_val['data']:
-                if not d.startswith('tools_') or d.startswith(('tools_cutout_', 'tools_mill_')):
-                    new_tools_dict[d] = deepcopy(db_tool_val['data'][d])
 
         # test we found a suitable tool in Tools Database or if multiple ones
         if tool_found == 0:
@@ -490,13 +477,20 @@ class CutOut(AppTool):
             self.blockSignals(False)
             return
 
-        new_tools_dict["tools_cutout_z"] = deepcopy(new_tools_dict["tools_mill_cutz"])
-        new_tools_dict["tools_cutout_mdepth"] = deepcopy(new_tools_dict["tools_mill_multidepth"])
-        new_tools_dict["tools_cutout_depthperpass"] = deepcopy(new_tools_dict["tools_mill_depthperpass"])
+        record = next(iter(tools_db_dict.values()))
+        db_tooldia = table_diameter(record['tooldia'], units=self.app.app_units, decimals=self.decimals)
+        if not math.isfinite(db_tooldia) or db_tooldia == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a finite, non-zero tool diameter."))
+            self.blockSignals(False)
+            return
+        for key, value in record['data'].items():
+            if not key.startswith('tools_') or key.startswith(('tools_cutout_', 'tools_mill_')):
+                new_tools_dict[key] = deepcopy(value)
+        _complete_db_settings(self.app, new_tools_dict, record['data'])
 
-        new_tdia = deepcopy(updated_tooldia) if updated_tooldia is not None else deepcopy(truncated_tooldia)
+        new_tools_dict['tools_cutout_tooldia'] = db_tooldia
         self.cut_tool_dict.update({
-            'tooldia':          new_tdia,
+            'tooldia':          db_tooldia,
             'data':             deepcopy(new_tools_dict),
             'solid_geometry':   []
         })
@@ -508,24 +502,25 @@ class CutOut(AppTool):
 
     def on_tool_default_add(self, dia=None, muted=None):
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        dia = dia if dia else str(self.app.options.get(
-            "tools_cutout_tooldia",
-            app_defaults.get("tools_cutout_tooldia", AppDefaults.factory_defaults.get("tools_cutout_tooldia"))))
+        dia = dia if dia is not None else str(app_option(self.app, 'tools_cutout_tooldia'))
 
-        # init the working variables
+        dia = table_diameter(dia, units=self.app.app_units, decimals=self.decimals)
+        if not math.isfinite(dia) or dia == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a finite, non-zero tool diameter."))
+            return
+
+        # Project options can be sparse: update_ui needs the complete CutOut defaults.
         self.default_data.clear()
         kind = 'geometry'
-        for option in self.app.options:
+        for option in set(self.app.options).union(k for k in AppDefaults.factory_defaults if k.startswith('tools_cutout_')):
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.default_data[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[oname] = app_option(self.app, option)
 
             if option.find('tools_') == 0:
-                self.default_data[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[option] = app_option(self.app, option)
 
+        self.default_data['tools_cutout_tooldia'] = dia
         self.cut_tool_dict.update({
             'tooldia':          dia,
             'data':             deepcopy(self.default_data),
@@ -551,16 +546,17 @@ class CutOut(AppTool):
         data.update(deepcopy(tool['data']))
         tool_from_db['data'] = data
 
-        tool_from_db['data']["tools_cutout_tooldia"] = deepcopy(tool["tooldia"])
-        tool_from_db['data']["tools_cutout_z"] = deepcopy(tool_from_db['data']["tools_mill_cutz"])
-        tool_from_db['data']["tools_cutout_mdepth"] = deepcopy(tool_from_db['data']["tools_mill_multidepth"])
-        tool_from_db['data']["tools_cutout_depthperpass"] = deepcopy(tool_from_db['data']["tools_mill_depthperpass"])
+        dia = table_diameter(tool['tooldia'], units=self.app.app_units, decimals=self.decimals)
+        if not math.isfinite(dia) or dia == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a finite, non-zero tool diameter."))
+            return 'fail'
+        tool_from_db['tooldia'] = tool_from_db['data']['tools_cutout_tooldia'] = dia
+        _complete_db_settings(self.app, data, tool['data'])
 
         self.cut_tool_dict.update(tool_from_db)
         self.cut_tool_dict['solid_geometry'] = []
 
         self.update_ui(tool_from_db['data'])
-        self.ui.dia.set_value(float(tool_from_db['data']["tools_cutout_tooldia"]))
 
         self.app.inform.emit('[success] %s' % _("Tool updated from Tools Database."))
         return True
@@ -572,13 +568,14 @@ class CutOut(AppTool):
         :return: None
         """
 
-        tooldia = float(tool['tooldia'])
+        tooldia = table_diameter(tool['tooldia'], units=self.app.app_units, decimals=self.decimals)
+        if not math.isfinite(tooldia) or tooldia == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a finite, non-zero tool diameter."))
+            return 'fail'
 
-        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
-        truncated_tooldia = tooldia if self.app.app_units == 'IN' else self.app.dec_format(tooldia, self.decimals)
         self.cutout_tools.update({
             1: {
-                'tooldia':          truncated_tooldia,
+                'tooldia':          tooldia,
                 'data':             deepcopy(tool['data']),
                 'solid_geometry':   []
             }
@@ -614,6 +611,9 @@ class CutOut(AppTool):
         else:
             self.on_freeform_cutout()
 
+    def _generation_diameter(self):
+        return _cutter_diameter(self.ui.dia, self.cut_tool_dict.get('tooldia'), self.app.app_units, self.app.decimals)
+
     def on_freeform_cutout(self):
         self.app.log.debug("CutOut.on_freeform_cutout() is running....")
         name = self.ui.obj_combo.currentText()
@@ -631,7 +631,7 @@ class CutOut(AppTool):
                                  _("There is no object selected for Cutout.\nSelect one and try again."))
             return
 
-        cut_dia = self.ui.dia.get_value()
+        cut_dia = self._generation_diameter()
         if not math.isfinite(cut_dia) or cut_dia == 0:
             self.app.inform.emit('[WARNING_NOTCL] %s' %
                                  _("Tool Diameter is zero value. Change it to a positive real number."))
@@ -820,7 +820,7 @@ class CutOut(AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Object not found"), str(name)))
             return
 
-        cut_dia_val = float(self.ui.dia.get_value())
+        cut_dia_val = self._generation_diameter()
         if not math.isfinite(cut_dia_val) or cut_dia_val == 0:
             self.app.inform.emit('[ERROR_NOTCL] %s' %
                                  _("Tool Diameter is zero value. Change it to a positive real number."))
@@ -1067,7 +1067,7 @@ class CutOut(AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("No tool in the Geometry object."))
             return
 
-        self.cutting_dia = abs(self.ui.dia.get_value())
+        self.cutting_dia = abs(self._generation_diameter())
         if not math.isfinite(self.cutting_dia) or self.cutting_dia == 0:
             self.app.inform.emit('[ERROR_NOTCL] %s' %
                                  _("Tool Diameter is zero value. Change it to a positive real number."))
@@ -1148,16 +1148,10 @@ class CutOut(AppTool):
         self.mouse_events_connected = True
 
         if self.ui.big_cursor_cb.get_value():
-            app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-            self.old_cursor_type = self.app.options.get(
-                "global_cursor_type", app_defaults.get(
-                    "global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+            self.old_cursor_type = app_option(self.app, 'global_cursor_type')
             self.app.on_cursor_type(val="big")
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.old_selection_state = self.app.options.get(
-            "global_selection_shape", app_defaults.get(
-                "global_selection_shape", AppDefaults.factory_defaults.get("global_selection_shape")))
+        self.old_selection_state = app_option(self.app, 'global_selection_shape')
         self.app.options['global_selection_shape'] = False
         # disable the notebook until finished
         self.app.ui.notebook.setDisabled(True)
@@ -1181,10 +1175,11 @@ class CutOut(AppTool):
         snapped_pos = self.app.geo_editor.snap(click_pos[0], click_pos[1])
 
         try:
+            diameter = CutOut._generation_diameter(self)
             selected_path, gap_line, cut_poly = _manual_gap_geometry(
                 self.man_cutout_obj.tools[1]['solid_geometry'],
                 (snapped_pos[0], snapped_pos[1]),
-                self.ui.dia.get_value(),
+                diameter,
                 self.ui.gapsize.get_value())
         except ValueError as err:
             self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
@@ -1199,7 +1194,7 @@ class CutOut(AppTool):
             return
 
         try:
-            expected_gap_length = abs(float(self.ui.dia.get_value())) + float(self.ui.gapsize.get_value())
+            expected_gap_length = abs(diameter) + float(self.ui.gapsize.get_value())
             new_solid_geometry = _manual_subtract_selected(
                 self.man_cutout_obj.tools[1]['solid_geometry'], selected_path, gap_line,
                 expected_gap_length=expected_gap_length)
@@ -1238,13 +1233,14 @@ class CutOut(AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("No tool in the Geometry object."))
                 return
 
-            dia = abs(self.ui.dia.get_value())
+            dia = abs(diameter)
             if gaps_solid_geo:
                 if 99 not in self.man_cutout_obj.tools:
                     self.man_cutout_obj.tools.update({
                         99: deepcopy(self.cut_tool_dict)
                     })
                     self.man_cutout_obj.tools[99]['tooldia'] = str(dia)
+                    self.man_cutout_obj.tools[99]['data']['tools_mill_tooldia'] = str(dia)
                     self.man_cutout_obj.tools[99]['solid_geometry'] = [gaps_solid_geo]
 
                     self.man_cutout_obj.tools[99]['data']['name'] = self.man_cutout_obj.obj_options['name'] + '_cutout'
@@ -1273,7 +1269,7 @@ class CutOut(AppTool):
             else:
                 pos = self.app.geo_editor.snap(click_pos[0], click_pos[1])
                 path, line, poly = _manual_gap_geometry(
-                    original['tools'][1]['solid_geometry'], pos, self.ui.dia.get_value(), self.ui.gapsize.get_value())
+                    original['tools'][1]['solid_geometry'], pos, self._generation_diameter(), self.ui.gapsize.get_value())
                 _validate_thin_depth(self.ui.gaptype_combo.get_value(), True,
                                      self.ui.cutz_entry.get_value(), self.ui.thin_depth_entry.get_value())
                 bites = []
@@ -1281,7 +1277,7 @@ class CutOut(AppTool):
                     # Offset the selected closed contour independently: buffering all
                     # contours together can merge a neighboring inner contour's drill row.
                     if path.is_closed:
-                        offset = (abs(self.ui.dia.get_value()) - self.ui.mb_dia_entry.get_value()) / 2.0
+                        offset = (abs(self._generation_diameter()) - self.ui.mb_dia_entry.get_value()) / 2.0
                         # The drill row belongs on the board side: a contour enclosing material
                         # is offset inward, a hole boundary outward. Winding is unreliable, so the
                         # side comes from the original contour nesting.
@@ -1330,7 +1326,8 @@ class CutOut(AppTool):
             if self.ui.gaptype_combo.get_value() == 1 and self.ui.thin_depth_entry.get_value() != 0:
                 if 99 not in tools:
                     tools[99] = deepcopy(self.cut_tool_dict)
-                    tools[99]['tooldia'] = str(abs(self.ui.dia.get_value()))
+                    tools[99]['tooldia'] = str(abs(self._generation_diameter()))
+                    tools[99]['data']['tools_mill_tooldia'] = tools[99]['tooldia']
                     tools[99]['solid_geometry'] = []
                     tools[99]['data'].update({
                         'name': obj.obj_options['name'] + '_cutout',
@@ -1412,7 +1409,7 @@ class CutOut(AppTool):
                                    "Select a Gerber file and try again."))
             return
 
-        dia = float(self.ui.dia.get_value())
+        dia = self._generation_diameter()
         try:
             kind = self.ui.obj_kind_combo.get_value()
         except ValueError:
@@ -1465,7 +1462,7 @@ class CutOut(AppTool):
         self.new_object('geometry', outname, geo_init, source=cutout_obj, autoselected=False)
 
     def cutting_geo(self, pos):
-        self.cutting_dia = float(self.ui.dia.get_value())
+        self.cutting_dia = self._generation_diameter()
         self.cutting_gapsize = float(self.ui.gapsize.get_value())
         try:
             __, __, cut_poly = _manual_gap_geometry(
@@ -1677,12 +1674,9 @@ class CutOut(AppTool):
         self.draw_manual_grip((snap_x, snap_y) if self.manual_grip_press is not None else None)
 
     def draw_utility_geometry(self, geo):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         self.app.geo_editor.tool_shape.add(
             shape=geo,
-            color=(self.app.options.get(
-                "global_draw_color", app_defaults.get(
-                    "global_draw_color", AppDefaults.factory_defaults.get("global_draw_color")))),
+            color=app_option(self.app, 'global_draw_color'),
             update=False,
             layer=0,
             tolerance=None)

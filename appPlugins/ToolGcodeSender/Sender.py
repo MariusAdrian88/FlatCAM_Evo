@@ -26,6 +26,7 @@ import serial.tools.list_ports
 
 from appTool import AppTool
 from appCommon import MachineSafety
+from camlib import app_option
 from defaults import AppDefaults
 from appGUI.GUIElements import (
     VerticalScrollArea, FCFileSaveDialog, FCMessageBox, RadioSet, FCSpinner)
@@ -403,12 +404,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         CNCjob.__init__(
             self,
-            steps_per_circle=self.app.options.get(
-                "cncjob_steps_per_circle",
-                app_defaults.get("cncjob_steps_per_circle", AppDefaults.factory_defaults.get("cncjob_steps_per_circle"))),
+            steps_per_circle=app_option(self.app, 'cncjob_steps_per_circle'),
             app=app
         )
         self._al_init_state()
@@ -972,7 +970,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def _populate_tool_ui(self):
         # Both radio groups stay blocked, including the initial to_form().
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         # try to select in the CNCJob combobox the active object
         try:
@@ -1011,21 +1008,17 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
         # Fill Form fields
         self.to_form()
-        self._jog_defaults_to_form(app_defaults)
+        self._jog_defaults_to_form()
         self.on_grbl_search_ports(muted=True)
-        self._restore_baudrate(app_defaults)
+        self._restore_baudrate()
         self._restore_connection_settings()
         self._restore_run_settings()
 
         self.ui.plot_probing_pts_cb.set_value(
-            self.app.options.get(
-                "tools_al_plot_points",
-                app_defaults.get("tools_al_plot_points", AppDefaults.factory_defaults.get("tools_al_plot_points")))
+            app_option(self.app, 'tools_al_plot_points')
         )
         self.ui.avoid_exc_holes_cb.set_value(
-            self.app.options.get(
-                "tools_al_avoid_exc_holes",
-                app_defaults.get("tools_al_avoid_exc_holes", AppDefaults.factory_defaults.get("tools_al_avoid_exc_holes")))
+            app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
         self.ui.al_probe_points_table.setRowCount(0)
@@ -1056,9 +1049,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.al_method_radio.setDisabled(True)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         try:
@@ -1085,16 +1076,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self._on_show_probing_geo_sig(True, True)
 
         self.on_avoid_exc_holes(
-            self.app.options.get(
-                "tools_al_avoid_exc_holes",
-                app_defaults.get("tools_al_avoid_exc_holes", AppDefaults.factory_defaults.get("tools_al_avoid_exc_holes")))
+            app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
-        self.ui.fit_view_cb.set_value(bool(self.app.options.get(
-            "tools_gcode_fit_view", app_defaults.get("tools_gcode_fit_view", True))))
-        self.ui.console_cb.set_value(bool(self.app.options.get(
-            "tools_grbl_console_visible",
-            app_defaults.get("tools_grbl_console_visible", True))))
+        self.ui.fit_view_cb.set_value(bool(app_option(self.app, 'tools_gcode_fit_view', True)))
+        self.ui.console_cb.set_value(bool(app_option(self.app, 'tools_grbl_console_visible', True)))
         self.ui.autolevel_cb.set_value(False)
         self.ui.camera_widget.restore(self.app.options)
         # a rebuilt UI must not keep a verification made under other limits
@@ -1164,19 +1150,17 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     # the mixin methods on_mode_radio() and on_method_radio() call this name
     _is_supported_al_target = _is_supported_target
 
-    def _jog_defaults_to_form(self, app_defaults):
+    def _jog_defaults_to_form(self, app_defaults=None):
         """The jog step and feed are stored in mm; the entries show them in the units of the app."""
         factor = 25.4 if self.units == 'IN' else 1.0
         self._update_jog_presets()
         for key, entry in (("tools_grbl_jog_step", self.ui.jog_step_entry),
                            ("tools_grbl_jog_fr", self.ui.jog_fr_entry)):
-            stored = self.app.options.get(
-                key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+            stored = app_option(self.app, key)
             entry.set_value(float(stored) / factor)  # the range of the entry clamps it
         # the rotary A: degrees and degrees/min, never converted
         self._update_jog_a_presets()
-        self.ui.jog_a_fr_entry.set_value(float(self.app.options.get(
-            "tools_grbl_jog_fr_a", app_defaults.get("tools_grbl_jog_fr_a", AppDefaults.factory_defaults["tools_grbl_jog_fr_a"]))))
+        self.ui.jog_a_fr_entry.set_value(float(app_option(self.app, 'tools_grbl_jog_fr_a')))
         self.ui.jog_a_step_entry.set_value(self._jog_a_presets()[1])
         # the option changes only when the user edits a field, never with the display rounding of a rebuild
         for entry, slot in ((self.ui.jog_step_entry, self._on_jog_step_edited),
@@ -1199,15 +1183,20 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def _jog_presets(self):
         """The 4 step presets in mm from the option; a bad entry keeps the default of its place."""
-        default = AppDefaults.factory_defaults["tools_grbl_jog_presets"]
-        values = [float(v) for v in re.findall(r'\d+(?:\.\d+)?', default)]
-        for place, text in enumerate(str(self.app.options.get("tools_grbl_jog_presets", default)).split(',')[:4]):
+        return self._read_jog_presets('tools_grbl_jog_presets')
+
+    def _read_jog_presets(self, key):
+        values = [None] * 4
+        for place, text in enumerate(str(app_option(self.app, key)).split(',')[:4]):
             try:
                 value = float(text)
             except ValueError:
                 continue
             if math.isfinite(value) and value > 0:
                 values[place] = value
+        if None in values:
+            defaults = [float(v) for v in app_option(None, key).split(',')]
+            return [defaults[i] if value is None else value for i, value in enumerate(values)]
         return values
 
     def _on_jog_a_fr_edited(self):
@@ -1215,16 +1204,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def _jog_a_presets(self):
         """The 4 A step presets in degrees from the option; a bad entry keeps the default of its place."""
-        default = AppDefaults.factory_defaults["tools_grbl_jog_presets_a"]
-        values = [float(v) for v in re.findall(r'\d+(?:\.\d+)?', default)]
-        for place, text in enumerate(str(self.app.options.get("tools_grbl_jog_presets_a", default)).split(',')[:4]):
-            try:
-                value = float(text)
-            except ValueError:
-                continue
-            if math.isfinite(value) and value > 0:
-                values[place] = value
-        return values
+        return self._read_jog_presets('tools_grbl_jog_presets_a')
 
     def _update_jog_a_presets(self):
         for button, value in zip(self.ui.jog_a_preset_buttons, self._jog_a_presets()):
@@ -1341,22 +1321,19 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def _restore_connection_settings(self):
         # a legacy E-Cut save stored the USB adapter as the serial port; the port alone fails the
-        # serial check, so a controller left at its factory default follows the saved port
+        # serial check, so the legacy GRBL controller ID follows the saved port
         legacy_ecut = (self.app.options.get('tools_grbl_serial_port') == 'SH-9001 E-Cut USB' and
-                       self.app.options.get('tools_grbl_controller',
-                                            AppDefaults.factory_defaults['tools_grbl_controller']) ==
-                       AppDefaults.factory_defaults['tools_grbl_controller'])
+                       app_option(self.app, 'tools_grbl_controller') == 'grbl')
         for key, widget in (('controller', 'controller_combo'), ('connection', 'connection_combo'),
                             ('network_host', 'network_host_entry'), ('network_port', 'network_port_entry')):
             field = getattr(self.ui, widget)
-            value = 'ecut' if key == 'controller' and legacy_ecut else self.app.options.get(
-                'tools_grbl_' + key, AppDefaults.factory_defaults.get('tools_grbl_' + key))
+            value = 'ecut' if key == 'controller' and legacy_ecut else app_option(self.app, 'tools_grbl_' + key)
             blocked = field.blockSignals(True)
             try:
                 if key in ('controller', 'connection'):
                     index = field.findData(value)
                     field.setCurrentIndex(index if index >= 0 else field.findData(
-                        AppDefaults.factory_defaults['tools_grbl_' + key]))
+                        app_option(None, 'tools_grbl_' + key)))
                 else:
                     field.set_value(value)
             finally:
@@ -2302,11 +2279,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.ui.baudrates_list_combo.addItem(new_bd)
             self.ui.baudrates_list_combo.setCurrentText(new_bd)
 
-    def _restore_baudrate(self, app_defaults):
+    def _restore_baudrate(self):
         """Select the saved baud rate in the combo; a custom rate that is not in the list is added."""
-        baudrate = str(self.app.options.get(
-            "tools_grbl_baudrate",
-            app_defaults.get("tools_grbl_baudrate", AppDefaults.factory_defaults.get("tools_grbl_baudrate"))))
+        baudrate = str(app_option(self.app, 'tools_grbl_baudrate'))
         combo = self.ui.baudrates_list_combo
         if not baudrate.isdigit():
             return
@@ -2909,12 +2884,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 _("The jog step is below the resolution %s.") % ('%.*f' % (decimals, 10 ** -decimals))))
             return
         feed_text = '%g' % feedrate if is_a else str(feedrate)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        travelz = float(
-            self.app.options.get(
-                "tools_grbl_travelz",
-                app_defaults.get("tools_grbl_travelz", AppDefaults.factory_defaults.get("tools_grbl_travelz")))
-        ) / (25.4 if units == 'IN' else 1.0)  # stored in mm
+        travelz = float(app_option(self.app, 'tools_grbl_travelz')) / (25.4 if units == 'IN' else 1.0)  # stored in mm
         units_cmd = {'IN': 'G20', 'MM': 'G21'}[units]
 
         step_text = '%.*f' % (decimals, step)

@@ -7,7 +7,8 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
-from defaults import AppDefaults
+from camlib import app_option
+from defaults import AppDefaults  # re-exported by appPlugins.ToolIsolation
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, FCInputDialogSpinnerButton, FCTable, \
     OptionalInputSection
@@ -33,6 +34,7 @@ from appDatabase import load_tools_database, tools_database_error_message
 from camlib import deepcopy_keep_geometry, Geometry, grace, flatten_shapely_geometry, polygon_gap_pairs, outline_area, boundary_area, clip_paths_to_area, \
     area_outline_paths, boundary_passes_message, isolation_leftover_paths, milling_orient, pass_covers_area
 from appCommon.SafeEval import safe_eval
+from appCommon.tool_diameter import table_diameter, same_tool_diameter, same_tool_properties
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.ui_sections import show_exclusion_section
 from appCommon.ExclusionZones import distinct_zones
@@ -59,12 +61,9 @@ class ToolIsolation(Geometry, AppTool):
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         Geometry.__init__(
             self,
-            geo_steps_per_circle=self.app.options.get(
-                "gerber_circle_steps",
-                app_defaults.get("gerber_circle_steps", AppDefaults.factory_defaults.get("gerber_circle_steps"))),
+            geo_steps_per_circle=app_option(self.app, 'gerber_circle_steps'),
             app=app)
 
         # #############################################################################
@@ -131,9 +130,7 @@ class ToolIsolation(Geometry, AppTool):
 
         # store here the state of the combine_cb GUI element
         # used when the rest machining is toggled
-        self.old_combine_state = self.app.options.get(
-            "tools_iso_combine_passes",
-            app_defaults.get("tools_iso_combine_passes", AppDefaults.factory_defaults.get("tools_iso_combine_passes")))
+        self.old_combine_state = app_option(self.app, 'tools_iso_combine_passes')
 
         # store here the isolation type of each tool (by uid) while the level is Beginner, which isolates 'full'
         self.advanced_isotype = {}
@@ -394,7 +391,6 @@ class ToolIsolation(Geometry, AppTool):
         self.selector.cancel()
 
         self.units = self.app.app_units.upper()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         self.clear_ui(self.layout)
         self.ui = IsoUI(layout=self.layout, app=self.app)
@@ -435,8 +431,7 @@ class ToolIsolation(Geometry, AppTool):
         except Exception as ee:
             self.app.log.debug("ToolIsolation.set_tool_ui() Select Gerber object -> %s" % str(ee))
 
-        if self.app.options.get(
-                "gerber_buffering", app_defaults.get("gerber_buffering", AppDefaults.factory_defaults.get("gerber_buffering"))) == 'no':
+        if app_option(self.app, 'gerber_buffering') == 'no':
             self.ui.create_buffer_button.show()
             try:
                 self.ui.create_buffer_button.clicked.disconnect(self.on_generate_buffer)
@@ -451,9 +446,7 @@ class ToolIsolation(Geometry, AppTool):
         self.ui.type_excobj_radio.set_value('gerber')
         self.ui.type_boundary_radio.set_value('gerber')
         self.ui.boundary_cb.set_value(False)
-        self.ui.trace_boundary_cb.set_value(self.app.options.get(
-            "tools_iso_trace_boundary",
-            app_defaults.get("tools_iso_trace_boundary", AppDefaults.factory_defaults.get("tools_iso_trace_boundary"))))
+        self.ui.trace_boundary_cb.set_value(app_option(self.app, 'tools_iso_trace_boundary'))
 
         # run those once so the obj_type attribute is updated for the FCComboboxes
         # so the last loaded object is displayed
@@ -461,65 +454,36 @@ class ToolIsolation(Geometry, AppTool):
         self.on_type_boundary_index_changed(val="gerber")
         self.on_reference_combo_changed()
 
-        self.ui.iso_order_combo.set_value(self.app.options.get(
-            "tools_iso_order", app_defaults.get("tools_iso_order", AppDefaults.factory_defaults.get("tools_iso_order"))))
-        self.ui.tool_shape_combo.set_value(self.app.options.get(
-            "tools_iso_tool_shape", app_defaults.get("tools_iso_tool_shape", AppDefaults.factory_defaults.get("tools_iso_tool_shape"))))
+        self.ui.iso_order_combo.set_value(app_option(self.app, 'tools_iso_order'))
+        self.ui.tool_shape_combo.set_value(app_option(self.app, 'tools_iso_tool_shape'))
 
-        strategy_value = str(self.app.options.get(
-            "tools_iso_strategy",
-            app_defaults.get("tools_iso_strategy", AppDefaults.factory_defaults.get("tools_iso_strategy")))).lower()
+        strategy_value = str(app_option(self.app, 'tools_iso_strategy')).lower()
         self.ui.strategy_combo.set_value('voronoi' if strategy_value == 'voronoi' else 'offset')
-        self.ui.voronoi_spacing_entry.set_value(self.app.options.get(
-            "tools_iso_voronoi_spacing",
-            app_defaults.get("tools_iso_voronoi_spacing",
-                              AppDefaults.factory_defaults.get("tools_iso_voronoi_spacing"))))
-        self.ui.voronoi_pads_cb.set_value(self.app.options.get(
-            "tools_iso_voronoi_pads", app_defaults.get("tools_iso_voronoi_pads", False)))
+        self.ui.voronoi_spacing_entry.set_value(app_option(self.app, 'tools_iso_voronoi_spacing'))
+        self.ui.voronoi_pads_cb.set_value(app_option(self.app, 'tools_iso_voronoi_pads', False))
 
-        self.ui.tipdia_entry.set_value(self.app.options.get(
-            "tools_iso_vtipdia", app_defaults.get("tools_iso_vtipdia", AppDefaults.factory_defaults.get("tools_iso_vtipdia"))))
-        self.ui.tipangle_entry.set_value(self.app.options.get(
-            "tools_iso_vtipangle", app_defaults.get("tools_iso_vtipangle", AppDefaults.factory_defaults.get("tools_iso_vtipangle"))))
-        self.ui.cutz_entry.set_value(self.app.options.get(
-            "tools_iso_cutz", app_defaults.get("tools_iso_cutz", AppDefaults.factory_defaults.get("tools_iso_cutz"))))
+        self.ui.tipdia_entry.set_value(app_option(self.app, 'tools_iso_vtipdia'))
+        self.ui.tipangle_entry.set_value(app_option(self.app, 'tools_iso_vtipangle'))
+        self.ui.cutz_entry.set_value(app_option(self.app, 'tools_iso_cutz'))
 
-        self.ui.passes_entry.set_value(self.app.options.get(
-            "tools_iso_passes", app_defaults.get("tools_iso_passes", AppDefaults.factory_defaults.get("tools_iso_passes"))))
-        self.ui.pad_passes_entry.set_value(self.app.options.get(
-            "tools_iso_pad_passes", app_defaults.get("tools_iso_pad_passes", AppDefaults.factory_defaults.get("tools_iso_pad_passes"))))
-        self.ui.iso_overlap_entry.set_value(self.app.options.get(
-            "tools_iso_overlap", app_defaults.get("tools_iso_overlap", AppDefaults.factory_defaults.get("tools_iso_overlap"))))
-        self.ui.milling_type_radio.set_value(self.app.options.get(
-            "tools_iso_milling_type", app_defaults.get("tools_iso_milling_type", AppDefaults.factory_defaults.get("tools_iso_milling_type"))))
-        self.ui.combine_passes_cb.set_value(self.app.options.get(
-            "tools_iso_combine_passes", app_defaults.get("tools_iso_combine_passes", AppDefaults.factory_defaults.get("tools_iso_combine_passes"))))
-        self.ui.clear_leftovers_cb.set_value(self.app.options.get(
-            "tools_iso_clear_leftovers",
-            app_defaults.get("tools_iso_clear_leftovers", AppDefaults.factory_defaults.get("tools_iso_clear_leftovers"))))
-        self.ui.valid_cb.set_value(self.app.options.get(
-            "tools_iso_check_valid", app_defaults.get("tools_iso_check_valid", AppDefaults.factory_defaults.get("tools_iso_check_valid"))))
-        self.ui.simplify_cb.set_value(self.app.options.get(
-            "tools_iso_simplification", app_defaults.get("tools_iso_simplification", AppDefaults.factory_defaults.get("tools_iso_simplification"))))
-        self.ui.sim_tol_entry.set_value(self.app.options.get(
-            "tools_iso_simplification_tol",
-            app_defaults.get("tools_iso_simplification_tol", AppDefaults.factory_defaults.get("tools_iso_simplification_tol"))))
+        self.ui.passes_entry.set_value(app_option(self.app, 'tools_iso_passes'))
+        self.ui.pad_passes_entry.set_value(app_option(self.app, 'tools_iso_pad_passes'))
+        self.ui.iso_overlap_entry.set_value(app_option(self.app, 'tools_iso_overlap'))
+        self.ui.milling_type_radio.set_value(app_option(self.app, 'tools_iso_milling_type'))
+        self.ui.combine_passes_cb.set_value(app_option(self.app, 'tools_iso_combine_passes'))
+        self.ui.clear_leftovers_cb.set_value(app_option(self.app, 'tools_iso_clear_leftovers'))
+        self.ui.valid_cb.set_value(app_option(self.app, 'tools_iso_check_valid'))
+        self.ui.simplify_cb.set_value(app_option(self.app, 'tools_iso_simplification'))
+        self.ui.sim_tol_entry.set_value(app_option(self.app, 'tools_iso_simplification_tol'))
 
-        self.ui.area_shape_radio.set_value(self.app.options.get(
-            "tools_iso_area_shape", app_defaults.get("tools_iso_area_shape", AppDefaults.factory_defaults.get("tools_iso_area_shape"))))
-        self.ui.poly_int_cb.set_value(self.app.options.get(
-            "tools_iso_poly_ints", app_defaults.get("tools_iso_poly_ints", AppDefaults.factory_defaults.get("tools_iso_poly_ints"))))
-        self.ui.forced_rest_iso_cb.set_value(self.app.options.get(
-            "tools_iso_force", app_defaults.get("tools_iso_force", AppDefaults.factory_defaults.get("tools_iso_force"))))
+        self.ui.area_shape_radio.set_value(app_option(self.app, 'tools_iso_area_shape'))
+        self.ui.poly_int_cb.set_value(app_option(self.app, 'tools_iso_poly_ints'))
+        self.ui.forced_rest_iso_cb.set_value(app_option(self.app, 'tools_iso_force'))
 
-        self.ui.new_tooldia_entry.set_value(self.app.options.get(
-            "tools_iso_newdia", app_defaults.get("tools_iso_newdia", AppDefaults.factory_defaults.get("tools_iso_newdia"))))
+        self.ui.new_tooldia_entry.set_value(app_option(self.app, 'tools_iso_newdia'))
 
-        self.ui.select_combo.set_value(self.app.options.get(
-            "tools_iso_selection", app_defaults.get("tools_iso_selection", AppDefaults.factory_defaults.get("tools_iso_selection"))))
-        self.ui.multi_objects_cb.set_value(self.app.options.get(
-            "tools_iso_multi_objects",
-            app_defaults.get("tools_iso_multi_objects", AppDefaults.factory_defaults.get("tools_iso_multi_objects"))))
+        self.ui.select_combo.set_value(app_option(self.app, 'tools_iso_selection'))
+        self.ui.multi_objects_cb.set_value(app_option(self.app, 'tools_iso_multi_objects'))
 
         # loaded_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
         # if loaded_obj:
@@ -529,7 +493,7 @@ class ToolIsolation(Geometry, AppTool):
 
         # init the working variables
         self.default_data.clear()
-        self.default_data.update(IsolationGen.iso_default_data(self.app.options, app_defaults))
+        self.default_data.update(IsolationGen.iso_default_data(self.app.options, getattr(self.app, 'defaults', None)))
 
         # self.default_data.update({
         #     "name":                     outname + '_iso',
@@ -569,11 +533,9 @@ class ToolIsolation(Geometry, AppTool):
         # })
 
         try:
-            dias = [float(self.app.options.get(
-                "tools_iso_tooldia", app_defaults.get("tools_iso_tooldia", AppDefaults.factory_defaults.get("tools_iso_tooldia"))))]
+            dias = [float(app_option(self.app, 'tools_iso_tooldia'))]
         except (ValueError, TypeError):
-            tool_dia_option = self.app.options.get(
-                "tools_iso_tooldia", app_defaults.get("tools_iso_tooldia", AppDefaults.factory_defaults.get("tools_iso_tooldia")))
+            tool_dia_option = app_option(self.app, 'tools_iso_tooldia')
             if isinstance(tool_dia_option, str):
                 dias = [float(safe_eval(dia)) for dia in tool_dia_option.split(",") if dia != '']
             else:
@@ -583,9 +545,7 @@ class ToolIsolation(Geometry, AppTool):
         self.tooluid = 0
         self.iso_tools.clear()
         self.advanced_isotype.clear()
-        self.old_combine_state = self.app.options.get(
-            "tools_iso_combine_passes",
-            app_defaults.get("tools_iso_combine_passes", AppDefaults.factory_defaults.get("tools_iso_combine_passes")))
+        self.old_combine_state = app_option(self.app, 'tools_iso_combine_passes')
 
         if not dias:
             self.app.log.error(
@@ -603,8 +563,7 @@ class ToolIsolation(Geometry, AppTool):
         self.cursor_pos = None
         self.mouse_is_dragging = False
 
-        prog_plot = True if self.app.options.get(
-            "tools_iso_plotting", app_defaults.get("tools_iso_plotting", AppDefaults.factory_defaults.get("tools_iso_plotting"))) == 'progressive' else False
+        prog_plot = app_option(self.app, 'tools_iso_plotting') == 'progressive'
         # also removes a Voronoi failure region from a previous run
         self.temp_shapes.clear(update=True)
 
@@ -613,12 +572,10 @@ class ToolIsolation(Geometry, AppTool):
         self.tool_type_item_options = ["C1", "C2", "C3", "C4", "B", "V", "L"]
 
         # the rest machining checkbox shows the preference
-        self.ui.rest_cb.set_value(self.app.options.get(
-            "tools_iso_rest", app_defaults.get("tools_iso_rest", AppDefaults.factory_defaults.get("tools_iso_rest"))))
+        self.ui.rest_cb.set_value(app_option(self.app, 'tools_iso_rest'))
 
         # Show/Hide Advanced Options; the Beginner level has no rest machining and the selection 'All'
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         self.on_toggle_reference()
@@ -686,7 +643,6 @@ class ToolIsolation(Geometry, AppTool):
             self.update_ui()
 
     def apply_level(self, checked):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         if not checked:
             self.ui.level.setText('%s' % _('Beginner'))
@@ -772,21 +728,18 @@ class ToolIsolation(Geometry, AppTool):
             self.ui.milling_type_radio.show()
 
             self.ui.iso_type_label.show()
-            self.ui.iso_type_radio.set_value(self.app.options.get(
-                "tools_iso_isotype", app_defaults.get("tools_iso_isotype", AppDefaults.factory_defaults.get("tools_iso_isotype"))))
+            self.ui.iso_type_radio.set_value(app_option(self.app, 'tools_iso_isotype'))
             self.ui.iso_type_radio.show()
 
             # All param section
             self.ui.apply_param_to_all.show()
 
             # Common Parameters
-            self.ui.rest_cb.set_value(self.app.options.get(
-                "tools_iso_rest", app_defaults.get("tools_iso_rest", AppDefaults.factory_defaults.get("tools_iso_rest"))))
+            self.ui.rest_cb.set_value(app_option(self.app, 'tools_iso_rest'))
             self.ui.rest_cb.show()
             self.ui.forced_rest_iso_cb.show()
 
-            self.ui.except_cb.set_value(self.app.options.get(
-                "tools_iso_isoexcept", app_defaults.get("tools_iso_isoexcept", AppDefaults.factory_defaults.get("tools_iso_isoexcept"))))
+            self.ui.except_cb.set_value(app_option(self.app, 'tools_iso_isoexcept'))
             self.ui.except_cb.show()
 
             self.ui.type_excobj_radio.show()
@@ -1128,11 +1081,6 @@ class ToolIsolation(Geometry, AppTool):
                     data.update(widget_values)
                 candidates.append((row, tool_uid, data))
 
-            # the tools outside of this change keep their diameter: a new diameter can not be one of them
-            updated_uids = {tool_uid for __, tool_uid in tools}
-            other_dias = [
-                self.app.dec_format(v['tooldia'], self.decimals)
-                for uid, v in self.iso_tools.items() if 'tooldia' in v and uid not in updated_uids]
             warned = False
             for row, tool_uid, data in candidates:
                 tool = self.iso_tools[tool_uid]
@@ -1140,14 +1088,11 @@ class ToolIsolation(Geometry, AppTool):
                 if new_tooldia is None:
                     tool['data'] = data
                     continue
-                f_new_tool_dia = self.app.dec_format(new_tooldia, self.decimals)
-
-                current_dia = tool.get('tooldia')
-                if current_dia is not None and f_new_tool_dia == self.app.dec_format(current_dia, self.decimals):
-                    tool['data'] = data
+                f_new_tool_dia = self._table_dia(new_tooldia)
+                if f_new_tool_dia is None:
                     continue
-
-                if f_new_tool_dia in other_dias:
+                data['tools_iso_tooldia'] = f_new_tool_dia
+                if self._duplicate(dict(tool, tooldia=f_new_tool_dia, data=data), except_uid=tool_uid):
                     # we do not want duplicates: keep the old value
                     if not warned:
                         self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
@@ -1159,7 +1104,7 @@ class ToolIsolation(Geometry, AppTool):
                 tool['data']['tools_iso_tooldia'] = deepcopy(f_new_tool_dia)
                 tool_dia_item = self.ui.tools_table.item(row, 1)
                 if tool_dia_item is not None:
-                    tool_dia_item.setText(str(f_new_tool_dia))
+                    tool_dia_item.setText(str(self.app.dec_format(f_new_tool_dia, self.decimals)))
         finally:
             self.ui_connect()
 
@@ -1268,11 +1213,8 @@ class ToolIsolation(Geometry, AppTool):
                 except Exception as e:
                     self.app.log.error("ToolIsolation.storage_to_form() --> %s" % str(e))
                     pass
-            elif form_key == 'tools_iso_voronoi_spacing':
+            elif form_key in ('tools_iso_voronoi_spacing', 'tools_iso_strategy', 'tools_iso_voronoi_pads'):
                 self.form_fields[form_key].set_value(self._app_option(form_key))
-            elif form_key in ('tools_iso_strategy', 'tools_iso_voronoi_pads'):
-                # an old saved tool has no strategy: it is an Offset tool
-                self.form_fields[form_key].set_value(AppDefaults.factory_defaults.get(form_key))
 
     def form_to_storage(self):
         if self.ui.tools_table.rowCount() == 0:
@@ -1348,7 +1290,7 @@ class ToolIsolation(Geometry, AppTool):
                 # the diameter of a V tool comes from its V parameters
                 v_dia = self.v_effective_diameter(tooluid_val['data'])
                 if v_dia is not None and v_dia > 0:
-                    own_dia = self.app.dec_format(v_dia, self.decimals)
+                    own_dia = v_dia if getattr(self.app, 'app_units', None) == 'IN' else self.app.dec_format(v_dia, self.decimals)
                     v_changed = v_changed or own_dia != tooluid_val['tooldia']
                     tooluid_val['tooldia'] = own_dia
             # the other tools keep their own diameter
@@ -1368,7 +1310,7 @@ class ToolIsolation(Geometry, AppTool):
 
         tool_add_popup = FCInputDialogSpinnerButton(title='%s...' % _("New Tool"),
                                                     text='%s:' % _('Enter a Tool Diameter'),
-                                                    min=-10000.0000, max=10000.0000, decimals=self.decimals,
+                                                    min=-10000.0000, max=10000.0000, decimals=self.ui.new_tooldia_entry.decimals(),
                                                     button_icon=btn_icon,
                                                     callback=self.on_find_optimal_tooldia,
                                                     parent=self.app.ui)
@@ -1663,15 +1605,20 @@ class ToolIsolation(Geometry, AppTool):
 
         self.app.worker_task.emit({'fcn': job_thread, 'params': [self.app]})
 
-    def tool_dia_in_table(self, tool_dia, except_uid=None):
-        """
-        :param tool_dia:    a tool diameter
-        :param except_uid:  the uid of a tool that is not compared
-        :return:            True if another tool of the Tool Table has this diameter
-        """
-        new_dia = self.app.dec_format(tool_dia, self.decimals)
+    def _table_dia(self, value):
+        try:
+            dia = table_diameter(value, units=getattr(self.app, 'app_units', 'MM'), decimals=self.decimals)
+            if math.isfinite(dia) and dia != 0:
+                return dia
+        except ValueError:
+            pass
+        self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a finite, non-zero tool diameter."))
+        return None
+
+    def _duplicate(self, candidate, except_uid=None):
         return any(
-            self.app.dec_format(tool['tooldia'], self.decimals) == new_dia
+            same_tool_diameter(tool['tooldia'], candidate['tooldia'], units=getattr(self.app, 'app_units', 'MM'),
+                               decimals=self.decimals) and same_tool_properties(tool, candidate)
             for uid, tool in self.iso_tools.items() if 'tooldia' in tool and uid != except_uid)
 
     def on_tool_add(self, custom_dia=None):
@@ -1688,7 +1635,6 @@ class ToolIsolation(Geometry, AppTool):
         tooluid = int(max_uid) + 1
 
         new_tools_dict = deepcopy(self.default_data)
-        updated_tooldia = None
 
         # determine the new tool diameter
         derive_v_dia = tool_dia is None or tool_dia == 0
@@ -1697,25 +1643,16 @@ class ToolIsolation(Geometry, AppTool):
             provisional_dia = self.v_effective_diameter(new_tools_dict)
             if provisional_dia is not None and provisional_dia > 0:
                 tool_dia = provisional_dia
-        if tool_dia is None or tool_dia == 0:
-            self.build_ui()
-            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                          "in Float format."))
-            self.ui_connect()
-            return
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-
-        # if new tool diameter already in the Tool List then abort
-        if ToolIsolation.tool_dia_in_table(self, truncated_tooldia):
-            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
+        tool_dia = ToolIsolation._table_dia(self, tool_dia)
+        if tool_dia is None:
             self.ui_connect()
             return
 
         try:
             # Preserve the former module's database monkeypatch target through the package export.
-            tools_db_dict = sys.modules[__package__].load_tools_database(
-                filename, self.app.options, target=3, diameter=truncated_tooldia,
-                units=getattr(self.app, 'app_units', None))
+            load_db = sys.modules[__package__].load_tools_database
+            units = getattr(self.app, 'app_units', None)
+            tools_db_dict = load_db(filename, self.app.options, target=3, diameter=tool_dia, units=units)
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
             self.app.log.error(str(error))
@@ -1726,7 +1663,7 @@ class ToolIsolation(Geometry, AppTool):
 
         # look in database tools
         tool_found, new_tools_dict, new_tdia = IsolationGen.merge_db_tool(
-            new_tools_dict, tools_db_dict, truncated_tooldia, derive_v_dia, self.decimals)
+            new_tools_dict, tools_db_dict, tool_dia, derive_v_dia, None if units == 'IN' else self.decimals)
 
         # test we found a suitable tool in Tools Database or if multiple ones
         if tool_found == 0:
@@ -1742,7 +1679,12 @@ class ToolIsolation(Geometry, AppTool):
             return
 
         # if the diameter of the tool found in Tools Database is already in the Tool List then abort
-        if ToolIsolation.tool_dia_in_table(self, new_tdia):
+        new_tdia = ToolIsolation._table_dia(self, new_tdia)
+        if new_tdia is None:
+            self.ui_connect()
+            return
+        new_tools_dict['tools_iso_tooldia'] = new_tdia
+        if ToolIsolation._duplicate(self, {'tooldia': new_tdia, 'data': new_tools_dict}):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
             self.ui_connect()
             return
@@ -1774,16 +1716,14 @@ class ToolIsolation(Geometry, AppTool):
         tool_dia = dia if dia is not None else self.ui.new_tooldia_entry.get_value()
 
         new_data = deepcopy(self.default_data)
-        derive_v_dia = v_derived or tool_dia is None or tool_dia == 0
         if (tool_dia is None or tool_dia == 0) and self.is_v_shape_data(new_data):
             v_dia = self.v_effective_diameter(new_data)
             if v_dia is not None and v_dia > 0:
                 tool_dia = v_dia
 
-        if tool_dia is None or tool_dia == 0:
-            self.build_ui()
-            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                          "in Float format."))
+        stored_dia = ToolIsolation._table_dia(self, tool_dia)
+        if stored_dia is None:
+            self.ui_connect()
             return
 
         # construct a list of all 'tooluid' in the self.iso_tools
@@ -1793,17 +1733,15 @@ class ToolIsolation(Geometry, AppTool):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         self.tooluid = int(max_uid + 1)
 
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-        if self.tool_dia_in_table(truncated_tooldia):
+        new_data['tools_iso_tooldia'] = stored_dia
+        if ToolIsolation._duplicate(self, {'tooldia': stored_dia, 'data': new_data}):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
             self.ui_connect()
             return
 
-        if derive_v_dia and self.is_v_shape_data(new_data):
-            new_data['tools_iso_tooldia'] = deepcopy(truncated_tooldia)
         self.iso_tools.update({
             int(self.tooluid): {
-                'tooldia':          truncated_tooldia,
+                'tooldia':          stored_dia,
                 'data':             new_data,
                 'solid_geometry':   []
             }
@@ -1848,21 +1786,27 @@ class ToolIsolation(Geometry, AppTool):
                 return
 
         # the diameter can be negative (isolation inside the features) but not zero
-        if new_tool_dia == 0:
-            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                          "in Float format."))
-            self.build_ui()
+        current = self.iso_tools[editeduid]
+        if new_tool_dia in (current['tooldia'], self.app.dec_format(current['tooldia'], self.decimals)):
+            self.ui_connect()
             return
 
-        f_new_tool_dia = self.app.dec_format(new_tool_dia, self.decimals)
-        if self.tool_dia_in_table(f_new_tool_dia, except_uid=editeduid):
+        new_tool_dia = self._table_dia(new_tool_dia)
+        if new_tool_dia is None:
+            self.build_ui()
+            return
+        if new_tool_dia == current['tooldia']:
+            self.ui_connect()
+            return
+        candidate = dict(current, tooldia=new_tool_dia, data=dict(current['data'], tools_iso_tooldia=new_tool_dia))
+        if self._duplicate(candidate, except_uid=editeduid):
             self.app.inform.emit(
                 '[WARNING_NOTCL] %s' % _("Cancelled. New diameter value is already in the Tool Table."))
             self.build_ui()
             return
 
-        self.iso_tools[editeduid]['tooldia'] = deepcopy(f_new_tool_dia)
-        self.iso_tools[editeduid]['data']['tools_iso_tooldia'] = deepcopy(f_new_tool_dia)
+        self.iso_tools[editeduid]['tooldia'] = deepcopy(new_tool_dia)
+        self.iso_tools[editeduid]['data']['tools_iso_tooldia'] = deepcopy(new_tool_dia)
 
         self.app.inform.emit('[success] %s' % _("Tool from Tool Table was edited."))
         self.build_ui()
@@ -2409,7 +2353,7 @@ class ToolIsolation(Geometry, AppTool):
 
     def _selected_tool_ids(self):
         sel_rows = {t.row() for t in self.ui.tools_table.selectedItems()}
-        return [int(self.ui.tools_table.item(row, 3).text()) for row in sel_rows]
+        return [int(self.ui.tools_table.item(row, 3).text()) for row in sorted(sel_rows)]
 
     @classmethod
     def _flat_polygons(cls, geo):
@@ -2473,10 +2417,7 @@ class ToolIsolation(Geometry, AppTool):
         """
         if not polys:
             return 0
-        color = self.app.options.get(
-            'global_sel_draw_color',
-            (getattr(self.app, "defaults", None) or AppDefaults.factory_defaults).get(
-                'global_sel_draw_color', AppDefaults.factory_defaults.get('global_sel_draw_color')))[:7] + 'AF'
+        color = app_option(self.app, 'global_sel_draw_color')[:7] + 'AF'
 
         new_polys = []
         new_wkb = []
@@ -2793,7 +2734,6 @@ class ToolIsolation(Geometry, AppTool):
     # called on mouse move
     def on_mouse_move(self, event):
         shape_type = self.ui.area_shape_radio.get_value()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         event_pos = event.pos
         event_is_dragging = event.is_dragging
@@ -2813,12 +2753,8 @@ class ToolIsolation(Geometry, AppTool):
 
             self.app.app_cursor.set_data(np.asarray([(curr_pos[0], curr_pos[1])]),
                                          symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                         edge_width=self.app.options.get(
-                                             "global_cursor_width",
-                                             app_defaults.get("global_cursor_width", AppDefaults.factory_defaults.get("global_cursor_width"))),
-                                         size=self.app.options.get(
-                                             "global_cursor_size",
-                                             app_defaults.get("global_cursor_size", AppDefaults.factory_defaults.get("global_cursor_size"))))
+                                         edge_width=app_option(self.app, 'global_cursor_width'),
+                                         size=app_option(self.app, 'global_cursor_size'))
 
         if self.cursor_pos is None:
             self.cursor_pos = (0, 0)
@@ -2900,7 +2836,10 @@ class ToolIsolation(Geometry, AppTool):
         self.ui_disconnect()
         self.units = self.app.app_units.upper()
 
-        tooldia = float(tool['tooldia'])
+        stored_tooldia = ToolIsolation._table_dia(self, tool['tooldia'])
+        if stored_tooldia is None:
+            self.ui_connect()
+            return 'fail'
 
         # construct a list of all 'tooluid' in the self.tools
         tool_uid_list = [int(tooluid_key) for tooluid_key in self.iso_tools]
@@ -2910,14 +2849,6 @@ class ToolIsolation(Geometry, AppTool):
         tooluid = max_uid + 1
 
         # the Tools Database keeps one unit (the one of the application): the diameter and the data need no conversion
-        truncated_tooldia = self.app.dec_format(tooldia, self.decimals)
-        if self.tool_dia_in_table(truncated_tooldia):
-            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
-            self.ui_connect()
-            return 'fail'
-        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
-        if self.app.app_units == 'IN':
-            truncated_tooldia = tooldia
 
         # the DB data over the defaults: a key that the DB tool does not have is still there for the isolation
         new_data = deepcopy(self.default_data)
@@ -2925,11 +2856,15 @@ class ToolIsolation(Geometry, AppTool):
             if not d.startswith('tools_') or d.startswith(('tools_iso_', 'tools_mill_')):
                 new_data[d] = deepcopy(tool['data'][d])
         new_data['name'] = '_iso'
-        new_data['tools_iso_tooldia'] = deepcopy(truncated_tooldia)
+        new_data['tools_iso_tooldia'] = deepcopy(stored_tooldia)
+        if ToolIsolation._duplicate(self, {'tooldia': stored_tooldia, 'data': new_data}):
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
+            self.ui_connect()
+            return 'fail'
 
         self.iso_tools.update({
             tooluid: {
-                'tooldia':          truncated_tooldia,
+                'tooldia':          stored_tooldia,
                 'data':             new_data,
                 'solid_geometry':   []
             }

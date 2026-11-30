@@ -301,6 +301,34 @@ def test_editor_created_in_mm_edits_in_object_in_inches_without_scaling():
     assert bounds[2] - bounds[0] == pytest.approx(0.04)
 
 
+@pytest.mark.parametrize('second_width', [1.0000000000000002, 1.0], ids=['adjacent-widths', 'equal-widths'])
+def test_saved_drills_keep_source_tool_metadata(app, second_width):
+    _, editor = qt_editor()
+    source = make_same_diameter_excellon(app)
+    source.tools = {str(x): {'tooldia': width, 'drills': [Point(x, 0)], 'slots': [],
+                             'data': {'tag': x}, 'attributes': {'Tool': [str(x)]}, 'plated': x != 1}
+                    for x, width in enumerate((1.0, second_width, 2.0), 1)}
+    editor.edit_fcexcellon(source)
+    first = next(shape for storage in editor.storage_dict.values() for shape in storage.get_objects()
+                 if shape.geo.centroid.x == 1)
+    editor.selected = [first]
+    editor.resize_features([first], 1.5)
+    app.f_handlers = appIO(app)
+    app.main_thread = QtCore.QThread.currentThread()
+    editor.app = app
+    editor.deactivate = Mock()
+    editor.history.submit = lambda build, commit: commit(build())
+    editor.update_fcexcellon(source, in_place=True)
+
+    by_x = {point.x: tool for tool in source.tools.values() for point in tool['drills']}
+    assert len(source.tools) == 3 and set(by_x) == {1, 2, 3}
+    for x, width in ((2, second_width), (3, 2.0), (1, 1.5)):
+        assert by_x[x]['tooldia'] == round(width, editor.decimals)
+        assert by_x[x]['data']['tag'] == x
+        assert by_x[x]['attributes'] == {'Tool': [str(x)]}
+        assert by_x[x]['plated'] is (x != 1)
+
+
 def test_object_attribute_ids_follow_the_holes_through_edit_and_save():
     app, editor = qt_editor('MM')
     obj = native_obj('MM', 1.0, (1.0, 1.0))
@@ -667,10 +695,15 @@ def test_source_loader_transform_save_native_unit_roundtrip(app, tmp_path, sourc
     source = reparse_excellon(app, text, tmp_path, name='source')
     source.tools[1]['data'] = {'tag': 'drill'}
     source.tools[2]['data'] = {'tag': 'slot'}
+    # Two independent operations may use the very same physical cutter.
+    if editor_units == 'MM':
+        source.tools[2]['tooldia'] = source.tools[1]['tooldia']
     if string_ids:
         source.tools = {str(key): values for key, values in source.tools.items()}
     original = source.tools
     editor, _, _ = editor_scene()
+    for tool in original.values():
+        tool['data']['tools_drill_cutz'] = -1 if tool['data']['tag'] == 'drill' else -2
     editor.app, editor.units, editor.decimals = app, editor_units, 8
     app.app_units = editor_units    # the editor takes its units from the application when it loads
     editor.storage_dict.clear()
@@ -686,6 +719,17 @@ def test_source_loader_transform_save_native_unit_roundtrip(app, tmp_path, sourc
     diameters = sorted(editor.storage_dict)
     first, untouched = list(editor.storage_dict[diameters[0]].get_objects())
     slot = next(iter(editor.storage_dict[diameters[1]].get_objects()))
+    if editor_units == 'MM':
+        from appEditors.appExcEditor import table_diameter
+        qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        editor.ui.tools_table_exc = FCTable()
+        editor.ui.tools_table_exc.setColumnCount(4)
+        editor.olddia_newdia = {key: key for key in diameters}
+        editor.on_row_selected = lambda row, col: AppExcEditor.on_row_selected(editor, row, col)
+        AppExcEditor.build_ui(editor)
+        table = editor.ui.tools_table_exc
+        assert table.item(0, 1).text() == table.item(1, 1).text()
+        assert {table_diameter(table, row) for row in (0, 1)} == set(diameters)
     assert first.geo.centroid.x == pytest.approx(factor)
     editor.selected = [first, slot]
     editor.transform_features('rotate', 37)
@@ -740,6 +784,8 @@ def test_source_loader_transform_save_native_unit_roundtrip(app, tmp_path, sourc
                            for point, wanted in zip(sorted(endpoints), sorted(record['endpoints'])))
                        for endpoints in actual_slots)
     assert {values['data']['tag'] for values in saved.tools.values()} == {'drill', 'slot'}
+    assert all(values['data']['tag'] == ('drill' if values['drills'] else 'slot')
+               for values in saved.tools.values())
     if not in_place:
         assert source.tools is original and source.units == source_units
 

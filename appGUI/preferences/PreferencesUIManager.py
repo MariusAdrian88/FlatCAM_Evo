@@ -992,9 +992,13 @@ class PreferencesUIManager(QtCore.QObject):
         })
 
     def _pref(self, key, source=None):
-        """Safe preference read with factory-default fallback."""
-        storage = self.defaults if source is None else source
-        return storage.get(key, self.defaults.factory_defaults.get(key))
+        """Read from the applicable form scope, then the loaded and factory preferences."""
+        storage = self._source(key) if source is None else source
+        if key in storage:
+            return storage[key]
+        if key in self.defaults:
+            return self.defaults[key]
+        return self.defaults.factory_defaults.get(key)
 
     def _source(self, key):
         """Return the storage that the Preferences form shows for this key."""
@@ -1005,25 +1009,25 @@ class PreferencesUIManager(QtCore.QObject):
     def _pref_alpha(self, key):
         """
         Return the alpha (0 to 255) of a colour preference. A '#RRGGBB' colour is opaque. A value that is not a colour
-        gives the alpha of the factory colour: an error here would stop the Preferences tab from opening each time.
+        is treated as opaque.
         """
-        for value in (self._pref(key), self.defaults.factory_defaults.get(key)):
-            if isinstance(value, str) and _COLOR_RE.fullmatch(value):
-                return int(value[7:9], 16) if len(value) == 9 else 255
+        value = self._pref(key)
+        if isinstance(value, str) and _COLOR_RE.fullmatch(value) and len(value) == 9:
+            return int(value[7:9], 16)
         return 255
 
     def _alpha_color(self, key, value):
         """
         Return the value to store for a colour of alpha_color_keys. The colour field accepts any hex text: a '#RRGGBB'
-        colour gets the alpha of the stored colour, and a text that is not a colour keeps the stored (or factory)
-        colour.
+        colour gets the alpha of the stored colour. Invalid edits keep the stored colour, or opaque black if
+        the stored colour is also invalid.
         """
-        for color in (value, self._pref(key), self.defaults.factory_defaults.get(key)):
+        for color in (value, self._pref(key)):
             if isinstance(color, str) and _COLOR_RE.fullmatch(color):
                 if color is not value:
                     self.ui.app.log.warning("Preferences: %s %r is not a colour, kept %s" % (key, value, color))
                 return color if len(color) == 9 else color + '%02x' % self._pref_alpha(key)
-        return value
+        return '#000000ff'
 
     _shown_values = None
     _shown_units = 'MM'
@@ -1193,11 +1197,15 @@ class PreferencesUIManager(QtCore.QObject):
                 self.defaults_form_fields[field].set_value(self.locked_values[field])
                 return
             value = self._pref(field, def_dict)
-            if defaults_dict is not None or not is_project_key(field):
-                value = convert_options(def_dict, 'MM', self._shown_units, (field,)).get(field, value)
-            elif self._shown_values is not None and def_dict.get('units', 'MM') != self._shown_units:
-                value = convert_options(def_dict, def_dict.get('units', 'MM'), self._shown_units,
-                                        (field,)).get(field, value)
+            source_units = 'MM'
+            if defaults_dict is None and is_project_key(field) and field in def_dict:
+                source_units = def_dict.get('units', 'MM')
+            if source_units != self._shown_units:
+                conversion = {field: value}
+                if field in CONDITIONAL:
+                    mode, _ = CONDITIONAL[field]
+                    conversion[mode] = self._pref(mode, def_dict)
+                value = convert_options(conversion, source_units, self._shown_units, (field,)).get(field, value)
             if field == 'tools_grbl_toolchange_plate' and value in (None, 'none'):
                 value = 'disabled'
             if (field.startswith('tools_grbl_toolchange_') and isinstance(value, (int, float)) and

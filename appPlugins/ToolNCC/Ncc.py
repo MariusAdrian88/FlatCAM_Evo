@@ -27,14 +27,15 @@ import appTranslation as fcTranslate
 import builtins
 
 from appPlugins.ToolNCC.NccGen import NccGen
-from appDatabase import load_tools_database, tools_database_error_message
-from defaults import AppDefaults
+from appDatabase import load_tools_database, tools_database_error_message, tools_database_units
+from camlib import app_option
 from camlib import Geometry, grace, flatten_shapely_geometry, object_circle_steps
 from appCommon.SafeEval import safe_eval
-from appCommon.ToolDatabase import matching_tools
+from appCommon.ToolDatabase import EXACT_WINDOW, matching_tools
 from appPlugins.ToolNCC import NccModel
-from appPlugins.Common.clearing.controller_base import ClearingToolBase
+from appPlugins.Common.clearing.controller_base import ClearingToolBase, edited_record, table_record
 from appPlugins.Common.clearing.methods import NCC_METHODS
+from appPlugins.Common.clearing.params import clearing_diameter, diameter_text, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.ui_sections import show_exclusion_section
 
 fcTranslate.apply_language('strings')
@@ -311,12 +312,10 @@ class ToolNcc(Geometry, ClearingToolBase):
         else:
             # every selected tool may have its own offset: the preview shows the union of the areas
             offsets = set()
-            for diameter in gen.ncc_dia_list:
-                uid = NccModel.tool_uid(tools, diameter, self.decimals)
-                if uid is not None:
-                    data = tools[uid]['data']
-                    use_offset = bool(data['tools_ncc_offset_choice'])
-                    offsets.add((use_offset, float(data['tools_ncc_offset_value']) if use_offset else 0.0))
+            for tool in gen.ncc_dia_list:
+                data = tool.data
+                use_offset = bool(data['tools_ncc_offset_choice'])
+                offsets.add((use_offset, float(data['tools_ncc_offset_value']) if use_offset else 0.0))
             margin = self.ui.margin_entry.get_value()
         if not offsets:
             offsets = {(False, 0.0)}
@@ -395,10 +394,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         self.reset_drawn_regions()
 
         self.units = self.app.app_units.upper()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.old_tool_dia = self.app.options.get(
-            "tools_ncc_newdia",
-            app_defaults.get("tools_ncc_newdia", AppDefaults.factory_defaults.get("tools_ncc_newdia")))
+        self.old_tool_dia = app_option(self.app, 'tools_ncc_newdia')
 
         self.clear_ui(self.layout)
         self.ui = NccUI(layout=self.layout, app=self.app)
@@ -454,91 +450,41 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.on_type_obj_index_changed(val=kind)
             self.on_reference_combo_changed()
 
-        self.ui.op_radio.set_value(self.app.options.get(
-            "tools_ncc_operation",
-            app_defaults.get("tools_ncc_operation", AppDefaults.factory_defaults.get("tools_ncc_operation"))))
-        self.ui.order_combo.set_value(self.app.options.get(
-            "tools_ncc_order",
-            app_defaults.get("tools_ncc_order", AppDefaults.factory_defaults.get("tools_ncc_order"))))
-        self.ui.overlap_entry.set_value(self.app.options.get(
-            "tools_ncc_overlap",
-            app_defaults.get("tools_ncc_overlap", AppDefaults.factory_defaults.get("tools_ncc_overlap"))))
-        self.ui.margin_entry.set_value(self.app.options.get(
-            "tools_ncc_margin",
-            app_defaults.get("tools_ncc_margin", AppDefaults.factory_defaults.get("tools_ncc_margin"))))
-        self.ui.method_combo.set_value(self.app.options.get(
-            "tools_ncc_method",
-            app_defaults.get("tools_ncc_method", AppDefaults.factory_defaults.get("tools_ncc_method"))))
-        self.ui.crosshatch_angle_entry.set_value(self.app.options.get(
-            "tools_ncc_crosshatch_angle",
-            app_defaults.get("tools_ncc_crosshatch_angle",
-                             AppDefaults.factory_defaults.get("tools_ncc_crosshatch_angle", 0.0))))
+        self.ui.op_radio.set_value(app_option(self.app, 'tools_ncc_operation'))
+        self.ui.order_combo.set_value(app_option(self.app, 'tools_ncc_order'))
+        self.ui.overlap_entry.set_value(app_option(self.app, 'tools_ncc_overlap'))
+        self.ui.margin_entry.set_value(app_option(self.app, 'tools_ncc_margin'))
+        self.ui.method_combo.set_value(app_option(self.app, 'tools_ncc_method'))
+        self.ui.crosshatch_angle_entry.set_value(app_option(self.app, 'tools_ncc_crosshatch_angle', 0.0))
         self.ui.on_method_changed()
-        self.ui.connect_cb.set_value(self.app.options.get(
-            "tools_ncc_connect",
-            app_defaults.get("tools_ncc_connect", AppDefaults.factory_defaults.get("tools_ncc_connect"))))
-        self.ui.contour_cb.set_value(self.app.options.get(
-            "tools_ncc_contour",
-            app_defaults.get("tools_ncc_contour", AppDefaults.factory_defaults.get("tools_ncc_contour"))))
-        self.ui.clear_dir_radio.set_value(self.app.options.get(
-            "tools_ncc_clear_milling", app_defaults.get("tools_ncc_clear_milling", "none")))
-        self.ui.final_cleanup_cb.set_value(self.app.options.get(
-            "tools_ncc_final_cleanup", app_defaults.get("tools_ncc_final_cleanup", False)))
-        self.ui.offset_choice_cb.set_value(self.app.options.get(
-            "tools_ncc_offset_choice",
-            app_defaults.get("tools_ncc_offset_choice", AppDefaults.factory_defaults.get("tools_ncc_offset_choice"))))
-        self.ui.offset_entry.set_value(self.app.options.get(
-            "tools_ncc_offset_value",
-            app_defaults.get("tools_ncc_offset_value", AppDefaults.factory_defaults.get("tools_ncc_offset_value"))))
+        self.ui.connect_cb.set_value(app_option(self.app, 'tools_ncc_connect'))
+        self.ui.contour_cb.set_value(app_option(self.app, 'tools_ncc_contour'))
+        self.ui.clear_dir_radio.set_value(app_option(self.app, 'tools_ncc_clear_milling', 'none'))
+        self.ui.final_cleanup_cb.set_value(app_option(self.app, 'tools_ncc_final_cleanup', False))
+        self.ui.offset_choice_cb.set_value(app_option(self.app, 'tools_ncc_offset_choice'))
+        self.ui.offset_entry.set_value(app_option(self.app, 'tools_ncc_offset_value'))
 
-        self.ui.rest_cb.set_value(self.app.options.get(
-            "tools_ncc_rest",
-            app_defaults.get("tools_ncc_rest", AppDefaults.factory_defaults.get("tools_ncc_rest"))))
-        self.ui.on_rest_machining_check(state=self.app.options.get(
-            "tools_ncc_rest",
-            app_defaults.get("tools_ncc_rest", AppDefaults.factory_defaults.get("tools_ncc_rest"))))
+        rest = app_option(self.app, 'tools_ncc_rest')
+        self.ui.rest_cb.set_value(rest)
+        self.ui.on_rest_machining_check(state=rest)
 
-        self.ui.rest_margin_entry.set_value(self.app.options.get(
-            "tools_ncc_margin",
-            app_defaults.get("tools_ncc_margin", AppDefaults.factory_defaults.get("tools_ncc_margin"))))
-        self.ui.rest_connect_cb.set_value(self.app.options.get(
-            "tools_ncc_connect",
-            app_defaults.get("tools_ncc_connect", AppDefaults.factory_defaults.get("tools_ncc_connect"))))
-        self.ui.rest_contour_cb.set_value(self.app.options.get(
-            "tools_ncc_contour",
-            app_defaults.get("tools_ncc_contour", AppDefaults.factory_defaults.get("tools_ncc_contour"))))
-        self.ui.rest_offset_choice_cb.set_value(self.app.options.get(
-            "tools_ncc_offset_choice",
-            app_defaults.get("tools_ncc_offset_choice", AppDefaults.factory_defaults.get("tools_ncc_offset_choice"))))
-        self.ui.rest_offset_entry.set_value(self.app.options.get(
-            "tools_ncc_offset_value",
-            app_defaults.get("tools_ncc_offset_value", AppDefaults.factory_defaults.get("tools_ncc_offset_value"))))
+        self.ui.rest_margin_entry.set_value(app_option(self.app, 'tools_ncc_margin'))
+        self.ui.rest_connect_cb.set_value(app_option(self.app, 'tools_ncc_connect'))
+        self.ui.rest_contour_cb.set_value(app_option(self.app, 'tools_ncc_contour'))
+        self.ui.rest_offset_choice_cb.set_value(app_option(self.app, 'tools_ncc_offset_choice'))
+        self.ui.rest_offset_entry.set_value(app_option(self.app, 'tools_ncc_offset_value'))
 
-        self.ui.select_method_combo.set_value(self.app.options.get(
-            "tools_ncc_ref",
-            app_defaults.get("tools_ncc_ref", AppDefaults.factory_defaults.get("tools_ncc_ref"))))
-        self.ui.area_shape_radio.set_value(self.app.options.get(
-            "tools_ncc_area_shape",
-            app_defaults.get("tools_ncc_area_shape", AppDefaults.factory_defaults.get("tools_ncc_area_shape"))))
+        self.ui.select_method_combo.set_value(app_option(self.app, 'tools_ncc_ref'))
+        self.ui.area_shape_radio.set_value(app_option(self.app, 'tools_ncc_area_shape'))
         self.ui.excl_shape_radio.set_value(self.ui.area_shape_radio.get_value())
         # the preference tools_ncc_multi_objects is False until the preferences group has it
-        self.ui.multi_cb.set_value(bool(self.app.options.get(
-            "tools_ncc_multi_objects", app_defaults.get("tools_ncc_multi_objects", False))))
-        self.ui.valid_cb.set_value(self.app.options.get(
-            "tools_ncc_check_valid",
-            app_defaults.get("tools_ncc_check_valid", AppDefaults.factory_defaults.get("tools_ncc_check_valid"))))
-
-        self.ui.milling_type_radio.set_value(self.app.options.get(
-            "tools_ncc_milling_type",
-            app_defaults.get("tools_ncc_milling_type", AppDefaults.factory_defaults.get("tools_ncc_milling_type"))))
-
-        self.ui.new_tooldia_entry.set_value(self.app.options.get(
-            "tools_ncc_newdia",
-            app_defaults.get("tools_ncc_newdia", AppDefaults.factory_defaults.get("tools_ncc_newdia"))))
+        self.ui.multi_cb.set_value(bool(app_option(self.app, 'tools_ncc_multi_objects', False)))
+        self.ui.valid_cb.set_value(app_option(self.app, 'tools_ncc_check_valid'))
+        self.ui.milling_type_radio.set_value(app_option(self.app, 'tools_ncc_milling_type'))
+        self.ui.new_tooldia_entry.set_value(app_option(self.app, 'tools_ncc_newdia'))
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         # init the working variables
@@ -549,15 +495,12 @@ class ToolNcc(Geometry, ClearingToolBase):
         for option in self.app.options:
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.default_data[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[oname] = app_option(self.app, option)
 
             if option.find('tools_') == 0:
-                self.default_data[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[option] = app_option(self.app, option)
 
-        tools_ncc_tools = self.app.options.get(
-            "tools_ncc_tools", app_defaults.get("tools_ncc_tools", AppDefaults.factory_defaults.get("tools_ncc_tools")))
+        tools_ncc_tools = app_option(self.app, 'tools_ncc_tools')
         try:
             dias = [float(tools_ncc_tools)]
         except (ValueError, TypeError):
@@ -583,9 +526,7 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         self.units = self.app.app_units.upper()
 
-        prog_plot = True if self.app.options.get(
-            "tools_ncc_plotting",
-            app_defaults.get("tools_ncc_plotting", AppDefaults.factory_defaults.get("tools_ncc_plotting"))) == 'progressive' else False
+        prog_plot = app_option(self.app, 'tools_ncc_plotting') == 'progressive'
         if prog_plot:
             self.temp_shapes.clear(update=True)
 
@@ -600,38 +541,37 @@ class ToolNcc(Geometry, ClearingToolBase):
 
     def add_default_tools(self, dias):
         """
-        Fill the Tool Table with the default tools: one read of the Tools Database, one rebuild of the table.
+        Fill the Tool Table with default tools in one batch and rebuild the table once.
 
         :param dias:    the tools diameters
         :return:
         """
         records = {}
+        window = 0.0
         try:
-            records = load_tools_database(self.app.tools_database_path(), self.app.options, target=5,
-                                          units=getattr(self.app, 'app_units', None))
+            filename = self.app.tools_database_path()
+            units = getattr(self.app, 'app_units', None)
+            records = load_tools_database(filename, self.app.options, target=5, units=units)
+            stored = tools_database_units(filename) if records else None
+            if units and stored and stored != units:
+                window = EXACT_WINDOW
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
             self.app.log.error(str(error))
             self.app.inform.emit('[ERROR] %s' % tools_database_error_message(error))
 
         for dia in dias:
-            tool_dia = valid_tool_dia(dia)
+            tool_dia = clearing_diameter(self.app, dia)
             if tool_dia is None:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
                 continue
-            truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-            new_tdia = truncated_tooldia
-            new_data = deepcopy(self.default_data)
-
-            matches = matching_tools(records, target=5, diameter=truncated_tooldia) if records else {}
-            if len(matches) == 1:
-                db_tool = next(iter(matches.values()))
-                new_tdia = self.app.dec_format(db_tool['tooldia'], self.decimals)
-                merge_db_tool_data(new_data, db_tool['data'])
-
-            if new_tdia in [self.app.dec_format(v['tooldia'], self.decimals) for v in self.ncc_tools.values()]:
+            matches = matching_tools(records, target=5, diameter=tool_dia, exact_window=window)
+            record = table_record(self, self.default_data, tool_dia, 5,
+                                  next(iter(matches.values())) if len(matches) == 1 else None)
+            if record['tooldia'] is None or duplicate_row(self.app, self.ncc_tools, record):
                 continue
             uid = max([int(k) for k in self.ncc_tools], default=0) + 1
-            self.ncc_tools[uid] = {'tooldia': new_tdia, 'data': new_data, 'solid_geometry': []}
+            self.ncc_tools[uid] = record
 
         self.build_ui()
         if self.ui.tools_table.rowCount():
@@ -639,7 +579,6 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.update_ui()
 
     def on_level_changed(self, checked):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         if not checked:
             self.ui.level.setText('%s' % _('Beginner'))
             self.ui.level.setStyleSheet("""
@@ -704,8 +643,7 @@ class ToolNcc(Geometry, ClearingToolBase):
                     for key in ("tools_ncc_operation", "tools_ncc_milling_type", "tools_ncc_offset_choice",
                                 "tools_ncc_offset_value", "tools_ncc_rest"):
                         if key not in tool_data:
-                            tool_data[key] = self.app.options.get(
-                                key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+                            tool_data[key] = app_option(self.app, key)
 
             self.ui.op_label.show()
             self.ui.op_radio.show()
@@ -848,9 +786,9 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         order = self.ui.order_combo.get_value()
         if order == 1:  # "Forward"
-            sorted_tools.sort(key=lambda item: round(float(item[1]['tooldia']), self.decimals), reverse=False)
+            sorted_tools.sort(key=lambda item: float(item[1]['tooldia']))
         elif order == 2:    # "Reverse"
-            sorted_tools.sort(key=lambda item: round(float(item[1]['tooldia']), self.decimals), reverse=True)
+            sorted_tools.sort(key=lambda item: float(item[1]['tooldia']), reverse=True)
         else:
             pass
 
@@ -877,7 +815,7 @@ class ToolNcc(Geometry, ClearingToolBase):
 
             # ------------------------ Tool Diameter ----------------------------------------------------------
             # Make sure that the drill diameter when in MM is with no more than self.decimals decimals
-            dia = QtWidgets.QTableWidgetItem('%.*f' % (self.decimals, tooluid_value['tooldia']))
+            dia = QtWidgets.QTableWidgetItem(diameter_text(self.app, tooluid_value['tooldia']))
             dia.setFlags(enabled_flag)
             self.ui.tools_table.setItem(row_no, 1, dia)  # Diameter
 
@@ -1113,9 +1051,6 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         filename = self.app.tools_database_path()
 
-        new_tools_dict = deepcopy(self.default_data)
-        updated_tooldia = None
-
         # construct a list of all 'tooluid' in the self.iso_tools
         tool_uid_list = [int(tooluid_key) for tooluid_key in self.ncc_tools]
 
@@ -1123,19 +1058,13 @@ class ToolNcc(Geometry, ClearingToolBase):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         tooluid = int(max_uid + 1)
 
-        tool_dias = []
-        for k, v in self.ncc_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(self.app.dec_format(v[tool_v], self.decimals))
-
         # determine the new tool diameter
         if custom_dia is None:
             tool_dia = self.ui.new_tooldia_entry.get_value()
         else:
             tool_dia = custom_dia
 
-        tool_dia = valid_tool_dia(tool_dia)
+        tool_dia = clearing_diameter(self.app, tool_dia)
         if tool_dia is None:
             self.build_ui()
             self.app.inform.emit(
@@ -1144,19 +1073,9 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.blockSignals(False)
             return
 
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-
-        # if new tool diameter already in the Tool List then abort
-        if truncated_tooldia in tool_dias:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table."))
-            )
-            self.blockSignals(False)
-            return
-
         try:
             tools_db_dict = load_tools_database(filename, self.app.options, target=5,
-                                               diameter=truncated_tooldia,
+                                               diameter=tool_dia,
                                                units=getattr(self.app, 'app_units', None))
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
@@ -1167,12 +1086,6 @@ class ToolNcc(Geometry, ClearingToolBase):
             return
 
         tool_found = len(tools_db_dict)
-
-        # look in database tools
-        for db_tool, db_tool_val in tools_db_dict.items():
-            db_tooldia = db_tool_val['tooldia']
-            updated_tooldia = db_tooldia if db_tooldia != truncated_tooldia else None
-            merge_db_tool_data(new_tools_dict, db_tool_val['data'])
 
         # test we found a suitable tool in Tools Database or if multiple ones
         if tool_found == 0:
@@ -1190,19 +1103,13 @@ class ToolNcc(Geometry, ClearingToolBase):
             return
 
         # if new tool diameter found in Tools Database already in the Tool List then abort
-        if updated_tooldia is not None and updated_tooldia in tool_dias:
+        record = table_record(self, self.default_data, tool_dia, 5, next(iter(tools_db_dict.values())))
+        if record['tooldia'] is None or duplicate_row(self.app, self.ncc_tools, record):
             self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
             self.blockSignals(False)
             return
 
-        new_tdia = deepcopy(updated_tooldia) if updated_tooldia is not None else deepcopy(truncated_tooldia)
-        self.ncc_tools.update({
-            tooluid: {
-                'tooldia':          new_tdia,
-                'data':             deepcopy(new_tools_dict),
-                'solid_geometry':   []
-            }
-        })
+        self.ncc_tools[tooluid] = record
         self.blockSignals(False)
         self.build_ui()
 
@@ -1228,7 +1135,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         else:
             tool_dia = self.ui.new_tooldia_entry.get_value()
 
-        tool_dia = valid_tool_dia(tool_dia)
+        tool_dia = clearing_diameter(self.app, tool_dia)
         if tool_dia is None:
             self.build_ui()
             self.app.inform.emit(
@@ -1244,14 +1151,8 @@ class ToolNcc(Geometry, ClearingToolBase):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         self.tooluid = int(max_uid + 1)
 
-        tool_dias = []
-        for k, v in self.ncc_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(float('%.*f' % (self.decimals, (v[tool_v]))))
-
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-        if truncated_tooldia in tool_dias:
+        record = table_record(self, self.default_data, tool_dia, 5)
+        if duplicate_row(self.app, self.ncc_tools, record):
             if muted is None:
                 self.app.inform.emit(
                     '[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table."))
@@ -1260,13 +1161,7 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.blockSignals(False)
             return
 
-        self.ncc_tools.update({
-            int(self.tooluid): {
-                'tooldia':          truncated_tooldia,
-                'data':             deepcopy(self.default_data),
-                'solid_geometry':   []
-            }
-        })
+        self.ncc_tools[self.tooluid] = record
 
         self.blockSignals(False)
         self.build_ui()
@@ -1292,7 +1187,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         tool_add_popup = FCInputDialogSpinnerButton(
             title='%s...' % _("New Tool"),
             text='%s:' % _('Enter a Tool Diameter'),
-            min=0.0001, max=10000.0000, decimals=self.decimals,
+            min=0.0001, max=10000.0000, decimals=self.ui.new_tooldia_entry.decimals(),
             button_icon=btn_icon,
             callback=self.on_find_optimal_tooldia,
             parent=self.app.ui,
@@ -1338,7 +1233,8 @@ class ToolNcc(Geometry, ClearingToolBase):
                 self.blockSignals(False)
                 return
 
-        if valid_tool_dia(new_tool_dia) is None:
+        new_tool_dia = clearing_diameter(self.app, new_tool_dia)
+        if new_tool_dia is None:
             self.app.inform.emit(
                 '[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero.")
             )
@@ -1346,15 +1242,16 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.build_ui()
             return
 
-        # the diameters of all the other tools, rounded like the new one
-        tool_dias = [
-            float('%.*f' % (self.decimals, v['tooldia'])) for uid, v in self.ncc_tools.items() if uid != editeduid
-        ]
-        new_tool_dia = float('%.*f' % (self.decimals, new_tool_dia))
+        # the old displayed value keeps the exact stored diameter; an explicit other value is kept even when it
+        # displays the same at the table precision
+        current = self.ncc_tools.get(editeduid)
+        if current is None:
+            self.blockSignals(False)
+            return
 
-        # identify the tool that was edited and get it's tooluid
-        if new_tool_dia not in tool_dias:
-            self.ncc_tools[editeduid]['tooldia'] = new_tool_dia
+        record = edited_record(self, self.ncc_tools, editeduid, new_tool_dia, 5, load_tools_database)
+        if record is not None:
+            self.ncc_tools[editeduid] = record
             self.app.inform.emit(
                 '[success] %s' % _("Tool from Tool Table was edited.")
             )
@@ -1370,9 +1267,6 @@ class ToolNcc(Geometry, ClearingToolBase):
                 restore_dia_item.setText(str(old_tool_dia))
                 break
 
-        self.app.inform.emit(
-            '[WARNING_NOTCL] %s' % _("Cancelled. New diameter value is already in the Tool Table.")
-        )
         self.blockSignals(False)
         self.build_ui()
 
@@ -1385,7 +1279,7 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         self.units = self.app.app_units.upper()
 
-        tooldia = valid_tool_dia(tool['tooldia'])
+        tooldia = clearing_diameter(self.app, tool['tooldia'])
         if tooldia is None:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
             return 'fail'
@@ -1399,31 +1293,15 @@ class ToolNcc(Geometry, ClearingToolBase):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         tooluid = max_uid + 1
 
-        tool_dias = []
-        for k, v in self.ncc_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(self.app.dec_format(v[tool_v], self.decimals))
-
-        truncated_tooldia = self.app.dec_format(tooldia, self.decimals)
-        if truncated_tooldia in tool_dias:
+        record = table_record(self, self.default_data, tooldia, 5, tool)
+        record['data']['name'] = '_ncc'
+        if duplicate_row(self.app, self.ncc_tools, record):
             self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
             self.ui_connect()
             return 'fail'
-        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
-        stored_tooldia = tooldia if self.app.app_units == 'IN' else truncated_tooldia
 
         # a Tools Database record may lack parameters of the plugin: start from the same defaults as a default tool
-        new_data = deepcopy(self.default_data)
-        new_data.update(deepcopy(tool['data']))
-        new_data['name'] = '_ncc'
-        self.ncc_tools.update({
-            tooluid: {
-                'tooldia':          stored_tooldia,
-                'data':             new_data,
-                'solid_geometry':   []
-            }
-        })
+        self.ncc_tools[tooluid] = record
 
         self.app.inform.emit('[success] %s' % _("New tool added to Tool Table."))
 

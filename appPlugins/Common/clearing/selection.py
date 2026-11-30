@@ -27,7 +27,7 @@ import gettext
 import builtins
 import appTranslation as fcTranslate
 
-from defaults import AppDefaults
+from camlib import app_option
 from appPlugins.Common.clearing import regions
 
 fcTranslate.apply_language('strings')
@@ -325,5 +325,4 @@ class AreaSelector:
         return self.app.plotcanvas.translate_coords((x, y))
 
     def option(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)

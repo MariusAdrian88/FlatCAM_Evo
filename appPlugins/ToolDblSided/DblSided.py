@@ -7,6 +7,7 @@ from appPlugins.ToolDblSided.DblSidedGen import alignment_drills, valid_diameter
     bounds_drills, valid_drill_offset, combined_bounds, source_view, replace_generated, alignment_matrices, compose, \
     has_generated, unowned_features, retire_generated, drills_fit_after_flip
 from appPlugins.ToolAlignObjects.AlignGen import build_snap_index, SnapIndex, apply_matrix, invert
+from camlib import app_option
 from defaults import AppDefaults
 from appParsers.feature_access import iter_features
 from appCommon.SafeEval import safe_eval
@@ -257,17 +258,12 @@ class DblSidedTool(AppTool):
         self.ui.point_entry.set_value("")
         self.ui.alignment_holes.set_value("")
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.mirror_axis.set_value(self.app.options.get(
-            "tools_2sided_mirror_axis", app_defaults.get("tools_2sided_mirror_axis", AppDefaults.factory_defaults.get("tools_2sided_mirror_axis"))))
-        self.ui.axis_location.set_value(self.app.options.get(
-            "tools_2sided_axis_loc", app_defaults.get("tools_2sided_axis_loc", AppDefaults.factory_defaults.get("tools_2sided_axis_loc"))))
+        self.ui.mirror_axis.set_value(app_option(self.app, 'tools_2sided_mirror_axis'))
+        self.ui.axis_location.set_value(app_option(self.app, 'tools_2sided_axis_loc'))
         self.on_toggle_pointbox(self.ui.axis_location.get_value())
 
-        self.ui.drill_dia.set_value(self.app.options.get(
-            "tools_2sided_drilldia", app_defaults.get("tools_2sided_drilldia", AppDefaults.factory_defaults.get("tools_2sided_drilldia"))))
-        self.ui.align_type_radio.set_value(self.app.options.get(
-            "tools_2sided_align_type", app_defaults.get("tools_2sided_align_type", AppDefaults.factory_defaults.get("tools_2sided_align_type"))))
+        self.ui.drill_dia.set_value(app_option(self.app, 'tools_2sided_drilldia'))
+        self.ui.align_type_radio.set_value(app_option(self.app, 'tools_2sided_align_type'))
         self.ui.on_align_type_changed(val=self.ui.align_type_radio.get_value())
 
         self.ui.xmin_entry.set_value(0.0)
@@ -310,8 +306,7 @@ class DblSidedTool(AppTool):
             self.disconnect_events()
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
     def change_level(self, level):
@@ -623,11 +618,7 @@ class DblSidedTool(AppTool):
         self.app.inform.emit('[success] %s: %s' % (_("Object was mirrored"), str(fcobj.obj_options['name'])))
 
     def on_point_add(self):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        val = self.app.options.get(
-            "global_point_clipboard_format",
-            app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-        ) % \
+        val = app_option(self.app, 'global_point_clipboard_format') % \
               (self.decimals, self.app.mouse_click_pos[0], self.decimals, self.app.mouse_click_pos[1])
         self.ui.point_entry.set_value(val)
 
@@ -698,73 +689,49 @@ class DblSidedTool(AppTool):
     def on_xmin_clicked(self):
         xmin = self.ui.xmin_entry.get_value()
         self.ui.axis_location.set_value('point')
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
+        fmt = app_option(self.app, 'global_point_clipboard_format')
 
         try:
             px, py = self.ui.point_entry.get_value()
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, xmin, self.decimals, py)
+            val = fmt % (self.decimals, xmin, self.decimals, py)
         except TypeError:
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, xmin, self.decimals, 0.0)
+            val = fmt % (self.decimals, xmin, self.decimals, 0.0)
         self.ui.point_entry.set_value(val)
 
     def on_ymin_clicked(self):
         ymin = self.ui.ymin_entry.get_value()
         self.ui.axis_location.set_value('point')
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
+        fmt = app_option(self.app, 'global_point_clipboard_format')
 
         try:
             px, py = self.ui.point_entry.get_value()
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, px, self.decimals, ymin)
+            val = fmt % (self.decimals, px, self.decimals, ymin)
         except TypeError:
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, 0.0, self.decimals, ymin)
+            val = fmt % (self.decimals, 0.0, self.decimals, ymin)
         self.ui.point_entry.set_value(val)
 
     def on_xmax_clicked(self):
         xmax = self.ui.xmax_entry.get_value()
         self.ui.axis_location.set_value('point')
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
+        fmt = app_option(self.app, 'global_point_clipboard_format')
 
         try:
             px, py = self.ui.point_entry.get_value()
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, xmax, self.decimals, py)
+            val = fmt % (self.decimals, xmax, self.decimals, py)
         except TypeError:
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, xmax, self.decimals, 0.0)
+            val = fmt % (self.decimals, xmax, self.decimals, 0.0)
         self.ui.point_entry.set_value(val)
 
     def on_ymax_clicked(self):
         ymax = self.ui.ymax_entry.get_value()
         self.ui.axis_location.set_value('point')
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
+        fmt = app_option(self.app, 'global_point_clipboard_format')
 
         try:
             px, py = self.ui.point_entry.get_value()
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, px, self.decimals, ymax)
+            val = fmt % (self.decimals, px, self.decimals, ymax)
         except TypeError:
-            val = self.app.options.get(
-                "global_point_clipboard_format",
-                app_defaults.get("global_point_clipboard_format", AppDefaults.factory_defaults.get("global_point_clipboard_format"))
-            ) % (self.decimals, 0.0, self.decimals, ymax)
+            val = fmt % (self.decimals, 0.0, self.decimals, ymax)
         self.ui.point_entry.set_value(val)
 
     def reset_fields(self):

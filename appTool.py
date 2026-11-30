@@ -276,18 +276,14 @@ class AppTool(QtWidgets.QWidget):
         if 'color' in kwargs:
             color = kwargs['color']
         else:
-            color = self.app.options.get(
-                'global_sel_line',
-                self.app.defaults.get('global_sel_line', self.app.defaults.factory_defaults.get('global_sel_line'))
-            )
+            from camlib import app_option
+            color = app_option(self.app, 'global_sel_line')
 
         if 'face_color' in kwargs:
             face_color = kwargs['face_color']
         else:
-            face_color = self.app.options.get(
-                'global_sel_fill',
-                self.app.defaults.get('global_sel_fill', self.app.defaults.factory_defaults.get('global_sel_fill'))
-            )
+            from camlib import app_option
+            face_color = app_option(self.app, 'global_sel_fill')
 
         if 'face_alpha' in kwargs:
             face_alpha = kwargs['face_alpha']
@@ -327,18 +323,14 @@ class AppTool(QtWidgets.QWidget):
         if 'color' in kwargs:
             color = kwargs['color']
         else:
-            color = self.app.options.get(
-                'global_sel_line',
-                self.app.defaults.get('global_sel_line', self.app.defaults.factory_defaults.get('global_sel_line'))
-            )
+            from camlib import app_option
+            color = app_option(self.app, 'global_sel_line')
 
         if 'face_color' in kwargs:
             face_color = kwargs['face_color']
         else:
-            face_color = self.app.options.get(
-                'global_sel_fill',
-                self.app.defaults.get('global_sel_fill', self.app.defaults.factory_defaults.get('global_sel_fill'))
-            )
+            from camlib import app_option
+            face_color = app_option(self.app, 'global_sel_fill')
 
         if 'face_alpha' in kwargs:
             face_alpha = kwargs['face_alpha']
@@ -392,18 +384,14 @@ class AppTool(QtWidgets.QWidget):
         if 'color' in kwargs:
             color = kwargs['color']
         else:
-            color = self.app.options.get(
-                'global_sel_line',
-                self.app.defaults.get('global_sel_line', self.app.defaults.factory_defaults.get('global_sel_line'))
-            )
+            from camlib import app_option
+            color = app_option(self.app, 'global_sel_line')
 
         if 'face_color' in kwargs:
             face_color = kwargs['face_color']
         else:
-            face_color = self.app.options.get(
-                'global_sel_fill',
-                self.app.defaults.get('global_sel_fill', self.app.defaults.factory_defaults.get('global_sel_fill'))
-            )
+            from camlib import app_option
+            face_color = app_option(self.app, 'global_sel_fill')
 
         if 'face_alpha' in kwargs:
             face_alpha = kwargs['face_alpha']
@@ -501,10 +489,8 @@ class AppToolEditor(AppTool):
         # Not with the native styling: a 'QWidget' rule makes the windows11 style draw no checked radio indicator.
         if self.app.options.get('global_styling', self.app.defaults.get('global_styling')) == 'default':
             return
-        if self.app.options.get(
-                'global_theme',
-                self.app.defaults.get('global_theme', self.app.defaults.factory_defaults.get('global_theme'))
-        ) not in ['default', 'light']:
+        from camlib import app_option
+        if app_option(self.app, 'global_theme') not in ['default', 'light']:
             super(AppTool, self).setStyleSheet(
                 '''
                 QWidget {

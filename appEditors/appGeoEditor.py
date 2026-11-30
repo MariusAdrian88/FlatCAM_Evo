@@ -437,7 +437,7 @@ class AppGeoEditor(QtCore.QObject):
         self.app.ui.grid_gap_x_entry.textChanged.connect(self.on_gridx_val_changed)
         self.app.ui.grid_gap_y_entry.textChanged.connect(self.on_gridy_val_changed)
         self.app.ui.snap_max_dist_entry.textChanged.connect(
-            lambda: self.entry2option("snap_max", self.app.ui.snap_max_dist_entry))
+            lambda: self.entry2option("global_snap_max", self.app.ui.snap_max_dist_entry))
 
         self.app.ui.grid_snap_btn.triggered.connect(lambda: self.on_grid_toggled())
         self.app.ui.corner_snap_btn.setCheckable(True)
@@ -559,6 +559,35 @@ class AppGeoEditor(QtCore.QObject):
             self.app.log.error("AppGeoEditor.__init__().entry2option() --> %s" % str(e))
             return
 
+    def sync_snap_settings(self):
+        """Read the shared grid and snap distance before an editing session.
+
+        The toolbar entries are shared and a project unit conversion rewrites them with the signals
+        blocked, so this editor's copy of the values is stale when it reopens. The entries hold the
+        live values; the app options are the fallback when a headless editor has no widgets.
+        """
+        from appHandlers.appUnits import snap_entry_text
+
+        ui = self.app.ui
+        entries = {'global_gridx': getattr(ui, 'grid_gap_x_entry', None),
+                   'global_gridy': getattr(ui, 'grid_gap_y_entry', None),
+                   'global_snap_max': getattr(ui, 'snap_max_dist_entry', None)}
+        for key, entry in entries.items():
+            value = self.app.options.get(key)
+            try:
+                text_value = entry.text()
+                # A refreshed toolbar displays rounded inch values. Use the exact project
+                # value unless the user has entered a different spacing or snap distance.
+                if value is not None and text_value == snap_entry_text(value, self.app.options.get('units')):
+                    self.editor_options[key] = value
+                    continue
+                if ',' in text_value:
+                    text_value = text_value.replace(',', '.')
+                self.editor_options[key] = float(text_value)
+            except (AttributeError, TypeError, ValueError):
+                if value is not None:
+                    self.editor_options[key] = value
+
     def grid_changed(self, goption, gentry):
         """
 
@@ -606,13 +635,7 @@ class AppGeoEditor(QtCore.QObject):
         self.ui.geo_vertex_entry.set_value(0.0)
         self.ui.geo_zoom.set_value(False)
 
-        self.ui.param_button.setChecked(self.app.options.get(
-            'geometry_editor_parameters',
-            self.app.defaults.get(
-                'geometry_editor_parameters',
-                self.app.defaults.factory_defaults.get('geometry_editor_parameters')
-            )
-        ))
+        self.ui.param_button.setChecked(app_option(self.app, 'geometry_editor_parameters'))
 
         # Remove anything else in the GUI Selected Tab
         self.app.ui.properties_scroll_area.takeWidget()
@@ -622,13 +645,7 @@ class AppGeoEditor(QtCore.QObject):
         self.app.ui.notebook.setCurrentWidget(self.app.ui.properties_tab)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            self.app.defaults.get(
-                "global_app_level",
-                self.app.defaults.factory_defaults.get("global_app_level")
-            )
-        )
+        app_mode = app_option(self.app, 'global_app_level')
         self.ui.change_level(app_mode)
 
     def build_ui(self):
@@ -776,12 +793,7 @@ class AppGeoEditor(QtCore.QObject):
             else:
                 mod_key = None
 
-            if mod_key == self.app.options.get(
-                    "global_mselect_key",
-                    self.app.defaults.get(
-                        "global_mselect_key",
-                        self.app.defaults.factory_defaults.get("global_mselect_key")
-                    )):
+            if mod_key == app_option(self.app, 'global_mselect_key'):
                 if previous is not None:
                     self.selected = [shape for shape in self.selected if shape is not previous]
                     if not any(shape is obj_to_add for shape in self.selected):
@@ -1534,6 +1546,7 @@ class AppGeoEditor(QtCore.QObject):
     def activate(self):
         if AppGeoEditor.reset_history(self) == 'fail':
             return 'fail'
+        self.sync_snap_settings()
         # adjust the status of the menu entries related to the editor
         self.app.ui.menueditedit.setDisabled(True)
         self.app.ui.menueditok.setDisabled(False)
@@ -2379,13 +2392,7 @@ class AppGeoEditor(QtCore.QObject):
                         and self.active_tool.name != 'circle' \
                         and self.active_tool.name != 'path':
                     self.app.clipboard.setText(
-                        self.app.options.get(
-                            "global_point_clipboard_format",
-                            self.app.defaults.get(
-                                "global_point_clipboard_format",
-                                self.app.defaults.factory_defaults.get("global_point_clipboard_format")
-                            )
-                        ) %
+                        app_option(self.app, 'global_point_clipboard_format') %
                         (self.decimals, self.pos[0], self.decimals, self.pos[1])
                     )
                     return
@@ -2547,20 +2554,8 @@ class AppGeoEditor(QtCore.QObject):
 
             # Update cursor
             self.app.app_cursor.set_data(np.asarray([(x, y)]), symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                         edge_width=self.app.options.get(
-                                             "global_cursor_width",
-                                             self.app.defaults.get(
-                                                 "global_cursor_width",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_width")
-                                             )
-                                         ),
-                                         size=self.app.options.get(
-                                             "global_cursor_size",
-                                             self.app.defaults.get(
-                                                 "global_cursor_size",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_size")
-                                             )
-                                         ))
+                                         edge_width=app_option(self.app, 'global_cursor_width'),
+                                         size=app_option(self.app, 'global_cursor_size'))
 
         self.snap_x = x
         self.snap_y = y
@@ -2609,20 +2604,8 @@ class AppGeoEditor(QtCore.QObject):
                 (not selecting or AppGeoEditor._is_click_not_drag(self, event_pos) is not True):
             if dx < 0:
                 self.app.draw_moving_selection_shape(tuple(start), selection_end,
-                                                     color=self.app.options.get(
-                                                         "global_alt_sel_line",
-                                                         self.app.defaults.get(
-                                                             "global_alt_sel_line",
-                                                             self.app.defaults.factory_defaults.get("global_alt_sel_line")
-                                                         )
-                                                     ),
-                                                     face_color=self.app.options.get(
-                                                         'global_alt_sel_fill',
-                                                         self.app.defaults.get(
-                                                             'global_alt_sel_fill',
-                                                             self.app.defaults.factory_defaults.get('global_alt_sel_fill')
-                                                         )
-                                                     ))
+                                                     color=app_option(self.app, 'global_alt_sel_line'),
+                                                     face_color=app_option(self.app, 'global_alt_sel_fill'))
                 self.app.selection_type = False
             else:
                 self.app.draw_moving_selection_shape(tuple(start), selection_end)
@@ -2670,12 +2653,7 @@ class AppGeoEditor(QtCore.QObject):
         hits = test(poly_selection, [obj.geo for obj in objects]) if objects else []
         sel_objects_list = [obj for obj, hit in zip(objects, hits) if hit]
 
-        if mod_key == self.app.options.get(
-                "global_mselect_key",
-                self.app.defaults.get(
-                    "global_mselect_key",
-                    self.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if mod_key == app_option(self.app, 'global_mselect_key'):
             # a shape in the area is deselected if it was selected, else it is added to the selected shapes
             old_ids = {id(obj) for obj in self.selected}
             hit_ids = {id(obj) for obj in sel_objects_list}
@@ -2759,33 +2737,16 @@ class AppGeoEditor(QtCore.QObject):
         self.tool_shape.redraw()
 
     def get_draw_color(self):
-        orig_color = self.app.options.get(
-            "global_draw_color",
-            self.app.defaults.get(
-                "global_draw_color",
-                self.app.defaults.factory_defaults.get("global_draw_color")
-            )
-        )
+        orig_color = app_option(self.app, 'global_draw_color')
 
-        if self.app.options.get(
-                'global_theme',
-                self.app.defaults.get(
-                    'global_theme',
-                    self.app.defaults.factory_defaults.get('global_theme')
-                )) in ['default', 'light']:
+        if app_option(self.app, 'global_theme') in ['default', 'light']:
             return orig_color
 
         # in the "dark" theme we invert the color
         return invert_hex_color(orig_color)
 
     def get_sel_color(self):
-        return self.app.options.get(
-            'global_sel_draw_color',
-            self.app.defaults.get(
-                'global_sel_draw_color',
-                self.app.defaults.factory_defaults.get('global_sel_draw_color')
-            )
-        )
+        return app_option(self.app, 'global_sel_draw_color')
 
     def on_delete_btn(self):
         self.delete_selected()
@@ -3223,12 +3184,7 @@ class AppGeoEditor(QtCore.QObject):
         except TypeError:
             geom_list = [self.active_tool.geometry]
 
-        if self.app.options.get(
-                'geometry_editor_milling_type',
-                self.app.defaults.get(
-                    'geometry_editor_milling_type',
-                    self.app.defaults.factory_defaults.get('geometry_editor_milling_type')
-                )) == 'cl' and not getattr(self.active_tool, 'keeps_direction', False):
+        if app_option(self.app, 'geometry_editor_milling_type') == 'cl' and not getattr(self.active_tool, 'keeps_direction', False):
             # reverse the geometry coordinates direction to allow creation of Gcode for climb milling
             try:
                 for shp in geom_list:
@@ -3505,28 +3461,13 @@ class AppGeoEditor(QtCore.QObject):
 
         self.select_tool("select")
 
-        if self.app.options.get(
-                'tools_mill_spindledir',
-                self.app.defaults.get(
-                    'tools_mill_spindledir',
-                    self.app.defaults.factory_defaults.get('tools_mill_spindledir')
-                )) == 'CW':
-            if self.app.options.get(
-                    'geometry_editor_milling_type',
-                    self.app.defaults.get(
-                        'geometry_editor_milling_type',
-                        self.app.defaults.factory_defaults.get('geometry_editor_milling_type')
-                    )) == 'cl':
+        if app_option(self.app, 'tools_mill_spindledir') == 'CW':
+            if app_option(self.app, 'geometry_editor_milling_type') == 'cl':
                 milling_type = 1  # CCW motion = climb milling (spindle is rotating CW)
             else:
                 milling_type = -1  # CW motion = conventional milling (spindle is rotating CW)
         else:
-            if self.app.options.get(
-                    'geometry_editor_milling_type',
-                    self.app.defaults.get(
-                        'geometry_editor_milling_type',
-                        self.app.defaults.factory_defaults.get('geometry_editor_milling_type')
-                    )) == 'cl':
+            if app_option(self.app, 'geometry_editor_milling_type') == 'cl':
                 milling_type = -1  # CCW motion = climb milling (spindle is rotating CCW)
             else:
                 milling_type = 1  # CW motion = conventional milling (spindle is rotating CCW)
@@ -6448,13 +6389,7 @@ class FCMove(FCShapeTool):
 
         self.origin = None
         self.destination = None
-        self.sel_limit = self.draw_app.app.options.get(
-            "geometry_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "geometry_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("geometry_editor_sel_limit")
-            )
-        )
+        self.sel_limit = app_option(self.draw_app.app, 'geometry_editor_sel_limit')
         self.selection_shape = self.selection_bbox()
 
         self.cursor_data_control = True
@@ -6630,12 +6565,7 @@ class FCMove(FCShapeTool):
                     return
 
                 key_modifier = QtWidgets.QApplication.keyboardModifiers()
-                if self.draw_app.app.options.get(
-                        "global_mselect_key",
-                        self.draw_app.app.defaults.get(
-                            "global_mselect_key",
-                            self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                        )) == 'Control':
+                if app_option(self.draw_app.app, 'global_mselect_key') == 'Control':
                     # if CONTROL key is pressed then we add to the selected list the current shape but if it's
                     # already in the selected list, we removed it. Therefore, first click selects, second deselects.
                     if key_modifier == Qt.KeyboardModifier.ControlModifier:
@@ -6777,13 +6707,7 @@ class FCCopy(FCShapeTool):
 
         self.origin = None
         self.destination = None
-        self.sel_limit = self.draw_app.app.options.get(
-            "geometry_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "geometry_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("geometry_editor_sel_limit")
-            )
-        )
+        self.sel_limit = app_option(self.draw_app.app, 'geometry_editor_sel_limit')
         self.selection_shape = self.selection_bbox()
 
         # store here the utility geometry, so we can use it on the last step
@@ -7123,12 +7047,7 @@ class FCCopy(FCShapeTool):
                     return
 
                 key_modifier = QtWidgets.QApplication.keyboardModifiers()
-                if self.draw_app.app.options.get(
-                        "global_mselect_key",
-                        self.draw_app.app.defaults.get(
-                            "global_mselect_key",
-                            self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                        )) == 'Control':
+                if app_option(self.draw_app.app, 'global_mselect_key') == 'Control':
                     # if CONTROL key is pressed then we add to the selected list the current shape but if it's
                     # already in the selected list, we removed it. Therefore, first click selects, second deselects.
                     if key_modifier == Qt.KeyboardModifier.ControlModifier:

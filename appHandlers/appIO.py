@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from appGUI.GUIElements import FCFileSaveDialog, FCMessageBox, add_case_variants, ext_patterns
 from appCommon.RegisterFileKeywords import Extensions
 from appObjects.ProjectContext import same_path
-from camlib import dict2obj, ParseError, geometry_wkt_cache, project_json_default, deepcopy_keep_geometry
+from camlib import app_option, dict2obj, ParseError, geometry_wkt_cache, project_json_default, deepcopy_keep_geometry
 from defaults import project_options, clean_project_options, normalize_units, is_project_key
 from appCommon.machine_profile.facts import active_profile_of, project_field, project_mismatch
 from appParsers.ParseHPGL2 import HPGL2
@@ -1203,7 +1203,7 @@ class appIO(QtCore.QObject):
             return
         else:
             self.export_svg(name, filename)
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("SVG", filename)
             self.app.file_saved.emit("SVG", filename)
 
@@ -1240,7 +1240,7 @@ class appIO(QtCore.QObject):
         else:
             write_png(filename, data)   # noqa
 
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("png", filename)
             self.app.file_saved.emit("png", filename)
 
@@ -1285,7 +1285,7 @@ class appIO(QtCore.QObject):
             return
         else:
             self.save_source_file(name, filename)
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("Gerber", filename)
             self.app.file_saved.emit("Gerber", filename)
 
@@ -1328,7 +1328,7 @@ class appIO(QtCore.QObject):
         else:
             if self.save_source_file(name, filename) == 'fail':
                 return 'fail'
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("script", filename)
             self.app.file_saved.emit("script", filename)
 
@@ -1389,7 +1389,7 @@ class appIO(QtCore.QObject):
             return
         else:
             self.save_source_file(name, filename)
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("Excellon", filename)
             self.app.file_saved.emit("Excellon", filename)
 
@@ -1413,7 +1413,7 @@ class appIO(QtCore.QObject):
 
         name = self.app.collection.get_active().obj_options["name"]
 
-        _filter = self.app.options.get("excellon_save_filters", self.app.defaults.get("excellon_save_filters"))
+        _filter = app_option(self.app, 'excellon_save_filters')
         try:
             filename, _f = FCFileSaveDialog.get_saved_filename(
                 caption=_("Export Excellon"),
@@ -1434,7 +1434,7 @@ class appIO(QtCore.QObject):
             obj.update_filters(last_ext=used_extension, filter_string='excellon_save_filters')
 
             self.export_excellon(name, filename)
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("Excellon", filename)
             self.app.file_saved.emit("Excellon", filename)
 
@@ -1458,7 +1458,7 @@ class appIO(QtCore.QObject):
 
         name = self.app.collection.get_active().obj_options["name"]
 
-        _filter_ = self.app.options.get('gerber_save_filters', self.app.defaults.get('gerber_save_filters'))
+        _filter_ = app_option(self.app, 'gerber_save_filters')
         extension = obj.obj_options.get('proteus_layer_extension')
         if extension:
             _filter_ = 'Gerber File (*%s);;%s' % (extension, _filter_)
@@ -1482,7 +1482,7 @@ class appIO(QtCore.QObject):
             obj.update_filters(last_ext=used_extension, filter_string='gerber_save_filters')
 
             self.export_gerber(name, filename)
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit("Gerber", filename)
             self.app.file_saved.emit("Gerber", filename)
 
@@ -2043,7 +2043,7 @@ class appIO(QtCore.QObject):
 
         # a good save puts the project at the top of the recent projects, whatever the "Open" behavior is: the
         # Welcome screen and the menu read that history
-        if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is True:
+        if app_option(self.app, 'global_open_style') is True:
             # the "Open folder" stays the folder of the last open: all file_opened listeners except that one
             self.app.register_recent("project", filename)
             self.app.add_to_os_recent("project", filename)
@@ -2157,15 +2157,15 @@ class appIO(QtCore.QObject):
             self.save_pdf(filename, obj_selection)
 
         # self.save_project(filename)
-        if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+        if app_option(self.app, "global_open_style") is False:
             self.app.file_opened.emit("pdf", filename)
         self.app.file_saved.emit("pdf", filename)
 
     def save_pdf(self, file_name, obj_selection):
         self.log.debug("save_pdf()")
 
-        p_size = self.app.options.get('global_workspaceT', self.app.defaults.get('global_workspaceT'))
-        orientation = self.app.options.get('global_workspace_orientation', self.app.defaults.get('global_workspace_orientation'))
+        p_size = app_option(self.app, 'global_workspaceT')
+        orientation = app_option(self.app, 'global_workspace_orientation')
         color = 'black'
         transparency_level = 1.0
 
@@ -2238,7 +2238,7 @@ class appIO(QtCore.QObject):
                 color = obj.fill_color[:-2]
                 transparency_level = obj.fill_color[-2:]
             elif obj.kind.lower() == 'geometry':
-                color = self.app.options.get("global_draw_color", self.app.defaults.get("global_draw_color", self.app.defaults.factory_defaults.get("global_draw_color")))
+                color = app_option(self.app, "global_draw_color")
 
             # Change the attributes of the exported SVG
             # We don't need stroke-width
@@ -2485,7 +2485,7 @@ class appIO(QtCore.QObject):
                 self.log.error("App.export_object_image.make_image() --> %s" % str(e))
                 return 'fail'
 
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style")) is False:
+            if app_option(self.app, 'global_open_style') is False:
                 self.app.file_opened.emit(ftype.upper(), filename)
             self.app.file_saved.emit(ftype.upper(), filename)
             self.inform.emit('[success] %s: %s' % (_("%s file exported to") % ftype.upper(), filename))
@@ -2513,8 +2513,8 @@ class appIO(QtCore.QObject):
         :return:
         """
         if filename is None:
-            last_save = self.app.options.get("global_last_save_folder", self.app.defaults.get("global_last_save_folder", self.app.defaults.factory_defaults.get("global_last_save_folder")))
-            last_folder = self.app.options.get("global_last_folder", self.app.defaults.get("global_last_folder", self.app.defaults.factory_defaults.get("global_last_folder")))
+            last_save = app_option(self.app, "global_last_save_folder")
+            last_folder = app_option(self.app, "global_last_folder")
             filename = last_save if last_save is not None else last_folder
 
         self.log.debug("export_svg()")
@@ -2536,7 +2536,7 @@ class appIO(QtCore.QObject):
                                    "Most likely another app is holding the file open and not accessible."))
                 return 'fail'
 
-            if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+            if app_option(self.app, "global_open_style") is False:
                 self.app.file_opened.emit("SVG", filename)
             self.app.file_saved.emit("SVG", filename)
             self.inform.emit('[success] %s: %s' % (_("SVG file exported to"), filename))
@@ -2566,15 +2566,20 @@ class appIO(QtCore.QObject):
             return
 
         # Load in the options from the chosen file. The application settings go into the defaults; the active project
-        # keeps its units and its objects, and the file values are normalized from their own units.
-        self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True,
-                          keep_project_units=True)
-        if self.app.preferencesUiManager.has_pending_edits():
-            self.inform.emit('[WARNING_NOTCL] %s' % _("The unsaved Preferences edits were discarded by the import."))
+        # keeps its units and its objects, and the file values are normalized from their own units. An unreadable or
+        # malformed file leaves the pending form edits untouched.
+        had_draft = self.app.preferencesUiManager.has_pending_edits()
+        if not self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True,
+                                 keep_project_units=True):
+            return
         self.app.preferencesUiManager.defaults_write_form()
 
         self.app.preferencesUiManager.on_preferences_edited()
-        self.inform.emit('[success] %s: %s' % (_("Imported Defaults from"), filename))
+        message = '%s: %s' % (_("Imported Defaults from"), filename)
+        if had_draft:
+            self.inform.emit('[WARNING] %s. %s' % (message, _("The unsaved Preferences edits were discarded by the import.")))
+        else:
+            self.inform.emit('[success] %s' % message)
 
     def on_export_preferences(self):
         """
@@ -2613,7 +2618,7 @@ class appIO(QtCore.QObject):
             self.inform.emit('[ERROR_NOTCL] %s %s' % (_("Failed to write defaults to file."), str(filename)))
             return
 
-        if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+        if app_option(self.app, "global_open_style") is False:
             self.app.file_opened.emit("preferences", filename)
         self.app.file_saved.emit("preferences", filename)
         self.inform.emit('[success] %s: %s' % (_("Exported preferences to"), filename))
@@ -2630,8 +2635,8 @@ class appIO(QtCore.QObject):
         """
 
         if filename is None:
-            last_save = self.app.options.get("global_last_save_folder", self.app.defaults.get("global_last_save_folder", self.app.defaults.factory_defaults.get("global_last_save_folder")))
-            last_folder = self.app.options.get("global_last_folder", self.app.defaults.get("global_last_folder", self.app.defaults.factory_defaults.get("global_last_folder")))
+            last_save = app_option(self.app, "global_last_save_folder")
+            last_folder = app_option(self.app, "global_last_folder")
             if last_save:
                 filename = last_save + '/' + 'exported_excellon'
             else:
@@ -2640,8 +2645,8 @@ class appIO(QtCore.QObject):
         self.log.debug("export_excellon()")
 
         format_exc = ';FILE_FORMAT=%d:%d\n' % (
-            self.app.options.get("excellon_exp_integer", self.app.defaults.get("excellon_exp_integer", self.app.defaults.factory_defaults.get("excellon_exp_integer"))),
-            self.app.options.get("excellon_exp_decimals", self.app.defaults.get("excellon_exp_decimals", self.app.defaults.factory_defaults.get("excellon_exp_decimals")))
+            app_option(self.app, "excellon_exp_integer"),
+            app_option(self.app, "excellon_exp_decimals")
                                                )
 
         if local_use is None:
@@ -2659,12 +2664,12 @@ class appIO(QtCore.QObject):
             return
 
         # updated units
-        e_units = self.app.options.get("excellon_exp_units", self.app.defaults.get("excellon_exp_units", self.app.defaults.factory_defaults.get("excellon_exp_units")))
-        e_whole = self.app.options.get("excellon_exp_integer", self.app.defaults.get("excellon_exp_integer", self.app.defaults.factory_defaults.get("excellon_exp_integer")))
-        e_fract = self.app.options.get("excellon_exp_decimals", self.app.defaults.get("excellon_exp_decimals", self.app.defaults.factory_defaults.get("excellon_exp_decimals")))
-        e_zeros = self.app.options.get("excellon_exp_zeros", self.app.defaults.get("excellon_exp_zeros", self.app.defaults.factory_defaults.get("excellon_exp_zeros")))
-        e_format = self.app.options.get("excellon_exp_format", self.app.defaults.get("excellon_exp_format", self.app.defaults.factory_defaults.get("excellon_exp_format")))
-        slot_type = self.app.options.get("excellon_exp_slot_type", self.app.defaults.get("excellon_exp_slot_type", self.app.defaults.factory_defaults.get("excellon_exp_slot_type")))
+        e_units = app_option(self.app, "excellon_exp_units")
+        e_whole = app_option(self.app, "excellon_exp_integer")
+        e_fract = app_option(self.app, "excellon_exp_decimals")
+        e_zeros = app_option(self.app, "excellon_exp_zeros")
+        e_format = app_option(self.app, "excellon_exp_format")
+        slot_type = app_option(self.app, "excellon_exp_slot_type")
 
         fc_units = (obj.units if obj.obj_options.get('pcbdoc_import', False) else self.app_units).upper()
         if fc_units == 'MM':
@@ -2731,7 +2736,7 @@ class appIO(QtCore.QObject):
 
                     if obj.obj_options.get('pcbdoc_import', False):
                         obj.source_file = exported_excellon
-                    if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+                    if app_option(self.app, "global_open_style") is False:
                         self.app.file_opened.emit("Excellon", filename)
                     self.app.file_saved.emit("Excellon", filename)
                     self.inform.emit('[success] %s: %s' % (_("Excellon file exported to"), filename))
@@ -2779,8 +2784,8 @@ class appIO(QtCore.QObject):
         :return:
         """
         if filename is None:
-            last_save = self.app.options.get("global_last_save_folder", self.app.defaults.get("global_last_save_folder", self.app.defaults.factory_defaults.get("global_last_save_folder")))
-            last_folder = self.app.options.get("global_last_folder", self.app.defaults.get("global_last_folder", self.app.defaults.factory_defaults.get("global_last_folder")))
+            last_save = app_option(self.app, "global_last_save_folder")
+            last_folder = app_option(self.app, "global_last_folder")
             filename = last_save if last_save is not None else last_folder
 
         # self.log.debug("export_gerber()")
@@ -2795,10 +2800,10 @@ class appIO(QtCore.QObject):
             supersede(local_use)
 
         # updated units
-        g_units = self.app.options.get("gerber_exp_units", self.app.defaults.get("gerber_exp_units", self.app.defaults.factory_defaults.get("gerber_exp_units")))
-        g_whole = self.app.options.get("gerber_exp_integer", self.app.defaults.get("gerber_exp_integer", self.app.defaults.factory_defaults.get("gerber_exp_integer")))
-        g_fract = self.app.options.get("gerber_exp_decimals", self.app.defaults.get("gerber_exp_decimals", self.app.defaults.factory_defaults.get("gerber_exp_decimals")))
-        g_zeros = self.app.options.get("gerber_exp_zeros", self.app.defaults.get("gerber_exp_zeros", self.app.defaults.factory_defaults.get("gerber_exp_zeros")))
+        g_units = app_option(self.app, "gerber_exp_units")
+        g_whole = app_option(self.app, "gerber_exp_integer")
+        g_fract = app_option(self.app, "gerber_exp_decimals")
+        g_zeros = app_option(self.app, "gerber_exp_zeros")
 
         fc_units = (obj.units if obj.obj_options.get('pcbdoc_import', False) else self.app_units).upper()
         if fc_units == 'MM':
@@ -2932,7 +2937,7 @@ class appIO(QtCore.QObject):
 
                     if obj.obj_options.get('pcbdoc_import', False):
                         obj.source_file = exported_gerber
-                    if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+                    if app_option(self.app, "global_open_style") is False:
                         self.app.file_opened.emit("Gerber", filename)
                     self.app.file_saved.emit("Gerber", filename)
                     self.inform.emit('[success] %s: %s' % (_("Gerber file exported to"), filename))
@@ -2975,8 +2980,8 @@ class appIO(QtCore.QObject):
         :return:
         """
         if filename is None:
-            last_save = self.app.options.get("global_last_save_folder", self.app.defaults.get("global_last_save_folder", self.app.defaults.factory_defaults.get("global_last_save_folder")))
-            last_folder = self.app.options.get("global_last_folder", self.app.defaults.get("global_last_folder", self.app.defaults.factory_defaults.get("global_last_folder")))
+            last_save = app_option(self.app, "global_last_save_folder")
+            last_folder = app_option(self.app, "global_last_folder")
             filename = last_save if last_save is not None else last_folder
 
         self.log.debug("export_dxf()")
@@ -3020,7 +3025,7 @@ class appIO(QtCore.QObject):
                                            "Most likely another app is holding the file open and not accessible."))
                         return 'fail'
 
-                    if self.app.options.get("global_open_style", self.app.defaults.get("global_open_style", self.app.defaults.factory_defaults.get("global_open_style"))) is False:
+                    if app_option(self.app, "global_open_style") is False:
                         self.app.file_opened.emit("DXF", filename)
                     self.app.file_saved.emit("DXF", filename)
                     self.inform.emit('[success] %s: %s' % (_("DXF file exported to"), filename))
@@ -3258,7 +3263,7 @@ class appIO(QtCore.QObject):
 
         self.log.debug("open_gerber()")
         if from_tcl and not os.path.exists(filename):
-            filename = os.path.join(self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')),
+            filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                     os.path.basename(filename.replace('\\', '/')))
         if not os.path.exists(filename):
             self.inform.emit('[ERROR_NOTCL] %s. %s' % (filename, _("File no longer available.")))
@@ -3280,7 +3285,7 @@ class appIO(QtCore.QObject):
                 return 'fail' if from_tcl else None
             if ret_val == 'fail':
                 if from_tcl:
-                    filename = os.path.join(self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')),
+                    filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                             os.path.basename(filename.replace('\\', '/')))
                     ret_val = self.app.app_obj.new_object("gerber", name, obj_init, autoselected=False, plot=plot)
                 if ret_val == 'fail':
@@ -3309,7 +3314,7 @@ class appIO(QtCore.QObject):
         self.log.debug("open_excellon()")
 
         if from_tcl and not os.path.exists(filename):
-            filename = os.path.join(self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')),
+            filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                     os.path.basename(filename.replace('\\', '/')))
         if not os.path.exists(filename):
             self.inform.emit('[ERROR_NOTCL] %s. %s' % (filename, _("File no longer available.")))
@@ -3359,7 +3364,7 @@ class appIO(QtCore.QObject):
             ret_val = self.app.app_obj.new_object("excellon", name, obj_init, autoselected=False, plot=plot)
             if ret_val == 'fail':
                 if from_tcl:
-                    filename = os.path.join(self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')),
+                    filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                             os.path.basename(filename.replace('\\', '/')))
                     ret_val = self.app.app_obj.new_object("excellon", name, obj_init, autoselected=False, plot=plot)
                 if ret_val == 'fail':
@@ -3389,7 +3394,7 @@ class appIO(QtCore.QObject):
         self.log.debug("open_gcode()")
 
         if from_tcl and not os.path.exists(filename):
-            filename = os.path.join(self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')),
+            filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                     os.path.basename(filename.replace('\\', '/')))
         if not os.path.exists(filename):
             self.inform.emit('[ERROR_NOTCL] %s' % _("File no longer available."))
@@ -3711,7 +3716,7 @@ class appIO(QtCore.QObject):
             # Object creation
             ret_val = self.app.app_obj.new_object("script", script_name, obj_init, autoselected=False, plot=False)
             if ret_val == 'fail':
-                filename = self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')) + '/' + script_name
+                filename = app_option(self.app, 'global_tcl_path') + '/' + script_name
                 ret_val = self.app.app_obj.new_object("script", script_name, obj_init, autoselected=False, plot=False)
                 if ret_val == 'fail':
                     self.inform.emit('[ERROR_NOTCL]%s' % _('Failed to open TCL Script.'))
@@ -4034,7 +4039,7 @@ class appIO(QtCore.QObject):
                 if from_tcl and not os.path.isfile(prj_filename):
                     name = prj_filename.split('/')[-1].split('\\')[-1]
                     prj_filename = os.path.join(
-                        self.app.options.get('global_tcl_path', self.app.defaults.get('global_tcl_path')), name)
+                        app_option(self.app, 'global_tcl_path'), name)
 
                 # the check is here, not on the GUI thread: a network path can block
                 if not os.path.isfile(prj_filename):
@@ -4093,14 +4098,15 @@ class appIO(QtCore.QObject):
         from appHandlers.appUnits import refresh_unit_views, show_units
 
         units = normalize_units(self.app.options.get('units'))
-        if units is None or units == self.app.app_units:
+        if units is None:
             return
-        self.app.app_units = units
-        label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
-        if label is not None:
-            show_units(label, units)
-        self.inform.emit('[WARNING_NOTCL] %s: %s' % (_("The units of the project are now used"), units))
-        refresh_unit_views(self.app)
+        if units != self.app.app_units:
+            self.app.app_units = units
+            label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
+            if label is not None:
+                show_units(label, units)
+            self.inform.emit('[WARNING_NOTCL] %s: %s' % (_("The units of the project are now used"), units))
+            refresh_unit_views(self.app)
 
     def _restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot):
         """
@@ -4166,7 +4172,6 @@ class appIO(QtCore.QObject):
                                     keep_scripts=False) == 'fail':
             return self._fail('')
 
-        # The Preferences form shows the options of the project when it is opened (show_preferences_gui).
         self.app.options.load_project(file_options)
         self._apply_units()
 
@@ -4522,8 +4527,8 @@ class appIO(QtCore.QObject):
         """
 
         if filename is None:
-            last_save = self.app.options.get("global_last_save_folder", self.app.defaults.get("global_last_save_folder"))
-            last_folder = self.app.options.get("global_last_folder", self.app.defaults.get("global_last_folder"))
+            last_save = app_option(self.app, 'global_last_save_folder')
+            last_folder = app_option(self.app, 'global_last_folder')
             filename = last_save or last_folder
 
         self.log.debug("save_source_file()")

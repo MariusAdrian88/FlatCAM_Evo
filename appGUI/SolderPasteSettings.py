@@ -3,7 +3,6 @@ from PyQt6 import QtWidgets, QtCore
 
 from appGUI.GUIElements import FCLabel, FCComboBox, FCDoubleSpinner, FCCheckBox, GLay
 from appCommon.solderpaste import CONTROLLERS, PREFIX
-from defaults import AppDefaults
 
 import gettext
 import appTranslation as fcTranslate
@@ -18,6 +17,8 @@ class SolderPasteSettings(QtWidgets.QTabWidget):
     changed = QtCore.pyqtSignal()
 
     def __init__(self, app, parent=None):
+        from camlib import app_option
+
         super().__init__(parent)
         self.fields = {}
         self.labels = {}
@@ -74,7 +75,7 @@ class SolderPasteSettings(QtWidgets.QTabWidget):
                     widget.setSingleStep(0.01)
                 widget.setToolTip(tip)
                 key = PREFIX + name
-                widget.set_value(app.options.get(key, AppDefaults.factory_defaults[key]))
+                widget.set_value(app_option(app, key))
                 self.fields[key] = widget
                 self.labels[name] = label
                 grid.addWidget(label, row, 0)

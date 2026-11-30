@@ -1940,6 +1940,42 @@ def test_grid_link_and_grid_corner_competition_regressions():
     assert editor.snap(0.01, 0.01) == (0, 0)
 
 
+def test_editor_reopen_reads_the_shared_grid_and_snap_distance():
+    from shapely.geometry import Point
+
+    editor = snapping_editor([Point(0, 0)], grid_snap=False, corner_snap=True,
+                             global_gridx=1.0, global_gridy=1.0, global_snap_max=0.05)
+    entry = lambda text: SimpleNamespace(text=lambda: text)
+    editor.app.ui = SimpleNamespace(grid_gap_x_entry=entry('0.1'),
+                                    grid_gap_y_entry=entry('0.1'),
+                                    snap_max_dist_entry=entry('0.25'),
+                                    grid_gap_link_cb=SimpleNamespace(isChecked=lambda: False))
+    AppGeoEditor.sync_snap_settings(editor)
+    assert editor.editor_options['global_gridx'] == 0.1
+    assert editor.editor_options['global_snap_max'] == 0.25
+    # The refreshed max distance lets the corner snap win where the stale 0.05 did not.
+    assert editor.snap(0.2, 0) == (0, 0)
+    assert editor.snap(0.3, 0) == (0.3, 0)
+
+
+def test_editor_grid_snap_uses_the_refreshed_grid_after_a_reopen():
+    from appGUI.GUIElements import FCEntry2
+    from appHandlers.appUnits import refresh_unit_views
+
+    editor = snapping_editor([], grid_snap=True, global_gridx=1.0, global_gridy=1.0)
+    ui = editor.app.ui
+    ui.grid_gap_x_entry, ui.grid_gap_y_entry, ui.snap_max_dist_entry = FCEntry2(), FCEntry2(), FCEntry2()
+    spacing = 0.12345678901234567
+    editor.app.options = dict(units='IN', global_gridx=spacing, global_gridy=spacing, global_snap_max=0.05 / 25.4)
+    ui.snap_max_dist_entry.setText('0.05')
+    refresh_unit_views(editor.app)
+    # The displayed inch grid is rounded, but snapping uses the project value.
+    assert float(ui.grid_gap_x_entry.text()) != spacing
+    AppGeoEditor.sync_snap_settings(editor)
+    assert editor.snap(0.12, 0.12) == (spacing, spacing)
+    assert editor.editor_options['global_snap_max'] == editor.app.options['global_snap_max']
+
+
 def batch_editor(shapes, selected=()):
     editor = selection_editor(shapes, selected=selected)
     editor.app.proc_container = SimpleNamespace(new=lambda *args: nullcontext())

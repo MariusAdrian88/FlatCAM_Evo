@@ -109,87 +109,27 @@ class TransformEditorTool(AppToolEditor):
 
     def set_tool_ui(self):
         # Initialize form
-        ref_val = self.app.options.get(
-            "tools_transform_reference",
-            self.app.defaults.get(
-                "tools_transform_reference",
-                self.app.defaults.factory_defaults.get("tools_transform_reference")
-            )
-        )
+        ref_val = app_option(self.app, 'tools_transform_reference')
         if ref_val == _("Object"):
             ref_val = _("Selection")
         self.ui.ref_combo.set_value(ref_val)
         self.ui.point_entry.set_value(app_option(self.app, 'tools_transform_ref_point'))
-        self.ui.rotate_entry.set_value(self.app.options.get(
-            "tools_transform_rotate",
-            self.app.defaults.get(
-                "tools_transform_rotate",
-                self.app.defaults.factory_defaults.get("tools_transform_rotate")
-            )
-        ))
+        self.ui.rotate_entry.set_value(app_option(self.app, 'tools_transform_rotate'))
 
-        self.ui.skewx_entry.set_value(self.app.options.get(
-            "tools_transform_skew_x",
-            self.app.defaults.get(
-                "tools_transform_skew_x",
-                self.app.defaults.factory_defaults.get("tools_transform_skew_x")
-            )
-        ))
-        self.ui.skewy_entry.set_value(self.app.options.get(
-            "tools_transform_skew_y",
-            self.app.defaults.get(
-                "tools_transform_skew_y",
-                self.app.defaults.factory_defaults.get("tools_transform_skew_y")
-            )
-        ))
-        self.ui.skew_link_cb.set_value(self.app.options.get(
-            "tools_transform_skew_link",
-            self.app.defaults.get(
-                "tools_transform_skew_link",
-                self.app.defaults.factory_defaults.get("tools_transform_skew_link")
-            )
-        ))
+        self.ui.skewx_entry.set_value(app_option(self.app, 'tools_transform_skew_x'))
+        self.ui.skewy_entry.set_value(app_option(self.app, 'tools_transform_skew_y'))
+        self.ui.skew_link_cb.set_value(app_option(self.app, 'tools_transform_skew_link'))
 
-        self.ui.scalex_entry.set_value(self.app.options.get(
-            "tools_transform_scale_x",
-            self.app.defaults.get(
-                "tools_transform_scale_x",
-                self.app.defaults.factory_defaults.get("tools_transform_scale_x")
-            )
-        ))
-        self.ui.scaley_entry.set_value(self.app.options.get(
-            "tools_transform_scale_y",
-            self.app.defaults.get(
-                "tools_transform_scale_y",
-                self.app.defaults.factory_defaults.get("tools_transform_scale_y")
-            )
-        ))
-        self.ui.scale_link_cb.set_value(self.app.options.get(
-            "tools_transform_scale_link",
-            self.app.defaults.get(
-                "tools_transform_scale_link",
-                self.app.defaults.factory_defaults.get("tools_transform_scale_link")
-            )
-        ))
+        self.ui.scalex_entry.set_value(app_option(self.app, 'tools_transform_scale_x'))
+        self.ui.scaley_entry.set_value(app_option(self.app, 'tools_transform_scale_y'))
+        self.ui.scale_link_cb.set_value(app_option(self.app, 'tools_transform_scale_link'))
 
         self.ui.offx_entry.set_value(app_option(self.app, 'tools_transform_offset_x'))
         self.ui.offy_entry.set_value(app_option(self.app, 'tools_transform_offset_y'))
 
         self.ui.buffer_entry.set_value(app_option(self.app, 'tools_transform_buffer_dis'))
-        self.ui.buffer_factor_entry.set_value(self.app.options.get(
-            "tools_transform_buffer_factor",
-            self.app.defaults.get(
-                "tools_transform_buffer_factor",
-                self.app.defaults.factory_defaults.get("tools_transform_buffer_factor")
-            )
-        ))
-        self.ui.buffer_rounded_cb.set_value(self.app.options.get(
-            "tools_transform_buffer_corner",
-            self.app.defaults.get(
-                "tools_transform_buffer_corner",
-                self.app.defaults.factory_defaults.get("tools_transform_buffer_corner")
-            )
-        ))
+        self.ui.buffer_factor_entry.set_value(app_option(self.app, 'tools_transform_buffer_factor'))
+        self.ui.buffer_rounded_cb.set_value(app_option(self.app, 'tools_transform_buffer_corner'))
 
         self.ui.on_reference_changed(self.ui.ref_combo.currentIndex())
 
@@ -542,13 +482,7 @@ class TransformEditorTool(AppToolEditor):
         val_box = FCInputDoubleSpinner(title=_("Rotate ..."),
                                        text='%s:' % _('Enter an Angle Value (degrees, positive CW)'),
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
-                                       init_val=float(self.app.options.get(
-                                           'tools_transform_rotate',
-                                           self.app.defaults.get(
-                                               'tools_transform_rotate',
-                                               self.app.defaults.factory_defaults.get('tools_transform_rotate')
-                                           )
-                                       )),
+                                       init_val=float(app_option(self.app, 'tools_transform_rotate')),
                                        parent=self.app.ui)
         val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/rotate.png'))
 
@@ -597,13 +531,7 @@ class TransformEditorTool(AppToolEditor):
         val_box = FCInputDoubleSpinner(title=_("Skew on X axis ..."),
                                        text='%s:' % _('Enter an Angle Value (degrees)'),
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
-                                       init_val=float(self.app.options.get(
-                                           'tools_transform_skew_x',
-                                           self.app.defaults.get(
-                                               'tools_transform_skew_x',
-                                               self.app.defaults.factory_defaults.get('tools_transform_skew_x')
-                                           )
-                                       )),
+                                       init_val=float(app_option(self.app, 'tools_transform_skew_x')),
                                        parent=self.app.ui)
         val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/skewX.png'))
 
@@ -618,13 +546,7 @@ class TransformEditorTool(AppToolEditor):
         val_box = FCInputDoubleSpinner(title=_("Skew on Y axis ..."),
                                        text='%s:' % _('Enter an Angle Value (degrees)'),
                                        min=-359.9999, max=360.0000, decimals=self.decimals,
-                                       init_val=float(self.app.options.get(
-                                           'tools_transform_skew_y',
-                                           self.app.defaults.get(
-                                               'tools_transform_skew_y',
-                                               self.app.defaults.factory_defaults.get('tools_transform_skew_y')
-                                           )
-                                       )),
+                                       init_val=float(app_option(self.app, 'tools_transform_skew_y')),
                                        parent=self.app.ui)
         val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/skewY.png'))
 

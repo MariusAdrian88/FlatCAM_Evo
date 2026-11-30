@@ -71,9 +71,10 @@ def load_source(app, name):
     return make_gerber(app, str(FIX / (name + '.gbr')), name=name + '.gbr')
 
 
-def make_tool():
+def make_tool(units='MM'):
     from appPlugins.ToolCutOut import CutOut
     app = make_app()
+    app.app_units = units
     # the fixtures are parsed with a fixed count of circle segments, so the golden files do not depend on the
     # adaptive tolerance
     app.options['gerber_circle_steps_mode'] = 'fixed'
@@ -469,8 +470,55 @@ def _generate(tool, rectangular=False):
         tool.on_freeform_cutout()
 
 
+@pytest.mark.parametrize('units', ['MM', 'IN'])
+def test_tiny_cutout_with_sparse_project_options(tmp_path, units):
+    tool = make_tool(units)
+    tool.app.tools_database_path = lambda: str(tmp_path / 'absent.json')
+    tool.app.inform = Mock()
+    tool.app.options.pop('tools_cutout_kind', None)
+    source = make_geometry(tool.test_app, 'outline', [box(0, 0, 50, 30).exterior])
+    _configure(tool, source, gaps='None')
+    before = dict(tool.cut_tool_dict)
+    tool.on_tool_add(custom_dia=0.00004)
+    if units == 'MM':
+        assert tool.cut_tool_dict == before
+        assert 'WARNING' in tool.app.inform.emit.call_args.args[0]
+    else:
+        assert tool.cut_tool_dict['tooldia'] == 0.00004
+    tool.ui.dia.set_value(0.00004)
+    _generate(tool)
+    if units == 'MM':
+        assert not tool.test_app.created
+    else:
+        assert float(_geometry(tool).tools[1]['tooldia']) == 0.00004
+
+
 def _geometry(tool):
     return next(obj for obj in tool.test_app.created.values() if obj.kind == 'geometry')
+
+
+@pytest.mark.parametrize('rectangular', [False, True], ids=['freeform', 'rectangular'])
+def test_generated_cutout_uses_selected_or_edited_diameter(cutout_app, rectangular, tmp_path, subtests):
+    tool = cutout_app
+    source = make_geometry(tool.test_app, 'outline', [box(0, 0, 50, 30).exterior])
+    _configure(tool, source, rectangular=rectangular, gaps='None')
+    db_dia = 0.1 / 25.4
+    tool.default_data = dict(tool.app.options)
+    tool.on_cutout_tool_add_from_db_executed({'tooldia': db_dia, 'data': {'tool_target': 6}})
+    assert tool.ui.dia.get_value() != db_dia
+    for expected in (round(db_dia, tool.decimals), 0.25):
+        if expected == 0.25:
+            tool.ui.dia.set_value(expected)
+        tool.test_app.created.clear()
+        _generate(tool, rectangular)
+        generated = _geometry(tool).tools[1]
+        assert float(generated['tooldia']) == expected
+        assert float(generated['data']['tools_mill_tooldia']) == expected
+
+    if not rectangular:  # Manual cutouts follow the freeform outline.
+        for units, library, dia, depth in [('MM', 'IN', 0.1234567, -0.05), ('IN', 'MM', 0.1, -25.4)]:
+            with subtests.test(manual_units=units):
+                _check_manual_library_cutter(make_tool(units), tmp_path, units, library, dia, depth)
 
 
 @pytest.mark.parametrize('rectangular, inner', [(False, False), (False, True), (True, False)])
@@ -494,6 +542,49 @@ def test_recut_uses_the_full_depth_tool_not_the_thin_gap_tool(cutout_app, rectan
 def _drills(tool):
     return [point for obj in tool.test_app.created.values() if obj.kind == 'excellon'
             for data in obj.tools.values() for point in data['drills']]
+
+
+def _check_manual_library_cutter(tool, tmp_path, units, library, dia, depth):
+    from appDatabase import write_tools_database
+    from unittest.mock import MagicMock
+    tool.app.inform = MagicMock()
+    tool.app.dec_format = round
+    source = load_source(tool.test_app, 'outline_slot')
+    _configure(tool, source, margin=0, gaps='None')
+    path = str(tmp_path / 'cutters.json')
+    tool.app.tools_database_path = lambda: path
+    tool.app.app_units = units
+    diameter = dia * (25.4 if units == 'MM' else 1 / 25.4)
+    write_tools_database(path, {'1': {'name': 'fine', 'tooldia': dia, 'data': {
+        'tool_target': 6, 'tools_cutout_kind': 'panel', 'tools_mill_cutz': depth,
+        'tol_min': dia - 0.0001, 'tol_max': dia + 0.0001}}}, units=library)
+    if units == 'MM':
+        diameter = round(diameter, tool.decimals)
+    tool.ui.dia.lineEdit().setText(str(diameter))
+    tool.ui.dia.interpretText()
+    tool.on_tool_add()
+    assert tool.ui.obj_kind_combo.get_value() == 'panel'
+    tool.ui.margin.set_value(0)
+    tool.on_manual_geo()
+    cutter = _geometry(tool).tools[1]
+    assert float(cutter['tooldia']) == diameter
+    assert cutter['data']['tools_mill_cutz'] == (-1.27 if units == 'MM' else -1.0)
+    xmin = unary_union(flat(source.solid_geometry)).bounds[0]
+    assert unary_union(flat(cutter['solid_geometry'])).bounds[0] == pytest.approx(xmin - diameter / 2, abs=1e-12)
+    outer = box(0, 0, 50, 30).exterior
+    target = _manual_target(tool, [outer])
+    tool.on_cutout_tool_add_from_db_executed({'tooldia': diameter, 'data': {'tool_target': 6}})
+    tool.ui.gapsize.set_value(4)
+    tool.ui.gaptype_combo.set_value(1)
+    tool.ui.big_cursor_cb.set_value(False)
+    tool.ui.thin_depth_entry.set_value(-0.2)
+    tool.app.ui.keyPressEvent = Mock()
+    tool.app.ui.notebook = Mock()
+    tool.app.plotcanvas.translate_coords = lambda pos: pos
+    tool.on_manual_gap_click()
+    tool.on_mouse_click_release(SimpleNamespace(pos=(20, 0), button=1))
+    assert float(target.tools[99]['tooldia']) == diameter
+    assert unary_union(flat(target.tools[99]['solid_geometry'])).length == pytest.approx(4 + diameter, abs=1e-12)
 
 
 def _manual_target(tool, geometry, name='manual'):

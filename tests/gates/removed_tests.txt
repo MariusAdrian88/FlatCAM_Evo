@@ -2,6 +2,7 @@
 # Tests removed on purpose.
 
 # Suite-wide pruning: folded behavior checks and retired narrow assertions.
+tests/test_drilling.py::test_object_tools_merge_by_diameter_keep_the_main_tools_and_report_conflicts  # Replaced by tests/test_drilling.py::test_object_tools_keep_separate_operations: combining objects now preserves separate drilling operations and their cut depths.
 tests/ecut/test_ecut_connect.py::test_find_boards_empty_when_no_board  # Trivial empty enumeration; board discovery is retained in test_find_boards_lists_entries_of_the_given_vid_pid.
 tests/ecut/test_ecut_controller.py::test_axis_a_is_off_by_default_and_a_saved_value_is_kept  # Default and saved axis A checks folded into test_a_configuration_with_the_marker_keeps_axis_a_and_a_saved_one_keeps_the_marker.
 tests/ecut/test_ecut_motion_tuning.py::test_axis_braking_limit_survives_configuration_roundtrip  # Explicit persistence covered by test_independent_braking_persists_through_sender_settings; legacy omission folded into test_omitted_braking_limit_keeps_symmetric_motion_records.

@@ -37,6 +37,7 @@ from appPlugins.ToolMilling.MillingUI import MillingUI
 from appPlugins.ToolMilling import MillingGen
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, resolve_job_facts
 from appCommon.SourceProvenance import source_options
+from appCommon.tool_diameter import table_diameter, same_tool_diameter, same_tool_properties
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -180,21 +181,17 @@ class HybridGeoExc:
         self.tools = {}
         self.solid_geometry = []
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         kind = 'geometry'
         for option in self.app.options:
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.obj_options[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.obj_options[oname] = app_option(self.app, option)
         for option in self.app.options:
             if option.find('tools_mill_') == 0:
-                self.obj_options[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.obj_options[option] = app_option(self.app, option)
         for option in self.app.options:
             if option.find('tools_') == 0:
-                self.obj_options[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.obj_options[option] = app_option(self.app, option)
 
         self.obj_options['xmin'] = 0
         self.obj_options['ymin'] = 0
@@ -663,9 +660,7 @@ class ToolMilling(Geometry, AppTool):
 
     def set_tool_ui(self):
         self.units = self.app.app_units.upper()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.old_tool_dia = self.app.options.get(
-            "tools_iso_newdia", app_defaults.get("tools_iso_newdia", AppDefaults.factory_defaults.get("tools_iso_newdia")))
+        self.old_tool_dia = app_option(self.app, 'tools_iso_newdia')
 
         self.obj_name = ""
         self.target_obj = None
@@ -838,12 +833,8 @@ class ToolMilling(Geometry, AppTool):
 
         self.ui.tools_frame.show()
 
-        self.ui.order_combo.set_value(self.app.options.get(
-            "tools_drill_tool_order",
-            app_defaults.get("tools_drill_tool_order", AppDefaults.factory_defaults.get("tools_drill_tool_order"))))
-        self.ui.milling_type_radio.set_value(self.app.options.get(
-            "tools_mill_milling_type",
-            app_defaults.get("tools_mill_milling_type", AppDefaults.factory_defaults.get("tools_mill_milling_type"))))
+        self.ui.order_combo.set_value(app_option(self.app, 'tools_drill_tool_order'))
+        self.ui.milling_type_radio.set_value(app_option(self.app, 'tools_mill_milling_type'))
 
         # init the working variables
         self.default_data.clear()
@@ -851,12 +842,10 @@ class ToolMilling(Geometry, AppTool):
         for option in self.app.options:
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.default_data[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[oname] = app_option(self.app, option)
 
             if option.find('tools_') == 0:
-                self.default_data[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[option] = app_option(self.app, option)
 
         # fill in self.default_data values from self.options
         for opt_key, opt_val in self.app.options.items():
@@ -874,9 +863,7 @@ class ToolMilling(Geometry, AppTool):
         try:
             self.ui.addtool_entry.set_value(selected_obj.obj_options["tools_mill_tooldia"])
         except AttributeError:
-            self.ui.addtool_entry.set_value(self.app.options.get(
-                "tools_mill_tooldia",
-                app_defaults.get("tools_mill_tooldia", AppDefaults.factory_defaults.get("tools_mill_tooldia"))))
+            self.ui.addtool_entry.set_value(app_option(self.app, 'tools_mill_tooldia'))
 
         self.on_object_changed()
         if self.target_obj:
@@ -894,8 +881,7 @@ class ToolMilling(Geometry, AppTool):
         self.plot_cb_handler()
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         self.ui.tools_table_mill_geo.drag_drop = True
@@ -1192,6 +1178,8 @@ class ToolMilling(Geometry, AppTool):
 
             # -------------------- DIAMETER ------------------------------------- #
             dia_item = QtWidgets.QTableWidgetItem('%.*f' % (self.decimals, float(tooluid_value['tooldia'])))
+            # the table shows the diameter rounded: the exact value stays with the item, not only in the text
+            dia_item.setData(QtCore.Qt.ItemDataRole.UserRole, float(tooluid_value['tooldia']))
             dia_item.setFlags(QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled |
                               QtCore.Qt.ItemFlag.ItemIsDragEnabled)
             self.ui.tools_table_mill_geo.setItem(row_idx, 1, dia_item)  # Diameter
@@ -2277,13 +2265,10 @@ class ToolMilling(Geometry, AppTool):
             self.ui_update_l_shape(tool_type)
 
     def ui_update_l_shape(self, t_type):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         if t_type.upper() == 'L':
             self.ui.pp_geo_name_cb.set_value('default_laser')
         else:
-            self.ui.pp_geo_name_cb.set_value(self.app.options.get(
-                'tools_mill_ppname_g',
-                app_defaults.get('tools_mill_ppname_g', AppDefaults.factory_defaults.get('tools_mill_ppname_g'))))
+            self.ui.pp_geo_name_cb.set_value(app_option(self.app, 'tools_mill_ppname_g'))
         self.on_pp_changed()
 
     def ui_update_v_shape(self, tool_type_txt):
@@ -2333,8 +2318,6 @@ class ToolMilling(Geometry, AppTool):
             return 'fail'
         if self.target_obj is None:
             return
-        vdia = float(self.ui.tipdia_entry.get_value())
-        half_vangle = float(self.ui.tipangle_entry.get_value()) / 2
         table = self.ui.tools_table_mill_geo
         v_shape = self.ui.tool_shape_combo.findText('V')
 
@@ -2349,11 +2332,7 @@ class ToolMilling(Geometry, AppTool):
             if tool is None or self._form_tool_data(self.target_obj, tool_uid).get('tools_mill_tool_shape') != v_shape:
                 continue
 
-            try:
-                new_cutz = (float(dia_item.text()) - vdia) / (2 * math.tan(math.radians(half_vangle)))
-            except ZeroDivisionError:
-                new_cutz = 0.0
-            new_cutz = self.app.dec_format(new_cutz, self.decimals) * -1.0   # this value has to be negative
+            new_cutz = ToolMilling._v_cutz(self, float(tool['tooldia']))
 
             # store the new CutZ value into storage (self.tools)
             tool['data']['tools_mill_cutz'] = new_cutz
@@ -2362,6 +2341,12 @@ class ToolMilling(Geometry, AppTool):
 
         if current_new_cutz is not None:
             self.ui.cutz_entry.set_value(current_new_cutz)
+
+    def _v_cutz(self, diameter):
+        tip = float(self.ui.tipdia_entry.get_value())
+        half_angle = math.radians(float(self.ui.tipangle_entry.get_value()) / 2)
+        slope = 2 * math.tan(half_angle)
+        return -self.app.dec_format((diameter - tip) / slope, self.decimals) if slope else 0.0
 
     def get_selected_tools_list(self):
         """
@@ -2448,6 +2433,25 @@ class ToolMilling(Geometry, AppTool):
         # the order only sorts the rows of the table: the tools of the object stay as they are
         self.build_ui()
 
+    def _table_dia(self, value):
+        try:
+            dia = table_diameter(value, units=getattr(self.app, 'app_units', 'MM'), decimals=self.decimals)
+            if math.isfinite(dia) and dia > 0:
+                return dia
+        except ValueError:
+            pass
+        self.app.inform.emit('[ERROR_NOTCL] %s' % _("Please enter a positive tool diameter."))
+        return None
+
+    def _accept_candidate(self, candidate, except_uid=None):
+        for uid, record in self.target_obj.tools.items():
+            if uid != except_uid and same_tool_diameter(
+                    record['tooldia'], candidate['tooldia'], units=getattr(self.app, 'app_units', 'MM'),
+                    decimals=self.decimals) and same_tool_properties(record, candidate):
+                self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
+                return False
+        return True
+
     def on_tool_add(self, dia=None, new_geo=None):
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
             return 'fail'
@@ -2475,20 +2479,16 @@ class ToolMilling(Geometry, AppTool):
         tooluid = int(max_uid) + 1
 
         new_tools_dict = deepcopy(self.default_data)
-        updated_tooldia = None
 
         # determine the new tool diameter
-        if tool_dia is None or tool_dia == 0:
-            self.build_ui()
-            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                        "in Float format."))
+        tool_dia = ToolMilling._table_dia(self, tool_dia)
+        if tool_dia is None:
             self.ui_connect()
             return
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
 
         try:
             tools_db_dict = load_tools_database(filename, self.app.options, target=1,
-                                               diameter=truncated_tooldia,
+                                               diameter=tool_dia,
                                                units=getattr(self.app, 'app_units', None))
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
@@ -2499,14 +2499,6 @@ class ToolMilling(Geometry, AppTool):
             return
 
         tool_found = len(tools_db_dict)
-
-        # look in database tools
-        for db_tool, db_tool_val in tools_db_dict.items():
-            db_tooldia = db_tool_val['tooldia']
-            updated_tooldia = db_tooldia if db_tooldia != truncated_tooldia else None
-            for d in db_tool_val['data']:
-                if not d.startswith('tools_') or d.startswith('tools_mill_'):
-                    new_tools_dict[d] = deepcopy(db_tool_val['data'][d])
 
         # test we found a suitable tool in Tools Database or if multiple ones
         if tool_found == 0:
@@ -2523,16 +2515,21 @@ class ToolMilling(Geometry, AppTool):
             return
 
         # i we found only one tool then go forward and add it
-        new_tdia = deepcopy(updated_tooldia) if updated_tooldia is not None else deepcopy(truncated_tooldia)
-        self.target_obj.tools.update({
-            tooluid: {
-                'tooldia':          new_tdia,
-                'data':             deepcopy(new_tools_dict),
-                'solid_geometry':   deepcopy_keep_geometry(self.target_obj.solid_geometry if new_geo is None else new_geo)
-            }
-        })
-        self.target_obj.tools[tooluid]['data']['name'] = deepcopy(self.target_obj.obj_options['name'])
-        self.target_obj.tools[tooluid]['data']['tools_mill_tooldia'] = new_tdia
+        record = next(iter(tools_db_dict.values()))
+        new_tdia = ToolMilling._table_dia(self, record['tooldia'])
+        if new_tdia is None:
+            self.ui_connect()
+            return
+        for key, value in record['data'].items():
+            if not key.startswith('tools_') or key.startswith('tools_mill_'):
+                new_tools_dict[key] = deepcopy(value)
+        new_tools_dict.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=new_tdia)
+        candidate = {'tooldia': new_tdia, 'data': new_tools_dict, 'solid_geometry':
+                     deepcopy_keep_geometry(self.target_obj.solid_geometry if new_geo is None else new_geo)}
+        if not ToolMilling._accept_candidate(self, candidate):
+            self.ui_connect()
+            return
+        self.target_obj.tools[tooluid] = candidate
         self.ui_connect()
         self.build_ui()
         self.target_obj.build_ui()
@@ -2563,9 +2560,8 @@ class ToolMilling(Geometry, AppTool):
 
         tooldia = dia if dia is not None else self.ui.addtool_entry.get_value()
 
-        if tooldia == 0.0:
-            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                        "in Float format."))
+        tooldia = ToolMilling._table_dia(self, tooldia)
+        if tooldia is None:
             self.ui_connect()
             return 'fail'
 
@@ -2574,8 +2570,6 @@ class ToolMilling(Geometry, AppTool):
         # find maximum from the temp_uid, add 1 and this is the new 'tooluid'
         max_uid = max(tool_uid_list) if tool_uid_list else 0
         self.tooluid = int(max_uid) + 1
-
-        tooldia = self.app.dec_format(tooldia, self.decimals)
 
         # here we actually add the new tool; if there is no tool in the tool table we add a tool with default data
         # otherwise we add a tool with data copied from last tool
@@ -2588,24 +2582,16 @@ class ToolMilling(Geometry, AppTool):
             if not last_solid_geometry:
                 last_solid_geometry = self.target_obj.solid_geometry
 
-            self.target_obj.tools.update({
-                self.tooluid: {
-                    'tooldia':          tooldia,
-                    'data':             deepcopy(last_data),
-                    'solid_geometry':   deepcopy_keep_geometry(last_solid_geometry)
-                }
-            })
         else:
-            self.target_obj.tools.update({
-                self.tooluid: {
-                    'tooldia':          tooldia,
-                    'data':             deepcopy(self.default_data),
-                    'solid_geometry':   deepcopy_keep_geometry(self.target_obj.solid_geometry if new_geo is None else new_geo)
-                }
-            })
-
-        self.target_obj.tools[self.tooluid]['data']['name'] = deepcopy(self.target_obj.obj_options['name'])
-        self.target_obj.tools[self.tooluid]['data']['tools_mill_tooldia'] = tooldia
+            last_data = self.default_data
+            last_solid_geometry = self.target_obj.solid_geometry if new_geo is None else new_geo
+        data = deepcopy(last_data)
+        data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia)
+        candidate = {'tooldia': tooldia, 'data': data, 'solid_geometry': deepcopy_keep_geometry(last_solid_geometry)}
+        if not ToolMilling._accept_candidate(self, candidate):
+            self.ui_connect()
+            return 'fail'
+        self.target_obj.tools[self.tooluid] = candidate
 
         # we do this HACK to make sure the tools attribute to be serialized is updated in the self.ser_attrs list
         try:
@@ -2661,7 +2647,10 @@ class ToolMilling(Geometry, AppTool):
         self.ui_disconnect()
         self.units = self.app.app_units.upper()
 
-        tooldia = float(tool['tooldia'])
+        tooldia = ToolMilling._table_dia(self, tool['tooldia'])
+        if tooldia is None:
+            self.ui_connect()
+            return 'fail'
 
         # construct a list of all 'tooluid' in the self.tools
         tool_uid_list = []
@@ -2676,23 +2665,16 @@ class ToolMilling(Geometry, AppTool):
             max_uid = max(tool_uid_list)
         self.tooluid = max_uid + 1
 
-        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
-        if self.app.app_units != 'IN':
-            tooldia = float('%.*f' % (self.decimals, tooldia))
-
         # the DB data over the defaults: a key that the DB tool does not have is still there for the CNC job
         new_data = deepcopy(self.default_data)
         new_data.update(deepcopy(tool['data']))
-        self.target_obj.tools.update({
-            self.tooluid: {
-                'tooldia': tooldia,
-                'data': new_data,
-                'solid_geometry': deepcopy_keep_geometry(self.target_obj.solid_geometry)
-            }
-        })
-
-        self.target_obj.tools[self.tooluid]['data']['name'] = deepcopy(self.target_obj.obj_options['name'])
-        self.target_obj.tools[self.tooluid]['data']['tools_mill_tooldia'] = tooldia
+        new_data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia)
+        candidate = {'tooldia': tooldia, 'data': new_data,
+                     'solid_geometry': deepcopy_keep_geometry(self.target_obj.solid_geometry)}
+        if not ToolMilling._accept_candidate(self, candidate):
+            self.ui_connect()
+            return 'fail'
+        self.target_obj.tools[self.tooluid] = candidate
 
         # we do this HACK to make sure the tools attribute to be serialized is updated in the self.ser_attrs list
         try:
@@ -2718,38 +2700,53 @@ class ToolMilling(Geometry, AppTool):
         self.ui_disconnect()
 
         current_row = current_item.row()
-        try:
-            dia = float(self.ui.tools_table_mill_geo.item(current_row, 1).text())
-        except ValueError:
-            # try to convert comma to decimal point. if it's still not working error message and return
-            try:
-                dia = float(self.ui.tools_table_mill_geo.item(current_row, 1).text().replace(',', '.'))
-            except ValueError:
-                self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
-                self.ui_connect()
-                self.build_ui_sig.emit()
-                return
-        except AttributeError:
+        dia_item = self.ui.tools_table_mill_geo.item(current_row, 1)
+        if dia_item is None:
             self.ui_connect()
             return
 
-        if dia <= 0:
-            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
-                                                        "in Float format."))
+        # the table shows the diameter rounded: an unchanged text keeps the exact diameter stored with the item
+        stored_dia = dia_item.data(QtCore.Qt.ItemDataRole.UserRole)
+        if stored_dia is not None and dia_item.text() == '%.*f' % (self.decimals, float(stored_dia)):
+            self.ui_connect()
+            return
+        else:
+            try:
+                dia = float(dia_item.text())
+            except ValueError:
+                # try to convert comma to decimal point. if it's still not working error message and return
+                try:
+                    dia = float(dia_item.text().replace(',', '.'))
+                except ValueError:
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
+                    self.ui_connect()
+                    self.build_ui_sig.emit()
+                    return
+
+            tool_dia = ToolMilling._table_dia(self, dia)
+            if tool_dia is None:
+                self.ui_connect()
+                self.build_ui_sig.emit()
+                return
+
+        tooluid = int(self.ui.tools_table_mill_geo.item(current_row, 3).text())
+        current = self.target_obj.tools[tooluid]
+        if current['tooldia'] == tool_dia:
+            self.ui_connect()
+            return
+        candidate = dict(current, tooldia=tool_dia, data=dict(current['data'], tools_mill_tooldia=tool_dia))
+        is_v_tool = self._form_tool_data(self.target_obj, tooluid).get('tools_mill_tool_shape') == 5
+        if is_v_tool:
+            candidate['data']['tools_mill_cutz'] = ToolMilling._v_cutz(self, tool_dia)
+        if not ToolMilling._accept_candidate(self, candidate, except_uid=tooluid):
             self.ui_connect()
             self.build_ui_sig.emit()
             return
 
-        tool_dia = self.app.dec_format(dia, self.decimals)
-        tooluid = int(self.ui.tools_table_mill_geo.item(current_row, 3).text())
-
         # update Tool dia
-        self.target_obj.tools[tooluid]['tooldia'] = deepcopy(tool_dia)
-        self.target_obj.tools[tooluid]['data']['tools_mill_tooldia'] = deepcopy(tool_dia)
-
-        # update Cut Z if the tool has a V shape tool
-        if self.ui.tool_shape_combo.get_value() == 5:   # 'V'
-            self.on_update_cutz()
+        self.target_obj.tools[tooluid] = candidate
+        if is_v_tool:
+            self.ui.cutz_entry.set_value(candidate['data']['tools_mill_cutz'])
 
         try:
             self.target_obj.ser_attrs.remove('tools')
@@ -2961,13 +2958,10 @@ class ToolMilling(Geometry, AppTool):
         :param toolchange:  add the toolchange event; default the form (or the Preferences for Tcl)
         :return:            'fail' when the job can not be made (use_thread False), else None
         """
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         source_tools = self.sel_tools if tools_dict is None else tools_dict
         new_obj = self._prepare_excellon_paint_object()
-        seg_x = self.app.options.get(
-            'geometry_seg_x', app_defaults.get('geometry_seg_x', AppDefaults.factory_defaults.get('geometry_seg_x')))
-        seg_y = self.app.options.get(
-            'geometry_seg_y', app_defaults.get('geometry_seg_y', AppDefaults.factory_defaults.get('geometry_seg_y')))
+        seg_x = app_option(self.app, 'geometry_seg_x')
+        seg_y = app_option(self.app, 'geometry_seg_y')
 
         # the tools of the job, without paths until the job makes them
         for uid, source in source_tools.items():
@@ -3012,21 +3006,18 @@ class ToolMilling(Geometry, AppTool):
         return self._submit_cnc_job_creation(context, plot, use_thread)
 
     def _prepare_excellon_paint_object(self):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         outname = "%s_%s" % (self.target_obj.obj_options["name"], 'exc_cnc')
         new_obj = HybridGeoExc(app=self.app)
         new_obj.obj_options = dict()
         for opt, val in self.target_obj.obj_options.items():
             new_obj.obj_options[opt] = val
         new_obj.obj_options['name'] = outname
-        new_obj.units = self.app.options.get(
-            "units", app_defaults.get("units", AppDefaults.factory_defaults.get("units")))
+        new_obj.units = app_option(self.app, 'units')
         kind = 'geometry'
         for option in self.app.options:
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                new_obj.obj_options[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                new_obj.obj_options[oname] = app_option(self.app, option)
         return new_obj
 
     def _inch_excellon_paths(self, source, metric_vertices):
@@ -3230,7 +3221,6 @@ class ToolMilling(Geometry, AppTool):
     def _capture_cnc_job_context(self, geo_obj, outname, tools_dict, seg_x, seg_y,
                                  toolchange, disable_offset, from_tcl):
         """Resolve GUI inputs on the submitting thread; keep the caller's tool storage shared."""
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         geo_obj = geo_obj if geo_obj is not None else self.target_obj
         source_obj = self.target_obj if isinstance(geo_obj, HybridGeoExc) else geo_obj
@@ -3262,9 +3252,7 @@ class ToolMilling(Geometry, AppTool):
                     try:
                         seg_x = geo_obj.obj_options['seg_x']
                     except KeyError:
-                        seg_x = self.app.options.get(
-                            'geometry_seg_x',
-                            app_defaults.get('geometry_seg_x', AppDefaults.factory_defaults.get('geometry_seg_x')))
+                        seg_x = app_option(self.app, 'geometry_seg_x')
             try:
                 seg_y = data_dict['seg_y']
             except KeyError:
@@ -3274,9 +3262,7 @@ class ToolMilling(Geometry, AppTool):
                     try:
                         seg_y = geo_obj.obj_options['seg_y']
                     except KeyError:
-                        seg_y = self.app.options.get(
-                            'geometry_seg_y',
-                            app_defaults.get('geometry_seg_y', AppDefaults.factory_defaults.get('geometry_seg_y')))
+                        seg_y = app_option(self.app, 'geometry_seg_y')
 
         try:
             xmin = geo_obj.obj_options['xmin']
@@ -3295,8 +3281,7 @@ class ToolMilling(Geometry, AppTool):
         options = {}
         for key in ('tools_mill_spindledir', 'cncjob_coords_decimals', 'cncjob_fr_decimals',
                     'global_tolerance', 'tools_mill_toolchange', 'tools_mill_area_exclusion'):
-            options[key] = self.app.options.get(
-                key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+            options[key] = app_option(self.app, key)
 
         if toolchange is None:
             toolchange = options['tools_mill_toolchange'] if from_tcl else self.ui.toolchange_cb.get_value()
@@ -3317,7 +3302,7 @@ class ToolMilling(Geometry, AppTool):
                     overrides[key] = deepcopy(getattr(self.ui, widget).get_value())
                 except AttributeError:
                     overrides[key] = False if key == 'tools_mill_area_exclusion' else deepcopy(
-                        self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))))
+                        app_option(self.app, key))
 
         # the machine facts of the active Machine Profile win over the form and the options (a job-local copy)
         kind = 'photocarve' if geo_obj.obj_options.get('photocarve') else 'mill'
@@ -3336,7 +3321,7 @@ class ToolMilling(Geometry, AppTool):
             'overrides': overrides, 'options': options, 'decimals': self.decimals,
             'units': self.app.options.get('units', 'MM'),
             'source_options': source_options(geo_obj),
-            'geo_options': self._job_wide_settings(geo_obj, tools_dict, app_defaults)}
+            'geo_options': self._job_wide_settings(geo_obj, tools_dict)}
 
     def _tool_settings_allow_a_job(self, tools_dict):
         """Tell the warnings about the tools (once each); False (with the error) when a tool can not make a job."""
@@ -3354,7 +3339,7 @@ class ToolMilling(Geometry, AppTool):
                     self.app.inform.emit('[WARNING_NOTCL] %s' % message)
         return allowed
 
-    def _job_wide_settings(self, geo_obj, tools_dict, app_defaults):
+    def _job_wide_settings(self, geo_obj, tools_dict):
         """
         The probe depth, the probe plate thickness, the probe feed rate and the path optimization of the job: the value of the object; an
         object made by an older version has none, so the first tool that has it, then the application options.
@@ -3366,8 +3351,7 @@ class ToolMilling(Geometry, AppTool):
                 settings[key] = geo_obj.obj_options[key]
                 continue
             tool_values = [tool['data'][key] for tool in tools_dict.values() if key in tool['data']]
-            settings[key] = tool_values[0] if tool_values else self.app.options.get(
-                key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+            settings[key] = tool_values[0] if tool_values else app_option(self.app, key)
         return settings
 
     def _custom_offset(self, app_obj, value):
@@ -3415,8 +3399,7 @@ class ToolMilling(Geometry, AppTool):
             # the tool record of the job: its own data (the diameter and the offset change), the rest is shared
             dia_cnc_dict = dict(tools_dict[tool_uid_key], data=dict(data))
             tooldia_val = float(data['tools_mill_tooldia'])
-            if context['units'].upper() != 'IN':
-                tooldia_val = app_obj.dec_format(tooldia_val, context['decimals'])
+            tooldia_val = table_diameter(tooldia_val, units=context['units'], decimals=context['decimals'])
             dia_cnc_dict['data']['tools_mill_tooldia'] = tooldia_val
             data.setdefault('tools_mill_optimization_type', context['geo_options']['tools_mill_optimization_type'])
 
@@ -3680,13 +3663,10 @@ class ToolMilling(Geometry, AppTool):
             sel_rows.add(idx.row())
 
         self.delete_sel_shape()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
-        face = self.app.options.get(
-            'global_sel_fill', app_defaults.get('global_sel_fill', AppDefaults.factory_defaults.get('global_sel_fill')))[:-2] \
+        face = app_option(self.app, 'global_sel_fill')[:-2] \
             + str(hex(int(0.2 * 255)))[2:]
-        outline = self.app.options.get(
-            'global_sel_line', app_defaults.get('global_sel_line', AppDefaults.factory_defaults.get('global_sel_line')))[:-2] \
+        outline = app_option(self.app, 'global_sel_line')[:-2] \
             + str(hex(int(0.8 * 255)))[2:]
 
         for row in sel_rows:

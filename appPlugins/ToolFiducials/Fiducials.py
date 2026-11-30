@@ -6,6 +6,7 @@
 # ##########################################################
 
 from PyQt6 import QtWidgets, QtCore
+from camlib import app_option
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
 from appCommon.Common import LoudDict
@@ -156,33 +157,14 @@ class ToolFiducials(AppTool):
         self.pluginName = self.ui.pluginName
         self.connect_signals_at_init()
 
-        self.ui.fid_size_entry.set_value(self.app.options.get(
-            "tools_fiducials_dia",
-            self.app.defaults.get("tools_fiducials_dia", self.app.defaults.factory_defaults.get("tools_fiducials_dia"))
-        ))
-        self.ui.margin_entry.set_value(float(self.app.options.get(
-            "tools_fiducials_margin",
-            self.app.defaults.get("tools_fiducials_margin", self.app.defaults.factory_defaults.get("tools_fiducials_margin"))
-        )))
-        self.ui.mode_radio.set_value(self.app.options.get(
-            "tools_fiducials_mode",
-            self.app.defaults.get("tools_fiducials_mode", self.app.defaults.factory_defaults.get("tools_fiducials_mode"))
-        ))
-        self.ui.pos_radio.set_value(self.app.options.get(
-            "tools_fiducials_second_pos",
-            self.app.defaults.get("tools_fiducials_second_pos", self.app.defaults.factory_defaults.get("tools_fiducials_second_pos"))
-        ))
-        self.ui.fid_type_combo.set_value(self.app.options.get(
-            "tools_fiducials_type",
-            self.app.defaults.get("tools_fiducials_type", self.app.defaults.factory_defaults.get("tools_fiducials_type"))
-        ))
+        self.ui.fid_size_entry.set_value(app_option(self.app, 'tools_fiducials_dia'))
+        self.ui.margin_entry.set_value(float(app_option(self.app, 'tools_fiducials_margin')))
+        self.ui.mode_radio.set_value(app_option(self.app, 'tools_fiducials_mode'))
+        self.ui.pos_radio.set_value(app_option(self.app, 'tools_fiducials_second_pos'))
+        self.ui.fid_type_combo.set_value(app_option(self.app, 'tools_fiducials_type'))
         # needed so the visibility of some objects will be updated
         self.on_fiducial_type(val=self.ui.fid_type_combo.get_value())
-        self.ui.line_thickness_entry.set_value(float(self.app.options.get(
-            "tools_fiducials_line_thickness",
-            self.app.defaults.get("tools_fiducials_line_thickness",
-                                  self.app.defaults.factory_defaults.get("tools_fiducials_line_thickness"))
-        )))
+        self.ui.line_thickness_entry.set_value(float(app_option(self.app, 'tools_fiducials_line_thickness')))
 
         self.click_points = []
         self.fiducial_points = []
@@ -191,10 +173,7 @@ class ToolFiducials(AppTool):
         self.ui.sec_points_coords_entry.set_value('')
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            self.app.defaults.get("global_app_level", self.app.defaults.factory_defaults.get("global_app_level"))
-        )
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         # SELECT THE CURRENT OBJECT
@@ -206,11 +185,7 @@ class ToolFiducials(AppTool):
         if obj is None:
             self.ui.grb_object_combo.setCurrentIndex(0)
 
-        self.ui.big_cursor_cb.set_value(self.app.options.get(
-            "tools_fiducials_big_cursor",
-            self.app.defaults.get("tools_fiducials_big_cursor",
-                                  self.app.defaults.factory_defaults.get("tools_fiducials_big_cursor"))
-        ))
+        self.ui.big_cursor_cb.set_value(app_option(self.app, 'tools_fiducials_big_cursor'))
 
         # set_value() emits the signals only on a change, so the dependent widgets are updated here
         self.on_method_change(self.ui.mode_radio.get_value())
@@ -313,11 +288,7 @@ class ToolFiducials(AppTool):
             self.ui.top_right_coords_entry.set_value('')
             self.ui.sec_points_coords_entry.set_value('')
 
-            self.old_cursor_type = self.app.options.get(
-                "global_cursor_type",
-                self.app.defaults.get("global_cursor_type",
-                                      self.app.defaults.factory_defaults.get("global_cursor_type"))
-            )
+            self.old_cursor_type = app_option(self.app, 'global_cursor_type')
             if self.ui.big_cursor_cb.get_value():
                 self.app.on_cursor_type(val="big", control_cursor=True)
                 self.cursor_color_memory = self.app.plotcanvas.cursor_color

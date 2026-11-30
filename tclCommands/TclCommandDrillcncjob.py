@@ -267,11 +267,9 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             if extra is not obj and extra not in extra_objs:
                 extra_objs.append(extra)
         if extra_objs:
-            src_tools, conflicts = DrillingGen.merge_object_tools(obj.tools, [extra.tools for extra in extra_objs])
-            for dia, ids, keys in conflicts:
-                self.app.inform.emit('[WARNING_NOTCL] %s' % (
-                    _("Tools {ids} have the same diameter ({dia}) but different parameters ({keys}).")
-                    .format(ids=', '.join(str(i) for i in ids), dia=dia, keys=', '.join(keys))))
+            src_tools, merged_to_attributes = DrillingGen.merge_object_tools(
+                obj.tools, [extra.tools for extra in extra_objs], vars(obj).get('to_attributes'),
+                [vars(extra).get('to_attributes') for extra in extra_objs])
         job_objs = [obj] + extra_objs
         xmin = min(o.obj_options['xmin'] for o in job_objs)
         ymin = min(o.obj_options['ymin'] for o in job_objs)
@@ -640,8 +638,12 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             # Excellon optimization
             cnc_job_obj.excellon_optimization_type = opt_type
 
+            source = obj
+            if extra_objs:
+                cnc_job_obj.to_attributes = merged_to_attributes
+                source = SimpleNamespace(tools=src_tools, to_attributes=merged_to_attributes)
             ret_val = cnc_job_obj.tcl_gcode_from_excellon_by_tool(
-                obj if not extra_objs else SimpleNamespace(tools=src_tools), tools, order=order, is_first=True,
+                source, tools, order=order, is_first=True,
                 overrides=overrides, holes_area=holes_area)
             if ret_val == 'fail':
                 return 'fail'

@@ -61,7 +61,7 @@ def buffer_radius(tol):
 
 def normalize_color(value, default):
     if not isinstance(value, str) or not _COLOR_RE.match(value):
-        value = default
+        value = default() if callable(default) else default
     rgb = value[:7]
     return {'outline': rgb + 'FF', 'fill': rgb + '60', 'none': rgb + '00', 'swatch': rgb}
 

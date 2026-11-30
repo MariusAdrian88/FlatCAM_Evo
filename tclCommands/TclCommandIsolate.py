@@ -1,7 +1,5 @@
 from tclCommands.TclCommand import TclCommandSignaled
 from camlib import boundary_area, grace, flatten_shapely_geometry
-from appCommon.units_registry import convert_options
-from defaults import AppDefaults
 
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
@@ -407,16 +405,11 @@ class TclCommandIsolate(TclCommandSignaled):
         options = self.app.options
         defaults = getattr(self.app, 'defaults', None)
         units = options.get('units', self.app.app_units)
-        if units.upper() == 'IN':
-            # Fill only absent dimensional inputs before IsolationGen applies its legacy factory fallback.
-            factory = AppDefaults.factory_defaults
-            missing = {key: defaults.get(key, factory[key]) if defaults is not None and key in defaults
-                       else factory[key] for key in factory
-                       if key.startswith(('geometry_', 'tools_')) and key not in options}
-            effective = {**missing, **options.copy()}
-            converted = convert_options(effective, 'MM', units, keys=missing)
-            if converted:
-                options = {**options.copy(), **converted}
+        options = options.copy()
+        if defaults is not None:
+            for key in defaults:
+                if key.startswith(('geometry_', 'tools_')) and key not in options:
+                    options[key] = self._app_option(key)
         try:
             if db_tool is not None:
                 tools = IsolationGen.iso_db_tool(

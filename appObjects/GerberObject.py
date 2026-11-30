@@ -626,7 +626,16 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
         self.app.log.debug("FlatCAMObj.GerberObject.convert_units()")
 
         if exact:
-            return Gerber.convert_units(self, units, exact=True)
+            factor = Gerber.convert_units(self, units, exact=True)
+            if factor == 'fail':
+                return 'fail'
+            # The bounding box and non-copper margins are object-local lengths stored beside the
+            # geometry: an explicit conversion must scale them with it.
+            for key in ('bboxmargin', 'noncoppermargin'):
+                value = self.obj_options.get(key)
+                if value is not None and value != '':
+                    self.obj_options[key] = float(value) * factor
+            return factor
         Gerber.convert_units(self, units)
 
         # self.obj_options['isotd_list'] = float(self.obj_options['isotd_list']) * factor

@@ -8,6 +8,7 @@
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolDistance.DistanceUI import DistanceUI
 from appPlugins.ToolDistance.DistanceGen import (
@@ -82,10 +83,7 @@ class Distance(AppTool):
         # store here the cursor color
         self.cursor_color_memory = None
         # store the current cursor type to be restored after manual geo
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.old_cursor_type = self.app.options.get(
-            "global_cursor_type",
-            app_defaults.get("global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+        self.old_cursor_type = app_option(self.app, 'global_cursor_type')
 
         # dimension graphics (DimensionLines), made on the first draw
         self.dims = None
@@ -219,21 +217,12 @@ class Distance(AppTool):
         self.tool_done = False
         self.grid_status_memory = True if self.app.ui.grid_snap_btn.isChecked() else False
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.snap_center_cb.set_value(self.app.options.get(
-            'tools_dist_snap_center',
-            app_defaults.get('tools_dist_snap_center', AppDefaults.factory_defaults.get('tools_dist_snap_center'))))
-        self.ui.big_cursor_cb.set_value(self.app.options.get(
-            'tools_dist_big_cursor',
-            app_defaults.get('tools_dist_big_cursor', AppDefaults.factory_defaults.get('tools_dist_big_cursor'))))
+        self.ui.snap_center_cb.set_value(app_option(self.app, 'tools_dist_snap_center'))
+        self.ui.big_cursor_cb.set_value(app_option(self.app, 'tools_dist_big_cursor'))
 
-        self.ui.snap_vertex_cb.set_value(self.app.options.get(
-            'tools_dist_snap_vertex',
-            app_defaults.get('tools_dist_snap_vertex', AppDefaults.factory_defaults.get('tools_dist_snap_vertex'))))
+        self.ui.snap_vertex_cb.set_value(app_option(self.app, 'tools_dist_snap_vertex'))
 
-        snap_center = self.app.options.get(
-            'tools_dist_snap_center',
-            app_defaults.get('tools_dist_snap_center', AppDefaults.factory_defaults.get('tools_dist_snap_center')))
+        snap_center = app_option(self.app, 'tools_dist_snap_center')
         snap_vertex = self.ui.snap_vertex_cb.get_value()
         self.on_snap_toggled(snap_center)
         self.on_snap_vertex_toggled(snap_vertex)
@@ -298,10 +287,7 @@ class Distance(AppTool):
     def on_start_measuring(self):
         if self.active:
             self.on_exit()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.old_cursor_type = self.app.options.get(
-            "global_cursor_type",
-            app_defaults.get("global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+        self.old_cursor_type = app_option(self.app, 'global_cursor_type')
         self.cursor_color_memory = self.app.plotcanvas.cursor_color
         # ENABLE the Measuring TOOL
         self.active = True
@@ -472,10 +458,8 @@ class Distance(AppTool):
 
     def dimension_style(self):
         """Line width, text size and bold text of the dimension lines, from the Preferences."""
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-
         def option(key):
-            return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+            return app_option(self.app, key)
 
         return {'line_width': float(option('tools_dist_line_width')),
                 'font_size': float(option('tools_dist_text_size')),
@@ -483,10 +467,6 @@ class Distance(AppTool):
 
     def dimension_color(self):
         """The color of the dimension lines from the Preferences: App or Editor color, for the light or dark canvas."""
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-
-        def option(key):
-            return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
 
         # the same source as the canvas: the QSettings keys 'theme' and 'dark_canvas' (written at startup)
         try:
@@ -498,7 +478,7 @@ class Distance(AppTool):
         dark = theme not in ('default', 'light') or bool(dark_canvas)
         place = 'editor' if self.original_call_source in ('geo_editor', 'exc_editor', 'grb_editor') else 'app'
         key = 'tools_dist_%s_color_%s' % (place, 'dark' if dark else 'light')
-        color = option(key)
+        color = app_option(self.app, key)
         try:
             from vispy.color import Color
             if not isinstance(color, str):
@@ -506,7 +486,7 @@ class Distance(AppTool):
             Color(color)
         except Exception:
             # a partial or empty text of the Preferences must not break each measurement
-            color = AppDefaults.factory_defaults[key]
+            color = app_option(None, key)
         return color
 
     def redraw_dimensions(self):
@@ -617,17 +597,10 @@ class Distance(AppTool):
 
     def update_cursor(self, pos):
         self.app.app_cursor.enabled = True
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         self.app.app_cursor.set_data(np.asarray([(pos[0], pos[1])]),
                                      symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                     edge_width=self.app.options.get(
-                                         "global_cursor_width",
-                                         app_defaults.get("global_cursor_width",
-                                                          AppDefaults.factory_defaults.get("global_cursor_width"))),
-                                     size=self.app.options.get(
-                                         "global_cursor_size",
-                                         app_defaults.get("global_cursor_size",
-                                                          AppDefaults.factory_defaults.get("global_cursor_size"))))
+                                     edge_width=app_option(self.app, 'global_cursor_width'),
+                                     size=app_option(self.app, 'global_cursor_size'))
 
     def on_multipoint_measurement_changed(self, val):
         DistanceUI.on_multipoint_measurement_changed(self.ui, val)

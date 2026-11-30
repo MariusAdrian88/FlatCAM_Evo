@@ -218,10 +218,6 @@ class SolderPaste(AppTool):
         })
         self.form_fields.update(self.ui.calibration.fields)
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        app_option = lambda key: self.app.options.get(
-            key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))
-        )
         self.set_form_from_defaults()
 
         self.general_form_fields.update({
@@ -233,14 +229,14 @@ class SolderPaste(AppTool):
 
         for option in self.app.options:
             if option.find('tools_') == 0:
-                self.obj_options[option] = deepcopy(app_option(option))
+                self.obj_options[option] = deepcopy(app_option(self.app, option))
         self.read_form_to_options()
 
         self.clear_context_menu()
         self.init_context_menu()
 
         # either originally it was a string or not, xy_end will be made string
-        dias_option = app_option("tools_solderpaste_tools")
+        dias_option = app_option(self.app, "tools_solderpaste_tools")
         try:
             dias = parse_numbers(dias_option)
             if any(dia <= 0 for dia in dias):
@@ -275,7 +271,7 @@ class SolderPaste(AppTool):
                 continue
             self.ui.pp_combo.addItem(name)
 
-        self.ui.pp_combo.set_value(app_option("tools_solderpaste_pp"))
+        self.ui.pp_combo.set_value(app_option(self.app, "tools_solderpaste_pp"))
         self.obj_options['tools_solderpaste_pp'] = self.ui.pp_combo.get_value()
         for tool in self.tooltable_tools.values():
             tool['data']['tools_solderpaste_pp'] = self.obj_options['tools_solderpaste_pp']
@@ -569,12 +565,8 @@ class SolderPaste(AppTool):
 
         :return:
         """
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        app_option = lambda key: self.app.options.get(
-            key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))
-        )
         for key in self.form_fields:
-            self.form_fields[key].set_value(app_option(key))
+            self.form_fields[key].set_value(app_option(self.app, key))
         show_locked_fields(self)
 
     def set_form(self, val):
@@ -589,11 +581,14 @@ class SolderPaste(AppTool):
             self.app.log.debug("ToolSoderPaste.set_form() --> parameter not a dict")
             return
 
+        missing = object()
         for key in self.form_fields:
             if key in val:
                 self.form_fields[key].set_value(val[key])
-            elif key.startswith(PREFIX) and key in AppDefaults.factory_defaults:
-                self.form_fields[key].set_value(app_option(self.app, key))
+            elif key.startswith(PREFIX):
+                value = app_option(self.app, key, missing)
+                if value is not missing:
+                    self.form_fields[key].set_value(value)
         show_locked_fields(self)
 
     def on_tool_add(self, dia=None, muted=None):
@@ -1020,10 +1015,6 @@ class SolderPaste(AppTool):
             assert new_obj.kind == 'cncjob', \
                 "Initializer expected a CNCJobObject, got %s" % type(new_obj)
 
-            app_defaults = getattr(app_obj, "defaults", None) or AppDefaults.factory_defaults
-            app_option = lambda key: app_obj.options.get(
-                key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))
-            )
 
             # this turn on the FlatCAMCNCJob plot for multiple tools
             # new_obj object is a CNCJob object made from a Geometry object
@@ -1053,8 +1044,8 @@ class SolderPaste(AppTool):
                 tool_dia = tooluid_value['tooldia']
                 tool_cnc_dict = tooluid_value
 
-                new_obj.coords_decimals = app_option("cncjob_coords_decimals")
-                new_obj.fr_decimals = app_option("cncjob_fr_decimals")
+                new_obj.coords_decimals = app_option(app_obj, "cncjob_coords_decimals")
+                new_obj.fr_decimals = app_option(app_obj, "cncjob_fr_decimals")
                 new_obj.tool = int(tooluid_key)
 
                 # Propagate options
@@ -1170,10 +1161,6 @@ class SolderPaste(AppTool):
 
         :return:
         """
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        app_option = lambda key: self.app.options.get(
-            key, app_defaults.get(key, AppDefaults.factory_defaults.get(key))
-        )
         time_str = "{:%A, %d %B %Y at %H:%M}".format(dt.now())
         name = self.ui.cnc_obj_combo.currentText()
         obj = self.app.collection.get_by_name(name)
@@ -1209,8 +1196,8 @@ class SolderPaste(AppTool):
             gcode += obj.tools[tool]['gcode']
         lines = StringIO(gcode)
 
-        profile_folder = app_option("global_machine_profiles_folder") or ''
-        gate = gate_file_text(app_option("global_machine_profile"), profile_folder,
+        profile_folder = app_option(self.app, "global_machine_profiles_folder") or ''
+        gate = gate_file_text(app_option(self.app, "global_machine_profile"), profile_folder,
                               '' if profile_folder else self.app.data_path, gcode, obj.pp_solderpaste_name, obj.units,
                               correct=True, provenance=obj.obj_options.get('machine_profile'),
                               uncorrected_source=obj.obj_options.get('uncorrected_source'))
@@ -1236,7 +1223,7 @@ class SolderPaste(AppTool):
                                        "Most likely another app is holding the file open and not accessible."))
                 return 'fail'
 
-        if app_option("global_open_style") is False:
+        if app_option(self.app, "global_open_style") is False:
             self.app.file_opened.emit("gcode", filename)
         self.app.file_saved.emit("gcode", filename)
         self.app.inform.emit('[success] %s: %s' % (_("Saved to"), filename))

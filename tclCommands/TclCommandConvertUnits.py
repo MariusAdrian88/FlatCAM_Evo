@@ -4,10 +4,6 @@ from appHandlers.appUnits import convert_project_units
 from tclCommands.TclCommand import TclCommand
 
 
-CONVERT_FAILED = ('Cannot convert project units: the application is busy, an editor is open '
-                  'or the conversion failed.')
-
-
 class TclCommandConvertUnits(TclCommand):
     """Convert the active project's units without plotting."""
 
@@ -31,7 +27,4 @@ class TclCommandConvertUnits(TclCommand):
         if units not in ('MM', 'IN'):
             self.raise_tcl_error('Invalid value for units: Expected MM or IN')
             return 'fail'
-        if convert_project_units(self.app, units, interactive=False) == 'fail':
-            self.raise_tcl_error(CONVERT_FAILED)
-            return 'fail'
-        return 'ok'
+        return convert_project_units(self.app, units, interactive=False, on_error=self.raise_tcl_error)

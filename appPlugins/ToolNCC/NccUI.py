@@ -146,6 +146,8 @@ class NccUI:
         new_tool_grid = ui_sections.build_add_tool(
             self, tool_grid, span=3, dia_tooltip=_("Diameter for the new tool"),
             dia_object_name=_("Tool Dia"), dia_min=-10000.0)
+        if getattr(app, 'app_units', None) == 'IN':
+            self.new_tooldia_entry.set_entry_precision(max(12, self.decimals))
 
         # Find Optimal Tooldia
         self.find_optimal_button = QtWidgets.QToolButton()

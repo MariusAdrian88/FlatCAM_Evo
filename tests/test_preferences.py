@@ -677,7 +677,8 @@ class TestAppOptionFallbackOrder:
 
 
     def test_fallback_last(self):
-        a = fake_app({}, Defaults())
+        a = fake_app({}, {})
+        assert app_option(a, 'global_cursor_size', 4) == 20
         assert app_option(a, 'k', 4) == 4
         assert app_option(a, 'k') is None
 
@@ -776,6 +777,11 @@ class TestAppOptionsMergedView(unittest.TestCase):
         self.assertEqual(calls, ['global_gridx'])
         defaults['global_gridx'] = 3.0
         self.assertIs(options['global_gridx'], defaults['global_gridx'])
+        for key in ('global_gridx', 'global_gridy', 'global_snap_max'):
+            defaults[key] = '0.250'
+            self.assertEqual(options[key], '0.250')
+            options[key] = '0.250'
+        self.assertEqual(calls, ['global_gridx'])
 
     def test_inch_project_converts_app_lengths_both_ways(self):
         defaults, options, _ = self.make()
@@ -813,6 +819,12 @@ class TestAppOptionsMergedView(unittest.TestCase):
         self.assertEqual(options['gerber_bboxmargin'], 0.75)
         self.assertEqual(options['gerber_bboxrounded'], defaults['gerber_bboxrounded'])
         self.assertNotIn('global_graphic_engine', options)
+
+        # Loading again also drops custom keys absent from the new project.
+        options.load_project({'units': 'MM', 'tools_custom_board': 7})
+        assert options['tools_custom_board'] == 7
+        options.load_project({'units': 'MM'})
+        assert 'tools_custom_board' not in options
 
     def test_load_project_converts_default_lengths_the_file_lacks(self):
         defaults, options, _calls = self.make()
@@ -882,6 +894,81 @@ class TestAppOptionsMergedView(unittest.TestCase):
             options.load(path, Mock(), include_app_keys=True)
             self.assertEqual(defaults['global_gridx'], 42.0)
         self.assertTrue(all(is_project_key(key) for key in options.options))
+
+    def test_import_resolves_the_effective_film_mode_for_missing_defaults(self):
+        defaults, options, _calls = self.make()
+        scale_x, scale_type = 'tools_film_scale_x_entry', 'tools_film_scale_type'
+        defaults[scale_x] = 2.54
+        defaults[scale_type] = 0  # length mode
+        options.reset_from_defaults('IN')
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'prefs.FlatConfig')
+            with open(path, 'w') as f:
+                json.dump({'units': 'MM', scale_type: 1}, f)  # percent mode, the entry is omitted
+            self.assertTrue(options.load(path, Mock(), baseline=defaults, include_app_keys=True,
+                                         keep_project_units=True))
+        self.assertEqual(options[scale_type], 1)
+        # The file's mode wins over the default's: the missing length is not converted to the project inches.
+        self.assertEqual(options[scale_x], pytest.approx(2.54))
+        self.assertEqual(options['units'], 'IN')
+
+    def test_import_normalizes_global_units_and_keeps_project_units(self):
+        defaults, options, _calls = self.make()
+        cases = ({'global_default_units': 'metric'}, 'MM'), ({'global_default_units': 'inches'}, 'IN'), \
+                ({'global_default_units': 'bogus'}, 'MM'), ({'units': 'IN'}, 'IN')
+        with tempfile.TemporaryDirectory() as folder:
+            for saved, expected in cases:
+                defaults['global_default_units'] = 'MM'
+                options.reset_from_defaults('IN')
+                path = os.path.join(folder, 'prefs.FlatConfig')
+                with open(path, 'w') as f:
+                    json.dump(saved, f)
+                self.assertTrue(options.load(path, Mock(), baseline=defaults, include_app_keys=True,
+                                             keep_project_units=True))
+                self.assertEqual(defaults['global_default_units'], expected)
+                self.assertEqual(options['units'], 'IN')
+
+
+def test_unreadable_or_malformed_import_keeps_the_pending_form_edits(tmp_path):
+    from appHandlers.appIO import appIO
+
+    defaults = AppDefaults(beta=False)
+    options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    options.reset_from_defaults('IN')
+    manager = Mock()
+    manager.has_pending_edits.return_value = True
+    app = SimpleNamespace(defaults=defaults, preferencesUiManager=manager, data_path=str(tmp_path))
+    handler = SimpleNamespace(options=options, inform=Mock(), log=Mock(), app=app)
+
+    bad = tmp_path / 'bad.FlatConfig'
+    bad.write_text('not JSON')
+    unreadable = tmp_path / 'unreadable.FlatConfig'
+    unreadable.mkdir()
+    non_object = tmp_path / 'non_object.FlatConfig'
+    defaults['global_gridx'] = 42.0  # distinguish the incoming baseline from the active one
+    before = dict(options.baseline), dict(options.options), dict(options.current_options), dict(defaults)
+    for payload in ('[]', '"text"', '3', 'true', 'null'):
+        non_object.write_text(payload)
+        inform = FakeSignal()
+        assert options.load(str(non_object), inform, baseline=defaults, include_app_keys=True,
+                            keep_project_units=True) is False
+        assert inform.emissions[-1][0].startswith('[ERROR')
+        assert (options.baseline, options.options, options.current_options, dict(defaults)) == before
+    for path in (bad, unreadable, non_object):
+        with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(path), '')):
+            appIO.on_import_preferences(handler)
+    manager.defaults_write_form.assert_not_called()
+    manager.on_preferences_edited.assert_not_called()
+    assert options['units'] == 'IN'
+
+    valid = tmp_path / 'valid.FlatConfig'
+    valid.write_text('{}')
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(valid), '')):
+        appIO.on_import_preferences(handler)
+    manager.defaults_write_form.assert_called_once()
+    manager.on_preferences_edited.assert_called_once()
+    notice = handler.inform.emit.call_args.args[0]
+    assert str(valid) in notice and 'discarded' in notice.lower()
 
 
 def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
@@ -1187,7 +1274,7 @@ def test_restore_defaults_drops_a_locked_draft(pref_app):
     assert pref_app.defaults[key] == factory
 
 
-def test_new_project_reset_keeps_a_pending_draft_and_refreshes_a_clean_form():
+def test_new_project_reset_keeps_a_pending_draft_and_refreshes_a_clean_form(subtests):
     from appHandlers.appLifecycle import AppLifecycle
 
     key = 'tools_cutout_z'
@@ -1218,6 +1305,43 @@ def test_new_project_reset_keeps_a_pending_draft_and_refreshes_a_clean_form():
     assert options['units'] == 'IN'
     assert field.get_value() == pytest.approx(options[key], rel=1e-12)
     assert not manager.has_pending_edits()
+
+
+    for route in ('switch', 'load'):
+        with subtests.test(same_unit_route=route):
+            _check_same_unit_form_refresh(route)
+
+
+def _check_same_unit_form_refresh(route):
+    from appGUI.GUIElements import FCEntry2
+    from appHandlers.appIO import appIO
+    from appHandlers.appProjects import ProjectManager
+
+    manager, defaults, options = make_manager()
+    key = 'tools_cutout_z'
+    field = manager.defaults_form_fields[key] = Field()
+    options['units'] = 'MM'
+    manager.defaults_write_form()
+    app = SimpleNamespace(options=options, preferencesUiManager=manager, app_units='MM', ui=SimpleNamespace(),
+                          inform=FakeSignal())
+    handler = SimpleNamespace(app=app, inform=app.inform)
+    refresh = ProjectManager._follow_units if route == 'switch' else appIO._apply_units
+    entry = app.ui.grid_gap_x_entry = FCEntry2()
+    entry.setText('0.25')
+    before = field.get_value()
+    options.load_project({'units': 'MM', key: -3.0})
+    refresh(handler)
+    assert entry.text() == '0.25'
+    assert field.get_value() == before
+    options.load_project({'units': 'IN', key: -3.0})
+    refresh(handler)
+    assert float(entry.text()) == pytest.approx(defaults['global_gridx'] / 25.4)
+    assert field.get_value() == -3.0
+    field.set_value(-4.0)
+    options.load_project({'units': 'MM', key: -5.0})
+    refresh(handler)
+    assert field.get_value() == -4.0
+    assert manager.has_pending_edits()
 
 
 def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
@@ -1271,6 +1395,18 @@ def make_group(group_class):
 
 
 class TestPreferencesProjectKeys(unittest.TestCase):
+    def test_sparse_inch_project_displays_loaded_metric_preferences(self):
+        manager, defaults, _ = make_manager()
+        manager.ui.app.options = {'units': 'IN', 'gerber_bboxrounded': False, 'global_gridx': 100.0}
+        defaults['gerber_bboxmargin'] = 25.4
+        defaults['gerber_bboxrounded'] = True
+        defaults['global_gridx'] = 12.7
+        manager.defaults_write_form()
+        fields = manager.defaults_form_fields
+        self.assertAlmostEqual(fields['gerber_bboxmargin'].value, 1.0)
+        self.assertIs(fields['gerber_bboxrounded'].value, False)
+        self.assertAlmostEqual(fields['global_gridx'].value, 0.5)
+
     def test_form_shows_project_value_for_project_key(self):
         manager, defaults, options = make_manager()
         defaults['gerber_bboxmargin'] = 0.1

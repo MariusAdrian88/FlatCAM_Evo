@@ -18,6 +18,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 from camlib import Geometry, object_circle_steps, deepcopy_keep_geometry
+from camlib import app_option
 from defaults import AppDefaults
 from appParsers.feature_access import iter_features
 
@@ -32,10 +33,7 @@ class ToolPunchGerber(Geometry, AppTool):
 
     def __init__(self, app):
         AppTool.__init__(self, app)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        Geometry.__init__(self, geo_steps_per_circle=self.app.options.get(
-            "excellon_circle_steps", app_defaults.get("excellon_circle_steps", AppDefaults.factory_defaults.get(
-                "excellon_circle_steps"))), app=app)
+        Geometry.__init__(self, geo_steps_per_circle=app_option(app, 'excellon_circle_steps'), app=app)
         self.app = app
         self.decimals = self.app.decimals
         self.units = self.app.app_units
@@ -152,47 +150,20 @@ class ToolPunchGerber(Geometry, AppTool):
         self.reset_fields()
         self.ui_disconnect()
         self.ui_connect()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.method_punch.set_value(self.app.options.get(
-            "tools_punch_hole_type", app_defaults.get("tools_punch_hole_type", AppDefaults.factory_defaults.get(
-                "tools_punch_hole_type"))))
+        self.ui.method_punch.set_value(app_option(self.app, 'tools_punch_hole_type'))
         self.ui.select_all_cb.set_value(False)
-        self.ui.dia_entry.set_value(float(self.app.options.get(
-            "tools_punch_hole_fixed_dia", app_defaults.get("tools_punch_hole_fixed_dia", AppDefaults.factory_defaults.get(
-                "tools_punch_hole_fixed_dia")))))
-        self.ui.circular_ring_entry.set_value(float(self.app.options.get(
-            "tools_punch_circular_ring", app_defaults.get("tools_punch_circular_ring", AppDefaults.factory_defaults.get(
-                "tools_punch_circular_ring")))))
-        self.ui.oblong_ring_entry.set_value(float(self.app.options.get(
-            "tools_punch_oblong_ring", app_defaults.get("tools_punch_oblong_ring", AppDefaults.factory_defaults.get(
-                "tools_punch_oblong_ring")))))
-        self.ui.square_ring_entry.set_value(float(self.app.options.get(
-            "tools_punch_square_ring", app_defaults.get("tools_punch_square_ring", AppDefaults.factory_defaults.get(
-                "tools_punch_square_ring")))))
-        self.ui.rectangular_ring_entry.set_value(float(self.app.options.get(
-            "tools_punch_rectangular_ring", app_defaults.get("tools_punch_rectangular_ring", AppDefaults.factory_defaults.get(
-                "tools_punch_rectangular_ring")))))
-        self.ui.other_ring_entry.set_value(float(self.app.options.get(
-            "tools_punch_others_ring", app_defaults.get("tools_punch_others_ring", AppDefaults.factory_defaults.get(
-                "tools_punch_others_ring")))))
-        self.ui.circular_cb.set_value(self.app.options.get(
-            "tools_punch_circular", app_defaults.get("tools_punch_circular", AppDefaults.factory_defaults.get(
-                "tools_punch_circular"))))
-        self.ui.oblong_cb.set_value(self.app.options.get(
-            "tools_punch_oblong", app_defaults.get("tools_punch_oblong", AppDefaults.factory_defaults.get(
-                "tools_punch_oblong"))))
-        self.ui.square_cb.set_value(self.app.options.get(
-            "tools_punch_square", app_defaults.get("tools_punch_square", AppDefaults.factory_defaults.get(
-                "tools_punch_square"))))
-        self.ui.rectangular_cb.set_value(self.app.options.get(
-            "tools_punch_rectangular", app_defaults.get("tools_punch_rectangular", AppDefaults.factory_defaults.get(
-                "tools_punch_rectangular"))))
-        self.ui.other_cb.set_value(self.app.options.get(
-            "tools_punch_others", app_defaults.get("tools_punch_others", AppDefaults.factory_defaults.get(
-                "tools_punch_others"))))
-        self.ui.factor_entry.set_value(float(self.app.options.get(
-            "tools_punch_hole_prop_factor", app_defaults.get("tools_punch_hole_prop_factor", AppDefaults.factory_defaults.get(
-                "tools_punch_hole_prop_factor")))))
+        self.ui.dia_entry.set_value(float(app_option(self.app, 'tools_punch_hole_fixed_dia')))
+        self.ui.circular_ring_entry.set_value(float(app_option(self.app, 'tools_punch_circular_ring')))
+        self.ui.oblong_ring_entry.set_value(float(app_option(self.app, 'tools_punch_oblong_ring')))
+        self.ui.square_ring_entry.set_value(float(app_option(self.app, 'tools_punch_square_ring')))
+        self.ui.rectangular_ring_entry.set_value(float(app_option(self.app, 'tools_punch_rectangular_ring')))
+        self.ui.other_ring_entry.set_value(float(app_option(self.app, 'tools_punch_others_ring')))
+        self.ui.circular_cb.set_value(app_option(self.app, 'tools_punch_circular'))
+        self.ui.oblong_cb.set_value(app_option(self.app, 'tools_punch_oblong'))
+        self.ui.square_cb.set_value(app_option(self.app, 'tools_punch_square'))
+        self.ui.rectangular_cb.set_value(app_option(self.app, 'tools_punch_rectangular'))
+        self.ui.other_cb.set_value(app_option(self.app, 'tools_punch_others'))
+        self.ui.factor_entry.set_value(float(app_option(self.app, 'tools_punch_hole_prop_factor')))
         self.ui.punch_type_radio.set_value("a")
         self.old_selection_status = None
         self.manual_pads = []
@@ -202,8 +173,7 @@ class ToolPunchGerber(Geometry, AppTool):
             obj = available_gerber_list[0] if available_gerber_list else None
         if obj:
             self.ui.gerber_object_combo.set_value(obj.obj_options['name'])
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
         plugin_idx = self.app.ui.notebook.indexOf(self.app.ui.plugin_tab)
         if plugin_idx >= 0:
@@ -291,7 +261,6 @@ class ToolPunchGerber(Geometry, AppTool):
     def on_punch_object_click(self):
         punch_type = self.ui.punch_type_radio.get_value()
         punch_method = self.ui.method_punch.get_value()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         selection_index = self.ui.gerber_object_combo.currentIndex()
         model_index = self.app.collection.index(selection_index, 0, self.ui.gerber_object_combo.rootModelIndex())
         try:
@@ -339,13 +308,10 @@ class ToolPunchGerber(Geometry, AppTool):
             self.app.plotcanvas.graph_event_disconnect('mouse_press', self.app.on_mouse_click_over_plot)
             self.poly_sel_disconnect_flag = True
             self.app.ui.notebook.setDisabled(True)
-            self.old_selection_status = deepcopy(self.app.options.get(
-                'global_selection_shape', app_defaults.get('global_selection_shape', AppDefaults.factory_defaults.get(
-                    'global_selection_shape'))))
+            self.old_selection_status = deepcopy(app_option(self.app, 'global_selection_shape'))
             self.app.options['global_selection_shape'] = False
 
     def _generate_punched_object(self, grb_obj, outname, method, manual=False):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         exc_obj = None
         if method == 'exc':
             selection_index = self.ui.exc_combo.currentIndex()
@@ -464,7 +430,6 @@ class ToolPunchGerber(Geometry, AppTool):
             self.on_proportional_manual_method(outname)
 
     def on_single_poly_mouse_release(self, event):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         event_pos = event.pos
         right_button = 2
         event_is_dragging = self.app.event_is_dragging
@@ -480,9 +445,7 @@ class ToolPunchGerber(Geometry, AppTool):
             if not pads:
                 self.app.inform.emit(_("No pad detected under click position."))
                 return
-            sel_color = self.app.options.get(
-                'global_sel_draw_color', app_defaults.get('global_sel_draw_color', AppDefaults.factory_defaults.get(
-                    'global_sel_draw_color')))
+            sel_color = app_option(self.app, 'global_sel_draw_color')
             if len(sel_color) == 7:
                 sel_color += 'FF'
             for el in pads:
@@ -536,7 +499,6 @@ class ToolPunchGerber(Geometry, AppTool):
             self.delete_tool_selection_shape()
 
     def on_mark_cb_click_table(self):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         try:
             cw = self.sender()
             cw_index = self.ui.apertures_table.indexAt(cw.pos())
@@ -558,9 +520,7 @@ class ToolPunchGerber(Geometry, AppTool):
         wdg = self.ui.apertures_table.cellWidget(cw_row, 3)
         assert isinstance(wdg, FCCheckBox)
         if wdg.isChecked():
-            color = self.app.options.get(
-                'global_sel_draw_color', app_defaults.get('global_sel_draw_color', AppDefaults.factory_defaults.get(
-                    'global_sel_draw_color')))
+            color = app_option(self.app, 'global_sel_draw_color')
             color = (color + 'AA') if len(color) == 7 else (color[:-2] + 'AA')
             grb_obj.plot_aperture(color=color, marked_aperture=aperture, visible=True, run_thread=True)
         else:
@@ -569,7 +529,6 @@ class ToolPunchGerber(Geometry, AppTool):
     def on_manual_sel_all(self):
         if self.ui.punch_type_radio.get_value() != 'm':
             return
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         selection_index = self.ui.gerber_object_combo.currentIndex()
         model_index = self.app.collection.index(selection_index, 0, self.ui.gerber_object_combo.rootModelIndex())
         try:
@@ -579,9 +538,7 @@ class ToolPunchGerber(Geometry, AppTool):
         sel_apid = []
         for it in self.ui.apertures_table.selectedItems():
             sel_apid.append(int(it.text()))
-        sel_color_pref = self.app.options.get(
-            'global_sel_draw_color', app_defaults.get('global_sel_draw_color', AppDefaults.factory_defaults.get(
-                'global_sel_draw_color')))
+        sel_color_pref = app_option(self.app, 'global_sel_draw_color')
         sel_color = sel_color_pref + 'FF' if len(sel_color_pref) == 7 else sel_color_pref
         # keep the pads that are already selected, add the others: every selectable pad is in the list once
         known = {(pad['apid'], pad['idx']) for pad in self.manual_pads}

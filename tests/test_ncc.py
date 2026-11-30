@@ -665,6 +665,36 @@ def test_check_validity_names_the_tools_that_are_too_big():
     assert NccModel.check_tools_fit(source.tools, [0.2], [0.5], 4)[::2] == ('error', [0.5])
     assert NccModel.check_tools_fit(source.tools, [0.5, 0.6], [], 4)[::2] == ('error', [0.5, 0.6])
 
+    # Two cutters inside one inch display step fall on opposite sides of the gap.
+    gen, _ = make_gen([], units='IN')
+    source = gerber_with_gap(0.1 / 25.4)
+    assert not gen._tools_fit(source, [0.0998 / 25.4], [])
+    assert gen._tools_fit(source, [0.1002 / 25.4], [])
+
+
+def _check_bulk_defaults_match_metric_record_in_inches(tool, tmp_path):
+    import json
+    path = tmp_path / 'tools.json'
+    path.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': 'MM', 'tools': {
+        '1': {'name': 'metric', 'tooldia': 3.175, 'data': {'tool_target': 5, 'tools_ncc_overlap': 37}}}}))
+    tool.app.tools_database_path.return_value = str(path)
+    tool.app.app_units = 'IN'
+    tool.ncc_tools.clear()
+    tool.add_default_tools([0.125])
+    assert tool.ncc_tools[1]['data']['tools_ncc_overlap'] == 37
+
+
+def _check_typed_inch_diameter(tool):
+    from PyQt6.QtTest import QTest
+    tool.app.app_units = 'IN'
+    tool.set_tool_ui()
+    entry = tool.ui.new_tooldia_entry
+    entry.selectAll()
+    QTest.keyClicks(entry, '0.00393701')
+    entry.interpretText()
+    tool.on_tool_add()
+    assert any(row['tooldia'] == 0.00393701 for row in tool.ncc_tools.values())
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # GUI thread and controller state
@@ -997,3 +1027,78 @@ def test_direction_widget_goes_into_the_row_data(qapp, tmp_path, kind):
         assert [r['data'][key] for r in plugin.tools.values()] == ['climb', 'climb']
     finally:
         plugin.close()
+
+
+def test_tool_duplicate_detection_uses_the_physical_precision(tool, tmp_path, subtests):
+    # two metric tools that display as the same four decimal inch value are different tools
+    tool.app.app_units = 'IN'
+    tool.ncc_tools.clear()
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+    assert tool.app.dec_format(thin, tool.decimals) == tool.app.dec_format(thicker, tool.decimals)
+
+    tool.on_tool_add(custom_dia=thin)
+    tool.on_tool_add(custom_dia=thicker)
+    assert [t['tooldia'] for t in tool.ncc_tools.values()] == [
+        pytest.approx(thin, rel=1e-12), pytest.approx(thicker, rel=1e-12)]
+    # the table still renders the display precision
+    assert sorted(dias_in_table_order(tool)) == [thin, thicker]
+
+    tool.on_tool_add(custom_dia=thin)
+    assert len(tool.ncc_tools) == 2
+
+    with subtests.test(source='typed diameter'):
+        _check_typed_inch_diameter(tool)
+    with subtests.test(source='metric library defaults'):
+        _check_bulk_defaults_match_metric_record_in_inches(tool, tmp_path)
+
+
+def _ncc_item(text='', row=0):
+    item = MagicMock()
+    item.text.return_value = str(text)
+    item.row.return_value = row
+    return item
+
+
+def _ncc_edit_stub(tools):
+    table = MagicMock()
+    cells = {}
+    for row, uid in enumerate(tools):
+        cells[(row, 1)] = _ncc_item(tools[uid], row)
+        cells[(row, 3)] = _ncc_item(uid, row)
+    table.item.side_effect = lambda r, c: cells[(r, c)]
+    app = MagicMock()
+    app.dec_format.side_effect = lambda v, d: float('%.*f' % (d, v))
+    return SimpleNamespace(app=app, decimals=4,
+                           ncc_tools={uid: {'tooldia': dia, 'data': {}} for uid, dia in tools.items()},
+                           blockSignals=MagicMock(), build_ui=MagicMock(),
+                           ui=SimpleNamespace(tools_table=table), cells=cells)
+
+
+def test_tool_grouping_uses_physical_diameter_and_keeps_the_exact_edit():
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+    assert NccModel.tool_uid({7: {'tooldia': thin}}, math.nextafter(thin, math.inf), 4) == 7
+    assert NccModel.tool_uid({7: {'tooldia': thin}}, thicker, 4) is None
+
+    tools = {7: {'tooldia': thin}, 8: {'tooldia': thicker}}
+    assert NccModel.tool_uid(tools, thin, 4) == 7
+    assert NccModel.tool_uid(tools, thicker, 4) == 8
+
+    # editing the text that still shows the old value keeps the exact stored diameter
+    stub = _ncc_edit_stub({1: thin, 2: thicker})
+    item = stub.cells[(1, 1)]
+    item.text.return_value = repr(thicker)
+    ToolNcc.on_tool_edit(stub, item)
+    assert stub.ncc_tools[2]['tooldia'] == thicker
+
+    # an explicit value that only displays like the old one is kept, not replaced by the old exact diameter
+    stub = _ncc_edit_stub({1: thin, 2: thicker})
+    item = stub.cells[(1, 1)]
+    item.text.return_value = '0.00394'
+    ToolNcc.on_tool_edit(stub, item)
+    assert stub.ncc_tools[2]['tooldia'] == pytest.approx(0.00394, rel=1e-12)
+    # an explicit value physically equal to another row is still rejected
+    item.text.return_value = repr(thin)
+    ToolNcc.on_tool_edit(stub, item)
+    assert stub.ncc_tools[2]['tooldia'] == pytest.approx(0.00394, rel=1e-12)

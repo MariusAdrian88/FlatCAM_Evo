@@ -129,7 +129,10 @@ class CutoutUI:
 
         # Tool Diameter
         self.dia = FCDoubleSpinner(callback=self.confirmation_message)
-        self.dia.set_precision(self.decimals)
+        if getattr(app, 'app_units', 'MM') == 'IN':
+            self.dia.set_entry_precision(16)
+        else:
+            self.dia.set_precision(self.decimals)
         self.dia.set_range(-10000.0000, 10000.0000)
 
         self.dia_label = FCLabel('%s:' % _("Tool Dia"))

@@ -120,6 +120,17 @@ def test_imported_export_uses_an_explicit_program_without_a_generated_envelope()
                                     to_file=True).getvalue()
     assert text == 'PRE\nG1 X123\n\nPOST'
 
+def test_ordinary_export_and_get_gcode_keep_a_native_fallback_program():
+    job = _job('Geometry', 'default')
+    job.tools = {1: {'data': {PP_KEY['Geometry']: 'default'}, 'gcode': ''}}
+    job.gcode = 'G1 X7 Y8\n'
+    text = CNCJobObject.export_gcode(job, to_file=True).getvalue()
+    assert 'G1 X7 Y8' in text
+    assert CNCJobObject.get_gcode(job) == text
+    # an explicit program still replaces the fallback
+    text = CNCJobObject.export_gcode(job, glob_gcode='G1 X9\n', to_file=True).getvalue()
+    assert 'G1 X9' in text and 'G1 X7 Y8' not in text
+
 @pytest.mark.parametrize('populated', [False, True])
 def test_legacy_multitool_import_load_exports_the_saved_program(populated):
     job = _ui_job(_ui_app())
@@ -1401,6 +1412,25 @@ def test_exact_native_unit_conversion_uses_the_feed_precision_and_keeps_a_zero_c
     assert 'X1 Y0 F5.01' in converted(0, 2, True)
     # the legacy (not exact) conversion keeps its single precision for every word
     assert 'X1.0000 Y0.0000 F5.0051' in converted(0, 2, False, tool_body=True)
+
+
+@pytest.mark.parametrize('tool_bodies', [True, False], ids=['tools', 'fallback'])
+def test_native_export_converts_snippets_in_program_order(tool_bodies):
+    job = gcode_job('default')
+    job.units, job.gc_header, job.gc_start = 'MM', '', 'G20 G93'
+    job.snippets_enabled = True
+    job.prepend_snippet = 'G1 X1 F2\nG21 G94'
+    job.append_snippet = 'G1 X2 F3'
+    parts = ['G1 X25.4 F254\nG20 G93\n', 'G1 X4 F5\n']
+    job.gcode_parsed = []
+    job.tools = {i: {'gcode': part, 'data': {'tools_mill_ppname_g': 'default'}}
+                 for i, part in enumerate(parts)} if tool_bodies else {}
+    job.gcode = '' if tool_bodies else ''.join(parts)
+    job.convert_units('IN', exact=True)
+    text = CNCJobObject.export_gcode(job, preamble=job.prepend_snippet, postamble=job.append_snippet,
+                                     to_file=True).getvalue()
+    moves = re.findall(r'G1 X([\d.]+) F([\d.]+)', text)
+    assert [(float(x), float(f)) for x, f in moves] == [(1, 2), (1, 10), (4, 5), (2, 3)]
 
 
 def test_long_line_is_segmented_for_autolevelling():

@@ -4,6 +4,7 @@ Code Editor (CNCJob) with its tab. Headless."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+import math
 import pytest
 from PyQt6 import QtCore, QtWidgets
 from shapely.geometry import Point, box
@@ -227,8 +228,18 @@ def tools(*dias):
     return {i + 1: {'tooldia': dia} for i, dia in enumerate(dias)}
 
 
-def test_match_tool_data_follows_a_renumbering():
+def test_match_tool_data_follows_a_renumbering(subtests):
     assert match_tool_data(tools(0.8, 1.0), tools(1.0, 0.8), {0.8: 0.8, 1.0: 1.0}, 4) == {1: 2, 2: 1}
+
+
+    with subtests.test(case='different tools with the same display text'):
+        old = tools(1.00001, 1.00002)
+        new = tools(1.00002, 1.00001)
+        assert match_tool_data(old, new, {1.00001: 1.00001, 1.00002: 1.00002}, 4) == {1: 2, 2: 1}
+
+    with subtests.test(case='same tool one float step apart'):
+        thin = 0.1 / 25.4
+        assert match_tool_data(tools(thin), tools(math.nextafter(thin, math.inf)), {thin: thin}, 4) == {1: 1}
 
 
 def test_excellon_in_place_apply_keeps_identity_options_and_tool_data(app):
@@ -359,5 +370,4 @@ def test_gcode_editor_save_renames_the_job_with_the_typed_name():
         editor.update_fcgcode(job)
         assert job.obj_options['name'] == 'job_edited'
     editor.app.object_status_changed.emit.assert_called_once()
-
 

@@ -9,6 +9,7 @@ from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea, FCCheckBox
 from appObjects.ProjectContext import unique_name
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolExtract.ExtractUI import ExtractUI
 from appPlugins.ToolExtract import ExtractGen
@@ -63,7 +64,7 @@ class ToolExtract(AppTool):
         self.job_done.connect(self.on_job_done)
 
     def _opt(self, key):
-        return self.app.options.get(key, AppDefaults.factory_defaults.get(key))
+        return app_option(self.app, key)
 
     def _is_open(self):
         try:

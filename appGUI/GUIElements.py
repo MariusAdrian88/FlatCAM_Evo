@@ -1452,6 +1452,21 @@ class FCSpinner(QtWidgets.QSpinBox):
 
 
 class FCDoubleSpinner(QtWidgets.QDoubleSpinBox):
+    compact_precision = False
+
+    def textFromValue(self, value):
+        if not self.compact_precision:
+            return super().textFromValue(value)
+        locale = self.locale()
+        if not self.isGroupSeparatorShown():
+            locale.setNumberOptions(locale.numberOptions() | QtCore.QLocale.NumberOption.OmitGroupSeparator)
+        return locale.toString(value, 'f', QtCore.QLocale.FloatingPointPrecisionOption.FloatingPointShortest.value)
+
+    def set_entry_precision(self, precision):
+        """Accept extra fractional digits without padding the displayed value to the input limit."""
+        self.compact_precision = True
+        self.set_precision(precision)
+
     returnPressed = QtCore.pyqtSignal()
     confirmation_signal = QtCore.pyqtSignal(bool, float, float)
 

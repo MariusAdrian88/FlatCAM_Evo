@@ -1170,8 +1170,8 @@ def test_settings_migration(tmp_path, engine):
     assert 'global_graphic_engine' not in AppOptions(version='test').baseline
 
 
-@pytest.mark.parametrize('cli', [False])
-def test_project_open_loads_only_project_options(cli):
+@pytest.mark.parametrize(('stored_units', 'units'), [('MM', 'MM'), pytest.param('inch', 'IN', id='False')])
+def test_project_open_loads_only_project_options(stored_units, units):
     from PyQt6 import QtWidgets
     from appHandlers.appIO import appIO
 
@@ -1185,16 +1185,18 @@ def test_project_open_loads_only_project_options(cli):
     app.ui.grid_gap_y_entry = None
     app.resource_location = 'assets/resources'
     app.app_units = 'MM'
+    app.preferencesUiManager.has_pending_edits.return_value = False
     handler = appIO(app)
     handler.on_file_new_project = MagicMock()
     project = {'objs': [], 'options': {'global_graphic_engine': '2D', 'global_appearance': 'dark',
-                                     'gerber_bboxmargin': 0.75, 'units': 'inch'}}
+                                     'gerber_bboxmargin': 0.75, 'units': stored_units}}
     with patch('appHandlers.appIO.FCMessageBox') as message:
-        assert handler._restore_project_handler(project, 'board.FlatPrj', True, True, cli, False) is True
+        assert handler._restore_project_handler(project, 'board.FlatPrj', True, True, False, False) is True
     message.assert_not_called()
     # the units of the project become the units of the app
-    assert app.options['units'] == 'IN'
-    assert app.app_units == 'IN'
+    assert app.options['units'] == app.app_units == units
+    if units == 'MM':
+        app.preferencesUiManager.defaults_write_form.assert_not_called()
     assert defaults['global_appearance'] == 'light'
     assert app.options['global_appearance'] == 'light'
     assert app.options['gerber_bboxmargin'] == 0.75

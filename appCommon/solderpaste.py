@@ -110,11 +110,7 @@ def extract_pads(obj):
 
 
 def parameters(data, units='MM', for_geometry=False):
-    from defaults import AppDefaults
-
-    p = {key[len(PREFIX):]: value for key, value in AppDefaults.factory_defaults.items()
-         if key.startswith(PREFIX)}
-    p.update({key[len(PREFIX):]: value for key, value in data.items() if key.startswith(PREFIX)})
+    p = {key[len(PREFIX):]: value for key, value in data.items() if key.startswith(PREFIX)}
     p['unit_mm'] = 25.4 if units.upper() == 'IN' else 1.0
     if units.upper() not in ('IN', 'MM'):
         raise ValueError('Unsupported job units.')

@@ -7,6 +7,7 @@
 
 from PyQt6 import QtWidgets, QtGui
 from appGUI.GUIElements import FCTree
+from camlib import app_option
 from defaults import AppDefaults
 import logging
 from copy import deepcopy
@@ -79,10 +80,7 @@ class ReportUI:
         font = QtGui.QFont()
         font.setBold(True)
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        p_color = QtGui.QColor("#000000") if self.app.options.get(
-            'global_theme', app_defaults.get('global_theme', AppDefaults.factory_defaults.get('global_theme'))
-        ) in ['default', 'light'] \
+        p_color = QtGui.QColor("#000000") if app_option(self.app, 'global_theme') in ['default', 'light'] \
             else QtGui.QColor("#FFFFFF")
 
         # main Items categories
@@ -361,10 +359,7 @@ class ReportUI:
         parent = self.treeWidget.invisibleRootItem()
         font = QtGui.QFont()
         font.setBold(True)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        p_color = QtGui.QColor("#000000") if self.app.options.get(
-            'global_theme', app_defaults.get('global_theme', AppDefaults.factory_defaults.get('global_theme'))
-        ) in ['default', 'light']             else QtGui.QColor("#FFFFFF")
+        p_color = QtGui.QColor("#000000" if app_option(self.app, 'global_theme') in ['default', 'light'] else "#FFFFFF")
 
         titles = {
             'apertures': _('Functions'),

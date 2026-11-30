@@ -7,6 +7,7 @@
 
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
+from camlib import app_option
 from defaults import AppDefaults
 from appGUI.GUIElements import (
     VerticalScrollArea,
@@ -56,12 +57,9 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         CNCjob.__init__(
             self,
-            steps_per_circle=self.app.options.get(
-                "cncjob_steps_per_circle",
-                app_defaults.get("cncjob_steps_per_circle", AppDefaults.factory_defaults.get("cncjob_steps_per_circle"))),
+            steps_per_circle=app_option(self.app, 'cncjob_steps_per_circle'),
             app=app
         )
 
@@ -212,7 +210,6 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
     def _populate_tool_ui(self):
         # Both radio groups stay blocked, including the initial to_form().
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         # try to select in the CNCJob combobox the active object
         try:
@@ -259,14 +256,10 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.on_controller_change_alter_ui()
 
         self.ui.plot_probing_pts_cb.set_value(
-            self.app.options.get(
-                "tools_al_plot_points",
-                app_defaults.get("tools_al_plot_points", AppDefaults.factory_defaults.get("tools_al_plot_points")))
+            app_option(self.app, 'tools_al_plot_points')
         )
         self.ui.avoid_exc_holes_cb.set_value(
-            self.app.options.get(
-                "tools_al_avoid_exc_holes",
-                app_defaults.get("tools_al_avoid_exc_holes", AppDefaults.factory_defaults.get("tools_al_avoid_exc_holes")))
+            app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
         self.ui.al_probe_points_table.setRowCount(0)
@@ -297,9 +290,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.ui.al_method_radio.setDisabled(True)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         try:
@@ -326,9 +317,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             self._on_show_probing_geo_sig(True, True)
 
         self.on_avoid_exc_holes(
-            self.app.options.get(
-                "tools_al_avoid_exc_holes",
-                app_defaults.get("tools_al_avoid_exc_holes", AppDefaults.factory_defaults.get("tools_al_avoid_exc_holes")))
+            app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
     def on_object_changed(self):
@@ -460,12 +449,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
     def on_save_probing_gcode(self):
         lines = StringIO(self.probing_gcode_text)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-
-        _filter_ = self.app.options.get(
-            'cncjob_save_filters',
-            app_defaults.get('cncjob_save_filters', AppDefaults.factory_defaults.get('cncjob_save_filters'))
-        )
+        _filter_ = app_option(self.app, 'cncjob_save_filters')
         name = "probing_gcode"
         # Resolve the public dialog too: callers can replace the legacy export.
         file_dialog = sys.modules[__package__].FCFileSaveDialog
@@ -496,10 +480,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             if gate.note:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % gate.note)
             try:
-                force_windows_line_endings = self.app.options.get(
-                    'cncjob_line_ending',
-                    app_defaults.get('cncjob_line_ending', AppDefaults.factory_defaults.get('cncjob_line_ending'))
-                )
+                force_windows_line_endings = app_option(self.app, 'cncjob_line_ending')
                 if force_windows_line_endings and sys.platform != 'win32':
                     with open(filename, 'w', newline='\r\n') as f:
                         for line in lines:

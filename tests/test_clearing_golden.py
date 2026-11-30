@@ -308,6 +308,14 @@ def check_golden(case, tools, metrics):
         return
     assert path.exists(), 'missing golden %s (regenerate with UPDATE_GOLDEN=1)' % path.name
     golden = json.loads(path.read_text())
+    # The path fixtures predate project-only tool data. Project the historical expected keys,
+    # leaving the generated output (and every geometry and metric comparison) untouched.
+    from defaults import is_project_key
+    for row in golden['tools']:
+        if isinstance(row['data_keys'], str):  # shorthand for a previous tool's identical keys
+            continue
+        row['data_keys'] = [k for k in row['data_keys'] if is_project_key(k) or k in
+                            ('name', 'plot', 'seg_x', 'seg_y', 'tooldia', 'output_object_name')]
     assert [t['dia'] for t in tools] == [t['dia'] for t in golden['tools']], 'order of the output tools'
     assert tools == golden['tools'], first_difference(tools, golden['tools'])
     compare_metrics(metrics, golden['metrics'], case)
@@ -351,6 +359,119 @@ def run_ncc_tcl(plugin, tools, **kwargs):
     kwargs.setdefault('outname', 'board_ncc')
     kwargs.setdefault('plot', False)
     plugin.tool.gen.result = plugin.tool.gen.clear_copper_tcl(plugin.source, ncc_tooldia=tools, **kwargs)
+
+
+@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+def test_equal_size_library_rows_keep_selected_cut_depth(boards, qapp, tmp_path, kind):
+    from PyQt6.QtCore import Qt
+    target = 5 if kind == 'ncc' else 4
+    overlap = 'tools_%s_overlap' % kind
+    panel = Plugin(qapp, tmp_path, kind, boards['mixed'], [.8], options={overlap: 37.25})
+    try:
+        rows = panel.tools
+        rows[1]['data']['tools_mill_cutz'] = -.1
+        path = tmp_path / 'library.json'
+        path.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': 'MM', 'tools': {
+            '1': {'name': 'deep', 'tooldia': .8, 'data': {'tool_target': target, 'tools_mill_cutz': -.3,
+                                                           overlap: 43.75}}}}))
+        panel.app.tools_database_path.return_value = str(path)
+        for _ in range(2):
+            panel.tool.on_tool_add(custom_dia=.80004)
+        assert [(r['tooldia'], r['data']['tools_mill_cutz']) for r in rows.values()] == [(.8, -.1), (.8, -.3)]
+        ui = panel.tool.ui
+        second = rows[2]
+        panel.tool.on_tool_edit(ui.tools_table.item(1, 1))
+        assert rows[2] is second
+        for rest in (False, True):
+            for both in (False, True):
+                panel.capture.outputs.clear()
+                ui.rest_cb.set_value(rest)
+                ui.select_method_combo.set_value(0)
+                ui.valid_cb.set_value(False)
+                ui.tools_table.selectRow(1)
+                if both:
+                    ui.tools_table.selectAll()
+                    # Reverse the visual order without changing the keys in storage.
+                    ui.tools_table.sortItems(3, Qt.SortOrder.DescendingOrder)
+                for r in rows.values():
+                    r['data'].update(global_bookmarks=['private'], last_folder='private')
+                if kind == 'ncc':
+                    run_ncc_click(panel, rest=rest, margin=2, rest_margin=2)
+                else:
+                    panel.tool.gen.on_paint_button_click()
+                output = panel.result().tools
+                assert output[2]['solid_geometry']
+                if not both:
+                    assert list(output) == [2]
+                elif rest:
+                    assert list(output) in ([2], [2, 1])
+                else:
+                    assert list(output) == [2, 1]
+                for uid, row in output.items():
+                    assert row['data']['tools_mill_cutz'] == {1: -.1, 2: -.3}[uid]
+                    assert row['data'][overlap] == {1: 37.25, 2: 43.75}[uid]
+                    assert not {'global_bookmarks', 'last_folder'}.intersection(row['data'])
+                ui.tools_table.sortItems(3, Qt.SortOrder.AscendingOrder)
+    finally:
+        panel.close()
+
+
+@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+@pytest.mark.parametrize('entry', ['tcl', 'gui'])
+def test_saved_tool_data_uses_live_project_options(boards, qapp, tmp_path, kind, entry):
+    from appCommon.ProjectFile import load_project_file
+    from appHandlers.appIO import appIO
+    from tclCommands.TclCommandPaint import TclCommandPaint
+    from tclCommands.TclCommandCopperClear import TclCommandCopperClear
+    from appObjects.GeometryObject import GeometryObject
+    from unittest.mock import patch
+
+    overlap = f'tools_{kind}_overlap'
+    private = {'global_bookmarks': ['private'], 'global_last_folder': 'private', 'last_folder': 'private'}
+    options = {overlap: 37.25, 'tools_mill_cutz': -2.4, 'tools_ncc_cutz': -0.05, **private}
+    panel = Plugin(qapp, tmp_path, kind, boards['mixed'], [.8], options=options)
+    project = make_app()
+    project.options = panel.app.options
+    project.collection = panel.app.collection
+
+    def create(_, name, initialize, **kwargs):
+        with patch('appObjects.AppObjectTemplate.ShapeCollection'):
+            output = GeometryObject(name, project)
+        assert initialize(output, panel.app) != 'fail'
+        project.collection.objects[name] = output
+        return output
+
+    try:
+        panel.tool.new_object = panel.app.app_obj.new_object = create
+        if entry == 'gui':
+            panel.tool.ui.tools_table.selectAll()
+            if kind == 'paint':
+                panel.tool.ui.select_method_combo.set_value(0)
+                panel.tool.gen.on_paint_button_click()
+            else:
+                row, = panel.tool.ncc_tools.values()
+                row['data']['tools_mill_cutz'] = -0.17
+                run_ncc_click(panel, margin=2)
+        elif kind == 'paint':
+            panel.app.paint_tool = panel.tool
+            TclCommandPaint(panel.app).execute({'name': 'board', 'tooldia': '.8'}, [])
+        else:
+            panel.app.ncclear_tool = panel.tool
+            TclCommandCopperClear(panel.app).execute({'name': 'board', 'tooldia': '.8', 'margin': 2, 'all': True}, [])
+        path = str(tmp_path / f'{kind}-{entry}.FlatPrj')
+        assert appIO(project).save_project(path, silent=True) is True
+        geometry, = (obj for obj in load_project_file(path)['objs'] if obj['kind'] == 'geometry')
+        tool, = geometry['tools'].values()
+        assert tool['solid_geometry']
+        assert tool['data'][overlap] == 37.25
+        assert private.keys().isdisjoint(tool['data'])
+        if kind == 'ncc':
+            expected_depth = -0.17 if entry == 'gui' else -0.05
+            generated, = project.collection.objects[geometry['obj_options']['name']].tools.values()
+            assert tool['data']['tools_mill_cutz'] == expected_depth
+            assert generated['data']['tools_mill_cutz'] == expected_depth
+    finally:
+        panel.close()
 
 
 # per-tool settings (keys without the "tools_ncc_" prefix) of the 5 methods: mixed method, overlap, connect, contour

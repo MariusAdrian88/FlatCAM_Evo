@@ -12,7 +12,7 @@ import shapely
 from shapely import Polygon, MultiPolygon
 from shapely.ops import unary_union
 
-from defaults import AppDefaults
+from camlib import app_option
 from camlib import grace, flatten_shapely_geometry, clip_paths_to_area, area_outline_paths, \
     boundary_passes_message, pass_covers_area
 from appPlugins.Common.clearing import regions
@@ -29,8 +29,7 @@ if '_' not in builtins.__dict__:
 
 def _pref(app, key):
     """A preference as a run starts: the options, then the app defaults, then the factory defaults."""
-    defaults = getattr(app, 'defaults', None) or AppDefaults.factory_defaults
-    return app.options.get(key, defaults.get(key, AppDefaults.factory_defaults.get(key)))
+    return app_option(app, key)
 
 
 def pad_report_message(report):
@@ -464,10 +463,10 @@ class IsolationJob:
                     obj_data.update({"name": iso_name, "tools_mill_tooldia": float(tool_dia)})
 
                     def iso_init(geo_obj, fc_obj, tool_dia=tool_dia, obj_data=obj_data,
-                                 new_solid_geo=new_solid_geo):
+                                 new_solid_geo=new_solid_geo, uid=tool):
                         geo_obj.obj_options["tools_mill_tooldia"] = str(tool_dia)
                         geo_obj.tools = {
-                            1: {'tooldia': float(tool_dia), 'data': obj_data,
+                            uid: {'tooldia': float(tool_dia), 'data': obj_data,
                                 'solid_geometry': list(new_solid_geo)}
                         }
                         if not geo_obj.solid_geometry:
@@ -605,23 +604,23 @@ class IsolationJob:
                 "tools_iso_voronoi_units": self.units.upper(),
                 "tools_iso_voronoi_tooldia": float(tool_dia),
             })
-            prepared.append((outname, paths, tool_dia, obj_data))
+            prepared.append((outname, tool, paths, tool_dia, obj_data))
         if not prepared:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Voronoi isolation geometry could not be generated."))
             return 'fail'
         if self.app.abort_flag:
             raise grace
         # Publish only after every selected tool passes clearance and separation checks.
-        for outname, paths, tool_dia, obj_data in prepared:
+        for outname, tool, paths, tool_dia, obj_data in prepared:
             if 'tools_iso_voronoi_pad_report' in obj_data:
                 self._diagnostic({
                     'action': 'pad_report', 'token': diagnostic_token,
                     'report': obj_data['tools_iso_voronoi_pad_report']})
 
-            def iso_init(geo_obj, fc_obj, paths=paths, tool_dia=tool_dia, obj_data=obj_data):
+            def iso_init(geo_obj, fc_obj, paths=paths, tool_dia=tool_dia, obj_data=obj_data, uid=tool):
                 geo_obj.obj_options["tools_mill_tooldia"] = str(tool_dia)
                 geo_obj.tools = {
-                    1: {'tooldia': float(tool_dia), 'data': deepcopy(obj_data),
+                    uid: {'tooldia': float(tool_dia), 'data': deepcopy(obj_data),
                         'solid_geometry': list(paths)}
                 }
                 if not geo_obj.solid_geometry:

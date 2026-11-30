@@ -24,6 +24,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
+from camlib import app_option
 from defaults import AppDefaults
 
 fcTranslate.apply_language('strings')
@@ -124,7 +125,7 @@ class ToolInvertGerber(AppTool):
         self.ui.reset_button.clicked.connect(self.set_tool_ui)
 
     def _opt(self, key):
-        return self.app.options.get(key, AppDefaults.factory_defaults.get(key))
+        return app_option(self.app, key)
 
     def set_tool_ui(self):
         self.clear_ui(self.layout)

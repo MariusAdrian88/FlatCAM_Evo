@@ -6,7 +6,7 @@
 # ##########################################################
 
 from PyQt6 import QtWidgets, QtCore, QtGui
-from defaults import AppDefaults
+from camlib import app_option
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, FCTable, OptionalInputSection
 from appPlugins.Common.clearing import ui_sections
@@ -172,7 +172,13 @@ class IsoUI:
 
         # Tool diameter entry
         self.new_tooldia_entry = FCDoubleSpinner(callback=self.confirmation_message)
-        self.new_tooldia_entry.set_precision(self.decimals)
+        def set_length_precision(entry):
+            if getattr(app, 'app_units', None) == 'IN':
+                entry.set_entry_precision(max(12, self.decimals))
+            else:
+                entry.set_precision(self.decimals)
+
+        set_length_precision(self.new_tooldia_entry)
         self.new_tooldia_entry.set_range(-10000.0000, 10000.0000)
         self.new_tooldia_entry.setObjectName("i_new_tooldia")
 
@@ -276,10 +282,7 @@ class IsoUI:
         self.tool_shape_combo.setObjectName('i_tool_shape')
         self.tool_shape_combo.addItems(["C1", "C2", "C3", "C4", "B", "V", "L"])
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        idx = int(self.app.options.get(
-            'tools_iso_tool_shape',
-            app_defaults.get('tools_iso_tool_shape', AppDefaults.factory_defaults.get('tools_iso_tool_shape'))))
+        idx = int(app_option(self.app, 'tools_iso_tool_shape'))
         # protection against having this translated or loading a project with translated values
         if idx == -1:
             self.tool_shape_combo.setCurrentIndex(0)
@@ -306,7 +309,7 @@ class IsoUI:
             )
         )
         self.tipdia_entry = FCDoubleSpinner(callback=self.confirmation_message)
-        self.tipdia_entry.set_precision(self.decimals)
+        set_length_precision(self.tipdia_entry)
         self.tipdia_entry.set_range(0.00001, 10000.0000)
         self.tipdia_entry.setSingleStep(0.1)
         self.tipdia_entry.setObjectName("i_tipdia")
@@ -338,7 +341,7 @@ class IsoUI:
               "below the copper surface."))
 
         self.cutz_entry = FCDoubleSpinner(callback=self.confirmation_message)
-        self.cutz_entry.set_precision(self.decimals)
+        set_length_precision(self.cutz_entry)
 
         self.cutz_entry.set_range(-10000.0000, 10000.0000)
 

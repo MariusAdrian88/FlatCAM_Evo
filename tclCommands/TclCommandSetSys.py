@@ -1,6 +1,5 @@
 from appHandlers.appUnits import convert_project_units
 from tclCommands.TclCommand import TclCommand
-from tclCommands.TclCommandConvertUnits import CONVERT_FAILED
 
 import collections
 import math
@@ -61,10 +60,7 @@ class TclCommandSetSys(TclCommand):
             if str(value).upper() not in ('MM', 'IN'):
                 self.raise_tcl_error('Invalid value for units: Expected MM or IN')
                 return 'fail'
-            if convert_project_units(self.app, str(value).upper(), interactive=False) == 'fail':
-                self.raise_tcl_error(CONVERT_FAILED)
-                return 'fail'
-            return 'ok'
+            return convert_project_units(self.app, str(value).upper(), interactive=False, on_error=self.raise_tcl_error)
 
         if param in self.app.options:
             current = self.app.options[param]

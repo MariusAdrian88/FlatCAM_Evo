@@ -8,6 +8,7 @@
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
+from camlib import app_option
 from defaults import AppDefaults
 from appCommon.SafeEval import safe_eval
 from appHandlers.appHistory import history_of
@@ -123,8 +124,7 @@ class ToolEtchCompensation(AppTool):
         self.clear_preview()
 
     def _opt(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     def set_tool_ui(self):
         self.clear_preview()

@@ -14,7 +14,7 @@ from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
-from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
+from appCommon.units_registry import CONDITIONAL, CONVERTED_KINDS, UNIT_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
 # from scipy.spatial import Delaunay
@@ -1478,18 +1478,22 @@ class Geometry(object):
         :return:
         """
 
-        # log.debug("camlib.clear_polygon_shrink()")
+        # Keep the Clipper grid and gap tests in the same physical units.
+        project_polygon, project_dia = polygon, tooldia
+        inches = project_units(self.app) == 'IN'
+        if inches:
+            polygon = clearing_metric_geometry(polygon)
+            tooldia *= 25.4
 
         # Shapely uses segments per quadrant, not per full circle.
         quad_segs = circle_quad_segs(steps_per_circle)
 
         # Bound every inset's chord error by the configured cutter-radius circle
-        # error, and by Geo Tolerance when supplied. Use the same IN convention
-        # as NCC and Milling; display/G-code decimal counts are not tolerances.
+        # error, and by the project Geo Tolerance expressed in millimetres.
         chord_error = tooldia * math.sin(math.pi / (8 * quad_segs)) ** 2
         tolerance = float(getattr(self.app, 'options', {}).get('global_tolerance', 0))
-        if project_units(self.app) == 'IN':
-            tolerance /= 20
+        if inches:
+            tolerance *= 25.4
         if tolerance > 0:
             chord_error = min(chord_error, tolerance)
         step = tooldia * (1 - overlap)
@@ -1507,13 +1511,19 @@ class Geometry(object):
         # Can only result in a Polygon or MultiPolygon
         # NOTE: The resulting polygon can be "empty".
         # The contour touches the outline: its arcs follow the clearing error of the Preferences (clearing_edge()).
-        edge_segs, strict = clearing_edge(self.app, tooldia / 2, quad_segs)
+        edge_segs, strict = clearing_edge(self.app, tooldia / 2, quad_segs, 'MM')
         current = clearing_margin(polygon, tooldia / 2, edge_segs, strict)
         current = flatten_shapely_geometry(current)
 
         direction = clearing_direction(direction)
-        for p in current:
+        # Cut the first layer from the native margin: a round trip through mm changes its vertices.
+        contour_parts = current
+        if inches:
+            native_margin = clearing_margin(project_polygon, project_dia / 2, edge_segs, strict)
+            contour_parts = flatten_shapely_geometry(native_margin)
+        for p in contour_parts:
             new_paths.extend(polygon_ring_paths(p, direction))
+        contour_count = len(new_paths)
 
         # Ring k (the boundary of the inset P_k) covers the points of P_k up to 1 radius inside it. The points
         # farther inside (P_k eroded by the radius) must be in reach of the next inset P_k+1. If the step is
@@ -1576,7 +1586,8 @@ class Geometry(object):
         # Tolerance. An inner ring only has to reach the next ring: their sweeps overlap by the overlap width, so a
         # ring may be off by a quarter of it. Fewer vertices: faster offsets, connection and machine motion.
         # Ring 1 is 1 step deep: half a step keeps every simplified ring inside the margin at a high overlap.
-        inner_error = max(chord_error, min(tooldia * overlap / 4, step / 2))
+        # A coarse contour tessellation must not consume more than the overlap between inner passes.
+        inner_error = min(tooldia * overlap / 4, step / 2) if 0 < overlap < 1 else chord_error
 
         def simplified_parts(parts):
             # An inner ring copies every vertex of the outline (a round pad has 64): its polygon is simplified by
@@ -1640,7 +1651,7 @@ class Geometry(object):
                     for ring in polygon_ring_paths(part, direction):
                         new_paths.append(ring)
                         if prog_plot:
-                            self.plot_temp_shapes(ring)
+                            self.plot_temp_shapes(clearing_inch_geometry(ring) if inches else ring)
                 if added_flag is False:
                     break
 
@@ -1678,6 +1689,8 @@ class Geometry(object):
                 #     else:
                 #         break
 
+        if inches:
+            new_paths[contour_count:] = clearing_inch_geometry(new_paths[contour_count:])
         geoms.insert_many(new_paths)
         if not geoms.objects:
             self.app.log.debug("camlib.Geometry.clear_polygon_shrink() --> Current Area is zero")
@@ -1691,8 +1704,9 @@ class Geometry(object):
             # log.debug("Reducing tool lifts...")
             self.app.inform_no_echo.emit(_("Connect: reducing tool lifts. This may take a while, please wait..."))
             self.app.proc_container.update_view_text(' %s' % _("Connecting..."), clear=True)
-            geoms = Geometry.paint_connect(geoms, polygon, tooldia, int(steps_per_circle),
-                                           keep_direction=direction is not None)
+            geoms = Geometry.paint_connect(geoms, project_polygon, project_dia, int(steps_per_circle),
+                                           keep_direction=direction is not None,
+                                           clearance_epsilon=1e-9 / 25.4 if inches else 1e-9)
 
         return geoms
 
@@ -2402,7 +2416,8 @@ class Geometry(object):
         return
 
     @staticmethod
-    def paint_connect(storage, boundary, tooldia, steps_per_circle, max_walk=None, keep_direction=False):
+    def paint_connect(storage, boundary, tooldia, steps_per_circle, max_walk=None, keep_direction=False,
+                      clearance_epsilon=1e-9):
         """
         Connects paths that results in a connection segment that is
         within the paint area. This avoids unnecessary tool lifting.
@@ -2476,7 +2491,7 @@ class Geometry(object):
         # Each walk is tested against the full boundary: prepared geometries test it in O(log n), not O(n).
         shapely.prepare(boundary)
         shapely.prepare(boundary_edge)
-        min_clearance = tooldia / 2 - 1e-9
+        min_clearance = tooldia / 2 - clearance_epsilon
         try:
             while True:
                 path_count += 1
@@ -3312,14 +3327,6 @@ class CNCjob(Geometry):
                         data[key] = ', '.join(str(safe_eval(coord) * factor) for coord in coords)
                     else:
                         data[key] = type(value)(coord * factor for coord in value)
-        if factor != 1 and (mark or (exact and not self.gcode_imported)):
-            from appParsers.ParseGCode import convert_gcode_units
-            coords_decimals, feed_decimals = self._gcode_text_precisions(exact)
-            for key in ('gc_start', 'source_file', 'edited_source_file', 'prepend_snippet', 'append_snippet'):
-                text = getattr(self, key, '')
-                if text:
-                    setattr(self, key, convert_gcode_units(text, factor, self.units,
-                                                        coords_decimals, feed_decimals))
 
         return factor
 
@@ -3332,7 +3339,7 @@ class CNCjob(Geometry):
         :param exact:   Also convert the fallback job body on explicit project conversion.
         :return:        the scaling factor
         """
-        from appParsers.ParseGCode import convert_gcode_units
+        from appParsers.ParseGCode import convert_gcode_units, gcode_modal_state
 
         if units.upper() == self.units.upper():
             return 1.0
@@ -3341,14 +3348,58 @@ class CNCjob(Geometry):
             self.app.log.error("Unsupported units: %s" % str(units))
             return 1.0
 
-        self.units = units
         coords_decimals, feed_decimals = self._gcode_text_precisions(exact)
+        # Stage every rewritten part: a later tool, snippet or saved edit can refuse the change.
+        def convert_text(text, state=None):
+            return convert_gcode_units(text, factor, units, coords_decimals, feed_decimals, state=state,
+                                       expressions='refuse' if exact else 'keep')
+
+        attributes = {}
+        tool_bodies = []
+        # Carry the source program's modes through the parts in export order.
+        state = {}
+        snippets_enabled = getattr(self, 'snippets_enabled', False)
+
+        def convert_snippet(key, option):
+            text = getattr(self, key, '')
+            if not text and snippets_enabled:
+                text = self._app_option(option, '')
+            if text:
+                # Disabled snippets are stored, but do not set any mode for the exported body.
+                attributes[key] = convert_text(text, state if snippets_enabled else None)
+
+        start_code = getattr(self, 'gc_start', '')
+        if isinstance(start_code, str) and start_code:
+            if exact:
+                attributes['gc_start'] = convert_text(start_code, state)
+            else:
+                state['units'], state['inverse'] = gcode_modal_state(start_code)
+        if exact:
+            convert_snippet('prepend_snippet', 'cncjob_prepend')
         for v in self.tools.values():
             if isinstance(v.get('gcode'), str) and v['gcode']:
-                v['gcode'] = convert_gcode_units(v['gcode'], factor, units, coords_decimals, feed_decimals)
+                tool_bodies.append((v, convert_text(v['gcode'], state)))
         # program_text() falls back to the job body when no tool supplies code.
         if exact and self.gcode and not any(tool.get('gcode') for tool in self.tools.values()):
-            self.gcode = convert_gcode_units(self.gcode, factor, units, coords_decimals, feed_decimals)
+            attributes['gcode'] = convert_text(self.gcode, state)
+        if exact:
+            convert_snippet('append_snippet', 'cncjob_append')
+
+        if exact or getattr(self, 'obj_options', {}).get('photocarve'):
+            # Each saved source starts a separate program with its own modal state.
+            keys = ('source_file', 'edited_source_file')
+            if not exact:
+                keys += ('gc_start', 'prepend_snippet', 'append_snippet')
+            for key in keys:
+                text = getattr(self, key, '')
+                if text:
+                    attributes[key] = convert_text(text)
+
+        self.units = units
+        for key, text in attributes.items():
+            setattr(self, key, text)
+        for tool, text in tool_bodies:
+            tool['gcode'] = text
 
         # the same dict can be in the list of the job and in the list of a tool: scale it once
         unique = {}
@@ -8901,24 +8952,34 @@ def app_option(app, key, fallback=None, *, units=None, copy_factory=False):
     value = options.get(key, missing)
     if value is not missing and units is None:
         return value
-    project_units = options.get('units', getattr(app, 'app_units', None))
-    source_units = project_units
+    metric_source = value is missing
     if value is missing:
         defaults = getattr(app, 'defaults', None)
         value = defaults.get(key, missing) if hasattr(defaults, 'get') else missing
         if value is missing:
-            factory = getattr(defaults, 'factory_defaults', {})
+            factory = getattr(defaults, 'factory_defaults', None)
+            if factory is None:
+                from defaults import AppDefaults
+                factory = AppDefaults.factory_defaults
             value = factory.get(key, missing)
             if value is missing:
                 return fallback
             if copy_factory:
                 value = deepcopy(value)
-        source_units = 'MM'
-    factor = unit_factor(source_units, units or project_units)
+    if value is None or isinstance(value, bool) or isinstance(value, str) and not value:
+        return value
+    kind = UNIT_KINDS.get(key)
+    if kind == 'conditional':
+        mode_key, length_mode = CONDITIONAL[key]
+        kind = 'length' if app_option(app, mode_key) == length_mode else 'none'
+    if kind not in CONVERTED_KINDS:
+        return value
+    project_units = options.get('units', missing)
+    if project_units is missing:
+        project_units = getattr(app, 'app_units', None)
+    factor = unit_factor('MM' if metric_source else project_units, units or project_units)
     if factor is not None:
-        kind = kind_of(key, options)
-        if kind in CONVERTED_KINDS:
-            return convert_value(kind, value, factor)
+        return convert_value(kind, value, factor)
     return value
 
 
@@ -8977,6 +9038,22 @@ def project_units(app):
 
 CLEARING_EDGE_TOUCH = 'touch'
 CLEARING_EDGE_STRICT = 'strict'
+
+
+def clearing_metric_geometry(geometry):
+    """Undo the inch conversion of Clipper grid vertices without snapping off-grid geometry."""
+    inch_per_mm = 1 / 25.4
+
+    def metric(xy):
+        mm = xy / inch_per_mm
+        grid = np.rint(mm * clipper_ops.SCALE) * (1 / clipper_ops.SCALE)
+        return np.where(grid * inch_per_mm == xy, grid, mm)
+
+    return shapely.transform(geometry, metric)
+
+
+def clearing_inch_geometry(geometry):
+    return shapely.transform(geometry, lambda xy: xy * (1 / 25.4))
 
 
 def clearing_edge(app, radius, quad_segs, geometry_units=None):
@@ -9255,11 +9332,18 @@ def object_circle_steps(options, kind, radius, units='MM') -> int:
     :param units:   'MM' or 'IN', the units of the radius
     :return:        the number of segments of the full circle
     """
-    from defaults import AppDefaults
-
     def option(key):
-        value = options.get(key) if options is not None else None
-        return AppDefaults.factory_defaults.get(key) if value is None else value
+        missing = object()
+        if options is not None:
+            # AppOptions.get without a supplied default resolves its live Preferences.
+            from defaults import AppOptions
+            if isinstance(options, AppOptions):
+                return options.get(key)
+            value = options.get(key, missing)
+            if value is not missing:
+                return value
+        from defaults import AppDefaults
+        return AppDefaults.factory_defaults.get(key)
 
     if option('%s_circle_steps_mode' % kind) != 'adaptive':
         return int(option('%s_circle_steps' % kind))

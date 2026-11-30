@@ -2,6 +2,7 @@
 """
 
 import importlib
+import math
 import re
 import sys
 import pytest
@@ -498,17 +499,133 @@ def test_plugin_job_offset_mirror_and_array_move_the_holes_not_the_object(fc, pl
     assert {k: xy(v['drills']) for k, v in plugin.excellon_tools.items()} == original
     assert plugin.excellon_obj.obj_options.get('name') == 'gen_xf'
 
-def test_object_tools_merge_by_diameter_keep_the_main_tools_and_report_conflicts():
+def test_object_tools_keep_separate_operations():
     main = {1: tool_dict(0.8, [(0, 0)], tools_drill_cutz=-1.7), 2: tool_dict(1.0, [(1, 1)])}
     extra = {1: tool_dict(0.8, [(5, 5)], tools_drill_cutz=-2.5), 2: tool_dict(2.0, [(6, 6)], tools_drill_cutz=-3.0)}
-    merged, conflicts = DrillingGen.merge_object_tools(main, [extra])
+    merged, table = DrillingGen.merge_object_tools(main, [extra])
 
-    assert sorted(merged) == [1, 2, 3]
-    assert [(p.x, p.y) for p in merged[1]['drills']] == [(0, 0), (5, 5)]
+    assert sorted(merged) == [1, 2, 3, 4]
+    assert [(p.x, p.y) for p in merged[1]['drills']] == [(0, 0)]
     assert merged[1]['data']['tools_drill_cutz'] == -1.7
-    assert merged[3]['tooldia'] == 2.0 and merged[3]['data']['tools_drill_cutz'] == -3.0
-    assert conflicts == [(0.8, [1, 3], ['tools_drill_cutz'])]
+    assert merged[3]['data']['tools_drill_cutz'] == -2.5
+    assert merged[4]['tooldia'] == 2.0 and merged[4]['data']['tools_drill_cutz'] == -3.0
+    assert not table
     assert len(main[1]['drills']) == 1 and len(extra[1]['drills']) == 1
+
+
+def test_merge_same_diameter_tools_compares_physical_diameter():
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+
+    apart = {1: tool_dict(thin, [(0, 0)], tools_drill_cutz=-1.0),
+             2: tool_dict(thicker, [(1, 1)], tools_drill_cutz=-2.0)}
+    # different physical sizes stay apart even when they would display the same
+    assert DrillingGen.merge_same_diameter_tools(apart) == apart
+
+    merged = DrillingGen.merge_same_diameter_tools({
+        1: tool_dict(thin, [(0, 0)], tools_drill_cutz=-1.0),
+        2: tool_dict(math.nextafter(thin, math.inf), [(1, 1)], tools_drill_cutz=-1.0),
+    })
+    assert sorted(merged) == [1]
+    assert [(p.x, p.y) for p in merged[1]['drills']] == [(0, 0), (1, 1)]
+
+
+def test_tool_identity_diameters_and_table_precision():
+    from appCommon.tool_diameter import same_tool_diameter, table_diameter
+
+    inch = {'units': 'IN', 'decimals': 4}
+    mm = {'units': 'MM', 'decimals': 4}
+    assert not same_tool_diameter(.0314901, .0314904, **inch)
+    assert same_tool_diameter(.0314901, math.nextafter(.0314901, math.inf), **inch)
+    assert not same_tool_diameter(.03149 * 25.4, .03151 * 25.4, **mm)
+    assert same_tool_diameter(.12345, .12346, **mm)
+    assert table_diameter('0.0314901', **inch) == .0314901
+    assert table_diameter('0.12346', **mm) == .1235
+    with pytest.raises(ValueError):
+        table_diameter(None, **mm)
+
+
+def test_tool_identity_uses_path_settings_and_record_metadata():
+    from appCommon.tool_diameter import same_tool_properties
+
+    data = {'tools_drill_cutz': -1, 'seg_x': 2, 'seg_y': 3}
+    tool = {'data': data, 'plated': True, 'attributes': {'type': 'via'}}
+    for key, value in [('tools_drill_cutz', -2), ('seg_x', 4), ('seg_y', 4)]:
+        assert not same_tool_properties(tool, {**tool, 'data': {**data, key: value}})
+    assert not same_tool_properties(tool, {**tool, 'plated': False})
+    assert not same_tool_properties(tool, {**tool, 'attributes': {'type': 'pin'}})
+    assert same_tool_properties({'data': data}, {'data': data, 'plated': None, 'attributes': None})
+    assert same_tool_properties(tool, {**tool, 'data': {**data, 'tools_drill_plotting': True, 'name': 'copy'}})
+
+    class Uncomparable:
+        def __eq__(self, other):
+            raise ValueError
+
+    assert not same_tool_properties(tool, {**tool, 'attributes': Uncomparable()})
+
+
+def test_multi_object_hole_ids_are_local_to_the_source():
+    from copy import deepcopy
+    sources = [{1: tool_dict(.8, [(x, 0), (x, 1)])} for x in (1, 2)]
+    tables = [{1: {'.C': [name]}} for name in ('A', 'B')]
+    for source in sources:
+        tool = source[1]
+        tool.update(slots=[tuple(tool['drills'])], drills_to=[1], slots_to=[1])
+    before = deepcopy((sources, tables))
+    merged, table = DrillingGen.merge_object_tools(sources[0], sources[1:], tables[0], tables[1:])
+    tool, = merged.values()
+    assert [table.get(i) for i in tool['drills_to']] == [tables[0][1], None, tables[1][1], None]
+    assert [table[i] for i in tool['slots_to']] == [t[1] for t in tables]
+    table[1]['.C'].clear()
+    tool['drills'].clear()
+    assert (sources, tables) == before
+
+
+def test_tcl_multi_object_job_resolves_each_sources_hole_ids(fc):
+    from copy import deepcopy
+
+    sources = []
+    for x, component in enumerate(('R1', 'R2'), 1):
+        def initialize(obj, _app):
+            tool = tool_dict(.8, [(x, 1), (x, 2)])
+            tool.update(slots=[tuple(tool['drills'])], drills_to=[1], slots_to=[1])
+            obj.tools = {1: tool}
+            obj.to_attributes = {1: {'.C': [component]}}
+            obj.create_geometry()
+
+        sources.append(fc.app_obj.new_object('excellon', 'tcl_' + component, initialize, plot=False))
+
+    before = deepcopy([(obj.tools, obj.to_attributes) for obj in sources])
+    TclCommandDrillcncjob(fc).execute({'name': 'tcl_R1', 'objects': 'tcl_R2', 'pp': 'default',
+                                       'toolchange': True, 'outname': 'tcl_merged'}, [])
+    job = fc.collection.get_by_name('tcl_merged')
+    assert job.source_file
+    tool, = job.exc_tools.values()
+    table = job.to_attributes
+    assert [table.get(i) for i in tool['drills_to']] == [{'.C': ['R1']}, None, {'.C': ['R2']}, None]
+    assert [table[i] for i in tool['slots_to']] == [{'.C': ['R1']}, {'.C': ['R2']}]
+    assert [(obj.tools, obj.to_attributes) for obj in sources] == before
+
+
+def test_bulk_metric_drill_loads_converted_cut_depth(tmp_path):
+    import json
+    from contextlib import nullcontext
+    from appPlugins.ToolDrilling.Drilling import ToolDrilling
+
+    path = tmp_path / 'drills.json'
+    path.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': 'MM', 'tools': {
+        '1': {'name': 'metric', 'tooldia': 3.175, 'data': {'tool_target': 2, 'tools_drill_cutz': -1.27}}}}))
+    app = Mock(app_units='IN', options=AppDefaults.factory_defaults, tools_database_path=lambda: str(path))
+    tool = SimpleNamespace(app=app, excellon_obj=True, tools_are_object_tools=False,
+                           excellon_tools={1: tool_dict(0.125, [(0, 0)], tools_drill_cutz=-1)},
+                           history_step=lambda _: nullcontext(), build_tool_ui=Mock())
+    tool.replace_tools = lambda: ToolDrilling.replace_tools(tool)
+    tool.excellon_tools[2] = tool_dict(.125, [(2, 2)], tools_mill_cutz=-2)
+    assert ToolDrilling.on_tool_db_load(tool)
+    assert tool.excellon_tools[1]['data']['tools_drill_cutz'] == pytest.approx(-0.05)
+    assert len(tool.excellon_tools) == 2 and tool.excellon_tools[2]['data']['tools_mill_cutz'] == -2
+    assert tool.excellon_tools[2]['data']['tools_drill_cutz'] == pytest.approx(-0.05)
+
 
 def second_excellon(fc, name):
     def init(obj, _app):
@@ -516,6 +633,7 @@ def second_excellon(fc, name):
         obj.create_geometry()
     made = fc.app_obj.new_object('excellon', name, init, plot=False)
     made.tools[1]['data']['tools_drill_cutz'] = -2.5
+    made.tools[1]['data']['tools_drill_feedrate_z'] = 73.0
     made.tools[2]['data']['tools_drill_cutz'] = -3.3
 
 def pick_extras(tool, *names):
@@ -525,7 +643,8 @@ def pick_extras(tool, *names):
 
 def test_plugin_job_over_two_objects_merges_tools_and_leaves_the_sources_alone(fc, plugin, monkeypatch):
     second_excellon(fc, 'f4_b')
-    open_plugin(fc, plugin, 'f4_a', selected=[1, 2, 3, 4], tools_drill_toolchange=True, tools_drill_cutz=-1.0,
+    open_plugin(fc, plugin, 'f4_a', selected=[1, 2, 3, 4, 5], tools_drill_toolchange=True, tools_drill_cutz=-1.0,
+                tools_drill_feedrate_z=95.0,
                 tools_drill_drill_slots=False)
     msgs = []
     fc.inform.connect(msgs.append)
@@ -533,16 +652,19 @@ def test_plugin_job_over_two_objects_merges_tools_and_leaves_the_sources_alone(f
         pick_extras(plugin, 'f4_b')
     finally:
         fc.inform.disconnect(msgs.append)
-    assert any('same diameter' in m and 'tools_drill_cutz' in m for m in msgs)
-    assert sorted(plugin.excellon_tools) == [1, 2, 3, 4]
-    assert plugin.excellon_tools[4]['data']['tools_drill_cutz'] == -3.3
+    assert sorted(plugin.excellon_tools) == [1, 2, 3, 4, 5]
+    assert plugin.excellon_tools[5]['data']['tools_drill_cutz'] == -3.3
 
     job, _ = generate(fc, plugin, monkeypatch)
     positions = drilled_positions(job.gcode)
     assert len(positions) == 8
     assert any(abs(x - 40) < 1e-3 and abs(y - 40) < 1e-3 for x, y in positions)
     assert any(abs(x - 45) < 1e-3 and abs(y - 45) < 1e-3 for x, y in positions)
-    assert job.tools[1]['nr_drills'] == 4 and job.tools[4]['nr_drills'] == 1
+    blocks = dict(tool_blocks(job.gcode))
+    for number, depth, feed, count in [(1, '-1.0000', '95.00', 3), (4, '-2.5000', '73.00', 1)]:
+        assert plunges(blocks[number]) == ['G01 Z' + depth] * count
+        assert 'G01 F' + feed in blocks[number]
+    assert job.tools[1]['nr_drills'] == 3 and job.tools[4]['nr_drills'] == 1
     assert job.obj_options['xmax'] >= 45 and job.obj_options['ymax'] >= 45
     assert plugin.ui.object_combo.currentText() == 'f4_a'
     source = fc.collection.get_by_name('f4_a')
@@ -550,6 +672,18 @@ def test_plugin_job_over_two_objects_merges_tools_and_leaves_the_sources_alone(f
 
     pick_extras(plugin)
     assert sorted(plugin.excellon_tools) == [1, 2, 3]
+
+
+def test_equal_operations_emit_one_toolchange(fc, plugin, monkeypatch):
+    open_plugin(fc, plugin, 'equal_ops', selected=[1, 2], tools_drill_toolchange=True)
+    from copy import deepcopy
+    first, second = (plugin.excellon_tools[i] for i in (1, 2))
+    second.update(tooldia=first['tooldia'], data=deepcopy(first['data']))
+    first['slots'] = second['slots'] = []
+    job, _ = generate(fc, plugin, monkeypatch)
+    blocks = tool_blocks(job.gcode)
+    assert [t for t, _ in blocks] == [1]
+    assert sorted(drilled_positions(blocks[0][1])) == sorted((p.x, p.y) for t in (first, second) for p in t['drills'])
 
 def test_plugin_drills_only_the_holes_inside_the_drawn_areas_before_the_job_transform(fc, plugin, monkeypatch):
     from shapely.geometry import box

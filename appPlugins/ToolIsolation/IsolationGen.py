@@ -1,6 +1,7 @@
 """Explicit-data isolation geometry algorithms. No application or widget state lives here."""
 
 from typing import Iterable
+from types import SimpleNamespace
 from copy import deepcopy
 import logging
 import math
@@ -10,7 +11,7 @@ import shapely
 from shapely import LineString, MultiLineString, Polygon, MultiPolygon, Point, LinearRing
 from shapely.ops import unary_union
 
-from camlib import flatten_shapely_geometry, milling_orient, polygon_gap_pairs, clip_paths_to_area, \
+from camlib import app_option, flatten_shapely_geometry, milling_orient, polygon_gap_pairs, clip_paths_to_area, \
     pass_covers_area, isolation_leftover_paths, gerber_quad_segs, PassBuffers, grace
 from defaults import AppDefaults
 
@@ -27,7 +28,9 @@ V_SHAPE_INDEX = 5
 
 
 def dec_format(value, decimals):
-    """A float rounded to the decimals (the same as App.dec_format())."""
+    """Use the legacy output grid, or keep full precision when no grid is requested."""
+    if decimals is None:
+        return float(value)
     return float('%.*f' % (decimals, float(value)))
 
 
@@ -41,16 +44,14 @@ def iso_default_data(options, defaults=None):
     :param defaults:    the application defaults (None: only the factory defaults)
     :return:            a new dict
     """
-    factory = AppDefaults.factory_defaults
-    names = list(options) + [name for name in factory if name not in options]
+    app = SimpleNamespace(options=options, defaults=defaults)
+    names = dict.fromkeys((*options, *AppDefaults.factory_defaults))
     data = {}
     for option in names:
-        value = options.get(option, defaults.get(option, factory.get(option)) if defaults is not None
-                            else factory.get(option))
         if option.find('geometry_') == 0:
-            data[option[len('geometry_'):]] = value
+            data[option[len('geometry_'):]] = app_option(app, option, copy_factory=True)
         if option.find('tools_') == 0:
-            data[option] = value
+            data[option] = app_option(app, option, copy_factory=True)
 
     # transfer some Isolation Plugin values to the Milling Plugin; that works only for adding a default tool
     for mill_key, iso_key in (('tools_mill_tool_shape', 'tools_iso_tool_shape'), ('tools_mill_cutz', 'tools_iso_cutz'),
@@ -66,25 +67,21 @@ def merge_db_tool(base_data, db_tools, truncated_dia, derive_v_dia=False, decima
 
     :param base_data:       the data of a default tool (not changed)
     :param db_tools:        {id: {'tooldia', 'data'}} as load_tools_database() returns it for the diameter
-    :param truncated_dia:   the diameter that was looked up, already rounded
+    :param truncated_dia:   the diameter that was looked up
     :param derive_v_dia:    the diameter was not given: a V-shape tool takes its effective diameter
     :param decimals:        decimals of the rounded diameters
     :return:                (the number of tools found, the merged data, the diameter of the tool); the data and
                             diameter are meaningful only when exactly 1 tool was found
     """
     data = deepcopy(base_data)
-    updated_dia = None
-    for db_tool_val in db_tools.values():
-        db_dia = db_tool_val['tooldia']
-        updated_dia = db_dia if db_dia != truncated_dia else None
-        for key in db_tool_val['data']:
-            if not key.startswith('tools_') or key.startswith(('tools_iso_', 'tools_mill_')):
-                data[key] = deepcopy(db_tool_val['data'][key])
-
     found = len(db_tools)
     if found != 1:
         return found, data, truncated_dia
-    new_dia = deepcopy(updated_dia) if updated_dia is not None else deepcopy(truncated_dia)
+    record = next(iter(db_tools.values()))
+    new_dia = record['tooldia']
+    for key, value in record['data'].items():
+        if not key.startswith('tools_') or key.startswith(('tools_iso_', 'tools_mill_')):
+            data[key] = deepcopy(value)
     if derive_v_dia and is_v_shape_data(data):
         # the final (merged) data decides the diameter
         final_dia = v_effective_diameter(data)
@@ -170,6 +167,8 @@ def iso_db_tool(options, db_tool, decimals, data=None, dia=None, defaults=None):
     :return:            {1: {'tooldia', 'data', 'solid_geometry'}}
     :raises ValueError: the effective diameter of a V-shape tool is not valid
     """
+    if str(options.get('units', 'MM')).upper() == 'IN':
+        decimals = None
     db_dia = dec_format(db_tool['tooldia'], decimals)
     __, new_data, new_dia = merge_db_tool(iso_default_data(options, defaults), {0: db_tool}, db_dia,
                                           decimals=decimals)
@@ -182,7 +181,9 @@ def iso_db_tool(options, db_tool, decimals, data=None, dia=None, defaults=None):
         new_dia = dec_format(effective, decimals)
         new_data['tools_iso_tooldia'] = deepcopy(new_dia)
     elif dia is not None:
-        new_dia = dec_format(dia, decimals)
+        # A sparse project may omit the unit here. Only apply the legacy MM
+        # grid to an explicit diameter when the caller identifies MM units.
+        new_dia = dec_format(dia, decimals) if str(options.get('units')).upper() == 'MM' else float(dia)
     return {1: {'tooldia': new_dia, 'data': new_data, 'solid_geometry': []}}
 
 

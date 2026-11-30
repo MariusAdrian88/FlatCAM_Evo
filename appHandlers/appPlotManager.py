@@ -1,4 +1,5 @@
 from PyQt6 import QtCore, QtGui, QtWidgets
+from camlib import app_option
 
 from appObjects.ObjectCollection import CNCJobObject
 from appObjects.ObjectDispatch import dispatch_attr
@@ -209,7 +210,7 @@ class AppPlotManager(QtCore.QObject):
                             try:
                                 kind = plot_obj.ui.cncplot_method_combo.get_value()
                             except AttributeError:
-                                kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
+                                kind = app_option(self, 'cncjob_plot_kind')
                             if not plot_obj.show_plotted_shapes(visible, kind=kind):
                                 if visible:
                                     plot_obj.plot(visible=True, kind=kind)
@@ -286,7 +287,7 @@ class AppPlotManager(QtCore.QObject):
                     try:
                         kind = plot_obj.ui.cncplot_method_combo.get_value()
                     except AttributeError:
-                        kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
+                        kind = app_option(self, 'cncjob_plot_kind')
                     plot_obj.plot(visible=True, kind=kind)
                 else:
                     plot_obj.plot(visible=True)
@@ -326,13 +327,13 @@ class AppPlotManager(QtCore.QObject):
             try:
                 with self.proc_container.new("Plotting"):
                     if obj.kind == 'cncjob':
-                        kind = self.options.get("cncjob_plot_kind", self.defaults.get("cncjob_plot_kind"))
+                        kind = app_option(self, 'cncjob_plot_kind')
                         if reuse_shapes and obj.show_plotted_shapes(True, kind=kind):
                             return
                         try:
                             dia = obj.ui.tooldia_entry.get_value()
                         except AttributeError:
-                            dia = self.options.get("cncjob_tooldia", self.defaults.get("cncjob_tooldia"))
+                            dia = app_option(self, 'cncjob_tooldia')
                         result = obj.plot(kind=kind, dia=dia)
                     else:
                         if reuse_shapes and obj.show_plotted_shapes(True):
@@ -361,8 +362,8 @@ class AppPlotManager(QtCore.QObject):
         :return:
         """
 
-        new_color = self.options.get('gerber_plot_fill', self.defaults.get('gerber_plot_fill'))
-        new_line_color = self.options.get('gerber_plot_line', self.defaults.get('gerber_plot_line'))
+        new_color = app_option(self, 'gerber_plot_fill')
+        new_line_color = app_option(self, 'gerber_plot_line')
 
         clicked_action = self.sender()
 
@@ -382,7 +383,7 @@ class AppPlotManager(QtCore.QObject):
                 alpha_option = dispatch_attr(sel_obj, 'alpha_fill_option')
                 fixed_alpha = dispatch_attr(sel_obj, 'default_alpha_level')
                 if alpha_option:
-                    alpha_level = str(hex(int(self.options.get(alpha_option, self.defaults.get(alpha_option))[7:9], 16))[2:])
+                    alpha_level = str(hex(int(app_option(self, alpha_option)[7:9], 16))[2:])
                 elif fixed_alpha is not None:
                     alpha_level = fixed_alpha
                 else:
@@ -414,7 +415,7 @@ class AppPlotManager(QtCore.QObject):
 
         # selection of a custom color will open a QColor dialog
         if act_name == _('Custom'):
-            new_color = QtGui.QColor(self.options.get('gerber_plot_fill', self.defaults.get('gerber_plot_fill'))[:7])
+            new_color = QtGui.QColor(app_option(self, 'gerber_plot_fill')[:7])
             c_dialog = QtWidgets.QColorDialog()
             plot_fill_color = c_dialog.getColor(initial=new_color)
 
@@ -429,8 +430,8 @@ class AppPlotManager(QtCore.QObject):
                 fill_option = dispatch_attr(sel_obj, 'plot_default_fill_option')
                 line_option = dispatch_attr(sel_obj, 'plot_default_line_option')
                 if fill_option and line_option:
-                    new_color = self.options.get(fill_option, self.defaults.get(fill_option))
-                    new_line_color = self.options.get(line_option, self.defaults.get(line_option))
+                    new_color = app_option(self, fill_option)
+                    new_line_color = app_option(self, line_option)
                 else:
                     self.log.debug(
                         "App.on_set_color_action_triggered() --> Default color for this object type not supported yet")
@@ -556,8 +557,8 @@ class AppPlotManager(QtCore.QObject):
                     for x in range(len(gerber_color_list), len(all_gerber_list)):
                         gerber_color_list.append(
                             (
-                                self.options.get('gerber_plot_fill', self.defaults.get('gerber_plot_fill')),  # content color
-                                self.options.get('gerber_plot_line', self.defaults.get('gerber_plot_line')),  # outline color
+                                app_option(self, 'gerber_plot_fill'),  # content color
+                                app_option(self, 'gerber_plot_line'),  # outline color
                                 '%s_%d' % (_("Layer"), int(idx + 1)))  # layer name
                         )
                     gerber_color_list[idx] = new_c

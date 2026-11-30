@@ -11,6 +11,7 @@ from appGUI.GUIElements import VerticalScrollArea
 from appCommon.Common import GracefulException
 from appHandlers.appHistory import history_of
 from appObjects.ProjectContext import unique_name
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolSub.SubUI import SubUI
 from appPlugins.ToolSub import SubGen
@@ -137,7 +138,7 @@ class ToolSub(AppTool):
     # the UI
     # ------------------------------------------------------------------------------------------------------------
     def _opt(self, key):
-        return self.app.options.get(key, AppDefaults.factory_defaults.get(key))
+        return app_option(self.app, key)
 
     def _is_open(self):
         try:

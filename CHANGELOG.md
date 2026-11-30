@@ -21,6 +21,27 @@ Project units:
 - changed: faster reading of the settings in metric projects
 - added: right-click the units label in the status bar to convert the open project to Metric or Inch (the same confirmation and rollback as Edit > Convert Project Units)
 - fixed: the units label in the status bar shows the units of the project at startup, and its tooltip says inch in an inch project
+- fixed: opening another project in the same units keeps the grid spacing typed into the toolbar; switching units refreshes the displayed value
+- fixed: importing G-code converts numeric coordinates and preserves expressions on the same line; Convert Project Units refuses a program with expressions and leaves every object and the project units unchanged
+- changed: settings use the project value first, then saved Preferences, then the factory value only if both lack the setting; explicit zero, off and empty values are kept. The restore button in Preferences still marks and restores the factory value
+
+Tool tables and clearing:
+- fixed: Milling, Isolation, NCC and Paint round metric diameters to the displayed precision before looking up a database tool. At four decimals, 0.80004 mm finds the 0.8 mm tool; a diameter that rounds to zero is refused
+- changed: the four tool tables reject a duplicate only when the resolved tool has the same diameter and machining settings. Editing a diameter without changing its value keeps the selected tool's settings
+- fixed: generation follows the selected rows, even when two cutters have the same diameter but different cut depths. NCC and Paint also keep each row's settings in rest machining; NCC reports a selected row it cannot use
+- fixed: NCC and Paint use the active overlap in both the GUI and Tcl and save machining settings without copying bookmarks or recent folders into the tool. Tcl NCC now saves the NCC cut depth instead of the general milling depth
+- fixed: Cut Out rejects a metric diameter that rounds to zero before creating geometry; a database cutter with missing Cut Out fields keeps its own settings and inherits only the missing ones
+- changed: clearing keeps the extra inner pass when coarse circle steps and low overlap would otherwise leave reachable copper uncut; Geo Tolerance caps the circle approximation error used for this decision
+
+Excellon and Drilling:
+- fixed: Excellon import groups metric diameters at six decimal places and keeps closely spaced inch diameters distinct, regardless of the open project's units. Converting Excellon to Gerber again groups metric apertures at the project precision
+- changed: joining Excellon objects, saving in the Excellon editor and replacing tools in Drilling combine matching tools while keeping different machining settings, plating and tool attributes separate. Each drilling operation keeps its own feed and cut depth in the G-code
+- fixed: joining or drilling several objects preserves the attributes of each drill and slot, even when different source files use the same attribute number
+
+Tools Database:
+- changed: saves and exports use database format version 2. Older releases reject it even when the units match. The current version reads older libraries; opening a legacy SQLite library leaves the original file untouched until it is saved
+- fixed: legacy text imports use consistent unit labels on the tool records, or the importing units when no record has a label. Partial, conflicting or invalid labels are rejected without replacing the open library; the error identifies the file and the reason
+- fixed: new tools inherit segment lengths in the library's units. Cross-unit import keeps legacy tool fields and preserves non-numeric segment values instead of dropping the record
 
 29.11.2026
 

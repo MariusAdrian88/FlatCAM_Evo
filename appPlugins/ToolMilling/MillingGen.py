@@ -3,31 +3,38 @@
 from shapely import LineString, box
 
 
-# Diameter tolerance for IN <-> MM rounding: a bit up to this much larger than the hole still fits.
+# Diameter tolerance in mm: a bit up to this much larger than the hole still fits.
 DIA_TOLERANCE = 0.0001
-# "Almost zero" ring radius used when the bit has the hole's size (6 decimals is the app resolution).
+# "Almost zero" ring radius in mm used when the bit has the hole's size.
 ALMOST_ZERO = 0.0000001
 # Paint margins below this collapse: the bit fills the whole feature.
 PAINT_MIN_MARGIN = 0.000001
 
 
-def _rounded(value, decimals):
-    return float('%.*f' % (decimals, float(value)))
+def _milling_ring_radius(file_dia, tooldia, decimals, units, allowance=0.0):
+    """Apply the established mm fit and rounding rules; return a radius in object units, or None if oversized."""
+    mm_per_unit = 25.4 if units.upper() == 'IN' else 1.0
+    hole_mm = float('%.*f' % (decimals, float(file_dia) * mm_per_unit))
+    cutter_mm = float('%.*f' % (decimals, float(tooldia) * mm_per_unit))
+    if cutter_mm > hole_mm + DIA_TOLERANCE:
+        return None
+    return max(hole_mm / 2 - cutter_mm / 2 + allowance, ALMOST_ZERO) / mm_per_unit
 
 
-def milling_bit_too_large(file_dia, tooldia, decimals=6):
+def milling_bit_too_large(file_dia, tooldia, decimals=6, *, units='MM'):
     """True when the milling bit is larger than the feature, beyond the rounding tolerance."""
-    return _rounded(tooldia, decimals) > _rounded(file_dia, decimals) + DIA_TOLERANCE
+    return _milling_ring_radius(file_dia, tooldia, decimals, units) is None
 
 
-def milling_drills_too_small(tool_records, tools, tooldia, decimals=6):
+def milling_drills_too_small(tool_records, tools, tooldia, decimals=6, *, units='MM'):
     """Return the tools (keys) whose holes are smaller than the milling bit."""
     return [tool for tool in tools
-            if tool_records[tool]['drills'] and milling_bit_too_large(tool_records[tool]['tooldia'], tooldia, decimals)]
+            if tool_records[tool]['drills'] and
+            milling_bit_too_large(tool_records[tool]['tooldia'], tooldia, decimals, units=units)]
 
 
 
-def milling_drills_geometry(tool_records, tools, tooldia, steps=64, decimals=6):
+def milling_drills_geometry(tool_records, tools, tooldia, steps=64, decimals=6, *, units='MM'):
     """Return per-drill milling rings in selected tool order.
 
     steps: circle steps of the whole circle (Shapely quad_segs = steps // 4), or a function of the radius of the
@@ -38,17 +45,16 @@ def milling_drills_geometry(tool_records, tools, tooldia, steps=64, decimals=6):
     from camlib import circle_quad_segs
     geometry = []
     for tool in tools:
-        if milling_bit_too_large(tool_records[tool]['tooldia'], tooldia, decimals):
+        buffer_value = _milling_ring_radius(tool_records[tool]['tooldia'], tooldia, decimals, units)
+        if buffer_value is None:
             continue
-        buffer_value = _rounded(tool_records[tool]['tooldia'], decimals) / 2 - _rounded(tooldia, decimals) / 2
-        buffer_value = max(buffer_value, ALMOST_ZERO)
         quad_segs = circle_quad_segs(steps(buffer_value) if callable(steps) else steps)
         for drill in tool_records[tool]['drills']:
             geometry.append(drill.buffer(buffer_value, quad_segs).exterior)
     return geometry
 
 
-def milling_slots_geometry(tool_records, tools, tooldia, decimals, steps_per_circle, line_string=LineString):
+def milling_slots_geometry(tool_records, tools, tooldia, decimals, steps_per_circle, line_string=LineString, *, units='MM'):
     """Return slot milling rings with the existing unit-rounding allowance.
 
     steps_per_circle: circle steps of the whole circle (Shapely quad_segs = steps // 4), or a function of the radius
@@ -57,11 +63,11 @@ def milling_slots_geometry(tool_records, tools, tooldia, decimals, steps_per_cir
     from camlib import circle_quad_segs
     geometry = []
     for tool in tools:
-        if not tool_records[tool]['slots'] or milling_bit_too_large(tool_records[tool]['tooldia'], tooldia, decimals):
+        if not tool_records[tool]['slots']:
             continue
-        toolstable_tool = _rounded(tooldia, decimals)
-        file_tool = _rounded(tool_records[tool]['tooldia'], decimals)
-        buffer_value = max(float(file_tool / 2) - float(toolstable_tool / 2) + DIA_TOLERANCE, ALMOST_ZERO)
+        buffer_value = _milling_ring_radius(tool_records[tool]['tooldia'], tooldia, decimals, units, DIA_TOLERANCE)
+        if buffer_value is None:
+            continue
         quad_segs = circle_quad_segs(
             steps_per_circle(buffer_value) if callable(steps_per_circle) else steps_per_circle)
         for start, stop in tool_records[tool]['slots']:

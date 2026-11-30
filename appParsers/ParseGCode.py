@@ -2197,38 +2197,116 @@ def transform_gcode(text, matrix, decimals=4, steps_per_circle=64, fixed_points=
 LENGTH_WORDS = frozenset('XYZIJKRFQ')
 
 
-def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None):
+def gcode_modal_state(text, units=None, inverse=False):
+    """
+    Ending modal (units, inverse) of a G-code text: the last G20/G21 and G93/G94/G95, with comments ignored. A '%'
+    program boundary returns to the given start state.
+    """
+    start = units, inverse
+    for raw in text.splitlines():
+        body = raw.rstrip('\r\n')
+        if body.lstrip()[:1] == '%':
+            units, inverse = start
+            continue
+        if '(' in body or ';' in body:
+            body = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+        for m in WORD_ANY_RE.finditer(body):
+            letter, val = m.group(1).upper(), float(m.group(2))
+            if letter == 'G':
+                if val == 20.0:
+                    units = 'IN'
+                elif val == 21.0:
+                    units = 'MM'
+                elif val == 93.0:
+                    inverse = True
+                elif val in (94.0, 95.0):
+                    inverse = False
+    return units, inverse
+
+
+def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, state=None, *, expressions='refuse'):
     """
     Converts the G-code text to other units: every length word (X Y Z I J K R F and the Q of the canned cycles) is
     multiplied by the factor and G20/G21 is set to the new units. Comments and line endings are kept as they are.
+
+    The units are modal: a G20/G21 word applies to its own block and to the blocks after it, so a mixed file is
+    scaled word by word. A G93 inverse-time feed word F is 1/min, not a length, and is left as it is.
+
+    A program split in several texts (start code, snippets and bodies) keeps its modal units and feed mode by
+    passing the same ``state`` dict to every part; the dict is updated with the state at the end of the text.
 
     :param text:            the G-code
     :param factor:          units factor (25.4 for IN -> MM)
     :param to_units:        'MM' or 'IN'
     :param decimals:        decimals of the rewritten coordinates and the other distance words
     :param feed_decimals:   decimals of the feed word F; None uses the same decimals as the other words
+    :param state:           optional {'units': 'MM'/'IN' or None, 'inverse': bool}; read at the start, updated at the end
+    :param expressions:     'keep' rewrites numeric words as before; 'refuse' rejects expressions outside comments
     :return:                the new text
     """
+    if expressions not in ('keep', 'refuse'):
+        raise ValueError('Unknown G-code expression policy: %s' % expressions)
     dec = max(int(decimals), 0)
     feed_dec = dec if feed_decimals is None else max(int(feed_decimals), 0)
-    g_new = 21 if str(to_units).upper() == 'MM' else 20
+    target = 'MM' if str(to_units).upper() == 'MM' else 'IN'
+    g_new = 21 if target == 'MM' else 20
+    # The caller's factor converts the file units to the target; it names the units before the first G20/G21 (a tool
+    # body may hold no unit word). A G20/G21 in the text overrides it.
+    source = target if factor == 1 else ('IN' if target == 'MM' else 'MM')
+
+    def conversion(unit):
+        if unit == source:
+            return factor
+        if unit == target:
+            return 1.0
+        return MM_PER_IN if unit == 'IN' else 1.0 / MM_PER_IN
+
+    unit = source
+    inverse = False
+    if state is not None:
+        unit = state.get('units') or source
+        inverse = bool(state.get('inverse'))
     out = []
     for raw in text.splitlines(True):
         body = raw.rstrip('\r\n')
         eol = raw[len(body):]
         if body.lstrip()[:1] == '%':
+            # a program boundary: the next program starts again in the caller's units
+            unit, inverse = source, False
             out.append(raw)
             continue
         masked = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+        # Read the modes first: a units or feed-mode selection applies to its own block too.
+        if expressions == 'refuse' and ('[' in masked or ']' in masked or '#' in masked):
+            raise ValueError('Cannot convert G-code expression: %s' % body.strip())
+        block_unit, block_inverse = unit, inverse
+        for m in WORD_ANY_RE.finditer(masked):
+            letter, val = m.group(1).upper(), float(m.group(2))
+            if letter == 'G':
+                if val == 20.0:
+                    block_unit = 'IN'
+                elif val == 21.0:
+                    block_unit = 'MM'
+                elif val == 93.0:
+                    block_inverse = True
+                elif val in (94.0, 95.0):
+                    block_inverse = False
+        unit, inverse = block_unit, block_inverse
+        scale = conversion(block_unit)
         edits = []
         for m in WORD_ANY_RE.finditer(masked):
             letter, val = m.group(1).upper(), float(m.group(2))
             if letter in LENGTH_WORDS:
+                if letter == 'F' and block_inverse:
+                    continue    # inverse time: F is 1/min, not a length
                 word_dec = feed_dec if letter == 'F' else dec
-                edits.append((m.start(), m.end(), body[m.start()] + _fmt(val * factor, word_dec)))
+                edits.append((m.start(), m.end(), body[m.start()] + _fmt(val * scale, word_dec)))
             elif letter == 'G' and val in (20.0, 21.0):
                 edits.append((m.start(), m.end(), body[m.start()] + str(g_new)))
         for s, e, t in sorted(edits, reverse=True):
             body = body[:s] + t + body[e:]
         out.append(body + eol)
+    if state is not None:
+        state['units'] = unit
+        state['inverse'] = inverse
     return ''.join(out)

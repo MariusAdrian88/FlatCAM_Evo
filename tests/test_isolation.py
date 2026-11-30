@@ -1156,6 +1156,21 @@ def two_tools(passes=1):
     storage[2]['tooldia'] = 0.5
     return storage
 
+@pytest.mark.parametrize('selected, combine', [([2], False), ([2], True), ([2, 1], True)])
+def test_same_size_isolation_outputs_keep_selected_operations(tool, app, selected, combine):
+    storage = two_tools()
+    storage[2]['tooldia'] = storage[1]['tooldia']
+    storage[2]['data']['tools_iso_passes'] = 2
+    created = run_isolate_isolation_separate_passes(tool, app, make_gerber(app, name='g'), 1,
+                                                    storage=storage, sel_tools=selected, combine=combine)
+    assert len(created) == (1 if combine else 2)
+    for obj in created.values():
+        assert list(obj.tools) == selected
+        for uid in selected:
+            assert obj.tools[uid]['data']['tools_iso_passes'] == storage[uid]['data']['tools_iso_passes']
+            assert obj.tools[uid]['solid_geometry']
+
+
 def pads_gerber(app):
     """2 pads 20 mm apart (the second one is not selected in the tests) and a clear flash without 'solid'."""
     gerber = make_gerber(app, name='g')
@@ -1607,6 +1622,7 @@ def test_update_clash_with_other_tool_warns_and_keeps(tool_isolation_vbit_dia):
     clash = v_dia(0.2, 60, -0.1)
     add_tool_row(tool_isolation_vbit_dia, 1, original, v_data(tip=0.1))
     add_tool_row(tool_isolation_vbit_dia, 2, clash, v_data(tip=0.2))
+    tool_isolation_vbit_dia.iso_tools[2]['data']['tools_iso_tooldia'] = clash
     row = select_uid(tool_isolation_vbit_dia, 1)
     tool_isolation_vbit_dia.ui.tipdia_entry.set_value(0.2)
     tool_isolation_vbit_dia.ui.tipangle_entry.set_value(60)
@@ -1657,6 +1673,79 @@ def test_add_zero_dia_final_diameter_from_matched_record(tool_isolation_vbit_dia
     assert tool_isolation_vbit_dia.iso_tools[1]['data']['tools_mill_vtipdia'] == 0.2
     assert float(tool_isolation_vbit_dia.ui.tools_table.item(0, 1).text()) == expected
 
+@pytest.mark.parametrize('inferred', [True, False], ids=['inferred', 'explicit'])
+def test_metric_add_uses_table_precision_v_bit_record(tool_isolation_vbit_dia, inferred):
+    tool = tool_isolation_vbit_dia
+    exact = tool.v_effective_diameter(tool.default_data)
+    rounded = v_dia(0.1, 60, -0.1)
+    assert exact != rounded
+    records = {str(i): {'name': f'V{i}', 'tooldia': dia, 'data': dict(v_data(tip=tip), tool_target=3,
+                                                      tol_min=0.0, tol_max=0.0)}
+               for i, (dia, tip) in enumerate([(rounded, 0.2), (exact, 0.3)], start=1)}
+    tool.db_path.write_text(json.dumps(records), encoding='utf-8')
+    tool.on_tool_add(custom_dia=0 if inferred else exact)
+    assert tool.iso_tools[1]['data']['tools_mill_vtipdia'] == 0.2
+    assert tool.iso_tools[1]['tooldia'] == (v_dia(0.2, 60, -0.1) if inferred else rounded)
+
+
+def test_metric_candidate_uses_database_settings(tool_isolation_vbit_dia):
+    tool = tool_isolation_vbit_dia
+    tool.default_data = v_data(shape=0)
+    tool.on_tool_default_add(dia=0.8)
+    data = dict(tool.default_data, tools_iso_passes=3, tool_target=3, tol_min=0, tol_max=0)
+    tool.db_path.write_text(json.dumps({'1': {'name': 'fine', 'tooldia': 0.8, 'data': data}}))
+    for _ in range(2):
+        tool.on_tool_add(custom_dia=0.80004)
+    assert [(r['tooldia'], r['data']['tools_iso_passes']) for r in tool.iso_tools.values()] == [(0.8, 1), (0.8, 3)]
+    for dia in (0.12345, 0.12346, 0.00004):
+        tool.on_tool_default_add(dia=dia)
+    assert [r['tooldia'] for r in tool.iso_tools.values()] == [0.8, 0.8, 0.1235]
+    tool.app.app_units = 'IN'
+    tool.on_tool_default_add(dia=0.00004)
+    row = select_uid(tool, 4)
+    before = deepcopy(tool.iso_tools[4])
+    item = tool.ui.tools_table.item(row, 1)
+    tool.on_tool_edit(item)
+    assert tool.iso_tools[4] == before
+    item.setText('0.000012345')
+    assert tool.iso_tools[4]['tooldia'] == 0.000012345
+
+
+def test_inch_derived_v_diameter_survives_add(tool_isolation_vbit_dia):
+    tool = tool_isolation_vbit_dia
+    tool.app.app_units = 'IN'
+    tool.on_tool_add(custom_dia=0)
+    assert tool.iso_tools[1]['tooldia'] == tool.v_effective_diameter(tool.default_data)
+
+
+def test_inch_db_command_preserves_explicit_diameter(app):
+    app.app_units = 'IN'
+    app.options.pop('units', None)
+    app.tools_database_path = lambda: 'tools.sqlite3'
+    dia = 0.1 / 25.4
+    named = {'1': {'name': 'Fine', 'tooldia': 0.125, 'data': v_data(shape=0)}}
+    with patch('appDatabase.load_tools_database', return_value=named):
+        created = tcl_isolate(app, 'g', '-db_tool', 'Fine', '-dia', str(dia), '-combine', '1')
+    assert created['g_iso_combined'].tools[1]['tooldia'] == dia
+
+
+def test_inch_isolation_entry_keeps_typed_diameter(qapp_isolation_vbit_dia):
+    app = make_tool_app()
+    app.app_units = 'IN'
+    tool = ToolIsolation(app)
+    try:
+        from PyQt6.QtTest import QTest
+        tool.ui.new_tooldia_entry.set_value(1.1)
+        assert tool.ui.new_tooldia_entry.cleanText().rstrip('0') == '1.1'
+        assert len(tool.ui.new_tooldia_entry.cleanText()) <= len(f'{1.1:.{app.decimals}f}')
+        tool.ui.new_tooldia_entry.selectAll()
+        QTest.keyClicks(tool.ui.new_tooldia_entry, '0.00393701')
+        tool.ui.new_tooldia_entry.interpretText()
+        assert tool.ui.new_tooldia_entry.get_value() == 0.00393701
+    finally:
+        sip.delete(tool)
+
+
 def test_effective_diameter_rejects_impossible_tools():
     from appPlugins.ToolIsolation import IsolationGen
     for tip, angle, cut_z in [(0.1, 0, -0.1), (0.1, 180, -0.1), (0.1, 200, -0.1), (0.1, -30, -0.1),
@@ -1703,6 +1792,26 @@ def test_added_tools_are_selected_under_a_sorted_table_and_duplicates_are_refuse
     assert data['tools_iso_tooldia'] == 0.4
     assert plain.on_tool_from_db_inserted(db_tool) == 'fail'
     assert len(plain.iso_tools) == 4
+
+
+def test_tool_duplicate_detection_uses_the_physical_precision(plain):
+    # two metric tools that display as the same four decimal inch value are different tools
+    plain.app.app_units = 'IN'
+    plain.iso_tools.clear()
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+    assert plain.app.dec_format(thin, plain.decimals) == plain.app.dec_format(thicker, plain.decimals)
+
+    plain.on_tool_add(custom_dia=thin)
+    plain.on_tool_add(custom_dia=thicker)
+    assert sorted(t['tooldia'] for t in plain.iso_tools.values()) == pytest.approx(
+        sorted([thin, thicker]), rel=1e-12)
+    # the table still renders the display precision
+    shown = [float(plain.ui.tools_table.item(row, 1).text()) for row in range(plain.ui.tools_table.rowCount())]
+    assert len(shown) == 2 and all(value == plain.app.dec_format(thin, plain.decimals) for value in shown)
+
+    plain.on_tool_add(custom_dia=thin)
+    assert len(plain.iso_tools) == 2
 
 
 # ==============================================================================================================

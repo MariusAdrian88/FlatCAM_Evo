@@ -85,7 +85,7 @@ def inch_twin(app_factory, fixture):
 
 
 def gcode_motion(text, units):
-    """Extract modal XYZ endpoints and feed words from the factory G-code dialect."""
+    """Read modal motion, endpoints, XY arc definitions and feeds in the factory dialect."""
     import re
 
     moves, feeds = [], []
@@ -94,6 +94,7 @@ def gcode_motion(text, units):
     unit_mode_seen = False
     motion = 0
     absolute = True
+    absolute_center = False
     axes_moved = set()
     for line in re.sub(r'\([^)]*\)', '', text).upper().splitlines():
         words = [(axis, float(value)) for axis, value in
@@ -107,21 +108,38 @@ def gcode_motion(text, units):
             assert unit_mode_seen, (units, f'missing G{expected_mode} before coordinates or feeds')
         if 90 in codes or 91 in codes:
             absolute = 90 in codes
+        if 90.1 in codes or 91.1 in codes:
+            absolute_center = 90.1 in codes
         for code in codes & {0, 1, 2, 3}:
             motion = code
         feeds.extend(value for axis, value in words if axis == 'F')
         axes = {axis: value for axis, value in words if axis in position}
-        if axes and motion in (0, 1, 2, 3) and not (codes - {0, 1, 2, 3, 20, 21, 90, 91}):
+        arc = {axis: value for axis, value in words if axis in 'IJR'}
+        if axes or arc:
+            assert not codes - {0, 1, 2, 3, 17, 20, 21, 90, 91, 90.1, 91.1}, line
+            form, parameters = '', ()
+            if motion in (2, 3):
+                assert arc, line
+                if 'R' in arc:
+                    assert len(arc) == 1, line
+                    form, parameters = 'R', (arc['R'],)
+                else:
+                    # Compare offsets from the start (not the end) of the arc.
+                    form = 'IJ'
+                    if absolute_center:
+                        parameters = (arc['I'] - position['X'], arc['J'] - position['Y'])
+                    else:
+                        parameters = (arc.get('I', 0), arc.get('J', 0))
             for axis, value in axes.items():
                 endpoint = value if absolute else position[axis] + value
                 if endpoint != position[axis]:
                     axes_moved.add(axis)
                 position[axis] = endpoint
-            moves.append(tuple(position.values()))
+            moves.append((motion, form, (*position.values(), *parameters)))
     assert unit_mode_seen, (units, f'missing G{expected_mode} header')
     assert {'X', 'Y'} <= axes_moved, (units, 'expected motion on both X and Y')
     assert any(feed > 0 for feed in feeds), (units, 'expected a positive emitted feed')
-    assert any(z < 0 for _, _, z in moves), (units, 'expected a negative emitted cut depth')
+    assert any(mode != 0 and coords[2] < 0 for mode, _, coords in moves), (units, 'expected a cutting move at depth')
     return moves, feeds
 
 
@@ -212,6 +230,21 @@ def parts(geo):
 def polygon_union(geo):
     polys = [shapely.make_valid(p) for p in parts(geo) if isinstance(p, Polygon) and not p.is_empty]
     return unary_union(polys) if polys else Polygon()
+
+
+def assert_inch_geometry(metric, inches):
+    """Compare physical coverage and total path length, independent of part order/direction."""
+    mm = parts(metric)
+    scaled = [affinity.scale(g, 25.4, 25.4, origin=(0, 0)) for g in parts(inches)]
+    a, b = unary_union(mm), unary_union(scaled)
+    assert not a.is_empty and not b.is_empty
+    lengths = sum(g.length for g in mm), sum(g.length for g in scaled)
+    assert b.area == pytest.approx(a.area, rel=1e-9, abs=1e-9)
+    # Include segment interiors: distance at vertices alone misses a chord across a gap.
+    missing, extra = a.difference(b.buffer(1e-8)), b.difference(a.buffer(1e-8))
+    assert missing.is_empty and extra.is_empty, (
+        f'path lengths in mm (MM, IN): {lengths}; outside the other path: {(missing.length, extra.length)}')
+    assert lengths[1] == pytest.approx(lengths[0], rel=1e-9, abs=1e-9), f'path lengths in mm (MM, IN): {lengths}'
 
 
 def sym_diff_area(a, b):

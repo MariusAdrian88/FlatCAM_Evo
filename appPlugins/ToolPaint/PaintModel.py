@@ -11,7 +11,7 @@ from shapely.ops import linemerge, unary_union
 
 from appCommon import clipper_ops
 from appPlugins.Common.clearing import engine
-from appPlugins.Common.clearing.params import tool_direction
+from appPlugins.Common.clearing.params import same_diameter, selected_specs, tool_direction
 from appPlugins.Common.clearing.engine import FillKernels
 from appPlugins.Common.clearing.methods import PAINT_METHODS
 from appPlugins.Common.clearing.regions import (buffer_geometry, merge_overlapping, polygon_parts, swept_area,
@@ -50,10 +50,9 @@ def generate_paint(geometry, tools_storage, diameters, ordering, simplification,
     tools = {uid: {**{key: value for key, value in tool.items() if key != 'paint_cleanup_start'},
                    'data': deepcopy(tool.get('data', {})), 'solid_geometry': []}
              for uid, tool in tools_storage.items()}
-    diameters = list(diameters)
+    diameters = selected_specs(diameters, tools, 'tools_paint_', 'offset')
     if ordering in (1, 2):
-        diameters.sort(reverse=ordering == 2)
-    find_uid = find_uid or (lambda dia, storage: find_tool_uid(dia, storage, decimals))
+        diameters.sort(key=lambda tool: tool.dia, reverse=ordering == 2)
     get_params = get_params or tool_params
     buffer = buffer or buffer_geometry
     simplify = simplify or simplify_geometry
@@ -62,8 +61,8 @@ def generate_paint(geometry, tools_storage, diameters, ordering, simplification,
     buffered = {}
     state = {'progress': 0}
 
-    def resolve(diameter):
-        uid = find_uid(diameter, tools)
+    def resolve(tool):
+        uid = tool.uid
         if uid is None:
             return engine.FAIL
         settings = get_params(uid, tools)
@@ -135,7 +134,6 @@ def generate_rest_paint(geometry, tools_storage, diameters, simplification, deci
     tools = {uid: {**{key: value for key, value in tool.items() if key != 'paint_cleanup_start'},
                    'data': deepcopy(tool.get('data', {})), 'solid_geometry': []}
              for uid, tool in tools_storage.items()}
-    find_uid = find_uid or (lambda dia, storage: find_tool_uid(dia, storage, decimals))
     get_params = get_params or tool_params
     buffer = buffer or buffer_geometry
     simplify = simplify or simplify_geometry
@@ -149,8 +147,10 @@ def generate_rest_paint(geometry, tools_storage, diameters, simplification, deci
     domain = unary_union(polygons)
     state = {'progress': 0}
 
-    def resolve(diameter):
-        uid = find_uid(diameter, tools)
+    diameters = selected_specs(diameters, tools, 'tools_paint_', 'offset')
+
+    def resolve(tool):
+        uid = tool.uid
         if uid is None:
             return engine.FAIL
         return engine.ToolRun(uid, domain, get_params(uid, tools), polygons)
@@ -207,13 +207,10 @@ def final_cleanup(geometry, tools_storage, output_tools, diameters, decimals, pr
     """Select one final tool and return physical cleanup paths and residual stock."""
     tools = {uid: dict(tool) for uid, tool in tools_storage.items()}
     output_tools = {uid: dict(tool) for uid, tool in output_tools.items()}
-    find_uid = find_uid or (lambda dia, storage: find_tool_uid(dia, storage, decimals))
     get_params = get_params or tool_params
     buffer = buffer or buffer_geometry
-    selected = {find_uid(diameter, tools) for diameter in diameters}
-    candidates = [(uid, float(tool['tooldia'])) for uid, tool in tools.items()
-                  if uid in selected and float(tool['tooldia']) > 0
-                  and tool['data'].get('tools_paint_final_cleanup', False)]
+    candidates = [(t.uid, t.dia) for t in selected_specs(diameters, tools, 'tools_paint_', 'offset')
+                  if t.cleanup and t.dia > 0]
     warnings = []
     state = {}
 
@@ -262,9 +259,9 @@ def final_cleanup(geometry, tools_storage, output_tools, diameters, decimals, pr
 
 
 def find_tool_uid(tool_dia, tools_storage, decimals):
-    wanted = float('%.*f' % (decimals, float(tool_dia)))
+    wanted = float(tool_dia)
     for uid, tool in tools_storage.items():
-        if float('%.*f' % (decimals, float(tool['tooldia']))) == wanted:
+        if same_diameter(tool['tooldia'], wanted):
             return int(uid)
     return None
 
@@ -295,19 +292,20 @@ def check_tools_fit(geometry, diameters, offsets=None):
     parts = polygon_parts(merge_overlapping(geometry))
     if not parts or not diameters:
         return 'ok', 0, []
-    offsets = offsets or {}
-    fits = {}
-    for dia in diameters:
-        reach = float(dia) / 2.0 + float(offsets.get(dia, 0.0))
+    if offsets is None or isinstance(offsets, dict):
+        offsets = [(offsets or {}).get(dia, 0.0) for dia in diameters]
+    fits = []
+    for dia, offset in zip(diameters, offsets, strict=True):
+        reach = float(dia) / 2.0 + float(offset)
         row = []
         for part in parts:
             left, bottom, right, top = part.bounds
             # the bounds check avoids the buffer for the polygons that are clearly too narrow
             # a tool exactly as wide as the polygon fits: it touches the outline, it does not cut past it
             row.append(min(right - left, top - bottom) >= 2 * reach and not clearing_margin(part, reach, 16).is_empty)
-        fits[dia] = row
-    narrow = sum(1 for index in range(len(parts)) if not any(fits[dia][index] for dia in diameters))
-    unused = [dia for dia in diameters if not any(fits[dia])]
+        fits.append(row)
+    narrow = sum(not any(column) for column in zip(*fits))
+    unused = [dia for dia, row in zip(diameters, fits) if not any(row)]
     if narrow == len(parts):
         return 'error', narrow, unused
     return ('warning' if narrow or unused else 'ok'), narrow, unused

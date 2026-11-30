@@ -15,7 +15,7 @@ from camlib import clearing_margin, flatten_shapely_geometry, grace, polygon_gap
 from appPlugins.Common.clearing import engine
 from appPlugins.Common.clearing.engine import FillKernels, quad_segs
 from appPlugins.Common.clearing.methods import NCC_METHODS
-from appPlugins.Common.clearing.params import tool_direction
+from appPlugins.Common.clearing.params import same_diameter, selected_specs, tool_direction
 from appPlugins.Common.clearing.job import stock_is_left
 from appPlugins.Common.clearing.regions import offset_geometry, swept_area, uncut_stock
 
@@ -43,12 +43,11 @@ def copy_tools(tools):
 
 
 def in_diameters(tooldia, diameters, decimals):
-    """True if the tool diameter is one of the diameters, compared by rounding like tool_uid()."""
-    wanted = {round(float(dia), decimals) for dia in diameters}
-    return round(float(tooldia), decimals) in wanted
+    """True if the tool diameter is one of the diameters, compared by physical size like tool_uid()."""
+    return any(same_diameter(tooldia, dia) for dia in diameters)
 
 
-def smallest_gerber_gap(apertures, decimals, check_abort=None):
+def smallest_gerber_gap(apertures, decimals, check_abort=None, units='MM'):
     """
     Smallest copper gap of a Gerber (its aperture storage), the largest tool that still passes between the copper.
     Qt-free. Returns (message or None, gap): the gap is numpy.inf when it can not be measured, then the message
@@ -67,26 +66,33 @@ def smallest_gerber_gap(apertures, decimals, check_abort=None):
         if total_geo else []
     if len(total_geo) <= 1:
         return _('Too few polygons in the Gerber object to determine distances.'), np.inf
-    min_dist = min(polygon_gap_pairs(total_geo, decimals))
-    min_dist = round(min_dist - 10 ** -decimals, decimals)
+    if units == 'IN':
+        # Keep the same physical clearance as MM, without snapping to the inch display grid.
+        min_dist = min(polygon_gap_pairs(total_geo, max(12, decimals))) - 10 ** -decimals / 25.4
+    else:
+        min_dist = min(polygon_gap_pairs(total_geo, decimals))
+        min_dist = round(min_dist - 10 ** -decimals, decimals)
     if min_dist <= 0:
         return _('Could not find a safe tool diameter.'), np.inf
     return None, min_dist
 
 
-def check_tools_fit(apertures, clear_diameters, iso_diameters, decimals):
+def check_tools_fit(apertures, clear_diameters, iso_diameters, decimals, units='MM'):
     """
     The Check validity test before a run. Returns (level, gap, too_big, note): level 'ok', 'warning' (the run goes
     on) or 'error' (the run stops); too_big lists the diameters larger than the smallest copper gap; note says why
     the gap could not be measured (then the level is 'ok').
     An isolation tool larger than the gap can not isolate completely; if no tool fits at all nothing can be cleared.
     """
-    note, gap = smallest_gerber_gap(apertures, decimals)
+    note, gap = smallest_gerber_gap(apertures, decimals, units=units)
     if gap == np.inf:
         return 'ok', None, [], note
-    big_iso = [dia for dia in iso_diameters if round(float(dia), decimals) > gap]
-    big_clear = [dia for dia in clear_diameters if round(float(dia), decimals) > gap]
-    fits = [dia for dia in list(clear_diameters) + list(iso_diameters) if round(float(dia), decimals) <= gap]
+    def too_big(dia):
+        return (float(dia) if units == 'IN' else round(float(dia), decimals)) > gap
+
+    big_iso = [dia for dia in iso_diameters if too_big(dia)]
+    big_clear = [dia for dia in clear_diameters if too_big(dia)]
+    fits = len(big_iso) + len(big_clear) < len(iso_diameters) + len(clear_diameters)
     if big_iso or not fits:
         return 'error', gap, big_iso + big_clear if not fits else big_iso, None
     return ('warning' if big_clear else 'ok'), gap, big_clear, None
@@ -189,7 +195,7 @@ def cleanup_domain(geometry, copper=None):
 
 def tool_uid(tools, diameter, decimals):
     return next((int(uid) for uid, tool in tools.items()
-                 if round(float(tool['tooldia']), decimals) == round(float(diameter), decimals)), None)
+                 if same_diameter(tool['tooldia'], diameter)), None)
 
 
 def prepare_area(geometry, boundary, iso_diameters, tools, name, decimals, has_offset, offset,
@@ -205,7 +211,8 @@ def prepare_area(geometry, boundary, iso_diameters, tools, name, decimals, has_o
     if boundary is not None and boundary.is_empty:
         return 'empty', generated, broken, warnings
     envelopes = []
-    for diameter in iso_diameters:
+    for spec in selected_specs(iso_diameters, tools, 'tools_ncc_', 'offset_value'):
+        diameter = spec.dia
         check_abort()
         isolated = envelope(diameter / 2, int(milling_type == 'cl'))
         if isinstance(isolated, str) or isolated is None or isolated.is_empty:
@@ -223,7 +230,7 @@ def prepare_area(geometry, boundary, iso_diameters, tools, name, decimals, has_o
             path_boundary = boundary.difference(forbidden)
         paths, count = clip_isolation(isolated, path_boundary, check_abort)
         broken += count
-        uid = tool_uid(tools, diameter, decimals)
+        uid = spec.uid
         if uid is not None:
             generated[uid] = copy_tool(tools[uid])
             generated[uid].pop('ncc_cleanup_start', None)
@@ -263,8 +270,8 @@ def _generate_normal(tool_settings, tools_storage, diameters, areas, name, decim
     domains = {}
     ordered = list(diameters)
 
-    def resolve(diameter):
-        uid = tool_uid(tool_settings, diameter, decimals)
+    def resolve(tool):
+        uid = tool.uid
         if uid is None:
             return None
         domain = areas.get(uid, 'fail')
@@ -305,7 +312,7 @@ def _generate_normal(tool_settings, tools_storage, diameters, areas, name, decim
     def store(run, diameter, paths):
         if not paths:
             return
-        target_uid = tool_uid(storage, diameter, decimals)
+        target_uid = run.uid
         if target_uid is not None:
             value = storage[target_uid]
             value['solid_geometry'] = flatten_shapely_geometry(paths)
@@ -344,8 +351,8 @@ def _generate_rest(tool_settings, tools_storage, diameters, areas, name, decimal
     generated = copy_tools(initial_tools)
     domains = {}
 
-    def resolve(diameter):
-        uid = tool_uid(tool_settings, diameter, decimals)
+    def resolve(tool):
+        uid = tool.uid
         if uid is None:
             return None
         domain = areas.get(uid, 'fail')
@@ -417,7 +424,7 @@ def _generate_rest(tool_settings, tools_storage, diameters, areas, name, decimal
         if residual is not None and residual.is_empty:
             # Cleanup still needs the original domain of every selected tool.
             for pending in ordered[index + 1:]:
-                pending_uid = tool_uid(tool_settings, pending, decimals)
+                pending_uid = pending.uid
                 if pending_uid is not None and pending_uid in areas:
                     domains[pending_uid] = areas[pending_uid]
             return residual, True
@@ -453,6 +460,7 @@ def generate_tools(mode, tool_settings, tools_storage, diameters, areas, name, d
     mode 'rest': each tool clears the stock the larger tools left (actual cutter sweeps), with the connect and
     contour of its own row.
     """
+    diameters = selected_specs(diameters, tool_settings, 'tools_ncc_', 'offset_value')
     if mode != 'rest':
         return _generate_normal(tool_settings, tools_storage, diameters, areas, name, decimals, circle_steps,
                                 clear_paths, check_abort, progress, simplify_tol, prog_plot, initial_tools,

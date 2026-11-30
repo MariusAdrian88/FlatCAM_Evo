@@ -55,6 +55,28 @@ from tests.helpers_objects import (
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
+def _check_milling_ring_physical_fit_and_path(feature):
+    from tests.test_milling import _excellon_stub
+
+    centerline = Point(0, 0) if feature == 'drills' else LineString([(0, 0), (5, 0)])
+    for units, scale in [('MM', 1.0), ('IN', 25.4)]:
+        tools = {1: {'tooldia': 1.0 / scale, 'drills': [Point(0, 0)], 'slots': [((0, 0), (5 / scale, 0))]}}
+        exc, created, _, _ = _excellon_stub(tools, steps=32)
+        exc.units = units
+        generate = getattr(exc, 'generate_milling_' + feature)
+        # Equal, rounded to the allowance limit, and an ordinary undersize cutter.
+        for cutter, gap in [(1.0, 0), (1.00014, (1 - 1.0001) / 2), (0.62346, (1 - 0.6235) / 2)]:
+            assert generate(tools=[1], tooldia=cutter / scale)[0]
+            ring, = created['object'].solid_geometry
+            radius = max(gap, 1e-7) if feature == 'drills' else gap + 0.0001
+            expected = centerline.buffer(radius, 8).exterior
+            actual = affinity.scale(ring, xfact=scale, yfact=scale, origin=(0, 0))
+            assert actual.equals_exact(expected, 0 if units == 'MM' else 1e-12)
+        created.clear()
+        assert not generate(tools=[1], tooldia=1.00016 / scale)[0]
+        assert not created
+
+
 """Excellon drill-file parser: modes (drill / route), units, zeros, tools, number formats, plated flags."""
 
 
@@ -165,7 +187,7 @@ def test_equal_diameters_are_merged_only_on_request():
     assert dump(merged) == {1: (1.0, [(1, 1), (2, 2)], [((3, 3), (4, 3))]), 3: (0.5, [(9, 9)], [])}
 
 
-def test_hole_and_slot_circles_follow_the_circle_preference():
+def test_hole_and_slot_circles_follow_the_circle_preference(subtests):
     for mode in ('fixed', 'adaptive'):
         app = make_app_0b(excellon_circle_steps_mode=mode, excellon_circle_steps=24, excellon_circle_tolerance=5.0)
         exc = Excellon(app)
@@ -182,6 +204,10 @@ def test_hole_and_slot_circles_follow_the_circle_preference():
         assert counts[1] == [small]
         # the drill and the slot of one tool have the same segments: a slot adds the 2 vertices of its straight sides
         assert counts[2] == [large, large + 2]
+
+    for feature in ('drills', 'slots'):
+        with subtests.test(milled_ring=feature):
+            _check_milling_ring_physical_fit_and_path(feature)
 
 
 @pytest.fixture
@@ -243,8 +269,9 @@ def test_attributes_of_header_tools_and_drills():
 
 """Stage 4 merge contract: ExcellonObject.merge fuses tools by diameter only if their data is equal.
 
-Rule under test: with ``fuse_tools=True`` two tools fuse when their rounded diameters match AND their tool
-parameters are equal: the ``data`` keys that start with 'tools_'. The tool data is a copy of the object options, so
+Rule under test: with ``fuse_tools=True`` two tools fuse when their physical diameters match (same_diameter) AND
+their tool parameters are equal: the ``data`` keys that start with 'tools_'. A diameter that only rounds to the same
+value is a different tool. The tool data is a copy of the object options, so
 it also holds per-object keys (name, bounds, zeros, plot ...) that differ between source objects; they are not
 compared. Tools of the same diameter with different tool parameters stay separate, each with its own data, drills and
 slots. Nothing is lost silently.
@@ -390,6 +417,18 @@ class TestJoinDuplicateCheck:
         assert placed(join(app, [a, b], inform=inform)) == [(0.8, 0, 0), (1.0, 0, 0)]
         assert inform.called
 
+        # two diameters that only round alike are still two different holes, even when they are coincident
+        thin, thicker = 0.1 / 25.4, 0.1002 / 25.4
+        c = make_exc(app, 'c', [(thin, [(0, 0)], [], DATA_A)])
+        d = make_exc(app, 'd', [(thicker, [(0, 0)], [], DATA_B)])
+        c.units = d.units = 'IN'
+        inform = Mock()
+        final = join(app, [c, d], inform=inform)
+        assert sorted(round(t['tooldia'], 6) for t in final.tools.values()) == sorted((round(thin, 6),
+                                                                                       round(thicker, 6)))
+        assert sorted((p.x, p.y) for t in final.tools.values() for p in t['drills']) == [(0, 0), (0, 0)]
+        assert inform.called
+
     def test_tangent_drills_are_silent_and_overlapping_drills_inform(self, app):
         a = make_exc(app, 'a', [(1.0, [(0, 0)], [], DATA_A)])
         tangent = make_exc(app, 'b', [(1.0, [(1.0, 0)], [], DATA_A)])
@@ -425,10 +464,20 @@ class TestJoinKeepsHoleAttributes:
         return {(p.x, p.y): to_state(final.to_attributes, i) for p, i in zip(tool['drills'], ids)}
 
     def test_join_keeps_each_hole_component_and_the_ids_follow_the_dedupe(self, app):
+        from copy import deepcopy
         a = self.obj(app, 'a', 'R1', 1, 2)
         b = self.obj(app, 'b', 'R2', 3, 2)      # its hole at (2, 2) duplicates one of a and is removed
-        got = self.state_at(join(app, [a, b]))
+        for source in (a, b):
+            tool = source.tools[1]
+            start, stop = tool['drills']
+            tool.update(slots=[(start, stop), (start, Point(start.x, 5))], slots_to=[1])
+        before = deepcopy((a.tools, a.to_attributes, b.tools, b.to_attributes))
+        final = join(app, [a, b])
+        got = self.state_at(final)
         assert got == {(1.0, 1.0): {'.C': ['R1']}, (2.0, 2.0): None, (3.0, 1.0): {'.C': ['R2']}}
+        assert [final.to_attributes.get(i) for i in final.tools[1]['slots_to']] == [
+            {'.C': ['R1']}, None, {'.C': ['R2']}, None]
+        assert (a.tools, a.to_attributes, b.tools, b.to_attributes) == before
 
     def test_object_without_ids_stays_without_keys_and_the_tf_is_dropped_when_it_differs(self, app):
         a = make_exc(app, 'a', [(1.0, [(0, 0)], [], DATA_A)])
@@ -917,3 +966,55 @@ def test_slots_are_tuples_after_project_round_trip(app, tmp_path):
             assert all(isinstance(p, Point) for p in slot)
         assert slot_flat(slots) == slot_flat(before[key]) or all(
             abs(a - b) < 2e-6 for x, y in zip(slot_flat(slots), slot_flat(before[key])) for a, b in zip(x, y))
+
+
+def test_join_and_parse_group_tools_by_physical_diameter():
+    from appHandlers.appJoinConvert import HoleTools
+
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+
+    # inferred/imported holes keep the historical rounded grouping (SVG drill markers)
+    inferred = HoleTools(4)
+    assert inferred.tool(1.00001) is inferred.tool(1.0)
+    assert len(inferred.tools) == 1 and inferred.tools[1]['tooldia'] == 1.0
+    assert inferred.tool(2.0) is not inferred.tools[1]
+
+    # explicit tool identities group by physical diameter, not by display rounding
+    exact = HoleTools(4, exact=True)
+    assert exact.tool(thin) is exact.tool(math.nextafter(thin, math.inf))
+    assert len(exact.tools) == 1
+    assert exact.tool(thicker) is not exact.tool(thin)
+    assert len(exact.tools) == 2
+    assert exact.tools[1]['tooldia'] == thin
+
+    from appHandlers.appJoinConvert import join_sources
+
+    for units, diameters, expected in [
+        ('IN', [thin, math.nextafter(thin, math.inf), thicker], [(thin, 2), (thicker, 1)]),
+        ('MM', [1.19888, .8, .80004, .8000004], [(1.1989, 1), (.8, 3)]),
+    ]:
+        source = SimpleNamespace(kind='excellon', units=units, tools={
+            i: {'tooldia': dia, 'drills': [Point(i, 0)]} for i, dia in enumerate(diameters, 1)
+        })
+        (gerber,), skipped = join_sources([source], 'gerber', decimals=4)
+        assert skipped == 0
+        assert [(a['size'], len(a['geometry'])) for a in gerber.tools.values()] == expected
+
+    parsed = SimpleNamespace(units='IN', tools={
+        1: {'tooldia': thin, 'drills': [], 'slots': [], 'plated': False},
+        2: {'tooldia': math.nextafter(thin, math.inf), 'drills': [], 'slots': [], 'plated': False},
+        3: {'tooldia': thicker, 'drills': [], 'slots': [], 'plated': False},
+    })
+    Excellon.merge_equal_diameter_tools(parsed)
+    assert sorted(parsed.tools) == [1, 3]
+
+    for project, header, diameters, count in [('MM', 'INCH', (.0314901, .0314904), 2),
+                                              ('IN', 'METRIC', (.8, .8000004), 1)]:
+        app = make_app_0b()
+        app.app_units = project
+        exc = Excellon(app)
+        exc.merge_equal_tools = True
+        exc.parse_lines(f'M48\n{header}\nT1C{diameters[0]}\nT2C{diameters[1]}\n%\nT1\nX1.Y1.\nT2\nX2.Y2.\nM30\n'.splitlines(True))
+        exc.convert_units(project, exact=True)
+        assert len(exc.tools) == count

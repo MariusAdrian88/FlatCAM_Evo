@@ -30,7 +30,7 @@ from appParsers.PdfStreamParser import (
     get_pdf_parser,
     PdfParserError,
 )
-from camlib import grace, flatten_shapely_geometry, deepcopy_keep_geometry
+from camlib import app_option, grace, flatten_shapely_geometry, deepcopy_keep_geometry
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -68,13 +68,7 @@ class ToolPDF(AppTool):
         self.parsing_promises = []
 
         self.parser = PdfParser(units=self.app.app_units,
-                                resolution=self.app.options.get(
-                                    "gerber_circle_steps",
-                                    self.app.defaults.get(
-                                        "gerber_circle_steps",
-                                        self.app.defaults.factory_defaults.get("gerber_circle_steps")
-                                    )
-                                ),
+                                resolution=app_option(self.app, "gerber_circle_steps"),
                                 # read while a file is parsed, so the Stop button can cancel a long parse
                                 abort=lambda: self.app.abort_flag,
                                 hole_detection_mode='both',  # Default: detect on both stroke and fill

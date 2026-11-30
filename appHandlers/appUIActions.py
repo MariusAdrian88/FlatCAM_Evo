@@ -73,8 +73,8 @@ class AppUIActions(QtCore.QObject):
 
     def _pref(self, key):
         """Return an application preference with its factory-default fallback."""
-        factory_defaults = getattr(self.defaults, "factory_defaults", {})
-        return self.defaults.get(key, factory_defaults.get(key))
+        from camlib import app_option
+        return app_option(self, key)
 
     def _ensure_option(self, key):
         """Return a mutable application option, initializing missing values safely."""

@@ -173,6 +173,16 @@ def test_saved_project_has_only_project_options(tmp_path):
 import pytest
 
 
+def _check_gcode_motion_distinguishes_arcs_and_rapid_travel():
+    from tests.helpers_objects import gcode_motion
+
+    moves, _ = gcode_motion('G21 G90\nG0 X2 Y3\nG1 Z-1 F100\nG2 X4 I1\n'
+                            'G90.1 G3 I3 J3 X2\nG91.1 G2 I1\nG3 X4 R-2', 'MM')
+    assert moves == [(0, '', (2, 3, 0)), (1, '', (2, 3, -1)),
+                     (2, 'IJ', (4, 3, -1, 1, 0)), (3, 'IJ', (2, 3, -1, -1, 0)),
+                     (2, 'IJ', (2, 3, -1, 1, 0)), (3, 'R', (4, 3, -1, -2))]
+
+
 @pytest.mark.parametrize('workflow', [
     'isolate', 'ncc', 'paint', 'cutout', 'drillcncjob', 'cncjob', 'film_length_scale', 'text_pdf_margins',
     'gerber_buffer_render',
@@ -180,7 +190,10 @@ import pytest
 def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp_path):
     from appMain import App
     from defaults import AppDefaults
-    from tests.helpers_objects import inch_twin
+    from tests.helpers_objects import assert_inch_geometry, inch_twin
+
+    if workflow == 'cncjob':
+        _check_gcode_motion_distinguishes_arcs_and_rapid_travel()
 
     def app_factory(global_default_units):
         def load(defaults, *args, **kwargs):
@@ -198,7 +211,8 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
     board.write_text(f'%FSLAX24Y24*%\n%MOMM*%\n%ADD10R,{aperture}*%\n'
                      f'D10*\nX{center}Y{center}D03*\nM02*\n', encoding='ascii')
     drills = tmp_path / 'drills.drl'
-    drills.write_text('M48\nMETRIC,TZ\nT01C1.270\n%\nT01\nX5.000Y5.000\nM30\n', encoding='ascii')
+    drills.write_text('M48\nMETRIC,TZ\nT01C1.270\n%\nT01\nX5.000Y5.000\n'
+                      'X8.000Y6.000G85X11.000Y6.000\nM30\n', encoding='ascii')
     mm, inch = inch_twin(app_factory, (('open_gerber', board, 'board'),
                                      ('open_excellon', drills, 'drills')))
 
@@ -206,17 +220,19 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
         from shapely.ops import unary_union
         from appPlugins.ToolFilm.Film import Film
 
-        def film_bounds(app):
+        def film_shape(app):
             film = Film(app)
             film.set_tool_ui()
             film.ui.film_scale_type_combo.set_value(0)
             film.ui.scale_ref_combo.set_value(0)
             film.ui.film_scale_cb.set_value(True)
             source = unary_union(film.film_shapes(app.collection.get_by_name('board')))
-            return source.bounds, film.transform_geometry([source], **film.read_transform_params())[0].bounds
+            return source.bounds, film.transform_geometry([source], **film.read_transform_params())[0]
 
-        (xmin, ymin, xmax, ymax), metric_bounds = film_bounds(mm)
-        _, inch_bounds = film_bounds(inch)
+        (xmin, ymin, xmax, ymax), metric_shape = film_shape(mm)
+        _, inch_shape = film_shape(inch)
+        metric_bounds, inch_bounds = metric_shape.bounds, inch_shape.bounds
+        assert_inch_geometry(metric_shape, inch_shape)
         assert metric_bounds == pytest.approx((xmin - 1.27, ymin, xmax + 1.27, ymax), rel=1e-9, abs=0)
         assert [value * 25.4 for value in inch_bounds] == pytest.approx(metric_bounds, rel=1e-9, abs=0)
         return
@@ -264,6 +280,9 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
         assert [value * 25.4 for value in inch_buffer.bounds] == pytest.approx(
             metric_buffer.bounds, rel=1e-9, abs=0)
         assert inch_vertices.shape == metric_vertices.shape
+        assert_inch_geometry(metric_buffer, inch_buffer)
+        from shapely.geometry import MultiPoint
+        assert_inch_geometry(MultiPoint(metric_vertices), MultiPoint(inch_vertices))
         metric_bounds = (*metric_vertices.min(axis=0), *metric_vertices.max(axis=0))
         inch_bounds = (*inch_vertices.min(axis=0), *inch_vertices.max(axis=0))
         assert [value * 25.4 for value in inch_bounds] == pytest.approx(metric_bounds, rel=1e-9, abs=0)
@@ -306,7 +325,8 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
     def run(app):
         tcl = app.shell.tcl
         source = 'drills' if workflow in ('cncjob', 'drillcncjob') else 'board'
-        args = {'ncc': ('-all',), 'cutout': ('-type', 'rect')}.get(workflow, ())
+        args = {'ncc': ('-all',), 'cutout': ('-type', 'rect'),
+                'cncjob': ('-milling_type', 'both')}.get(workflow, ())
         tcl.call(workflow, source, *args, '-outname', 'result')
         result = app.collection.get_by_name('result')
         assert result is not None, workflow
@@ -331,6 +351,7 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
     for key in metric_output.tools.keys() & inch_output.tools.keys():
         tool, twin = metric_output.tools[key], inch_output.tools[key]
         compare(f'tool {key} diameter', [tool['tooldia']], [twin['tooldia']])
+        assert_inch_geometry(tool['solid_geometry'], twin['solid_geometry'])
         if not is_job:
             continue
         # CNCJob.bounds() can reflect parsed, rounded toolpaths rather than source geometry.
@@ -346,6 +367,9 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
 
         metric_moves, metric_feeds = gcode_motion(metric_output.gc_start + '\n' + tool['gcode'], 'MM')
         inch_moves, inch_feeds = gcode_motion(inch_output.gc_start + '\n' + twin['gcode'], 'IN')
+        if workflow == 'cncjob':
+            # The hole alone cannot produce a cut at the far end of the slot.
+            assert any(mode and xyz[2] < 0 and xyz[0] >= 11 for mode, _, xyz in metric_moves)
         for label, left, right, decimals in (
             ('XYZ moves', metric_moves, inch_moves, 'cncjob_coords_decimals'),
             ('feeds', metric_feeds, inch_feeds, 'cncjob_fr_decimals'),
@@ -356,7 +380,11 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
             assert digits == inch.options[decimals]
             tolerance = 0.5 * 10 ** -digits * 25.4 + 0.5 * 10 ** -digits
             for index, (a, b) in enumerate(zip(left, right)):
-                metric_values, inch_values = (a, b) if label == 'XYZ moves' else ([a], [b])
+                if label == 'XYZ moves':
+                    assert a[:2] == b[:2], (key, index, 'motion mode or arc definition', a, b)
+                    metric_values, inch_values = a[2], b[2]
+                else:
+                    metric_values, inch_values = [a], [b]
                 previous_errors = len(errors)
                 compare(f'tool {key} emitted {label} #{index + 1}', metric_values, inch_values,
                         rel=0, abs_tol=tolerance)
@@ -367,6 +395,10 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
 
 @pytest.fixture
 def unit_conversion_project(app):
+    return make_unit_conversion_project(app)
+
+
+def make_unit_conversion_project(app):
     from shapely.geometry import LineString
     from appHandlers.appHistory import HistoryManager
     from appHandlers.appProjects import ProjectManager
@@ -489,6 +521,8 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
     app, objects, _ = unit_conversion_project
     gerber, exc, geo, job = objects
     follow_units = app.projects._follow_units
+    app.ui.units_label.setToolTip('Original metric tooltip')
+    app.ui.snap_max_dist_entry = QtWidgets.QLineEdit('0.0500')
     app.resource_location = 'assets/resources'
     app.dec_format = round
     job.obj_options['tooldia'] = 0.81234567890123
@@ -529,14 +563,13 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
         stores[0]['aperture_macros'] = {name: macro.to_dict() for name, macro in gerber.aperture_macros.items()}
         return (stores, app.options.copy(), dict(app.defaults.defaults), app.app_units, app.should_we_save,
                 app.history.undo_stack, app.history.redo_stack, (app.ui.units_label.text(),
-                app.ui.grid_gap_x_entry.text(), app.ui.grid_gap_y_entry.text()))
+                app.ui.units_label.toolTip(), app.ui.grid_gap_x_entry.text(), app.ui.grid_gap_y_entry.text(),
+                app.ui.snap_max_dist_entry.text()))
 
     def partial_follow():
         assert all(obj.units == 'IN' for obj in objects)
         app.projects._follow_units = follow_units
-        app.app_units = 'IN'
-        app.ui.units_label.setText('[in]')
-        app.ui.grid_gap_x_entry.setText(str(app.options['global_gridx']))
+        follow_units()
         raise RuntimeError('unit view refresh failed')
 
     def bad_options(*args, **kwargs):

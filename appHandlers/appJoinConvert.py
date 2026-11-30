@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from camlib import flatten_shapely_geometry
+from appCommon.tool_diameter import same_diameter, same_tool_diameter, same_tool_properties, table_diameter
 
 JOIN_KINDS = ('gerber', 'excellon', 'geometry')
 
@@ -107,49 +108,62 @@ def classify_hole(poly, tolerance=HOLE_TOLERANCE):
 
 
 class HoleTools:
-    """The tools of an Excellon source, 1 tool for each diameter."""
+    """The tools of an Excellon source, 1 tool for each diameter.
 
-    def __init__(self, decimals):
+    ``exact`` groups explicit tool identities by physical diameter; the default keeps the historical rounded
+    grouping of inferred holes (the drill markers of an SVG file).
+    """
+
+    def __init__(self, decimals, exact=False, units=None):
         self.decimals = decimals
+        self.units = units or ('IN' if exact else 'MM')
         self.tools = {}
 
-    def tool(self, dia):
-        dia = round(float(dia), self.decimals)
+    def tool(self, dia, record=None):
+        precision = {'units': self.units, 'decimals': self.decimals}
+        dia = table_diameter(dia, **precision)
+        record = record or {}
         for tool in self.tools.values():
-            if tool['tooldia'] == dia:
+            if same_tool_diameter(tool['tooldia'], dia, **precision) and same_tool_properties(tool, record):
                 return tool
         tool = {'tooldia': dia, 'drills': [], 'slots': [], 'solid_geometry': []}
+        for key in ('data', 'plated', 'attributes'):
+            if key in record:
+                tool[key] = deepcopy(record[key])
         self.tools[len(self.tools) + 1] = tool
         return tool
 
-    def drill(self, point, dia):
-        self.tool(dia)['drills'].append(Point(point.x, point.y))
+    def drill(self, point, dia, record=None):
+        self.tool(dia, record)['drills'].append(Point(point.x, point.y))
 
-    def slot(self, start, stop, dia):
-        self.tool(dia)['slots'].append((Point(start.x, start.y), Point(stop.x, stop.y)))
+    def slot(self, start, stop, dia, record=None):
+        self.tool(dia, record)['slots'].append((Point(start.x, start.y), Point(stop.x, stop.y)))
 
-    def path(self, line, dia):
+    def path(self, line, dia, record=None):
         for start, stop in segments(line):
-            self.slot(start, stop, dia)
+            self.slot(start, stop, dia, record)
 
-    def shape(self, poly):
+    def shape(self, poly, record=None):
         """:return: True if the polygon is a drill or a slot"""
         hole = classify_hole(poly)
         if hole is None:
             return False
+        # a measured (inferred) diameter keeps the established precision of the join, not the raw measurement
+        dia = hole[2]
         if hole[0] == 'drill':
-            self.drill(hole[1], hole[2])
+            self.drill(hole[1], dia, record)
         else:
-            self.slot(hole[1][0], hole[1][1], hole[2])
+            self.slot(hole[1][0], hole[1][1], dia, record)
         return True
 
 
 class Apertures:
     """The apertures of a Gerber source: the region aperture 0 and 1 circular aperture for each diameter."""
 
-    def __init__(self, decimals, quad_segs):
+    def __init__(self, decimals, quad_segs, *, round_sizes=False):
         self.decimals = decimals
         self.quad_segs = quad_segs
+        self.round_sizes = round_sizes
         self.tools = {}
         self.solid = []
         self.follow = []
@@ -161,9 +175,12 @@ class Apertures:
         self.follow.append(follow)
 
     def circle(self, dia):
-        dia = round(float(dia), self.decimals)
+        dia = round(float(dia), self.decimals) if self.round_sizes else float(dia)
         for ap_id, aperture in self.tools.items():
-            if ap_id != 0 and aperture['size'] == dia:
+            if ap_id == 0:
+                continue
+            size = aperture['size']
+            if size == dia or (not self.round_sizes and same_diameter(size, dia)):
                 return aperture
         ap_id = max([10] + [k + 1 for k in self.tools])
         self.tools[ap_id] = {'type': 'C', 'size': dia, 'geometry': []}
@@ -194,33 +211,33 @@ def gerber_to_excellon(obj, holes):
                 continue
             follow = element.get('follow')
             if circular and isinstance(follow, Point):
-                holes.drill(follow, size)
+                holes.drill(follow, size, aperture)
                 continue
             if circular and isinstance(follow, LineString) and segments(follow):
-                holes.path(follow, size)
+                holes.path(follow, size, aperture)
                 continue
             for part in parts(solid):
-                if not holes.shape(part):
+                if not holes.shape(part, aperture):
                     skipped += 1
     return skipped
 
 
 def geometry_to_excellon(obj, holes):
     skipped = 0
-    for dia, shapes in geometry_shapes(obj):
+    for record, (dia, shapes) in zip(obj.tools.values(), geometry_shapes(obj)):
         for shape in shapes:
             if isinstance(shape, Point):
                 if dia > 0:
-                    holes.drill(shape, dia)
+                    holes.drill(shape, dia, record)
                     continue
             elif isinstance(shape, Polygon):
-                if holes.shape(shape):
+                if holes.shape(shape, record):
                     continue
             elif is_closed(shape):
-                if len(shape.coords) > 3 and holes.shape(Polygon(shape.coords)):
+                if len(shape.coords) > 3 and holes.shape(Polygon(shape.coords), record):
                     continue
             elif dia > 0 and segments(shape):
-                holes.path(shape, dia)
+                holes.path(shape, dia, record)
                 continue
             skipped += 1
     return skipped
@@ -292,14 +309,15 @@ def join_sources(objs, kind, decimals=4, quad_segs=16, geo_tools=None):
             if shapes:
                 sources.append(source)
         elif kind == 'excellon':
-            holes = HoleTools(decimals)
+            holes = HoleTools(decimals, units=getattr(obj, 'units', None) or 'MM')
             convert = gerber_to_excellon if obj.kind == 'gerber' else geometry_to_excellon
             skipped += convert(obj, holes)
             if holes.tools:
                 sources.append(SimpleNamespace(kind='excellon', obj_options={}, tools=holes.tools,
-                                               solid_geometry=[], zeros=None, units=None))
+                                               solid_geometry=[], zeros=None, units=holes.units))
         else:
-            apertures = Apertures(decimals, quad_segs)
+            metric_drills = obj.kind == 'excellon' and (getattr(obj, 'units', None) or 'MM').upper() == 'MM'
+            apertures = Apertures(decimals, quad_segs, round_sizes=metric_drills)
             convert = excellon_to_gerber if obj.kind == 'excellon' else geometry_to_gerber
             skipped += convert(obj, apertures)
             if apertures.tools:

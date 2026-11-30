@@ -15,6 +15,7 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 from PyQt6 import QtCore
+from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
 from appGUI.VisPyVisuals import stop_deferred_updates
 from appCommon.Headless import HeadlessExit
@@ -251,9 +252,12 @@ class AppLifecycle(QtCore.QObject):
         self.app.ui.corner_snap_btn.setVisible(False)
         self.app.ui.snap_magnet.setVisible(False)
 
-        self.app.ui.grid_gap_x_entry.setText(str(self.options.get("global_gridx", self.defaults.get("global_gridx", 1.0))))
-        self.app.ui.grid_gap_y_entry.setText(str(self.options.get("global_gridy", self.defaults.get("global_gridy", 1.0))))
-        self.app.ui.snap_max_dist_entry.setText(str(self.options.get("global_snap_max", self.defaults.get("global_snap_max", 0.05))))
+        from appHandlers.appUnits import snap_entry_text
+        units = self.options.get('units')
+        for entry, key, fallback in ((self.app.ui.grid_gap_x_entry, 'global_gridx', 1.0),
+                                     (self.app.ui.grid_gap_y_entry, 'global_gridy', 1.0),
+                                     (self.app.ui.snap_max_dist_entry, 'global_snap_max', 0.05)):
+            entry.setText(snap_entry_text(app_option(self, key, fallback), units))
         self.app.ui.grid_gap_link_cb.setChecked(True)
 
     # --------------------------------------------------------------------------
@@ -285,7 +289,7 @@ class AppLifecycle(QtCore.QObject):
             return
 
         # with more than 1 project, ask about each project that has unsaved changes
-        ask_save = self.options.get("global_ask_save_on_exit", self.defaults.get("global_ask_save_on_exit", True))
+        ask_save = app_option(self, 'global_ask_save_on_exit', True)
         projects = getattr(self.app, 'projects', None)
         if projects is not None:
             start = projects.active

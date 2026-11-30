@@ -5,11 +5,11 @@ from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, F
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.ToolDatabase import read_database, read_library, write_database, matching_tools, OPERATION_PREFIXES, \
-    UnitsMismatchError, read_state, convert_tool_record, EXACT_WINDOW
+    UnitsMismatchError, read_state, convert_tool_record, EXACT_WINDOW, SEGMENT_LENGTHS, LEGACY_MILL_KEYS
 from appCommon.units_registry import convert_options, unit_factor
 from appGUI.ToolLibrary import ToolLibraryModel, ToolLibraryFilter, operation_names
 from appGUI.ApertureLibrary import open_aperture_library
-from defaults import AppDefaults, normalize_units
+from defaults import normalize_units
 
 import sys
 import json
@@ -46,7 +46,7 @@ def _finite_database_number(value, field):
         raise ValueError('%s: boolean is not a number' % field)
     try:
         number = float(value)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise ValueError('%s: expected a number' % field) from error
     if not math.isfinite(number):
         raise ValueError('%s: expected a finite number' % field)
@@ -61,24 +61,26 @@ def _database_option_items(defaults):
 
 
 def _database_option(app, key):
-    # the app-wide event filter of MainGUI can run while the App is torn down, without its options
+    # During startup or teardown only explicitly available options can be acted on.
+    if getattr(app, 'defaults', None) is None:
+        return getattr(app, 'options', {}).get(key)
     return app_option(app, key, copy_factory=True)
 
 
+EVALUATED_PREFERENCE_KEYS = frozenset({
+    'global_last_folder', 'global_last_save_folder', 'global_last_script_folder', 'global_pan_button',
+    'gerber_editor_newdim', 'excellon_color', 'tools_iso_tooldia', 'tools_drill_endxy',
+    'tools_drill_job_offset_xy', 'tools_drill_mirror_point', 'tools_drill_array_pitch',
+    'tools_drill_toolchangexy', 'tools_drill_startz', 'tools_mill_tooldia', 'tools_mill_endxy',
+    'tools_mill_toolchangexy', 'tools_mill_startz', 'tools_grbl_jog_presets', 'tools_grbl_jog_presets_a',
+    'tools_grbl_baudrate', 'tools_camera_units', 'tools_ncc_tools', 'tools_cutout_gaps_ff',
+    'tools_transform_ref_point', 'tools_transform_moveto_point', 'tools_solderpaste_tools',
+    'tools_solderpaste_xy_toolchange',
+})
+
+
 def _evaluated_preference(field):
-    """True for a key whose factory value is None or a text of numbers ('0.1', '0.0, 0.0'). The Preferences form
-    evaluates such a field on Apply and stores a number, a tuple (a list after a restart) or None instead."""
-    if field not in AppDefaults.factory_defaults:
-        return False
-    factory = AppDefaults.factory_defaults[field]
-    if factory is None:
-        return True
-    if not isinstance(factory, str):
-        return False
-    try:
-        return all(math.isfinite(float(part)) for part in factory.split(','))
-    except ValueError:
-        return False
+    return field in EVALUATED_PREFERENCE_KEYS
 
 
 def _evaluated_preference_value(value):
@@ -171,21 +173,14 @@ def normalize_tools_database(records, defaults, skipped=None):
                 if 'tools_mill_job_type' not in data:
                     data['tools_mill_job_type'] = _database_enum(data['job'], job_labels, 'data.job')
                     log.warning('Tools DB record %s: migrated data.job to data.tools_mill_job_type', tool_id)
-                del data['job']
             if 'tools_mill_offset_value' in tool:
                 if 'tools_mill_offset_value' not in data:
                     data['tools_mill_offset_value'] = _finite_database_number(
                         tool['tools_mill_offset_value'], 'tools_mill_offset_value')
                     log.warning('Tools DB record %s: migrated record tools_mill_offset_value to data', tool_id)
-                del tool['tools_mill_offset_value']
 
             # 8.994 stored milling parameters without a prefix, even for non-milling targets.
-            for legacy_key in ('cutz', 'multidepth', 'depthperpass', 'vtipdia', 'vtipangle', 'travelz',
-                               'feedrate', 'feedrate_z', 'feedrate_rapid', 'spindlespeed', 'dwell', 'dwelltime',
-                               'extracut', 'extracut_length', 'toolchange', 'toolchangexy', 'toolchangez',
-                               'startz', 'endz', 'endxy', 'search_time', 'spindledir', 'optimization_type',
-                               'feedrate_probe', 'area_exclusion', 'area_shape', 'area_strategy', 'area_overz',
-                               'polish', 'polish_margin', 'polish_overlap', 'polish_method'):
+            for legacy_key in LEGACY_MILL_KEYS:
                 if legacy_key in data:
                     data.setdefault('tools_mill_' + legacy_key, data[legacy_key])
             for option, legacy_key in (('tools_mill_z_p_depth', 'z_pdepth'),
@@ -239,6 +234,16 @@ def normalize_tools_database(records, defaults, skipped=None):
                 # the factory value is 'no', the Preferences store the index of the Order combo
                 _database_enum(data['tools_drill_tool_order'], order_labels, 'tools_drill_tool_order')
 
+            for key in SEGMENT_LENGTHS:
+                if key in data:
+                    if isinstance(data[key], str):
+                        try:
+                            float(data[key])
+                        except ValueError:
+                            continue  # Legacy text is not a length.
+                    elif not isinstance(data[key], (int, float)) or isinstance(data[key], bool):
+                        continue
+                    data[key] = _finite_database_number(data[key], key)
             for bound in ('tol_min', 'tol_max'):
                 value = data.get(bound, 0.0)
                 data[bound] = _finite_database_number(value, bound)
@@ -267,7 +272,7 @@ def tools_database_error_message(error):
     if isinstance(error, UnitsMismatchError):
         return _("The Tools DB uses %s and the application uses %s. The Tools DB was not used.") % (
             error.stored, error.current)
-    return _("Could not load Tools DB file.")
+    return '%s %s' % (_("Could not load Tools DB file."), error)
 
 
 def tools_database_migration_revision(filename):
@@ -309,7 +314,11 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
             # a file without units is read in the preferred ones.
             file_units = None if stored_units else tools_database_units(legacy_filename)
             library_units = file_units or units
-            records = load_tools_database(legacy_filename, defaults, units=library_units, skipped=skipped)
+            # The missing fields of the records are filled with the canonical defaults in the library units.
+            library_defaults = dict(_database_option_items(defaults))
+            defaults_units = normalize_units(library_defaults.get('units')) or 'MM'
+            library_defaults.update(convert_options(library_defaults, defaults_units, library_units))
+            records = load_tools_database(legacy_filename, library_defaults, units=library_units, skipped=skipped)
             migration_failed = migration_failed or bool(skipped)
         except (OSError, TypeError, ValueError) as error:
             log.error('Tools DB migration skipped %s: %s', legacy_filename, error)
@@ -327,6 +336,50 @@ def initialize_tools_database(filename, legacy_filenames, defaults):
                          expected_revision=expected_revision)
 
 
+def _normalized_library_units(value):
+    """'MM' or 'IN' for a labelled library, None when unlabelled; reject an explicit unsupported value."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    units = normalize_units(value)
+    if units is None:
+        raise ValueError('Unsupported tools database units: %s' % value)
+    return units
+
+
+TOOLS_JSON_VERSION = 2
+
+
+def _read_tools_json(filename):
+    with open(filename, encoding='utf-8-sig') as stream:
+        try:
+            records = json.load(stream)
+            stored = None
+            if isinstance(records, dict) and records.get('format') == 'flatcam-tools':
+                if records.get('version') not in (1, TOOLS_JSON_VERSION):
+                    raise ValueError('Unsupported tools JSON version')
+                if 'units' in records:
+                    stored = _normalized_library_units(records['units'])
+                    if stored is None:
+                        raise ValueError('Empty wrapper units')
+                records = records.get('tools')
+            if not isinstance(records, dict):
+                raise ValueError('Tools DB root: expected a dictionary')
+            labelled = 0
+            for key, tool in records.items():
+                if not isinstance(tool, dict) or 'units' not in tool:
+                    continue
+                units = _normalized_library_units(tool['units'])
+                if units is None or (stored and stored != units):
+                    raise ValueError('Invalid or contradictory units on record %s: %r' % (key, tool['units']))
+                stored = units
+                labelled += 1
+            if 0 < labelled < len(records):
+                raise ValueError('Only some tool records have units')
+            return records, stored
+        except ValueError as error:
+            raise ValueError('%s: %s' % (filename, error)) from error
+
+
 def load_tools_database(filename, defaults, *, target=None, diameter=None, units=None, skipped=None):
     """Bad records are left out and logged; ``skipped`` collects their reasons.
 
@@ -337,15 +390,9 @@ def load_tools_database(filename, defaults, *, target=None, diameter=None, units
     stored = None
     if Path(filename).suffix.lower() == '.sqlite3':
         records, metadata = read_database(filename, target=target, diameter=diameter, units=wanted)
-        stored = normalize_units(metadata.get('units'))
+        stored = _normalized_library_units(metadata.get('units'))
     else:
-        with open(filename, encoding='utf-8-sig') as stream:
-            records = json.load(stream)
-        if isinstance(records, dict) and records.get('format') == 'flatcam-tools':
-            if records.get('version') != 1:
-                raise ValueError('Unsupported tools JSON version')
-            stored = normalize_units(records.get('units'))
-            records = records.get('tools')  # A missing payload fails the same validation as a non-dict root.
+        records, stored = _read_tools_json(filename)
     window = 0.0
     mixed = wanted is not None and stored is not None and wanted != stored
     if mixed:
@@ -368,21 +415,18 @@ def load_tools_database(filename, defaults, *, target=None, diameter=None, units
 def tools_database_units(filename):
     """The units a library file was made in, or None for a file that has none (legacy, empty)."""
     if Path(filename).suffix.lower() == '.sqlite3':
-        return normalize_units(read_state(filename)[1])
-    with open(filename, encoding='utf-8-sig') as stream:
-        records = json.load(stream)
-    if isinstance(records, dict) and records.get('format') == 'flatcam-tools':
-        return normalize_units(records.get('units'))
-    return None
+        return _normalized_library_units(read_state(filename)[1])
+    return _read_tools_json(filename)[1]
 
 
 def write_tools_database(filename, records, *, units=None, expected_revision=None, retained_ids=None):
     if Path(filename).suffix.lower() == '.sqlite3':
         return write_database(filename, records, units=units, expected_revision=expected_revision,
                               retained_ids=retained_ids)
-    if Path(filename).suffix.lower() == '.json' and units:
-        records = {'format': 'flatcam-tools', 'version': 1, 'units': units.upper(), 'tools': records}
-    payload = json.dumps(records, default=to_dict, indent=2, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    wrapper = {'format': 'flatcam-tools', 'version': TOOLS_JSON_VERSION, 'tools': records}
+    if units:
+        wrapper['units'] = units.upper()
+    payload = json.dumps(wrapper, default=to_dict, indent=2, ensure_ascii=False, allow_nan=False).encode('utf-8')
     output = QtCore.QSaveFile(str(filename))
     output.setDirectWriteFallback(False)
     if not output.open(QtCore.QIODevice.OpenModeFlag.WriteOnly):
@@ -2639,8 +2683,9 @@ class ToolsDB2(QtWidgets.QWidget):
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
             self.app.log.error(str(error))
-            self.app.inform.emit('[ERROR] %s' % _("Could not load the file."))
-            self.ui.status_label.setText(str(error))
+            message = '%s: %s' % (filename, error)
+            self.app.inform.emit('[ERROR] %s' % message)
+            self.ui.status_label.setText(message)
             self._set_db_load_controls(False)
             return
 
@@ -2688,8 +2733,8 @@ class ToolsDB2(QtWidgets.QWidget):
         default_data = {key: deepcopy(value) for key, value in self.library_defaults.items()
                         if key.startswith(OPERATION_PREFIXES[target])}
         default_data.update(plot=True, tool_target=target, tol_min=0.0, tol_max=0.0,
-                            seg_x=_database_option(self.app, 'geometry_seg_x'),
-                            seg_y=_database_option(self.app, 'geometry_seg_y'))
+                            seg_x=app_option(self.app, 'geometry_seg_x', units=self.library_units),
+                            seg_y=app_option(self.app, 'geometry_seg_y', units=self.library_units))
 
         temp = []
         for k, v in self.db_tool_dict.items():
@@ -2864,8 +2909,9 @@ class ToolsDB2(QtWidgets.QWidget):
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load Tools DB file.")
             self.app.log.error(str(error))
-            self.app.inform.emit('[ERROR] %s' % _("Failed to load Tools DB file."))
-            self.ui.status_label.setText(str(error))
+            message = '%s: %s' % (filename, error)
+            self.app.inform.emit('[ERROR] %s' % message)
+            self.ui.status_label.setText(message)
             return False
 
         if replace and self.app.tools_db_changed_flag and not self.confirm_close():

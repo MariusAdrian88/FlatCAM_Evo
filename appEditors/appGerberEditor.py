@@ -1056,12 +1056,7 @@ class PoligonizeEditorGrb(ShapeToolEditorGrb):
         # MS: always return to the Select Tool if modifier key is not pressed
         # else return to the current tool
         key_modifier = QtWidgets.QApplication.keyboardModifiers()
-        if self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )) == 'Control':
+        if app_option(self.draw_app.app, 'global_mselect_key') == 'Control':
             modifier_to_use = Qt.KeyboardModifier.ControlModifier
         else:
             modifier_to_use = Qt.KeyboardModifier.ShiftModifier
@@ -2442,12 +2437,7 @@ class SimplifyEditorGrb(ShapeToolEditorGrb):
         else:
             mod_key = None
 
-        if mod_key == self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if mod_key == app_option(self.draw_app.app, 'global_mselect_key'):
             pass
         else:
             self.draw_app.selected = []
@@ -2463,12 +2453,7 @@ class SimplifyEditorGrb(ShapeToolEditorGrb):
         else:
             mod_key = None
 
-        if mod_key != self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if mod_key != app_option(self.draw_app.app, 'global_mselect_key'):
             self.draw_app.selected.clear()
 
         hit = self.draw_app.pick_at(point)
@@ -2647,13 +2632,7 @@ class MoveEditorGrb(ShapeToolEditorGrb):
 
         self.draw_app.app.jump_signal.connect(lambda x: self.draw_app.update_utility_geometry(data=x))
 
-        self.sel_limit = self.draw_app.app.options.get(
-            "gerber_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "gerber_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("gerber_editor_sel_limit")
-            )
-        )
+        self.sel_limit = app_option(self.draw_app.app, 'gerber_editor_sel_limit')
         self.selection_shape = self.selection_bbox()
 
     def set_origin(self, origin):
@@ -2877,13 +2856,7 @@ class EraserEditorGrb(ShapeToolEditorGrb):
 
         self.draw_app.app.jump_signal.connect(lambda x: self.draw_app.update_utility_geometry(data=x))
 
-        self.sel_limit = self.draw_app.app.options.get(
-            "gerber_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "gerber_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("gerber_editor_sel_limit")
-            )
-        )
+        self.sel_limit = app_option(self.draw_app.app, 'gerber_editor_sel_limit')
 
     def set_origin(self, origin):
         self.origin = origin
@@ -3108,12 +3081,7 @@ class SelectEditorGrb(QtCore.QObject, DrawTool):
         else:
             mod_key = None
 
-        if mod_key == self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if mod_key == app_option(self.draw_app.app, 'global_mselect_key'):
             pass
         else:
             self.draw_app.selected = []
@@ -3128,12 +3096,7 @@ class SelectEditorGrb(QtCore.QObject, DrawTool):
         else:
             mod_key = None
 
-        if mod_key != self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if mod_key != app_option(self.draw_app.app, 'global_mselect_key'):
             self.draw_app.selected.clear()
             self.sel_aperture.clear()
 
@@ -3335,20 +3298,8 @@ class ImportEditorGrb(QtCore.QObject, DrawTool):
 
             # Update cursor
             self.app.app_cursor.set_data(np.asarray([(x, y)]), symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                         edge_width=self.app.options.get(
-                                             "global_cursor_width",
-                                             self.app.defaults.get(
-                                                 "global_cursor_width",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_width")
-                                             )
-                                         ),
-                                         size=self.app.options.get(
-                                             "global_cursor_size",
-                                             self.app.defaults.get(
-                                                 "global_cursor_size",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_size")
-                                             )
-                                         ))
+                                         edge_width=app_option(self.app, 'global_cursor_width'),
+                                         size=app_option(self.app, 'global_cursor_size'))
 
         self.snap_x = x
         self.snap_y = y
@@ -3374,20 +3325,8 @@ class ImportEditorGrb(QtCore.QObject, DrawTool):
             dx = pos_canvas[0] - self.pos[0]
             if dx < 0:
                 self.app.draw_moving_selection_shape((self.pos[0], self.pos[1]), (x, y),
-                                                     color=self.app.options.get(
-                                                         "global_alt_sel_line",
-                                                         self.app.defaults.get(
-                                                             "global_alt_sel_line",
-                                                             self.app.defaults.factory_defaults.get("global_alt_sel_line")
-                                                         )
-                                                     ),
-                                                     face_color=self.app.options.get(
-                                                         'global_alt_sel_fill',
-                                                         self.app.defaults.get(
-                                                             'global_alt_sel_fill',
-                                                             self.app.defaults.factory_defaults.get('global_alt_sel_fill')
-                                                         )
-                                                     ))
+                                                     color=app_option(self.app, 'global_alt_sel_line'),
+                                                     face_color=app_option(self.app, 'global_alt_sel_fill'))
                 self.app.selection_type = False
             else:
                 self.app.draw_moving_selection_shape((self.pos[0], self.pos[1]), (x, y))
@@ -4345,50 +4284,14 @@ class AppGerberEditor(QtCore.QObject):
         # #############################################################################################################
         # Init appGUI
         # #############################################################################################################
-        self.ui.scale_factor_entry.set_value(self.app.options.get(
-            "gerber_editor_scale_f",
-            self.app.defaults.get(
-                "gerber_editor_scale_f",
-                self.app.defaults.factory_defaults.get("gerber_editor_scale_f")
-            )
-        ))
-        self.ui.ma_upper_threshold_entry.set_value(self.app.options.get(
-            "gerber_editor_ma_high",
-            self.app.defaults.get(
-                "gerber_editor_ma_high",
-                self.app.defaults.factory_defaults.get("gerber_editor_ma_high")
-            )
-        ))
-        self.ui.ma_lower_threshold_entry.set_value(self.app.options.get(
-            "gerber_editor_ma_low",
-            self.app.defaults.get(
-                "gerber_editor_ma_low",
-                self.app.defaults.factory_defaults.get("gerber_editor_ma_low")
-            )
-        ))
+        self.ui.scale_factor_entry.set_value(app_option(self.app, 'gerber_editor_scale_f'))
+        self.ui.ma_upper_threshold_entry.set_value(app_option(self.app, 'gerber_editor_ma_high'))
+        self.ui.ma_lower_threshold_entry.set_value(app_option(self.app, 'gerber_editor_ma_low'))
 
-        self.ui.apsize_entry.set_value(self.app.options.get(
-            "gerber_editor_newsize",
-            self.app.defaults.get(
-                "gerber_editor_newsize",
-                self.app.defaults.factory_defaults.get("gerber_editor_newsize")
-            )
-        ))
-        self.ui.aptype_cb.set_value(self.app.options.get(
-            "gerber_editor_newtype",
-            self.app.defaults.get(
-                "gerber_editor_newtype",
-                self.app.defaults.factory_defaults.get("gerber_editor_newtype")
-            )
-        ))
+        self.ui.apsize_entry.set_value(app_option(self.app, 'gerber_editor_newsize'))
+        self.ui.aptype_cb.set_value(app_option(self.app, 'gerber_editor_newtype'))
         try:
-            width, height = safe_eval(str(self.app.options.get(
-                "gerber_editor_newdim",
-                self.app.defaults.get(
-                    "gerber_editor_newdim",
-                    self.app.defaults.factory_defaults.get("gerber_editor_newdim")
-                )
-            )))
+            width, height = safe_eval(str(app_option(self.app, 'gerber_editor_newdim')))
         except (TypeError, ValueError):
             width, height = 0.0, 0.0
         self.ui.apdim_entry.set_value(width)
@@ -4396,48 +4299,12 @@ class AppGerberEditor(QtCore.QObject):
 
         # PAD Array
         self.last_parray_type = 'linear'
-        self.last_parray_size = int(self.app.options.get(
-            'gerber_editor_array_size',
-            self.app.defaults.get(
-                'gerber_editor_array_size',
-                self.app.defaults.factory_defaults.get('gerber_editor_array_size')
-            )
-        ))
-        self.last_parray_lin_dir = self.app.options.get(
-            'gerber_editor_lin_dir',
-            self.app.defaults.get(
-                'gerber_editor_lin_dir',
-                self.app.defaults.factory_defaults.get('gerber_editor_lin_dir')
-            )
-        )
-        self.last_parray_circ_dir = self.app.options.get(
-            'gerber_editor_circ_dir',
-            self.app.defaults.get(
-                'gerber_editor_circ_dir',
-                self.app.defaults.factory_defaults.get('gerber_editor_circ_dir')
-            )
-        )
-        self.last_parray_pitch = float(self.app.options.get(
-            'gerber_editor_lin_pitch',
-            self.app.defaults.get(
-                'gerber_editor_lin_pitch',
-                self.app.defaults.factory_defaults.get('gerber_editor_lin_pitch')
-            )
-        ))
-        self.last_parray_lin_angle = float(self.app.options.get(
-            'gerber_editor_lin_angle',
-            self.app.defaults.get(
-                'gerber_editor_lin_angle',
-                self.app.defaults.factory_defaults.get('gerber_editor_lin_angle')
-            )
-        ))
-        self.last_parray_circ_angle = float(self.app.options.get(
-            'gerber_editor_circ_angle',
-            self.app.defaults.get(
-                'gerber_editor_circ_angle',
-                self.app.defaults.factory_defaults.get('gerber_editor_circ_angle')
-            )
-        ))
+        self.last_parray_size = int(app_option(self.app, 'gerber_editor_array_size'))
+        self.last_parray_lin_dir = app_option(self.app, 'gerber_editor_lin_dir')
+        self.last_parray_circ_dir = app_option(self.app, 'gerber_editor_circ_dir')
+        self.last_parray_pitch = float(app_option(self.app, 'gerber_editor_lin_pitch'))
+        self.last_parray_lin_angle = float(app_option(self.app, 'gerber_editor_lin_angle'))
+        self.last_parray_circ_angle = float(app_option(self.app, 'gerber_editor_circ_angle'))
         self.last_parray_radius = 0.0
 
         self.ui.geo_coords_entry.setText('')
@@ -4445,13 +4312,7 @@ class AppGerberEditor(QtCore.QObject):
         self.ui.geo_zoom.set_value(False)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            self.app.defaults.get(
-                "global_app_level",
-                self.app.defaults.factory_defaults.get("global_app_level")
-            )
-        )
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
     def build_ui(self, first_run=None):
@@ -4611,13 +4472,7 @@ class AppGerberEditor(QtCore.QObject):
             self.ui.apcode_entry.set_value(max(self.tid2apcode.values()) + 1)
         except ValueError:
             # this means that the edited object has no apertures, so we start with 10 (Gerber specifications)
-            self.ui.apcode_entry.set_value(self.app.options.get(
-                "gerber_editor_newcode",
-                self.app.defaults.get(
-                    "gerber_editor_newcode",
-                    self.app.defaults.factory_defaults.get("gerber_editor_newcode")
-                )
-            ))
+            self.ui.apcode_entry.set_value(app_option(self.app, 'gerber_editor_newcode'))
 
     @gerber_operation(_('Add aperture'))
     def on_aperture_add(self, apcode=None):
@@ -5549,13 +5404,7 @@ class AppGerberEditor(QtCore.QObject):
         pending = self.history.reserve()
         source = self.gerber_obj
         # read at each open: 0 loads an object with clear features as regions, 1 keeps its apertures
-        load_mode = self.app.options.get(
-            "gerber_editor_load",
-            self.app.defaults.get(
-                "gerber_editor_load",
-                self.app.defaults.factory_defaults.get("gerber_editor_load")
-            )
-        )
+        load_mode = app_option(self.app, 'gerber_editor_load')
         def load():
             result = {'pending': pending, 'native': False}
             with self.app.proc_container.new('%s ...' % _("Loading")):
@@ -6437,12 +6286,7 @@ class AppGerberEditor(QtCore.QObject):
             return 'fail'
         # log.debug("AppGerberEditor.on_row_selected() --> %s" % str(inspect.stack()[1][3]))
         key_modifier = QtWidgets.QApplication.keyboardModifiers()
-        if self.app.options.get(
-                "global_mselect_key",
-                self.app.defaults.get(
-                    "global_mselect_key",
-                    self.app.defaults.factory_defaults.get("global_mselect_key")
-                )) == 'Control':
+        if app_option(self.app, 'global_mselect_key') == 'Control':
             modifier_to_use = Qt.KeyboardModifier.ControlModifier
         else:
             modifier_to_use = Qt.KeyboardModifier.ShiftModifier
@@ -7256,13 +7100,7 @@ class AppGerberEditor(QtCore.QObject):
                 if modifiers == QtCore.Qt.KeyboardModifier.ShiftModifier and \
                         not isinstance(self.active_tool, ChainSelectEditorGrb):  # Shift adds to the chain
                     self.app.clipboard.setText(
-                        self.app.options.get(
-                            "global_point_clipboard_format",
-                            self.app.defaults.get(
-                                "global_point_clipboard_format",
-                                self.app.defaults.factory_defaults.get("global_point_clipboard_format")
-                            )
-                        ) %
+                        app_option(self.app, 'global_point_clipboard_format') %
                         (self.decimals, snapped_pos[0], self.decimals, snapped_pos[1])
                     )
                     self.app.inform.emit('[success] %s' % _("Copied to clipboard."))
@@ -7283,12 +7121,7 @@ class AppGerberEditor(QtCore.QObject):
                     # MS: always return to the Select Tool if modifier key is not pressed
                     # else return to the current tool
                     key_modifier = QtWidgets.QApplication.keyboardModifiers()
-                    if self.app.options.get(
-                            "global_mselect_key",
-                            self.app.defaults.get(
-                                "global_mselect_key",
-                                self.app.defaults.factory_defaults.get("global_mselect_key")
-                            )) == 'Control':
+                    if app_option(self.app, 'global_mselect_key') == 'Control':
                         modifier_to_use = Qt.KeyboardModifier.ControlModifier
                     else:
                         modifier_to_use = Qt.KeyboardModifier.ShiftModifier
@@ -7383,19 +7216,9 @@ class AppGerberEditor(QtCore.QObject):
                                     self.select_tool(self.active_tool.name)
                                 else:
                                     key_modifier = QtWidgets.QApplication.keyboardModifiers()
-                                    if (self.app.options.get(
-                                            "global_mselect_key",
-                                            self.app.defaults.get(
-                                                "global_mselect_key",
-                                                self.app.defaults.factory_defaults.get("global_mselect_key")
-                                            )) == 'Control' and
+                                    if (app_option(self.app, 'global_mselect_key') == 'Control' and
                                         key_modifier == Qt.KeyboardModifier.ControlModifier) or \
-                                            (self.app.options.get(
-                                                "global_mselect_key",
-                                                self.app.defaults.get(
-                                                    "global_mselect_key",
-                                                    self.app.defaults.factory_defaults.get("global_mselect_key")
-                                                )) == 'Shift' and
+                                            (app_option(self.app, 'global_mselect_key') == 'Shift' and
                                              key_modifier == Qt.KeyboardModifier.ShiftModifier):
 
                                         self.select_tool(self.active_tool.name)
@@ -7444,12 +7267,7 @@ class AppGerberEditor(QtCore.QObject):
         tree, refs = self.get_pick_index()
         # A dict preserves selection order and avoids repeated searches/removals in a growing list.
         selected = dict.fromkeys(self.selected)
-        toggle = self.key == self.app.options.get(
-            "global_mselect_key",
-            self.app.defaults.get(
-                "global_mselect_key",
-                self.app.defaults.factory_defaults.get("global_mselect_key")
-            ))
+        toggle = self.key == app_option(self.app, 'global_mselect_key')
         if tree is not None:
             predicate = 'contains' if sel_type is True else 'intersects'
             candidates = tree.query(poly_selection, predicate=predicate)
@@ -7558,20 +7376,8 @@ class AppGerberEditor(QtCore.QObject):
 
             # Update cursor
             self.app.app_cursor.set_data(np.asarray([(snap_x, snap_y)]), symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                         edge_width=self.app.options.get(
-                                             "global_cursor_width",
-                                             self.app.defaults.get(
-                                                 "global_cursor_width",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_width")
-                                             )
-                                         ),
-                                         size=self.app.options.get(
-                                             "global_cursor_size",
-                                             self.app.defaults.get(
-                                                 "global_cursor_size",
-                                                 self.app.defaults.factory_defaults.get("global_cursor_size")
-                                             )
-                                         ))
+                                         edge_width=app_option(self.app, 'global_cursor_width'),
+                                         size=app_option(self.app, 'global_cursor_size'))
 
         self.snap_x = x
         self.snap_y = y
@@ -7629,20 +7435,8 @@ class AppGerberEditor(QtCore.QObject):
                 dx = pos_canvas[0] - self.pos[0]
                 if dx < 0:
                     self.app.draw_moving_selection_shape((self.pos[0], self.pos[1]), (x, y),
-                                                         color=self.app.options.get(
-                                                             "global_alt_sel_line",
-                                                             self.app.defaults.get(
-                                                                 "global_alt_sel_line",
-                                                                 self.app.defaults.factory_defaults.get("global_alt_sel_line")
-                                                             )
-                                                         ),
-                                                         face_color=self.app.options.get(
-                                                             'global_alt_sel_fill',
-                                                             self.app.defaults.get(
-                                                                 'global_alt_sel_fill',
-                                                                 self.app.defaults.factory_defaults.get('global_alt_sel_fill')
-                                                             )
-                                                         ))
+                                                         color=app_option(self.app, 'global_alt_sel_line'),
+                                                         face_color=app_option(self.app, 'global_alt_sel_fill'))
                     self.app.selection_type = False
                 else:
                     self.app.draw_moving_selection_shape((self.pos[0], self.pos[1]), (x, y))
@@ -7688,33 +7482,16 @@ class AppGerberEditor(QtCore.QObject):
         self.tool_shape.redraw()
 
     def get_draw_color(self):
-        orig_color = self.app.options.get(
-            "global_draw_color",
-            self.app.defaults.get(
-                "global_draw_color",
-                self.app.defaults.factory_defaults.get("global_draw_color")
-            )
-        )
+        orig_color = app_option(self.app, 'global_draw_color')
 
-        if self.app.options.get(
-                'global_theme',
-                self.app.defaults.get(
-                    'global_theme',
-                    self.app.defaults.factory_defaults.get('global_theme')
-                )) in ['default', 'light']:
+        if app_option(self.app, 'global_theme') in ['default', 'light']:
             return orig_color
 
         # in the "dark" theme we invert the color
         return invert_hex_color(orig_color)
 
     def get_sel_color(self):
-        return self.app.options.get(
-            'global_sel_draw_color',
-            self.app.defaults.get(
-                'global_sel_draw_color',
-                self.app.defaults.factory_defaults.get('global_sel_draw_color')
-            )
-        )
+        return app_option(self.app, 'global_sel_draw_color')
 
     def plot_selection(self):
         """Update selection colors without rebuilding the unchanged geometry buffers."""
@@ -8360,13 +8137,7 @@ class AppGerberEditor(QtCore.QObject):
 
         if text:
             self.ma_annotation.set(text=text, pos=position, visible=True,
-                                   font_size=self.app.options.get(
-                                       "cncjob_annotation_fontsize",
-                                       self.app.defaults.get(
-                                           "cncjob_annotation_fontsize",
-                                           self.app.defaults.factory_defaults.get("cncjob_annotation_fontsize")
-                                       )
-                                   ),
+                                   font_size=app_option(self.app, 'cncjob_annotation_fontsize'),
                                    color='#000000FF')
             self.app.inform.emit('[success] %s' % _("Polygons marked."))
         else:

@@ -6,6 +6,7 @@
 # ###########################################################
 
 from PyQt6 import QtGui, QtWidgets, QtCore
+from camlib import app_option
 from PyQt6.QtCore import Qt
 
 from copy import copy
@@ -83,7 +84,7 @@ class AppCanvasEvents(QtCore.QObject):
         """
 
         event_pos = event.pos
-        pan_button = 2 if self.options.get("global_pan_button", self.defaults.get("global_pan_button", '2')) == '2' else 3
+        pan_button = 2 if app_option(self, 'global_pan_button', '2') == '2' else 3
         self.app.event_is_dragging = self.app.mouse_down
 
         # So it can receive key presses but not when the Tcl Shell is active
@@ -123,8 +124,8 @@ class AppCanvasEvents(QtCore.QObject):
                 self.app.app_cursor.set_data(
                     np.asarray([(pos[0], pos[1])]),
                     symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                    edge_width=self.options.get("global_cursor_width", self.defaults.get("global_cursor_width", 2)),
-                    size=self.options.get("global_cursor_size", self.defaults.get("global_cursor_size", 20))
+                    edge_width=app_option(self, 'global_cursor_width', 2),
+                    size=app_option(self, 'global_cursor_size', 20)
                 )
             else:
                 pos = (pos_canvas[0], pos_canvas[1])
@@ -137,7 +138,7 @@ class AppCanvasEvents(QtCore.QObject):
 
             self.app.mouse_pos = [pos[0], pos[1]]
 
-            if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is False:
+            if app_option(self, 'global_selection_shape', True) is False:
                 self.app.selection_type = None
                 return
 
@@ -169,8 +170,8 @@ class AppCanvasEvents(QtCore.QObject):
                     self.draw_moving_selection_shape(
                         self.app.mouse_click_pos,
                         self.app.mouse_pos,
-                        color=self.options.get('global_alt_sel_line', self.defaults.get('global_alt_sel_line', '#006E20BF')),
-                        face_color=self.options.get('global_alt_sel_fill', self.defaults.get('global_alt_sel_fill', '#BBF268BF'))
+                        color=app_option(self, 'global_alt_sel_line', '#006E20BF'),
+                        face_color=app_option(self, 'global_alt_sel_fill', '#BBF268BF')
                     )
                 else:
                     self.draw_moving_selection_shape(
@@ -181,7 +182,7 @@ class AppCanvasEvents(QtCore.QObject):
                 self.app.selection_type = not is_alt_selection  # True for regular selection, False for alt selection
 
             # hover effect - enabled in Preferences -> General -> appGUI Settings
-            if self.options.get('global_hover_shape', self.defaults.get('global_hover_shape', False)):
+            if app_option(self, 'global_hover_shape', False):
                 selected = self.app.collection.get_selected()
                 for obj in self.app.collection.get_list():
                     try:
@@ -308,7 +309,7 @@ class AppCanvasEvents(QtCore.QObject):
 
             try:
                 if self.app.command_active is None:
-                    if mod_key == self.options.get("global_mselect_key", self.defaults.get("global_mselect_key", 'Control')):
+                    if mod_key == app_option(self, 'global_mselect_key', 'Control'):
                         # If the modifier key is pressed when the LMB is clicked then if the object is selected it will
                         # deselect, and if it's not selected then it will be selected
                         self.select_objects(key='multisel')
@@ -342,7 +343,7 @@ class AppCanvasEvents(QtCore.QObject):
             # do not auto open the Project Tab
             self.app.click_noproject = True
 
-            self.app.clipboard.setText(self.options.get("global_point_clipboard_format", self.defaults.get("global_point_clipboard_format", "(%.*f, %.*f)")) %
+            self.app.clipboard.setText(app_option(self, 'global_point_clipboard_format', '(%.*f, %.*f)') %
                                    (self.app.decimals, position[0], self.app.decimals, position[1]))
             self.inform.emit('[success] %s' % _("Copied to clipboard."))
         elif modifiers == ctrl_shift_mod:
@@ -459,7 +460,7 @@ class AppCanvasEvents(QtCore.QObject):
 
         for idx in sel_obj_list:
             sel_obj = collection_list[idx]
-            if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)):
+            if app_option(self, 'global_selection_shape', True):
                 self.draw_selection_shape(sel_obj)
 
         # make all objects inactive
@@ -514,7 +515,7 @@ class AppCanvasEvents(QtCore.QObject):
                         curr_sel_obj = self.app.collection.get_active()
 
                         # create the selection box around the selected object
-                        if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is True:
+                        if app_option(self, 'global_selection_shape', True) is True:
                             self.draw_selection_shape(curr_sel_obj)
                             curr_sel_obj.selection_shape_drawn = True
                     elif curr_sel_obj.obj_options['name'] not in self.app.objects_under_the_click_list:
@@ -525,12 +526,12 @@ class AppCanvasEvents(QtCore.QObject):
                         self.app.collection.set_active(self.app.objects_under_the_click_list[0])
                         curr_sel_obj = self.app.collection.get_active()
                         # create the selection box around the selected object
-                        if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is True:
+                        if app_option(self, 'global_selection_shape', True) is True:
                             self.draw_selection_shape(curr_sel_obj)
                             curr_sel_obj.selection_shape_drawn = True
                         self.selected_message(curr_sel_obj=curr_sel_obj)
                     elif curr_sel_obj.selection_shape_drawn is False:
-                        if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is True:
+                        if app_option(self, 'global_selection_shape', True) is True:
                             self.draw_selection_shape(curr_sel_obj)
                             curr_sel_obj.selection_shape_drawn = True
                     else:
@@ -568,7 +569,7 @@ class AppCanvasEvents(QtCore.QObject):
                     curr_sel_obj.selection_shape_drawn = False
 
                     # create the selection box around the selected object
-                    if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is True:
+                    if app_option(self, 'global_selection_shape', True) is True:
                         self.draw_selection_shape(curr_sel_obj)
                         curr_sel_obj.selection_shape_drawn = True
                     self.selected_message(curr_sel_obj=curr_sel_obj)
@@ -716,8 +717,8 @@ class AppCanvasEvents(QtCore.QObject):
             face = color[:-2] + str(hex(int(0.2 * 255)))[2:]
             outline = color[:-2] + str(hex(int(0.8 * 255)))[2:]
         else:
-            face = self.options.get('global_sel_fill', self.defaults.get('global_sel_fill', '#a5a5ffbf'))[:-2] + str(hex(int(0.2 * 255)))[2:]
-            outline = self.options.get('global_sel_line', self.defaults.get('global_sel_line', '#0000ffbf'))
+            face = app_option(self, 'global_sel_fill', '#a5a5ffbf')[:-2] + str(hex(int(0.2 * 255)))[2:]
+            outline = app_option(self, 'global_sel_line', '#0000ffbf')
 
         if hasattr(self.app.hover_shapes, 'add_hover'):
             bounds = tuple(float(sel_obj.obj_options[key]) for key in ('xmin', 'ymin', 'xmax', 'ymax'))
@@ -787,15 +788,15 @@ class AppCanvasEvents(QtCore.QObject):
         if b_sel_rect is None or b_sel_rect.is_empty or not b_sel_rect.is_valid:
             b_sel_rect = sel_rect
 
-        if self.options.get('global_selection_shape_as_line', self.defaults.get('global_selection_shape_as_line', False)) is True:
+        if app_option(self, 'global_selection_shape_as_line', False) is True:
             b_sel_rect = b_sel_rect.exterior
 
         if color:
             face = color[:-2] + str(hex(int(0.2 * 255)))[2:]
             outline = color[:-2] + str(hex(int(0.8 * 255)))[2:]
         else:
-            face = self.options.get('global_sel_fill', self.defaults.get('global_sel_fill', '#a5a5ffbf'))[:-2] + str(hex(int(0.2 * 255)))[2:]
-            outline = self.options.get('global_sel_line', self.defaults.get('global_sel_line', '#0000ffbf'))[:-2] + str(hex(int(0.8 * 255)))[2:]
+            face = app_option(self, 'global_sel_fill', '#a5a5ffbf')[:-2] + str(hex(int(0.2 * 255)))[2:]
+            outline = app_option(self, 'global_sel_line', '#0000ffbf')[:-2] + str(hex(int(0.8 * 255)))[2:]
 
         self.app.sel_objects_list.append(
             self.app.sel_shapes.add(b_sel_rect, color=outline, face_color=face, update=True, layer=0, tolerance=None)
@@ -814,12 +815,12 @@ class AppCanvasEvents(QtCore.QObject):
         if 'color' in kwargs:
             color = kwargs['color']
         else:
-            color = self.options.get('global_sel_line', self.defaults.get('global_sel_line', '#0000ffbf'))
+            color = app_option(self, 'global_sel_line', '#0000ffbf')
 
         if 'face_color' in kwargs:
             face_color = kwargs['face_color']
         else:
-            face_color = self.options.get('global_sel_fill', self.defaults.get('global_sel_fill', '#a5a5ffbf'))
+            face_color = app_option(self, 'global_sel_fill', '#a5a5ffbf')
 
         if 'face_alpha' in kwargs:
             face_alpha = kwargs['face_alpha']

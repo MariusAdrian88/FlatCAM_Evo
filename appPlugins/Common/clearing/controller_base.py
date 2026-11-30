@@ -40,6 +40,7 @@ import appTranslation as fcTranslate
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
 from camlib import deepcopy_keep_geometry
+from appPlugins.Common.clearing.params import clearing_diameter, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.zones import ZonePanel
 
@@ -58,6 +59,53 @@ def signals_blocked(obj):
         yield
     finally:
         obj.blockSignals(False)
+
+
+def table_record(panel, defaults, diameter, target, match=None):
+    """Construct the actual stored row, including the database cutter's physical size."""
+    data = dict(defaults)
+    options = getattr(panel.app, 'options', {})
+    for key in data:
+        if key.startswith('tools_') and key in options:
+            data[key] = options[key]
+    candidate = {'tooldia': diameter, 'solid_geometry': []}
+    if match is not None:
+        candidate['tooldia'] = clearing_diameter(panel.app, match['tooldia'])
+        prefix = 'tools_paint_' if target == 4 else 'tools_ncc_'
+        data.update({k: v for k, v in match['data'].items() if not k.startswith('tools_') or
+                     k.startswith((prefix, 'tools_mill_'))})
+        for key in ('plated', 'attributes'):
+            if key in match:
+                candidate[key] = deepcopy(match[key])
+        if target == 4 and 'tools_mill_offset_type' in data:
+            candidate.update(offset=data['tools_mill_offset_type'], offset_value=data.get('tools_mill_offset_value', 0))
+    candidate['data'] = deepcopy(project_tool_data(data))
+    return candidate
+
+
+def edited_record(panel, rows, uid, diameter, target, lookup):
+    """Resolve the replacement before touching the table. Re-entering the size keeps custom settings."""
+    from camlib import project_units
+    current = rows[uid]
+    if clearing_diameter(panel.app, current['tooldia']) == diameter:
+        return current
+    try:
+        matches = lookup(panel.app.tools_database_path(), panel.app.options, target=target,
+                         diameter=diameter, units=project_units(panel.app))
+    except (OSError, TypeError, ValueError):
+        matches = {}
+    if len(matches) > 1:
+        panel.app.inform.emit('[WARNING_NOTCL] %s' % _("Multiple tools for one tool diameter found in Tools Database."))
+        return None
+    candidate = table_record(panel, getattr(panel, 'default_data', current['data']), diameter, target,
+                             next(iter(matches.values()), None))
+    if candidate['tooldia'] is None:
+        panel.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
+        return None
+    if duplicate_row(panel.app, rows, candidate, uid):
+        panel.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. New diameter value is already in the Tool Table."))
+        return None
+    return candidate
 
 
 class ClearingToolBase(AppTool):

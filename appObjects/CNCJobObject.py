@@ -1312,6 +1312,9 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         include_footer = getattr(pp, 'include_footer', False)
 
         gcode = glob_gcode if glob_gcode else ''.join(tool.get('gcode') or '' for tool in self.tools.values())
+        if not gcode and not glob_gcode:
+            # a native job whose moves live only in the job body (no per-tool text) still exports them
+            gcode = self.gcode or ''
 
         if include_header is False:
             # g = sstart_code + '\n' + preamble + '\n' + gcode + '\n' + postamble
@@ -1793,7 +1796,12 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             for key, source_key in position_keys.items():
                 exact_positions[key] = convert_dimension(source_key, 'point', getattr(self, key), exact_factor)
             for uid, tool in self.tools.items():
-                exact_tools[uid] = (exact_dimensions(tool), exact_dimensions(tool.get('data', {})))
+                data = tool.get('data', {})
+                data_values = exact_dimensions(data)
+                for key in param_list:
+                    if key in data:
+                        data_values[key] = convert_dimension(key, 'length', data[key], exact_factor)
+                exact_tools[uid] = (exact_dimensions(tool), data_values)
 
         factor = CNCjob.convert_units(self, units, exact=True) if exact else CNCjob.convert_units(self, units)
         self.obj_options["tooldia"] = float(self.obj_options["tooldia"]) * factor
@@ -1855,14 +1863,10 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                     tool_dia_copy[dia_key] = dia_value
                 if dia_key == 'data':
                     for data_key, data_value in dia_value.items():
-                        # convert the form fields that are convertible
-                        for param in param_list:
-                            if data_key == param and (exact or data_value is not None):
-                                data_copy[data_key] = (convert_dimension(data_key, 'length', data_value, factor)
-                                                       if exact else data_value * factor)
-                        # copy the other dict entries that are not convertible
-                        if data_key not in param_list:
+                        if exact or data_key not in param_list:
                             data_copy[data_key] = data_value
+                        elif data_value is not None:
+                            data_copy[data_key] = data_value * factor
                     tool_dia_copy[dia_key] = deepcopy(data_copy)
                     data_copy.clear()
 

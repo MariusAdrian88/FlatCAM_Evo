@@ -80,18 +80,8 @@ class PaintOptionsTool(AppToolEditor):
         # Init appGUI
         self.ui.painttooldia_entry.set_value(app_option(self.app, 'tools_paint_tooldia') or 0.0)
 
-        if self.app.options.get(
-                "tools_paint_overlap",
-                self.app.defaults.get(
-                    "tools_paint_overlap",
-                    self.app.defaults.factory_defaults.get("tools_paint_overlap")
-                )):
-            self.ui.paintoverlap_entry.set_value(self.app.options.get(
-                "tools_paint_overlap",
-                self.app.defaults.get(
-                    "tools_paint_overlap",
-                    self.app.defaults.factory_defaults.get("tools_paint_overlap")
-                )))
+        if app_option(self.app, 'tools_paint_overlap'):
+            self.ui.paintoverlap_entry.set_value(app_option(self.app, 'tools_paint_overlap'))
         else:
             self.ui.paintoverlap_entry.set_value(0.0)
 
@@ -99,12 +89,7 @@ class PaintOptionsTool(AppToolEditor):
 
         # the preference is the index of the method in the Preferences list (Standard, Seed, Lines, Laser_lines,
         # Combo); the first three are the items here, the others are not in the editor and use Standard
-        method = self.app.options.get(
-            "tools_paint_method",
-            self.app.defaults.get(
-                "tools_paint_method",
-                self.app.defaults.factory_defaults.get("tools_paint_method")
-            ))
+        method = app_option(self.app, 'tools_paint_method')
         try:
             method_idx = int(method)
         except (TypeError, ValueError):
@@ -113,33 +98,13 @@ class PaintOptionsTool(AppToolEditor):
             method_idx = 0
         self.ui.paintmethod_combo.setCurrentIndex(method_idx)
 
-        if self.app.options.get(
-                "tools_paint_connect",
-                self.app.defaults.get(
-                    "tools_paint_connect",
-                    self.app.defaults.factory_defaults.get("tools_paint_connect")
-                )):
-            self.ui.pathconnect_cb.set_value(self.app.options.get(
-                "tools_paint_connect",
-                self.app.defaults.get(
-                    "tools_paint_connect",
-                    self.app.defaults.factory_defaults.get("tools_paint_connect")
-                )))
+        if app_option(self.app, 'tools_paint_connect'):
+            self.ui.pathconnect_cb.set_value(app_option(self.app, 'tools_paint_connect'))
         else:
             self.ui.pathconnect_cb.set_value(False)
 
-        if self.app.options.get(
-                "tools_paint_contour",
-                self.app.defaults.get(
-                    "tools_paint_contour",
-                    self.app.defaults.factory_defaults.get("tools_paint_contour")
-                )):
-            self.ui.paintcontour_cb.set_value(self.app.options.get(
-                "tools_paint_contour",
-                self.app.defaults.get(
-                    "tools_paint_contour",
-                    self.app.defaults.factory_defaults.get("tools_paint_contour")
-                )))
+        if app_option(self.app, 'tools_paint_contour'):
+            self.ui.paintcontour_cb.set_value(app_option(self.app, 'tools_paint_contour'))
         else:
             self.ui.paintcontour_cb.set_value(False)
 

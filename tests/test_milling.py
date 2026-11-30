@@ -1153,7 +1153,7 @@ def plugin(objects, **options):
     milling = QtMilling()
     vars(milling).update(vars(harness))
     app = milling.app
-    app.app_units = 'MM'
+    app.app_units = options.get('units', 'MM')
     app.resource_location = os.path.abspath('assets/resources')
     app.proj_selection_changed = MagicMock()
     app.exc_areas = MagicMock(exclusion_areas_storage=[], travel_coordinates=lambda **kw: [(None, kw['end_point'])])
@@ -1235,7 +1235,7 @@ def test_form_edit_goes_to_the_target_only():
     assert form_values(milling, ['tools_mill_endz']) == {'tools_mill_endz': 20.0}
     assert generate(milling).pp_geometry_name == 'GRBL_laser'
 
-def tools_milling(n_tools=2, diameters=None):
+def tools_milling(n_tools=2, diameters=None, units='MM'):
     """The plugin with one Geometry target of n tools; the table shows them."""
     tools = {}
     for uid in range(1, n_tools + 1):
@@ -1246,7 +1246,7 @@ def tools_milling(n_tools=2, diameters=None):
     obj.tools = tools
     obj.build_ui = lambda: None
     obj.ser_attrs = []
-    milling = plugin({'A': obj})
+    milling = plugin({'A': obj}, units=units)
     milling.build_ui_sig = SimpleNamespace(emit=milling.build_ui)
     milling.default_data = dict(MILL_OPTIONS, tools_mill_tooldia=1.0)
     milling.app.plot_all = lambda *a, **k: None
@@ -1419,3 +1419,122 @@ def test_machine_profile_none_leaves_the_milling_gcode_and_job_options_unchanged
     __, named_none = _profile_run(tmp_path, global_machine_profile='None')
     assert named_none.source_file == plain.source_file
     assert 'machine_profile' not in named_none.obj_options
+
+def test_milling_unchanged_edit_and_project_unit_candidates(tmp_path, subtests):
+    milling, obj = tools_milling(1)
+    obj.tools[1]['tooldia'] = 0.123456789
+    obj.tools[1]['data']['tools_mill_tooldia'] = 0.123456789
+    milling.build_ui()
+
+    table = milling.ui.tools_table_mill_geo
+    dia_item = table.item(0, 1)
+    # the table shows the diameter rounded to 4 decimals
+    assert dia_item.text() == '0.1235'
+
+    # an edit that leaves the displayed value as it is must not truncate the stored diameter
+    milling._on_tool_edit(dia_item)
+    assert obj.tools[1]['tooldia'] == 0.123456789
+
+    for dia in (0.12345, 0.12346, 0.00004):
+        milling._on_tool_default_add(dia=dia)
+    assert [record['tooldia'] for record in obj.tools.values()] == [0.123456789, 0.1235]
+
+    for units, library, dia in [('MM', 'IN', 0.0039375), ('IN', 'MM', 0.1)]:
+        with subtests.test(library=library, project=units):
+            _check_library_diameter_through_search_pick_and_edit(tmp_path, units, library, dia)
+
+def _check_library_diameter_through_search_pick_and_edit(tmp_path, units, library, dia):
+    from PyQt6 import QtCore, QtTest
+    from appDatabase import write_tools_database, load_tools_database
+    from unittest.mock import MagicMock
+    milling, obj = tools_milling(1, units=units)
+    milling.app.inform = MagicMock()
+    milling.units = milling.app.app_units = units
+    path = str(tmp_path / 'tools.json')
+    milling.app.tools_database_path = lambda: path
+    write_tools_database(path, {'1': {'name': 'fine', 'tooldia': dia, 'data': {
+        'tool_target': 1, 'tools_mill_cutz': -0.2, 'tol_min': dia - 0.0001, 'tol_max': dia + 0.0001}}}, units=library)
+    picked = next(iter(load_tools_database(path, milling.app.options, target=1, units=units).values()))
+    expected = round(picked['tooldia'], 4) if units == 'MM' else picked['tooldia']
+    entry = milling.ui.addtool_entry
+    entry.selectAll()
+    QtTest.QTest.keyClicks(entry, f'{expected:.16f}')
+    entry.interpretText()
+    milling.on_tool_add()
+    milling.on_tool_add()
+    assert list(obj.tools) == [1, 2]
+    milling.on_tool_from_db_inserted(picked)
+    milling.on_tool_from_db_inserted(picked)
+    job = generate(milling)
+    # The picker imports the whole DB record; search imports only the milling settings.
+    assert list(obj.tools) == [1, 2, 3]
+    assert obj.tools[2]['tooldia'] == expected
+    assert job.tools[2]['data']['tools_mill_tooldia'] == expected
+    assert job.tools[2]['data']['tools_mill_cutz'] == picked['data']['tools_mill_cutz']
+    table = milling.ui.tools_table_mill_geo
+    table.selectRow(1)
+    table.editItem(table.item(1, 1))
+    editor = table.findChild(QtWidgets.QLineEdit)
+    editor.selectAll()
+    QtTest.QTest.keyClicks(editor, '0.000012345')
+    QtTest.QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+    QtWidgets.QApplication.processEvents()
+    assert generate(milling).tools[2]['data']['tools_mill_tooldia'] == (expected if units == 'MM' else 0.000012345)
+
+
+def test_milling_equal_size_db_candidate_and_selected_outputs(tmp_path):
+    from appDatabase import write_tools_database
+    from functools import partial
+    milling, obj = tools_milling(1)
+    obj.tools[1]['tooldia'] = obj.tools[1]['data']['tools_mill_tooldia'] = 0.8
+    path = str(tmp_path / 'fine.json')
+    milling.app.tools_database_path = lambda: path
+    write_tools_database(path, {'1': {'name': 'fine', 'tooldia': 0.8, 'data': {
+        'tool_target': 1, 'tools_mill_cutz': -0.22, 'tol_min': 0, 'tol_max': 0}}}, units='MM')
+    milling.on_tool_add(dia=0.80004)
+    milling.on_tool_add(dia=0.80004)
+    assert [record['tooldia'] for record in obj.tools.values()] == [0.8, 0.8]
+    milling.generate_cnc_job_handler = partial(milling.generate_cnc_job_handler, use_thread=False, plot=False)
+    for selected in ([2], [2, 1]):
+        if len(selected) == 2:
+            obj.tools = dict(reversed(obj.tools.items()))
+            milling.build_ui()
+        table = milling.ui.tools_table_mill_geo
+        select_rows(milling, [r for r in range(table.rowCount()) if int(table.item(r, 3).text()) in selected])
+        milling.on_generate_cnc_from_geo()
+        job = milling.jobs[-1]
+        assert list(job.tools) == job.used_tools == selected
+        assert job.tools[2]['data']['tools_mill_cutz'] == -0.22
+
+
+def test_geometry_merge_fuses_equivalent_diameters_but_keeps_operations_apart():
+    from math import nextafter
+    from appObjects.GeometryObject import GeometryObject
+
+    app = make_app()
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        first, second, other_setting, other_type, other_shape, result = [
+            GeometryObject(name, app) for name in
+            ('first', 'second', 'setting', 'type', 'shape', 'result')]
+
+    data = deepcopy(MILL_OPTIONS)
+    data.update(tools_mill_job_type=0, tools_mill_tool_shape=0)
+    dia = 0.1
+    near = nextafter(dia, 1.0)
+
+    def record(tooldia, **changes):
+        return {'tooldia': tooldia, 'data': dict(data, **changes),
+                'solid_geometry': [LineString([(0, 0), (1, 0)])]}
+
+    first.tools = {1: record(dia)}
+    second.tools = {1: record(near)}
+    other_setting.tools = {1: record(dia, tools_mill_cutz=-2.0)}
+    other_type.tools = {1: record(dia, tools_mill_job_type=1)}
+    other_shape.tools = {1: record(dia, tools_mill_tool_shape=5)}
+
+    GeometryObject.merge([first, second, other_setting, other_type, other_shape], result, fuse_tools=True)
+
+    # the equal-size operations that also share the job type, the shape and the settings are one tool;
+    # a different setting, job type or shape stays its own tool
+    assert len(result.tools) == 4
+    assert sorted(len(tool['solid_geometry']) for tool in result.tools.values()) == [1, 1, 1, 2]

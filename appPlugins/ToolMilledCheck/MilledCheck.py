@@ -13,6 +13,7 @@ from appGUI.GUIElements import VerticalScrollArea
 from appPlugins.ToolMilledCheck import MilledCheckGen as gen, MilledCheckJob as jobs
 from appPlugins.ToolMilledCheck.MilledCheckUI import MilledCheckUI
 from appTool import AppTool
+from camlib import app_option
 from defaults import AppDefaults
 
 fcTranslate.apply_language('strings')
@@ -54,7 +55,7 @@ class ToolMilledCheck(AppTool):
 
     def _opt(self, key):
         name = 'tools_milledcheck_' + key
-        return self.app.options.get(name, AppDefaults.factory_defaults.get(name))
+        return app_option(self.app, name)
 
     def run(self, toggle=True, cncjob=None):
         app, ui = self.app, self.app.ui

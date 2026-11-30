@@ -35,7 +35,7 @@ import builtins
 from appObjects.AppObjectTemplate import ObjectDeleted
 from appGUI.VisPyVisuals import ShapeCollection
 from appGUI.GUIElements import FCFileSaveDialog
-from defaults import AppDefaults
+from camlib import app_option
 
 from appCommon.machine_profile.facts import active_profile_of
 from appCommon.machine_profile.output import calibration_hash, correction_matrix, parse_probe_header, unmap_point
@@ -118,7 +118,6 @@ class LevellingCoreMixin:
 
     def _al_init_state(self):
         """Set the probe-point state. Call it from __init__ of the tool."""
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         # updated in the self.set_tool_ui()
         self.form_fields = {}
@@ -189,10 +188,7 @@ class LevellingCoreMixin:
         self.probing_shapes = None
 
         # store the current selection shape status to be restored after manual adding test points
-        self.old_selection_state = self.app.options.get(
-            'global_selection_shape',
-            app_defaults.get('global_selection_shape', AppDefaults.factory_defaults.get('global_selection_shape'))
-        )
+        self.old_selection_state = app_option(self.app, 'global_selection_shape')
 
     def _new_probing_shapes(self, name):
         """
@@ -1817,11 +1813,7 @@ class LevellingCoreMixin:
             return
         else:
             try:
-                app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-                force_windows_line_endings = self.app.options.get(
-                    'cncjob_line_ending',
-                    app_defaults.get('cncjob_line_ending', AppDefaults.factory_defaults.get('cncjob_line_ending'))
-                )
+                force_windows_line_endings = app_option(self.app, 'cncjob_line_ending')
                 open_kwargs = {'newline': '\r\n'} if force_windows_line_endings and sys.platform != 'win32' else {}
                 with open(filename, 'w', **open_kwargs) as f:
                     for value in self.al_voronoi_geo_storage.values():

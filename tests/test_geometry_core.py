@@ -526,6 +526,68 @@ def _check_geometry_unit_conversion(exact):
     assert original[1]['data']['extra']['preserve'] == [1]
 
 
+def test_geometry_exact_unit_conversion_scales_registry_lengths_and_lists():
+    from unittest.mock import patch
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        geo = GeometryObject('board', make_app())
+    geo.units = 'MM'
+    geo.tools = {
+        1: {'tooldia': 6.0, 'solid_geometry': [],
+            'data': {'tools_mill_tooldia': '0.2, 0.4', 'tools_cutout_z': -1.8,
+                     'tools_cutout_tooldia': 2.4, 'tools_mill_feedrate': 254.0}},
+    }
+    assert geo.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
+    data = geo.tools[1]['data']
+    # A valid length list keeps its container and each value is scaled once.
+    assert [float(value) for value in data['tools_mill_tooldia'].split(',')] == \
+        pytest.approx([0.2 / 25.4, 0.4 / 25.4])
+    # Copied registry lengths follow the tool that owns them.
+    assert data['tools_cutout_z'] == pytest.approx(-1.8 / 25.4)
+    assert data['tools_cutout_tooldia'] == pytest.approx(2.4 / 25.4)
+    # The registry path and the legacy names must not both scale the same value.
+    assert data['tools_mill_feedrate'] == pytest.approx(10.0)
+
+
+def test_geometry_exact_unit_conversion_scales_registered_points_once():
+    from ast import literal_eval
+    from unittest.mock import patch
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        geo = GeometryObject('board', make_app())
+    geo.units = 'MM'
+    geo.obj_options['tools_transform_ref_point'] = [25.4, -50.8]
+    geo.tools = {1: {'solid_geometry': [], 'tools_drill_toolchangexy': (50.8, 25.4),
+                     'data': {'tools_solderpaste_xy_toolchange': '[25.4, -50.8,]',
+                              'tools_mill_endxy': '(25.4 * 2, -25.4)'}}}
+    assert geo.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
+    point = geo.obj_options['tools_transform_ref_point']
+    assert isinstance(point, list) and point == pytest.approx([1, -2])
+    tool = geo.tools[1]
+    point = tool['tools_drill_toolchangexy']
+    assert isinstance(point, tuple) and point == pytest.approx((2, 1))
+    point = literal_eval(tool['data']['tools_solderpaste_xy_toolchange'])
+    assert isinstance(point, list) and point == pytest.approx([1, -2])
+    assert tool['data']['tools_mill_endxy'] == '2.0, -1.0'
+
+
+def test_gerber_exact_unit_conversion_scales_object_local_margins():
+    from unittest.mock import patch
+    from appObjects.GerberObject import GerberObject
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        gerber = GerberObject('copper', make_app())
+    gerber.units = 'MM'
+    gerber.conversion_done = True
+    gerber.solid_geometry = Point(25.4, 0).buffer(1)
+    gerber.tools = {10: {'type': 'C', 'size': 2.0, 'geometry': []}}
+    gerber.obj_options['bboxmargin'] = 2.54
+    gerber.obj_options['noncoppermargin'] = 1.27
+    assert gerber.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
+    assert gerber.obj_options['bboxmargin'] == pytest.approx(0.1)
+    assert gerber.obj_options['noncoppermargin'] == pytest.approx(0.05)
+
+
 def test_geometry_object_shows_in_place_changes_of_tool_shapes():
     from unittest.mock import patch
 

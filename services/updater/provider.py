@@ -7,12 +7,8 @@ PROVIDER_DIGI = "digi"
 
 
 def _setting(app, key):
-    options = getattr(app, "options", None) or {}
-    defaults = getattr(app, "defaults", None) or {}
-    value = options.get(key)
-    if value is None:
-        value = defaults.get(key)
-    return value
+    from camlib import app_option
+    return app_option(app, key)
 
 
 def update_provider(app) -> str:
@@ -25,12 +21,7 @@ def provider_url(app, provider=None) -> str:
     """The configured address of the selected provider."""
     provider = provider or update_provider(app)
     key = "global_legacy_update_url" if provider == PROVIDER_DIGI else "global_update_url"
-    value = _setting(app, key)
-    if value is None:
-        from defaults import AppDefaults
-
-        value = AppDefaults.factory_defaults.get(key)
-    return value
+    return _setting(app, key)
 
 
 def create_update_checker(app, provider=None, url=None):

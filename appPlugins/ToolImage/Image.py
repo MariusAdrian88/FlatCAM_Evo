@@ -20,6 +20,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
+from camlib import app_option
 from defaults import AppDefaults
 
 fcTranslate.apply_language('strings')
@@ -187,9 +188,7 @@ class ToolImage(ImageImportMixin, AppTool):
                 return 'fail'
 
             if obj_type == 'geometry':
-                app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-                tooldia = float(self.app.options.get(
-                    "tools_mill_tooldia", app_defaults.get("tools_mill_tooldia", AppDefaults.factory_defaults.get("tools_mill_tooldia"))))
+                tooldia = float(app_option(self.app, "tools_mill_tooldia"))
                 tooldia = float('%.*f' % (self.decimals, tooldia))
                 new_data = {k: v for k, v in self.app.options.items()}
                 geo_obj.tools.update({

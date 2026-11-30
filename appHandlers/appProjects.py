@@ -180,13 +180,14 @@ class ProjectManager(QtCore.QObject):
         from appHandlers.appUnits import refresh_unit_views, show_units
 
         units = normalize_units(self.app.options.get('units'))
-        if units is None or units == getattr(self.app, 'app_units', None):
+        if units is None:
             return
-        self.app.app_units = units
-        label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
-        if label is not None:
-            show_units(label, units)
-        refresh_unit_views(self.app)
+        if units != getattr(self.app, 'app_units', None):
+            self.app.app_units = units
+            label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
+            if label is not None:
+                show_units(label, units)
+            refresh_unit_views(self.app)
 
     def switch(self, ctx, visuals=True, check_busy=True):
         """
@@ -494,10 +495,6 @@ class ProjectManager(QtCore.QObject):
         """
         app = self.app
         app.setup_default_properties_tab()
-
-        # show the project keys of this project in the Preferences form
-        if not app.preferencesUiManager.has_pending_edits():
-            app.preferencesUiManager.defaults_write_form()
 
         # Reinstalling every plugin dominates warm switches, even when no geometry is plotted. Keep their
         # widgets with caching enabled; their normal run() methods reset the forms when opened again.

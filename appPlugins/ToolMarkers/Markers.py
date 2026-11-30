@@ -18,6 +18,7 @@ import appTranslation as fcTranslate
 import builtins
 
 from appCommon.Common import LoudDict
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolMarkers.MarkersUI import MarkersUI
 from appPlugins.ToolMarkers.MarkersGen import (
@@ -36,13 +37,10 @@ class ToolMarkers(AppTool):
         AppTool.__init__(self, app)
 
         self.app = app
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         self.cursor_color_memory = None
         # store the current cursor type to be restored after manual geo
-        self.old_cursor_type = self.app.options.get(
-            "global_cursor_type",
-            app_defaults.get("global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+        self.old_cursor_type = app_option(self.app, 'global_cursor_type')
 
         self.decimals = self.app.decimals
         self.units = ''
@@ -185,44 +183,23 @@ class ToolMarkers(AppTool):
         self.pluginName = self.ui.pluginName
         self.connect_signals_at_init()
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.thick_entry.set_value(self.app.options.get(
-            "tools_markers_thickness",
-            app_defaults.get("tools_markers_thickness", AppDefaults.factory_defaults.get("tools_markers_thickness"))))
-        self.ui.l_entry.set_value(float(self.app.options.get(
-            "tools_markers_length",
-            app_defaults.get("tools_markers_length", AppDefaults.factory_defaults.get("tools_markers_length")))))
+        self.ui.thick_entry.set_value(app_option(self.app, 'tools_markers_thickness'))
+        self.ui.l_entry.set_value(float(app_option(self.app, 'tools_markers_length')))
 
-        self.ui.ref_radio.set_value(self.app.options.get(
-            "tools_markers_reference",
-            app_defaults.get("tools_markers_reference", AppDefaults.factory_defaults.get("tools_markers_reference"))))
-        self.ui.offset_x_entry.set_value(float(self.app.options.get(
-            "tools_markers_offset_x",
-            app_defaults.get("tools_markers_offset_x", AppDefaults.factory_defaults.get("tools_markers_offset_x")))))
-        self.ui.offset_y_entry.set_value(float(self.app.options.get(
-            "tools_markers_offset_y",
-            app_defaults.get("tools_markers_offset_y", AppDefaults.factory_defaults.get("tools_markers_offset_y")))))
+        self.ui.ref_radio.set_value(app_option(self.app, 'tools_markers_reference'))
+        self.ui.offset_x_entry.set_value(float(app_option(self.app, 'tools_markers_offset_x')))
+        self.ui.offset_y_entry.set_value(float(app_option(self.app, 'tools_markers_offset_y')))
         self.ui.offset_link_button.setChecked(True)
         self.ui.on_link_checked(True)
 
         self.ui.toggle_all_cb.set_value(False)
-        self.ui.type_radio.set_value(self.app.options.get(
-            "tools_markers_type",
-            app_defaults.get("tools_markers_type", AppDefaults.factory_defaults.get("tools_markers_type"))))
-        self.ui.drill_dia_entry.set_value(self.app.options.get(
-            "tools_markers_drill_dia",
-            app_defaults.get("tools_markers_drill_dia", AppDefaults.factory_defaults.get("tools_markers_drill_dia"))))
-        self.ui.mode_combo.set_value(self.app.options.get(
-            "tools_markers_mode",
-            app_defaults.get("tools_markers_mode", AppDefaults.factory_defaults.get("tools_markers_mode"))))
-        self.on_selection_changed(self.app.options.get(
-            "tools_markers_mode",
-            app_defaults.get("tools_markers_mode", AppDefaults.factory_defaults.get("tools_markers_mode"))))
+        self.ui.type_radio.set_value(app_option(self.app, 'tools_markers_type'))
+        self.ui.drill_dia_entry.set_value(app_option(self.app, 'tools_markers_drill_dia'))
+        self.ui.mode_combo.set_value(app_option(self.app, 'tools_markers_mode'))
+        self.on_selection_changed(app_option(self.app, 'tools_markers_mode'))
         self.ui.insert_type_radio.set_value(val="grb")
 
-        self.ui.big_cursor_cb.set_value(self.app.options.get(
-            "tools_markers_big_cursor",
-            app_defaults.get("tools_markers_big_cursor", AppDefaults.factory_defaults.get("tools_markers_big_cursor"))))
+        self.ui.big_cursor_cb.set_value(app_option(self.app, 'tools_markers_big_cursor'))
 
         self.points.clear()
         self.on_points_changed(None)
@@ -237,15 +214,11 @@ class ToolMarkers(AppTool):
             self.ui.object_combo.setCurrentIndex(0)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         # set cursor
-        self.old_cursor_type = self.app.options.get(
-            "global_cursor_type",
-            app_defaults.get("global_cursor_type", AppDefaults.factory_defaults.get("global_cursor_type")))
+        self.old_cursor_type = app_option(self.app, 'global_cursor_type')
 
     def change_level(self, level):
         """
@@ -523,7 +496,6 @@ class ToolMarkers(AppTool):
         :rtype:
         """
         tooldia = self.ui.thick_entry.get_value()
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
 
         new_data = {}
         tool_found = next((tool for tool, tool_dict in new_geo_obj.tools.items()
@@ -532,12 +504,10 @@ class ToolMarkers(AppTool):
             for opt_key in self.app.options:
                 if opt_key.find('geometry' + "_") == 0:
                     oname = opt_key[len('geometry') + 1:]
-                    new_data[oname] = self.app.options.get(
-                        opt_key, app_defaults.get(opt_key, AppDefaults.factory_defaults.get(opt_key)))
+                    new_data[oname] = app_option(self.app, opt_key)
             for opt_key in self.app.options:
                 if opt_key.find('tools_') == 0:
-                    new_data[opt_key] = self.app.options.get(
-                        opt_key, app_defaults.get(opt_key, AppDefaults.factory_defaults.get(opt_key)))
+                    new_data[opt_key] = app_option(self.app, opt_key)
 
         new_tools, solid_geometry = geometry_marker_data(
             new_geo_obj.tools, new_geo_obj.solid_geometry, marker_geometry, tooldia, new_data)
@@ -549,10 +519,7 @@ class ToolMarkers(AppTool):
             geo_obj.obj_options['name'] = outname
 
             # Propagate options
-            geo_obj.obj_options["tools_mill_tooldia"] = app_obj.options.get(
-                "tools_mill_tooldia",
-                app_obj.defaults.get("tools_mill_tooldia",
-                                     app_obj.defaults.factory_defaults.get("tools_mill_tooldia")))
+            geo_obj.obj_options["tools_mill_tooldia"] = app_option(app_obj, 'tools_mill_tooldia')
             geo_obj.tools = deepcopy_keep_geometry(new_tools)
 
         ret = self.new_object('geometry', outname, initialize, source=new_geo_obj, plot=True, autoselected=False)

@@ -5,6 +5,7 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from camlib import app_option
 from PyQt6 import QtWidgets, QtCore, QtGui
 from PyQt6.QtCore import Qt
 
@@ -105,20 +106,8 @@ class AppGCodeEditor(QtCore.QObject):
         # #############################################################################################################
         # #############################################################################################################
 
-        self.ui.append_text.set_value(self.app.options.get(
-            "cncjob_append",
-            self.app.defaults.get(
-                "cncjob_append",
-                self.app.defaults.factory_defaults.get("cncjob_append")
-            )
-        ))
-        self.ui.prepend_text.set_value(self.app.options.get(
-            "cncjob_prepend",
-            self.app.defaults.get(
-                "cncjob_prepend",
-                self.app.defaults.factory_defaults.get("cncjob_prepend")
-            )
-        ))
+        self.ui.append_text.set_value(app_option(self.app, 'cncjob_append'))
+        self.ui.prepend_text.set_value(app_option(self.app, 'cncjob_prepend'))
 
         # Remove anything else in the GUI Properties Tab
         self.app.ui.properties_scroll_area.takeWidget()
@@ -134,13 +123,7 @@ class AppGCodeEditor(QtCore.QObject):
         self.activate()
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            self.app.defaults.get(
-                "global_app_level",
-                self.app.defaults.factory_defaults.get("global_app_level")
-            )
-        )
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
     def build_ui(self):

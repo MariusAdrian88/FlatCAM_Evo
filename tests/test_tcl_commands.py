@@ -27,7 +27,7 @@ from preprocessors.GRBL_laser import GRBL_laser
 from preprocessors.Toolchange_Probe_MACH3 import Toolchange_Probe_MACH3
 from tclCommands.TclCommandDrillcncjob import TclCommandDrillcncjob
 from tclCommands.TclCommandMillDrills import TclCommandMillDrills
-from tests.test_project import unit_conversion_project
+from tests.test_project import make_unit_conversion_project, unit_conversion_project
 from tests.helpers_objects import make_app_0b, app, _headless_qt, assert_xy_close, drill_xy, make_app_0b as make_app, make_excellon_0b as make_excellon, make_gerber, parts
 from appObjects.GerberObject import GerberObject
 from tclCommands.TclCommandSkew import TclCommandSkew
@@ -54,7 +54,46 @@ def factory_app(obj):
     app.file_opened = Mock()
     return app
 
-def test_set_sys_units_converts_like_convert_units_and_fails_with_a_tcl_error(unit_conversion_project):
+def _check_registered_unit_command_rollback(command, index, key, invalid, reason):
+    from test_tcl_audit_regressions import make_app as make_shell_app
+    from tclCommands.TclCommandConvertUnits import TclCommandConvertUnits
+    from tclCommands.TclCommandSetSys import TclCommandSetSys
+
+    app, objects, _ = make_unit_conversion_project(char.make_app())
+    app.call_source = 'app'
+    app.projects.contexts[-1].collection = type(app.collection)([])
+    app.shell = make_shell_app().shell
+    app.shell.app = app
+    tcl = app.shell.tcl
+    for cls in (TclCommandConvertUnits, TclCommandSetSys):
+        instance = cls(app)
+        tcl.createcommand(instance.aliases[0], instance.execute_wrapper)
+
+    job = objects[-1]
+    if key == 'gcode':
+        app.collection.objects[:] = [objects[2], job]
+    storage = job.tools[1] if key == 'gcode' else objects[index].obj_options
+    storage[key] = invalid
+
+    def project_state():
+        return (dict(app.options), app.should_we_save,
+                [dict(obj.obj_options) for obj in app.collection.get_list()], objects[2].tools, job.tools)
+
+    program = job.program_text()
+    bounds = [obj.bounds() for obj in objects]
+    original = deepcopy(project_state())
+    history = deepcopy((app.history.undo_stack, app.history.redo_stack))
+    assert tcl.eval('catch {%s} message' % command) == '1'
+    assert reason in tcl.eval('set message')
+    assert project_state() == original
+    assert app.options['units'] == app.app_units == 'MM'
+    assert all(obj.units == 'MM' for obj in objects)
+    assert [obj.bounds() for obj in objects] == bounds
+    assert job.program_text() == program
+    assert (app.history.undo_stack, app.history.redo_stack) == history
+
+
+def test_set_sys_units_converts_like_convert_units_and_fails_with_a_tcl_error(unit_conversion_project, subtests):
     from tclCommands.TclCommandConvertUnits import TclCommandConvertUnits
     from tclCommands.TclCommandSetSys import TclCommandSetSys
 
@@ -88,11 +127,22 @@ def test_set_sys_units_converts_like_convert_units_and_fails_with_a_tcl_error(un
     for command, args in ((set_sys, {'name': 'units', 'value': 'CM'}), (convert_units, {'units': 'CM'})):
         with pytest.raises(TclFailure, match='MM or IN'):
             command.execute(args, [])
-    app.proc_container.get_procs_count.return_value = 1
     for command, args in ((set_sys, {'name': 'units', 'value': 'IN'}), (convert_units, {'units': 'IN'})):
-        with pytest.raises(TclFailure, match='Cannot convert project units'):
-            command.execute(args, [])
+        for source, tasks, reason, unrelated in [('app', 1, 'busy', 'editor'), ('geo_editor', 0, 'editor', 'busy')]:
+            app.call_source = source
+            app.proc_container.get_procs_count.return_value = tasks
+            with pytest.raises(TclFailure, match=reason) as error:
+                command.execute(args, [])
+            assert unrelated not in str(error.value)
     assert state() == start
+
+    for command, index, key, invalid, reason in [
+        ('convert_units -units IN', 3, 'gcode', 'G21\nG1 X10 Y[1+2] #1=5\n', 'expression'),
+        ('set_sys units IN', 1, 'toolchangexy', '1,2,3', 'toolchangexy'),
+        ('convert_units -units IN', 2, 'tools_cutout_z', 'bad', 'tools_cutout_z'),
+    ]:
+        with subtests.test(command=command, key=key):
+            _check_registered_unit_command_rollback(command, index, key, invalid, reason)
 
 
 def test_export_gcode_accepts_both_documented_options_and_legacy_positionals():

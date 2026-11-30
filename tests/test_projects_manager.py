@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PyQt6 import QtWidgets
 
@@ -55,6 +55,21 @@ class TestProjectManagerCore(unittest.TestCase):
     def setUpClass(cls):
         cls.qt_app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+    def _check_layout_formats_inch_grid_and_snap_entries(self):
+        from appHandlers.appLifecycle import AppLifecycle
+
+        app = Mock()
+        for name in ('grid_gap_x_entry', 'grid_gap_y_entry', 'snap_max_dist_entry'):
+            setattr(app.ui, name, QtWidgets.QLineEdit())
+        options = {'units': 'IN', 'global_gridx': '0.050000000000000003', 'global_gridy': 0.1 + 0.2,
+                   'global_snap_max': 0.01 + 0.05}
+        handler = SimpleNamespace(app=app, defaults=Mock(), log=Mock(), options=options)
+        with patch('PyQt6.QtCore.QSettings'):
+            AppLifecycle.on_layout(handler, 'compact')
+        assert app.ui.grid_gap_x_entry.text() == '0.05'
+        assert app.ui.grid_gap_y_entry.text() == '0.3'
+        assert app.ui.snap_max_dist_entry.text() == '0.06'
+
     def test_running_script_keeps_its_project_active(self):
         app, manager = make_manager()
         first = manager.active
@@ -69,12 +84,17 @@ class TestProjectManagerCore(unittest.TestCase):
     def test_switch_swaps_the_app_state(self):
         from appGUI.GUIElements import FCEntry2
 
+        with self.subTest(refresh='layout rebuild'):
+            self._check_layout_formats_inch_grid_and_snap_entries()
+
         app, manager = make_manager()
-        grid_x_mm, grid_y_mm = 0.123456789, 0.234567891
-        app.defaults['global_gridx'] = grid_x_mm
+        grid_x_mm, grid_y_mm = 1.27, 0.23456789123456789
+        app.defaults['global_gridx'] = str(grid_x_mm)
         app.defaults['global_gridy'] = grid_y_mm
         app.ui.grid_gap_x_entry = FCEntry2()
         app.ui.grid_gap_y_entry = FCEntry2()
+        app.defaults['global_snap_max'] = 0.05
+        app.ui.snap_max_dist_entry = FCEntry2()
         app.app_units = 'MM'
         app.ui.units_label = QtWidgets.QLabel('[mm]')
         first = manager.active
@@ -94,8 +114,9 @@ class TestProjectManagerCore(unittest.TestCase):
         self.assertIn('inch', app.ui.units_label.toolTip())
         self.assertAlmostEqual(app.options['global_gridx'], grid_x_mm / 25.4)
         with self.subTest(switch='MM to IN'):
-            self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), app.options['global_gridx'])
-            self.assertEqual(float(app.ui.grid_gap_y_entry.get_value()), app.options['global_gridy'])
+            self.assertEqual(app.ui.grid_gap_x_entry.text(), '0.05')
+            self.assertEqual(app.ui.grid_gap_y_entry.text(), format(app.options['global_gridy'], '.15g'))
+            self.assertAlmostEqual(float(app.ui.snap_max_dist_entry.text()), 0.05 / 25.4)
         self.assertEqual(app.project_filename, 'b.FlatPrj')
         self.assertTrue(app.should_we_save)
         self.assertEqual(app.all_objects_list, [])
@@ -115,6 +136,7 @@ class TestProjectManagerCore(unittest.TestCase):
         with self.subTest(switch='IN to MM'):
             self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), grid_x_mm)
             self.assertEqual(float(app.ui.grid_gap_y_entry.get_value()), grid_y_mm)
+            self.assertEqual(app.ui.snap_max_dist_entry.text(), '0.05')
 
 class TestProjectManagerLifecycle(unittest.TestCase):
     @classmethod

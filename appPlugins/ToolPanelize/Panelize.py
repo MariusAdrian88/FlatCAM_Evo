@@ -13,6 +13,7 @@ from appPlugins.ToolPanelize.PanelizeUI import PanelizeUI
 from appPlugins.ToolPanelize import PanelizeGen
 from appParsers import panelize_core
 from appParsers.ParseGerber import Gerber
+from camlib import app_option
 from defaults import AppDefaults
 
 import logging
@@ -149,54 +150,33 @@ class Panelize(AppTool):
 
             self.ui.object_combo.set_value(obj_name)
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        sp_c = self.app.options.get(
-            "tools_panelize_spacing_columns",
-            app_defaults.get("tools_panelize_spacing_columns", AppDefaults.factory_defaults.get("tools_panelize_spacing_columns")))
+        sp_c = app_option(self.app, "tools_panelize_spacing_columns")
         self.ui.spacing_columns.set_value(float(sp_c))
 
-        sp_r = self.app.options.get(
-            "tools_panelize_spacing_rows",
-            app_defaults.get("tools_panelize_spacing_rows", AppDefaults.factory_defaults.get("tools_panelize_spacing_rows")))
+        sp_r = app_option(self.app, "tools_panelize_spacing_rows")
         self.ui.spacing_rows.set_value(float(sp_r))
 
-        rr = self.app.options.get(
-            "tools_panelize_rows",
-            app_defaults.get("tools_panelize_rows", AppDefaults.factory_defaults.get("tools_panelize_rows")))
+        rr = app_option(self.app, "tools_panelize_rows")
         self.ui.rows.set_value(int(rr))
 
-        cc = self.app.options.get(
-            "tools_panelize_columns",
-            app_defaults.get("tools_panelize_columns", AppDefaults.factory_defaults.get("tools_panelize_columns")))
+        cc = app_option(self.app, "tools_panelize_columns")
         self.ui.columns.set_value(int(cc))
 
-        optimized_path_cb = self.app.options.get(
-            "tools_panelize_optimization",
-            app_defaults.get("tools_panelize_optimization", AppDefaults.factory_defaults.get("tools_panelize_optimization")))
+        optimized_path_cb = app_option(self.app, "tools_panelize_optimization")
         self.ui.optimization_cb.set_value(optimized_path_cb)
 
-        self.ui.step_repeat_cb.set_value(self.app.options.get(
-            "tools_panelize_step_repeat",
-            app_defaults.get("tools_panelize_step_repeat", AppDefaults.factory_defaults.get("tools_panelize_step_repeat"))))
+        self.ui.step_repeat_cb.set_value(app_option(self.app, "tools_panelize_step_repeat"))
 
-        c_cb = self.app.options.get(
-            "tools_panelize_constrain",
-            app_defaults.get("tools_panelize_constrain", AppDefaults.factory_defaults.get("tools_panelize_constrain")))
+        c_cb = app_option(self.app, "tools_panelize_constrain")
         self.ui.constrain_cb.set_value(c_cb)
 
-        x_w = self.app.options.get(
-            "tools_panelize_constrainx",
-            app_defaults.get("tools_panelize_constrainx", AppDefaults.factory_defaults.get("tools_panelize_constrainx")))
+        x_w = app_option(self.app, "tools_panelize_constrainx")
         self.ui.x_width_entry.set_value(float(x_w))
 
-        y_w = self.app.options.get(
-            "tools_panelize_constrainy",
-            app_defaults.get("tools_panelize_constrainy", AppDefaults.factory_defaults.get("tools_panelize_constrainy")))
+        y_w = app_option(self.app, "tools_panelize_constrainy")
         self.ui.y_height_entry.set_value(float(y_w))
 
-        panel_type = self.app.options.get(
-            "tools_panelize_panel_type",
-            app_defaults.get("tools_panelize_panel_type", AppDefaults.factory_defaults.get("tools_panelize_panel_type")))
+        panel_type = app_option(self.app, "tools_panelize_panel_type")
         # run once the following so the obj_type attribute is updated in the FCComboBoxes
         # such that the last loaded object is populated in the combo boxes
         self.on_type_obj_index_changed()
@@ -212,8 +192,7 @@ class Panelize(AppTool):
         self.connect_signals_at_init()
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, "global_app_level")
         self.change_level(app_mode)
 
     def on_type_obj_index_changed(self):

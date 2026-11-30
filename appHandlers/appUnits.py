@@ -3,14 +3,15 @@ import gettext
 from copy import deepcopy
 
 from PyQt6 import QtWidgets
-from PyQt6.QtCore import QSignalBlocker
+from PyQt6.QtCore import QObject, QSignalBlocker
 
 from appCommon.units_registry import convert_options, normalize_units
 from appHandlers.appHistory import HistoryManager, history_of
 from defaults import is_project_key
 
 
-_GRID_ENTRIES = (('grid_gap_x_entry', 'global_gridx'), ('grid_gap_y_entry', 'global_gridy'))
+_SNAP_ENTRIES = (('grid_gap_x_entry', 'global_gridx'), ('grid_gap_y_entry', 'global_gridy'),
+                 ('snap_max_dist_entry', 'global_snap_max'))
 
 # The exact converters also write stores that are not in the serialized project.
 _COMMON_STORES = ('units', 'file_units_factor', '_drawing_tolerance', '_drawing_tolerance_units',
@@ -37,17 +38,26 @@ def show_units(label, units: str) -> None:
         label.setToolTip(_("The application dimensional units is millimeter."))
 
 
+def snap_entry_text(value, units):
+    if units == 'IN':
+        try:
+            return format(float(value), '.15g')
+        except (TypeError, ValueError):
+            pass
+    return str(value)
+
+
 def refresh_unit_views(app) -> None:
-    """Show the active project's lengths without writing widget values back."""
+    """After a units change, show the project's lengths without writing widget values back."""
     ui = getattr(app, 'ui', None)
     if ui is None:
         return
-    for name, key in _GRID_ENTRIES:
+    for name, key in _SNAP_ENTRIES:
         entry = getattr(ui, name, None)
-        if entry is not None:
+        if isinstance(entry, QObject):
             with QSignalBlocker(entry):
                 # Gerber snapping reads the grid spacing from this text.
-                entry.setText(str(app.options[key]))
+                entry.setText(snap_entry_text(app.options[key], app.options['units']))
     preferences = getattr(app, 'preferencesUiManager', None)
     if preferences is not None:
         if preferences.has_pending_edits():
@@ -64,19 +74,37 @@ def convert_from_units_menu(app, new_units: str) -> None:
     app.ui.sync_units_menu()
 
 
-def convert_project_units(app, new_units: str, interactive: bool) -> str:
+class UnitConversionRefusal(str):
+    """Keep the object API's 'fail' result while carrying its validation message."""
+
+    reason: str
+
+    def __new__(cls, reason):
+        result = super().__new__(cls, 'fail')
+        result.reason = str(reason)
+        return result
+
+
+def convert_project_units(app, new_units: str, interactive: bool, *, on_error=None) -> str:
     """Convert the active project as one transaction, without changing metric defaults."""
     _ = getattr(builtins, '_', gettext.gettext)
     projects = app.projects
+
+    def failed(message):
+        if on_error is not None:
+            on_error(message)
+        return 'fail'
+
     if app.call_source != 'app' or projects.is_busy():
         projects.inform_busy()
-        return 'fail'
+        reason = _("an editor is open") if app.call_source != 'app' else _("the application is busy")
+        return failed('%s: %s' % (_("Cannot convert project units"), reason))
 
     units = normalize_units(new_units)
     old_units = normalize_units(app.options['units'])
     if units is None or old_units is None:
         app.inform.emit('[WARNING_NOTCL] %s' % _("Project units must be MM or IN."))
-        return 'fail'
+        return failed(_("Project units must be MM or IN."))
     if units == old_units:
         return 'ok'
 
@@ -93,7 +121,7 @@ def convert_project_units(app, new_units: str, interactive: bool) -> str:
             return 'cancelled'
         if projects.active is not active or projects.is_busy() or normalize_units(app.options['units']) != old_units:
             projects.inform_busy()
-            return 'fail'
+            return failed(_("Project state changed during confirmation."))
 
     options = app.options
     history = history_of(app)
@@ -118,20 +146,27 @@ def convert_project_units(app, new_units: str, interactive: bool) -> str:
         preferences = getattr(app, 'preferencesUiManager', None) if ui is not None else None
         preference_view = preferences.snapshot_unit_view() if preferences is not None else None
         view_fields = []
-        for name in ('units_label', *(name for name, _key in _GRID_ENTRIES)):
+        label = getattr(ui, 'units_label', None)
+        if label is not None:
+            view_fields.append((label, label.toolTip(), label.setToolTip))
+        for name in ('units_label', *(name for name, _key in _SNAP_ENTRIES)):
             widget = getattr(ui, name, None)
-            if widget is not None:
-                view_fields.append((widget, widget.text(), True))
-        view_fields.extend((widget, deepcopy(widget.get_value()), False) for obj in objects
+            if isinstance(widget, QObject):
+                view_fields.append((widget, widget.text(), widget.setText))
+        view_fields.extend((widget, deepcopy(widget.get_value()), None) for obj in objects
                            for key, widget in obj.form_fields.items() if key in obj.obj_options)
     except Exception as err:
         app.log.exception('Could not prepare project unit conversion')
-        app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot convert project units"), err))
-        return 'fail'
+        message = '%s: %s' % (_("Cannot convert project units"), err)
+        app.inform.emit('[ERROR_NOTCL] %s' % message)
+        return failed(message)
 
     try:
         for obj in objects:
-            if obj.convert_units(units, exact=True) == 'fail':
+            result = obj.convert_units(units, exact=True)
+            if isinstance(result, UnitConversionRefusal):
+                raise ValueError('%s: %s' % (obj.obj_options['name'], result.reason))
+            if result == 'fail':
                 raise ValueError(obj.obj_options['name'])
         options.update(converted)
         options['units'] = units
@@ -156,11 +191,11 @@ def convert_project_units(app, new_units: str, interactive: bool) -> str:
         # Never refresh from the model here: a partial Preferences write is not a user edit,
         # and an open object form may have differed from its backing options before conversion.
         view_failed = False
-        for widget, value, is_text in view_fields:
+        for widget, value, setter in view_fields:
             try:
                 with QSignalBlocker(widget):
-                    if is_text:
-                        widget.setText(value)
+                    if setter is not None:
+                        setter(value)
                     elif widget.get_value() != value:
                         widget.set_value(value)
             except Exception:
@@ -176,8 +211,9 @@ def convert_project_units(app, new_units: str, interactive: bool) -> str:
         message = _("Cannot convert project units")
         if view_failed:
             message = _("Cannot convert project units; some views could not be restored")
-        app.inform.emit('[ERROR_NOTCL] %s: %s' % (message, err))
-        return 'fail'
+        message = '%s: %s' % (message, err)
+        app.inform.emit('[ERROR_NOTCL] %s' % message)
+        return failed(message)
 
     history.clear()
     app.should_we_save = True

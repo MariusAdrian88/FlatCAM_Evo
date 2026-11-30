@@ -32,10 +32,11 @@ import builtins
 
 from appParsers.ParseGerber import Gerber
 from appDatabase import load_tools_database, tools_database_error_message
-from defaults import AppDefaults
+from camlib import app_option
 from appCommon.SafeEval import safe_eval
-from appPlugins.Common.clearing.controller_base import ClearingToolBase, signals_blocked
+from appPlugins.Common.clearing.controller_base import ClearingToolBase, edited_record, signals_blocked, table_record
 from appPlugins.Common.clearing.methods import PAINT_METHODS
+from appPlugins.Common.clearing.params import clearing_diameter, diameter_text, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.ui_sections import show_exclusion_section
 from camlib import (
     deepcopy_keep_geometry,
@@ -68,7 +69,7 @@ def tool_rows_order(paint_tools, order, decimals):
     """
     uids = sorted(paint_tools, key=int)
     if order in (1, 2):
-        uids.sort(key=lambda uid: float('%.*f' % (decimals, float(paint_tools[uid]['tooldia']))),
+        uids.sort(key=lambda uid: float(paint_tools[uid]['tooldia']),
                   reverse=(order == 2))
     return uids
 
@@ -241,7 +242,6 @@ class ToolPaint(Geometry, ClearingToolBase):
         return self.on_tool_add_from_db_clicked()
 
     def set_tool_ui(self):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         # a Reset drops the selection, the preview, the zones from the canvas and the zones / polygons of the last run
         self.reset_drawn_regions()
 
@@ -280,12 +280,10 @@ class ToolPaint(Geometry, ClearingToolBase):
         for option in self.app.options:
             if option.find(kind + "_") == 0:
                 oname = option[len(kind) + 1:]
-                self.default_data[oname] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[oname] = app_option(self.app, option)
 
             if option.find('tools_') == 0:
-                self.default_data[option] = self.app.options.get(
-                    option, app_defaults.get(option, AppDefaults.factory_defaults.get(option)))
+                self.default_data[option] = app_option(self.app, option)
 
         # self.default_data.clear()
         # self.default_data.update({
@@ -331,50 +329,27 @@ class ToolPaint(Geometry, ClearingToolBase):
         # })
 
         # ## Init the GUI interface
-        self.ui.order_combo.set_value(self.app.options.get(
-            "tools_paint_order", app_defaults.get("tools_paint_order", AppDefaults.factory_defaults.get("tools_paint_order"))))
-        self.ui.offset_entry.set_value(self.app.options.get(
-            "tools_paint_offset", app_defaults.get("tools_paint_offset", AppDefaults.factory_defaults.get("tools_paint_offset"))))
-        self.ui.method_combo.set_value(self.app.options.get(
-            "tools_paint_method", app_defaults.get("tools_paint_method", AppDefaults.factory_defaults.get("tools_paint_method"))))
-        self.ui.crosshatch_angle_entry.set_value(self.app.options.get(
-            "tools_paint_crosshatch_angle",
-            app_defaults.get("tools_paint_crosshatch_angle",
-                             AppDefaults.factory_defaults.get("tools_paint_crosshatch_angle", 0.0))))
+        self.ui.order_combo.set_value(app_option(self.app, 'tools_paint_order'))
+        self.ui.offset_entry.set_value(app_option(self.app, 'tools_paint_offset'))
+        self.ui.method_combo.set_value(app_option(self.app, 'tools_paint_method'))
+        self.ui.crosshatch_angle_entry.set_value(app_option(self.app, 'tools_paint_crosshatch_angle', 0.0))
         self.ui.on_method_changed()
-        self.ui.select_method_combo.set_value(self.app.options.get(
-            "tools_paint_selectmethod",
-            app_defaults.get("tools_paint_selectmethod", AppDefaults.factory_defaults.get("tools_paint_selectmethod"))))
-        self.ui.area_shape_radio.set_value(self.app.options.get(
-            "tools_paint_area_shape",
-            app_defaults.get("tools_paint_area_shape", AppDefaults.factory_defaults.get("tools_paint_area_shape"))))
+        self.ui.select_method_combo.set_value(app_option(self.app, 'tools_paint_selectmethod'))
+        self.ui.area_shape_radio.set_value(app_option(self.app, 'tools_paint_area_shape'))
         self.ui.excl_shape_radio.set_value(self.ui.area_shape_radio.get_value())
-        self.ui.connect_cb.set_value(self.app.options.get(
-            "tools_paint_connect", app_defaults.get("tools_paint_connect", AppDefaults.factory_defaults.get("tools_paint_connect"))))
-        self.ui.contour_cb.set_value(self.app.options.get(
-            "tools_paint_contour", app_defaults.get("tools_paint_contour", AppDefaults.factory_defaults.get("tools_paint_contour"))))
-        self.ui.clear_dir_radio.set_value(self.app.options.get(
-            "tools_paint_clear_milling", app_defaults.get("tools_paint_clear_milling", "none")))
+        self.ui.connect_cb.set_value(app_option(self.app, 'tools_paint_connect'))
+        self.ui.contour_cb.set_value(app_option(self.app, 'tools_paint_contour'))
+        self.ui.clear_dir_radio.set_value(app_option(self.app, 'tools_paint_clear_milling', 'none'))
         self.default_data['tools_paint_clear_milling'] = self.ui.clear_dir_radio.get_value()
-        self.ui.final_cleanup_cb.set_value(self.app.options.get(
-            "tools_paint_final_cleanup", app_defaults.get("tools_paint_final_cleanup", False)))
+        self.ui.final_cleanup_cb.set_value(app_option(self.app, 'tools_paint_final_cleanup', False))
         self.default_data['tools_paint_final_cleanup'] = self.ui.final_cleanup_cb.get_value()
-        self.ui.overlap_entry.set_value(self.app.options.get(
-            "tools_paint_overlap", app_defaults.get("tools_paint_overlap", AppDefaults.factory_defaults.get("tools_paint_overlap"))))
+        self.ui.overlap_entry.set_value(app_option(self.app, 'tools_paint_overlap'))
 
-        self.ui.new_tooldia_entry.set_value(self.app.options.get(
-            "tools_paint_newdia", app_defaults.get("tools_paint_newdia", AppDefaults.factory_defaults.get("tools_paint_newdia"))))
-        self.ui.rest_cb.set_value(self.app.options.get(
-            "tools_paint_rest", app_defaults.get("tools_paint_rest", AppDefaults.factory_defaults.get("tools_paint_rest"))))
-        self.ui.rest_offset_entry.set_value(self.app.options.get(
-            "tools_paint_rest_offset",
-            app_defaults.get("tools_paint_rest_offset", AppDefaults.factory_defaults.get("tools_paint_rest_offset"))))
-        self.ui.multi_objects_cb.set_value(self.app.options.get(
-            "tools_paint_multi_objects",
-            app_defaults.get("tools_paint_multi_objects", AppDefaults.factory_defaults.get("tools_paint_multi_objects"))))
-        self.ui.valid_cb.set_value(self.app.options.get(
-            "tools_paint_check_valid",
-            app_defaults.get("tools_paint_check_valid", AppDefaults.factory_defaults.get("tools_paint_check_valid"))))
+        self.ui.new_tooldia_entry.set_value(app_option(self.app, 'tools_paint_newdia'))
+        self.ui.rest_cb.set_value(app_option(self.app, 'tools_paint_rest'))
+        self.ui.rest_offset_entry.set_value(app_option(self.app, 'tools_paint_rest_offset'))
+        self.ui.multi_objects_cb.set_value(app_option(self.app, 'tools_paint_multi_objects'))
+        self.ui.valid_cb.set_value(app_option(self.app, 'tools_paint_check_valid'))
 
         # # make the default object type, "Geometry"
         # self.type_obj_radio.set_value("geometry")
@@ -405,8 +380,7 @@ class ToolPaint(Geometry, ClearingToolBase):
             self.on_type_obj_changed(val=kind)
             self.on_reference_combo_changed()
 
-        tool_dia = self.app.options.get(
-            "tools_paint_tooldia", app_defaults.get("tools_paint_tooldia", AppDefaults.factory_defaults.get("tools_paint_tooldia")))
+        tool_dia = app_option(self.app, 'tools_paint_tooldia')
         try:
             diameters = [float(tool_dia)]
         except (ValueError, TypeError):
@@ -423,8 +397,7 @@ class ToolPaint(Geometry, ClearingToolBase):
             for dia in diameters:
                 self.on_tool_add(custom_dia=dia)
 
-        self.ui.on_rest_machining_check(state=self.app.options.get(
-            "tools_paint_rest", app_defaults.get("tools_paint_rest", AppDefaults.factory_defaults.get("tools_paint_rest"))))
+        self.ui.on_rest_machining_check(state=app_option(self.app, 'tools_paint_rest'))
 
         # make sure that we can't get selection of Laser Lines for Geometry even if it's set in the Preferences
         # because we don't select the default object type in Preferences but here
@@ -437,8 +410,7 @@ class ToolPaint(Geometry, ClearingToolBase):
                 self.ui.method_combo.set_value(idx + 1)
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         # if the Paint Method is "Polygon Selection" disable the tool table context menu
@@ -497,15 +469,10 @@ class ToolPaint(Geometry, ClearingToolBase):
             self.ui.add_tool_frame.show()
 
             # Tool parameters section: restore the app option for the checkbox
-            app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-            self.ui.rest_cb.set_value(self.app.options.get(
-                "tools_paint_rest",
-                app_defaults.get("tools_paint_rest", AppDefaults.factory_defaults.get("tools_paint_rest"))))
+            self.ui.rest_cb.set_value(app_option(self.app, 'tools_paint_rest'))
             self.ui.rest_cb.show()
 
-            self.ui.valid_cb.set_value(self.app.options.get(
-                "tools_paint_check_valid",
-                app_defaults.get("tools_paint_check_valid", AppDefaults.factory_defaults.get("tools_paint_check_valid"))))
+            self.ui.valid_cb.set_value(app_option(self.app, 'tools_paint_check_valid'))
             self.ui.valid_cb.show()
 
             # All param section
@@ -633,7 +600,7 @@ class ToolPaint(Geometry, ClearingToolBase):
             row_no = tool_id - 1
             self.ui.tools_table.setItem(row_no, 0, id_item)  # Tool name/id
 
-            dia = QtWidgets.QTableWidgetItem('%.*f' % (self.decimals, tooluid_value['tooldia']))
+            dia = QtWidgets.QTableWidgetItem(diameter_text(self.app, tooluid_value['tooldia']))
             dia.setFlags(enabled_flag)
             self.ui.tools_table.setItem(row_no, 1, dia)  # Diameter
 
@@ -693,9 +660,6 @@ class ToolPaint(Geometry, ClearingToolBase):
     def on_tool_add(self, custom_dia=None):
         filename = self.app.tools_database_path()
 
-        new_tools_dict = deepcopy(self.default_data)
-        updated_tooldia = None
-
         # construct a list of all 'tooluid' in the self.paint_tools
         tool_uid_list = [int(tooluid_key) for tooluid_key in self.paint_tools]
 
@@ -703,34 +667,23 @@ class ToolPaint(Geometry, ClearingToolBase):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         tooluid = int(max_uid + 1)
 
-        tool_dias = []
-        for k, v in self.paint_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(self.app.dec_format(v[tool_v], self.decimals))
-
         # determine the new tool diameter
         if custom_dia is None:
-            tool_dia = _valid_tooldia(self.ui.new_tooldia_entry.get_value())
+            tool_dia = clearing_diameter(self.app, self.ui.new_tooldia_entry.get_value())
         else:
-            tool_dia = _valid_tooldia(custom_dia)
+            tool_dia = clearing_diameter(self.app, custom_dia)
         if tool_dia is None:
             self.build_ui()
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
                                                           "in Float format."))
             return
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-
         # if new tool diameter already in the Tool List then abort
-        if truncated_tooldia in tool_dias:
-            self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
-            return
 
         add_default_tool = False
         with signals_blocked(self):
             try:
                 tools_db_dict = load_tools_database(filename, self.app.options, target=4,
-                                                   diameter=truncated_tooldia,
+                                                   diameter=tool_dia,
                                                    units=getattr(self.app, 'app_units', None))
             except (OSError, TypeError, ValueError) as error:
                 self.app.log.error("Could not load tools DB file.")
@@ -742,19 +695,6 @@ class ToolPaint(Geometry, ClearingToolBase):
             if not add_default_tool:
                 tool_found = len(tools_db_dict)
 
-                offset = 'Path'
-                offset_val = 0.0
-
-                # look in database tools
-                for db_tool, db_tool_val in tools_db_dict.items():
-                    db_tooldia = db_tool_val['tooldia']
-                    updated_tooldia = db_tooldia if db_tooldia != truncated_tooldia else None
-                    offset = deepcopy(db_tool_val['data']['tools_mill_offset_type'])
-                    offset_val = deepcopy(db_tool_val['data']['tools_mill_offset_value'])
-                    for d in db_tool_val['data']:
-                        if not d.startswith('tools_') or d.startswith(('tools_paint_', 'tools_mill_')):
-                            new_tools_dict[d] = deepcopy(db_tool_val['data'][d])
-
                 # test we found a suitable tool in Tools Database or if multiple ones
                 if tool_found == 0:
                     self.app.inform.emit('[WARNING_NOTCL] %s' % _("Tool not in Tools Database. Adding a default tool."))
@@ -764,21 +704,12 @@ class ToolPaint(Geometry, ClearingToolBase):
                         '[WARNING_NOTCL] %s' % _("Cancelled.\n"
                                                  "Multiple tools for one tool diameter found in Tools Database."))
                     return
-                # if new tool diameter found in Tools Database already in the Tool List then abort
-                elif updated_tooldia is not None and updated_tooldia in tool_dias:
-                    self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
-                    return
                 else:
-                    new_tdia = deepcopy(updated_tooldia) if updated_tooldia is not None else deepcopy(truncated_tooldia)
-                    self.paint_tools.update({
-                        tooluid: {
-                            'tooldia':          new_tdia,
-                            'offset':           deepcopy(offset),
-                            'offset_value':     deepcopy(offset_val),
-                            'data':             deepcopy(new_tools_dict),
-                            'solid_geometry':   []
-                        }
-                    })
+                    record = table_record(self, self.default_data, tool_dia, 4, next(iter(tools_db_dict.values())))
+                    if record['tooldia'] is None or duplicate_row(self.app, self.paint_tools, record):
+                        self.app.inform.emit('[WARNING_NOTCL] %s' % _("Tool already in Tool Table."))
+                        return
+                    self.paint_tools[tooluid] = record
 
         if add_default_tool:
             self.on_tool_default_add(dia=tool_dia)
@@ -800,7 +731,7 @@ class ToolPaint(Geometry, ClearingToolBase):
     def on_tool_default_add(self, dia=None, muted=None):
         self.units = self.app.app_units.upper()
 
-        tool_dia = _valid_tooldia(dia if dia is not None else self.ui.new_tooldia_entry.get_value())
+        tool_dia = clearing_diameter(self.app, dia if dia is not None else self.ui.new_tooldia_entry.get_value())
         if tool_dia is None:
             self.build_ui()
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
@@ -814,26 +745,14 @@ class ToolPaint(Geometry, ClearingToolBase):
         max_uid = 0 if not tool_uid_list else max(tool_uid_list)
         self.tooluid = int(max_uid + 1)
 
-        tool_dias = []
-        for k, v in self.paint_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(self.app.dec_format(v[tool_v], self.decimals))
-
-        truncated_tooldia = self.app.dec_format(tool_dia, self.decimals)
-        if truncated_tooldia in tool_dias:
+        record = table_record(self, self.default_data, tool_dia, 4)
+        if duplicate_row(self.app, self.paint_tools, record):
             if muted is None:
                 self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
             return
 
         with signals_blocked(self):
-            self.paint_tools.update({
-                int(self.tooluid): {
-                    'tooldia':          truncated_tooldia,
-                    'data':             deepcopy(self.default_data),
-                    'solid_geometry':   []
-                }
-            })
+            self.paint_tools[self.tooluid] = record
 
         self.build_ui()
 
@@ -866,23 +785,16 @@ class ToolPaint(Geometry, ClearingToolBase):
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
 
             if new_tool_dia is not None:
-                if _valid_tooldia(new_tool_dia) is None:
+                new_tool_dia = clearing_diameter(self.app, new_tool_dia)
+                if new_tool_dia is None:
                     new_tool_dia = None
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _("Please enter a tool diameter with non-zero value, "
                                                                 "in Float format."))
-                else:
-                    new_tool_dia = float('%.*f' % (self.decimals, new_tool_dia))
-                    # the diameters of all the other tools
-                    other_dias = [float('%.*f' % (self.decimals, float(v['tooldia'])))
-                                  for k, v in self.paint_tools.items() if int(k) != editeduid]
-                    if new_tool_dia in other_dias:
-                        new_tool_dia = None
-                        self.app.inform.emit(
-                            '[WARNING_NOTCL] %s' % _("Cancelled. New diameter value is already in the Tool Table."))
-
             if new_tool_dia is not None and editeduid in self.paint_tools:
-                self.paint_tools[editeduid]['tooldia'] = new_tool_dia
-                self.app.inform.emit('[success] %s' % _("Tool from Tool Table was edited."))
+                record = edited_record(self, self.paint_tools, editeduid, new_tool_dia, 4, load_tools_database)
+                if record is not None:
+                    self.paint_tools[editeduid] = record
+                    self.app.inform.emit('[success] %s' % _("Tool from Tool Table was edited."))
 
         # rebuilding the table also restores the old diameter in the cell when the edit was rejected
         self.build_ui()
@@ -1187,7 +1099,11 @@ class ToolPaint(Geometry, ClearingToolBase):
         self.ui_disconnect()
         self.units = self.app.app_units.upper()
 
-        tooldia = float(tool['tooldia'])
+        tooldia = clearing_diameter(self.app, tool['tooldia'])
+        if tooldia is None:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
+            self.ui_connect()
+            return 'fail'
 
         # construct a list of all 'tooluid' in the self.tools
         tool_uid_list = []
@@ -1202,37 +1118,14 @@ class ToolPaint(Geometry, ClearingToolBase):
             max_uid = max(tool_uid_list)
         tooluid = max_uid + 1
 
-        # the diameter of the record is stored as it is in an inch project (0.1 mm = 0.003937 in is not 0.0039)
-        stored_tooldia = tooldia
-        tooldia = self.app.dec_format(tooldia, self.decimals)
-        if self.app.app_units != 'IN':
-            stored_tooldia = tooldia
-
-        tool_dias = []
-        for k, v in self.paint_tools.items():
-            for tool_v in v.keys():
-                if tool_v == 'tooldia':
-                    tool_dias.append(float('%.*f' % (self.decimals, (v[tool_v]))))
-
-        if float('%.*f' % (self.decimals, tooldia)) in tool_dias:
+        record = table_record(self, self.default_data, tooldia, 4, tool)
+        record['data']['name'] = '_paint'
+        if duplicate_row(self.app, self.paint_tools, record):
             self.app.inform.emit('[WARNING_NOTCL] %s %s' % (_("Cancelled."), _("Tool already in Tool Table.")))
             self.ui_connect()
             return 'fail'
 
-        # merge the DB data over the defaults so the tools_paint_* and tools_mill_tool_shape keys always exist
-        new_data = deepcopy(self.default_data)
-        for d, value in tool['data'].items():
-            if not d.startswith('tools_') or d.startswith(('tools_paint_', 'tools_mill_')):
-                new_data[d] = deepcopy(value)
-
-        self.paint_tools.update({
-            tooluid: {
-                'tooldia': stored_tooldia,
-                'data': new_data,
-                'solid_geometry': []
-            }
-        })
-        self.paint_tools[tooluid]['data']['name'] = '_paint'
+        self.paint_tools[tooluid] = record
 
         self.app.inform.emit('[success] %s' % _("New tool added to Tool Table."))
 

@@ -7,6 +7,7 @@
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolCompare.CompareUI import CompareUI
 from appPlugins.ToolCompare import CompareGen
@@ -195,11 +196,11 @@ class ToolCompare(AppTool):
     # the UI
     # ------------------------------------------------------------------------------------------------------------
     def _opt(self, key):
-        return self.app.options.get(key, AppDefaults.factory_defaults.get(key))
+        return app_option(self.app, key)
 
     def _colors(self, kind):
         key = 'tools_compare_%s_color' % kind
-        return CompareGen.normalize_color(self._opt(key), AppDefaults.factory_defaults.get(key))
+        return CompareGen.normalize_color(self._opt(key), lambda: app_option(None, key))
 
     def connect_ui(self):
         """Connect the widgets of the current CompareUI. Called each time the UI is built."""

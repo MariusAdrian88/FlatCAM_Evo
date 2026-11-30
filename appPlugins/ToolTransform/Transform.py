@@ -11,6 +11,7 @@ from appHandlers.appSourceRegen import flush as flush_source
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
+from camlib import app_option
 from defaults import AppDefaults
 from appCommon.SafeEval import safe_eval
 from appPlugins.ToolTransform.TransformUI import TransformUI
@@ -136,41 +137,23 @@ class ToolTransform(AppTool):
         self.connect_signals_at_init()
 
         # ## Initialize form
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.ref_combo.set_value(self.app.options.get(
-            "tools_transform_reference", app_defaults.get("tools_transform_reference", AppDefaults.factory_defaults.get("tools_transform_reference"))))
-        self.ui.type_obj_combo.set_value(self.app.options.get(
-            "tools_transform_ref_object", app_defaults.get("tools_transform_ref_object", AppDefaults.factory_defaults.get("tools_transform_ref_object"))))
-        self.ui.point_entry.set_value(self.app.options.get(
-            "tools_transform_ref_point", app_defaults.get("tools_transform_ref_point", AppDefaults.factory_defaults.get("tools_transform_ref_point"))))
-        self.ui.rotate_entry.set_value(self.app.options.get(
-            "tools_transform_rotate", app_defaults.get("tools_transform_rotate", AppDefaults.factory_defaults.get("tools_transform_rotate"))))
-        self.ui.skewx_entry.set_value(self.app.options.get(
-            "tools_transform_skew_x", app_defaults.get("tools_transform_skew_x", AppDefaults.factory_defaults.get("tools_transform_skew_x"))))
-        self.ui.skewy_entry.set_value(self.app.options.get(
-            "tools_transform_skew_y", app_defaults.get("tools_transform_skew_y", AppDefaults.factory_defaults.get("tools_transform_skew_y"))))
-        self.ui.skew_link_cb.set_value(self.app.options.get(
-            "tools_transform_skew_link", app_defaults.get("tools_transform_skew_link", AppDefaults.factory_defaults.get("tools_transform_skew_link"))))
-        self.ui.scalex_entry.set_value(self.app.options.get(
-            "tools_transform_scale_x", app_defaults.get("tools_transform_scale_x", AppDefaults.factory_defaults.get("tools_transform_scale_x"))))
-        self.ui.scaley_entry.set_value(self.app.options.get(
-            "tools_transform_scale_y", app_defaults.get("tools_transform_scale_y", AppDefaults.factory_defaults.get("tools_transform_scale_y"))))
-        self.ui.scale_link_cb.set_value(self.app.options.get(
-            "tools_transform_scale_link", app_defaults.get("tools_transform_scale_link", AppDefaults.factory_defaults.get("tools_transform_scale_link"))))
-        self.ui.offx_entry.set_value(self.app.options.get(
-            "tools_transform_offset_x", app_defaults.get("tools_transform_offset_x", AppDefaults.factory_defaults.get("tools_transform_offset_x"))))
-        self.ui.offy_entry.set_value(self.app.options.get(
-            "tools_transform_offset_y", app_defaults.get("tools_transform_offset_y", AppDefaults.factory_defaults.get("tools_transform_offset_y"))))
-        self.ui.moveto_ref_combo.set_value(self.app.options.get(
-            "tools_transform_moveto_ref", app_defaults.get("tools_transform_moveto_ref", AppDefaults.factory_defaults.get("tools_transform_moveto_ref"))))
-        self.ui.moveto_point_entry.set_value(self.app.options.get(
-            "tools_transform_moveto_point", app_defaults.get("tools_transform_moveto_point", AppDefaults.factory_defaults.get("tools_transform_moveto_point"))))
-        self.ui.buffer_entry.set_value(self.app.options.get(
-            "tools_transform_buffer_dis", app_defaults.get("tools_transform_buffer_dis", AppDefaults.factory_defaults.get("tools_transform_buffer_dis"))))
-        self.ui.buffer_factor_entry.set_value(self.app.options.get(
-            "tools_transform_buffer_factor", app_defaults.get("tools_transform_buffer_factor", AppDefaults.factory_defaults.get("tools_transform_buffer_factor"))))
-        self.ui.buffer_rounded_cb.set_value(self.app.options.get(
-            "tools_transform_buffer_corner", app_defaults.get("tools_transform_buffer_corner", AppDefaults.factory_defaults.get("tools_transform_buffer_corner"))))
+        self.ui.ref_combo.set_value(app_option(self.app, 'tools_transform_reference'))
+        self.ui.type_obj_combo.set_value(app_option(self.app, 'tools_transform_ref_object'))
+        self.ui.point_entry.set_value(app_option(self.app, 'tools_transform_ref_point'))
+        self.ui.rotate_entry.set_value(app_option(self.app, 'tools_transform_rotate'))
+        self.ui.skewx_entry.set_value(app_option(self.app, 'tools_transform_skew_x'))
+        self.ui.skewy_entry.set_value(app_option(self.app, 'tools_transform_skew_y'))
+        self.ui.skew_link_cb.set_value(app_option(self.app, 'tools_transform_skew_link'))
+        self.ui.scalex_entry.set_value(app_option(self.app, 'tools_transform_scale_x'))
+        self.ui.scaley_entry.set_value(app_option(self.app, 'tools_transform_scale_y'))
+        self.ui.scale_link_cb.set_value(app_option(self.app, 'tools_transform_scale_link'))
+        self.ui.offx_entry.set_value(app_option(self.app, 'tools_transform_offset_x'))
+        self.ui.offy_entry.set_value(app_option(self.app, 'tools_transform_offset_y'))
+        self.ui.moveto_ref_combo.set_value(app_option(self.app, 'tools_transform_moveto_ref'))
+        self.ui.moveto_point_entry.set_value(app_option(self.app, 'tools_transform_moveto_point'))
+        self.ui.buffer_entry.set_value(app_option(self.app, 'tools_transform_buffer_dis'))
+        self.ui.buffer_factor_entry.set_value(app_option(self.app, 'tools_transform_buffer_factor'))
+        self.ui.buffer_rounded_cb.set_value(app_option(self.app, 'tools_transform_buffer_corner'))
 
         # the visibility of the Point / Object controls follows the restored reference
         self.ui.on_reference_changed(self.ui.ref_combo.currentIndex())

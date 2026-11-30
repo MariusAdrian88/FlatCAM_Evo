@@ -10,6 +10,7 @@ from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
 from appPlugins.ToolOptimal.OptimalUI import OptimalUI
 from appPlugins.ToolOptimal.OptimalGen import prepare_geometry, find_distances
+from camlib import app_option
 from defaults import AppDefaults
 from camlib import grace
 from appCommon.SafeEval import safe_eval
@@ -191,11 +192,7 @@ class ToolOptimal(AppTool):
         self.ui.result_entry.set_value(0.0)
         self.ui.freq_entry.set_value(0)
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        self.ui.precision_spinner.set_value(int(self.app.options.get(
-            "tools_opt_precision",
-            app_defaults.get("tools_opt_precision", AppDefaults.factory_defaults.get("tools_opt_precision"))
-        )))
+        self.ui.precision_spinner.set_value(int(app_option(self.app, "tools_opt_precision")))
         self.ui.locations_textb.clear()
         self.ui.clear_highlight(self.ui.locations_textb)
 

@@ -1199,20 +1199,7 @@ class AppDefaults:
 
     @classmethod
     def save_factory_defaults(cls, file_path: str, version: (float, str)):
-        """Writes the factory defaults to a file at the given path, ensuring it's up-to-date."""
-        # ponytail: version param is ignored. File is written if missing or different.
-        needs_write = True
-        if os.path.isfile(file_path):
-            try:
-                with open(file_path, "r") as file:
-                    f_defaults = json.loads(file.read())
-                if f_defaults == cls.factory_defaults:
-                    needs_write = False
-            except Exception:
-                pass
-
-        if not needs_write:
-            return
+        """Refresh a stale factory snapshot; leave a current snapshot untouched."""
 
         # ponytail: transactional write — serialize to temp in same dir, then
         # os.replace. Existing file bytes survive serialization or replacement
@@ -1221,6 +1208,14 @@ class AppDefaults:
         temp_path = None
         original_mode = None
         try:
+            if os.path.isfile(file_path):
+                with open(file_path, 'rb') as existing:
+                    try:
+                        if json.load(existing) == cls.factory_defaults:
+                            return
+                    except ValueError:
+                        pass  # Empty or malformed snapshot: regenerate it below.
+
             with tempfile.NamedTemporaryFile(mode='w', dir=dest_dir,
                                              prefix='.factory_tmp_',
                                              delete=False) as tmp_f:
@@ -1267,7 +1262,7 @@ class AppDefaults:
         self.version = version
 
         self.defaults.update(deepcopy(self.factory_defaults))
-        self.current_defaults = deepcopy(self.factory_defaults)  # copy used for restoring after cancelled prefs changes
+        self.current_defaults = deepcopy(dict(self.defaults))  # snapshot for Cancel
         self.old_defaults_found = False
         self.blocked_save_path: str | None = None
 
@@ -1631,13 +1626,8 @@ class AppDefaults:
         for param in routes:
             if param not in self.defaults and param not in self.factory_defaults:
                 continue
-
             if param in routes[param].defaults:
-                try:
-                    routes[param].defaults[param] = self.get(param)
-                except KeyError:
-                    # log.error("AppDefaults.propagate_defaults() --> ERROR: " + param + " not in defaults.")
-                    pass
+                routes[param].defaults[param] = self.get(param)
             else:
                 # Try extracting the name:
                 # classname_param here is param in the object
@@ -1655,7 +1645,7 @@ class AppDefaults:
         :return: None
         """
 
-        stats = deepcopy(self.defaults.get('global_stats', self.factory_defaults.get('global_stats', {})))
+        stats = deepcopy(self.defaults.get('global_stats', {}))
         if resource in stats:
             stats[resource] += 1
         else:
@@ -1665,6 +1655,7 @@ class AppDefaults:
 
 # A marker for a missing key. Do not use _MISSING for this: AppDefaults.get(key, _MISSING) returns the factory value.
 _ABSENT = object()
+_FACTORY_APP_KEYS = frozenset(key for key in AppDefaults.factory_defaults if not is_project_key(key))
 
 
 class AppOptions:
@@ -1681,7 +1672,7 @@ class AppOptions:
         self.current_options = {}  # copy used for restoring after cancelled prefs changes
         self.version = version
         self.app_defaults = defaults
-        self.baseline = deepcopy(dict(baseline)) if baseline is not None else deepcopy(AppDefaults.factory_defaults)
+        self.baseline = deepcopy(dict(baseline)) if baseline is not None else {}
         self.baseline.pop('global_graphic_engine', None)
         if baseline is not None:
             self.options.update(deepcopy(self._own(self.baseline)))
@@ -1704,9 +1695,16 @@ class AppOptions:
         return len(self.keys())
 
     def _from_metric(self, key, value):
+        if value is None or isinstance(value, bool) or isinstance(value, str) and not value:
+            return value
         units = self.options.get('units')
         if units == 'MM':
             return value
+        if isinstance(value, str) and key in ('global_gridx', 'global_gridy', 'global_snap_max'):
+            try:
+                value = float(value)
+            except ValueError:
+                return value
         factor = unit_factor('MM', units)
         if factor is not None:
             kind = kind_of(key, self)
@@ -1715,17 +1713,24 @@ class AppOptions:
         return value
 
     def __getitem__(self, item):
-        if self._is_app_key(item):
-            return self._from_metric(item, self.app_defaults[item])
-        return self.options.__getitem__(item)
+        defaults = self.app_defaults
+        if defaults is not None and (item in _FACTORY_APP_KEYS or not is_project_key(item)):
+            value = defaults[item]
+            if self.options.get('units') == 'MM':
+                return value
+            return self._from_metric(item, value)
+        return self.options[item]
 
     def __setitem__(self, key, value):
         if self._is_app_key(key):
             current = self.app_defaults.get(key, _ABSENT)
-            if current is not _ABSENT and self._from_metric(key, current) == value:
-                return
             units = self.options.get('units')
-            if units != 'MM':
+            if units == 'MM':
+                if current == value:
+                    return
+            else:
+                if current is not _ABSENT and self._from_metric(key, current) == value:
+                    return
                 factor = unit_factor(units, 'MM')
                 if factor is not None:
                     kind = kind_of(key, self)
@@ -1801,12 +1806,19 @@ class AppOptions:
             return self[key]
         if default is not _MISSING:
             return default
-        return self._from_metric(key, deepcopy(self.baseline.get(key)))
+        source = self.app_defaults if self.app_defaults is not None else self.baseline
+        value = source.get(key, _ABSENT)
+        if value is _ABSENT:
+            value = AppDefaults.factory_defaults.get(key)
+        return self._from_metric(key, deepcopy(value))
 
     def reset_from_defaults(self, units: str | None = None):
         """Copy project defaults, converting the metric values when units are supplied."""
         source = self.app_defaults if self.app_defaults is not None else self.baseline
         converted = {} if units is None else convert_length_options(source, 'MM', units)
+        for key in self.options.keys() - source.keys():
+            if is_project_key(key):
+                del self.options[key]
         for key in list(source):
             if is_project_key(key):
                 self.options[key] = deepcopy(converted[key] if key in converted else source[key])
@@ -1848,7 +1860,7 @@ class AppOptions:
         except IOError:
             log.error("Could not load defaults file.")
             inform.emit('[ERROR] %s' % _("Could not load the file."))
-            return
+            return False
 
         # Parse the JSON
         try:
@@ -1857,9 +1869,10 @@ class AppOptions:
             # in case the defaults file can't be loaded, show all toolbars
             log.error(str(sys.exc_info()[0]))
             inform.emit('[ERROR] %s' % _("Failed to parse defaults file."))
-            return
-        if options is None:
-            return
+            return False
+        if not isinstance(options, dict):
+            inform.emit('[ERROR] %s' % _("Preferences must be a JSON object."))
+            return False
 
         if baseline is not None:
             self.baseline = deepcopy(dict(baseline))
@@ -1869,7 +1882,7 @@ class AppOptions:
         if keep_project_units and self.app_defaults is not None:
             self._load_import(options, include_app_keys)
             self.current_options = deepcopy(dict(self.options))
-            return
+            return True
 
         # Save the resulting defaults
         self.options.clear()
@@ -1883,6 +1896,7 @@ class AppOptions:
                 elif include_app_keys and key not in UPDATE_SOURCE_KEYS:
                     self[key] = value
         self.current_options = deepcopy(dict(self.options))
+        return True
 
     def _load_import(self, options, include_app_keys):
         """Apply an imported preferences file without changing the units of the active project."""
@@ -1892,7 +1906,8 @@ class AppOptions:
 
         # The project settings that the file does not name keep their default, converted to the project units.
         seed = self._own(self.baseline)
-        effective = {**dict(self.baseline), **seed}
+        # The file's own modes decide the conditional (Film) lengths among the missing defaults.
+        effective = {**dict(self.baseline), **options}
         seed.update(convert_length_options(effective, 'MM', project_units, keys=seed))
         self.options.clear()
         self.options.update(deepcopy(seed))
@@ -1909,7 +1924,7 @@ class AppOptions:
             return
         # The application settings are stored canonical MM; the file values are in the units of the file.
         for key, value in options.items():
-            if is_project_key(key) or key in UPDATE_SOURCE_KEYS:
+            if is_project_key(key) or key in UPDATE_SOURCE_KEYS or key == 'global_default_units':
                 continue
             kind = kind_of(key, effective)
             factor = unit_factor(source_units, 'MM')
@@ -1920,3 +1935,15 @@ class AppOptions:
                 continue
             self.app_defaults[key] = value
             self.options.callback(key)
+
+        # Normalize the file's default units; a legacy file that only names 'units' derives them from it. The open
+        # project keeps its own units.
+        if 'global_default_units' in options:
+            file_default_units = normalize_units(options['global_default_units']) or 'MM'
+        elif normalize_units(options.get('units')) == 'IN':
+            file_default_units = 'IN'
+        else:
+            file_default_units = None
+        if file_default_units is not None and self.app_defaults.get('global_default_units') != file_default_units:
+            self.app_defaults['global_default_units'] = file_default_units
+            self.options.callback('global_default_units')

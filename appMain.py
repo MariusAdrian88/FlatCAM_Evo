@@ -120,7 +120,7 @@ from appTool import AppTool
 from appObjects.ProjectContext import safe_file_name, unique_name
 
 # App Parsing files
-from camlib import to_dict
+from camlib import app_option, to_dict
 
 # App Pre-processors
 from appPreProcessor import load_preprocessors
@@ -927,7 +927,7 @@ class App(QtCore.QObject):
                 self.log.error('Could not initialize tools database: %s' % str(error))
 
         AppDefaults.recover_legacy_factory_defaults(self.data_path)
-        # Refresh the EVO factory snapshot only when its contents change.
+        # Populate the factory snapshot on first creation.
         AppDefaults.save_factory_defaults(self.factory_defaults_path(), self.version)
 
         # create a recent files json file if there is none
@@ -976,7 +976,7 @@ class App(QtCore.QObject):
         self.options.reset_from_defaults(self.defaults['global_default_units'])
 
         # Set global_theme based on appearance
-        appearance = self.options.get("global_appearance", self.defaults.get("global_appearance"))
+        appearance = app_option(self, 'global_appearance')
         if appearance == 'auto':
             if darkdetect.isDark():
                 theme = 'dark'
@@ -999,10 +999,10 @@ class App(QtCore.QObject):
 
         self.app_units = self.options['units']
         self.default_units = self.app_units
-        self.decimals = int(self.options.get('units_precision', self.defaults.get('units_precision')))
+        self.decimals = int(app_option(self, 'units_precision'))
 
         self.resource_location = 'assets/resources/dark_resources' if theme == 'dark' else 'assets/resources'
-        if self.options.get("global_styling", self.defaults.get("global_styling")) == 'default':
+        if app_option(self, 'global_styling') == 'default':
             self.qapp.setStyleSheet('')
         elif theme == 'light':
             qlightsheet.STYLE_SHEET = light_style_sheet.L_STYLE_SHEET
@@ -1011,14 +1011,14 @@ class App(QtCore.QObject):
             qdarksheet.STYLE_SHEET = dark_style_sheet.D_STYLE_SHEET
             self.qapp.setStyleSheet(libs.qdarktheme.load_stylesheet())
 
-        self.apply_dim_text(self.options.get("global_dim_text", self.defaults.get("global_dim_text")))
+        self.apply_dim_text(app_option(self, 'global_dim_text'))
 
         # ################################### Set LOG verbosity ######################################################
-        if self.options.get("global_log_verbose", self.defaults.get("global_log_verbose")) == 2:
+        if app_option(self, 'global_log_verbose') == 2:
             if self.log.handlers:
                 self.log.handlers.pop()
             self.log = AppLogging(app=self, log_level=2)
-        elif self.options.get("global_log_verbose", self.defaults.get("global_log_verbose")) == 0:
+        elif app_option(self, 'global_log_verbose') == 0:
             if self.log.handlers:
                 self.log.handlers.pop()
             self.log = AppLogging(app=self, log_level=0)
@@ -1032,11 +1032,11 @@ class App(QtCore.QObject):
         # ###################################### CREATE MULTIPROCESSING POOL #######################################
         # A child ends after 100 tasks and a new one starts: the memory of big geometries does not pile up in the
         # children, and a restart (about 0.4 s) is rare.
-        self.pool = Pool(processes=self.options.get("global_process_number", self.defaults.get("global_process_number")),
+        self.pool = Pool(processes=app_option(self, 'global_process_number'),
                          maxtasksperchild=100)
 
         # ###################################### Clear GUI Settings - once at first start ###########################
-        if self.options.get("first_run", self.defaults.get("first_run")) is True:
+        if app_option(self, 'first_run') is True:
             # on first run clear the previous QSettings, therefore clearing the GUI settings
             q_settings = QSettings("Open Source", "FlatCAM_EVO")
             for key in q_settings.allKeys():
@@ -1167,31 +1167,31 @@ class App(QtCore.QObject):
         self.FC_dark_blue = '#0000ffbf'
 
         theme_settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
-        theme_settings.setValue("appearance", self.options.get("global_appearance", self.defaults.get("global_appearance")))
-        theme_settings.setValue("styling", self.options.get("global_styling", self.defaults.get("global_styling")))
-        theme_settings.setValue("theme", self.options.get("global_theme", self.defaults.get("global_theme")))
-        theme_settings.setValue("dark_canvas", self.options.get("global_dark_canvas", self.defaults.get("global_dark_canvas")))
+        theme_settings.setValue("appearance", app_option(self, 'global_appearance'))
+        theme_settings.setValue("styling", app_option(self, 'global_styling'))
+        theme_settings.setValue("theme", app_option(self, 'global_theme'))
+        theme_settings.setValue("dark_canvas", app_option(self, 'global_dark_canvas'))
 
-        if self.options.get("global_cursor_color_enabled", self.defaults.get("global_cursor_color_enabled")):
-            self.cursor_color_3D = self.options.get("global_cursor_color", self.defaults.get("global_cursor_color"))
+        if app_option(self, 'global_cursor_color_enabled'):
+            self.cursor_color_3D = app_option(self, 'global_cursor_color')
         else:
             self.cursor_color_3D = (
                 'black'
                 if self._current_theme in ('light', 'default')
-                   and not self.options.get("global_dark_canvas", self.defaults.get("global_dark_canvas"))
+                   and not app_option(self, 'global_dark_canvas')
                 else 'gray'
             )
 
         # update the 'options' dict with the setting in QSetting
         # ponytail: this is a no-op, keeping for compatibility
-        self.options['global_theme'] = self.options.get("global_theme", self.defaults.get("global_theme"))
+        self.options['global_theme'] = app_option(self, 'global_theme')
 
         # ########################
         self.ui = MainGUI(self)
         # ########################
 
         # decide if to show or hide the Notebook side of the screen at startup
-        split_sizes = [1, 1] if self.options.get("global_project_at_startup", self.defaults.get("global_project_at_startup")) else [0, 1]
+        split_sizes = [1, 1] if app_option(self, 'global_project_at_startup') else [0, 1]
         self.ui.splitter.setSizes(split_sizes)
 
         # ########################################### Initialize Tcl Shell ##########################################
@@ -1236,7 +1236,7 @@ class App(QtCore.QObject):
 
         # ###################################### CREATE UNIQUE SERIAL NUMBER ########################################
         chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
-        serial = self.options.get('global_serial', self.defaults.get('global_serial'))
+        serial = app_option(self, 'global_serial')
         if serial == 0 or len(str(serial)) < 10:
             self.options['global_serial'] = ''.join([random.choice(chars) for __ in range(20)])
             self.preferencesUiManager.save_defaults(silent=True, first_time=True)
@@ -1330,7 +1330,7 @@ class App(QtCore.QObject):
     def _setup_workers_crew(self):
         """Phase 1: Setup workers crew for background tasks."""
         # ############################################### Worker SETUP ##############################################
-        w_number = int(self.options.get("global_worker_number", self.defaults.get("global_worker_number")))
+        w_number = int(app_option(self, 'global_worker_number'))
         self.workers = WorkerStack(workers_number=w_number)
 
         self.worker_task.connect(self.workers.add_task)
@@ -1373,7 +1373,7 @@ class App(QtCore.QObject):
         # ######################################### BookMarks Manager ###############################################
         # install Bookmark Manager and populate bookmarks in the Help -> Bookmarks
         self.install_bookmarks()
-        self.book_dialog_tab = BookmarkManager(app=self, storage=self.options.get("global_bookmarks", self.defaults.get("global_bookmarks")))
+        self.book_dialog_tab = BookmarkManager(app=self, storage=app_option(self, 'global_bookmarks', copy_factory=True))
 
         # ########################################### Tools Database ################################################
         self.tools_db_tab = None
@@ -1384,7 +1384,7 @@ class App(QtCore.QObject):
 
         # ############################################## Shell SETUP ################################################
         # show TCL shell at start-up based on the Menu -? Edit -> Preferences setting.
-        self.ui.shell_dock.setVisible(bool(self.options.get("global_shell_at_startup", self.defaults.get("global_shell_at_startup"))))
+        self.ui.shell_dock.setVisible(bool(app_option(self, 'global_shell_at_startup')))
 
         # ################################## ADDING FlatCAM EDITORS section #########################################
         # watch out for the position of the editor instantiation ... if it is done before a save of the default values
@@ -1437,7 +1437,7 @@ class App(QtCore.QObject):
         """Phase 1: Restore the layout (must run after _setup_canvas_and_plotting for editors)."""
         # ##################################### FIRST RUN SECTION ###################################################
         # ################################ It's done only once after install   #####################################
-        if self.options.get("first_run", self.defaults.get("first_run")) is True:
+        if app_option(self, 'first_run') is True:
             # ONLY AT FIRST STARTUP INIT THE GUI LAYOUT TO 'minimal'
             self.log.debug("-> First Run: Setting up the first Layout")
             initial_lay = 'minimal'
@@ -1470,7 +1470,7 @@ class App(QtCore.QObject):
         # ############################################### SYS TRAY ##################################################
         self.parent_w = QtWidgets.QWidget()
         self.trayIcon = None
-        if self.options.get("global_systray_icon", self.defaults.get("global_systray_icon")) and not self.headless:
+        if app_option(self, 'global_systray_icon') and not self.headless:
             self.trayIcon = AppSystemTray(app=self,
                                           icon=QtGui.QIcon(self.resource_location + '/app32.png'),
                                           parent=self.parent_w)
@@ -1641,20 +1641,23 @@ class App(QtCore.QObject):
         self.ui.place_on_cursor_screen()
         self._startup_workspace_shown = False
         self._startup_workspace_pending = bool(
-            self.options.get('global_welcome', self.defaults.get('global_welcome')) and
+            (self.options['global_welcome'] if 'global_welcome' in self.options else self.defaults.get('global_welcome')) and
             not (App.args or self.cmd_line_shellfile or self.cmd_line_shellvar or self.cmd_line_command or
                  getattr(self, '_startup_open_received', False) or getattr(self, '_open_requests', []) or
                  getattr(self, '_open_busy', False)))
         if not self._startup_workspace_pending:
             App._show_startup_workspace(self)
 
-        if self.options.get("global_systray_icon", self.defaults.get("global_systray_icon")) and self.trayIcon is not None:
+        show_tray = (self.options['global_systray_icon'] if 'global_systray_icon' in self.options
+                     else self.defaults.get('global_systray_icon'))
+        if show_tray and self.trayIcon is not None:
             self.trayIcon.show()
 
         self.refresh_rollback_action()
         # the check runs after the files given at the start finished loading: it must not compete with them for workers
         self._version_check_due = bool(
-            self.options.get("global_version_check", self.defaults.get("global_version_check")))
+            self.options['global_version_check'] if 'global_version_check' in self.options
+            else self.defaults.get('global_version_check'))
 
         # ######################################## START-UP ARGUMENTS ###############################################
         # test if the program was started with a script as parameter
@@ -1702,7 +1705,7 @@ class App(QtCore.QObject):
         if self.headless or App.args or self.cmd_line_shellfile or self.cmd_line_shellvar or self.cmd_line_command or \
                 getattr(self, '_startup_open_received', False) or getattr(self, '_open_requests', []) or \
                 getattr(self, '_open_busy', False) or \
-                not self.options.get('global_welcome', self.defaults.get('global_welcome', True)):
+                not app_option(self, 'global_welcome', True):
             if getattr(self, '_startup_workspace_pending', False) is True:
                 self._show_startup_workspace()
             return
@@ -3132,16 +3135,16 @@ class App(QtCore.QObject):
         Get the folder path from where the last file was opened.
         :return: String, last opened folder path
         """
-        return self.options.get("global_last_folder", self.defaults.get("global_last_folder"))
+        return app_option(self, 'global_last_folder')
 
     def get_last_save_folder(self):
         """
         Get the folder path from where the last file was saved.
         :return: String, last saved folder path
         """
-        loc = self.options.get("global_last_save_folder", self.defaults.get("global_last_save_folder"))
+        loc = app_option(self, 'global_last_save_folder')
         if loc is None:
-            loc = self.options.get("global_last_folder", self.defaults.get("global_last_folder"))
+            loc = app_option(self, 'global_last_folder')
         if loc is None:
             loc = os.path.dirname(__file__)
         return loc
@@ -3229,7 +3232,7 @@ class App(QtCore.QObject):
         date = date.replace(' ', '_')
 
         filter__ = "HTML File .html (*.html);;TXT File .txt (*.txt);;All Files (*.*)"
-        last_save_folder = self.options.get("global_last_save_folder", self.defaults.get("global_last_save_folder"))
+        last_save_folder = app_option(self, 'global_last_save_folder')
         path_to_save = last_save_folder if last_save_folder is not None else self.data_path
         final_path = os.path.join(path_to_save, 'file_%s' % str(date))
 
@@ -3295,10 +3298,10 @@ class App(QtCore.QObject):
         else:
             self.recent = unique_recent([record] + self.recent)
 
-        if len(self.recent) > self.options.get('global_recent_limit', self.defaults.get('global_recent_limit')):  # Limit reached
+        if len(self.recent) > app_option(self, 'global_recent_limit'):  # Limit reached
             self.recent.pop()
 
-        if len(self.recent_projects) > self.options.get('global_recent_limit', self.defaults.get('global_recent_limit')):  # Limit reached
+        if len(self.recent_projects) > app_option(self, 'global_recent_limit'):  # Limit reached
             self.recent_projects.pop()
 
         if self.app_obj.load_batches:
@@ -3651,23 +3654,8 @@ class App(QtCore.QObject):
         checker = checker_for(self)
         if getattr(checker, "provider", provider) != provider:
             checker = create_update_checker(self, provider=provider, url=payload.get("provider_url"))
-        options = self.options
-        defaults = self.defaults
-        repository_url = payload.get("provider_url") or options.get(
-            "global_update_url",
-            defaults.get(
-                "global_update_url",
-                AppDefaults.factory_defaults.get("global_update_url"),
-            ),
-        )
-        share_url = payload.get("provider_url") or options.get(
-            "global_legacy_update_url",
-            defaults.get(
-                "global_legacy_update_url",
-                AppDefaults.factory_defaults.get("global_legacy_update_url"),
-            ),
-        )
-
+        from services.updater.provider import provider_url
+        address = payload['provider_url'] if 'provider_url' in payload else provider_url(self, provider)
         # no text: the dialog keeps its static list of steps and the bar shows the progress
         def progress(written, total):
             if not total:
@@ -3677,7 +3665,7 @@ class App(QtCore.QObject):
 
         try:
             if provider == PROVIDER_DIGI:
-                transport = checker.create_transport(self, share_url=share_url)
+                transport = checker.create_transport(self, share_url=address)
                 archive_path = stage_update_archive(
                     payload,
                     self.data_path,
@@ -3699,7 +3687,7 @@ class App(QtCore.QObject):
                 })
                 return
 
-            transport = checker.create_transport(self, repository_url=repository_url)
+            transport = checker.create_transport(self, repository_url=address)
             if payload.get("revert"):
                 # Revert Update: the offer of the previous release is made here, off the GUI thread
                 revert_delete = payload.get("revert_delete") or []
@@ -4192,7 +4180,7 @@ class App(QtCore.QObject):
 
             if len_objects == cnt:
                 # all selected objects are of type CNCJOB therefore we issue a multiple save
-                cncjob_filters = self.options.get('cncjob_save_filters', self.defaults.get('cncjob_save_filters'))
+                cncjob_filters = app_option(self, 'cncjob_save_filters')
                 _filter_ = cncjob_filters + \
                            ";;RML1 Files .rol (*.rol);;HPGL Files .plt (*.plt);;KNC Files .knc (*.knc)"
 
@@ -4697,7 +4685,7 @@ class App(QtCore.QObject):
         # So it can receive key presses
         plotcanvas.native.setFocus()
 
-        pan_button = 2 if self.options.get("global_pan_button", self.defaults.get("global_pan_button")) == '2' else 3
+        pan_button = 2 if app_option(self, 'global_pan_button') == '2' else 3
         # Set the mouse button for panning
         plotcanvas.view.camera.pan_button_setting = pan_button
 
@@ -4709,7 +4697,7 @@ class App(QtCore.QObject):
         # Keys over plot enabled
         plotcanvas.graph_event_connect('key_press', self.ui.keyPressEvent)
 
-        if self.options.get('global_cursor_type', self.defaults.get('global_cursor_type')) == 'small':
+        if app_option(self, 'global_cursor_type') == 'small':
             self.app_cursor = plotcanvas.new_cursor()
         else:
             self.app_cursor = plotcanvas.new_cursor(big=True)
@@ -4749,7 +4737,7 @@ class App(QtCore.QObject):
         Callback for zoom-in request.
         :return:
         """
-        self.plotcanvas.zoom(1 / float(self.options.get('global_zoom_ratio', self.defaults.get('global_zoom_ratio'))))
+        self.plotcanvas.zoom(1 / float(app_option(self, 'global_zoom_ratio')))
 
     def on_zoom_out(self):
         """
@@ -4757,7 +4745,7 @@ class App(QtCore.QObject):
 
         :return:
         """
-        self.plotcanvas.zoom(float(self.options.get('global_zoom_ratio', self.defaults.get('global_zoom_ratio'))))
+        self.plotcanvas.zoom(float(app_option(self, 'global_zoom_ratio')))
 
     def disable_all_plots(self):
         """Facade: delegate to plot_manager."""

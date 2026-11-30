@@ -12,8 +12,9 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 
-from appParsers.ParseExcellon import Excellon, hole_ids, to_state
+from appParsers.ParseExcellon import Excellon, hole_ids, to_state, fuse_tool_records
 from appParsers.gerber_attributes import format_attribute, merge_to_table
+from appCommon.tool_diameter import same_diameter, same_tool_properties, table_diameter
 from appObjects.AppObjectTemplate import FlatCAMObj, OffsetUiMixin, PropertiesPanelMixin, ObjectDeleted
 from appGUI.GUIElements import FCCheckBox, FCButton, checkbox_column_width, opposite_direction
 from appGUI.ObjectUI import ExcellonObjectUI
@@ -42,14 +43,15 @@ def dedupe_joined_holes(tools, sources, decimals):
     """
     Check the holes of the tools of a join: drills (and slots) of different source objects.
 
-    An exact duplicate (same center, or same start and stop, after rounding to decimals) with the same diameter is
-    removed from the tools (the first one stays). Other conflicts are kept and returned: a duplicate with another
-    diameter and a drill that overlaps a drill of another source (center distance < r1 + r2, tangent is allowed).
-    The drills are searched in a grid of the size of the largest diameter, so the time grows linearly.
+    An exact duplicate (same center, or same start and stop, after rounding to decimals) with the same physical
+    diameter is removed from the tools (the first one stays). Two holes whose diameters only round to the same value
+    are not duplicates: both are kept, even when they are coincident. Other conflicts are kept and returned: a hole
+    with another diameter and a drill that overlaps a drill of another source (center distance < r1 + r2, tangent is
+    allowed). The drills are searched in a grid of the size of the largest diameter, so the time grows linearly.
 
     :param tools:       {tool id: tool dict with 'tooldia', 'drills' (Points) and 'slots' ((Point, Point))}, changed
     :param sources:     {tool id: index of the source object of the tool}
-    :param decimals:    the decimals of the diameters and of the coordinates
+    :param decimals:    the decimals of the coordinates and of the bucket of a diameter
     :return:            (number of removed duplicates, [(x, y)] of the kept conflicts, drills before slots)
     """
     removed = 0
@@ -60,24 +62,26 @@ def dedupe_joined_holes(tools, sources, decimals):
 
     for tid, tool in tools.items():
         src = sources.get(tid)
-        dia = round(float(tool.get('tooldia', 0.0)), decimals)
+        diameter = float(tool.get('tooldia', 0.0))
+        dia = round(diameter, decimals)
 
-        # drills: keep a drill unless a kept one of another source has the same center and diameter
+        # drills: keep a drill unless a kept one of another source has the same center and physical diameter
         # the TO ids of the holes (None: the tool has none) follow the kept holes
         ids = hole_ids(tool, 'drills')
         kept = []
         kept_ids = []
         for i, drill in enumerate(tool.get('drills') or []):
             x, y = drill.x, drill.y
-            key = ('d', round(x, decimals), round(y, decimals), dia)
-            if any(s != src for s in seen.get(key, ())):
+            key = ('d', round(x, decimals), round(y, decimals), dia, ids[i] if ids else 0)
+            if any(s != src and same_diameter(d, diameter) and same_tool_properties(previous, tool)
+                   for d, s, previous in seen.get(key, ())):
                 removed += 1
                 continue
-            seen.setdefault(key, []).append(src)
+            seen.setdefault(key, []).append((diameter, src, tool))
             kept.append(drill)
             if ids is not None:
                 kept_ids.append(ids[i])
-            drills.append((x, y, float(tool['tooldia']) / 2.0, src))
+            drills.append((x, y, diameter / 2.0, src))
         if 'drills' in tool:
             tool['drills'] = kept
         if ids is not None:
@@ -90,18 +94,19 @@ def dedupe_joined_holes(tools, sources, decimals):
         kept_ids = []
         for i, slot in enumerate(tool.get('slots') or []):
             ends = sorted(((round(p.x, decimals), round(p.y, decimals)) for p in slot))
-            key = ('s', ends[0], ends[1], dia)
-            if any(s != src for s in seen.get(key, ())):
+            key = ('s', ends[0], ends[1], dia, ids[i] if ids else 0)
+            if any(s != src and same_diameter(d, diameter) and same_tool_properties(previous, tool)
+                   for d, s, previous in seen.get(key, ())):
                 removed += 1
                 continue
-            seen.setdefault(key, []).append(src)
+            seen.setdefault(key, []).append((diameter, src, tool))
             kept.append(slot)
             if ids is not None:
                 kept_ids.append(ids[i])
-            # the same slot with another diameter
-            if any(d != dia and s != src for d, s in slot_dias.get(key[:3], ())):
+            # the same slot with another physical diameter
+            if any(s != src and not same_diameter(d, diameter) for d, s in slot_dias.get(key[:3], ())):
                 slot_conflicts.append((slot[0].x, slot[0].y))
-            slot_dias.setdefault(key[:3], []).append((dia, src))
+            slot_dias.setdefault(key[:3], []).append((diameter, src))
         if 'slots' in tool:
             tool['slots'] = kept
         if ids is not None:
@@ -1077,10 +1082,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
 
     @staticmethod
     def _milling_multidepth(app_obj):
-        return app_obj.options.get(
-            "tools_mill_multidepth",
-            app_obj.defaults.get("tools_mill_multidepth",
-                                 app_obj.defaults.factory_defaults.get("tools_mill_multidepth")))
+        from camlib import app_option
+        return app_option(app_obj, "tools_mill_multidepth")
 
     def generate_milling_drills(self, tools=None, outname=None, tooldia=None, plot=False, use_thread=False):
         """
@@ -1111,7 +1114,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             return False, "Error: No tools."
 
         # all the tools with drills that are too small, in 1 message
-        too_small = MillingGen.milling_drills_too_small(self.tools, tools, tooldia, self.decimals)
+        too_small = MillingGen.milling_drills_too_small(self.tools, tools, tooldia, self.decimals, units=self.units)
         if too_small:
             mseg = '[ERROR_NOTCL] %s %s: %s' % (_("Milling tool for DRILLS is larger than hole size. Cancelled."),
                                                 _("Tool"),
@@ -1130,7 +1133,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia,
                                           tools_mill_multidepth=geo_obj.obj_options["tools_mill_multidepth"])
             geo_obj.tools[1]['solid_geometry'] = MillingGen.milling_drills_geometry(
-                self.tools, tools, tooldia, steps=self._milling_steps, decimals=self.decimals)
+                self.tools, tools, tooldia, steps=self._milling_steps, decimals=self.decimals, units=self.units)
 
             if not geo_obj.solid_geometry:
                 return "fail"
@@ -1170,7 +1173,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             if not self.tools[tool]['slots']:
                 # No slots for this tool
                 continue
-            if MillingGen.milling_bit_too_large(self.tools[tool]["tooldia"], tooldia, self.decimals):
+            if MillingGen.milling_bit_too_large(self.tools[tool]["tooldia"], tooldia, self.decimals, units=self.units):
                 self.app.inform.emit('[ERROR_NOTCL] %s' %
                                      _("Milling tool for SLOTS is larger than hole size. Cancelled."))
                 return False, "Error: Milling tool is larger than hole."
@@ -1187,7 +1190,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia,
                                           tools_mill_multidepth=geo_obj.obj_options["tools_mill_multidepth"])
             geo_obj.tools[1]['solid_geometry'] = MillingGen.milling_slots_geometry(
-                self.tools, use_tools, tooldia, self.decimals, self._milling_steps, line_string=LineString)
+                self.tools, use_tools, tooldia, self.decimals, self._milling_steps, line_string=LineString,
+                units=self.units)
             if not geo_obj.solid_geometry:
                 self.app.log.debug("FAIL: No geometry generated.")
                 return "fail"
@@ -1238,8 +1242,9 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                     if kind in CONVERTED_KINDS:
                         storage[key] = convert_dimension(source_key, kind, value, factor)
         except ValueError as error:
+            from appHandlers.appUnits import UnitConversionRefusal
             self.app.log.error(str(error))
-            return 'fail'
+            return UnitConversionRefusal(error)
         return factor
 
     def on_solid_cb_click(self):
@@ -1518,9 +1523,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         With fuse_tools=False every tool of every source object is kept as its own tool (ids 1..n in source order).
 
         With fuse_tools=True two tools are fused into one only when both conditions hold:
-        - their diameters are equal after rounding to ``decimals``;
-        - their tool parameters are equal: the ``data`` keys that start with 'tools_' (see _tool_data_equal). The
-          per-object keys that the data also holds (name, bounds, file format, plot ...) are not compared.
+        - their diameters match at table precision in MM, or at physical precision in IN;
+        - their machining parameters, plating and tool attributes match.
         Tools of the same diameter with different data stay separate tools, each keeping its own data, drills and
         slots (no silent metadata loss). Tools with a ``data`` that cannot be compared with == stay separate.
         The result tools are numbered 1..n in the order of their first appearance.
@@ -1531,7 +1535,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         :type exc_list:     list
         :param exc_final:   Destination ExcellonObject object.
         :type exc_final:    class
-        :param decimals:    The number of decimals to be used for diameters
+        :param decimals:    The number of decimals of the coordinates and of the diameter buckets of the duplicate check
         :type decimals:     int
         :param fuse_tools:  If True will try to fuse tools of the same diameter for the Excellon objects
         :type fuse_tools:   bool
@@ -1581,10 +1585,15 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                 toolid += 1
                 new_tools[toolid] = deepcopy_keep_geometry(exc.tools[tool])
                 tool_sources[toolid] = src_index
+                if fuse_tools:
+                    new_tools[toolid]['tooldia'] = table_diameter(new_tools[toolid]['tooldia'],
+                                                                  units=exc.units or 'MM', decimals=decimals)
                 for kind in ('drills', 'slots'):
-                    ids = hole_ids(new_tools[toolid], kind)
+                    ids = new_tools[toolid].get(kind + '_to')
                     if ids is not None and src_table:
-                        new_tools[toolid][kind + '_to'] = [to_map.get(int(i), i) if i else 0 for i in ids]
+                        count = len(new_tools[toolid].get(kind) or [])
+                        mapped = [to_map.get(int(i), 0) for i in ids[:count]]
+                        new_tools[toolid][kind + '_to'] = mapped + [0] * (count - len(mapped))
                     else:
                         new_tools[toolid].pop(kind + '_to', None)
 
@@ -1633,33 +1642,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                     inform('[WARNING_NOTCL] %s' % msg)
 
         if exc_final.tools and fuse_tools:
-            with_ids = any(k + '_to' in t for t in exc_final.tools.values() for k in ('drills', 'slots'))
-            fused_tools_dict = {}
-            for tool_dict in exc_final.tools.values():
-                current_tooldia = float('%.*f' % (decimals_exc, tool_dict['tooldia']))
-
-                target = None
-                for f_tool in fused_tools_dict.values():
-                    if f_tool['tooldia'] == current_tooldia and \
-                            ExcellonObject._tool_data_equal(f_tool.get('data'), tool_dict.get('data')):
-                        target = f_tool
-                        break
-
-                if target is not None:
-                    for kind in ('drills', 'slots'):
-                        if tool_dict.get(kind):
-                            if with_ids:
-                                own = hole_ids(target, kind) or [0] * len(target.get(kind) or [])
-                                target[kind + '_to'] = list(own) + list(hole_ids(tool_dict, kind) or
-                                                                         [0] * len(tool_dict[kind]))
-                            target.setdefault(kind, []).extend(tool_dict[kind])
-                    if tool_dict.get('solid_geometry'):
-                        target.setdefault('solid_geometry', []).extend(tool_dict['solid_geometry'])
-                else:
-                    tool_dict['tooldia'] = current_tooldia
-                    fused_tools_dict[len(fused_tools_dict) + 1] = tool_dict
-
-            exc_final.tools = fused_tools_dict
+            fused = fuse_tool_records(exc_final.tools, units=exc_final.units or 'MM', decimals=decimals)
+            exc_final.tools = dict(enumerate(fused.values(), 1))
 
         # create the geometry for the exc_final object
         exc_final.create_geometry()

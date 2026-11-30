@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -22,6 +23,41 @@ import appDatabase
 from appDatabase import initialize_tools_database, load_tools_database
 from appCommon.ToolDatabase import read_state
 from defaults import AppDefaults
+
+
+def test_loaded_app_resolves_tool_dimensions_and_nullable_values(monkeypatch):
+    from appMain import App
+    from camlib import app_option
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = App(qapp=qapp, headless=True)
+    key = 'geometry_seg_x'
+    missing = object()
+
+    class UnreadableFactory(dict):
+        def get(self, key, default=None):
+            raise AssertionError(f'Unexpected factory lookup: {key}')
+
+    app.options['units'] = 'IN'
+    app.defaults[key] = 50.8
+    with monkeypatch.context() as patcher:
+        patcher.setattr(AppDefaults, 'factory_defaults', UnreadableFactory())
+        app.options[key] = 3
+        assert app_option(app, key, units='MM') == 3 * 25.4
+        for value in (False, '', None, 0):
+            app.options[key] = value
+            assert appDatabase._database_option(app, key) is value
+        del app.options[key]
+        assert app.options.get(key, missing) is missing
+        assert math.isclose(appDatabase._database_option(app, key), 2)
+        assert math.isclose(app.options.get(key), 2)
+        app.defaults[key] = None
+        assert appDatabase._database_option(app, key) is None
+
+    del app.defaults[key]
+    monkeypatch.setattr(AppDefaults, 'factory_defaults', {key: 76.2})
+    assert math.isclose(appDatabase._database_option(app, key), 3)
+    assert app_option(app, 'unknown_tool_setting', missing) is missing
 
 
 def record(target=0, diameter=2.4):
@@ -287,6 +323,7 @@ class EditorChecks(DatabaseCase):
         source = {'7': record(4)}
         appDatabase.write_tools_database(destination, source, units='MM')
         with closing(sqlite3.connect(destination)) as connection, connection:
+            connection.execute('PRAGMA user_version = 1')  # Same tables in the previous library format.
             connection.execute("CREATE TRIGGER reject_update BEFORE UPDATE ON tools "
                                "BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         changed = deepcopy(source)
@@ -295,8 +332,11 @@ class EditorChecks(DatabaseCase):
             appDatabase.write_tools_database(destination, changed, units='MM')
         self.assertEqual(source, appDatabase.load_tools_database(destination, self.app.options))
         with closing(sqlite3.connect(destination)) as connection, connection:
+            self.assertEqual(1, connection.execute('PRAGMA user_version').fetchone()[0])
             connection.execute('DROP TRIGGER reject_update')
         appDatabase.write_tools_database(destination, changed, units='MM', expected_revision=1)
+        with closing(sqlite3.connect(destination)) as connection:
+            self.assertEqual(2, connection.execute('PRAGMA user_version').fetchone()[0])
         with self.assertRaises(ValueError):
             appDatabase.write_tools_database(destination, source, units='MM', expected_revision=1)
         self.assertEqual('changed', appDatabase.load_tools_database(destination, self.app.options)['7']['name'])
@@ -407,6 +447,132 @@ class EditorChecks(DatabaseCase):
         self.assertEqual(30.0, tool['data']['tools_mill_vtipangle'])
         self.assertEqual(source['7']['data']['tools_ncc_overlap'], tool['data']['tools_ncc_overlap'])
         self.assertEqual(before, destination.read_bytes())
+
+        self.check_legacy_length_aliases()
+        self.check_invalid_segments()
+
+    def test_sparse_inch_migration_fills_defaults_in_library_units_without_scaling(self):
+        from appCommon.units_registry import convert_options
+        destination = self.path.with_suffix('.sqlite3')
+        legacy = self.path.with_name('sparse-inch.FlatDB')
+        legacy.write_text(json.dumps({'7': {'name': 'End mill', 'tooldia': 0.125,
+                                            'data': {'tool_target': 1, 'tools_mill_feedrate': 40.0}}}),
+                          encoding='utf-8')
+        defaults = dict(AppDefaults().defaults, global_default_units='IN')
+        initialize_tools_database(destination, [legacy], defaults)
+        tool = load_tools_database(destination, defaults, units='IN')['7']
+        self.assertAlmostEqual(convert_options(defaults, 'MM', 'IN')['tools_mill_cutz'],
+                               tool['data']['tools_mill_cutz'], delta=1e-12)
+        self.assertAlmostEqual(40.0, tool['data']['tools_mill_feedrate'], delta=1e-12)
+        self.assertAlmostEqual(0.125, tool['tooldia'], delta=1e-12)
+
+    def _check_text_library_export_units_and_bare_import(self):
+        source = {'7': record(1, 25.4)}
+        for suffix in ('.FlatDB', '.TXT', '.json'):
+            with self.subTest(suffix=suffix):
+                path = self.path.with_suffix(suffix)
+                path.write_text(json.dumps(source), encoding='utf-8')
+                self.assertIsNone(appDatabase.tools_database_units(path))
+                self.assertEqual(25.4, load_tools_database(path, self.app.options, units='IN')['7']['tooldia'])
+                appDatabase.write_tools_database(path, source, units='MM')
+                self.assertEqual('MM', appDatabase.tools_database_units(path))
+                self.assertEqual(2, json.loads(path.read_text())['version'])
+                self.assertAlmostEqual(1, load_tools_database(path, self.app.options, units='IN')['7']['tooldia'])
+
+    def check_legacy_length_aliases(self):
+        tool = record(1)
+        tool['data'].update(cutz=-1, tools_mill_cutz=-2.54, z_pdepth=-1, tools_mill_z_p_depth=-5.08)
+        tool.update(offset_value=1)
+        tool['data']['tools_mill_offset_value'] = 7.62
+        for suffix in ('.json', '.sqlite3'):
+            with self.subTest(suffix=suffix):
+                path = self.path.with_suffix(suffix)
+                appDatabase.write_tools_database(path, {'7': tool}, units='MM')
+                native = load_tools_database(path, self.app.options, units='MM')['7']
+                self.assertEqual(-1, native['data']['cutz'])
+                self.assertEqual(-1, native['data']['z_pdepth'])
+                self.assertEqual(1, native['offset_value'])
+                loaded = load_tools_database(path, self.app.options, units='IN')['7']
+                self.assertAlmostEqual(-0.1, loaded['data']['cutz'])
+                self.assertAlmostEqual(-0.2, loaded['data']['z_pdepth'])
+                self.assertAlmostEqual(0.3, loaded['offset_value'])
+
+    def check_invalid_segments(self):
+        source = {'7': record(1), '8': record(1), '9': record(1)}
+        source['7']['data'].update(seg_x='12.7', seg_y='25.4')
+        source['8']['data']['seg_y'] = 'abc'
+        source['10'] = record(1)
+        source['10']['data']['seg_x'] = 10 ** 400
+        for suffix in ('.json', '.sqlite3'):
+            with self.subTest(suffix=suffix):
+                path = self.path.with_suffix(suffix)
+                appDatabase.write_tools_database(path, source, units='MM')
+                skipped = {}
+                loaded = load_tools_database(path, self.app.options, units='IN', skipped=skipped)
+                self.assertEqual({'7', '8', '9'}, set(loaded))
+                self.assertEqual('abc', loaded['8']['data']['seg_y'])
+                self.assertIn('seg_x', skipped['10'])
+                self.assertAlmostEqual(0.5, loaded['7']['data']['seg_x'])
+                self.assertAlmostEqual(1, loaded['7']['data']['seg_y'])
+
+    def test_library_segments_convert_on_read_and_new_tool_seeds_library_units(self):
+        destination = self.path.with_suffix('.sqlite3')
+        source = {'7': record(1, 0.1)}
+        source['7']['data'].update(seg_x=0.5, seg_y=0.25)
+        appDatabase.write_tools_database(destination, source, units='MM')
+        tool = appDatabase.load_tools_database(destination, self.app.options, units='IN')['7']
+        self.assertAlmostEqual(0.5 / 25.4, tool['data']['seg_x'], delta=1e-12)
+        self.assertAlmostEqual(0.25 / 25.4, tool['data']['seg_y'], delta=1e-12)
+
+        self.path = destination
+        self.app.app_units = 'IN'
+        self.app.options = dict(self.app.options, units='IN', geometry_seg_x=0.5)
+        self.app.options.pop('geometry_seg_y', None)
+        self.app.defaults.get = {'geometry_seg_y': 6.35}.get
+        db = self.database()
+        db.on_tool_add()
+        added = db.db_tool_dict[str(db.current_toolid)]['data']
+        self.assertAlmostEqual(12.7, added['seg_x'], delta=1e-12)
+        self.assertAlmostEqual(6.35, added['seg_y'], delta=1e-12)
+
+    def test_unsupported_explicit_library_units_are_rejected_not_treated_as_unlabelled(self):
+        tool = dict(record(1, .8), units='MM')
+        tool['data']['tools_mill_cutz'] = -.1
+        self.path.write_text(json.dumps({'1': tool}))
+        converted = load_tools_database(self.path, self.app.options, units='IN')['1']
+        self.assertAlmostEqual(.8 / 25.4, converted['tooldia'])
+        self.assertAlmostEqual(-.1 / 25.4, converted['data']['tools_mill_cutz'])
+        self.assertEqual('IN', converted['units'])
+        for other in (record(), dict(tool, units='IN'), dict(tool, units='mils'), dict(tool, units='')):
+            self.path.write_text(json.dumps({'1': tool, '2': other}))
+            with self.assertRaises(ValueError):
+                load_tools_database(self.path, self.app.options, units='MM')
+        self.path.write_text(json.dumps(dict(format='flatcam-tools', version=1, units='IN', tools={'1': tool})))
+        with self.assertRaises(ValueError):
+            load_tools_database(self.path, self.app.options, units='MM')
+
+        import sqlite3
+        destination = self.path.with_suffix('.sqlite3')
+        appDatabase.write_tools_database(destination, {'7': record(4)}, units='MM')
+        with closing(sqlite3.connect(destination)) as connection, connection:
+            connection.execute("UPDATE metadata SET value='MILS' WHERE key='units'")
+        with self.assertRaises(ValueError):
+            appDatabase.load_tools_database(destination, self.app.options, units='MM')
+        with self.assertRaises(ValueError):
+            appDatabase.tools_database_units(destination)
+
+        legacy = self.path.with_name('legacy-units.FlatDB')
+        legacy.write_text(json.dumps({'format': 'flatcam-tools', 'version': 1, 'units': 'MILS',
+                                      'tools': {'7': record(4)}}), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            appDatabase.load_tools_database(legacy, self.app.options, units='MM')
+        with self.assertRaises(ValueError):
+            appDatabase.tools_database_units(legacy)
+
+        unlabelled = self.path.with_name('legacy-unlabelled.FlatDB')
+        unlabelled.write_text(json.dumps({'7': record(4)}), encoding='utf-8')
+        self.assertIsNone(appDatabase.tools_database_units(unlabelled))
+        self.assertIn('7', appDatabase.load_tools_database(unlabelled, self.app.options, units='MM'))
 
     def test_diameter_lookup_across_units(self):
         source = {'7': record(4, 0.8), '8': record(4, 1.0)}
@@ -561,6 +727,7 @@ class EditorChecks(DatabaseCase):
         self.assertEqual(diameter, db.ui.dia_entry.get_value())
 
     def test_json_export_preserves_units_and_failed_export_preserves_file(self):
+        self._check_text_library_export_units_and_bare_import()
         path = self.path.with_suffix('.json')
         source = {'7': record(4)}
         appDatabase.write_tools_database(path, source, units='MM')
@@ -706,7 +873,7 @@ class ConsumerChecks(DatabaseCase):
         from appPlugins.ToolCutOut import CutOut
         tool = record(6)
         before = deepcopy(tool)
-        stub = SimpleNamespace(app=self.app, default_data=deepcopy(tool['data']),
+        stub = SimpleNamespace(app=self.app, decimals=self.app.decimals, default_data=deepcopy(tool['data']),
                                cut_tool_dict={}, update_ui=MagicMock(),
                                ui=SimpleNamespace(dia=MagicMock()))
         CutOut.on_cutout_tool_add_from_db_executed(stub, tool)

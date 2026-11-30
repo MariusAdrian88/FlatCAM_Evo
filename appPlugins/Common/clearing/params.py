@@ -6,6 +6,7 @@
 # ##########################################################
 """Pure shared settings of the NCC and Paint clearing jobs: the tool and the job as frozen data."""
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -14,7 +15,34 @@ from typing import Literal
 from shapely.geometry.base import BaseGeometry
 
 from appCommon.ExclusionZones import distinct_zones, zones_of
-from appCommon.units_registry import convert_options
+from appCommon.tool_diameter import same_diameter, same_tool_diameter, same_tool_properties, table_diameter
+
+
+def clearing_diameter(app, value):
+    from camlib import project_units
+    try:
+        dia = table_diameter(value, units=project_units(app), decimals=4)
+    except ValueError:
+        return None
+    return dia if math.isfinite(dia) and dia > 0 else None
+
+
+def diameter_text(app, dia):
+    from camlib import project_units
+    return f'{dia:.4f}' if project_units(app) == 'MM' else str(dia)
+
+
+def duplicate_row(app, rows, candidate, edited=None):
+    from camlib import project_units
+    return any(uid != edited and same_tool_diameter(row['tooldia'], candidate['tooldia'],
+                                                    units=project_units(app), decimals=4)
+               and same_tool_properties(row, candidate) for uid, row in rows.items())
+
+
+def project_tool_data(data):
+    from defaults import is_project_key
+    return {k: v for k, v in data.items() if is_project_key(k) or k in (
+        'name', 'plot', 'seg_x', 'seg_y', 'tooldia', 'output_object_name')}
 
 
 @dataclass(frozen=True)
@@ -67,6 +95,23 @@ def copy_geometry(geometry):
     return geometry
 
 
+def selected_specs(selection, rows, prefix, offset_key):
+    """GUI selections carry their row. Bind legacy size-only calls to distinct rows in table order."""
+    available = dict(rows)
+    result = []
+    for item in selection:
+        if isinstance(item, ToolSpec):
+            if item.uid in available:
+                available.pop(item.uid)
+                result.append(item)
+            continue
+        uid = next((k for k, row in available.items() if same_diameter(row['tooldia'], item)), None)
+        if uid in available:
+            row = available.pop(uid)
+            result.append(tool_spec(uid, row['tooldia'], row['data'], prefix, offset_key))
+    return result
+
+
 @dataclass(frozen=True)
 class SourceSnapshot:
     """
@@ -97,30 +142,16 @@ class SourceSnapshot:
 
 def freeze_options(app) -> Mapping:
     """
-    A read-only copy of the options a job reads: the factory defaults, the application defaults and the project
-    options, in this order of precedence (a missing key takes the next source, like the `_option` lookups do).
+    Freeze loaded settings in project units, preserving explicit project values (including None).
     """
-    from camlib import project_units
+    from camlib import app_option
 
-    merged = {}
     defaults = getattr(app, 'defaults', None)
-    factory = getattr(defaults, 'factory_defaults', {})
-    options = getattr(app, 'options', {}) or {}
-    keys = dict.fromkeys(key for source in (factory, defaults, options) if isinstance(source, Mapping) for key in source)
-    canonical = []
-    for key in keys:
-        if key in options:
-            value = options[key]
-            if value is not None:
-                merged[key] = value
-                continue
-        if isinstance(defaults, Mapping) and key in defaults and defaults[key] is not None:
-            merged[key] = defaults[key]
-        else:
-            merged[key] = factory.get(key)
-        canonical.append(key)
-    merged.update(convert_options(merged, 'MM', project_units(app), keys=canonical))
-    return MappingProxyType(merged)
+    loaded = getattr(defaults, 'defaults', defaults)
+    keys = dict.fromkeys(getattr(app, 'options', {}))
+    if isinstance(loaded, Mapping):
+        keys.update(dict.fromkeys(loaded))
+    return MappingProxyType({key: app_option(app, key) for key in keys})
 
 
 def object_zones(obj, plugin):
@@ -159,6 +190,7 @@ class JobSpec:
     tool_table: Mapping = field(default_factory=dict)   # NCC GUI: the tool table of the plugin (private copy)
     diameters: tuple = ()
     iso_diameters: tuple = ()
+    iso_tools: tuple = ()
     milling_type: str | None = None
     has_offset: bool = False
     offset: float = 0.0

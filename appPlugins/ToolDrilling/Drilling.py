@@ -7,12 +7,12 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
-from defaults import AppDefaults
+from camlib import app_option
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry, NumericalEvalEntry, FCTable, \
     OptionalInputSection, OptionalHideInputSection
-from appDatabase import load_tools_database, tools_database_error_message
-from appCommon.ToolDatabase import matching_tools
+from appDatabase import load_tools_database, tools_database_error_message, tools_database_units
+from appCommon.ToolDatabase import EXACT_WINDOW, matching_tools
 from camlib import Geometry, flatten_shapely_geometry, object_quad_segs, deepcopy_keep_geometry
 from appCommon.SafeEval import safe_eval
 from appCommon.Common import ExclusionAreas
@@ -77,12 +77,9 @@ class ToolDrilling(Geometry, AppTool):
         self.dec_format = self.app.dec_format
 
         AppTool.__init__(self, app)
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         Geometry.__init__(
             self,
-            geo_steps_per_circle=int(self.app.options.get(
-                "excellon_circle_steps",
-                app_defaults.get("excellon_circle_steps", AppDefaults.factory_defaults.get("excellon_circle_steps")))),
+            geo_steps_per_circle=int(app_option(self.app, 'excellon_circle_steps')),
             app=app)
 
         # #############################################################################
@@ -144,9 +141,7 @@ class ToolDrilling(Geometry, AppTool):
         # store here solid_geometry when there are tool with isolation job
         self.solid_geometry = []
 
-        self.circle_steps = int(self.app.options.get(
-            "geometry_circle_steps",
-            app_defaults.get("geometry_circle_steps", AppDefaults.factory_defaults.get("geometry_circle_steps"))))
+        self.circle_steps = int(app_option(self.app, 'geometry_circle_steps'))
 
         self.tooldia = None
 
@@ -554,10 +549,7 @@ class ToolDrilling(Geometry, AppTool):
 
         pp_list = self._populate_pp_list(loaded_obj)
 
-        self._set_tool_order(self.app.options.get(
-            "tools_drill_tool_order",
-            AppDefaults.factory_defaults.get("tools_drill_tool_order")))
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
+        self._set_tool_order(app_option(self.app, 'tools_drill_tool_order'))
 
         if loaded_obj:
             outname = loaded_obj.obj_options['name']
@@ -628,8 +620,7 @@ class ToolDrilling(Geometry, AppTool):
         self.ui.ois_drill_overlap.on_cb_change()
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level", app_defaults.get("global_app_level", AppDefaults.factory_defaults.get("global_app_level")))
+        app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
         self.ui.tools_frame.show()
@@ -648,8 +639,7 @@ class ToolDrilling(Geometry, AppTool):
         """The default of a form field: the object's options, else the App options, else the factory defaults."""
         if key in self.default_data:
             return self.default_data[key]
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     @staticmethod
     def _set_field(widget, value):
@@ -1225,10 +1215,7 @@ class ToolDrilling(Geometry, AppTool):
         self._clear_hole_areas()
         self._populate_extra_objects()
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        autoload = self.app.options.get(
-            "excellon_autoload_db",
-            app_defaults.get("excellon_autoload_db", AppDefaults.factory_defaults.get("excellon_autoload_db")))
+        autoload = app_option(self.app, 'excellon_autoload_db')
         # Autoload initializes a newly imported object once. Saved project choices (including old projects) and
         # later edits take precedence; the Load from DB button can still replace them explicitly.
         autoload = autoload and not obj.loaded_from_dict and not obj.obj_options.get('tools_drill_db_loaded', False)
@@ -1302,12 +1289,9 @@ class ToolDrilling(Geometry, AppTool):
         self._merged_extras = ids
 
         if extras:
-            merged, conflicts = DrillingGen.merge_object_tools(obj.tools, [extra.tools for extra in extras])
-            for dia, tool_ids, keys in conflicts:
-                self.app.inform.emit('[WARNING_NOTCL] %s' % (
-                    _("Tools {ids} have the same diameter ({dia}) but different parameters ({keys}).")
-                    .format(ids=', '.join(str(i) for i in tool_ids), dia=dia, keys=', '.join(keys))))
-            self.excellon_tools = merged
+            self.excellon_tools, self.merged_to_attributes = DrillingGen.merge_object_tools(
+                obj.tools, [extra.tools for extra in extras], vars(obj).get('to_attributes'),
+                [vars(extra).get('to_attributes') for extra in extras])
             self.tools_are_object_tools = False
         else:
             self.excellon_tools = obj.tools
@@ -1553,8 +1537,10 @@ class ToolDrilling(Geometry, AppTool):
         filename = self.app.tools_database_path()
 
         try:
-            self.tools_db_dict = load_tools_database(filename, self.app.options, target=2,
-                                                    units=getattr(self.app, 'app_units', None))
+            units = getattr(self.app, 'app_units', None)
+            self.tools_db_dict = load_tools_database(filename, self.app.options, target=2, units=units)
+            stored = tools_database_units(filename) if self.tools_db_dict else None
+            self.db_exact_window = EXACT_WINDOW if units and stored and stored != units else 0.0
         except (OSError, TypeError, ValueError) as error:
             self.app.log.error("Could not load tools DB file.")
             self.app.log.error(str(error))
@@ -1576,57 +1562,20 @@ class ToolDrilling(Geometry, AppTool):
             for orig_tool, orig_tool_val in self.excellon_tools.items():
                 orig_tooldia = orig_tool_val['tooldia']
 
-                tool_found = 0
-
-                # look in database tools
-                matches = matching_tools(self.tools_db_dict, target=2, diameter=orig_tooldia)
-                for db_tool, db_tool_val in matches.items():
-                    db_tooldia = db_tool_val['tooldia']
-                    low_limit = float(db_tool_val['data']['tol_min'])
-                    high_limit = float(db_tool_val['data']['tol_max'])
-
-                    # test if the targeted tool is Drilling Tool, if not, skip to next tool
-                    targeted_tool = db_tool_val['data']['tool_target']
-                    if targeted_tool not in (0, 2):
-                        continue
-
-                    # if we find a tool with the same diameter in the Tools DB just update it's data
-                    if orig_tooldia == db_tooldia:
-                        tool_found += 1
-                        for d in db_tool_val['data']:
-                            if d.find('tools_drill_') == 0:
-                                new_tools_dict[orig_tool]['data'][d] = deepcopy(db_tool_val['data'][d])
-                            elif d.find('tools_') == 0:
-                                # don't need data for other App Tools; this tests after 'tools_drill_'
-                                continue
-                            else:
-                                new_tools_dict[orig_tool]['data'][d] = deepcopy(db_tool_val['data'][d])
-                    # search for a tool that has a tolerance that the tool fits in
-                    elif high_limit >= orig_tooldia >= low_limit:
-                        tool_found += 1
-                        new_tools_dict[orig_tool]['tooldia'] = db_tooldia
-                        for d in db_tool_val['data']:
-                            if d.find('tools_drill_') == 0:
-                                new_tools_dict[orig_tool]['data'][d] = deepcopy(db_tool_val['data'][d])
-                            elif d.find('tools_') == 0:
-                                # don't need data for other App Tools; this tests after 'tools_drill_'
-                                continue
-                            else:
-                                new_tools_dict[orig_tool]['data'][d] = deepcopy(db_tool_val['data'][d])
-
-                if tool_found > 1:
+                matches = matching_tools(self.tools_db_dict, target=2, diameter=orig_tooldia,
+                                         exact_window=getattr(self, 'db_exact_window', 0.0))
+                if len(matches) > 1:
                     self.app.inform.emit(
                         '[WARNING_NOTCL] %s' % _("Cancelled.\n"
                                                  "Multiple tools for one tool diameter found in Tools Database."))
                     self.blockSignals(False)
                     return False
+                for record in matches.values():
+                    new_tools_dict[orig_tool]['tooldia'] = record['tooldia']
+                    for key, value in record['data'].items():
+                        if key.startswith('tools_drill_') or not key.startswith('tools_'):
+                            new_tools_dict[orig_tool]['data'][key] = deepcopy(value)
 
-            # more than one original tool can fit in the tolerance of the same DB tool: the merged tool keeps the data
-            # of the first one, tell the user which data of the others is lost
-            for dia, tool_ids, keys in DrillingGen.diameter_conflicts(new_tools_dict):
-                self.app.inform.emit('[WARNING_NOTCL] %s' % (
-                    _("Tools %s have the same diameter %s but different data, the data of the first one is used. "
-                      "Different: %s") % (', '.join(str(i) for i in tool_ids), dia, ', '.join(keys))))
             new_tools_dict = merge_same_diameter_tools(new_tools_dict)
             with self.history_step(_("Drilling: load tools from database")):
                 if self.tools_are_object_tools:
@@ -2032,14 +1981,9 @@ class ToolDrilling(Geometry, AppTool):
 
         self.delete_sel_shape()
 
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        face = self.app.options.get(
-            'global_sel_fill',
-            app_defaults.get('global_sel_fill', AppDefaults.factory_defaults.get('global_sel_fill')))[:-2] + \
+        face = app_option(self.app, 'global_sel_fill')[:-2] + \
             str(hex(int(0.2 * 255)))[2:]
-        outline = self.app.options.get(
-            'global_sel_line',
-            app_defaults.get('global_sel_line', AppDefaults.factory_defaults.get('global_sel_line')))[:-2] + \
+        outline = app_option(self.app, 'global_sel_line')[:-2] + \
             str(hex(int(0.8 * 255)))[2:]
 
         for row in sel_rows:
@@ -2164,7 +2108,7 @@ class ToolDrilling(Geometry, AppTool):
             selected_uid.add(uid)
         return list(selected_uid)
 
-    def create_drill_points(self, selected_tools, selected_sorted_tools, excellon_tools=None):
+    def create_drill_points(self, selected_tools, selected_sorted_tools, excellon_tools=None, point_ids=None):
         """
         The drill points of the selected tools (and their slots, for the tools that drill slots). The slot spacing and
         the last drill are the values of each tool.
@@ -2176,7 +2120,7 @@ class ToolDrilling(Geometry, AppTool):
             if tool_key in selected_tools))
         points = DrillingGen.create_drill_points(
             selected_tools, selected_sorted_tools, excellon_tools, None, None,
-            slot_processor=self.process_slot_as_drills)
+            slot_processor=self.process_slot_as_drills, point_ids=point_ids)
         self.app.log.debug("Found %d TOOLS with drills after converting slots to drills." % len(points))
         return points
 
@@ -2272,6 +2216,10 @@ class ToolDrilling(Geometry, AppTool):
         for tool in gen_tools.values():
             tool['data'] = resolve_job_facts('drill', tool['data'], profile)
         machine_profile = job_provenance('drill', profile, self.app.options.get)
+        gen_tools = merge_same_diameter_tools(gen_tools)
+        sel_tools = list(gen_tools)
+        job_to_attributes = deepcopy(self.merged_to_attributes if self._merged_extras else
+                                     vars(self.excellon_obj).get('to_attributes', {}))
         profile_areas = permanent_areas(profile, self.units)
         pp_name =profile_facts('drill', profile).get('tools_drill_ppname_e', self.ui.pp_excellon_name_cb.get_value())
 
@@ -2281,8 +2229,9 @@ class ToolDrilling(Geometry, AppTool):
         self.app.inform.emit(_("Creating a list of points to drill..."))
 
         # points is a dictionary: keys are tools ad values are lists of Shapely Points
+        point_ids = {} if job_to_attributes else None
         points = self.create_drill_points(selected_tools=sel_tools, selected_sorted_tools=sorted_tools,
-                                          excellon_tools=gen_tools)
+                                          excellon_tools=gen_tools, point_ids=point_ids)
 
         # the slots that are not drilled: tell the user
         for t_id in sel_tools:
@@ -2299,7 +2248,7 @@ class ToolDrilling(Geometry, AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Holes: Inside area needs at least one area. Add a hole "
                                                             "area or select Holes: All."))
                 return
-            points = DrillingGen.points_in_areas(points, hole_areas)
+            points = DrillingGen.points_in_areas(points, hole_areas, point_ids)
 
         # only the tools that have something to drill take part in the job (first / last tool, toolchanges)
         gen_ids = [t_id for t_id in sel_tools if points.get(t_id)]
@@ -2310,7 +2259,10 @@ class ToolDrilling(Geometry, AppTool):
         # the job XY transform (mirror, offset, array) of the drill points; the Excellon object is not changed. The
         # spot pass below takes its points from these, so it is transformed too.
         try:
-            points = DrillingGen.transform_job_points(points, gen_tools[gen_ids[0]]['data'])
+            points = DrillingGen.transform_job_points(points, gen_tools[gen_ids[0]]['data'], app=self.app)
+            if point_ids is not None:
+                for t_id in gen_ids:
+                    point_ids[t_id] *= len(points[t_id]) // len(point_ids[t_id])
         except ValueError as e:
             self.app.inform.emit('[ERROR_NOTCL] %s' % str(e))
             return
@@ -2320,12 +2272,6 @@ class ToolDrilling(Geometry, AppTool):
         if use_areas and self._drill_exclusion_areas() and self.check_intersection(points, gen_tools) is True:
             self.app.inform.emit("[ERROR_NOTCL] %s %s" % (_("Failed."), _("Drill points inside the exclusion zones.")))
             return 'fail'
-
-        # tools with the same diameter that have different parameters
-        for dia, ids, keys in DrillingGen.diameter_conflicts({t_id: gen_tools[t_id] for t_id in gen_ids}):
-            self.app.inform.emit('[WARNING_NOTCL] %s' % (
-                _("Tools {ids} have the same diameter ({dia}) but different parameters ({keys}).")
-                .format(ids=', '.join(str(i) for i in ids), dia=dia, keys=', '.join(keys))))
 
         # without a toolchange the parameters of the first tool are used for all the tools
         if not has_toolchange and len(gen_ids) > 1:
@@ -2349,6 +2295,8 @@ class ToolDrilling(Geometry, AppTool):
                 spot_id = DrillingGen.next_tool_id(self.excellon_tools)
                 gen_tools[spot_id] = DrillingGen.spot_tool(gen_tools[gen_ids[0]]['data'], app=self.app)
                 points[spot_id] = [pt for t_id in gen_ids for pt in points[t_id]]
+                if point_ids is not None:
+                    point_ids[spot_id] = [i for t_id in gen_ids for i in point_ids[t_id]]
                 gen_ids = [spot_id] + gen_ids
 
         # a value that makes dangerous or wrong G-code refuses the job; without a toolchange only the data of the first
@@ -2365,11 +2313,7 @@ class ToolDrilling(Geometry, AppTool):
         # #############################################################################################################
         # General Parameters
         # #############################################################################################################
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        used_exc_optim_type = self.app.options.get(
-            "excellon_optimization_type",
-            app_defaults.get("excellon_optimization_type",
-                            AppDefaults.factory_defaults.get("excellon_optimization_type")))
+        used_exc_optim_type = app_option(self.app, 'excellon_optimization_type')
         current_platform = platform.architecture()[0]
         if current_platform != '64bit':
             used_exc_optim_type = 'T'
@@ -2394,7 +2338,10 @@ class ToolDrilling(Geometry, AppTool):
             def tool_entry(tool_id, ids):
                 """The CNCJob tool of tool_id with the geometry of the drills (and slots) of the tools in ids."""
                 tool = gen_tools[tool_id]
-                entry = dict(tool, drills=[], slots=list(tool.get('slots') or []))
+                entry = dict(tool, drills=[], slots=[])
+                if point_ids is not None:
+                    entry['drills_to'] = [i for t_id in ids for i in point_ids[t_id]]
+                    entry['slots_to'] = []
                 geo = []
                 drill_nr = 0
                 slot_nr = 0
@@ -2409,6 +2356,10 @@ class ToolDrilling(Geometry, AppTool):
                         entry['drills'] += pts
                         geo += list(shapely.buffer(np.array(pts, dtype=object), radius, quad_segs=steps))
                     slots = gen_tools[t_id].get('slots')
+                    if slots:
+                        entry['slots'].extend(slots)
+                        if point_ids is not None:
+                            entry['slots_to'].extend(gen_tools[t_id].get('slots_to') or [0] * len(slots))
                     if slots and not gen_tools[t_id]['data'].get('tools_drill_drill_slots'):
                         slot_nr += len(slots)
                         lines = np.empty(len(slots), dtype=object)
@@ -2430,6 +2381,7 @@ class ToolDrilling(Geometry, AppTool):
                 return entry
 
             cnc_job_obj.tools = {}
+            cnc_job_obj.to_attributes = job_to_attributes
             if has_toolchange:
                 for t_id in gen_ids:
                     cnc_job_obj.tools[t_id] = tool_entry(t_id, [t_id])
@@ -2458,19 +2410,13 @@ class ToolDrilling(Geometry, AppTool):
 
             cnc_job_obj.use_ui = True
 
-            cnc_job_obj.coords_decimals = int(self.app.options.get(
-                "cncjob_coords_decimals",
-                app_defaults.get("cncjob_coords_decimals", AppDefaults.factory_defaults.get("cncjob_coords_decimals"))))
-            cnc_job_obj.fr_decimals = int(self.app.options.get(
-                "cncjob_fr_decimals",
-                app_defaults.get("cncjob_fr_decimals", AppDefaults.factory_defaults.get("cncjob_fr_decimals"))))
+            cnc_job_obj.coords_decimals = int(app_option(self.app, 'cncjob_coords_decimals'))
+            cnc_job_obj.fr_decimals = int(app_option(self.app, 'cncjob_fr_decimals'))
 
             # it does not matter for the Excellon codes because we are not going to autolevel GCode out of Excellon
             # but it is here for uniformity between the Geometry and Excellon objects
-            cnc_job_obj.seg_x = self.app.options.get(
-                "geometry_seg_x", app_defaults.get("geometry_seg_x", AppDefaults.factory_defaults.get("geometry_seg_x")))
-            cnc_job_obj.seg_y = self.app.options.get(
-                "geometry_seg_y", app_defaults.get("geometry_seg_y", AppDefaults.factory_defaults.get("geometry_seg_y")))
+            cnc_job_obj.seg_x = app_option(self.app, 'geometry_seg_x')
+            cnc_job_obj.seg_y = app_option(self.app, 'geometry_seg_y')
 
             # first drill point
             # I can read the toolchange x,y point from any tool since it is the same for all, so I read it

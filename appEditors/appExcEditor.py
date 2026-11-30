@@ -29,6 +29,8 @@ from appEditors.appGeoEditor import (FCShapeTool, DrawTool, DrawToolShape, DrawT
                                      PICK_TOLERANCE_PX, CLICK_DRAG_THRESHOLD_PX)
 from appEditors.appGerberEditor import edit_copy_name, get_finite_bounds
 from appParsers.ParseExcellon import hole_ids
+from appCommon.tool_diameter import same_diameter
+from appParsers.ParseExcellon import fuse_tool_records
 
 from shapely import LineString, LinearRing, MultiLineString, Polygon, MultiPolygon, Point, STRtree, box
 from shapely.geometry.base import BaseGeometry
@@ -71,10 +73,39 @@ def keep_to_id(target, source):
 FEATURE_TYPE_LABELS = {'drill': _('Drill'), 'slot': _('Slot')}
 
 
+class OperationDiameter(float):
+    """A cutter width with an independent source operation for editor storage.
+
+    Geometry tools can use the width directly. Storage and history also distinguish
+    the operation, even when two tools have exactly the same physical width.
+    """
+    tool_id: str | int
+
+    def __new__(cls, width, tool_id):
+        value = super().__new__(cls, width)
+        value.tool_id = tool_id
+        return value
+
+    def __eq__(self, other):
+        return (isinstance(other, OperationDiameter) and self.tool_id == other.tool_id
+                and float(self) == float(other))
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __hash__(self):
+        return hash((float(self), self.tool_id))
+
+    def __reduce__(self):
+        return type(self), (float(self), self.tool_id)
+
+
 def table_diameter(table, row):
     """The display precision must never change a tool's storage identity."""
     item = table.item(row, 1)
     diameter = item.data(QtCore.Qt.ItemDataRole.UserRole)
+    if isinstance(diameter, tuple):
+        return OperationDiameter(*diameter)
     return float(item.text()) if diameter is None else float(diameter)
 
 
@@ -231,13 +262,7 @@ class SelectEditorExc(FCShapeTool):
         else:
             mod_key = None
 
-        if mod_key == self.draw_app.app.options.get(
-                "global_mselect_key",
-                self.draw_app.app.defaults.get(
-                    "global_mselect_key",
-                    self.draw_app.app.defaults.factory_defaults.get("global_mselect_key")
-                )
-        ):
+        if mod_key == project_option(self.draw_app.app, 'global_mselect_key'):
             pass
         else:
             self.draw_app.selected = []
@@ -1963,13 +1988,7 @@ class MoveEditorExc(FCShapeTool):
         # self.shape_buffer = self.draw_app.shape_buffer
         self.origin = None
         self.destination = None
-        self.sel_limit = self.draw_app.app.options.get(
-            "excellon_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "excellon_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("excellon_editor_sel_limit")
-            )
-        )
+        self.sel_limit = project_option(self.draw_app.app, 'excellon_editor_sel_limit')
         self.selection_shape = self.selection_bbox()
         self.selected_dia_list = []
 
@@ -2132,13 +2151,7 @@ class CopyEditorExc(FCShapeTool):
 
         self.origin = None
         self.destination = None
-        self.sel_limit = self.draw_app.app.options.get(
-            "excellon_editor_sel_limit",
-            self.draw_app.app.defaults.get(
-                "excellon_editor_sel_limit",
-                self.draw_app.app.defaults.factory_defaults.get("excellon_editor_sel_limit")
-            )
-        )
+        self.sel_limit = project_option(self.draw_app.app, 'excellon_editor_sel_limit')
         self.selection_shape = self.selection_bbox()
         self.selected_dia_list = []
 
@@ -2623,26 +2636,31 @@ def match_tool_data(old_tools, new_tools, olddia_newdia, decimals):
     """
     Match each tool of the edited content to the tool of the source object that it comes from, by diameter. The
     editor can renumber the tools and change a diameter (olddia_newdia: source diameter -> diameter in the editor),
-    so an old tool is matched by the diameter that it has in the editor. An old tool is used for 1 new tool at most.
+    so an old tool is matched by the diameter that it has in the editor, compared by physical size. An old tool is used
+    for 1 new tool at most.
 
     :param old_tools:       tools of the source object (the tool id is the key, 'tooldia' in the value)
     :param new_tools:       tools of the edited content, same structure
     :param olddia_newdia:   the editor dict: source diameter -> diameter now
-    :param decimals:        diameters are compared rounded to this number of decimals
+    :param decimals:        decimals that an old key may have been written with (a project from an older version)
     :return:                dict: new tool id -> old tool id; None for a tool with no match
     """
-    def key(dia):
-        return round(float(dia), decimals)
+    def now(dia):
+        for old, new in olddia_newdia.items():
+            if same_diameter(old, dia):
+                return new
+        rounded = round(float(dia), decimals)
+        for old, new in olddia_newdia.items():
+            if same_diameter(old, rounded):
+                return new
+        return dia
 
-    renamed = {key(old): key(new) for old, new in olddia_newdia.items()}
     unused = list(old_tools)
     matches = {}
     for new_id, new_tool in new_tools.items():
-        wanted = key(new_tool['tooldia'])
         found = None
         for old_id in unused:
-            old_dia = key(old_tools[old_id]['tooldia'])
-            if renamed.get(old_dia, old_dia) == wanted:
+            if same_diameter(now(old_tools[old_id]['tooldia']), new_tool['tooldia']):
                 found = old_id
                 break
         matches[new_id] = found
@@ -2974,7 +2992,7 @@ class AppExcEditor(QtCore.QObject):
 
         sort_temp = []
         for diam in self.olddia_newdia:
-            sort_temp.append(float(diam))
+            sort_temp.append(diam)
         self.sorted_diameters = sorted(sort_temp)
 
         # populate self.intial_table_rows dict with the tool number as keys and tool diameters as values
@@ -2991,116 +3009,32 @@ class AppExcEditor(QtCore.QObject):
                 self.tool2tooldia[int(k)] = tool_dia
 
         # Init appGUI
-        self.ui.addtool_entry.set_value(float(self.app.options.get(
-            'excellon_editor_newdia',
-            self.app.defaults.get(
-                'excellon_editor_newdia',
-                self.app.defaults.factory_defaults.get('excellon_editor_newdia')
-            )
-        )))
+        self.ui.addtool_entry.set_value(float(project_option(self.app, 'excellon_editor_newdia')))
 
         self.last_darray_type = 'linear'
-        self.last_darray_size = int(self.app.options.get(
-            'excellon_editor_array_size',
-            self.app.defaults.get(
-                'excellon_editor_array_size',
-                self.app.defaults.factory_defaults.get('excellon_editor_array_size')
-            )
-        ))
-        self.last_darray_lin_dir = self.app.options.get(
-            'excellon_editor_lin_dir',
-            self.app.defaults.get(
-                'excellon_editor_lin_dir',
-                self.app.defaults.factory_defaults.get('excellon_editor_lin_dir')
-            )
-        )
-        self.last_darray_circ_dir = self.app.options.get(
-            'excellon_editor_circ_dir',
-            self.app.defaults.get(
-                'excellon_editor_circ_dir',
-                self.app.defaults.factory_defaults.get('excellon_editor_circ_dir')
-            )
-        )
+        self.last_darray_size = int(project_option(self.app, 'excellon_editor_array_size'))
+        self.last_darray_lin_dir = project_option(self.app, 'excellon_editor_lin_dir')
+        self.last_darray_circ_dir = project_option(self.app, 'excellon_editor_circ_dir')
         self.last_darray_pitch = float(project_option(self.app, 'excellon_editor_lin_pitch'))
-        self.last_darray_lin_angle = float(self.app.options.get(
-            'excellon_editor_lin_angle',
-            self.app.defaults.get(
-                'excellon_editor_lin_angle',
-                self.app.defaults.factory_defaults.get('excellon_editor_lin_angle')
-            )
-        ))
-        self.last_darray_circ_angle = float(self.app.options.get(
-            'excellon_editor_circ_angle',
-            self.app.defaults.get(
-                'excellon_editor_circ_angle',
-                self.app.defaults.factory_defaults.get('excellon_editor_circ_angle')
-            )
-        ))
+        self.last_darray_lin_angle = float(project_option(self.app, 'excellon_editor_lin_angle'))
+        self.last_darray_circ_angle = float(project_option(self.app, 'excellon_editor_circ_angle'))
         self.last_darray_radius = 0.0
 
         self.last_slot_length = project_option(self.app, 'excellon_editor_slot_length')
-        self.last_slot_direction = self.app.options.get(
-            'excellon_editor_slot_direction',
-            self.app.defaults.get(
-                'excellon_editor_slot_direction',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_direction')
-            )
-        )
-        self.last_slot_angle = self.app.options.get(
-            'excellon_editor_slot_angle',
-            self.app.defaults.get(
-                'excellon_editor_slot_angle',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_angle')
-            )
-        )
+        self.last_slot_direction = project_option(self.app, 'excellon_editor_slot_direction')
+        self.last_slot_angle = project_option(self.app, 'excellon_editor_slot_angle')
 
         self.last_sarray_type = 'linear'
-        self.last_sarray_size = int(self.app.options.get(
-            'excellon_editor_slot_array_size',
-            self.app.defaults.get(
-                'excellon_editor_slot_array_size',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_array_size')
-            )
-        ))
-        self.last_sarray_lin_dir = self.app.options.get(
-            'excellon_editor_slot_lin_dir',
-            self.app.defaults.get(
-                'excellon_editor_slot_lin_dir',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_lin_dir')
-            )
-        )
-        self.last_sarray_circ_dir = self.app.options.get(
-            'excellon_editor_slot_circ_dir',
-            self.app.defaults.get(
-                'excellon_editor_slot_circ_dir',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_circ_dir')
-            )
-        )
+        self.last_sarray_size = int(project_option(self.app, 'excellon_editor_slot_array_size'))
+        self.last_sarray_lin_dir = project_option(self.app, 'excellon_editor_slot_lin_dir')
+        self.last_sarray_circ_dir = project_option(self.app, 'excellon_editor_slot_circ_dir')
         self.last_sarray_pitch = float(project_option(self.app, 'excellon_editor_slot_lin_pitch'))
-        self.last_sarray_lin_angle = float(self.app.options.get(
-            'excellon_editor_slot_lin_angle',
-            self.app.defaults.get(
-                'excellon_editor_slot_lin_angle',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_lin_angle')
-            )
-        ))
-        self.last_sarray_circ_angle = float(self.app.options.get(
-            'excellon_editor_slot_circ_angle',
-            self.app.defaults.get(
-                'excellon_editor_slot_circ_angle',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_circ_angle')
-            )
-        ))
+        self.last_sarray_lin_angle = float(project_option(self.app, 'excellon_editor_slot_lin_angle'))
+        self.last_sarray_circ_angle = float(project_option(self.app, 'excellon_editor_slot_circ_angle'))
         self.last_sarray_radius = 0.0
 
         # Show/Hide Advanced Options
-        app_mode = self.app.options.get(
-            "global_app_level",
-            self.app.defaults.get(
-                "global_app_level",
-                self.app.defaults.factory_defaults.get("global_app_level")
-            )
-        )
+        app_mode = project_option(self.app, 'global_app_level')
         self.change_level(app_mode)
 
     def build_ui(self, first_run=None):
@@ -3126,7 +3060,7 @@ class AppExcEditor(QtCore.QObject):
         sort_temp = []
 
         for diam in self.olddia_newdia:
-            sort_temp.append(float(diam))
+            sort_temp.append(diam)
         self.sorted_diameters = sorted(sort_temp)
 
         # here, self.sorted_diameters will hold in a oblique way, the number of tools
@@ -3172,7 +3106,8 @@ class AppExcEditor(QtCore.QObject):
             # There are no drill bits in MM with more than 2 decimals diameter
             # For INCH the decimals should be no more than 4. There are no drills under 10mils
             dia = QtWidgets.QTableWidgetItem('%.*f' % (self.decimals, self.olddia_newdia[tool_no]))
-            dia.setData(QtCore.Qt.ItemDataRole.UserRole, tool_no)
+            key = (float(tool_no), tool_no.tool_id) if isinstance(tool_no, OperationDiameter) else tool_no
+            dia.setData(QtCore.Qt.ItemDataRole.UserRole, key)
             dia.setToolTip(repr(tool_no))
 
             dia.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
@@ -3454,6 +3389,8 @@ class AppExcEditor(QtCore.QObject):
                     found.add(shape)
                     record = native_feature_properties(shape, diameter, 0)
                     target = diameter * value if operation == 'scale' else diameter
+                    if operation == 'scale' and isinstance(diameter, OperationDiameter):
+                        target = OperationDiameter(target, diameter.tool_id)
                     if not math.isfinite(target) or target <= 0:
                         raise ValueError(_('Invalid transformed tool diameter.'))
                     if record['type'] == 'drill':
@@ -3533,6 +3470,7 @@ class AppExcEditor(QtCore.QObject):
             return 'fail'
         changes = {}
         replacements = []
+        destinations = {}
         found = set()
         # Compute and validate the entire result before touching any tool storage.
         for source_dia, storage in self.storage_dict.items():
@@ -3540,7 +3478,7 @@ class AppExcEditor(QtCore.QObject):
                 if shape not in selected:
                     continue
                 found.add(shape)
-                if source_dia == diameter:
+                if float(source_dia) == diameter:
                     continue
                 geo = shape.geo
                 if geo is None or geo.is_empty or not geo.is_valid or source_dia <= 0:
@@ -3572,18 +3510,22 @@ class AppExcEditor(QtCore.QObject):
                 keep_to_id(new_shape, shape)
                 changes.setdefault(source_dia, []).append(shape)
                 replacements.append(new_shape)
+                target = (OperationDiameter(diameter, source_dia.tool_id)
+                          if isinstance(source_dia, OperationDiameter) else diameter)
+                destinations.setdefault(target, []).append(new_shape)
         if found != selected:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _('Selection changed. Retry the operation.'))
             return 'fail'
         if not replacements:
             return
-        if diameter not in self.storage_dict:
-            self.storage_dict[diameter] = AppGeoEditor.make_storage()
-            self.olddia_newdia[diameter] = diameter
-        self.storage_dict[diameter].insert_many(replacements)
+        for target, records in destinations.items():
+            if target not in self.storage_dict:
+                self.storage_dict[target] = AppGeoEditor.make_storage()
+                self.olddia_newdia[target] = target
+            self.storage_dict[target].insert_many(records)
         for source_dia, removed in changes.items():
             self.storage_dict[source_dia].replace(removed=removed, inserted=[])
-        for source_dia in set(changes) | {diameter}:
+        for source_dia in set(changes) | set(destinations):
             records = list(self.storage_dict[source_dia].get_objects())
             self.points_edit[source_dia] = [shape.geo.centroid for shape in records
                                              if isinstance(shape.geo, MultiLineString)]
@@ -3594,8 +3536,9 @@ class AppExcEditor(QtCore.QObject):
                 self.points_edit.pop(source_dia, None)
                 self.slot_points_edit.pop(source_dia, None)
         self.tool2tooldia = {index: dia for index, dia in enumerate(sorted(self.storage_dict), 1)}
-        self.last_tool_selected = next(key for key, dia in self.tool2tooldia.items() if dia == diameter)
-        self.current_storage = self.storage_dict[diameter]
+        target = next(iter(destinations))
+        self.last_tool_selected = next(key for key, dia in self.tool2tooldia.items() if dia == target)
+        self.current_storage = self.storage_dict[target]
         unchanged = [shape for shape in self.selected if shape in found and
                      all(shape not in removed for removed in changes.values())]
         self.selected = unchanged + replacements
@@ -3624,14 +3567,11 @@ class AppExcEditor(QtCore.QObject):
         except (ValueError, TypeError):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wrong value format entered, use a number."))
             return 'fail'
-        if math.isfinite(tool_dia):
-            # storage keys and tool2tooldia values use the rounded diameter
-            tool_dia = float('%.*f' % (self.decimals, tool_dia))
         if not math.isfinite(tool_dia) or tool_dia <= 0:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _('Please enter a finite positive tool diameter.'))
             return 'fail'
 
-        if tool_dia not in self.olddia_newdia:
+        if not any(same_diameter(tool_dia, dia) for dia in self.olddia_newdia):
             storage_elem = AppGeoEditor.make_storage()
             self.storage_dict[tool_dia] = storage_elem
 
@@ -3739,7 +3679,7 @@ class AppExcEditor(QtCore.QObject):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _('Please enter a finite positive tool diameter.'))
             self.build_ui()
             return 'fail'
-        if new_dia == old_dia:
+        if new_dia == float(old_dia) or item_changed.text() == '%.*f' % (self.decimals, old_dia):
             return
         shapes = list(self.storage_dict[old_dia].get_objects())
         if shapes:
@@ -4093,14 +4033,28 @@ class AppExcEditor(QtCore.QObject):
                                              for point in values.get('drills', [])]
             native_tools[tool]['slots'] = [tuple(scale(point, xfact=factor, yfact=factor, origin=(0, 0))
                                                   for point in slot) for slot in values.get('slots', [])]
+        # Existing drawing tools use widths for geometry. Disambiguate all owners of
+        # a repeated width before building any feature lists or table rows.
+        widths = set()
+        shared_widths = set()
+        for values in native_tools.values():
+            width = values['tooldia']
+            if width in widths:
+                shared_widths.add(width)
+            widths.add(width)
+        source_owners = {}
+        for tool, values in native_tools.items():
+            owner = OperationDiameter(values['tooldia'], tool)
+            if values['tooldia'] in shared_widths:
+                values['tooldia'] = owner
+            source_owners[values['tooldia']] = owner
         self.points_edit = {}
-        # build the self.points_edit dict {dimaters: [point_list]}, with the ownership flags of each drill
         generated_edit = {}
         # the TO id of each drill / slot, parallel to the points (a tool without ids: 0)
         drill_to_edit = {}
         slot_to_edit = {}
         for tool, tool_dict in native_tools.items():
-            tool_dia = self.dec_format(tool_dict['tooldia'])
+            tool_dia = tool_dict['tooldia']
             generated = set(tool_dict.get(GENERATED_DRILLS, ()))
             drill_to = hole_ids(tool_dict, 'drills')
 
@@ -4117,7 +4071,7 @@ class AppExcEditor(QtCore.QObject):
         self.slot_points_edit = {}
         # build the self.slot_points_edit dict {dimaters: {"start": Point, "stop": Point}}
         for tool, tool_dict in native_tools.items():
-            tool_dia = float('%.*f' % (self.decimals, tool_dict['tooldia']))
+            tool_dia = tool_dict['tooldia']
             slot_to = hole_ids(tool_dict, 'slots')
 
             if 'slots' in tool_dict and tool_dict['slots']:
@@ -4167,6 +4121,7 @@ class AppExcEditor(QtCore.QObject):
                 shape_geo = MultiLineString([(start_hor_line, stop_hor_line), (start_vert_line, stop_vert_line)])
                 if shape_geo is not None:
                     shape = DrawToolShape(shape_geo)
+                    shape.exc_source_diameter = source_owners[tool_dia]
                     if index < len(generated) and generated[index]:
                         setattr(shape, GENERATED_DRILLS, True)
                     if index < len(drill_to) and drill_to[index]:
@@ -4192,6 +4147,7 @@ class AppExcEditor(QtCore.QObject):
 
                 if shape_geo is not None:
                     shape = DrawToolShape(shape_geo)
+                    shape.exc_source_diameter = source_owners[tool_dia]
                     shape.exc_slot = (tuple(elem_dict['start'].coords[0]), tuple(elem_dict['stop'].coords[0]))
                     shape.exc_slot_geometry = shape_geo
                     if index < len(slot_to) and slot_to[index]:
@@ -4205,13 +4161,7 @@ class AppExcEditor(QtCore.QObject):
 
         # add a first tool in the Tool Table but only if the Excellon Object is empty
         if not self.tool2tooldia:
-            self.on_tool_add(self.dec_format(float(self.app.options.get(
-                'excellon_editor_newdia',
-                self.app.defaults.get(
-                    'excellon_editor_newdia',
-                    self.app.defaults.factory_defaults.get('excellon_editor_newdia')
-                )
-            ))))
+            self.on_tool_add(self.dec_format(float(project_option(self.app, 'excellon_editor_newdia'))))
 
     def update_fcexcellon(self, exc_obj, in_place=False, on_complete=None):
         """
@@ -4263,49 +4213,23 @@ class AppExcEditor(QtCore.QObject):
                     raise ValueError('Invalid Excellon tool diameter.')
                 for index, shape in enumerate(storage.get_objects()):
                     record = native_feature_properties(shape, storage_tooldia, index)
+                    owner = getattr(shape, 'exc_source_diameter', None)
+                    width = self.olddia_newdia.get(storage_tooldia, storage_tooldia)
+                    output_key = OperationDiameter(width, owner.tool_id) if isinstance(owner, OperationDiameter) else width
                     if record['type'] == 'drill':
-                        edited_points.setdefault(storage_tooldia, []).append(record['center'])
-                        generated_points.setdefault(storage_tooldia, []).append(
+                        edited_points.setdefault(output_key, []).append(record['center'])
+                        generated_points.setdefault(output_key, []).append(
                             bool(getattr(record['shape'], GENERATED_DRILLS, False)))
-                        to_points.setdefault(storage_tooldia, []).append(getattr(record['shape'], TO_ID, 0))
+                        to_points.setdefault(output_key, []).append(getattr(record['shape'], TO_ID, 0))
                     else:
                         start, stop = record['endpoints']
-                        edited_slot_points.setdefault(storage_tooldia, []).append(
+                        edited_slot_points.setdefault(output_key, []).append(
                             {'start': start, 'stop': stop, 'to': getattr(shape, TO_ID, 0)})
         except ValueError as error:
             self.app.log.error('Excellon editor save --> %s' % str(error))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 'The edited geometry cannot be represented by circular Excellon drills or slots.'))
             return 'fail'
-
-        # recreate the drills and tools to be added to the new Excellon edited object
-        # first, we look in the tool table if one of the tool diameters was changed then
-        # append that a tuple formed by (old_dia, edited_dia) to a list
-        changed_key = set()
-        for initial_dia in self.olddia_newdia:
-            edited_dia = self.olddia_newdia[initial_dia]
-            if edited_dia != initial_dia:
-                # for drills
-                for old_dia in edited_points:
-                    if old_dia == initial_dia:
-                        changed_key.add((old_dia, edited_dia))
-                # for slots
-                for old_dia in edited_slot_points:
-                    if old_dia == initial_dia:
-                        changed_key.add((old_dia, edited_dia))
-            # if the initial_dia is not in edited_points it means it is a new tool with no drill points
-            # (and we have to add it)
-            # because in case we have drill points it will have to be already added in edited_points
-            # if initial_dia not in edited_points.keys():
-            #     edited_points[initial_dia] = []
-
-        for el in changed_key:
-            if el[0] in edited_points:
-                edited_points.setdefault(el[1], []).extend(edited_points.pop(el[0]))
-                generated_points.setdefault(el[1], []).extend(generated_points.pop(el[0]))
-                to_points.setdefault(el[1], []).extend(to_points.pop(el[0]))
-            if el[0] in edited_slot_points:
-                edited_slot_points.setdefault(el[1], []).extend(edited_slot_points.pop(el[0]))
 
         # Let's sort the edited_points dictionary by keys (diameters) and store the result in a zipped list
         # ordered_edited_points is a ordered list of tuples;
@@ -4314,8 +4238,10 @@ class AppExcEditor(QtCore.QObject):
         ordered_edited_points = sorted(zip(edited_points.keys(), edited_points.values()))
 
         current_tool = 0
+        output_ids = {}
         for tool_dia in ordered_edited_points:
             current_tool += 1
+            output_ids[tool_dia[0]] = current_tool
 
             # create the self.tools for the new Excellon object (the one with edited content)
             # each tool has the 'drills' and the 'slots' keys, even empty, like a tool of a parsed Excellon file
@@ -4349,17 +4275,12 @@ class AppExcEditor(QtCore.QObject):
         ordered_edited_slot_points = sorted(zip(edited_slot_points.keys(), edited_slot_points.values()))
         for tool_dia in ordered_edited_slot_points:
 
-            tool_exist_flag = False
-            for tool in self.new_tools:
-                if tool_dia[0] == self.new_tools[tool]["tooldia"]:
-                    current_tool = tool
-                    tool_exist_flag = True
-                    break
-
-            if tool_exist_flag is False:
+            current_tool = output_ids.get(tool_dia[0])
+            if current_tool is None:
                 # a new tool goes after the highest tool number; current_tool can be the number of an existing tool
                 # found above for a previous slot diameter and current_tool + 1 would then overwrite the next tool
                 current_tool = max(self.new_tools, default=0) + 1
+                output_ids[tool_dia[0]] = current_tool
 
                 # create the self.tools for the new Excellon object (the one with edited content)
                 if current_tool not in self.new_tools:
@@ -4388,6 +4309,7 @@ class AppExcEditor(QtCore.QObject):
                 )
                 self.new_tools[current_tool]['solid_geometry'].append(poly)
 
+        self.output_storage_keys = {number: key for key, number in output_ids.items()}
         for values in self.new_tools.values():
             values.setdefault('drills', [])
             values.setdefault('slots', [])
@@ -4406,21 +4328,26 @@ class AppExcEditor(QtCore.QObject):
         units = getattr(self, 'units', source.units)
         factor = 1.0 if source.units.upper() == units else (25.4 if units == 'MM' else 1 / 25.4)
         # Splits inherit machining data. A merged diameter keeps its first owner's data.
-        source_data = {}
-        source_ta = {}
+        source_by_width = {}
         for values in source.tools.values():
-            source_data.setdefault(round(values['tooldia'] * factor, self.decimals), values.get('data'))
-            if values.get('attributes'):
-                source_ta.setdefault(round(values['tooldia'] * factor, self.decimals), values['attributes'])
-        for values in tools.values():
-            storage = self.storage_dict.get(values['tooldia'])
+            source_by_width.setdefault(values['tooldia'] * factor, values)
+
+        for number, values in tools.items():
+            key = vars(self).get('output_storage_keys', {}).get(number, values['tooldia'])
+            storage = self.storage_dict.get(key)
             first = next(iter(storage.get_objects()), None) if storage is not None else None
-            diameter = getattr(first, 'exc_source_diameter', values['tooldia'])
-            if source_data.get(round(diameter, self.decimals)):
-                values['data'] = deepcopy(source_data[round(diameter, self.decimals)])
-            # the tool attributes (TA) stay with the tool of the same source diameter
-            if source_ta.get(round(diameter, self.decimals)):
-                values['attributes'] = deepcopy(source_ta[round(diameter, self.decimals)])
+            diameter = getattr(first, 'exc_source_diameter', key)
+            owner = key if isinstance(key, OperationDiameter) else diameter
+            if isinstance(owner, OperationDiameter):
+                original = source.tools[owner.tool_id]
+            else:
+                original = source_by_width.get(owner)
+            if original is not None:
+                values['data'] = deepcopy(original.get('data', self.data_defaults))
+                for name in ('attributes', 'plated'):
+                    if name in original:
+                        values[name] = deepcopy(original[name])
+        tools = fuse_tool_records(tools, units=units, decimals=self.decimals)
         options = {key: deepcopy(value) for key, value in source.obj_options.items()}
         attrs = {key: deepcopy(getattr(source, key)) for key in (
             'units', 'zeros', 'excellon_format_upper_mm', 'excellon_format_lower_mm',
@@ -4680,12 +4607,7 @@ class AppExcEditor(QtCore.QObject):
             else:
                 mod_key = None
 
-            if mod_key == self.app.options.get(
-                    "global_mselect_key",
-                    self.app.defaults.get(
-                        "global_mselect_key",
-                        self.app.defaults.factory_defaults.get("global_mselect_key")
-                    )):
+            if mod_key == project_option(self.app, 'global_mselect_key'):
                 if previous is not None:
                     self.selected = [shape for shape in self.selected if shape is not previous]
                     if not any(shape is obj_to_add for shape in self.selected):
@@ -4729,12 +4651,7 @@ class AppExcEditor(QtCore.QObject):
 
     def on_row_selected(self, row, col):
         key_modifier =QtWidgets.QApplication.keyboardModifiers()
-        if self.app.options.get(
-                "global_mselect_key",
-                self.app.defaults.get(
-                    "global_mselect_key",
-                    self.app.defaults.factory_defaults.get("global_mselect_key")
-                )) == 'Control':
+        if project_option(self.app, 'global_mselect_key') == 'Control':
             modifier_to_use = Qt.KeyboardModifier.ControlModifier
         else:
             modifier_to_use = Qt.KeyboardModifier.ShiftModifier
@@ -4806,12 +4723,7 @@ class AppExcEditor(QtCore.QObject):
 
                 # MS: always return to the Select Tool if modifier key is not pressed
                 # else return to the current tool
-                if self.app.options.get(
-                        "global_mselect_key",
-                        self.app.defaults.get(
-                            "global_mselect_key",
-                            self.app.defaults.factory_defaults.get("global_mselect_key")
-                        )) == 'Control':
+                if project_option(self.app, 'global_mselect_key') == 'Control':
                     modifier_to_use = Qt.KeyboardModifier.ControlModifier
                 else:
                     modifier_to_use = Qt.KeyboardModifier.ShiftModifier
@@ -4963,20 +4875,8 @@ class AppExcEditor(QtCore.QObject):
         x, y = self.snap(x, y)
         # Update the cursor once, before constructing the preview geometry.
         self.app.app_cursor.set_data(np.asarray([(x, y)]), symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                     edge_width=self.app.options.get(
-                                         "global_cursor_width",
-                                         self.app.defaults.get(
-                                             "global_cursor_width",
-                                             self.app.defaults.factory_defaults.get("global_cursor_width")
-                                         )
-                                     ),
-                                     size=self.app.options.get(
-                                         "global_cursor_size",
-                                         self.app.defaults.get(
-                                             "global_cursor_size",
-                                             self.app.defaults.factory_defaults.get("global_cursor_size")
-                                         )
-                                     ))
+                                     edge_width=project_option(self.app, 'global_cursor_width'),
+                                     size=project_option(self.app, 'global_cursor_size'))
 
         self.snap_x = x
         self.snap_y = y
@@ -5026,20 +4926,8 @@ class AppExcEditor(QtCore.QObject):
                 dx = pos[0] - self.clicked_pos[0]
                 if dx < 0:
                     self.app.draw_moving_selection_shape((self.clicked_pos[0], self.clicked_pos[1]), (x, y),
-                                                         color=self.app.options.get(
-                                                             "global_alt_sel_line",
-                                                             self.app.defaults.get(
-                                                                 "global_alt_sel_line",
-                                                                 self.app.defaults.factory_defaults.get("global_alt_sel_line")
-                                                             )
-                                                         ),
-                                                         face_color=self.app.options.get(
-                                                             'global_alt_sel_fill',
-                                                             self.app.defaults.get(
-                                                                 'global_alt_sel_fill',
-                                                                 self.app.defaults.factory_defaults.get('global_alt_sel_fill')
-                                                             )
-                                                         ))
+                                                         color=project_option(self.app, 'global_alt_sel_line'),
+                                                         face_color=project_option(self.app, 'global_alt_sel_fill'))
                     self.app.selection_type = False
                 else:
                     self.app.draw_moving_selection_shape((self.clicked_pos[0], self.clicked_pos[1]), (x, y))
@@ -5171,12 +5059,7 @@ class AppExcEditor(QtCore.QObject):
         elif self.modifiers == QtCore.Qt.KeyboardModifier.ControlModifier:
             modifiers = 'Control'
 
-        if modifiers == self.app.options.get(
-                "global_mselect_key",
-                self.app.defaults.get(
-                    "global_mselect_key",
-                    self.app.defaults.factory_defaults.get("global_mselect_key")
-                )):
+        if modifiers == project_option(self.app, 'global_mselect_key'):
             for storage in self.storage_dict:
                 for obj in self.storage_dict[storage].get_objects():
                     if (sel_type is True and poly_selection.contains(obj.geo)) or \
@@ -5250,33 +5133,16 @@ class AppExcEditor(QtCore.QObject):
         self.tool_shape.redraw()
 
     def get_draw_color(self):
-        orig_color = self.app.options.get(
-            "global_draw_color",
-            self.app.defaults.get(
-                "global_draw_color",
-                self.app.defaults.factory_defaults.get("global_draw_color")
-            )
-        )
+        orig_color = project_option(self.app, 'global_draw_color')
 
-        if self.app.options.get(
-                'global_theme',
-                self.app.defaults.get(
-                    'global_theme',
-                    self.app.defaults.factory_defaults.get('global_theme')
-                )) in ['default', 'light']:
+        if project_option(self.app, 'global_theme') in ['default', 'light']:
             return orig_color
 
         # in the "dark" theme we invert the color
         return invert_hex_color(orig_color)
 
     def get_sel_color(self):
-        return self.app.options.get(
-            'global_sel_draw_color',
-            self.app.defaults.get(
-                'global_sel_draw_color',
-                self.app.defaults.factory_defaults.get('global_sel_draw_color')
-            )
-        )
+        return project_option(self.app, 'global_sel_draw_color')
 
     def snap(self, x, y):
         """Acquire Excellon features from a local index; picking remains unsnapped."""

@@ -510,7 +510,9 @@ class TestPaintPerformance(unittest.TestCase):
                 with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
                     output = GeometryObject('Paint output', make_app())
                 source = SimpleNamespace(obj_options={'name': 'Copper'})
-                spec = SimpleNamespace(rest=False, origin=source, source=None, plot=False, diameters=[1.0])
+                from appPlugins.Common.clearing.params import tool_spec
+                row = tool_spec(1, 1.0, params.tools_storage[1]['data'], 'tools_paint_', 'offset')
+                spec = SimpleNamespace(rest=False, origin=source, source=None, plot=False, tools=[row])
                 worker._job_params = params
                 self.assertNotEqual(worker.generate_output(spec, [AREA], output, worker.app), 'fail')
                 self.assertEqual(output.to_dict()['obj_options']['source_name'], 'Copper')
@@ -1071,8 +1073,51 @@ def _db_insert_stub(tools_attr):
     ('appPlugins.ToolCutOut.CutOut.CutOut', 'cutout_tools'),
     ('appPlugins.ToolMilling.Milling.ToolMilling', 'target_obj.tools'),
 ])
-def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tools_attr):
+def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tools_attr, qapp, tmp_path):
     import importlib
+    small = 0.1 / 25.4      # a 0.1 mm tool of a metric library in an inch project
+    if tools_attr in ('paint_tools', 'ncc_tools'):
+        from unittest.mock import patch
+        from helpers_objects import make_app, reparse_gerber
+        from test_clearing_golden import run_ncc_click
+
+        with patch('appObjects.AppObjectTemplate.ShapeCollection'):
+            board = reparse_gerber(make_app(), '%FSLAX24Y24*%\n%MOIN*%\n%ADD10R,0.1X0.08*%\n'
+                                   'D10*\nX001000Y001000D03*\nM02*\n', tmp_path, 'board')
+        kind = tools_attr.split('_')[0]
+        panel = Plugin(qapp, tmp_path, kind, board, [0.02])
+        try:
+            panel.app.app_units = 'IN'
+            tool = panel.tool
+            table = tool.ui.tools_table
+            tool.on_tool_from_db_inserted({'tooldia': small, 'data': {
+                f'tools_{kind}_contour': True, f'tools_{kind}_method': 0}})
+            row = table.currentRow()
+            assert float(table.item(row, 1).text()) == small
+            tool.show()
+            qapp.processEvents()
+            shape = table.cellWidget(row, 2)
+            shape.setCurrentIndex(1 if shape.currentIndex() != 1 else 0)
+            uid = int(table.item(row, 3).text())
+            assert panel.tools[uid]['data']['tools_mill_tool_shape'] == shape.currentIndex()
+            assert panel.tools[uid]['tooldia'] == small
+            margin = 0.01
+            if kind == 'paint':
+                tool.ui.select_method_combo.set_value(0)
+                tool.gen.on_paint_button_click()
+            else:
+                run_ncc_click(panel, margin=margin)
+            output, = panel.result().tools.values()
+            assert output['tooldia'] == small
+            paths = unary_union(output['solid_geometry'])
+            assert paths.length > 0
+            # The outer contour's centerline is one true cutter radius inside the work area.
+            xmin = min(g.bounds[0] for g in board.solid_geometry)
+            assert paths.bounds[0] == pytest.approx(xmin - (margin if kind == 'ncc' else 0) + small / 2,
+                                                     abs=1e-8, rel=0)
+        finally:
+            panel.close()
+        return
     module, name = plugin.rsplit('.', 1)
     cls = getattr(importlib.import_module(module), name)
     method = getattr(cls, 'on_tool_from_db_inserted', None) or cls._on_tool_from_db_inserted
@@ -1082,6 +1127,117 @@ def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tool
         stub.target_obj = MagicMock(tools=tools, solid_geometry=[], ser_attrs=[], obj_options={'name': 'x'})
     else:
         tools = getattr(stub, tools_attr)
-    small = 0.1 / 25.4      # a 0.1 mm tool of a metric library in an inch project
     method(stub, {'tooldia': small, 'data': {}})
     assert [t['tooldia'] for t in tools.values()] == [pytest.approx(small, rel=1e-12)]
+
+
+def test_db_tool_added_twice_or_after_a_manual_tool_is_rejected():
+    stub = _db_insert_stub('paint_tools')
+    tool = {'tooldia': 1.0, 'data': {}}
+    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 1
+    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 'fail'   # the same DB tool twice
+    assert len(stub.paint_tools) == 1
+
+    # a manual tool of the same diameter blocks the DB tool too
+    stub = _db_insert_stub('paint_tools')
+    stub.paint_tools.update({5: {'tooldia': 1.0, 'data': {}, 'solid_geometry': []}})
+    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 'fail'
+    assert len(stub.paint_tools) == 1
+
+
+def test_tool_duplicate_detection_uses_the_physical_precision(painter):
+    # two metric tools that display as the same four decimal inch value are different tools
+    painter.app.app_units = 'IN'
+    painter.paint_tools.clear()
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+    assert painter.app.dec_format(thin, painter.decimals) == painter.app.dec_format(thicker, painter.decimals)
+
+    painter.on_tool_add(custom_dia=thin)
+    painter.on_tool_add(custom_dia=thicker)
+    assert [t['tooldia'] for t in painter.paint_tools.values()] == [
+        pytest.approx(thin, rel=1e-12), pytest.approx(thicker, rel=1e-12)]
+    # the table still renders the display precision
+    shown = [float(painter.ui.tools_table.item(row, 1).text()) for row in range(painter.ui.tools_table.rowCount())]
+    assert sorted(shown) == [thin, thicker]
+
+    painter.on_tool_add(custom_dia=thin)
+    assert len(painter.paint_tools) == 2
+
+
+def test_metric_default_tools_use_table_precision_and_properties():
+    stub = _stub({}, default_data={'tools_mill_cutz': -.1}, update_ui=MagicMock())
+    stub.app.app_units = 'MM'
+    for dia in (.12345, .12346, .00004):
+        ToolPaint.on_tool_default_add(stub, dia)
+    assert [row['tooldia'] for row in stub.paint_tools.values()] == [.1235]
+    stub.default_data['tools_mill_cutz'] = -.3
+    ToolPaint.on_tool_default_add(stub, .12346)
+    assert [row['data']['tools_mill_cutz'] for row in stub.paint_tools.values()] == [-.1, -.3]
+    stub.app.app_units = 'IN'
+    ToolPaint.on_tool_default_add(stub, .00004)
+    assert stub.paint_tools[3]['tooldia'] == .00004
+
+
+def test_tool_grouping_uses_physical_diameter_and_keeps_the_exact_edit():
+    import math
+    from appPlugins.ToolPaint import PaintModel
+
+    thin = 0.1 / 25.4
+    thicker = 0.1002 / 25.4
+    assert PaintModel.find_tool_uid(math.nextafter(thin, math.inf), {7: {'tooldia': thin}}, 4) == 7
+    assert PaintModel.find_tool_uid(thicker, {7: {'tooldia': thin}}, 4) is None
+
+    tools = {7: {'tooldia': thin}, 8: {'tooldia': thicker}}
+    assert PaintModel.find_tool_uid(thin, tools, 4) == 7
+    assert PaintModel.find_tool_uid(thicker, tools, 4) == 8
+
+    # editing the text that still shows the old value keeps the exact stored diameter
+    stub = _stub({1: thin, 2: thicker})
+    _edit(stub, 1, repr(thicker))
+    assert stub.paint_tools[2]['tooldia'] == thicker
+
+    # an explicit value that only displays like the old one is kept, not replaced by the old exact diameter
+    stub = _stub({1: thin, 2: thicker})
+    _edit(stub, 1, '0.00394')
+    assert stub.paint_tools[2]['tooldia'] == pytest.approx(0.00394, rel=1e-12)
+    # an explicit value physically equal to another row is still rejected
+    _edit(stub, 1, repr(thin))
+    assert stub.paint_tools[2]['tooldia'] == pytest.approx(0.00394, rel=1e-12)
+
+
+def test_metric_db_tool_keeps_exact_record_size_and_rejects_the_second_insert(monkeypatch):
+    import importlib
+    from types import SimpleNamespace
+
+    exact = 0.999998   # four decimals show 1.0; the stored record must stay 0.999998
+
+    def insert_twice(plugin, tools_attr):
+        module, name = plugin.rsplit('.', 1)
+        cls = getattr(importlib.import_module(module), name)
+        method = getattr(cls, 'on_tool_from_db_inserted', None) or cls._on_tool_from_db_inserted
+        stub = _db_insert_stub(tools_attr)
+        stub.app.app_units = 'MM'
+        if hasattr(cls, 'tool_dia_in_table'):
+            # the real duplicate test, so a second insert of the same physical size is refused
+            stub.tool_dia_in_table = lambda tool_dia, except_uid=None: cls.tool_dia_in_table(stub, tool_dia, except_uid)
+        tools = getattr(stub, tools_attr)
+        assert method(stub, {'tooldia': exact, 'data': {}}) != 'fail'
+        assert method(stub, {'tooldia': exact, 'data': {}}) == 'fail'
+        assert [t['tooldia'] for t in tools.values()] == [1.0]
+
+    insert_twice('appPlugins.ToolPaint.Paint.ToolPaint', 'paint_tools')
+    insert_twice('appPlugins.ToolNCC.Ncc.ToolNcc', 'ncc_tools')
+    insert_twice('appPlugins.ToolIsolation.Isolation.ToolIsolation', 'iso_tools')
+
+    # the NCC default pair keeps the exact record size and refuses the repeated diameter
+    from appPlugins.ToolNCC import Ncc as NccModule
+    monkeypatch.setattr(NccModule, 'load_tools_database', lambda *args, **kwargs: {})
+    stub = SimpleNamespace(
+        app=SimpleNamespace(app_units='MM', options={}, log=MagicMock(), inform=MagicMock(),
+                            dec_format=lambda v, d=None: float('%.*f' % (4 if d is None else d, float(v))),
+                            tools_database_path=lambda: 'missing'),
+        decimals=4, default_data={}, ncc_tools={}, build_ui=MagicMock(), update_ui=MagicMock(),
+        ui=SimpleNamespace(tools_table=MagicMock(rowCount=MagicMock(return_value=0))))
+    NccModule.ToolNcc.add_default_tools(stub, [exact, exact])
+    assert [t['tooldia'] for t in stub.ncc_tools.values()] == [1.0]

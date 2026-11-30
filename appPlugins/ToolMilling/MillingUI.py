@@ -9,7 +9,7 @@ from PyQt6 import QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCChoiceComboBox, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry, FCTable, \
     OptionalInputSection, OptionalHideInputSection, opposite_direction
-from defaults import AppDefaults
+from camlib import app_option
 
 import gettext
 import appTranslation as fcTranslate
@@ -27,7 +27,6 @@ class MillingUI:
     def __init__(self, layout, app, name):
         self.app = app
         self.decimals = self.app.decimals
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
         self.layout = layout
 
         self.title_box = QtWidgets.QHBoxLayout()
@@ -317,7 +316,10 @@ class MillingUI:
             _("Diameter for the new tool")
         )
         self.addtool_entry = FCDoubleSpinner(callback=self.confirmation_message)
-        self.addtool_entry.set_precision(self.decimals)
+        if getattr(app, 'app_units', 'MM') == 'IN':
+            self.addtool_entry.set_entry_precision(16)
+        else:
+            self.addtool_entry.set_precision(self.decimals)
         self.addtool_entry.set_range(0.00001, 10000.0000)
         self.addtool_entry.setSingleStep(0.1)
         self.addtool_entry.setObjectName("mill_cnctooldia")
@@ -537,9 +539,7 @@ class MillingUI:
         self.tool_shape_combo.setObjectName('mill_tool_shape')
         self.tool_shape_combo.addItems(["C1", "C2", "C3", "C4", "B", "V", "L"])
 
-        idx = int(self.app.options.get(
-            'tools_mill_tool_shape',
-            app_defaults.get('tools_mill_tool_shape', AppDefaults.factory_defaults.get('tools_mill_tool_shape'))))
+        idx = int(app_option(self.app, 'tools_mill_tool_shape'))
         # protection against having this translated or loading a project with translated values
         if idx == -1:
             self.tool_shape_combo.setCurrentIndex(0)

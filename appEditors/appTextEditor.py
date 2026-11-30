@@ -80,13 +80,7 @@ class AppTextEditor(QtWidgets.QWidget):
             self._detect_pending = language is None
             self.lexer = get_lexer(language, self._tcl_keywords())
             self.code_editor = CodeEdit(
-                theme=self.app.options.get(
-                    'global_theme',
-                    self.app.defaults.get(
-                        'global_theme',
-                        self.app.defaults.factory_defaults.get('global_theme')
-                    )
-                ),
+                theme=app_option(self.app, 'global_theme'),
                 lexer=self.lexer,
                 tab_width=self._option('text_editor_tab_width')
             )
@@ -493,13 +487,7 @@ class AppTextEditor(QtWidgets.QWidget):
         try:
             filename = str(FCFileSaveDialog.get_saved_filename(
                 caption=_("Export Code ..."),
-                directory=self.app.options.get(
-                    "global_last_folder",
-                    self.app.defaults.get(
-                        "global_last_folder",
-                        self.app.defaults.factory_defaults.get("global_last_folder")
-                    )
-                ) + '/' + str(obj_name),
+                directory=app_option(self.app, 'global_last_folder') + '/' + str(obj_name),
                 ext_filter=_filter_
             )[0])
         except TypeError:
@@ -533,20 +521,8 @@ class AppTextEditor(QtWidgets.QWidget):
                         return 'fail'
                 elif filename.rpartition('.')[2].lower() == 'pdf':
                     page_size = (
-                        self.app.plotcanvas.pagesize_dict[self.app.options.get(
-                            'global_workspaceT',
-                            self.app.defaults.get(
-                                'global_workspaceT',
-                                self.app.defaults.factory_defaults.get('global_workspaceT')
-                            )
-                        )][0] * mm,
-                        self.app.plotcanvas.pagesize_dict[self.app.options.get(
-                            'global_workspaceT',
-                            self.app.defaults.get(
-                                'global_workspaceT',
-                                self.app.defaults.factory_defaults.get('global_workspaceT')
-                            )
-                        )][1] * mm
+                        self.app.plotcanvas.pagesize_dict[app_option(self.app, 'global_workspaceT')][0] * mm,
+                        self.app.plotcanvas.pagesize_dict[app_option(self.app, 'global_workspaceT')][1] * mm
                     )
 
                     # add new line after each line
@@ -599,12 +575,7 @@ class AppTextEditor(QtWidgets.QWidget):
                 return
 
         # Just for adding it to the recent files list.
-        if self.app.options.get(
-                "global_open_style",
-                self.app.defaults.get(
-                    "global_open_style",
-                    self.app.defaults.factory_defaults.get("global_open_style")
-                )) is False:
+        if app_option(self.app, 'global_open_style') is False:
             self.app.file_opened.emit('script' if owner is not None else 'cncjob', filename)
         self.app.file_saved.emit('script' if owner is not None else 'cncjob', filename)
         self.app.inform.emit('%s: %s' % (_("Saved to"), str(filename)))

@@ -8,6 +8,7 @@
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea, FCFileSaveDialog
+from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolRulesCheck import RulesCheckGen
 from appPlugins.ToolRulesCheck.RulesCheckUI import RulesUI, ROLE_LOCATION
@@ -200,11 +201,8 @@ class RulesCheck(AppTool):
             all_cb.setChecked(False)
 
         # the rules from the preferences
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        factory = AppDefaults.factory_defaults
-
         def pref(key):
-            return self.app.options.get(key, app_defaults.get(key, factory.get(key)))
+            return app_option(self.app, key)
 
         for stem, (cb_name, entry_name) in RULE_WIDGETS.items():
             getattr(self.ui, cb_name).set_value(pref("tools_cr_%s" % stem))

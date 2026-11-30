@@ -13,6 +13,7 @@ from appPlugins.ToolFollow import FollowGen
 from appCommon.Common import GracefulException
 from appHandlers.appHistory import history_of
 from appObjects.ProjectContext import unique_name
+from camlib import app_option
 from defaults import AppDefaults
 
 import logging
@@ -150,8 +151,7 @@ class ToolFollow(AppTool):
         self.ui.reset_button.clicked.connect(self.set_tool_ui)
 
     def _opt(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     def on_plugin_cleanup(self):
         self.end_area_selection()

@@ -91,6 +91,38 @@ def test_generic_file_modes_and_units():
     assert res['units'] == 'MM' and res['bounds'][2] == 20.0 and res['warnings']
 
 
+def check_block_units_comments_and_inverse_time():
+    from appParsers.ParseGCode import convert_gcode_units
+
+    for word in ('X[25.4]', 'F#101', 'G#<mode>'):
+        with pytest.raises(ValueError, match='expression'):
+            convert_gcode_units('G21\nG1 ' + word, 1 / 25.4, 'IN')
+    assert convert_gcode_units('G21 (X[25.4]); F#101', 1 / 25.4, 'IN') == 'G20 (X[25.4]); F#101'
+
+    # a G20/G21 applies to its own block and to the blocks after it; a comment is not a mode
+    out = convert_gcode_units("G21\nG1 X10 F10\n(G20)\nG20 G1 X1 F2\n", 1 / 25.4, 'IN')
+    lines = out.splitlines()
+    assert lines[0] == 'G20' and lines[2] == '(G20)'
+    assert _native_words(lines[1]) == pytest.approx({'X': 10 / 25.4, 'F': 10 / 25.4}, abs=1e-4)
+    assert _native_words(lines[3]) == pytest.approx({'X': 1, 'F': 2})
+
+    # G93 inverse time: F is 1/min, not a length, so it keeps its value; G94 scales the feed again
+    out = convert_gcode_units("G21\nG93 G1 X25.4 F2\nG94 G1 X25.4 F254\n", 1 / 25.4, 'IN')
+    words = [_native_words(line) for line in out.splitlines()[1:]]
+    assert words[0] == pytest.approx({'X': 1, 'F': 2})
+    assert words[1] == pytest.approx({'X': 1, 'F': 10})
+
+    # Feed per revolution is a length again, including on the block that selects G95.
+    out = convert_gcode_units('G20 G93 G1 X1 F2\nG95 G1 X2 F0.1\nG1 X3 F0.2', 25.4, 'MM')
+    assert [_native_words(line)['F'] for line in out.splitlines()] == pytest.approx([2, 2.54, 5.08])
+
+    # a program boundary starts again in the caller's units (the text names the file IN)
+    out = convert_gcode_units("G21\nG1 X10\n%\nG1 X1\n", 25.4, 'MM')
+    words = [_native_words(line) for line in out.splitlines() if 'X' in line]
+    assert words[0] == pytest.approx({'X': 10})
+    assert words[1] == pytest.approx({'X': 25.4})
+
+
 # ---------------------------------------------------------------- arcs
 
 def test_arcs():
@@ -496,7 +528,7 @@ def test_native_offset_moves_absolute_xy_and_nothing_else():
             assert got[k] == pytest.approx(want[k])
 
 
-def test_native_convert_units_in_to_mm_scales_lengths_and_feed_and_switches_g20():
+def test_native_convert_units_in_to_mm_scales_lengths_and_feed_and_switches_g20(subtests):
     text = "G20\n(Spindle Speed: 1000)\nG1 X1 Y2 Z-0.1 F10\nG2 X2 Y2 I0.5 J0\n"
     job = _native_job(text)
     job.units = 'IN'
@@ -509,6 +541,12 @@ def test_native_convert_units_in_to_mm_scales_lengths_and_feed_and_switches_g20(
     assert g1 == pytest.approx({'X': 25.4, 'Y': 50.8, 'Z': -2.54, 'F': 254}, abs=1e-3)
     g2 = _native_words(lines[3])
     assert g2 == pytest.approx({'X': 50.8, 'Y': 50.8, 'I': 12.7, 'J': 0}, abs=1e-3)
+    with subtests.test(case='block modes and expressions'):
+        check_block_units_comments_and_inverse_time()
+    text = 'G21\r\nG1 X10 Y[1+2] #1=5\r\n'
+    mixed = _native_job(text)
+    mixed.convert_units('IN')
+    assert _native_text(mixed).encode() == b'G20\r\nG1 X0.3937 Y[1+2] #1=5\r\n'
 
 
 def test_project_unit_conversion_of_fallback_program(app, subtests):
@@ -538,7 +576,10 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
             job.gcode_parsed = parse_gcode(text)['tools'][1]['gcode_parsed']
             job.tools = {1: {'gcode': tool_gcode, 'data': {}, 'tooldia': 0.8}}
             job.gc_start = 'G21\nG0 Z2.53\n'
-            job.source_file = job.edited_source_file = text
+            saved = text + 'G1 X[25.4]\r\n' if imported else text
+            job.source_file = job.edited_source_file = saved
+            if imported:
+                job.gcode = saved
             job.prepend_snippet = 'G0 Z2.53\n'
             job.append_snippet = 'G0 Z2.53\n'
             app.collection = FakeCollection([job])
@@ -551,7 +592,7 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
                     tuple(value / factor for value in _end(original)), rel=1e-12, abs=0)
                 program = job.program_text()
                 if imported:
-                    assert program.encode() == job.source_file.encode() == job.edited_source_file.encode() == text.encode()
+                    assert program.encode() == job.source_file.encode() == job.edited_source_file.encode() == saved.encode()
                     continue
 
                 assert program.startswith(word)
@@ -596,6 +637,22 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
             for key in ('z_move', 'z_cut', 'feedrate', 'feedrate_z'):
                 assert converted['tools'][1][key] == pytest.approx(
                     original['tools'][1][key], rel=0, abs=tolerance)
+
+            # A saved edit is a separate native program. Refusing it must not leave the
+            # already visited tool body or job dimensions in the requested units.
+            job.edited_source_file = 'G20\nG1 X#101\n'
+            diameter = job.tooldia
+            with pytest.raises(ValueError, match='expression'):
+                job.convert_units('MM', exact=True)
+            assert job.units == 'IN' and job.tooldia == diameter
+            assert job.program_text() == program
+
+            job.edited_source_file = ''
+            job.tools[1]['data']['feedrate_z'] = 'bad'
+            with pytest.raises(ValueError, match='feedrate_z'):
+                job.convert_units('MM', exact=True)
+            assert job.units == 'IN' and job.tooldia == diameter
+            assert job.program_text() == program
 
 
 @pytest.mark.parametrize('transform', ['rotate'])

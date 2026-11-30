@@ -17,7 +17,7 @@ import numpy as np
 
 from appCommon.SafeEval import safe_eval
 
-from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix)
+from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix, app_option)
 from appHandlers.appHistory import supports_matrix, transform_metadata
 
 import builtins
@@ -218,7 +218,7 @@ class AppObjectOps(QtCore.QObject):
                 from appGUI.GUIElements import FCInputDoubleSpinner
                 rotatebox = FCInputDoubleSpinner(title=_("Transform"), text=_("Enter the Angle value:"),
                                                  min=-360, max=360, decimals=4,
-                                                 init_val=float(self.options.get('tools_transform_rotate', self.defaults.get('tools_transform_rotate', 90))),
+                                                 init_val=float(app_option(self, 'tools_transform_rotate', 90)),
                                                  parent=self.ui)
                 rotatebox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/rotate.png'))
                 num, ok = rotatebox.get_value()
@@ -278,7 +278,7 @@ class AppObjectOps(QtCore.QObject):
             from appGUI.GUIElements import FCInputDoubleSpinner
             skewxbox = FCInputDoubleSpinner(title=_("Transform"), text=_("Enter the Angle value:"),
                                             min=-360, max=360, decimals=4,
-                                            init_val=float(self.options.get('tools_transform_skew_x', self.defaults.get('tools_transform_skew_x', 0.0))),
+                                            init_val=float(app_option(self, 'tools_transform_skew_x', 0.0)),
                                             parent=self.ui)
             skewxbox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/skewX.png'))
             num, ok = skewxbox.get_value()
@@ -331,7 +331,7 @@ class AppObjectOps(QtCore.QObject):
             from appGUI.GUIElements import FCInputDoubleSpinner
             skewybox = FCInputDoubleSpinner(title=_("Transform"), text=_("Enter the Angle value:"),
                                             min=-360, max=360, decimals=4,
-                                            init_val=float(self.options.get('tools_transform_skew_y', self.defaults.get('tools_transform_skew_y', 0.0))),
+                                            init_val=float(app_option(self, 'tools_transform_skew_y', 0.0)),
                                             parent=self.ui)
             skewybox.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/skewY.png'))
             num, ok = skewybox.get_value()
@@ -613,7 +613,7 @@ class AppObjectOps(QtCore.QObject):
                                      label=_("Enter the coordinates in format X,Y:"),
                                      icon=QtGui.QIcon(self.app.resource_location + '/jump_to32.png'),
                                      initial_text=dia_box_location,
-                                     reference=self.options.get('global_jump_ref', self.defaults.get('global_jump_ref', 'abs')),
+                                     reference=app_option(self, 'global_jump_ref', 'abs'),
                                      parent=self.ui)
 
             if dia_box.ok is True:
@@ -655,8 +655,8 @@ class AppObjectOps(QtCore.QObject):
             # Update cursor
             self.app.app_cursor.set_data(np.asarray([(location[0], location[1])]),
                                      symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                     edge_width=self.options.get("global_cursor_width", self.defaults.get("global_cursor_width", 2)),
-                                     size=self.options.get("global_cursor_size", self.defaults.get("global_cursor_size", 20)))
+                                     edge_width=app_option(self, 'global_cursor_width', 2),
+                                     size=app_option(self, 'global_cursor_size', 20))
 
         # Set the relative position label
         self.app.dx = location[0] - float(self.app.rel_point1[0])
@@ -694,7 +694,7 @@ class AppObjectOps(QtCore.QObject):
         dia_box = DialogBoxChoice(title=_("Locate ..."),
                                   icon=QtGui.QIcon(self.app.resource_location + '/locate16.png'),
                                   choices=choices,
-                                  default_choice=self.options.get('global_locate_pt', self.defaults.get('global_locate_pt', 'bl')),
+                                  default_choice=app_option(self, 'global_locate_pt', 'bl'),
                                   parent=self.ui)
 
         if dia_box.ok is True:
@@ -739,8 +739,8 @@ class AppObjectOps(QtCore.QObject):
             # Update cursor
             self.app.app_cursor.set_data(np.asarray([(location[0], location[1])]),
                                      symbol='++', edge_color=self.app.plotcanvas.cursor_color,
-                                     edge_width=self.options.get("global_cursor_width", self.defaults.get("global_cursor_width", 2)),
-                                     size=self.options.get("global_cursor_size", self.defaults.get("global_cursor_size", 20)))
+                                     edge_width=app_option(self, 'global_cursor_width', 2),
+                                     size=app_option(self, 'global_cursor_size', 20))
 
         # Set the relative position label
         self.app.dx = location[0] - float(self.app.rel_point1[0])
@@ -803,7 +803,7 @@ class AppObjectOps(QtCore.QObject):
                                      label=_("Enter the coordinates in format X,Y:"),
                                      icon=QtGui.QIcon(self.app.resource_location + '/move32_bis.png'),
                                      initial_text=dia_box_location,
-                                     reference=self.options.get('global_move_ref', self.defaults.get('global_move_ref', 'abs')),
+                                     reference=app_option(self, 'global_move_ref', 'abs'),
                                      parent=self.ui)
 
             if dia_box.ok is True:
@@ -1001,7 +1001,7 @@ class AppObjectOps(QtCore.QObject):
         bt_ok = None
 
         if self.app.call_source == 'app':
-            if self.options.get("global_delete_confirmation", self.defaults.get("global_delete_confirmation", True)) is True and force_deletion is False:
+            if app_option(self, 'global_delete_confirmation', True) is True and force_deletion is False:
                 from appGUI.GUIElements import FCMessageBox
                 msgbox = FCMessageBox(parent=self.ui)
                 title = _("Delete objects")
@@ -1020,7 +1020,7 @@ class AppObjectOps(QtCore.QObject):
                 msgbox.exec()
                 response = msgbox.clickedButton()
 
-            if self.options.get("global_delete_confirmation", self.defaults.get("global_delete_confirmation", True)) is False or force_deletion is True:
+            if app_option(self, 'global_delete_confirmation', True) is False or force_deletion is True:
                 response = bt_ok
 
             if response == bt_ok:
@@ -1134,7 +1134,7 @@ class AppObjectOps(QtCore.QObject):
             self.app.collection.set_active(name)
             curr_sel_obj = self.app.collection.get_by_name(name)
             # create the selection box around the selected object
-            if self.options.get('global_selection_shape', self.defaults.get('global_selection_shape', True)) is True:
+            if app_option(self, 'global_selection_shape', True) is True:
                 try:
                     self.app.draw_selection_shape(curr_sel_obj)
                 except Exception as gerr:

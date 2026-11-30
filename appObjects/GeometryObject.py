@@ -25,8 +25,8 @@ from camlib import (voronoi_path_signature, Geometry, flatten_shapely_geometry, 
 from appCommon.SafeEval import safe_eval
 from appCommon.ExclusionZones import copy_zones
 from appCommon.SourceProvenance import OBJECT_UID, SOURCE_KEYS, ensure_object_uid, resolve_source, source_options
-from defaults import AppDefaults, is_project_key
-from appCommon.units_registry import convert_options
+from defaults import is_project_key
+from appCommon.units_registry import convert_dimension, kind_of, CONVERTED_KINDS
 
 import shapely
 
@@ -413,13 +413,8 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                 data[key] = deepcopy(self._app_option(key))
         try:
             tooldia = first_tool_dia(self._app_option('tools_mill_tooldia'))
-        except Exception:
-            # the preference is free text: an empty or bad text gives the factory diameter
-            key = 'tools_mill_tooldia'
-            factory = AppDefaults.factory_defaults
-            units = self.app.options.get('units', getattr(self.app, 'app_units', None))
-            converted = convert_options(factory, 'MM', units, keys=(key,))
-            tooldia = first_tool_dia(converted[key] if key in converted else factory[key])
+        except (TypeError, ValueError, IndexError, SyntaxError) as error:
+            raise ValueError(_('Invalid milling tool diameter.')) from error
         return {'tooldia': tooldia, 'offset': 'Path',
                 'offset_value': 0.0, 'type': 'Rough', 'tool_type': 'C1', 'data': data, 'solid_geometry': []}
 
@@ -993,17 +988,25 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         def convert_length(value):
             return float(value) * 25.4 if units.upper() == 'MM' else float(value) / 25.4
 
-        def convert_values(storage):
+        def convert_values(storage, exact_mode=False):
             for key in tuple(storage):
-                suffix = key.removeprefix('tools_mill_')
-                if suffix not in length_keys and suffix not in ('toolchangexy', 'endxy'):
-                    continue
                 value = storage[key]
                 if value is None or (isinstance(value, str) and value == ''):
                     continue
+                suffix = key.removeprefix('tools_mill_')
+                legacy_xy = suffix in ('toolchangexy', 'endxy')
+                if exact_mode:
+                    # The unit registry knows the namespaced lengths and their containers: the copied
+                    # settings (tools_cutout_z, ...) and the tools_mill_tooldia length list. Converting
+                    # here and continuing keeps a value from being scaled again through the legacy names.
+                    kind = kind_of(key, storage)
+                    # Milling XY entries also accept arithmetic; keep their existing parser below.
+                    if kind in CONVERTED_KINDS and not legacy_xy:
+                        storage[key] = convert_dimension(key, kind, value, factor)
+                        continue
                 if suffix in length_keys:
                     storage[key] = convert_length(value)
-                elif suffix in ('toolchangexy', 'endxy'):
+                elif legacy_xy:
                     if isinstance(value, str):
                         coords = re.sub(r'[()\[\]]', '', value).split(',')
                         coords = [convert_length(safe_eval(coord)) for coord in coords]
@@ -1020,14 +1023,17 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         tools = deepcopy_keep_geometry(self.tools)
         mark = options.get('photocarve')
         try:
-            convert_values(options)
+            convert_values(options, exact)
             for tool in tools.values():
-                convert_values(tool)
-                convert_values(tool.get('data', {}))
+                convert_values(tool, exact)
+                convert_values(tool.get('data', {}), exact)
                 if not exact and not mark and tool.get('tooldia') is not None:
                     tool['tooldia'] = float('%.*f' % (self.decimals, tool['tooldia']))
         except (TypeError, ValueError) as err:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot convert geometry units"), str(err)))
+            if exact:
+                from appHandlers.appUnits import UnitConversionRefusal
+                return UnitConversionRefusal(err)
             return 'fail'
 
         # Voronoi paths that are still the generated ones stay valid in the new units: the scaled paths are signed
@@ -1333,14 +1339,21 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         if new_tools and fuse_tools is True:
             # merge the geometries of the tools that share the same tool diameter and the same tool_type
             # and the same type, but keep different machining parameters separate
+            from appPlugins.Common.clearing.params import same_diameter
+
             final_tools = {}
-            same_dia = defaultdict(list)
+            same_dia = []
             same_type = defaultdict(list)
             same_tool_type = defaultdict(list)
 
-            # find tools that have the same diameter and group them by diameter
+            # find tools that have the same diameter and group them by diameter: a float 1 ULP apart is the same size
             for k, v in new_tools.items():
-                same_dia[v['tooldia']].append(k)
+                for group_dia, dia_group in same_dia:
+                    if same_diameter(group_dia, v['tooldia']):
+                        dia_group.append(k)
+                        break
+                else:
+                    same_dia.append((v['tooldia'], [k]))
 
             # find tools that have the same type (job) and group them by type
             for k, v in new_tools.items():
@@ -1352,7 +1365,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
 
             # find the intersections in the above groups
             intersect_list = []
-            for dia, dia_list in same_dia.items():
+            for dia, dia_list in same_dia:
                 for ty, type_list in same_type.items():
                     for t_ty, tool_type_list in same_tool_type.items():
                         intersection = reduce(np.intersect1d, (dia_list, type_list, tool_type_list)).tolist()

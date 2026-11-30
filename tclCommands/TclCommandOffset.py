@@ -3,7 +3,6 @@ from tclCommands.TclCommand import TclCommand
 import collections
 import math
 
-from defaults import AppDefaults
 from appPlugins.ToolTransform.TransformGen import (alt_bounds, bounds_reference_point, parse_point, AFFINE_KINDS,
                                                    MOVETO_REFS)
 
@@ -104,8 +103,7 @@ class TclCommandOffset(TclCommand):
             point = parse_point(move_to)
             if point is None:
                 self.raise_tcl_error('Incorrect format for -to. Needs format "X,Y".')
-            ref = args['ref'] if 'ref' in args else self.app.options.get(
-                'tools_transform_moveto_ref', AppDefaults.factory_defaults['tools_transform_moveto_ref'])
+            ref = args['ref'] if 'ref' in args else self._app_option('tools_transform_moveto_ref')
             if ref not in MOVETO_REFS:
                 self.raise_tcl_error('Unknown -ref: %s. Use one of: %s.' % (ref, ', '.join(MOVETO_REFS)))
             bounds = alt_bounds(objects, AFFINE_KINDS)

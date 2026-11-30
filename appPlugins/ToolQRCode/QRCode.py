@@ -7,6 +7,7 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
+from camlib import app_option
 from defaults import AppDefaults
 from appCommon.Common import LoudDict
 from appGUI.GUIElements import VerticalScrollArea, FCFileSaveDialog
@@ -143,8 +144,7 @@ class QRCode(AppTool):
         ui.serial_start_entry.valueChanged.connect(self.schedule_preview)
 
     def app_option(self, key):
-        app_defaults = getattr(self.app, "defaults", None) or AppDefaults.factory_defaults
-        return self.app.options.get(key, app_defaults.get(key, AppDefaults.factory_defaults.get(key)))
+        return app_option(self.app, key)
 
     def set_tool_ui(self):
         # a Reset (or a new run) ends a running placement

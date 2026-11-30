@@ -6,6 +6,7 @@
 # ##########################################################
 
 from PyQt6 import QtCore
+from camlib import app_option
 from appTool import AppTool
 from appHandlers.appHistory import history_of, supports_matrix, transform_metadata
 from appObjects.AppObjectTemplate import plot_transformed_many
@@ -396,11 +397,7 @@ class ToolMove(AppTool):
         self.sel_shapes.redraw()
 
     def draw_shape(self, shp):
-        as_line = self.app.options.get(
-                'global_selection_shape_as_line',
-                self.app.defaults.get(
-                    'global_selection_shape_as_line',
-                    self.app.defaults.factory_defaults.get('global_selection_shape_as_line'))) is True
+        as_line = app_option(self.app, 'global_selection_shape_as_line') is True
         proc_shape = selection_shape(shp, self.app.app_units, as_line)
         MoveUI.draw_shape(self.sel_shapes, proc_shape)
 

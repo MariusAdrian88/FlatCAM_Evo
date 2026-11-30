@@ -33,6 +33,7 @@ import uuid
 
 import re
 import logging
+from camlib import app_option
 from copy import deepcopy
 try:
     from numpy import Inf
@@ -501,9 +502,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         self.view.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
 
-        if self.app.options.get("global_allow_edit_in_project_tab",
-                                self.app.defaults.get("global_allow_edit_in_project_tab",
-                                                      self.app.defaults.factory_defaults.get("global_allow_edit_in_project_tab"))) is True:
+        if app_option(self.app, 'global_allow_edit_in_project_tab') is True:
             self.view.setEditTriggers(QtWidgets.QTreeView.EditTrigger.SelectedClicked)  # allow Edit on Tree
         else:
             self.view.setEditTriggers(QtWidgets.QTreeView.EditTrigger.NoEditTriggers)
@@ -777,28 +776,9 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             theme_settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
             theme = theme_settings.value('theme', type=str)
 
-            if theme == 'dark':
-                color = QColor(self.app.options.get(
-                    'global_proj_item_color_dark',
-                    self.app.defaults.get('global_proj_item_color_dark',
-                                          self.app.defaults.factory_defaults.get('global_proj_item_color_dark'))
-                )[:-2])
-                color_disabled = QColor(self.app.options.get(
-                    'global_proj_item_dis_color_dark',
-                    self.app.defaults.get('global_proj_item_dis_color_dark',
-                                          self.app.defaults.factory_defaults.get('global_proj_item_dis_color_dark'))
-                )[:-2])
-            else:
-                color = QColor(self.app.options.get(
-                    'global_proj_item_color_light',
-                    self.app.defaults.get('global_proj_item_color_light',
-                                          self.app.defaults.factory_defaults.get('global_proj_item_color_light'))
-                )[:-2])
-                color_disabled = QColor(self.app.options.get(
-                    'global_proj_item_dis_color_light',
-                    self.app.defaults.get('global_proj_item_dis_color_light',
-                                          self.app.defaults.factory_defaults.get('global_proj_item_dis_color_light'))
-                )[:-2])
+            palette = 'dark' if theme == 'dark' else 'light'
+            color = QColor(app_option(self.app, 'global_proj_item_color_' + palette)[:-2])
+            color_disabled = QColor(app_option(self.app, 'global_proj_item_dis_color_' + palette)[:-2])
 
             obj = index.internalPointer().obj
             if obj:
@@ -1102,9 +1082,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         self.app.object_status_changed.emit(obj, 'append', name)
 
         # decide if to show or hide the Notebook side of the screen
-        if self.app.options.get("global_project_autohide",
-                                self.app.defaults.get("global_project_autohide",
-                                                      self.app.defaults.factory_defaults.get("global_project_autohide"))) is True:
+        if app_option(self.app, 'global_project_autohide') is True:
             # always open the notebook on object added to collection
             self.app.ui.splitter.setSizes([1, 1])
 
@@ -1240,9 +1218,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         self.app.should_we_save = True
 
         # decide if to show or hide the Notebook side of the screen
-        if self.app.options.get("global_project_autohide",
-                                self.app.defaults.get("global_project_autohide",
-                                                      self.app.defaults.factory_defaults.get("global_project_autohide"))) is True:
+        if app_option(self.app, 'global_project_autohide') is True:
             # hide the notebook if there are no objects in the collection
             if not self.get_list():
                 self.app.ui.splitter.setSizes([0, 1])
@@ -1307,9 +1283,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             self.app.log.error("delete_objects() --> Could not update auto-completer model. %s" % str(e))
         self.app.plotcanvas.redraw()
         self.app.ui.notebook.setCurrentWidget(self.app.ui.project_tab)
-        if self.app.options.get("global_project_autohide",
-                                self.app.defaults.get("global_project_autohide",
-                                                      self.app.defaults.factory_defaults.get("global_project_autohide"))) is True:
+        if app_option(self.app, 'global_project_autohide') is True:
             if not self.app.all_objects_list:
                 self.app.ui.splitter.setSizes([0, 1])
 
@@ -1381,9 +1355,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         self.app.should_we_save = True
 
         # decide if to show or hide the Notebook side of the screen
-        if autohide and self.app.options.get("global_project_autohide",
-                                self.app.defaults.get("global_project_autohide",
-                                                      self.app.defaults.factory_defaults.get("global_project_autohide"))) is True:
+        if autohide and app_option(self.app, 'global_project_autohide') is True:
             # hide the notebook if there are no objects in the collection
             if not self.get_list():
                 self.app.ui.splitter.setSizes([0, 1])
@@ -1600,9 +1572,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         # works only for mouse button 1 (left click)
         if button == Qt.MouseButton.LeftButton:
             # on Gerber object selection it will redrawn on top of the other Gerber objects
-            if self.app.options.get("gerber_plot_on_select",
-                                    self.app.defaults.get("gerber_plot_on_select",
-                                                          self.app.defaults.factory_defaults.get("gerber_plot_on_select"))) is True:
+            if app_option(self.app, 'gerber_plot_on_select') is True:
                 self.app.gerber_redraw()
 
     def on_item_activated(self, index):
