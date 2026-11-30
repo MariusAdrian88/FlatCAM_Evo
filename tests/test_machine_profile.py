@@ -1282,6 +1282,147 @@ def test_report_gate_of_a_headless_app_keeps_the_dot_and_the_dialog_untouched():
     assert touched == [] and dialogs == []
 
 
+@pytest.fixture
+def violation_popup():
+    from types import SimpleNamespace
+    from PyQt6 import QtCore, QtWidgets
+    from appGUI.machine_profile_ui import show_violations
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = QtWidgets.QWidget()
+
+    class Shapes(list):
+        def clear(self, update=False):
+            super().clear()
+
+        def add(self, shape, **kwargs):
+            self.append(shape)
+
+        def redraw(self):
+            pass
+
+    tool_shapes = Shapes(['unrelated tool shape'])
+    collections = [tool_shapes]
+
+    def new_collection(**kwargs):
+        shapes = Shapes()
+        collections.append(shapes)
+        return shapes
+
+    app = SimpleNamespace(ui=window, app_units='MM', tool_shapes=tool_shapes,
+                          plotcanvas=SimpleNamespace(new_shape_collection=new_collection))
+    popups = []
+
+    def open_popup(line=2):
+        violation = SimpleNamespace(line=line, kind=SimpleNamespace(value='bounds'), severity='reject',
+                                    message='Outside bed', end_w=(line, 3))
+        show_violations(app, SimpleNamespace(violations=[violation], assumptions=['Absolute moves']))
+        popup = next(widget for widget in qapp.topLevelWidgets()
+                     if isinstance(widget, QtWidgets.QDialog) and widget.isVisible()
+                     and widget.windowTitle() == 'Machine profile: check result')
+        popups.append(popup)
+        return popup
+
+    def drawing():
+        return [shape for collection in collections for shape in collection]
+
+    yield open_popup, drawing
+    from PyQt6 import sip
+    for dialog in popups:
+        if not sip.isdeleted(dialog) and dialog.isVisible():
+            dialog.close()
+    qapp.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+
+def _click_result_button(dialog, text):
+    from PyQt6 import QtWidgets
+
+    next(button for button in dialog.findChildren(QtWidgets.QPushButton) if button.text() == text).click()
+
+
+@pytest.mark.parametrize('close_button', [True, False], ids=['close-button', 'window-close'])
+def test_violation_popup_close_clears_markers(violation_popup, close_button):
+    open_popup, drawing = violation_popup
+    dialog = open_popup()
+    _click_result_button(dialog, 'Show on canvas')
+    assert any(getattr(shape, 'area', 0) > 0 for shape in drawing())
+    if close_button:
+        _click_result_button(dialog, 'Close')
+    else:
+        dialog.close()  # the same Qt close event as the title-bar X
+    assert not dialog.isVisible()
+    assert not any(getattr(shape, 'area', 0) > 0 for shape in drawing())
+
+
+def test_violation_popup_drawing_preserves_unrelated_shapes(violation_popup):
+    from PyQt6 import QtWidgets
+
+    open_popup, drawing = violation_popup
+    dialog = open_popup()
+    _click_result_button(dialog, 'Show on canvas')
+    before = drawing()
+    assert 'unrelated tool shape' in before
+    assert any(getattr(shape, 'area', 0) > 0 for shape in before)
+
+    _click_result_button(dialog, 'Clear markers')
+    assert drawing() == ['unrelated tool shape']
+    assert dialog.isVisible()
+    assert dialog.findChild(QtWidgets.QTableWidget).item(0, 3).text() == 'Outside bed'
+    assert dialog.findChild(QtWidgets.QListWidget).item(0).text() == 'Absolute moves'
+
+    _click_result_button(dialog, 'Show on canvas')
+    assert drawing() == before
+    dialog.close()
+    assert drawing() == ['unrelated tool shape']
+
+
+def test_violation_popup_replacement_clears_old_markers(violation_popup):
+    from PyQt6 import QtCore, QtWidgets
+
+    open_popup, drawing = violation_popup
+    first = open_popup()
+    _click_result_button(first, 'Show on canvas')
+    replacement = open_popup(line=8)
+    assert not any(getattr(shape, 'area', 0) > 0 for shape in drawing())
+    _click_result_button(replacement, 'Show on canvas')
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    markers = [shape for shape in drawing() if getattr(shape, 'area', 0) > 0]
+    assert [shape.centroid.x for shape in markers] == pytest.approx([8])
+
+
+def test_violation_popup_minimize_and_restore_preserve_results(violation_popup):
+    from PyQt6 import QtWidgets
+
+    open_popup, drawing = violation_popup
+    dialog = open_popup()
+    _click_result_button(dialog, 'Show on canvas')
+    before = drawing()
+    if QtWidgets.QApplication.platformName() == 'windows':
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL('user32')
+        user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetWindow.restype = wintypes.HWND
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        hwnd = int(dialog.winId())
+        owner = user32.GetWindow(hwnd, 4)  # GW_OWNER
+        style = user32.GetWindowLongW(hwnd, -16)  # GWL_STYLE
+        extended_style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
+        assert style & 0x00020000  # WS_MINIMIZEBOX
+        assert not style & 0x40000000  # WS_CHILD
+        assert not extended_style & 0x80  # WS_EX_TOOLWINDOW
+        assert not owner or extended_style & 0x40000  # WS_EX_APPWINDOW overrides ownership
+    dialog.showMinimized()
+    assert dialog.isMinimized()
+    assert drawing() == before
+    dialog.showNormal()
+    assert not dialog.isMinimized()
+    assert dialog.findChild(QtWidgets.QTableWidget).item(0, 3).text() == 'Outside bed'
+    assert dialog.findChild(QtWidgets.QListWidget).item(0).text() == 'Absolute moves'
+    assert drawing() == before
+
+
 _GC_G90 = 'G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0'
 
 

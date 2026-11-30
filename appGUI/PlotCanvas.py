@@ -78,6 +78,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         # which might decrease performance
         # self.b_line, self.r_line, self.t_line, self.l_line = None, None, None, None
         self.workspace_line = None
+        self.machine_bed_line = None
 
         self.pagesize_dict = {}
         self.pagesize_dict.update(

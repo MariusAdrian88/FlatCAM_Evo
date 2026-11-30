@@ -441,6 +441,8 @@ class WelcomeDialog(QtWidgets.QDialog):
         self.recent_list.itemClicked.connect(self.open_recent)
         self.recent_list.itemActivated.connect(self.open_recent)
         self.recent_list.currentItemChanged.connect(self.scroll_recent_into_view)
+        self.recent_list.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.recent_list.customContextMenuRequested.connect(self.show_recent_context_menu)
         # the file type selected last time (its category opens to show it); an unknown key falls back to Project
         selected = app.options.get(SELECTED_KEY, app.defaults.get(SELECTED_KEY, 'project'))
         self.select(selected if selected in self.entries else 'project')
@@ -789,6 +791,21 @@ class WelcomeDialog(QtWidgets.QDialog):
     def open_recent(self, item):
         if self.isVisible() and item is not None:
             self.open_file(item.data(KEY_ROLE))
+
+    def show_recent_context_menu(self, pos):
+        item = self.recent_list.itemAt(pos)
+        if item is None:
+            return
+        folder = os.path.dirname(os.path.abspath(item.data(KEY_ROLE)))
+        # Use the application theme without inheriting the Welcome dialog's styling.
+        menu = QtWidgets.QMenu()
+        open_folder = menu.addAction(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open folder'))
+        if menu.exec(self.recent_list.viewport().mapToGlobal(pos)) != open_folder:
+            return
+        if not os.path.isdir(folder):
+            self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (_('Folder no longer available.'), folder))
+        elif not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(folder)):
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_('Failed to open folder'), folder))
 
     def open_file(self, filename):
         if not isinstance(filename, str) or not os.path.isfile(filename):

@@ -57,12 +57,31 @@ def _app_scale(app):
 
 
 def clear_markers(app):
-    app.tool_shapes.clear(update=True)
+    """Clear only the machine-profile violation markers."""
+    drawing = getattr(app, '_machine_profile_markers', None)
+    if drawing is not None:
+        canvas, shapes = drawing
+        if canvas is getattr(app, 'plotcanvas', None):
+            shapes.clear(update=True)
+        else:
+            app._machine_profile_markers = None
 
 
 def show_markers(app, result):
     """Draw a marker at the end point of each violating record (design coordinates: D = W)."""
     clear_markers(app)
+    canvas = getattr(app, 'plotcanvas', None)
+    new_collection = getattr(canvas, 'new_shape_collection', None)
+    if not callable(new_collection):
+        return      # headless runs and stub apps may have no canvas
+    drawing = getattr(app, '_machine_profile_markers', None)
+    if drawing is None:
+        shapes = new_collection(layers=1)
+        if shapes is None:
+            return
+        app._machine_profile_markers = (canvas, shapes)
+    else:
+        _, shapes = drawing
     scale = _app_scale(app)
     radius = MARKER_RADIUS_MM * scale
     for violation in result.violations:
@@ -70,9 +89,9 @@ def show_markers(app, result):
             continue
         color = '#d03030af' if violation.severity == 'reject' else '#d9a400af'
         point = Point(violation.end_w[0] * scale, violation.end_w[1] * scale)
-        app.tool_shapes.add(shape=point.buffer(radius), color=color,
-                            face_color=color, layer=0, tolerance=radius / 10.0, visible=True)
-    app.tool_shapes.redraw()
+        shapes.add(shape=point.buffer(radius), color=color,
+                   face_color=color, layer=0, tolerance=radius / 10.0, visible=True)
+    shapes.redraw()
 
 
 def show_violations(app, result=None):
@@ -81,15 +100,32 @@ def show_violations(app, result=None):
     if result is None:
         app.inform.emit('[WARNING_NOTCL] %s' % _("Machine profile: no check yet"))
         return
-    if not isinstance(app.ui, QtWidgets.QWidget):
+    if not isinstance(getattr(app, 'ui', None), QtWidgets.QWidget):
         return      # stub apps have no main window
     old = _LAST['dialog']
     if old is not None:
         old.close()
-    dialog = QtWidgets.QDialog(app.ui)
+    else:
+        clear_markers(app)
+    # An owned dialog minimizes to a floating bar on Windows, not to the taskbar.
+    dialog = QtWidgets.QDialog()
     dialog.setWindowTitle(_("Machine profile: check result"))
+    dialog.setWindowIcon(app.ui.windowIcon())
     dialog.setModal(False)
+    dialog.setWindowFlag(QtCore.Qt.WindowType.WindowMinimizeButtonHint)
     dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_QuitOnClose, False)
+    app.ui.destroyed.connect(dialog.deleteLater)
+    QtWidgets.QApplication.instance().aboutToQuit.connect(dialog.close)
+
+    def release_dialog():
+        # Deferred deletion of a replaced popup must not touch the current result.
+        if _LAST['dialog'] is dialog:
+            _LAST['dialog'] = None
+            clear_markers(app)
+
+    dialog.finished.connect(release_dialog)
+    dialog.destroyed.connect(release_dialog)
     layout = QtWidgets.QVBoxLayout(dialog)
     table = QtWidgets.QTableWidget(len(result.violations), 4)
     table.setHorizontalHeaderLabels([_("Line"), _("Kind"), _("Severity"), _("Message")])
@@ -107,9 +143,12 @@ def show_violations(app, result=None):
     buttons = QtWidgets.QHBoxLayout()
     show_btn = QtWidgets.QPushButton(_("Show on canvas"))
     show_btn.clicked.connect(lambda: show_markers(app, result))
+    clear_btn = QtWidgets.QPushButton(_("Clear markers"))
+    clear_btn.clicked.connect(lambda: clear_markers(app))
     close_btn = QtWidgets.QPushButton(_("Close"))
     close_btn.clicked.connect(dialog.close)
     buttons.addWidget(show_btn)
+    buttons.addWidget(clear_btn)
     buttons.addStretch()
     buttons.addWidget(close_btn)
     layout.addLayout(buttons)
