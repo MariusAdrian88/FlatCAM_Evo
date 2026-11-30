@@ -4090,7 +4090,7 @@ class appIO(QtCore.QObject):
 
     def _apply_units(self):
         """The units of the loaded project are the units of the app: the app value and the status bar follow."""
-        from appHandlers.appUnits import refresh_unit_views
+        from appHandlers.appUnits import refresh_unit_views, show_units
 
         units = normalize_units(self.app.options.get('units'))
         if units is None or units == self.app.app_units:
@@ -4098,7 +4098,7 @@ class appIO(QtCore.QObject):
         self.app.app_units = units
         label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
         if label is not None:
-            label.setText('[%s]' % ('mm' if units == 'MM' else 'in'))
+            show_units(label, units)
         self.inform.emit('[WARNING_NOTCL] %s: %s' % (_("The units of the project are now used"), units))
         refresh_unit_views(self.app)
 

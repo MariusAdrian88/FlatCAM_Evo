@@ -2303,6 +2303,12 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
             assert_project('MM', 1)
             assert not app.should_we_save and app.history.undo_stack == [{'label': 'Move'}]
             assert question.call_count == 1
+            # the status bar menu: Inch asks, the answer No leaves Metric checked
+            gui_host.app_units = 'MM'
+            ui.units_inch_action.trigger()
+            assert question.call_count == 2
+            assert ui.units_metric_action.isChecked() and not ui.units_inch_action.isChecked()
+            assert_project('MM', 1)
             question.return_value = QtWidgets.QMessageBox.StandardButton.Yes
             for action in actions:
                 action.trigger()

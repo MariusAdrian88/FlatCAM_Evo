@@ -2085,11 +2085,27 @@ class MainGUI(QtWidgets.QMainWindow):
         self.infobar.addWidget(self.status_toolbar)
         self.status_toolbar.setVisible(_database_option(self.app, "global_statusbar_show"))
 
-        self.units_label = FCLabel("[mm]")
-        self.units_label.setToolTip(_("The application dimensional units is millimeter."))
+        from appHandlers.appUnits import show_units
+        self.units_label = FCLabel()
+        show_units(self.units_label, self.app.app_units)
         self.units_label.setMargin(2)
         self.units_label.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.infobar.addWidget(self.units_label)
+
+        # The menu of the units label: the infobar menu (toolbar toggles) does not open on it.
+        self.units_menu = QtWidgets.QMenu(self.units_label)
+        self.units_metric_action = self.units_menu.addAction(_("Metric"))
+        self.units_inch_action = self.units_menu.addAction(_("Inch"))
+        self.units_group = QtGui.QActionGroup(self.units_menu)
+        self.units_group.setExclusive(True)
+        for action in (self.units_metric_action, self.units_inch_action):
+            action.setCheckable(True)
+            self.units_group.addAction(action)
+        self.units_menu.aboutToShow.connect(self.sync_units_menu)
+        self.units_label.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.units_label.customContextMenuRequested.connect(
+            lambda pos: self.units_menu.exec(self.units_label.mapToGlobal(pos)))
+        self.sync_units_menu()
 
         # this used to be done in the APP.__init__()
         self.activity_view = FlatCAMActivityView(
@@ -2474,6 +2490,12 @@ class MainGUI(QtWidgets.QMainWindow):
         # Refresh Qt's cached child sizes before choosing a clipping-safe minimum.
         QtCore.QCoreApplication.sendEvent(self.infobar, QtCore.QEvent(QtCore.QEvent.Type.LayoutRequest))
         self.infobar.setMinimumHeight(max(target_height, self.infobar.minimumSizeHint().height()))
+
+    def sync_units_menu(self):
+        """Check the action of the units of the active project."""
+        inch = self.app.app_units == 'IN'
+        self.units_inch_action.setChecked(inch)
+        self.units_metric_action.setChecked(not inch)
 
     def build_infobar_context_menu(self):
         for toolbar, callback in ((self.delta_coords_toolbar, self.toggle_delta_coords),

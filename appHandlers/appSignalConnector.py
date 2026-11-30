@@ -14,7 +14,7 @@ import gettext
 
 from appCommon.units_registry import normalize_units
 from appGUI.machine_profile_ui import setup_profile_selector
-from appHandlers.appUnits import convert_project_units
+from appHandlers.appUnits import convert_project_units, convert_from_units_menu
 
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
@@ -127,6 +127,8 @@ class AppSignalConnector(QtCore.QObject):
             convert_project_units(self.app, target, interactive=True)
 
         self.ui.menuedit_convert_units.triggered.connect(convert_units)
+        self.ui.units_metric_action.triggered.connect(lambda: convert_from_units_menu(self.app, 'MM'))
+        self.ui.units_inch_action.triggered.connect(lambda: convert_from_units_menu(self.app, 'IN'))
         self.ui.menueditconvert_any2geo.triggered.connect(lambda: self.app.edit_class.convert_any2geo())
         self.ui.menueditconvert_any2gerber.triggered.connect(lambda: self.app.edit_class.convert_any2gerber())
         self.ui.menueditconvert_any2excellon.triggered.connect(lambda: self.app.edit_class.convert_any2excellon())

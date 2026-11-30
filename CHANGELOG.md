@@ -19,6 +19,8 @@ Project units:
 - fixed: Convert Project Units keeps the feed rate precision of the CNC job G-code and a coordinate precision of 0
 - fixed: a new project keeps unsaved Preferences edits; Restore Defaults drops the drafts of profile-locked settings; Import Preferences tells you when it discards unsaved edits
 - changed: faster reading of the settings in metric projects
+- added: right-click the units label in the status bar to convert the open project to Metric or Inch (the same confirmation and rollback as Edit > Convert Project Units)
+- fixed: the units label in the status bar shows the units of the project at startup, and its tooltip says inch in an inch project
 
 29.11.2026
 

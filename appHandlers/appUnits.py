@@ -26,6 +26,17 @@ _OBJECT_STORES = {
 }
 
 
+def show_units(label, units: str) -> None:
+    """Show the units of the project in the status bar label: text and tooltip."""
+    _ = getattr(builtins, '_', gettext.gettext)
+    if units == 'IN':
+        label.setText('[in]')
+        label.setToolTip(_("The application dimensional units is inch."))
+    else:
+        label.setText('[mm]')
+        label.setToolTip(_("The application dimensional units is millimeter."))
+
+
 def refresh_unit_views(app) -> None:
     """Show the active project's lengths without writing widget values back."""
     ui = getattr(app, 'ui', None)
@@ -44,6 +55,13 @@ def refresh_unit_views(app) -> None:
             app.inform.emit(_("Preferences show values in %s") % preferences._shown_units)
         else:
             preferences.defaults_write_form()
+
+
+def convert_from_units_menu(app, new_units: str) -> None:
+    """The Metric / Inch actions of the status bar menu: convert, then show the real units in the menu."""
+    if normalize_units(app.options['units']) != new_units:
+        convert_project_units(app, new_units, interactive=True)
+    app.ui.sync_units_menu()
 
 
 def convert_project_units(app, new_units: str, interactive: bool) -> str:

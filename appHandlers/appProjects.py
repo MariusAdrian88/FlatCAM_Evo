@@ -177,7 +177,7 @@ class ProjectManager(QtCore.QObject):
 
     def _follow_units(self):
         """The units of the active project are the units of the app: the app value and the status bar follow."""
-        from appHandlers.appUnits import refresh_unit_views
+        from appHandlers.appUnits import refresh_unit_views, show_units
 
         units = normalize_units(self.app.options.get('units'))
         if units is None or units == getattr(self.app, 'app_units', None):
@@ -185,7 +185,7 @@ class ProjectManager(QtCore.QObject):
         self.app.app_units = units
         label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
         if label is not None:
-            label.setText('[%s]' % ('mm' if units == 'MM' else 'in'))
+            show_units(label, units)
         refresh_unit_views(self.app)
 
     def switch(self, ctx, visuals=True, check_busy=True):

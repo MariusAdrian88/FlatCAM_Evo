@@ -75,6 +75,8 @@ class TestProjectManagerCore(unittest.TestCase):
         app.defaults['global_gridy'] = grid_y_mm
         app.ui.grid_gap_x_entry = FCEntry2()
         app.ui.grid_gap_y_entry = FCEntry2()
+        app.app_units = 'MM'
+        app.ui.units_label = QtWidgets.QLabel('[mm]')
         first = manager.active
         second = manager.add_context('Board_B')
         second.options = {'units': 'IN'}
@@ -88,6 +90,8 @@ class TestProjectManagerCore(unittest.TestCase):
         self.assertIs(manager.active, second)
         self.assertIs(app.collection, second.collection)
         self.assertEqual(app.options['units'], 'IN')
+        self.assertEqual(app.ui.units_label.text(), '[in]')
+        self.assertIn('inch', app.ui.units_label.toolTip())
         self.assertAlmostEqual(app.options['global_gridx'], grid_x_mm / 25.4)
         with self.subTest(switch='MM to IN'):
             self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), app.options['global_gridx'])
@@ -106,6 +110,8 @@ class TestProjectManagerCore(unittest.TestCase):
 
         self.assertTrue(manager.switch(first))
         self.assertEqual(app.options['units'], 'MM')
+        self.assertEqual(app.ui.units_label.text(), '[mm]')
+        self.assertIn('millimeter', app.ui.units_label.toolTip())
         with self.subTest(switch='IN to MM'):
             self.assertEqual(float(app.ui.grid_gap_x_entry.get_value()), grid_x_mm)
             self.assertEqual(float(app.ui.grid_gap_y_entry.get_value()), grid_y_mm)
