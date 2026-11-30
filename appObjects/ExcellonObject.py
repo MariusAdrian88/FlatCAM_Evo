@@ -1204,10 +1204,43 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         self.read_form()
         self.generate_milling_slots(use_thread=True, plot=True)
 
-    def convert_units(self, units):
+    def convert_units(self, units, exact: bool = False):
         self.app.log.debug("ExcellonObject.convert_units()")
 
-        Excellon.convert_units(self, units)
+        if not exact:
+            Excellon.convert_units(self, units)
+            return
+
+        from appCommon.units_registry import CONVERTED_KINDS, convert_dimension, kind_of
+
+        factor = Excellon.convert_units(self, units, exact=True)
+        if factor in ('fail', 1.0):
+            return factor
+
+        # Older object/tool records can store these machining settings without a namespace.
+        legacy_keys = {'drillz': 'tools_drill_cutz', 'feedrate': 'tools_drill_feedrate_z',
+                       **{key: 'tools_drill_' + key for key in (
+                           'travelz', 'feedrate_z', 'feedrate_rapid', 'toolchangez', 'toolchangexy',
+                           'endz', 'endxy', 'depthperpass', 'startz')}}
+        # Drilling stores these in job/tool data even though they are not registry entries.
+        stored_kinds = {'tools_drill_startz': 'length',
+                        'tools_drill_job_offset_xy': 'point', 'tools_drill_mirror_point': 'point',
+                        'tools_drill_array_pitch': 'point'}
+        seen = set()
+        try:
+            for storage in (self.obj_options, self.default_data, *(tool['data'] for tool in self.tools.values())):
+                if id(storage) in seen:
+                    continue
+                seen.add(id(storage))
+                for key, value in storage.items():
+                    source_key = legacy_keys.get(key, key)
+                    kind = stored_kinds.get(source_key) or kind_of(source_key, storage)
+                    if kind in CONVERTED_KINDS:
+                        storage[key] = convert_dimension(source_key, kind, value, factor)
+        except ValueError as error:
+            self.app.log.error(str(error))
+            return 'fail'
+        return factor
 
         # factor = Excellon.convert_units(self, units)
         # self.obj_options['drillz'] = float(self.obj_options['drillz']) * factor

@@ -2509,7 +2509,7 @@ class Gerber(Geometry):
         bounds_coords = bounds_rec(self.solid_geometry)
         return bounds_coords
 
-    def convert_units(self, obj_units):
+    def convert_units(self, obj_units, *, exact=False):
         """
         Converts the units of the object to ``units`` by scaling all
         the geometry appropriately. This call ``scale()``. Don't call
@@ -2538,7 +2538,9 @@ class Gerber(Geometry):
 
         self.units = obj_units
         self.file_units_factor = factor
-        self.scale(factor, factor)
+        result = self.scale(factor, factor)
+        if exact and result == 'fail':
+            return 'fail'
         return factor
 
     def import_svg(self, filename, object_type='gerber', flip=True, units=None):

@@ -3237,7 +3237,7 @@ class CNCjob(Geometry):
         """
         return self.__dict__
 
-    def convert_units(self, units):
+    def convert_units(self, units, *, exact=False):
         """
         Will convert the parameters in the class that are relevant, from metric to imperial and reverse
 
@@ -3251,7 +3251,7 @@ class CNCjob(Geometry):
         if self.gcode_imported:
             factor = self.convert_units_imported(units)
         else:
-            factor = self.convert_units_native(units)
+            factor = self.convert_units_native(units, exact=exact)
 
         self.z_cut = float(self.z_cut) * factor
         self.z_move *= factor
@@ -3280,6 +3280,9 @@ class CNCjob(Geometry):
             self.obj_options['photocarve'] = mark
             for record in self.tools.values():
                 record['tooldia'] *= factor
+                if exact:
+                    # The object API validates and converts all canonical tool data in one pass.
+                    continue
                 data = record.get('data', {})
                 for key in ('tools_mill_tooldia', 'tools_mill_vtipdia', 'tools_mill_cutz',
                             'tools_mill_travelz', 'tools_mill_depthperpass', 'tools_mill_feedrate',
@@ -3299,6 +3302,7 @@ class CNCjob(Geometry):
                         data[key] = ', '.join(str(safe_eval(coord) * factor) for coord in coords)
                     else:
                         data[key] = type(value)(coord * factor for coord in value)
+        if factor != 1 and (mark or (exact and not self.gcode_imported)):
             from appParsers.ParseGCode import convert_gcode_units
             for key in ('gc_start', 'source_file', 'edited_source_file', 'prepend_snippet', 'append_snippet'):
                 text = getattr(self, key, '')
@@ -3308,12 +3312,13 @@ class CNCjob(Geometry):
 
         return factor
 
-    def convert_units_native(self, units):
+    def convert_units_native(self, units, exact=False):
         """
         Units change of a native job: the G-code text (every length word, G20/G21), the parsed geometry and the
         toolchange and end positions are scaled about (0, 0). The user scale is not used: it keeps Z and feedrate.
 
         :param units:   "MM" or "IN"
+        :param exact:   Also convert the fallback job body on explicit project conversion.
         :return:        the scaling factor
         """
         from appParsers.ParseGCode import convert_gcode_units
@@ -3330,6 +3335,9 @@ class CNCjob(Geometry):
         for v in self.tools.values():
             if isinstance(v.get('gcode'), str) and v['gcode']:
                 v['gcode'] = convert_gcode_units(v['gcode'], factor, units, decimals)
+        # program_text() falls back to the job body when no tool supplies code.
+        if exact and self.gcode and not any(tool.get('gcode') for tool in self.tools.values()):
+            self.gcode = convert_gcode_units(self.gcode, factor, units, decimals)
 
         # the same dict can be in the list of the job and in the list of a tool: scale it once
         unique = {}

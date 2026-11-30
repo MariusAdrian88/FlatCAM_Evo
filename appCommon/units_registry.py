@@ -595,6 +595,33 @@ def convert_value(kind: str, value, factor: float):
     return value
 
 
+def convert_dimension(key, kind, value, factor):
+    """Scale a recognized object dimension, rejecting malformed values instead of keeping them."""
+    if value is None or (kind == 'point' and isinstance(value, str) and value == ''):
+        return value
+    if kind == 'length' and key in ('tools_mill_startz', 'tools_drill_startz') and value == '':
+        return value
+    if kind == 'point':
+        # The G-code generators treat these empty positions as unset.
+        if key in ('tools_mill_toolchangexy', 'tools_mill_endxy', 'tools_drill_toolchangexy', 'tools_drill_endxy'):
+            if isinstance(value, (list, tuple)) and not value:
+                return value
+            if isinstance(value, str) and not re.sub(r'[()\[\]]', '', value):
+                return value
+        # Match DrillingGen.parse_xy's blank check without normalizing the stored text.
+        if isinstance(value, str) and key in (
+            'tools_drill_toolchangexy', 'tools_drill_endxy', 'tools_drill_job_offset_xy',
+            'tools_drill_mirror_point', 'tools_drill_array_pitch',
+        ) and not re.sub(r'[()\[\]]', '', value).strip():
+            return value
+    result = convert_value(kind, value, factor)
+    if result is not value:
+        parts = result if isinstance(result, (tuple, list)) else (result,)
+        if all(isinstance(part, str) or math.isfinite(part) for part in parts):
+            return result
+    raise ValueError(f'Invalid {kind} for {key}: {value!r}')
+
+
 def convert_options(options: Mapping, from_units, to_units, keys=None) -> dict:
     """Return only converted entries, resolving conditional kinds against the full mapping."""
     factor = unit_factor(from_units, to_units)

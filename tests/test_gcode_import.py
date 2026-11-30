@@ -11,6 +11,7 @@ import shapely.affinity
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from appParsers.ParseGCode import parse_gcode, split_tool_blocks, transform_gcode
+from tests.helpers_objects import _headless_qt, app  # noqa: F401
 
 
 def _cut_lines(res, tool=1):
@@ -508,6 +509,85 @@ def test_native_convert_units_in_to_mm_scales_lengths_and_feed_and_switches_g20(
     assert g1 == pytest.approx({'X': 25.4, 'Y': 50.8, 'Z': -2.54, 'F': 254}, abs=1e-3)
     g2 = _native_words(lines[3])
     assert g2 == pytest.approx({'X': 50.8, 'Y': 50.8, 'I': 12.7, 'J': 0}, abs=1e-3)
+
+
+def test_project_unit_conversion_of_fallback_program(app, subtests):
+    from appHandlers.appProjects import ProjectManager
+    from appHandlers.appUnits import convert_project_units
+    from appObjects.CNCJobObject import CNCJobObject
+    from defaults import AppOptions
+    from preprocessors.default import default
+    from tests.test_projects_manager import FakeCollection
+
+    text = 'G21 G90\r\nG0 X0 Y0 Z2.53\r\nG1 Z-0.73 F127.13\r\nG1 X31.13 Y12.17 F246.81\r\n'
+    original = parse_gcode(text)
+    app.preprocessors = {'default': default()}
+    app.ui = None
+    for imported in (False, True):
+        with subtests.test(imported=imported):
+            app.options = AppOptions('test', baseline=app.options, defaults=app.defaults)
+            app.options['units'] = 'MM'
+            app.app_units = 'MM'
+            app.headless = True
+            app.app_obj.load_batches = {}
+            app.proc_container.get_procs_count.return_value = 0
+            job = CNCJobObject('fallback', app)
+            job.gcode_imported = imported
+            job.gcode = text
+            job.gcode_parsed = parse_gcode(text)['tools'][1]['gcode_parsed']
+            job.tools = {1: {'gcode': '', 'data': {}, 'tooldia': 0.8}}
+            job.gc_start = 'G21\nG0 Z2.53\n'
+            job.source_file = job.edited_source_file = text
+            job.prepend_snippet = 'G0 Z2.53\n'
+            job.append_snippet = 'G0 Z2.53\n'
+            app.collection = FakeCollection([job])
+            app.projects = ProjectManager(app)
+
+            for units, word, factor in (('IN', 'G20', 25.4), ('MM', 'G21', 1.0)):
+                assert convert_project_units(app, units, interactive=False) == 'ok', app.inform.emit.call_args
+                assert job.units == units
+                assert tuple(job.program_parsed()[-1]['geom'].coords[-1]) == pytest.approx(
+                    tuple(value / factor for value in _end(original)), rel=1e-12, abs=0)
+                program = job.program_text()
+                if imported:
+                    assert program.encode() == job.source_file.encode() == job.edited_source_file.encode() == text.encode()
+                    continue
+
+                assert program.startswith(word)
+                quantum = 10 ** -job.coords_decimals
+                tolerance = 0.5 * quantum * (25.4 + (units == 'MM'))
+                for stored in (program, job.source_file, job.edited_source_file):
+                    result = parse_gcode(stored, target_units='MM')
+                    assert result['units'] == units
+                    assert _end(result) == pytest.approx(_end(original), rel=0, abs=tolerance)
+                    for key in ('z_move', 'z_cut', 'feedrate', 'feedrate_z'):
+                        assert result['tools'][1][key] == pytest.approx(
+                            original['tools'][1][key], rel=0, abs=tolerance)
+                assert job.gc_start.startswith(word)
+                for line in (job.gc_start.splitlines()[-1], job.prepend_snippet, job.append_snippet):
+                    assert _native_words(line)['Z'] * factor == pytest.approx(2.53, rel=0, abs=tolerance)
+
+    for per_tool in (False, True):
+        with subtests.test(exact=False, per_tool=per_tool):
+            job = CNCJobObject('legacy', app)
+            job.gcode_imported = False
+            job.gcode = text
+            job.gcode_parsed = parse_gcode(text)['tools'][1]['gcode_parsed']
+            job.tools = {1: {'gcode': text if per_tool else '', 'data': {}, 'tooldia': 0.8}}
+            job.convert_units('IN')
+            assert job.units == 'IN'
+            program = job.program_text()
+            if not per_tool:
+                assert program.encode() == text.encode()
+                continue
+
+            converted = parse_gcode(program, target_units='MM')
+            assert converted['units'] == 'IN'
+            tolerance = 0.5 * 10 ** -job.coords_decimals * 25.4
+            assert _end(converted) == pytest.approx(_end(original), rel=0, abs=tolerance)
+            for key in ('z_move', 'z_cut', 'feedrate', 'feedrate_z'):
+                assert converted['tools'][1][key] == pytest.approx(
+                    original['tools'][1][key], rel=0, abs=tolerance)
 
 
 @pytest.mark.parametrize('transform', ['rotate'])

@@ -1468,7 +1468,7 @@ class Excellon(Geometry):
 
         return min(minx_list), min(miny_list), max(maxx_list), max(maxy_list)
 
-    def convert_units(self, units):
+    def convert_units(self, units, *, exact=False):
         """
         This function first convert to the the units found in the Excellon file but it converts tools that
         are not there yet so it has no effect other than it signal that the units are the ones in the file.
@@ -1508,7 +1508,9 @@ class Excellon(Geometry):
         for tool in self.tools:
             self.tools[tool]['tooldia'] *= factor
 
-        self.create_geometry()
+        result = self.create_geometry()
+        if exact and result == 'fail':
+            return 'fail'
         return factor
 
     def _transform_tools(self, matrix, transform_solid=False):

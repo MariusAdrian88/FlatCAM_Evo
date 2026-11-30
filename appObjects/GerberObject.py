@@ -606,24 +606,27 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             except Exception as e:
                 self.app.log.error(" GerberObject.on_aperture_visibility_changed() --> %s" % str(e))
 
-    def convert_units(self, units):
+    def convert_units(self, units, exact: bool = False):
         """
         Converts the units of the object by scaling dimensions in all geometry
         and options.
 
         :param units: Units to which to convert the object: "IN" or "MM".
         :type units: str
-        :return: None
+        :param exact: Use explicit conversion rather than the import guard. Neither path rounds.
+        :return: Scaling factor or 'fail' in exact mode; None for imports.
         """
 
         # units conversion to get a conversion should be done only once even if we found multiple
         # units declaration inside a Gerber file (it can happen to find also the obsolete declaration)
-        if self.conversion_done is True:
+        if not exact and self.conversion_done is True:
             self.app.log.debug("Gerber units conversion cancelled. Already done.")
             return
 
         self.app.log.debug("FlatCAMObj.GerberObject.convert_units()")
 
+        if exact:
+            return Gerber.convert_units(self, units, exact=True)
         Gerber.convert_units(self, units)
 
         # self.obj_options['isotd_list'] = float(self.obj_options['isotd_list']) * factor

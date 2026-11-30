@@ -365,6 +365,246 @@ def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp
     assert not errors, '\n' + '\n'.join(errors)
 
 
+@pytest.fixture
+def unit_conversion_project(app):
+    from shapely.geometry import LineString
+    from appHandlers.appHistory import HistoryManager
+    from appHandlers.appProjects import ProjectManager
+    from appObjects.CNCJobObject import CNCJobObject
+    from appObjects.GeometryObject import GeometryObject
+    from defaults import AppOptions
+    from preprocessors.default import default
+
+    app.preprocessors = {'default': default()}
+    app.options = AppOptions('test', baseline=app.options, defaults=app.defaults)
+    app.options['units'] = 'MM'
+    app.options['tools_cutout_z'] = -1.234567890123
+    app.headless = True
+    app.proc_container.get_procs_count.return_value = 0
+    app.app_obj.load_batches = {}
+    app.ui = SimpleNamespace(units_label=QtWidgets.QLabel('[mm]'),
+                             grid_gap_x_entry=QtWidgets.QLineEdit(str(app.options['global_gridx'])),
+                             grid_gap_y_entry=QtWidgets.QLineEdit(str(app.options['global_gridy'])))
+    gerber = make_gerber(app)
+    geo = GeometryObject('routing', app)
+    exc = make_excellon(app)
+    job = CNCJobObject('job', app)
+    path = LineString([(1.234567890123, 2.345678901234), (12.345678901234, 9.876543210987)])
+    dia = 0.81234567890123
+    geo.tools = {1: {'tooldia': dia, 'solid_geometry': [path], 'data': {
+        'tools_mill_cutz': -0.234567890123, 'tools_mill_feedrate': 123.4567890123,
+        'tools_mill_toolchangexy': (3.4567890123, 4.5678901234)}}}
+    job.gcode = 'G21\nG90\nG0 X1 Y2\nG1 X12 Y9 F123\n'
+    job.gcode_parsed = [{'geom': path, 'kind': ['C', 'S']}]
+    job.solid_geometry = path
+    job.tools = {1: {'tooldia': dia, 'gcode': job.gcode, 'gcode_parsed': job.gcode_parsed,
+                     'solid_geometry': path, 'data': {}}}
+    objects = [gerber, exc, geo, job]
+    app.collection = FakeCollection(objects)
+    app.projects = ProjectManager(app)
+    app.history.undo_stack.append({'label': 'Move'})
+    app.history.redo_stack.append({'label': 'Rotate'})
+    other_history = HistoryManager(app, FakeCollection())
+    other_history.undo_stack.append({'label': 'Other project'})
+    app.projects.contexts.append(SimpleNamespace(history=other_history))
+    return app, objects, other_history
+
+
+def test_convert_project_units_round_trip(unit_conversion_project, monkeypatch, subtests):
+    from appHandlers.appPlotManager import AppPlotManager
+    from appHandlers.appUnits import convert_project_units
+
+    app, objects, other_history = unit_conversion_project
+    _, exc, geo, job = objects
+
+    def dimensions():
+        tool = geo.tools[1]
+        data = tool['data']
+        return (
+            *[coord for obj in objects for coord in obj.bounds()],
+            tool['tooldia'], data['tools_mill_cutz'], data['tools_mill_feedrate'],
+            *data['tools_mill_toolchangexy'],
+            *[t['tooldia'] for t in exc.tools.values()],
+            *[coord for t in exc.tools.values() for p in t['drills'] for coord in (p.x, p.y)],
+            *[t['tooldia'] for t in job.tools.values()], app.options['tools_cutout_z'],
+        )
+
+    original = dimensions()
+    defaults = dict(app.defaults.defaults)
+    for units, factor, label in [('IN', 1 / 25.4, '[in]'), ('MM', 1, '[mm]')]:
+        assert convert_project_units(app, units, interactive=False) == 'ok'
+        assert dimensions() == pytest.approx([value * factor for value in original], rel=1e-12, abs=0)
+        assert all(obj.units.upper() == units for obj in objects)
+        assert app.options['units'] == app.app_units == units
+        assert app.ui.units_label.text() == label
+        assert app.should_we_save and not app.history.undo_stack and not app.history.redo_stack
+        assert other_history.undo_stack == [{'label': 'Other project'}]
+        assert app.defaults.defaults == defaults
+    app.plot_all.assert_not_called()
+
+    app.headless = False
+    app.clear_pool = Mock()
+    app.inform = MagicMock()
+    app.plot_manager = AppPlotManager(app)
+    app.plot_all = app.plot_manager.plot_all
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.Yes)
+    rendered = []
+    for obj in objects:
+        obj.obj_options['plot'] = obj is geo
+
+    def render():
+        rendered.append(geo.bounds())
+        return outcome != 'false'
+
+    for units, outcome in [('IN', 'success'), ('MM', 'false'), ('IN', 'dispatch error')]:
+        with subtests.test(outcome=outcome), monkeypatch.context() as patch_case:
+            app.should_we_save = False
+            app.history.undo_stack.append({'label': 'Move'})
+            app.history.redo_stack.append({'label': 'Rotate'})
+            app.inform.reset_mock()
+            rendered.clear()
+            patch_case.setattr(geo, 'plot', render)
+            if outcome == 'dispatch error':
+                patch_case.setattr(app.plot_manager, 'plot_all', Mock(side_effect=RuntimeError('dispatch failed')))
+                patch_case.setattr(app, 'plot_all', app.plot_manager.plot_all)
+            assert convert_project_units(app, units, interactive=True) == 'ok'
+            assert app.app_units == app.options['units'] == units
+            assert app.should_we_save and not app.history.undo_stack and not app.history.redo_stack
+            assert other_history.undo_stack == [{'label': 'Other project'}]
+            assert app.defaults.defaults == defaults
+            if outcome != 'dispatch error':
+                assert rendered == [geo.bounds()]
+            warned = any('Project converted, redraw failed' in call.args[0] for call in app.inform.emit.call_args_list)
+            assert warned == (outcome != 'success')
+
+
+def test_convert_project_units_failure_changes_nothing(unit_conversion_project, monkeypatch, subtests):
+    from copy import deepcopy
+    from appHandlers import appUnits
+    from appHandlers.appUnits import convert_project_units
+    from appGUI.GUIElements import FCDoubleSpinner
+    from appGUI.ObjectUI import CNCObjectUI
+    from appGUI.preferences.PreferencesUIManager import PreferencesUIManager
+
+    app, objects, _ = unit_conversion_project
+    gerber, exc, geo, job = objects
+    follow_units = app.projects._follow_units
+    app.resource_location = 'assets/resources'
+    app.dec_format = round
+    job.obj_options['tooldia'] = 0.81234567890123
+    job.set_ui(CNCObjectUI(app=app))
+    job.ui.tooldia_entry.set_value(0.975)
+    manager = PreferencesUIManager.__new__(PreferencesUIManager)
+    manager.ui = SimpleNamespace(app=app)
+    manager.defaults = app.defaults
+    manager.locked = manager.locked_values = {}
+    manager.defaults_form_fields = {key: FCDoubleSpinner() for key in ('tools_cutout_z', 'global_gridx')}
+    for widget in manager.defaults_form_fields.values():
+        widget.set_range(-100, 100)
+        widget.set_precision(4)
+    app.preferencesUiManager = manager
+    manager.defaults_write_form()
+    z_field, grid_field = manager.defaults_form_fields.values()
+
+    def prefs_state():
+        return (z_field.get_value(), grid_field.get_value(), manager._shown_units, manager.has_pending_edits())
+
+    def state():
+        additional = (
+            ('follow_geometry', 'export_as_regions', 'gerber_units'),
+            ('default_data',), ('_photocarve_unit_change',),
+            ('gcode', 'gcode_parsed', 'gc_start', 'source_file', 'edited_source_file', 'prepend_snippet',
+             'append_snippet', 'xy_toolchange', 'xy_end', 'z_cut', 'z_move', 'feedrate', 'z_feedrate',
+             'feedrate_rapid', 'tooldia', 'z_toolchange', 'z_end', 'z_depthpercut'),
+        )
+        stores = [{k: getattr(obj, k) for k in (*obj.ser_attrs, *extra, 'file_units_factor',
+                   '_drawing_tolerance', '_drawing_tolerance_units') if hasattr(obj, k)}
+                  for obj, extra in zip(objects, additional)]
+        for obj, values in zip(objects, stores):
+            values['obj_options'] = dict(obj.obj_options)
+        stores[0]['tools'] = {
+            uid: {**record, 'macro': record['macro'].to_dict()} if 'macro' in record else record
+            for uid, record in gerber.tools.items()
+        }
+        stores[0]['aperture_macros'] = {name: macro.to_dict() for name, macro in gerber.aperture_macros.items()}
+        return (stores, app.options.copy(), dict(app.defaults.defaults), app.app_units, app.should_we_save,
+                app.history.undo_stack, app.history.redo_stack, (app.ui.units_label.text(),
+                app.ui.grid_gap_x_entry.text(), app.ui.grid_gap_y_entry.text()))
+
+    def partial_follow():
+        assert all(obj.units == 'IN' for obj in objects)
+        app.projects._follow_units = follow_units
+        app.app_units = 'IN'
+        app.ui.units_label.setText('[in]')
+        app.ui.grid_gap_x_entry.setText(str(app.options['global_gridx']))
+        raise RuntimeError('unit view refresh failed')
+
+    def bad_options(*args, **kwargs):
+        raise ValueError('option conversion failed')
+
+    for case in ('bad second object', 'partial view', 'editor', 'busy', 'cancel', 'invalid units', 'bad options',
+                 'partial preferences', 'pending preferences', 'broken recovery widget'):
+        with subtests.test(case=case), monkeypatch.context() as patch_case:
+            manager.defaults_write_form()
+            job.ui.tooldia_entry.set_value(0.975)
+            app.inform.reset_mock()
+            if case == 'bad second object':
+                # Excellon scales its drills and slots before rejecting malformed machining data.
+                patch_case.setitem(exc.obj_options, 'toolchangexy', '1,2,3')
+            elif case == 'partial view':
+                patch_case.setattr(app.projects, '_follow_units', partial_follow)
+            elif case == 'editor':
+                patch_case.setattr(app, 'call_source', 'geo_editor')
+            elif case == 'busy':
+                patch_case.setattr(app.proc_container.get_procs_count, 'return_value', 1)
+            elif case == 'cancel':
+                patch_case.setattr(QtWidgets.QMessageBox, 'question', lambda *args: QtWidgets.QMessageBox.StandardButton.No)
+            elif case == 'bad options':
+                patch_case.setattr(appUnits, 'convert_options', bad_options)
+            elif case in ('partial preferences', 'broken recovery widget'):
+                def fail_second_field(value):
+                    if app.app_units == 'IN':
+                        assert z_field.get_value() != before_prefs[0]
+                        assert job.ui.tooldia_entry.get_value() != 0.975
+                        raise RuntimeError('partial Preferences write')
+                    grid_write(value)
+
+                grid_write = grid_field.set_value
+                patch_case.setattr(grid_field, 'set_value', fail_second_field)
+                if case == 'broken recovery widget':
+                    label_write = app.ui.units_label.setText
+
+                    def fail_label_recovery(text):
+                        if text == '[mm]':
+                            raise RuntimeError('could not restore status label')
+                        label_write(text)
+
+                    patch_case.setattr(app.ui.units_label, 'setText', fail_label_recovery)
+            elif case == 'pending preferences':
+                z_field.set_value(-2.3456)
+                patch_case.setattr(app.projects, '_follow_units', partial_follow)
+            before_prefs = prefs_state()
+            baseline = deepcopy(state())
+            assert convert_project_units(app, 'invalid' if case == 'invalid units' else 'IN',
+                                         interactive=case == 'cancel') == ('cancelled' if case == 'cancel' else 'fail')
+            current = state()
+            for obj, actual, expected in zip(objects, current[0], baseline[0]):
+                assert actual.keys() == expected.keys()
+                for key in actual:
+                    assert actual[key] == expected[key], (obj.kind, key)
+            if case == 'broken recovery widget':
+                assert current[1:-1] == baseline[1:-1]
+                assert current[-1] == ('[in]', *baseline[-1][1:])
+                assert any('some views could not be restored' in call.args[0]
+                           for call in app.inform.emit.call_args_list)
+            else:
+                assert current[1:] == baseline[1:]
+            assert job.gcode_parsed is job.tools[1]['gcode_parsed']
+            assert prefs_state() == before_prefs
+            assert job.ui.tooldia_entry.get_value() == 0.975
+    app.plot_all.assert_not_called()
+
+
 def test_geometry_tool_defaults_exclude_private_options():
     from unittest.mock import patch
     from appObjects.GeometryObject import GeometryObject
@@ -1912,3 +2152,82 @@ def test_busy_app_with_changes_does_not_ask_and_does_not_restart(restart, busy):
     text = s.app.inform.emit.call_args[0][0]
     assert ('Close the editor first.' if busy == 'editor' else 'A task is running.') in text
     assert 'FlatCAM did not restart.' in text
+
+
+def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatch, subtests):
+    from tkinter import TclError
+    from PyQt6 import QtCore
+    from appGUI.MainGUI import MainGUI
+    from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
+    from appHandlers.appSignalConnector import AppSignalConnector
+    from tests.test_tcl_audit_regressions import make_app as make_tcl_app
+    from tclCommands import register_all_commands
+
+    app, objects, _ = unit_conversion_project
+    original = [obj.bounds() for obj in objects]
+    defaults = dict(app.defaults.defaults)
+    app.headless = False
+    app.plot_manager = Mock()
+    monkeypatch.setattr(app.projects.contexts[-1], 'collection', FakeCollection(), raising=False)
+    app.shell = make_tcl_app().shell
+    commands = {}
+    register_all_commands(app, commands)
+    tcl = app.shell.tcl
+    for name, command in commands.items():
+        tcl.createcommand(name, command['fcn'])
+
+    def assert_project(units, factor):
+        assert app.options['units'] == app.app_units == units
+        assert app.ui.units_label.text() == '[%s]' % units.lower()
+        for obj, bounds in zip(objects, original):
+            assert obj.units.upper() == units
+            assert obj.bounds() == pytest.approx([coord * factor for coord in bounds], rel=1e-12)
+        assert app.defaults.defaults == defaults
+
+    with subtests.test(entry='Tcl'):
+        question = Mock(return_value=QtWidgets.QMessageBox.StandardButton.No)
+        monkeypatch.setattr(QtWidgets.QMessageBox, 'question', question)
+        assert tcl.eval('convert_units -units IN') == 'ok'
+        assert_project('IN', 1 / 25.4)
+        assert tcl.eval('convert_units -units CM') == 'fail'
+        for invalid in ('convert_units', 'convert_units -units', 'convert_units -unit IN',
+                        'convert_units -units MM extra'):
+            with pytest.raises(TclError):
+                tcl.eval(invalid)
+        assert_project('IN', 1 / 25.4)
+        assert tcl.eval('convert_units -units MM') == 'ok'
+        assert_project('MM', 1)
+        question.assert_not_called()
+        app.plot_manager.plot_all.assert_not_called()
+        app.plot_all.assert_not_called()
+
+    with subtests.test(entry='Edit menu'):
+        gui_host = MagicMock(resource_location='assets/resources', options=app.options, decimals=4)
+        monkeypatch.setattr(OptionsGroupUI, 'app', gui_host)
+        ui = MainGUI(gui_host)
+        monkeypatch.setattr(app, 'ui', ui)
+        try:
+            for name in ('history_changed', 'edit_class', 'on_delete', 'on_copy_command',
+                         'on_set_origin', 'on_jump_to', 'on_selectall', 'on_preferences'):
+                if not hasattr(app, name):
+                    monkeypatch.setattr(app, name, Mock(), raising=False)
+            AppSignalConnector(app).connect_editmenu_signals()
+            ui.units_label.setText('[mm]')
+            actions = [action for action in ui.menuedit.actions() if action.text() == 'Convert Project Units…']
+            app.should_we_save = False
+            app.history.undo_stack[:] = [{'label': 'Move'}]
+            question = Mock(return_value=QtWidgets.QMessageBox.StandardButton.No)
+            monkeypatch.setattr(QtWidgets.QMessageBox, 'question', question)
+            for action in actions:
+                action.trigger()
+            assert_project('MM', 1)
+            assert not app.should_we_save and app.history.undo_stack == [{'label': 'Move'}]
+            assert question.call_count == 1
+            question.return_value = QtWidgets.QMessageBox.StandardButton.Yes
+            for action in actions:
+                action.trigger()
+            assert_project('IN', 1 / 25.4)
+            assert app.should_we_save and not app.history.undo_stack
+        finally:
+            ui.deleteLater()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)

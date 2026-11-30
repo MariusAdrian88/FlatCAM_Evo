@@ -975,9 +975,10 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         self.app.proc_container.new_text = ''
         self.app.inform.emit('[success] %s' % _("Done."))
 
-    def convert_units(self, units):
+    def convert_units(self, units, exact: bool = False):
         self.app.log.debug("FlatCAMObj.GeometryObject.convert_units()")
-        self.ui_disconnect()
+        if not exact:
+            self.ui_disconnect()
         if units.upper() not in ('MM', 'IN') or units.upper() == self.units.upper():
             return Geometry.convert_units(self, units)
         factor = 25.4 if units.upper() == 'MM' else 1 / 25.4
@@ -1019,7 +1020,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
             for tool in tools.values():
                 convert_values(tool)
                 convert_values(tool.get('data', {}))
-                if not mark and tool.get('tooldia') is not None:
+                if not exact and not mark and tool.get('tooldia') is not None:
                     tool['tooldia'] = float('%.*f' % (self.decimals, tool['tooldia']))
         except (TypeError, ValueError) as err:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot convert geometry units"), str(err)))

@@ -474,14 +474,16 @@ def test_a_closed_contour_erosion_that_splits_keeps_every_piece():
     assert sorted(Polygon(part).area for part in geo.solid_geometry) == pytest.approx([4.0, 4.0])
 
 
-def test_geometry_unit_conversion_preserves_each_tool_geometry_and_data():
+@pytest.mark.parametrize('exact', [False, True], ids=['import', 'exact'])
+def test_geometry_unit_conversion_preserves_each_tool_geometry_and_data(exact):
     from copy import deepcopy
     from unittest.mock import patch
 
     with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
         geo = GeometryObject('board', make_app())
     geo.units = 'MM'
-    geo.ui_disconnect = Mock()
+    if not exact:
+        geo.ui_disconnect = Mock()
     geo.tools = {
         1: {'tooldia': 6.0, 'solid_geometry': [LineString([(0, 0), (25.4, 12.7)])],
             'data': {'tools_mill_tooldia': 6.0, 'tools_mill_vtipdia': 0.2,
@@ -495,7 +497,10 @@ def test_geometry_unit_conversion_preserves_each_tool_geometry_and_data():
             'custom': {'uid': 2}},
     }
     original = deepcopy(geo.tools)
-    assert geo.convert_units('IN') == pytest.approx(1 / 25.4)
+    conversion = {'exact': True} if exact else {}
+    assert geo.convert_units('IN', **conversion) == pytest.approx(1 / 25.4)
+    assert geo.tools[1]['tooldia'] == pytest.approx(
+        6 / 25.4 if exact else round(6 / 25.4, geo.decimals), rel=1e-12)
     assert list(geo.tools) == [1, 2]
     assert geo.tools[1]['solid_geometry'][0].coords[:] == pytest.approx(np.array([(0, 0), (1, 0.5)]))
     assert geo.tools[2]['solid_geometry'][0].coords[:] == pytest.approx(np.array([(2, 1)]))
@@ -539,7 +544,8 @@ def test_geometry_object_shows_in_place_changes_of_tool_shapes():
     assert geo.bounds() == (-3, 0, 1, 9)
 
 
-def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips():
+@pytest.mark.parametrize('exact', [False, True], ids=['import', 'exact'])
+def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips(exact):
     import re
     from unittest.mock import patch
     from appObjects.CNCJobObject import CNCJobObject
@@ -562,7 +568,7 @@ def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips()
           'tools_drill_array_pitch': (25.4, 12.7),
           'tools_drill_toolchangexy': '0.0, 0.0'}
     # a value that cannot be read stays as it is: a conversion must not fail the job
-    malformed = {'tools_drill_endxy': 'unknown'}
+    malformed = {} if exact else {'tools_drill_endxy': 'unknown'}
 
     def pair(value):
         if isinstance(value, str):
@@ -589,7 +595,10 @@ def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips()
     job.obj_options['tooldia'] = 3.0
     factor = 1 / 25.4
 
-    job.convert_units('IN')
+    conversion = {'exact': True} if exact else {}
+    job.convert_units('IN', **conversion)
+    assert job.tools[1]['tooldia'] == pytest.approx(
+        3 * factor if exact else round(3 * factor, job.decimals), rel=1e-12)
 
     assert job.units == 'IN'
     for key, value in mill_lengths.items():
@@ -621,7 +630,9 @@ def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips()
     words = dict(re.findall(r'([XYZF])([-+]?\d*\.?\d+)', job.tools[1]['gcode'].splitlines()[1]))
     assert 'G20' in job.tools[1]['gcode'] and float(words['X']) == pytest.approx(10 * factor, abs=1e-3)
 
-    job.convert_units('MM')
+    job.convert_units('MM', **conversion)
+    if exact:
+        assert job.tools[1]['tooldia'] == pytest.approx(3.0, rel=1e-12)
 
     assert job.units == 'MM'
     for key, value in mill_lengths.items():
@@ -645,6 +656,183 @@ def test_cncjob_unit_conversion_scales_canonical_tool_metadata_and_round_trips()
     assert job.tools[1]['offset'] == pytest.approx(0.5)
     words = dict(re.findall(r'([XYZF])([-+]?\d*\.?\d+)', job.tools[1]['gcode'].splitlines()[1]))
     assert 'G21' in job.tools[1]['gcode'] and float(words['X']) == pytest.approx(10, abs=1e-3)
+
+
+@pytest.mark.parametrize('kind', ['gerber', 'excellon'])
+def test_board_unit_conversion_propagates_real_parser_failures(kind):
+    from unittest.mock import patch
+    from appObjects.ExcellonObject import ExcellonObject
+    from appObjects.GerberObject import GerberObject
+
+    if kind == 'excellon':
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            excellon = ExcellonObject('holes', make_app())
+        excellon.units = 'MM'
+        excellon.tools = {1: {'tooldia': 1.0, 'drills': [Point(25.4, 0)], 'slots': []}}
+        with patch('appParsers.ParseExcellon.shapely.buffer', side_effect=ValueError('cannot buffer drill')):
+            assert excellon.convert_units('IN', exact=False) is None
+            assert excellon.convert_units('MM', exact=True) == 'fail'
+        return
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        gerber = GerberObject('copper', make_app())
+    gerber.units = 'MM'
+    gerber.conversion_done = True
+    gerber.solid_geometry = Point(25.4, 0).buffer(1)
+    gerber.tools = {10: {'type': 'C', 'size': 2.0, 'geometry': []}}
+    assert gerber.convert_units('IN', exact=False) is None
+    assert gerber.units == 'MM'
+    gerber.convert_units('IN', exact=True)
+    assert gerber.tools[10]['size'] == pytest.approx(2 / 25.4)
+    gerber.tools[10]['size'] = 'bad diameter'
+    assert gerber.convert_units('MM', exact=True) == 'fail'
+
+
+@pytest.mark.parametrize('exact', [False, True], ids=['import', 'exact'])
+def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mode(exact, subtests):
+    from unittest.mock import patch
+    from appObjects.ExcellonObject import ExcellonObject
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        obj = ExcellonObject('holes', make_app())
+    obj.units = 'MM'
+    obj.obj_options['tools_drill_endz'] = 2.54
+    blanks = {'tools_drill_endxy': '', 'tools_drill_mirror_point': '  ', 'tools_drill_array_pitch': '[ ]'}
+    obj.obj_options.update(blanks)
+    obj.tools = {1: {'tooldia': 1.23456789, 'drills': [Point(25.4, 0)],
+                     'slots': [(Point(0, 0), Point(50.8, 0))],
+                     'data': {'tools_drill_cutz': -2.54, 'tools_drill_feedrate_z': 25.4,
+                              'tools_drill_toolchangexy': (25.4, 50.8), 'tools_drill_dwelltime': 2,
+                              'tools_drill_job_offset_xy': (50.8, 25.4), 'tools_drill_startz': 12.7}}}
+    assert obj.convert_units('IN', exact=exact) != 'fail'
+    tool = obj.tools[1]
+    assert tool['tooldia'] == pytest.approx(1.23456789 / 25.4, rel=1e-12)
+    assert tool['drills'][0].x == pytest.approx(1)
+    assert tool['slots'][0][1].x == pytest.approx(2)
+    assert len(tool['solid_geometry']) == 2
+    factor = 1 / 25.4 if exact else 1
+    assert obj.obj_options['tools_drill_endz'] == pytest.approx(2.54 * factor)
+    assert tool['data']['tools_drill_cutz'] == pytest.approx(-2.54 * factor)
+    assert tool['data']['tools_drill_feedrate_z'] == pytest.approx(25.4 * factor)
+    assert tool['data']['tools_drill_toolchangexy'] == pytest.approx((25.4 * factor, 50.8 * factor))
+    assert tool['data']['tools_drill_job_offset_xy'] == pytest.approx((50.8 * factor, 25.4 * factor))
+    assert tool['data']['tools_drill_startz'] == pytest.approx(12.7 * factor)
+    assert tool['data']['tools_drill_dwelltime'] == 2
+    if exact:
+        assert {key: obj.obj_options[key] for key in blanks} == blanks
+        assert obj.convert_units('MM', exact=True) != 'fail'
+        assert obj.units == 'MM'
+        assert obj.obj_options['tools_drill_endz'] == pytest.approx(2.54)
+        assert {key: obj.obj_options[key] for key in blanks} == blanks
+        tool['data']['tools_drill_toolchangexy'] = '1,2,3'
+        assert obj.convert_units('IN', exact=True) == 'fail'
+
+        for key, value in [('toolchangexy', '()'), ('endxy', []), ('startz', ''), ('tools_drill_startz', '')]:
+            with subtests.test(key=key):
+                with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+                    legacy = ExcellonObject('legacy holes', make_app())
+                legacy.units = 'MM'
+                legacy.obj_options.update({key: value, 'drillz': -2.54})
+                legacy.default_data.update({key: value, 'travelz': 2.54})
+                legacy.tools = {1: {'tooldia': 1.27, 'drills': [Point(25.4, 0)], 'slots': [],
+                                    'data': {key: value, 'feedrate': 25.4}}}
+                for units, length, feed in [('IN', 0.1, 1), ('MM', 2.54, 25.4)]:
+                    assert legacy.convert_units(units, exact=True) != 'fail'
+                    assert legacy.units == units
+                    data = legacy.tools[1]['data']
+                    for storage in (legacy.obj_options, legacy.default_data, data):
+                        assert storage[key] == value
+                        assert type(storage[key]) is type(value)
+                    assert legacy.obj_options['drillz'] == pytest.approx(-length)
+                    assert legacy.default_data['travelz'] == pytest.approx(length)
+                    assert data['feedrate'] == pytest.approx(feed)
+                legacy.tools[1]['data'][key] = '1,2,3' if key.endswith('xy') else 'bad'
+                assert legacy.convert_units('IN', exact=True) == 'fail'
+
+
+@pytest.mark.parametrize('photocarve', [False, True])
+def test_cncjob_unit_conversion_rejects_malformed_dimensions_only_in_exact_mode(photocarve, subtests):
+    from unittest.mock import patch
+    from appObjects.CNCJobObject import CNCJobObject
+
+    cases = [('tools_mill_toolchangexy', '1,2,3'), ('tools_mill_feedrate', 'bad feed')]
+    for key, value in cases:
+        for exact in (False, True) if not photocarve or key.endswith('xy') else (True,):
+            with subtests.test(key=key, exact=exact):
+                with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+                    job = CNCJobObject('job', make_app())
+                job.units, job.gcode_parsed = 'MM', []
+                job.obj_options['tooldia'] = 1.0
+                if photocarve:
+                    job.obj_options['photocarve'] = {'xy_err': 0.01, 'tools': {}}
+                job.tools = {1: {'tooldia': 1.0, 'data': {key: value}}}
+                if exact:
+                    with pytest.raises(ValueError, match=key):
+                        job.convert_units('IN', exact=True)
+                else:
+                    job.convert_units('IN', exact=False)
+                    assert job.units == 'IN'
+                    assert job.tools[1]['data'][key] == ('0.03937007874015748, 0.07874015748031496, '
+                                                        '0.11811023622047244' if key.endswith('xy') else value)
+
+    with subtests.test(case='unset milling start Z round trip'):
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            job = CNCJobObject('job', make_app())
+        job.units, job.gcode_parsed = 'MM', []
+        job.obj_options['tooldia'] = 2.54
+        if photocarve:
+            job.obj_options['photocarve'] = {'xy_err': 0.01, 'tools': {}}
+        job.tools = {1: {'tooldia': 2.54, 'data': {'tools_mill_startz': '', 'tools_mill_cutz': -2.54}}}
+        for units, depth in [('IN', -0.1), ('MM', -2.54)]:
+            job.convert_units(units, exact=True)
+            assert job.units == units
+            assert job.tools[1]['data']['tools_mill_startz'] == ''
+            assert job.tools[1]['data']['tools_mill_cutz'] == pytest.approx(depth)
+
+    for key, value in [('tools_mill_cutz', ''), ('tools_mill_tooldia', ''),
+                       ('tools_mill_startz', 'bad'), ('tools_drill_endxy', 'bad')]:
+        with subtests.test(key=key, value=value):
+            job.tools[1]['data'] = {key: value}
+            target = 'IN' if job.units == 'MM' else 'MM'
+            with pytest.raises(ValueError, match=key):
+                job.convert_units(target, exact=True)
+
+    for store, key, value in [
+        ('attribute', 'xy_toolchange', '()'), ('attribute', 'xy_end', ' \t'),
+        ('options', 'xy_toolchange', ()), ('options', 'toolchangexy', ' [ ] '),
+        ('options', 'endxy', []), ('options', 'startz', ''),
+        ('data', 'tools_drill_startz', ''), ('data', 'tools_mill_endxy', '[]'),
+        ('data', 'tools_mill_toolchangexy', ()),
+    ]:
+        with subtests.test(store=store, key=key):
+            with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+                legacy = CNCJobObject('legacy job', make_app())
+            legacy.units, legacy.gcode_parsed = 'MM', []
+            legacy.obj_options.update({'type': 'Excellon', 'tooldia': 2.54, 'tools_drill_endz': 2.54})
+            if photocarve:
+                legacy.obj_options['photocarve'] = {'xy_err': 0.01, 'tools': {}}
+            data = {'tools_drill_cutz': -2.54}
+            legacy.tools = {1: {'tooldia': 2.54, 'data': data}}
+            if store == 'attribute':
+                setattr(legacy, key, value)
+            else:
+                (legacy.obj_options if store == 'options' else data)[key] = value
+            for units, length in [('IN', 0.1), ('MM', 2.54)]:
+                assert legacy.convert_units(units, exact=True) != 'fail'
+                assert legacy.units == units
+                data = legacy.tools[1]['data']
+                storage = legacy.obj_options if store == 'options' else data
+                actual = getattr(legacy, key) if store == 'attribute' else storage[key]
+                assert actual == value
+                assert type(actual) is type(value)
+                assert legacy.obj_options['tools_drill_endz'] == pytest.approx(length)
+                assert data['tools_drill_cutz'] == pytest.approx(-length)
+            if store == 'attribute':
+                setattr(legacy, key, '1,2,3')
+            else:
+                storage[key] = 'bad'
+            with pytest.raises(ValueError, match='Invalid'):
+                legacy.convert_units('IN', exact=True)
 
 
 # camlib.map_geometry, the shared coordinate walker of the Gerber / Excellon transforms

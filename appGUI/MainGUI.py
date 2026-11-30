@@ -495,6 +495,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # ############################ EDIT -> CONVERSION ######################################################
         # Separator
         self.menuedit.addSeparator()
+        self.menuedit_convert_units = self.menuedit.addAction(_('Convert Project Units…'))
         self.menuedit_convert = self.menuedit.addMenu(
             QtGui.QIcon(self.app.resource_location + '/convert24.png'), _('Conversion'))
 

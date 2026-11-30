@@ -1046,6 +1046,36 @@ class PreferencesUIManager(QtCore.QObject):
     def has_pending_edits(self) -> bool:
         return self._shown_values is not None and bool(self._locked_drafts or self._edited_values())
 
+    def snapshot_unit_view(self):
+        """Capture the displayed Preferences independently of the full-precision model."""
+        modes = {mode for mode, _ in CONDITIONAL.values()}
+        fields = []
+        for key in sorted(self.defaults_form_fields, key=lambda key: key not in modes):
+            widget = self.defaults_form_fields[key]
+            bounds = (widget.minimum(), widget.maximum()) if isinstance(
+                widget, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)) else None
+            fields.append((key, widget, widget.get_value(), bounds))
+        # A form write replaces these containers before touching any widgets.
+        return fields, (self._shown_units, self._shown_values, self._shown_film_axes, self._locked_drafts)
+
+    def restore_unit_view(self, snapshot) -> bool:
+        """Restore the old edit baseline and try every field, even if one fails."""
+        fields, baseline = snapshot
+        self._shown_units, self._shown_values, self._shown_film_axes, self._locked_drafts = baseline
+        restored = True
+        for key, widget, value, bounds in fields:
+            try:
+                with QtCore.QSignalBlocker(widget):
+                    # Mode signals are blocked; restore the old range explicitly before the value.
+                    if bounds is not None and (widget.minimum(), widget.maximum()) != bounds:
+                        widget.setRange(*bounds)
+                    if widget.get_value() != value:
+                        widget.set_value(value)
+            except Exception:
+                restored = False
+                self.ui.app.log.exception('Could not restore Preferences field %s after unit rollback', key)
+        return restored
+
     def defaults_read_form(self):
         """
         Will read all the values in the Preferences GUI. An application key is written to the defaults. A project key

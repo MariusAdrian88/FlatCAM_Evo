@@ -12,7 +12,9 @@ from PyQt6 import QtCore
 import builtins
 import gettext
 
+from appCommon.units_registry import normalize_units
 from appGUI.machine_profile_ui import setup_profile_selector
+from appHandlers.appUnits import convert_project_units
 
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
@@ -118,6 +120,13 @@ class AppSignalConnector(QtCore.QObject):
         self.ui.menueditdelete.triggered.connect(self.app.on_delete)
 
         self.ui.menueditcopyobject.triggered.connect(self.app.on_copy_command)
+
+        def convert_units():
+            current = normalize_units(self.app.options['units'])
+            target = {'MM': 'IN', 'IN': 'MM'}.get(current or '', '')
+            convert_project_units(self.app, target, interactive=True)
+
+        self.ui.menuedit_convert_units.triggered.connect(convert_units)
         self.ui.menueditconvert_any2geo.triggered.connect(lambda: self.app.edit_class.convert_any2geo())
         self.ui.menueditconvert_any2gerber.triggered.connect(lambda: self.app.edit_class.convert_any2gerber())
         self.ui.menueditconvert_any2excellon.triggered.connect(lambda: self.app.edit_class.convert_any2excellon())

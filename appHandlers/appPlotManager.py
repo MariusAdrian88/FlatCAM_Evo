@@ -299,7 +299,7 @@ class AppPlotManager(QtCore.QObject):
         if invocation['remaining'] == 0 and invocation['fit']:
             self.app_obj.object_plotted.emit(obj)
 
-    def plot_all(self, fit_view=True, muted=False, use_thread=True, reuse_shapes=False):
+    def plot_all(self, fit_view=True, muted=False, use_thread=True, reuse_shapes=False, *, check_result=False):
         """
         Re-generates all plots from all objects.
 
@@ -307,12 +307,14 @@ class AppPlotManager(QtCore.QObject):
         :param muted:       if True don't print messages
         :param use_thread:  if True will use threading for plotting the objects
         :param reuse_shapes: if True restore valid full plots instead of preparing their shapes again
-        :return:            None
+        :param check_result: return a success boolean for a synchronous redraw only
+        :return:            None for existing callers; bool when checking a synchronous redraw
         """
+        checked = check_result and use_thread is not True
         self.log.debug("Plot_all()")
         obj_collection = self.collection.get_list()
         if not obj_collection:
-            return
+            return True if checked else None
 
         if muted is not True:
             self.inform[str, bool].emit('%s...' % _("Redrawing all objects"), False)
@@ -331,20 +333,26 @@ class AppPlotManager(QtCore.QObject):
                             dia = obj.ui.tooldia_entry.get_value()
                         except AttributeError:
                             dia = self.options.get("cncjob_tooldia", self.defaults.get("cncjob_tooldia"))
-                        obj.plot(kind=kind, dia=dia)
+                        result = obj.plot(kind=kind, dia=dia)
                     else:
                         if reuse_shapes and obj.show_plotted_shapes(True):
                             return
-                        obj.plot()
+                        result = obj.plot()
+                    if checked:
+                        return result
             finally:
                 self.plot_finished.emit(invocation, obj)
 
+        succeeded = True
         for plot_obj in plot_objects:
             if use_thread is True:
                 # Send to worker
                 self.worker_task.emit({'fcn': worker_task, 'params': [plot_obj]})
             else:
-                worker_task(plot_obj)
+                if worker_task(plot_obj) is False:
+                    succeeded = False
+        if checked:
+            return succeeded
 
     def on_set_color_action_triggered(self):
         """

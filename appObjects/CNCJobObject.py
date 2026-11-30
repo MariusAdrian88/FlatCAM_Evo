@@ -1735,18 +1735,16 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
 
         # self.annotation.redraw()
 
-    def convert_units(self, units):
+    def convert_units(self, units, exact: bool = False):
         """
         Units conversion used by the CNCJob objects.
 
         :param units:   Can be "MM" or "IN"
+        :param exact:   Keep full tool diameter precision; G-code text retains its output precision.
         :return:
         """
 
         self.app.log.debug("FlatCAMObj.FlatCAMECNCjob.convert_units()")
-
-        factor = CNCjob.convert_units(self, units)
-        self.obj_options["tooldia"] = float(self.obj_options["tooldia"]) * factor
 
         param_list = ['cutz', 'depthperpass', 'travelz', 'feedrate', 'feedrate_z', 'feedrate_rapid',
                       'endz', 'toolchangez']
@@ -1758,6 +1756,51 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             'endz', 'toolchangez', 'startz', 'offset', 'z_p_depth', 'probe_plate', 'feedrate_probe',
             'area_overz', 'extracut_length', 'vtipdia', 'polish_margin', 'milling_dia')
         canonical_xy_params = ('toolchangexy', 'endxy', 'job_offset_xy', 'mirror_point', 'array_pitch')
+
+        def exact_dimensions(storage):
+            from appCommon.units_registry import CONVERTED_KINDS, UNIT_KINDS, convert_dimension, kind_of
+
+            converted = {}
+            for key, value in storage.items():
+                source_key = legacy_keys.get(key, key)
+                if not source_key.startswith(('tools_mill_', 'tools_drill_')):
+                    continue
+                kind = kind_of(source_key, storage)
+                if source_key not in UNIT_KINDS:
+                    suffix = source_key.split('_', 2)[2]
+                    if suffix in canonical_length_params:
+                        kind = 'length'
+                    elif suffix in canonical_xy_params:
+                        kind = 'point'
+                if kind in CONVERTED_KINDS:
+                    converted[key] = convert_dimension(source_key, kind, value, exact_factor)
+            return converted
+
+        exact_tools = {}
+        exact_options = {}
+        exact_positions = {}
+        if exact:
+            from appCommon.units_registry import convert_dimension, unit_factor
+
+            exact_factor = unit_factor(self.units, units)
+            if exact_factor is None:
+                return 1.0
+            # Stored job positions use the drilling position blank forms, including legacy aliases.
+            position_keys = {'xy_toolchange': 'tools_drill_toolchangexy', 'xy_end': 'tools_drill_endxy'}
+            legacy_keys = {**position_keys, 'toolchangexy': position_keys['xy_toolchange'],
+                           'endxy': position_keys['xy_end'], 'startz': 'tools_drill_startz'}
+            exact_options = exact_dimensions(self.obj_options)
+            for key, source_key in position_keys.items():
+                exact_positions[key] = convert_dimension(source_key, 'point', getattr(self, key), exact_factor)
+            for uid, tool in self.tools.items():
+                exact_tools[uid] = (exact_dimensions(tool), exact_dimensions(tool.get('data', {})))
+
+        factor = CNCjob.convert_units(self, units, exact=True) if exact else CNCjob.convert_units(self, units)
+        self.obj_options["tooldia"] = float(self.obj_options["tooldia"]) * factor
+        if exact:
+            self.obj_options.update(exact_options)
+            for key, value in exact_positions.items():
+                setattr(self, key, value)
 
         def convert_canonical_values(storage):
             if not isinstance(storage, dict):
@@ -1793,7 +1836,8 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 if dia_key == 'tooldia':
                     if not self.obj_options.get('photocarve'):
                         dia_value *= factor
-                        dia_value = float('%.*f' % (self.decimals, dia_value))
+                        if not exact:
+                            dia_value = float('%.*f' % (self.decimals, dia_value))
                     tool_dia_copy[dia_key] = dia_value
                 if dia_key == 'offset':
                     # a numeric Z offset (an imported Excellon tool) follows the units; the legacy 'Path' stays
@@ -1813,8 +1857,9 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                     for data_key, data_value in dia_value.items():
                         # convert the form fields that are convertible
                         for param in param_list:
-                            if data_key == param and data_value is not None:
-                                data_copy[data_key] = data_value * factor
+                            if data_key == param and (exact or data_value is not None):
+                                data_copy[data_key] = (convert_dimension(data_key, 'length', data_value, factor)
+                                                       if exact else data_value * factor)
                         # copy the other dict entries that are not convertible
                         if data_key not in param_list:
                             data_copy[data_key] = data_value
@@ -1846,7 +1891,12 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 #     tool_dia_copy['solid_geometry'] = unary_union([geo['geom'] for geo in dia_value])
 
             # Photo Carve converted its canonical data and XY in camlib.CNCjob.convert_units already
-            if factor != 1.0 and not self.obj_options.get('photocarve'):
+            if exact:
+                record_values, data_values = exact_tools[tooluid_key]
+                tool_dia_copy.update(record_values)
+                if data_values:
+                    tool_dia_copy['data'].update(data_values)
+            elif factor != 1.0 and not self.obj_options.get('photocarve'):
                 convert_canonical_values(tool_dia_copy)
                 convert_canonical_values(tool_dia_copy.get('data', {}))
 
@@ -1857,3 +1907,5 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
 
         self.tools.clear()
         self.tools = deepcopy_keep_geometry(temp_tools_dict)
+        if exact:
+            return factor
