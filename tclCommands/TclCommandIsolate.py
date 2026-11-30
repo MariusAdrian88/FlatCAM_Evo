@@ -1,5 +1,7 @@
 from tclCommands.TclCommand import TclCommandSignaled
 from camlib import boundary_area, grace, flatten_shapely_geometry
+from appCommon.units_registry import convert_options
+from defaults import AppDefaults
 
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
@@ -402,14 +404,26 @@ class TclCommandIsolate(TclCommandSignaled):
             limited_area, settings['area_shape'] = self._area(args['area'])
 
         decimals = self.app.decimals
+        options = self.app.options
+        defaults = getattr(self.app, 'defaults', None)
+        units = options.get('units', self.app.app_units)
+        if units.upper() == 'IN':
+            # Fill only absent dimensional inputs before IsolationGen applies its legacy factory fallback.
+            factory = AppDefaults.factory_defaults
+            missing = {key: defaults.get(key, factory[key]) if defaults is not None and key in defaults
+                       else factory[key] for key in factory
+                       if key.startswith(('geometry_', 'tools_')) and key not in options}
+            effective = {**missing, **options.copy()}
+            converted = convert_options(effective, 'MM', units, keys=missing)
+            if converted:
+                options = {**options.copy(), **converted}
         try:
             if db_tool is not None:
                 tools = IsolationGen.iso_db_tool(
-                    self.app.options, self._db_tool(db_tool), decimals, data=data, dia=db_dia,
-                    defaults=getattr(self.app, 'defaults', None))
+                    options, self._db_tool(db_tool), decimals, data=data, dia=db_dia, defaults=defaults)
             else:
                 tools = IsolationGen.iso_tools(
-                    self.app.options, diameters, decimals, data=data, defaults=getattr(self.app, 'defaults', None),
+                    options, diameters, decimals, data=data, defaults=defaults,
                     warn=lambda message: self.app.inform.emit('[WARNING_NOTCL] %s' % message))
         except ValueError as error:
             self.raise_tcl_error(str(error))

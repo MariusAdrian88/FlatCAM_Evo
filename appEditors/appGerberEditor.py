@@ -14,6 +14,7 @@ from appCommon.ExclusionZones import copy_zones, map_zones
 from appParsers.clipper_fuse import fuse_parts
 
 from camlib import distance, arc, three_point_circle, flatten_shapely_geometry, translate_geometry
+from camlib import app_option, project_units
 from camlib import deepcopy_keep_geometry, affine_geometry_many, AFFINE_IDENTITY, affine_translate_matrix
 from appGUI.GUIElements import *
 from appCommon.ToolDatabase import read_apertures
@@ -71,6 +72,22 @@ if '_' not in builtins.__dict__:
 
 # pick tolerance and click versus drag threshold, in screen pixels
 PICK_TOLERANCE_PX = 5
+
+
+def _gerber_editor_tolerance(app):
+    units = app.options.get('units') or project_units(app)
+    missing = object()
+    tolerance = app_option(app, 'global_tolerance', missing, units=units)
+    if tolerance is not missing:
+        return tolerance
+
+    # An unlinked editor can have neither project options nor a defaults object for this key.
+    from appCommon.units_registry import unit_factor
+    from defaults import AppDefaults
+
+    tolerance = AppDefaults.factory_defaults['global_tolerance']
+    factor = unit_factor('MM', units)
+    return tolerance if factor is None else tolerance * factor
 CLICK_DRAG_THRESHOLD_PX = 5
 # the property of the actions that the Gerber editor adds to the app menu, to remove them when the editor is rebuilt
 EDITOR_ACTION_PROPERTY = 'grb_editor_action'
@@ -3888,14 +3905,7 @@ class AppGerberEditor(QtCore.QObject):
         # this will flag if the Editor "tools" are launched from key shortcuts (True) or from menu toolbar (False)
         self.launched_from_shortcuts = False
 
-        def_tol_val = float(self.app.options.get(
-            "global_tolerance",
-            self.app.defaults.get(
-                "global_tolerance",
-                self.app.defaults.factory_defaults.get("global_tolerance")
-            )
-        ))
-        self.tolerance = def_tol_val if self.units == 'MM' else def_tol_val / 25.4
+        self.tolerance = _gerber_editor_tolerance(self.app)
 
         # options of this widget (AppGerberEditor class is a widget)
         self.editor_options = {
@@ -3908,13 +3918,6 @@ class AppGerberEditor(QtCore.QObject):
         }
         # fill it with the application options (application preferences)
         self.editor_options.update(self.app.options)
-
-        for option in self.editor_options:
-            if option in self.app.options:
-                self.editor_options[option] = self.app.options.get(
-                    option,
-                    self.app.defaults.get(option, self.app.defaults.factory_defaults.get(option))
-                )
 
         # flag to show if the object was modified
         self.is_modified = False
@@ -5455,14 +5458,7 @@ class AppGerberEditor(QtCore.QObject):
             else:
                 self.conversion_factor = 0.0393700787401575
 
-        def_tol_val = float(self.app.options.get(
-            "global_tolerance",
-            self.app.defaults.get(
-                "global_tolerance",
-                self.app.defaults.factory_defaults.get("global_tolerance")
-            )
-        ))
-        self.tolerance = def_tol_val if self.units == 'MM' else def_tol_val / 25.4
+        self.tolerance = _gerber_editor_tolerance(self.app)
 
         # Hide original geometry
         orig_grb_obj.visible = False

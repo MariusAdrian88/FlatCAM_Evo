@@ -24,7 +24,7 @@ from weakref import WeakKeyDictionary, WeakSet, ref
 from camlib import distance, arc, three_point_circle, Geometry, AppRTreeStorage, flatten_shapely_geometry, \
     translate_geometry, affine_translate_matrix, affine_rotate_matrix, affine_scale_matrix, affine_skew_matrix, \
     affine_mirror_matrix, affine_geometry_many, object_circle_steps, object_quad_segs
-from camlib import deepcopy_keep_geometry
+from camlib import app_option, deepcopy_keep_geometry
 from appGUI.GUIElements import FCLabel, GLay, FCDoubleSpinner, FCTree, FCButton, FCFrame, FCCheckBox, FCEntry, \
     FCTextEdit, show_selected_rows
 from appGUI.VisPyVisuals import ShapeCollection
@@ -410,13 +410,6 @@ class AppGeoEditor(QtCore.QObject):
         }
         self.editor_options.update(self.app.options)
 
-        for option in self.editor_options:
-            if option in self.app.options:
-                self.editor_options[option] = self.app.options.get(
-                    option,
-                    self.app.defaults.get(option, self.app.defaults.factory_defaults.get(option))
-                )
-
         self.app.ui.grid_gap_x_entry.setText(str(self.editor_options["global_gridx"]))
         self.app.ui.grid_gap_y_entry.setText(str(self.editor_options["global_gridy"]))
         self.app.ui.snap_max_dist_entry.setText(str(self.editor_options["global_snap_max"]))
@@ -562,10 +555,7 @@ class AppGeoEditor(QtCore.QObject):
                 text_value = text_value.replace(',', '.')
             self.editor_options[opt] = float(text_value)
         except Exception as e:
-            entry.set_value(self.app.options.get(
-                opt,
-                self.app.defaults.get(opt, self.app.defaults.factory_defaults.get(opt))
-            ))
+            entry.set_value(app_option(self.app, opt))
             self.app.log.error("AppGeoEditor.__init__().entry2option() --> %s" % str(e))
             return
 

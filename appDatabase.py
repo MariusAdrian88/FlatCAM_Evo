@@ -2,7 +2,7 @@
 from PyQt6 import QtGui, QtCore, QtWidgets
 from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, FCCheckBox, FCSpinner, \
     FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay
-from camlib import to_dict
+from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.ToolDatabase import read_database, read_library, write_database, matching_tools, OPERATION_PREFIXES, \
     UnitsMismatchError, read_state
@@ -60,20 +60,8 @@ def _database_option_items(defaults):
 
 
 def _database_option(app, key):
-    defaults = getattr(app, 'defaults', {})
-    factory_defaults = getattr(defaults, 'factory_defaults', {})
-    missing = object()
     # the app-wide event filter of MainGUI can run while the App is torn down, without its options
-    option = getattr(app, 'options', {}).get(key, missing)
-    if option is not missing:
-        return option
-    try:
-        fallback = defaults.get(key, missing)
-    except AttributeError:
-        fallback = missing
-    if fallback is missing:
-        fallback = deepcopy(factory_defaults.get(key))
-    return fallback
+    return app_option(app, key, copy_factory=True)
 
 
 def _evaluated_preference(field):

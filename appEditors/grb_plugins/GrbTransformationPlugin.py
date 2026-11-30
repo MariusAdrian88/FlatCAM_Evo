@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 import math
 
-from camlib import (affine_geometry_many, affine_rotate_matrix, affine_scale_matrix, affine_skew_matrix,
+from camlib import (app_option, affine_geometry_many, affine_rotate_matrix, affine_scale_matrix, affine_skew_matrix,
                     affine_mirror_matrix, affine_translate_matrix)
 
 import gettext
@@ -302,13 +302,7 @@ class TransformEditorTool(AppToolEditor):
         elif ref_val == _("Minimum"):
             ref_val = _("Minimum (lower left)")
         self.ui.ref_combo.set_value(ref_val)
-        self.ui.point_entry.set_value(self.app.options.get(
-            "tools_transform_ref_point",
-            self.app.defaults.get(
-                "tools_transform_ref_point",
-                self.app.defaults.factory_defaults.get("tools_transform_ref_point")
-            )
-        ))
+        self.ui.point_entry.set_value(app_option(self.app, 'tools_transform_ref_point'))
         self.ui.rotate_entry.set_value(self.app.options.get(
             "tools_transform_rotate",
             self.app.defaults.get(
@@ -361,28 +355,10 @@ class TransformEditorTool(AppToolEditor):
             )
         ))
 
-        self.ui.offx_entry.set_value(self.app.options.get(
-            "tools_transform_offset_x",
-            self.app.defaults.get(
-                "tools_transform_offset_x",
-                self.app.defaults.factory_defaults.get("tools_transform_offset_x")
-            )
-        ))
-        self.ui.offy_entry.set_value(self.app.options.get(
-            "tools_transform_offset_y",
-            self.app.defaults.get(
-                "tools_transform_offset_y",
-                self.app.defaults.factory_defaults.get("tools_transform_offset_y")
-            )
-        ))
+        self.ui.offx_entry.set_value(app_option(self.app, 'tools_transform_offset_x'))
+        self.ui.offy_entry.set_value(app_option(self.app, 'tools_transform_offset_y'))
 
-        self.ui.buffer_entry.set_value(self.app.options.get(
-            "tools_transform_buffer_dis",
-            self.app.defaults.get(
-                "tools_transform_buffer_dis",
-                self.app.defaults.factory_defaults.get("tools_transform_buffer_dis")
-            )
-        ))
+        self.ui.buffer_entry.set_value(app_option(self.app, 'tools_transform_buffer_dis'))
         self.ui.buffer_factor_entry.set_value(self.app.options.get(
             "tools_transform_buffer_factor",
             self.app.defaults.get(
@@ -605,13 +581,7 @@ class TransformEditorTool(AppToolEditor):
         val_box = FCInputDoubleSpinner(title=_("Offset on X axis ..."),
                                        text='%s: (%s)' % (_('Enter a distance Value'), str(units)),
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
-                                       init_val=float(self.app.options.get(
-                                           'tools_transform_offset_x',
-                                           self.app.defaults.get(
-                                               'tools_transform_offset_x',
-                                               self.app.defaults.factory_defaults.get('tools_transform_offset_x')
-                                           )
-                                       )),
+                                       init_val=float(app_option(self.app, 'tools_transform_offset_x')),
                                        parent=self.app.ui)
         val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/offsetx32.png'))
 
@@ -628,13 +598,7 @@ class TransformEditorTool(AppToolEditor):
         val_box = FCInputDoubleSpinner(title=_("Offset on Y axis ..."),
                                        text='%s: (%s)' % (_('Enter a distance Value'), str(units)),
                                        min=-10000.0000, max=10000.0000, decimals=self.decimals,
-                                       init_val=float(self.app.options.get(
-                                           'tools_transform_offset_y',
-                                           self.app.defaults.get(
-                                               'tools_transform_offset_y',
-                                               self.app.defaults.factory_defaults.get('tools_transform_offset_y')
-                                           )
-                                       )),
+                                       init_val=float(app_option(self.app, 'tools_transform_offset_y')),
                                        parent=self.app.ui)
         val_box.set_icon(QtGui.QIcon(self.app.resource_location + '/offsety32.png'))
 

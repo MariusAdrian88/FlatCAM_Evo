@@ -254,12 +254,9 @@ class AppObject(QtCore.QObject):
         self.plots_updated.connect(self.app.on_plots_updated)
 
     def _app_option(self, key, fallback=None):
-        defaults = getattr(self.app, "defaults", None)
-        if defaults is None:
-            return self.app.options.get(key, fallback)
+        from camlib import app_option
 
-        factory_defaults = getattr(defaults, "factory_defaults", {})
-        return self.app.options.get(key, defaults.get(key, factory_defaults.get(key, fallback)))
+        return app_option(self.app, key, fallback)
 
     def new_object(self, kind, name, initialize, plot=True, autoselected=True, callback=None,
                    callback_params=None, record_history=True):

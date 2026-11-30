@@ -80,6 +80,21 @@ from shapely.geometry import LineString, Polygon, MultiLineString, box
 from appEditors.segment_ops import segment_geometries
 from appEditors.appGeoEditor import AppGeoEditor
 from tests.test_geo_editor import drag_editor
+
+
+def test_reused_gerber_editor_uses_current_project_tolerance(app, subtests):
+    editor = SimpleNamespace(app=app, ui=Mock(), history=Mock(), deactivate_grb_editor=Mock(),
+                             activate_grb_editor=Mock(), select_tool=Mock(), on_tool_edit=Mock())
+    app.options.pop('units')
+    app.options.pop('global_tolerance')
+    app.defaults['global_tolerance'] = 0.0254
+    for previous_units, current_units, expected in (('MM', 'IN', 0.001), ('IN', 'MM', 0.0254)):
+        with subtests.test(previous_units=previous_units, current_units=current_units):
+            editor.units = previous_units
+            app.app_units = current_units
+            source = SimpleNamespace(units=current_units, obj_options={}, tools={})
+            AppGerberEditor.edit_fcgerber(editor, source)
+            assert editor.tolerance == pytest.approx(expected)
 from tests.test_geo_editor import FakeCollection_vertex_grips as FakeCollection
 
 

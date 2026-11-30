@@ -26,6 +26,7 @@ from appCommon.SafeEval import safe_eval
 from appCommon.ExclusionZones import copy_zones
 from appCommon.SourceProvenance import OBJECT_UID, SOURCE_KEYS, ensure_object_uid, resolve_source, source_options
 from defaults import AppDefaults, is_project_key
+from appCommon.units_registry import convert_options
 
 import shapely
 
@@ -414,7 +415,11 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
             tooldia = first_tool_dia(self._app_option('tools_mill_tooldia'))
         except Exception:
             # the preference is free text: an empty or bad text gives the factory diameter
-            tooldia = first_tool_dia(AppDefaults.factory_defaults['tools_mill_tooldia'])
+            key = 'tools_mill_tooldia'
+            factory = AppDefaults.factory_defaults
+            units = self.app.options.get('units', getattr(self.app, 'app_units', None))
+            converted = convert_options(factory, 'MM', units, keys=(key,))
+            tooldia = first_tool_dia(converted[key] if key in converted else factory[key])
         return {'tooldia': tooldia, 'offset': 'Path',
                 'offset_value': 0.0, 'type': 'Rough', 'tool_type': 'C1', 'data': data, 'solid_geometry': []}
 

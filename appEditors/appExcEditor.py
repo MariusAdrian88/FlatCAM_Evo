@@ -8,7 +8,7 @@
 from appCommon.Common import invert_hex_color
 from appHandlers.appHistory import history_of
 from camlib import distance, arc, translate_geometry, object_circle_steps, circle_quad_segs
-from camlib import deepcopy_keep_geometry
+from camlib import app_option as project_option, deepcopy_keep_geometry
 
 from PyQt6 import QtCore, QtWidgets, QtGui
 from PyQt6.QtCore import Qt
@@ -2730,22 +2730,7 @@ class AppExcEditor(QtCore.QObject):
         # this var will store the state of the toolbar before starting the editor
         self.toolbar_old_state = False
 
-        if self.units == 'MM':
-            self.tolerance = float(self.app.options.get(
-                "global_tolerance",
-                self.app.defaults.get(
-                    "global_tolerance",
-                    self.app.defaults.factory_defaults.get("global_tolerance")
-                )
-            ))
-        else:
-            self.tolerance = float(self.app.options.get(
-                "global_tolerance",
-                self.app.defaults.get(
-                    "global_tolerance",
-                    self.app.defaults.factory_defaults.get("global_tolerance")
-                )
-            )) / 20
+        self.tolerance = float(project_option(self.app, 'global_tolerance'))
 
         # VisPy Visuals
         self.shapes = self.canvas.new_shape_collection(layers=1)
@@ -2812,13 +2797,6 @@ class AppExcEditor(QtCore.QObject):
             "grid_gap_link":    True
         }
         self.editor_options.update(self.app.options)
-
-        for option in self.editor_options:
-            if option in self.app.options:
-                self.editor_options[option] = self.app.options.get(
-                    option,
-                    self.app.defaults.get(option, self.app.defaults.factory_defaults.get(option))
-                )
 
         self.data_defaults = {}
 
@@ -3043,13 +3021,7 @@ class AppExcEditor(QtCore.QObject):
                 self.app.defaults.factory_defaults.get('excellon_editor_circ_dir')
             )
         )
-        self.last_darray_pitch = float(self.app.options.get(
-            'excellon_editor_lin_pitch',
-            self.app.defaults.get(
-                'excellon_editor_lin_pitch',
-                self.app.defaults.factory_defaults.get('excellon_editor_lin_pitch')
-            )
-        ))
+        self.last_darray_pitch = float(project_option(self.app, 'excellon_editor_lin_pitch'))
         self.last_darray_lin_angle = float(self.app.options.get(
             'excellon_editor_lin_angle',
             self.app.defaults.get(
@@ -3066,13 +3038,7 @@ class AppExcEditor(QtCore.QObject):
         ))
         self.last_darray_radius = 0.0
 
-        self.last_slot_length = self.app.options.get(
-            'excellon_editor_slot_length',
-            self.app.defaults.get(
-                'excellon_editor_slot_length',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_length')
-            )
-        )
+        self.last_slot_length = project_option(self.app, 'excellon_editor_slot_length')
         self.last_slot_direction = self.app.options.get(
             'excellon_editor_slot_direction',
             self.app.defaults.get(
@@ -3110,13 +3076,7 @@ class AppExcEditor(QtCore.QObject):
                 self.app.defaults.factory_defaults.get('excellon_editor_slot_circ_dir')
             )
         )
-        self.last_sarray_pitch = float(self.app.options.get(
-            'excellon_editor_slot_lin_pitch',
-            self.app.defaults.get(
-                'excellon_editor_slot_lin_pitch',
-                self.app.defaults.factory_defaults.get('excellon_editor_slot_lin_pitch')
-            )
-        ))
+        self.last_sarray_pitch = float(project_option(self.app, 'excellon_editor_slot_lin_pitch'))
         self.last_sarray_lin_angle = float(self.app.options.get(
             'excellon_editor_slot_lin_angle',
             self.app.defaults.get(
@@ -4039,10 +3999,8 @@ class AppExcEditor(QtCore.QObject):
         else:
             outname = ''
 
-        app_option = lambda key: self.app.options.get(
-            key,
-            self.app.defaults.get(key, self.app.defaults.factory_defaults.get(key))
-        )
+        def app_option(key):
+            return project_option(self.app, key)
 
         self.data_defaults = {
             "name":                         outname + '_drill',
@@ -4125,6 +4083,7 @@ class AppExcEditor(QtCore.QObject):
         # Normalize detached native values, never the source object, into editor units.
         # the editor units always follow the application units, never a value left by a previous session
         self.units = self.app.app_units.upper()
+        self.tolerance = float(project_option(self.app, 'global_tolerance'))
         factor = 1.0 if edited_obj.units.upper() == self.units else (25.4 if self.units == 'MM' else 1 / 25.4)
         native_tools = {}
         for tool, values in edited_obj.tools.items():

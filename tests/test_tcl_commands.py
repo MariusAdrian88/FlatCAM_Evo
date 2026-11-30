@@ -1056,6 +1056,25 @@ def isolation(app, name):
     assert cmd.execute(args, unnamed) is None
     return created[name]
 
+def test_isolation_keeps_film_scale_in_effective_units(app, subtests):
+    mode_key = 'tools_film_scale_type'
+    scale_key = 'tools_film_scale_x_entry'
+    app.app_units = app.options['units'] = 'IN'
+    for project_mode, default_mode, project_scale, expected in (
+            (0, 1, None, 1.0), (1, 0, None, 25.4), (None, 0, None, 1.0), (0, 1, 0.5, 0.5)):
+        with subtests.test(project_mode=project_mode, default_mode=default_mode, project_scale=project_scale):
+            app.defaults[mode_key] = default_mode
+            app.defaults[scale_key] = 25.4
+            for key, value in ((mode_key, project_mode), (scale_key, project_scale)):
+                if value is None:
+                    app.options.pop(key, None)
+                else:
+                    app.options[key] = value
+            tool = isolation(app, 'film_scale').tools[1]
+            assert tool['data'][scale_key] == pytest.approx(expected)
+            assert tool['data'][mode_key] == (default_mode if project_mode is None else project_mode)
+
+
 def single_geo(app, name, geometry):
     """A Geometry with shapes in its tool."""
     obj = GeometryObject(name, app)

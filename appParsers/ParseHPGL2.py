@@ -6,7 +6,7 @@
 # MIT Licence                                                #
 # ############################################################
 
-from camlib import arc, three_point_circle, grace, object_circle_steps, circle_quad_segs, first_tool_dia
+from camlib import app_option, arc, three_point_circle, grace, object_circle_steps, circle_quad_segs, first_tool_dia
 
 import numpy as np
 import re
@@ -33,15 +33,8 @@ class HPGL2:
     """
 
     def _get_app_option(self, key, fallback=None):
-        app_defaults = getattr(self.app, "defaults", None)
-        if app_defaults is None:
-            return self.app.options.get(key, fallback)
-
-        factory_defaults = getattr(app_defaults, "factory_defaults", {})
-        return self.app.options.get(
-            key,
-            app_defaults.get(key, factory_defaults.get(key, fallback))
-        )
+        # HPGL geometry and tool data are built in MM before the import converts the object.
+        return app_option(self.app, key, fallback, units=self.units)
 
     def circle_steps(self, radius):
         """How to approximate a circle with lines: the segments of a full circle of this radius (in the file units),

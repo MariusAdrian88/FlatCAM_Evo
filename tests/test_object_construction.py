@@ -26,6 +26,25 @@ def test_geometry_starts_with_a_default_tool(no_shape_collection):
     assert geo.tools[1]['solid_geometry'] == []
 
 
+def test_drawing_tolerance_preserves_physical_length(no_shape_collection, subtests):
+    from tests.helpers_objects import make_app_0b
+
+    for source_units, stored_units, plot_units in (
+            ('IN', None, 'IN'), ('IN', None, 'MM'), ('MM', 'MM', 'IN'), ('MM', 'IN', 'MM')):
+        with subtests.test(source_units=source_units, stored_units=stored_units, plot_units=plot_units):
+            app = make_app_0b()
+            app.app_units = source_units
+            app.options.pop('global_tolerance')
+            app.defaults['global_tolerance'] = 0.0254
+            if stored_units is None:
+                app.options.pop('units')
+            else:
+                app.options['units'] = stored_units
+            obj = ScriptObject('script', app)
+            app.app_units = plot_units
+            assert obj.drawing_tolerance == pytest.approx(0.001 if plot_units == 'IN' else 0.0254)
+
+
 def test_blank_geometry_factory_accepts_a_diameter_list(no_shape_collection):
     from appObjects.AppObject import AppObject
     from appObjects.GeometryObject import GeometryObject

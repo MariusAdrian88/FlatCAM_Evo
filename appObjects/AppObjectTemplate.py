@@ -14,7 +14,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from appGUI.ObjectUI import ObjectUI
 from appCommon.Common import LoudDict
 from appCommon.ExclusionZones import all_zones, copy_zones, normalize_zones, with_zones, zones_of
-from camlib import app_option, Geometry, affine_translate_matrix, affine_scale_matrix
+from camlib import app_option, project_units, Geometry, affine_translate_matrix, affine_scale_matrix
 from appHandlers.appObjectOps import history_guard
 from appObjects.ProjectContext import unique_name
 from appGUI.VisPyVisuals import ShapeCollection
@@ -252,11 +252,18 @@ class FlatCAMObj(QtCore.QObject):
         # True for an object that from_dict() filled: its stored state (bounds, buffered geometry) is trusted
         self.loaded_from_dict = False
 
+        options = getattr(self.app, 'options', {})
+        self._drawing_tolerance_units = options.get('units') or project_units(self.app)
         try:
-            self._drawing_tolerance = float(self._app_option("global_tolerance")) if \
-                self._app_option("global_tolerance") else 0.001
+            tolerance = app_option(self.app, 'global_tolerance', units=self._drawing_tolerance_units)
+            if tolerance:
+                self._drawing_tolerance = float(tolerance)
+            else:
+                self._drawing_tolerance = 0.001
+                self._drawing_tolerance_units = 'MM'
         except ValueError:
             self._drawing_tolerance = 0.001
+            self._drawing_tolerance_units = 'MM'
 
         self.isHovering = False
         self.notHovering = True
@@ -1757,13 +1764,16 @@ class FlatCAMObj(QtCore.QObject):
     @property
     def drawing_tolerance(self):
         self.units = self.app.app_units.upper()
-        tol = self._drawing_tolerance if self.units == 'MM' or not self.units else self._drawing_tolerance / 25.4
-        return tol
+        from appCommon.units_registry import unit_factor
+
+        factor = unit_factor(self._drawing_tolerance_units, self.units)
+        return self._drawing_tolerance if factor is None else self._drawing_tolerance * factor
 
     @drawing_tolerance.setter
     def drawing_tolerance(self, value):
         self.units = self.app.app_units.upper()
-        self._drawing_tolerance = value if self.units == 'MM' or not self.units else value / 25.4
+        self._drawing_tolerance = value
+        self._drawing_tolerance_units = self.units or 'MM'
 
     def delete(self):
         # Free resources

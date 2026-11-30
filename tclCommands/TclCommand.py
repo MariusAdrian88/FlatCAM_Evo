@@ -86,12 +86,9 @@ class TclCommand(object):
         self.error = None
 
     def _app_option(self, key, fallback=None):
-        defaults = getattr(self.app, "defaults", None)
-        if defaults is None:
-            return self.app.options.get(key, fallback)
+        from camlib import app_option
 
-        factory_defaults = getattr(defaults, "factory_defaults", {})
-        return self.app.options.get(key, defaults.get(key, factory_defaults.get(key, fallback)))
+        return app_option(self.app, key, fallback)
 
     def raise_tcl_error(self, text):
         """

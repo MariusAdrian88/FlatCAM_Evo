@@ -3,7 +3,7 @@ from PyQt6 import QtWidgets
 from appTool import AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCFrame, FCButton, GLay, FCDoubleSpinner, FCComboBox, \
     FCCheckBox
-from camlib import Geometry, flatten_shapely_geometry, object_circle_steps
+from camlib import Geometry, app_option, flatten_shapely_geometry, object_circle_steps
 
 from shapely import Polygon
 from shapely.ops import unary_union
@@ -78,20 +78,7 @@ class PaintOptionsTool(AppToolEditor):
 
     def set_tool_ui(self):
         # Init appGUI
-        if self.app.options.get(
-                "tools_paint_tooldia",
-                self.app.defaults.get(
-                    "tools_paint_tooldia",
-                    self.app.defaults.factory_defaults.get("tools_paint_tooldia")
-                )):
-            self.ui.painttooldia_entry.set_value(self.app.options.get(
-                "tools_paint_tooldia",
-                self.app.defaults.get(
-                    "tools_paint_tooldia",
-                    self.app.defaults.factory_defaults.get("tools_paint_tooldia")
-                )))
-        else:
-            self.ui.painttooldia_entry.set_value(0.0)
+        self.ui.painttooldia_entry.set_value(app_option(self.app, 'tools_paint_tooldia') or 0.0)
 
         if self.app.options.get(
                 "tools_paint_overlap",
@@ -108,20 +95,7 @@ class PaintOptionsTool(AppToolEditor):
         else:
             self.ui.paintoverlap_entry.set_value(0.0)
 
-        if self.app.options.get(
-                "tools_paint_offset",
-                self.app.defaults.get(
-                    "tools_paint_offset",
-                    self.app.defaults.factory_defaults.get("tools_paint_offset")
-                )):
-            self.ui.paintmargin_entry.set_value(self.app.options.get(
-                "tools_paint_offset",
-                self.app.defaults.get(
-                    "tools_paint_offset",
-                    self.app.defaults.factory_defaults.get("tools_paint_offset")
-                )))
-        else:
-            self.ui.paintmargin_entry.set_value(0.0)
+        self.ui.paintmargin_entry.set_value(app_option(self.app, 'tools_paint_offset') or 0.0)
 
         # the preference is the index of the method in the Preferences list (Standard, Seed, Lines, Laser_lines,
         # Combo); the first three are the items here, the others are not in the editor and use Standard

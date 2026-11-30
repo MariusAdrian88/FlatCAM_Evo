@@ -7,6 +7,7 @@
 
 from PyQt6 import QtPrintSupport, QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCFileSaveDialog, FCTextAreaExtended, FCButton
+from camlib import app_option
 
 from appEditors.text_editor.code_edit import CodeEdit
 from appEditors.text_editor.find_bar import FindBar
@@ -558,64 +559,11 @@ class AppTextEditor(QtWidgets.QWidget):
                     # styleH = styles['Heading1']
                     story = []
 
-                    if self.app.app_units.lower() == 'mm':
-                        bmargin = self.app.options.get(
-                            'global_tpdf_bmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_bmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_bmargin')
-                            )
-                        ) * mm
-                        tmargin = self.app.options.get(
-                            'global_tpdf_tmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_tmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_tmargin')
-                            )
-                        ) * mm
-                        rmargin = self.app.options.get(
-                            'global_tpdf_rmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_rmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_rmargin')
-                            )
-                        ) * mm
-                        lmargin = self.app.options.get(
-                            'global_tpdf_lmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_lmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_lmargin')
-                            )
-                        ) * mm
-                    else:
-                        bmargin = self.app.options.get(
-                            'global_tpdf_bmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_bmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_bmargin')
-                            )
-                        ) * inch
-                        tmargin = self.app.options.get(
-                            'global_tpdf_tmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_tmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_tmargin')
-                            )
-                        ) * inch
-                        rmargin = self.app.options.get(
-                            'global_tpdf_rmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_rmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_rmargin')
-                            )
-                        ) * inch
-                        lmargin = self.app.options.get(
-                            'global_tpdf_lmargin',
-                            self.app.defaults.get(
-                                'global_tpdf_lmargin',
-                                self.app.defaults.factory_defaults.get('global_tpdf_lmargin')
-                            )
-                        ) * inch
+                    points_per_unit = mm if self.app.app_units.lower() == 'mm' else inch
+                    bmargin = app_option(self.app, 'global_tpdf_bmargin') * points_per_unit
+                    tmargin = app_option(self.app, 'global_tpdf_tmargin') * points_per_unit
+                    rmargin = app_option(self.app, 'global_tpdf_rmargin') * points_per_unit
+                    lmargin = app_option(self.app, 'global_tpdf_lmargin') * points_per_unit
 
                     doc = SimpleDocTemplate(
                         filename,

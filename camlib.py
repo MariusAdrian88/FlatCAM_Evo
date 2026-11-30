@@ -8864,18 +8864,38 @@ def pass_covers_area(envelope, area):
     return bool(polygons) and shapely.covers(unary_union(polygons), area)
 
 
-def app_option(app, key, fallback=None):
+def app_option(app, key, fallback=None, *, units=None, copy_factory=False):
     """
     Look up an option: app.options first, then app.defaults, then the factory defaults, then ``fallback``.
 
     Shared by Geometry._app_option and FlatCAMObj._app_option.
     """
-    defaults = getattr(app, "defaults", None)
-    if defaults is None:
-        return app.options.get(key, fallback)
+    from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
 
-    factory_defaults = getattr(defaults, "factory_defaults", {})
-    return app.options.get(key, defaults.get(key, factory_defaults.get(key, fallback)))
+    options = getattr(app, 'options', {})
+    missing = object()
+    value = options.get(key, missing)
+    if value is not missing and units is None:
+        return value
+    project_units = options.get('units', getattr(app, 'app_units', None))
+    source_units = project_units
+    if value is missing:
+        defaults = getattr(app, 'defaults', None)
+        value = defaults.get(key, missing) if hasattr(defaults, 'get') else missing
+        if value is missing:
+            factory = getattr(defaults, 'factory_defaults', {})
+            value = factory.get(key, missing)
+            if value is missing:
+                return fallback
+            if copy_factory:
+                value = deepcopy(value)
+        source_units = 'MM'
+    factor = unit_factor(source_units, units or project_units)
+    if factor is not None:
+        kind = kind_of(key, options)
+        if kind in CONVERTED_KINDS:
+            return convert_value(kind, value, factor)
+    return value
 
 
 def first_tool_dia(value):
