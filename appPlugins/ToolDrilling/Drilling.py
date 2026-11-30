@@ -51,14 +51,12 @@ EXCLUSION_OWNER = 'drilling'
 
 def merge_same_diameter_tools(tools):
     """
-    Merges the Excellon tools that have the same diameter. After a replacement from the Tools DB, more than one
-    original tool can fit in the tolerance of one DB tool and get its diameter. The first tool keeps its data and
-    gets the drills, slots and solid geometry of the others.
+    Merges the Excellon tools that have the same diameter and the same settings; tools with different settings
+    stay separate. The first tool keeps its data and gets the drills, slots and solid geometry of the others.
 
     :param tools:   Excellon tools, {tool_id: {'tooldia': float, 'drills': list, 'slots': list, ...}}
     :type tools:    dict
-    :return:        the same dict if no diameter repeats, else a new dict keyed by the tool id of the first tool of
-                    each diameter
+    :return:        a new dict keyed by the tool id of the first tool of each group; the sources are not changed
     :rtype:         dict
     """
     return DrillingGen.merge_same_diameter_tools(tools)
@@ -636,7 +634,7 @@ class ToolDrilling(Geometry, AppTool):
         lock_plugin_fields(self)
 
     def _default(self, key):
-        """The default of a form field: the object's options, else the App options, else the factory defaults."""
+        """The default of a form field: the object's options, else the App options, the Preferences, then the factory value."""
         if key in self.default_data:
             return self.default_data[key]
         return app_option(self.app, key)
@@ -1276,8 +1274,8 @@ class ToolDrilling(Geometry, AppTool):
 
     def on_extra_objects_changed(self):
         """
-        The tools table shows the tools of the main object and the extra objects merged by diameter (a copy: the
-        objects are not changed), or the tools of the main object alone when no extra object is selected.
+        The tools table shows the tools of the main object and the extra objects, those with the same diameter and
+        settings merged (a copy: the objects are not changed), or the tools of the main object alone when no extra object is selected.
         """
         obj = self.excellon_obj
         if obj is None:
@@ -1289,9 +1287,13 @@ class ToolDrilling(Geometry, AppTool):
         self._merged_extras = ids
 
         if extras:
+            messages = []
             self.excellon_tools, self.merged_to_attributes = DrillingGen.merge_object_tools(
                 obj.tools, [extra.tools for extra in extras], vars(obj).get('to_attributes'),
-                [vars(extra).get('to_attributes') for extra in extras])
+                [vars(extra).get('to_attributes') for extra in extras], units=self.units,
+                decimals=self.app.decimals, messages=messages)
+            for message in messages:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % message)
             self.tools_are_object_tools = False
         else:
             self.excellon_tools = obj.tools
@@ -2217,9 +2219,13 @@ class ToolDrilling(Geometry, AppTool):
             tool['data'] = resolve_job_facts('drill', tool['data'], profile)
         machine_profile = job_provenance('drill', profile, self.app.options.get)
         gen_tools = merge_same_diameter_tools(gen_tools)
-        sel_tools = list(gen_tools)
         job_to_attributes = deepcopy(self.merged_to_attributes if self._merged_extras else
                                      vars(self.excellon_obj).get('to_attributes', {}))
+        # a hole that is more than once in the selected tools is drilled once; partial overlaps are only reported
+        for message in DrillingGen.job_duplicate_messages(
+                gen_tools, units=self.units, decimals=self.app.decimals, to_table=job_to_attributes, overlaps=True):
+            self.app.inform.emit('[WARNING_NOTCL] %s' % message)
+        sel_tools = list(gen_tools)
         profile_areas = permanent_areas(profile, self.units)
         pp_name =profile_facts('drill', profile).get('tools_drill_ppname_e', self.ui.pp_excellon_name_cb.get_value())
 

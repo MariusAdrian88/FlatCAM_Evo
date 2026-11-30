@@ -257,6 +257,18 @@ def program(data, paths=None, volumes=None, units='MM'):
     return generate_program(job, tool, is_first=True)
 
 class CalibratedPasteTests(unittest.TestCase):
+    def test_partial_tool_data_is_completed_from_options_or_fails_clearly(self):
+        from appCommon.solderpaste import option_defaults
+        full = settings()
+        partial = {k: v for k, v in full.items() if k in ('tools_solderpaste_volume_mode',
+                                                           'tools_solderpaste_thickness')}
+        with self.assertRaises(ValueError):
+            parameters(partial)
+        app = SimpleNamespace(options=full, defaults={})
+        p = parameters(partial, defaults=option_defaults(app))
+        self.assertEqual(p['controller'], full['tools_solderpaste_controller'])
+        self.assertEqual(p['thickness'], 0.1)
+
     def test_literal_coordinates_and_rejection(self):
         self.assertEqual(parse_numbers('(1.5, -2)', count=2), [1.5, -2.0])
         self.assertEqual(parse_numbers([1, 2], count=2), [1.0, 2.0])

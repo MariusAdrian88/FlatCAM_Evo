@@ -682,6 +682,25 @@ class TestAppOptionFallbackOrder:
         assert app_option(a, 'k', 4) == 4
         assert app_option(a, 'k') is None
 
+    def test_factory_value_is_the_last_step_and_warns_once(self, caplog):
+        import camlib
+        factory = AppDefaults.factory_defaults['global_cursor_size']
+        camlib._FACTORY_WARNED.discard('global_cursor_size')
+        defaults = AppDefaults(beta=False)
+        del defaults.defaults['global_cursor_size']
+        options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+        with caplog.at_level('WARNING', logger='base2'):
+            assert app_option(fake_app({}, defaults), 'global_cursor_size') == factory
+            assert options.get('global_cursor_size') == factory
+            assert defaults.get('global_cursor_size') == factory
+        warnings = [r for r in caplog.records if 'global_cursor_size' in r.getMessage()]
+        assert len(warnings) == 1
+        # a key that the Preferences hold never reads the factory, and Restore Defaults restores the factory value
+        defaults['global_cursor_size'] = factory + 1
+        assert app_option(fake_app({}, defaults), 'global_cursor_size') == factory + 1
+        defaults.reset_to_factory_defaults()
+        assert defaults['global_cursor_size'] == factory
+
 
     def test_falsy_option_value_is_kept(self):
         a = fake_app({'k': 0}, Defaults({'k': 2}))
@@ -737,7 +756,7 @@ class TestDatabaseOptionFallback(unittest.TestCase):
 
         result = _database_option(app, "mutable")
 
-        self.assertIs(result, default_value)
+        self.assertEqual(result, default_value)
         self.assertIsNot(result, factory_value)
 
 

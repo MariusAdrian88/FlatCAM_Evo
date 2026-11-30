@@ -68,8 +68,17 @@ def table_record(panel, defaults, diameter, target, match=None):
     for key in data:
         if key.startswith('tools_') and key in options:
             data[key] = options[key]
+    if target == 5:
+        # an NCC row carries the NCC Cut Z and V-tip, not the Milling ones; a Tools DB record overrides them below
+        for key, source in (('tools_mill_cutz', 'tools_ncc_cutz'), ('tools_mill_vtipdia', 'tools_ncc_tipdia'),
+                            ('tools_mill_vtipangle', 'tools_ncc_tipangle')):
+            if source in data:
+                data[key] = data[source]
     candidate = {'tooldia': diameter, 'solid_geometry': []}
     if match is not None:
+        if target == 5:
+            # the row owns the depth and the V-tip of its Tools DB record; a default row takes them at job time
+            data['tools_ncc_db_row'] = True
         candidate['tooldia'] = clearing_diameter(panel.app, match['tooldia'])
         prefix = 'tools_paint_' if target == 4 else 'tools_ncc_'
         data.update({k: v for k, v in match['data'].items() if not k.startswith('tools_') or
@@ -97,8 +106,14 @@ def edited_record(panel, rows, uid, diameter, target, lookup):
     if len(matches) > 1:
         panel.app.inform.emit('[WARNING_NOTCL] %s' % _("Multiple tools for one tool diameter found in Tools Database."))
         return None
-    candidate = table_record(panel, getattr(panel, 'default_data', current['data']), diameter, target,
-                             next(iter(matches.values()), None))
+    if matches:
+        candidate = table_record(panel, getattr(panel, 'default_data', current['data']), diameter, target,
+                                 next(iter(matches.values())))
+    else:
+        # no record of the new size: the row keeps its own settings, only the size changes
+        candidate = {**deepcopy(current), 'tooldia': diameter, 'solid_geometry': []}
+        candidate['data'] = {k: (diameter if k.endswith('_tooldia') and isinstance(v, (int, float)) else v)
+                             for k, v in candidate['data'].items()}
     if candidate['tooldia'] is None:
         panel.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
         return None

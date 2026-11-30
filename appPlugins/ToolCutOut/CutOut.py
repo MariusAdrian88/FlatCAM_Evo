@@ -16,8 +16,8 @@ from appPlugins.ToolCutOut.CutOutGen import (
     _valid_mouse_bite_step, _validate_thin_depth,
 )
 from appDatabase import load_tools_database, tools_database_error_message
-from defaults import AppDefaults
 from camlib import app_option
+from defaults import AppDefaults
 from camlib import deepcopy_keep_geometry
 
 import math

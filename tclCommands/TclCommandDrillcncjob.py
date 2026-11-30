@@ -102,9 +102,8 @@ class TclCommandDrillcncjob(TclCommandSignaled):
              'Comma separated tool diameters of the drills to be drilled (example: 0.6,1.0 or 3.125). '
              'WARNING: No space allowed. Can also take the value "all" which will drill the holes for all tools.'),
             ('objects', 'Comma separated names of more Excellon objects that are drilled in the same job '
-                        '(example: board2,board3; no spaces). Their tools are merged with the tools of the object by '
-                        'diameter: the data of a tool come from the object, or from the extra object when the '
-                        'object has no tool of that diameter. The objects are not changed.'),
+                        '(example: board2,board3; no spaces). Tools with the same diameter and the same settings are '
+                        'merged; tools with different settings stay separate. The objects are not changed.'),
             ('area', 'Drill only the holes inside this rectangle x0,y0,x1,y1 (example: 0,0,50,30; no spaces).'),
             ('drillz', 'Drill depth into material (example: -2.0) for all the tools. Bare or omitted -drillz uses '
                        'the Cut Z of each tool of the object (tools_drill_cutz).'),
@@ -257,7 +256,7 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             self.app.log.error(message)
             return "fail"
 
-        # more Excellon objects in the job (-objects): their tools are merged by diameter with those of the object
+        # more Excellon objects in the job (-objects): tools with the same diameter and settings are merged
         src_tools = obj.tools
         extra_objs = []
         for extra_name in [n.strip() for n in str(args.get('objects') or '').split(',') if n.strip()]:
@@ -266,10 +265,14 @@ class TclCommandDrillcncjob(TclCommandSignaled):
                 return fail("-objects: %s is not an Excellon object of the project." % extra_name)
             if extra is not obj and extra not in extra_objs:
                 extra_objs.append(extra)
+        merge_messages = []
         if extra_objs:
             src_tools, merged_to_attributes = DrillingGen.merge_object_tools(
                 obj.tools, [extra.tools for extra in extra_objs], vars(obj).get('to_attributes'),
-                [vars(extra).get('to_attributes') for extra in extra_objs])
+                [vars(extra).get('to_attributes') for extra in extra_objs], units=obj.units, decimals=obj.decimals,
+                messages=merge_messages)
+            for message in merge_messages:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % message)
         job_objs = [obj] + extra_objs
         xmin = min(o.obj_options['xmin'] for o in job_objs)
         ymin = min(o.obj_options['ymin'] for o in job_objs)
@@ -379,6 +382,19 @@ class TclCommandDrillcncjob(TclCommandSignaled):
                 use_tools = [i[0] for i in sorted_tools]
             if not use_tools:
                 return 'fail'
+
+            # a hole that is more than once in the tools of the job is drilled once; partial overlaps are reported
+            job_tools = {tool_id: dict(tool) for tool_id, tool in src_tools.items()}
+            for message in DrillingGen.job_duplicate_messages(
+                    job_tools, units=obj.units, decimals=obj.decimals,
+                    to_table=merged_to_attributes if extra_objs else vars(obj).get('to_attributes'),
+                    tool_ids=use_tools, overlaps=True):
+                self.app.inform.emit('[WARNING_NOTCL] %s' % message)
+            use_tools = [tool_id for tool_id in use_tools if tool_id in job_tools]
+            if not use_tools:
+                return 'fail'
+            if tools != 'all':
+                tools = ','.join(str(tool_id) for tool_id in use_tools)
 
             drillz = args["drillz"] if "drillz" in args and args["drillz"] is not None else \
                 obj.obj_options["tools_drill_cutz"]
@@ -638,10 +654,10 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             # Excellon optimization
             cnc_job_obj.excellon_optimization_type = opt_type
 
-            source = obj
             if extra_objs:
                 cnc_job_obj.to_attributes = merged_to_attributes
-                source = SimpleNamespace(tools=src_tools, to_attributes=merged_to_attributes)
+            source = SimpleNamespace(tools=job_tools, to_attributes=merged_to_attributes if extra_objs else
+                                     vars(obj).get('to_attributes'))
             ret_val = cnc_job_obj.tcl_gcode_from_excellon_by_tool(
                 source, tools, order=order, is_first=True,
                 overrides=overrides, holes_area=holes_area)

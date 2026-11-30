@@ -7,6 +7,6 @@ from appPlugins.ToolMilling.Milling import (
     FCComboBox, FCCheckBox, FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry,
     FCTable, OptionalInputSection, OptionalHideInputSection, logging, deepcopy, np, sys, math, traceback,
     contextmanager, LineString, box, gettext, fcTranslate, builtins, load_tools_database,
-    tools_database_error_message, AppDefaults, Geometry, grace, deepcopy_keep_geometry,
+    tools_database_error_message, Geometry, grace, deepcopy_keep_geometry,
     history_of, object_state, SnapshotStep, log, _history_step
 )

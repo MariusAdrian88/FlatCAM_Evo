@@ -1437,7 +1437,7 @@ def test_milling_unchanged_edit_and_project_unit_candidates(tmp_path, subtests):
 
     for dia in (0.12345, 0.12346, 0.00004):
         milling._on_tool_default_add(dia=dia)
-    assert [record['tooldia'] for record in obj.tools.values()] == [0.123456789, 0.1235]
+    assert [record['tooldia'] for record in obj.tools.values()] == [0.123456789]
 
     for units, library, dia in [('MM', 'IN', 0.0039375), ('IN', 'MM', 0.1)]:
         with subtests.test(library=library, project=units):

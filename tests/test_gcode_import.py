@@ -96,7 +96,7 @@ def check_block_units_comments_and_inverse_time():
 
     for word in ('X[25.4]', 'F#101', 'G#<mode>'):
         with pytest.raises(ValueError, match='expression'):
-            convert_gcode_units('G21\nG1 ' + word, 1 / 25.4, 'IN')
+            convert_gcode_units('G21\nG1 ' + word, 1 / 25.4, 'IN', expressions='refuse')
     assert convert_gcode_units('G21 (X[25.4]); F#101', 1 / 25.4, 'IN') == 'G20 (X[25.4]); F#101'
 
     # a G20/G21 applies to its own block and to the blocks after it; a comment is not a mode

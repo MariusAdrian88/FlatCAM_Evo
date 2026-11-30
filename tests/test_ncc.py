@@ -1075,6 +1075,25 @@ def _ncc_edit_stub(tools):
                            ui=SimpleNamespace(tools_table=table), cells=cells)
 
 
+def test_tcl_repeated_sizes_with_the_same_settings_make_one_tool():
+    gen, __ = make_gen([1.0])
+    gen.ui = NoWidgets()
+    rows = gen._tcl_rows([0.8, 0.8, 0.80004, 0.4], [0.4], 'out', False)
+    assert [(row['tooldia'], row['data']['tools_ncc_operation']) for row in rows.values()] == [
+        (0.8, 'clear'), (0.4, 'clear'), (0.4, 'iso')]
+
+
+def test_gui_diameter_edit_without_a_database_record_keeps_the_row_settings(tmp_path):
+    stub = _ncc_edit_stub({1: 1.0, 2: 0.5})
+    stub.ncc_tools[1]['data'] = {'tools_ncc_overlap': 33.0, 'tools_mill_cutz': -0.77}
+    stub.app.tools_database_path.return_value = str(tmp_path / 'missing_tools_db.json')
+    item = stub.cells[(0, 1)]
+    item.text.return_value = '0.7'
+    ToolNcc.on_tool_edit(stub, item)
+    assert stub.ncc_tools[1]['tooldia'] == 0.7
+    assert stub.ncc_tools[1]['data'] == {'tools_ncc_overlap': 33.0, 'tools_mill_cutz': -0.77}
+
+
 def test_tool_grouping_uses_physical_diameter_and_keeps_the_exact_edit():
     thin = 0.1 / 25.4
     thicker = 0.1002 / 25.4

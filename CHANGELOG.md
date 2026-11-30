@@ -6,6 +6,28 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+01.12.2026
+
+Tool tables and clearing:
+- fixed: NCC writes the NCC Cut Z and V-tip into the output again, not the Milling values. A default tool row takes them from Preferences when the job runs; a Tools Database tool keeps its own
+- fixed: NCC and Paint keep the settings of a row when its diameter is edited and the Tools Database has no tool of the new size
+- fixed: Tcl `ncc` and `paint` make one tool from a repeated tool diameter
+- fixed: Isolation shows Offset for an old tool without the Voronoi settings, as generation uses it; Tcl `isolate` refuses a diameter that rounds to zero; an edit that keeps the diameter restores the cell text
+- fixed: the diameter entries of the tool tables keep the full precision in an inch project
+
+Excellon and Drilling:
+- changed: a hole at the same position with the same diameter is drilled once, also inside one object and when the copies have other tool settings or attributes (Join Excellon, Drilling with more objects, Tcl `drillcncjob`). Missing attributes come from the other copy, then the first copy wins; a warning lists the dropped values. Drills that overlap partly are kept, with a warning
+- fixed: joining Excellon objects is fast again; measured hole diameters group at the project precision; the Excellon editor numbers the tools 1..n after a save
+- fixed: Drilling does not fail when a tool has fewer hole attribute ids than holes
+
+Tools Database:
+- changed: a tool with an invalid segment length is kept with segment length 0 and a warning that names the tool
+
+Other:
+- fixed: Solder Paste takes a missing setting from the Preferences, or shows a clear error
+- fixed: the updater uses the built-in update address when the setting is empty
+- changed: a setting that the project and the Preferences both lack uses the factory value and writes one log warning per setting; the text editor, the Gerber editor and vertex editing read the Preferences, not the factory values
+
 30.11.2026
 
 Project units:

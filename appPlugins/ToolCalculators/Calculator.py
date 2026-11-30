@@ -154,7 +154,7 @@ class ToolCalculator(AppTool):
 
 
         def pref(key):
-            # options first, then the saved defaults, then the factory defaults
+            # project options, then the Preferences, then the factory value
             return app_option(self.app, key)
 
         self.ui.pcblength_entry.set_value(pref("tools_calc_electro_length"))

@@ -26,7 +26,6 @@ ARC_LEN_TOL = 0.02                  # relative difference of 2 segment lengths i
 ARC_ANGLE_TOL = 0.02                # radians: difference of 2 turn angles in 1 arc
 ARC_MAX_TURN = math.radians(30)     # a larger turn at a vertex is a corner, not an arc (a square is not a circle)
 ARC_MIN_SEGMENTS = 3
-DEFAULT_CIRCLE_STEPS = 32           # the factory value of geometry_circle_steps
 
 Arc = namedtuple('Arc', 'start end middle full')
 
@@ -269,8 +268,10 @@ def _arc_ring_edit(vertices, closed, action, address, point, steps):
     return expand_skeleton(points, links, closed, steps)
 
 
-def ring_after_edit(geom, action, address, point=None, on_segment=False, steps=DEFAULT_CIRCLE_STEPS):
-    """The full coordinate list of the edited ring. Checks the input, not the result (the preview draws it)."""
+def ring_after_edit(geom, action, address, point=None, on_segment=False, steps=None):
+    """The full coordinate list of the edited ring. Checks the input, not the result (the preview draws it).
+    steps (the circle steps of a new arc, or a function of the radius) is required by the arc actions: the caller
+    passes it from the live options."""
     if action not in VERTEX_ACTIONS + ARC_ACTIONS:
         raise ValueError(_("Choose move, insert or remove."))
     if not isinstance(geom, SUPPORTED_TYPES) or geom.is_empty:
@@ -298,6 +299,8 @@ def ring_after_edit(geom, action, address, point=None, on_segment=False, steps=D
         if not all(math.isfinite(value) for value in point):
             raise ValueError(_("Coordinates must be finite numbers."))
     if action in ARC_ACTIONS:
+        if steps is None:
+            raise ValueError(_("The circle steps of the arc are missing."))
         return _arc_ring_edit(coords[:-1] if closed else coords, closed, action, address, point, steps)
     if action == 'insert':
         if index >= len(coords) - 1:
@@ -326,7 +329,7 @@ def ring_after_edit(geom, action, address, point=None, on_segment=False, steps=D
     return coords
 
 
-def edit_vertex(geom, action, address, point=None, on_segment=False, steps=DEFAULT_CIRCLE_STEPS):
+def edit_vertex(geom, action, address, point=None, on_segment=False, steps=None):
     """The new geometry, same type, with only the addressed ring changed."""
     coords = ring_after_edit(geom, action, address, point, on_segment, steps)
     if any(a == b for a, b in zip(coords, coords[1:])):

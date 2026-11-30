@@ -4347,7 +4347,8 @@ class AppExcEditor(QtCore.QObject):
                 for name in ('attributes', 'plated'):
                     if name in original:
                         values[name] = deepcopy(original[name])
-        tools = fuse_tool_records(tools, units=units, decimals=self.decimals)
+        # the owner loop above has read output_storage_keys: after the fuse the tools are numbered 1..n again
+        tools = dict(enumerate(fuse_tool_records(tools, units=units, decimals=self.decimals).values(), 1))
         options = {key: deepcopy(value) for key, value in source.obj_options.items()}
         attrs = {key: deepcopy(getattr(source, key)) for key in (
             'units', 'zeros', 'excellon_format_upper_mm', 'excellon_format_lower_mm',

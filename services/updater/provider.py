@@ -7,8 +7,21 @@ PROVIDER_DIGI = "digi"
 
 
 def _setting(app, key):
+    """The option; None in the project options means "not set", so the Preferences value is read."""
     from camlib import app_option
-    return app_option(app, key)
+    value = app_option(app, key)
+    if value is None:
+        defaults = getattr(app, "defaults", None)
+        value = defaults.get(key) if hasattr(defaults, "get") else None
+    return value
+
+
+def _default_url(provider):
+    if provider == PROVIDER_DIGI:
+        from .digi.transport import DEFAULT_UPDATE_URL
+        return DEFAULT_UPDATE_URL
+    from .github.transport import DEFAULT_REPOSITORY
+    return DEFAULT_REPOSITORY
 
 
 def update_provider(app) -> str:
@@ -21,7 +34,10 @@ def provider_url(app, provider=None) -> str:
     """The configured address of the selected provider."""
     provider = provider or update_provider(app)
     key = "global_legacy_update_url" if provider == PROVIDER_DIGI else "global_update_url"
-    return _setting(app, key)
+    value = _setting(app, key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return _default_url(provider)
+    return value
 
 
 def create_update_checker(app, provider=None, url=None):

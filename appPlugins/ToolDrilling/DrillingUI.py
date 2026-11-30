@@ -83,11 +83,11 @@ class DrillingUI:
 
         obj_grid.addWidget(self.object_combo, 0, 0, 1, 2)
 
-        # More Excellon objects in the same job (Advanced level): their tools are merged by diameter
+        # More Excellon objects in the same job (Advanced level): tools with the same diameter and settings are merged
         self.extra_objects_label = FCLabel('%s:' % _("Add objects"))
         self.extra_objects_label.setToolTip(
-            _("More Excellon objects that are drilled in the same job. Their tools are merged with the tools of\n"
-              "the source object by diameter. The objects themselves are not changed.\n"
+            _("More Excellon objects that are drilled in the same job. Tools with the same diameter and\n"
+              "the same settings are merged. The objects themselves are not changed.\n"
               "Click an object to add it or to remove it.")
         )
         self.extra_objects_list = QtWidgets.QListWidget()

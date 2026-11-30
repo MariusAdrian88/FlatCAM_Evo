@@ -13,8 +13,7 @@ from PyQt6 import QtWidgets
 from shapely import LineString, LinearRing, Polygon
 from shapely.errors import GEOSException
 
-from appEditors.vertex_ops import vertex_address, edit_vertex, check_vertex_result, parts_of, rings_of, \
-    DEFAULT_CIRCLE_STEPS
+from appEditors.vertex_ops import vertex_address, edit_vertex, check_vertex_result, parts_of, rings_of
 from appEditors.grb_plugins.GrbCommon import DrawToolShape, gerber_steps
 from appEditors.grb_plugins.GrbHistory import gerber_operation
 from appEditors.grb_plugins.GrbFollowPlugin import selected_entries, commit, edit_state

@@ -23,7 +23,7 @@ from appCommon.Common import LoudDict
 from appGUI.machine_profile_ui import lock_plugin_fields, report_gate, show_locked_fields
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, resolve_job_facts
 from appCommon.machine_profile.writer import gate_file_text
-from appCommon.solderpaste import parse_numbers, extract_pads, parameters, PREFIX
+from appCommon.solderpaste import parse_numbers, extract_pads, parameters, option_defaults, PREFIX
 from appPlugins.ToolSolderPaste.SolderPasteUI import SolderUI
 from appPlugins.ToolSolderPaste.SolderPasteGen import pad_geometry, cnc_tools, gcode_header
 
@@ -887,7 +887,8 @@ class SolderPaste(AppTool):
                 plan_parameters = None
                 if calibrated:
                     try:
-                        plan_parameters = parameters(data, self.units, for_geometry=True)
+                        plan_parameters = parameters(data, self.units, for_geometry=True,
+                                                     defaults=option_defaults(self.app))
                     except ValueError as err:
                         app_obj.inform.emit('[ERROR_NOTCL] %s' % str(err))
                         return 'fail'

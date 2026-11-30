@@ -405,6 +405,16 @@ def test_default_provider_is_github():
     assert checker.repository_url == DEFAULT_REPOSITORY
 
 
+def test_null_update_address_in_options_falls_back_to_preferences_then_provider_default():
+    app = _provider_app(global_update_url=None, global_legacy_update_url=None)
+    app.defaults["global_update_url"] = "https://github.com/example/mine"
+    assert provider_url(app) == "https://github.com/example/mine"
+    app.defaults["global_update_url"] = None
+    assert provider_url(app) == DEFAULT_REPOSITORY
+    app.defaults["global_legacy_update_url"] = None
+    assert provider_url(app, "digi") == DIGI_URL
+
+
 def test_digi_download_stages_the_archive_and_emits_the_manifest(monkeypatch, tmp_path):
     from appMain import App
 

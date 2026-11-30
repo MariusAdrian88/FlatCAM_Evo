@@ -8,11 +8,14 @@ from appCommon.solderpaste import pad_paths, parameters, PREFIX
 from appParsers.ParseGCode import safe_comment_text
 
 
-def pad_geometry(poly, diameter, data, units, plan_parameters=None):
-    """Return dispensing paths and calibrated volumes without changing the source pad."""
+def pad_geometry(poly, diameter, data, units, plan_parameters=None, defaults=None):
+    """Return dispensing paths and calibrated volumes without changing the source pad.
+
+    ``defaults`` (appCommon.solderpaste.option_defaults) completes the keys a calibrated tool lacks.
+    """
     if data.get(PREFIX + 'volume_mode', 'Legacy') != 'Legacy':
         if plan_parameters is None:
-            plan_parameters = parameters(data, units, for_geometry=True)
+            plan_parameters = parameters(data, units, for_geometry=True, defaults=defaults)
         return pad_paths(poly, diameter, plan_parameters, units)
 
     # Margin is a percentage of the nozzle diameter.

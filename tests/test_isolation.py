@@ -2565,3 +2565,37 @@ def test_isolation_closing_the_panel_takes_the_zones_off(plugin):
     plugin.zones.closed = False
     plugin.run()
     assert plugin.zones.closed
+
+
+def test_stale_diameter_copy_does_not_make_a_same_size_tool_distinct(tool_isolation_vbit_dia):
+    tool = tool_isolation_vbit_dia
+    tool.default_data = v_data(shape=0)
+    tool.on_tool_default_add(dia=0.8)
+    tool.iso_tools[1]['data']['tools_iso_tooldia'] = '0.1'
+    tool.on_tool_default_add(dia=0.8)
+    assert len(tool.iso_tools) == 1
+
+
+def test_old_tool_without_strategy_keys_shows_what_generation_uses(plugin):
+    plugin.ui.strategy_combo.set_value('voronoi')
+    plugin.ui.voronoi_spacing_entry.set_value(0.3)
+    plugin.ui.voronoi_pads_cb.set_value(True)
+    plugin.storage_to_form({'tools_iso_passes': 1})
+    assert plugin.ui.strategy_combo.get_value() == 'offset'
+    assert plugin.ui.voronoi_spacing_entry.get_value() == pytest.approx(0.05)
+    assert plugin.ui.voronoi_pads_cb.get_value() is False
+
+
+def test_tcl_diameter_that_rounds_to_zero_is_refused(app):
+    with pytest.raises(Exception, match='rounds to 0'):
+        tcl_isolate(app, 'g', '-dia', '0.00004')
+
+
+def test_typed_text_that_rounds_to_the_stored_diameter_is_restored(tool_isolation_vbit_dia):
+    tool = tool_isolation_vbit_dia
+    tool.default_data = v_data(shape=0)
+    tool.on_tool_default_add(dia=0.5)
+    row = select_uid(tool, 1)
+    tool.ui.tools_table.item(row, 1).setText('0.50004')
+    assert tool.iso_tools[1]['tooldia'] == 0.5
+    assert tool.ui.tools_table.item(row, 1).text() == '0.5'

@@ -8941,9 +8941,33 @@ def pass_covers_area(envelope, area):
     return bool(polygons) and shapely.covers(unary_union(polygons), area)
 
 
+_FACTORY_WARNED = set()
+
+
+def factory_fallback(key, factory=None):
+    """
+    The last step of the option chain (project options, Preferences, factory value): the factory value of a key that is
+    in neither the options nor the Preferences. Warns once per key and session. Returns None for a key that the
+    factory does not know.
+
+    :param key:     the option key
+    :param factory: the factory table to read (None: AppDefaults.factory_defaults)
+    """
+    if factory is None:
+        from defaults import AppDefaults
+        factory = AppDefaults.factory_defaults
+    value = factory.get(key)
+    if key in factory and key not in _FACTORY_WARNED:
+        _FACTORY_WARNED.add(key)
+        log.warning("The key '%s' is missing from the project options and the Preferences, using its factory value",
+                    key)
+    return value
+
+
 def app_option(app, key, fallback=None, *, units=None, copy_factory=False):
     """
-    Look up an option: app.options first, then app.defaults, then the factory defaults, then ``fallback``.
+    Look up an option: app.options (the project) first, then app.defaults (the Preferences), then the factory value as
+    the last fallback (a warning, once per key), then ``fallback``.
 
     Shared by Geometry._app_option and FlatCAMObj._app_option.
     """
@@ -8961,9 +8985,9 @@ def app_option(app, key, fallback=None, *, units=None, copy_factory=False):
             if factory is None:
                 from defaults import AppDefaults
                 factory = AppDefaults.factory_defaults
-            value = factory.get(key, missing)
-            if value is missing:
+            if key not in factory:
                 return fallback
+            value = factory_fallback(key, factory)
             if copy_factory:
                 value = deepcopy(value)
     if value is None or isinstance(value, bool) or isinstance(value, str) and not value:
@@ -9326,7 +9350,7 @@ def object_circle_steps(options, kind, radius, units='MM') -> int:
     - 'adaptive' mode: the steps that keep the circle within "<kind>_circle_tolerance" (micrometers),
     - 'fixed' mode: "<kind>_circle_steps" for every circle.
 
-    :param options: the application options (app.options); a key that is missing takes its factory default
+    :param options: the application options (app.options); a key that is missing takes its factory value (last fallback, warned once)
     :param kind:    'gerber', 'excellon' or 'geometry'
     :param radius:  the radius of the circle (for a buffer: the buffer distance), in "units"
     :param units:   'MM' or 'IN', the units of the radius
@@ -9342,8 +9366,7 @@ def object_circle_steps(options, kind, radius, units='MM') -> int:
             value = options.get(key, missing)
             if value is not missing:
                 return value
-        from defaults import AppDefaults
-        return AppDefaults.factory_defaults.get(key)
+        return factory_fallback(key)
 
     if option('%s_circle_steps_mode' % kind) != 'adaptive':
         return int(option('%s_circle_steps' % kind))

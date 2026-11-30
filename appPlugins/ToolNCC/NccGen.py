@@ -24,7 +24,7 @@ from appPlugins.Common.clearing import regions
 from appPlugins.Common.clearing.job import (
     ClearingJob, MainThreadCall, NCC_GUI, NCC_TCL, clear_temp_shapes, stock_is_left)
 from appPlugins.Common.clearing.params import (
-    clearing_diameter, project_tool_data, selected_specs,
+    clearing_diameter, duplicate_row, project_tool_data, selected_specs,
     JobSpec, SourceSnapshot, copy_geometry, distinct_zones, freeze_options, object_zones, tool_spec,
     tool_direction)
 from appObjects.ProjectContext import unique_name
@@ -119,7 +119,7 @@ class NccGen:
         return self.parent_tool.ncc_tools
 
     def _option(self, key, fallback=None):
-        """The option of the project, else the application default, else the factory default, else fallback."""
+        """The option of the project, else the application default, else fallback (app_option decides the rest)."""
         return app_option(self.app, key, fallback)
 
     def _circle_steps_for(self, kind, radius=None):
@@ -591,7 +591,9 @@ class NccGen:
         tools = NccModel.copy_tools(tools)
         if mill_data:
             for value in tools.values():
-                value['data'] = {**mill_data, **value['data']}
+                # a Tools DB row owns its Cut Z and V-tip; any other row takes the NCC options read at job time
+                value['data'] = ({**mill_data, **value['data']} if value['data'].get('tools_ncc_db_row')
+                                 else {**value['data'], **mill_data})
         for value in tools.values():
             value['data'] = project_tool_data(value['data'])
             # the G-code keeps the cut direction of the clearing: no reversal of a path
@@ -877,7 +879,10 @@ class NccGen:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
                 continue
             data.update(tooldia=tool_dia, tools_ncc_operation=operation)
-            rows[uid] = {'tooldia': tool_dia, 'data': data, 'solid_geometry': []}
+            row = {'tooldia': tool_dia, 'data': data, 'solid_geometry': []}
+            if duplicate_row(self.app, rows, row):
+                continue  # a repeated size with the same settings is one tool
+            rows[uid] = row
         return rows
 
     def resolve_tcl_job(

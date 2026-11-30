@@ -76,18 +76,9 @@ PICK_TOLERANCE_PX = 5
 
 def _gerber_editor_tolerance(app):
     units = app.options.get('units') or project_units(app)
-    missing = object()
-    tolerance = app_option(app, 'global_tolerance', missing, units=units)
-    if tolerance is not missing:
-        return tolerance
+    return app_option(app, 'global_tolerance', units=units)
 
-    # An unlinked editor can have neither project options nor a defaults object for this key.
-    from appCommon.units_registry import unit_factor
-    from defaults import AppDefaults
 
-    tolerance = AppDefaults.factory_defaults['global_tolerance']
-    factor = unit_factor('MM', units)
-    return tolerance if factor is None else tolerance * factor
 CLICK_DRAG_THRESHOLD_PX = 5
 # the property of the actions that the Gerber editor adds to the app menu, to remove them when the editor is rebuilt
 EDITOR_ACTION_PROPERTY = 'grb_editor_action'

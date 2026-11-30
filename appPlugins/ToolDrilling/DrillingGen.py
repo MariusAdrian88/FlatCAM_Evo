@@ -9,7 +9,8 @@ from shapely import LineString
 from shapely.ops import unary_union
 
 from camlib import app_option
-from appParsers.ParseExcellon import fuse_tool_records
+from appParsers.ParseExcellon import (fuse_tool_records, hole_ids, drop_duplicate_holes, overlapping_holes,
+                                      duplicate_conflicts_message)
 from appParsers.gerber_attributes import merge_to_table
 import appTranslation as fcTranslate
 
@@ -19,8 +20,8 @@ if '_' not in builtins.__dict__:
 
 
 def merge_same_diameter_tools(tools):
-    """Group equal operations using full physical precision for a machine job."""
-    return fuse_tool_records(tools, units='IN', decimals=6)
+    """Tools with the same diameter (full float precision) and the same settings become one; the others stay."""
+    return fuse_tool_records(tools, units='MM', decimals=6, full_precision=True)
 
 
 def next_tool_id(tools):
@@ -79,8 +80,46 @@ def tool_setting_problems(data, laser):
     return problems
 
 
-def merge_object_tools(main_tools, extra_tools_list, main_to_table=None, extra_to_tables=None):
-    """Return job-local operations and the shared table that resolves their per-hole TO ids."""
+def job_duplicate_messages(tools, *, units, decimals, to_table=None, tool_ids=None, overlaps=False):
+    """
+    Drill every hole once: the duplicate holes (same position and diameter, also inside one object) are removed from the
+    tool records of `tools` (the first one stays, see drop_duplicate_holes). With `overlaps` the drills that overlap
+    another drill without being a duplicate (the centers are closer than the sum of the radii) are listed too: they
+    are kept, a slot can need them.
+
+    :return: the warnings for the user: the duplicates that had other values, the overlapping drills
+    """
+    __, dropped = drop_duplicate_holes(tools, units=units, decimals=decimals, to_table=to_table, tool_ids=tool_ids)
+    messages = []
+    if dropped:
+        messages.append(duplicate_conflicts_message(
+            _("A hole that is in the job more than once is drilled once, the values of the first one are kept; "
+              "dropped"), dropped, decimals))
+    if overlaps:
+        drills = []
+        for tool_id, tool in tools.items():
+            if tool_ids is not None and tool_id not in tool_ids:
+                continue
+            try:
+                radius = float(tool.get('tooldia')) / 2.0
+            except (TypeError, ValueError):
+                continue
+            drills += [(p.x, p.y, radius, None) for p in tool.get('drills') or []]
+        found = overlapping_holes(drills, decimals, across_sources=False)
+        if found:
+            where = ", ".join("(%.*f, %.*f)" % (decimals, x, decimals, y) for x, y in found[:5])
+            messages.append("%s: %d. %s: %s%s" % (
+                _("Drills that overlap another drill (kept, check them)"), len(found), _("First"), where,
+                " ..." if len(found) > 5 else ""))
+    return messages
+
+
+def merge_object_tools(main_tools, extra_tools_list, main_to_table=None, extra_to_tables=None, *,
+                       units='MM', decimals=4, messages=None):
+    """
+    Return job-local operations and the shared table that resolves their per-hole TO ids. A hole that is in more than
+    one object (or twice in one) is kept once; the warnings about the copies with other values are added to `messages`.
+    """
     table = {}
     combined = {}
     tables = [main_to_table, *(extra_to_tables if extra_to_tables is not None else [None] * len(extra_tools_list))]
@@ -93,6 +132,9 @@ def merge_object_tools(main_tools, extra_tools_list, main_to_table=None, extra_t
                     record[key] = [mapping.get(int(i), 0) for i in record[key]]
             combined[number if index == 0 else next_tool_id(combined)] = record
     merged = merge_same_diameter_tools(combined)
+    found = job_duplicate_messages(merged, units=units, decimals=decimals, to_table=table)
+    if messages is not None:
+        messages.extend(found)
 
     # the tools of the extra objects that stay get the next free ids one after the other (no gaps)
     result = {tool_id: tool for tool_id, tool in merged.items() if tool_id in main_tools}
@@ -168,7 +210,7 @@ def create_drill_points(selected_tools, selected_sorted_tools, excellon_tools,
 
         tool_points = list(tl_dict.get('drills') or [])
         if point_ids is not None:
-            point_ids[tool_key] = list(tl_dict.get('drills_to') or [0] * len(tool_points))
+            point_ids[tool_key] = list(hole_ids(tl_dict, 'drills') or [0] * len(tool_points))
 
         data = tl_dict.get('data') or {}
         if data.get('tools_drill_drill_slots') and tl_dict.get('slots'):
@@ -180,7 +222,7 @@ def create_drill_points(selected_tools, selected_sorted_tools, excellon_tools,
                 converted = slot_processor(slot=slot, overlap=spacing, add_last_pt=last_pt)
                 tool_points += converted
                 if point_ids is not None:
-                    ids = tl_dict.get('slots_to')
+                    ids = hole_ids(tl_dict, 'slots')
                     point_ids[tool_key].extend([ids[index] if ids else 0] * len(converted))
 
         if tool_points:

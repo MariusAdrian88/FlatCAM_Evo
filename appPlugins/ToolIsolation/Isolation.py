@@ -1213,8 +1213,9 @@ class ToolIsolation(Geometry, AppTool):
                 except Exception as e:
                     self.app.log.error("ToolIsolation.storage_to_form() --> %s" % str(e))
                     pass
-            elif form_key in ('tools_iso_voronoi_spacing', 'tools_iso_strategy', 'tools_iso_voronoi_pads'):
-                self.form_fields[form_key].set_value(self._app_option(form_key))
+            elif form_key in IsolationGen.OLD_TOOL_VALUES:
+                # an old tool without these keys: show what generation uses for it, not the live preferences
+                self.form_fields[form_key].set_value(IsolationGen.OLD_TOOL_VALUES[form_key])
 
     def form_to_storage(self):
         if self.ui.tools_table.rowCount() == 0:
@@ -1796,7 +1797,7 @@ class ToolIsolation(Geometry, AppTool):
             self.build_ui()
             return
         if new_tool_dia == current['tooldia']:
-            self.ui_connect()
+            self.build_ui()  # the cell shows the stored value, not the typed text
             return
         candidate = dict(current, tooldia=new_tool_dia, data=dict(current['data'], tools_iso_tooldia=new_tool_dia))
         if self._duplicate(candidate, except_uid=editeduid):

@@ -530,6 +530,24 @@ def test_merge_same_diameter_tools_compares_physical_diameter():
     assert [(p.x, p.y) for p in merged[1]['drills']] == [(0, 0), (1, 1)]
 
 
+def test_merge_same_diameter_tools_keeps_a_tool_without_a_numeric_diameter():
+    tools = {1: tool_dict(0.8, [(0, 0)]), 2: tool_dict(0.8, [(1, 1)]), 3: tool_dict(0.8, [(2, 2)])}
+    tools[3]['tooldia'] = None
+    merged = DrillingGen.merge_same_diameter_tools(tools)
+    assert sorted(merged) == [1, 3] and merged[3]['tooldia'] is None
+    assert len(merged[1]['drills']) == 2 and len(tools[1]['drills']) == 1
+
+
+def test_drill_points_ignore_hole_ids_not_in_step_with_the_holes():
+    tool = tool_dict(0.8, [(0, 0), (5, 5)], slots=[((10, 0), (12, 0)), ((20, 0), (22, 0))], tools_drill_drill_slots=True)
+    tool['drills_to'] = [4]
+    tool['slots_to'] = [7]
+    ids = {}
+    points = DrillingGen.create_drill_points({1}, {1: 0.8}, {1: tool}, drill_overlap=0.0, add_last_pt=True,
+                                             point_ids=ids)
+    assert len(ids[1]) == len(points[1]) and set(ids[1]) == {0}
+
+
 def test_tool_identity_diameters_and_table_precision():
     from appCommon.tool_diameter import same_tool_diameter, table_diameter
 
@@ -605,6 +623,70 @@ def test_tcl_multi_object_job_resolves_each_sources_hole_ids(fc):
     assert [table.get(i) for i in tool['drills_to']] == [{'.C': ['R1']}, None, {'.C': ['R2']}, None]
     assert [table[i] for i in tool['slots_to']] == [{'.C': ['R1']}, {'.C': ['R2']}]
     assert [(obj.tools, obj.to_attributes) for obj in sources] == before
+
+
+def tcl_excellon(fc, name, tools, to_attributes=None):
+    def initialize(obj, _app):
+        obj.tools = tools
+        if to_attributes:
+            obj.to_attributes = to_attributes
+        obj.create_geometry()
+    return fc.app_obj.new_object('excellon', name, initialize, plot=False)
+
+
+def tcl_job(fc, name, extra=None):
+    """Run drillcncjob on an Excellon object; return (the drilled (x, y) in G-code order, the messages shown)."""
+    messages = []
+    fc.inform.connect(messages.append)
+    try:
+        args = {'name': name, 'pp': 'default', 'toolchange': True, 'outname': name + '_cnc'}
+        if extra:
+            args['objects'] = extra
+        TclCommandDrillcncjob(fc).execute(args, [])
+    finally:
+        fc.inform.disconnect(messages.append)
+    return drilled_positions(fc.collection.get_by_name(name + '_cnc').source_file), messages
+
+
+def test_tcl_job_drills_a_hole_of_two_objects_once_and_the_first_attributes_win(fc):
+    first, second = tool_dict(.8, [(1, 1), (2, 2)]), tool_dict(.8, [(2, 2), (3, 3)])
+    first['drills_to'], second['drills_to'] = [1, 2], [1, 0]
+    tcl_excellon(fc, 'dup_a', {1: first}, {1: {'.C': ['R1']}, 2: {'.C': ['R1x']}})
+    tcl_excellon(fc, 'dup_b', {1: second}, {1: {'.C': ['R2']}})
+    positions, messages = tcl_job(fc, 'dup_a', 'dup_b')
+    assert sorted(positions) == [(1, 1), (2, 2), (3, 3)]
+    job = fc.collection.get_by_name('dup_a_cnc')
+    tool, = job.exc_tools.values()
+    assert sorted(str(job.to_attributes.get(i)) for i in tool['drills_to']) == sorted(
+        ["{'.C': ['R1']}", "{'.C': ['R1x']}", 'None'])
+    assert any('R2' in m for m in messages)
+
+def test_tcl_job_drills_a_hole_of_tools_with_other_settings_once_also_in_one_object(fc):
+    tcl_excellon(fc, 'dup_one', {1: tool_dict(.8, [(1, 1), (2, 2)], tools_drill_cutz=-1.0),
+                                 2: tool_dict(.8, [(2, 2), (3, 3)], tools_drill_cutz=-2.0)})
+    positions, messages = tcl_job(fc, 'dup_one')
+    assert sorted(positions) == [(1, 1), (2, 2), (3, 3)]
+    assert any('tools_drill_cutz: -2.0' in m for m in messages)
+
+
+def test_tcl_job_keeps_partially_overlapping_drills_and_warns(fc):
+    tcl_excellon(fc, 'dup_part', {1: tool_dict(1.0, [(0, 0), (0.9, 0)])})
+    positions, messages = tcl_job(fc, 'dup_part')
+    assert sorted(positions) == [(0, 0), (0.9, 0)]
+    assert any('(0.9000, 0.0000)' in m for m in messages)
+
+
+def test_plugin_job_drills_a_hole_of_two_tools_once(fc, plugin, monkeypatch):
+    open_plugin(fc, plugin, 'dup_plugin', selected=[1, 9], tools_drill_toolchange=False,
+                tools_drill_drill_slots=False)
+    plugin.excellon_tools[9] = deepcopy(plugin.excellon_tools[1])
+    plugin.excellon_tools[9]['data']['tools_drill_cutz'] = -2.2
+    plugin.excellon_tools[9]['drills'].append(Point(77, 88))
+    plugin.excellon_tools[9]['drills_to'] = [0] * len(plugin.excellon_tools[9]['drills'])
+    job, messages = generate(fc, plugin, monkeypatch)
+    positions = drilled_positions(job.gcode)
+    assert len(positions) == len(set(positions)) == len(plugin.excellon_tools[1]['drills']) + 1
+    assert any('tools_drill_cutz: -2.2' in m for m in messages)
 
 
 def test_bulk_metric_drill_loads_converted_cut_depth(tmp_path):

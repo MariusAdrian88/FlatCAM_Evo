@@ -366,7 +366,7 @@ def test_equal_size_library_rows_keep_selected_cut_depth(boards, qapp, tmp_path,
     from PyQt6.QtCore import Qt
     target = 5 if kind == 'ncc' else 4
     overlap = 'tools_%s_overlap' % kind
-    panel = Plugin(qapp, tmp_path, kind, boards['mixed'], [.8], options={overlap: 37.25})
+    panel = Plugin(qapp, tmp_path, kind, boards['mixed'], [.8], options={overlap: 37.25, 'tools_ncc_cutz': -.1})
     try:
         rows = panel.tools
         rows[1]['data']['tools_mill_cutz'] = -.1
@@ -416,6 +416,20 @@ def test_equal_size_library_rows_keep_selected_cut_depth(boards, qapp, tmp_path,
         panel.close()
 
 
+def test_ncc_default_row_uses_cut_z_option_at_job_time(boards, qapp, tmp_path):
+    panel = Plugin(qapp, tmp_path, 'ncc', boards['mixed'], [.8])
+    try:
+        panel.app.options['tools_ncc_cutz'] = -.05
+        panel.tool.on_tool_add(custom_dia=.4)
+        panel.app.options['tools_ncc_cutz'] = -.1
+        panel.tool.ui.tools_table.selectAll()
+        run_ncc_click(panel, margin=2)
+        out = panel.result().tools
+        assert out and {t['data']['tools_mill_cutz'] for t in out.values()} == {-.1}
+    finally:
+        panel.close()
+
+
 @pytest.mark.parametrize('kind', ['ncc', 'paint'])
 @pytest.mark.parametrize('entry', ['tcl', 'gui'])
 def test_saved_tool_data_uses_live_project_options(boards, qapp, tmp_path, kind, entry):
@@ -449,8 +463,6 @@ def test_saved_tool_data_uses_live_project_options(boards, qapp, tmp_path, kind,
                 panel.tool.ui.select_method_combo.set_value(0)
                 panel.tool.gen.on_paint_button_click()
             else:
-                row, = panel.tool.ncc_tools.values()
-                row['data']['tools_mill_cutz'] = -0.17
                 run_ncc_click(panel, margin=2)
         elif kind == 'paint':
             panel.app.paint_tool = panel.tool
@@ -466,7 +478,7 @@ def test_saved_tool_data_uses_live_project_options(boards, qapp, tmp_path, kind,
         assert tool['data'][overlap] == 37.25
         assert private.keys().isdisjoint(tool['data'])
         if kind == 'ncc':
-            expected_depth = -0.17 if entry == 'gui' else -0.05
+            expected_depth = -0.05  # the NCC Cut Z, not the Milling one
             generated, = project.collection.objects[geometry['obj_options']['name']].tools.values()
             assert tool['data']['tools_mill_cutz'] == expected_depth
             assert generated['data']['tools_mill_cutz'] == expected_depth

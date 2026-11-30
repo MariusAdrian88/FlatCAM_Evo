@@ -20,8 +20,8 @@ def dxf_to_shapes(doc, text_mode='stroke', options=None, kind='geometry'):
     :param doc:         ezdxf Document
     :param text_mode:   'stroke', 'outline' or 'none' for TEXT, ATTRIB and MTEXT;
                         anything else logs a warning and acts as 'stroke'
-    :param options:     application options for the circle steps (POINT disks, filled circles); None = the factory
-                        defaults
+    :param options:     application options for the circle steps (POINT disks, filled circles); the caller passes the live options; without
+                        them the factory value is the last fallback of the option chain
     :param kind:        'gerber' or 'geometry': whose circle preferences are used
     :return:            flat list of Shapely geometries; a bad entity is skipped
     """

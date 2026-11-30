@@ -186,6 +186,12 @@ def test_equal_diameters_are_merged_only_on_request():
     merged.parse_lines(text.splitlines(keepends=True))
     assert dump(merged) == {1: (1.0, [(1, 1), (2, 2)], [((3, 3), (4, 3))]), 3: (0.5, [(9, 9)], [])}
 
+    # the merged tool keeps the raw diameter of its first tool; the rounding is only the key of the group
+    raw = Excellon(make_app_0b())
+    raw.merge_equal_tools = True
+    raw.parse_lines("M48\nMETRIC\nT1C0.8000006\nT2C0.8000007\n%\nT1\nX1.0Y1.0\nT2\nX2.0Y2.0\nM30\n".splitlines(True))
+    assert list(raw.tools) == [1] and raw.tools[1]["tooldia"] == 0.8000006 and len(raw.tools[1]['drills']) == 2
+
 
 def test_hole_and_slot_circles_follow_the_circle_preference(subtests):
     for mode in ('fixed', 'adaptive'):
@@ -441,10 +447,70 @@ class TestJoinDuplicateCheck:
         assert placed(join(app, [a, overlap], inform=inform)) == [(1.0, 0, 0), (1.0, 0.9, 0)]
         assert inform.called
 
-    def test_duplicates_inside_one_source_are_kept(self, app):
+    def test_duplicates_inside_one_source_are_drilled_once(self, app):
         a = make_exc(app, 'a', [(1.0, [(0, 0), (0, 0)], [], DATA_A)])
         b = make_exc(app, 'b', [(1.0, [(5, 0)], [], DATA_A)])
-        assert placed(join(app, [a, b])) == [(1.0, 0, 0), (1.0, 0, 0), (1.0, 5, 0)]
+        assert placed(join(app, [a, b])) == [(1.0, 0, 0), (1.0, 5, 0)]
+
+    def test_the_joined_diameters_are_the_table_diameters_in_mm(self, app):
+        a = make_exc(app, 'a', [(0.30000000000000004, [(0, 0)], [], DATA_A), (1.0, [(1, 0)], [], DATA_A),
+                                (0.12345, [(2, 0)], [], DATA_A)])
+        b = make_exc(app, 'b', [(1.00004, [(5, 0)], [], DATA_A)])
+        assert [t['tooldia'] for t in join(app, [a, b]).tools.values()] == [0.3, 1.0, 0.1235]
+
+
+class TestJoinDuplicateHoleRule:
+    """A hole at the same place with the same diameter is drilled once: the first source wins, the user is told."""
+
+    def with_ids(self, obj, ident, comp):
+        obj.tools[1]['drills_to'] = [ident] * len(obj.tools[1]['drills'])
+        obj.to_attributes = {ident: {'.C': [comp]}}
+        return obj
+
+    def state_at(self, final, xy):
+        from appParsers.ParseExcellon import hole_ids, to_state
+        found = [to_state(final.to_attributes, i) for t in final.tools.values()
+                 for p, i in zip(t['drills'], hole_ids(t, 'drills')) if (p.x, p.y) == xy]
+        assert len(found) == 1
+        return found[0]
+
+    def test_other_attributes_first_source_wins_and_the_user_is_told(self, app):
+        a = self.with_ids(make_exc(app, 'a', [(1.0, [(1, 1)], [], DATA_A)]), 1, 'R1')
+        b = self.with_ids(make_exc(app, 'b', [(1.0, [(1, 1), (5, 5)], [], DATA_A)]), 1, 'R2')
+        inform = Mock()
+        final = join(app, [a, b], inform=inform)
+        assert placed(final) == [(1.0, 1, 1), (1.0, 5, 5)]
+        assert self.state_at(final, (1, 1)) == {'.C': ['R1']}
+        told = [c.args[0] for c in inform.call_args_list if 'WARNING' in c.args[0]]
+        assert len(told) == 1 and '(1.0000, 1.0000)' in told[0] and 'R2' in told[0]
+
+    def test_a_copy_without_attributes_takes_the_ones_of_the_other_copy(self, app):
+        a = make_exc(app, 'a', [(1.0, [(1, 1)], [], DATA_A)])
+        b = self.with_ids(make_exc(app, 'b', [(1.0, [(1, 1)], [], DATA_A)]), 1, 'R2')
+        inform = Mock()
+        final = join(app, [a, b], inform=inform)
+        assert placed(final) == [(1.0, 1, 1)]
+        assert self.state_at(final, (1, 1)) == {'.C': ['R2']}
+        assert not any('WARNING' in c.args[0] for c in inform.call_args_list)
+
+    def test_plated_against_non_plated_first_wins_and_the_warning_names_it(self, app):
+        a = make_exc(app, 'a', [(1.0, [(1, 1)], [], DATA_A)])
+        b = make_exc(app, 'b', [(1.0, [(1, 1)], [], DATA_A)])
+        a.tools[1]['plated'], b.tools[1]['plated'] = True, False
+        inform = Mock()
+        final = join(app, [a, b], inform=inform)
+        assert len(final.tools) == 1 and placed(final) == [(1.0, 1, 1)] and final.tools[1]['plated'] is True
+        told = [c.args[0] for c in inform.call_args_list if 'WARNING' in c.args[0]]
+        assert len(told) == 1 and 'plated: False' in told[0]
+
+    def test_other_machining_data_keeps_the_hole_in_the_first_sources_tool(self, app):
+        a = make_exc(app, 'a', [(1.0, [(1, 1)], [], DATA_A)])
+        b = make_exc(app, 'b', [(1.0, [(1, 1), (5, 5)], [], DATA_B)])
+        inform = Mock()
+        final = join(app, [a, b], inform=inform)
+        assert len(final.tools) == 2
+        assert pts(final.tools[1]['drills']) == [(1, 1)] and pts(final.tools[2]['drills']) == [(5, 5)]
+        assert any('tools_drill_cutz: -2.4' in c.args[0] for c in inform.call_args_list)
 
 
 class TestJoinKeepsHoleAttributes:
@@ -987,6 +1053,12 @@ def test_join_and_parse_group_tools_by_physical_diameter():
     assert exact.tool(thicker) is not exact.tool(thin)
     assert len(exact.tools) == 2
     assert exact.tools[1]['tooldia'] == thin
+
+    # a measured hole diameter is rounded before the grouping, also in inches (vertex rounding of 1e-6)
+    measured = HoleTools(4, units='IN')
+    for i in range(30):
+        measured.shape(Point(i, 0).buffer(0.0157480 + (i % 3) * 1e-6, 32))
+    assert [(t['tooldia'], len(t['drills'])) for t in measured.tools.values()] == [(0.0315, 30)]
 
     from appHandlers.appJoinConvert import join_sources
 

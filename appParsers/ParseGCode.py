@@ -2224,7 +2224,7 @@ def gcode_modal_state(text, units=None, inverse=False):
     return units, inverse
 
 
-def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, state=None, *, expressions='refuse'):
+def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, state=None, *, expressions='keep'):
     """
     Converts the G-code text to other units: every length word (X Y Z I J K R F and the Q of the canned cycles) is
     multiplied by the factor and G20/G21 is set to the new units. Comments and line endings are kept as they are.
@@ -2241,7 +2241,8 @@ def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, 
     :param decimals:        decimals of the rewritten coordinates and the other distance words
     :param feed_decimals:   decimals of the feed word F; None uses the same decimals as the other words
     :param state:           optional {'units': 'MM'/'IN' or None, 'inverse': bool}; read at the start, updated at the end
-    :param expressions:     'keep' rewrites numeric words as before; 'refuse' rejects expressions outside comments
+    :param expressions:     'keep' (default) rewrites the numeric words per word, as before; 'refuse' rejects
+                            expressions outside comments (the exact project conversion passes it explicitly)
     :return:                the new text
     """
     if expressions not in ('keep', 'refuse'):

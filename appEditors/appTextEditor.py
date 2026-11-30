@@ -7,7 +7,7 @@
 
 from PyQt6 import QtPrintSupport, QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCFileSaveDialog, FCTextAreaExtended, FCButton
-from camlib import app_option
+from camlib import app_option, factory_fallback
 
 from appEditors.text_editor.code_edit import CodeEdit
 from appEditors.text_editor.find_bar import FindBar
@@ -32,14 +32,14 @@ fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
-# factory values of the text_editor_* preferences (used when the app has no such option, e.g. a stub app)
-EDITOR_DEFAULTS = {
-    'text_editor_font_family': '',
-    'text_editor_font_size': 10,
-    'text_editor_wrap': False,
-    'text_editor_show_whitespace': False,
-    'text_editor_minimap': False,
-    'text_editor_tab_width': 4,
+# the type of each text_editor_* preference; a value of another type takes the factory value
+EDITOR_OPTION_TYPES = {
+    'text_editor_font_family': str,
+    'text_editor_font_size': int,
+    'text_editor_wrap': bool,
+    'text_editor_show_whitespace': bool,
+    'text_editor_minimap': bool,
+    'text_editor_tab_width': int,
 }
 
 
@@ -254,17 +254,13 @@ class AppTextEditor(QtWidgets.QWidget):
         self.code_edited = ''
 
     def _option(self, key):
-        """A text_editor_* preference; the factory value when the app has no usable one."""
-        default = EDITOR_DEFAULTS[key]
-        try:
-            value = self.app.options.get(key, None)
-        except AttributeError:
-            return default
-        if isinstance(default, bool):
-            return value if isinstance(value, bool) else default
-        if isinstance(default, int):
-            return value if isinstance(value, int) and not isinstance(value, bool) else default
-        return value if isinstance(value, str) else default
+        """A text_editor_* preference: the project options, then the Preferences, then the factory value (also for a
+        value of the wrong type)."""
+        value = app_option(self.app, key)
+        kind = EDITOR_OPTION_TYPES[key]
+        if isinstance(value, kind) and (kind is bool or not isinstance(value, bool)):
+            return value
+        return factory_fallback(key)
 
     def _tcl_keywords(self):
         """The words that the Tcl lexer colors (a stub app may have none); the auto-completer has more words."""

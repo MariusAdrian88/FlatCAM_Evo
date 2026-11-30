@@ -174,7 +174,7 @@ class IsoUI:
         self.new_tooldia_entry = FCDoubleSpinner(callback=self.confirmation_message)
         def set_length_precision(entry):
             if getattr(app, 'app_units', None) == 'IN':
-                entry.set_entry_precision(max(12, self.decimals))
+                entry.set_entry_precision(16)
             else:
                 entry.set_precision(self.decimals)
 

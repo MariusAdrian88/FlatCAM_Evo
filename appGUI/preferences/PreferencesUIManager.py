@@ -5,6 +5,7 @@ from PyQt6.QtCore import QSettings
 import os
 import re
 
+from camlib import factory_fallback
 from defaults import AppDefaults, is_project_key
 from appCommon.units_registry import CONDITIONAL, convert_options
 from appGUI.GUIElements import FCMessageBox
@@ -992,13 +993,13 @@ class PreferencesUIManager(QtCore.QObject):
         })
 
     def _pref(self, key, source=None):
-        """Read from the applicable form scope, then the loaded and factory preferences."""
+        """Read from the applicable form scope, then the loaded preferences, then the factory value (warned once)."""
         storage = self._source(key) if source is None else source
         if key in storage:
             return storage[key]
         if key in self.defaults:
             return self.defaults[key]
-        return self.defaults.factory_defaults.get(key)
+        return factory_fallback(key, self.defaults.factory_defaults)
 
     def _source(self, key):
         """Return the storage that the Preferences form shows for this key."""

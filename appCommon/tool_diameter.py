@@ -40,6 +40,8 @@ def tool_properties(record):
 
     properties = {'plated': record.get('plated'), 'attributes': record.get('attributes')}
     for key, value in record.get('data', {}).items():
+        if isinstance(key, str) and key.endswith('_tooldia'):
+            continue  # per-row diameter copies go stale; the diameter is compared separately
         if key in ('seg_x', 'seg_y') or (isinstance(key, str) and key.startswith('tools_') and is_project_key(key)):
             properties[key] = value
     return properties

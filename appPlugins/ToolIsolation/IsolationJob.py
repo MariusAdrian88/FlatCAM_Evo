@@ -28,7 +28,7 @@ if '_' not in builtins.__dict__:
 
 
 def _pref(app, key):
-    """A preference as a run starts: the options, then the app defaults, then the factory defaults."""
+    """A preference as a run starts: the project options, then the Preferences (app.defaults), then the factory value."""
     return app_option(app, key)
 
 
@@ -318,9 +318,9 @@ class IsolationJob:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The isolation strategy must be Offset or Voronoi."))
                 return 'fail'
             voronoi_spacing = args['voronoi_spacing'] if args.get('voronoi_spacing') is not None else \
-                tool_data.get('tools_iso_voronoi_spacing', 0.05)
+                tool_data.get('tools_iso_voronoi_spacing', IsolationGen.OLD_TOOL_VORONOI_SPACING)
             pad_isolation = args['pad_isolation'] if args.get('pad_isolation') is not None else \
-                tool_data.get('tools_iso_voronoi_pads', False)
+                tool_data.get('tools_iso_voronoi_pads', IsolationGen.OLD_TOOL_VORONOI_PADS)
             run_tool['data'].update({
                 "tools_iso_rest": use_rest,
                 "tools_iso_combine_passes": use_combine,
@@ -539,7 +539,7 @@ class IsolationJob:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "The Voronoi strategy needs Full isolation; exteriors or interiors alone are not supported."))
                 return 'fail'
-            tool_spacing = float(spacing if spacing is not None else tool_data.get('tools_iso_voronoi_spacing', 0.05))
+            tool_spacing = float(spacing if spacing is not None else tool_data.get('tools_iso_voronoi_spacing', IsolationGen.OLD_TOOL_VORONOI_SPACING))
             tool_dia = float(tools_storage[tool]['tooldia'])
             tool_shape = tool_data.get('tools_mill_tool_shape')
             if tool_shape in (IsolationGen.V_SHAPE_INDEX, 'V', 'v'):
@@ -566,7 +566,7 @@ class IsolationJob:
                         (tool_spacing, gen_report['spacing'], self.units)))
                     tool_spacing = gen_report['spacing']
                 pad_report = None
-                if tool_data.get('tools_iso_voronoi_pads', False):
+                if tool_data.get('tools_iso_voronoi_pads', IsolationGen.OLD_TOOL_VORONOI_PADS):
                     paths, pad_report = IsolationGen.voronoi_pad_isolation(
                         paths, iso_obj, tool_boundary, tool_dia, coord_decimals=coord_decimals,
                         abort=lambda: self.app.abort_flag, isolation_area=boundary)

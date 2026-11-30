@@ -503,15 +503,24 @@ class EditorChecks(DatabaseCase):
         source['8']['data']['seg_y'] = 'abc'
         source['10'] = record(1)
         source['10']['data']['seg_x'] = 10 ** 400
+        source['11'] = record(1)
+        source['11']['data'].update(seg_x='nan', seg_y='inf')
         for suffix in ('.json', '.sqlite3'):
             with self.subTest(suffix=suffix):
                 path = self.path.with_suffix(suffix)
                 appDatabase.write_tools_database(path, source, units='MM')
                 skipped = {}
-                loaded = load_tools_database(path, self.app.options, units='IN', skipped=skipped)
-                self.assertEqual({'7', '8', '9'}, set(loaded))
-                self.assertEqual('abc', loaded['8']['data']['seg_y'])
-                self.assertIn('seg_x', skipped['10'])
+                warnings = []
+                loaded = load_tools_database(path, self.app.options, units='IN', skipped=skipped,
+                                             warnings=warnings)
+                # an invalid segment length keeps the record and means no segmentation
+                self.assertEqual({'7', '8', '9', '10', '11'}, set(loaded))
+                self.assertFalse(skipped)
+                self.assertEqual(0, loaded['8']['data']['seg_y'])
+                self.assertEqual(0, loaded['10']['data']['seg_x'])
+                self.assertEqual((0, 0), (loaded['11']['data']['seg_x'], loaded['11']['data']['seg_y']))
+                self.assertEqual(4, len(warnings))
+                self.assertTrue(any('seg_y' in text and 'abc' in text for text in warnings))
                 self.assertAlmostEqual(0.5, loaded['7']['data']['seg_x'])
                 self.assertAlmostEqual(1, loaded['7']['data']['seg_y'])
 

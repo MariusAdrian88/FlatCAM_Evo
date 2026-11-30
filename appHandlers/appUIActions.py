@@ -72,7 +72,7 @@ class AppUIActions(QtCore.QObject):
         self.ui = app.ui
 
     def _pref(self, key):
-        """Return an application preference with its factory-default fallback."""
+        """Return an option or Preference (app_option: the project options, then the Preferences, then the factory value)."""
         from camlib import app_option
         return app_option(self, key)
 

@@ -126,8 +126,12 @@ def _validate_database_option(value, default, field):
     return value
 
 
-def normalize_tools_database(records, defaults, skipped=None):
-    """Raise on the first bad record, or, with a ``skipped`` dictionary, leave it out and store the reason."""
+def normalize_tools_database(records, defaults, skipped=None, warnings=None):
+    """Raise on the first bad record, or, with a ``skipped`` dictionary, leave it out and store the reason.
+
+    A repaired field (an invalid segment length becomes 0) keeps the record; with a ``warnings`` list the
+    message that names the tool and the field is appended to it.
+    """
     if not isinstance(records, dict):
         raise ValueError('Tools DB root: expected a dictionary')
 
@@ -236,14 +240,20 @@ def normalize_tools_database(records, defaults, skipped=None):
 
             for key in SEGMENT_LENGTHS:
                 if key in data:
-                    if isinstance(data[key], str):
-                        try:
-                            float(data[key])
-                        except ValueError:
-                            continue  # Legacy text is not a length.
-                    elif not isinstance(data[key], (int, float)) or isinstance(data[key], bool):
+                    if not isinstance(data[key], (str, int, float)) or isinstance(data[key], bool):
                         continue
-                    data[key] = _finite_database_number(data[key], key)
+                    try:
+                        data[key] = _finite_database_number(data[key], key)
+                    except ValueError:
+                        # Legacy text or a non-finite number is not a length: 0 means no segmentation.
+                        message = _("Tool %s (%s): %s is %r, which is not a valid segment length; "
+                                    "it was set to 0 (no segmentation).") % (
+                                        tool['name'], tool_id, key, data[key] if isinstance(data[key], str)
+                                        else str(data[key])[:40])
+                        if warnings is not None:
+                            warnings.append(message)
+                        log.warning('Tools DB record %s: %s', tool_id, message)
+                        data[key] = 0.0
             for bound in ('tol_min', 'tol_max'):
                 value = data.get(bound, 0.0)
                 data[bound] = _finite_database_number(value, bound)
@@ -380,7 +390,8 @@ def _read_tools_json(filename):
             raise ValueError('%s: %s' % (filename, error)) from error
 
 
-def load_tools_database(filename, defaults, *, target=None, diameter=None, units=None, skipped=None):
+def load_tools_database(filename, defaults, *, target=None, diameter=None, units=None, skipped=None,
+                        warnings=None):
     """Bad records are left out and logged; ``skipped`` collects their reasons.
 
     ``units`` and ``defaults`` are the caller's. A library keeps the units it was made in: records of other
@@ -403,7 +414,7 @@ def load_tools_database(filename, defaults, *, target=None, diameter=None, units
             diameter = diameter * unit_factor(wanted, stored)
             window = EXACT_WINDOW
     skipped = {} if skipped is None else skipped
-    normalized = normalize_tools_database(records, defaults, skipped=skipped)
+    normalized = normalize_tools_database(records, defaults, skipped=skipped, warnings=warnings)
     for tool_id, reason in skipped.items():
         log.warning('Tools DB %s: skipped record %s: %s', filename, tool_id, reason)
     found = matching_tools(normalized, target=target, diameter=diameter, exact_window=window)
@@ -2461,9 +2472,12 @@ class ToolsDB2(QtWidgets.QWidget):
                 records[key] = json.loads(self._raw_records[key])
             except (KeyError, TypeError, ValueError) as error:
                 skipped[key] = str(error)
-        records = normalize_tools_database(records, self.library_defaults, skipped=skipped)
+        warnings = []
+        records = normalize_tools_database(records, self.library_defaults, skipped=skipped, warnings=warnings)
         for key, reason in skipped.items():
             self.app.log.error('Tools database: skipped record %s: %s' % (key, reason))
+        if warnings:
+            self.ui.status_label.setText(' '.join(warnings))
         self.model.skipped.update(skipped)
         return records
 

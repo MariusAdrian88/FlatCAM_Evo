@@ -109,8 +109,33 @@ def extract_pads(obj):
             for part in _parts(group[0] if len(group) == 1 else unary_union(group), Polygon)]
 
 
-def parameters(data, units='MM', for_geometry=False):
-    p = {key[len(PREFIX):]: value for key, value in data.items() if key.startswith(PREFIX)}
+PARAMETER_NAMES = (
+    'controller', 'drive', 'volume_mode', 'placement', 'axis', 'axis_mode', 'mach3_dwell', 'grbl_mode',
+    'z_rise', 'marlin_cold', 'thickness', 'volume', 'calibration', 'syringe_dia', 'pitch', 'gear_ratio',
+    'plunger_feed', 'dot_dia', 'frxy', 'fr_rapids', 'frz', 'frz_dispense', 'flow_rate', 'overlap', 'prime',
+    'retract', 'dwellfwd', 'dwellrev', 'speedfwd', 'speedrev', 'margin', 'z_start', 'z_dispense', 'z_stop',
+    'z_travel', 'z_toolchange', 'xy_toolchange')
+
+
+def option_defaults(app):
+    """The live ``tools_solderpaste_*`` values of the project options or Preferences, for a tool that lacks keys."""
+    from camlib import app_option
+    missing = object()
+    values = {}
+    for name in PARAMETER_NAMES:
+        value = app_option(app, PREFIX + name, missing)
+        if value is not missing:
+            values[PREFIX + name] = value
+    return values
+
+
+def parameters(data, units='MM', for_geometry=False, defaults=None):
+    """Solder-paste parameters of a tool; keys that ``data`` lacks come from ``defaults`` (see option_defaults)."""
+    p = {key[len(PREFIX):]: value for key, value in (defaults or {}).items() if key.startswith(PREFIX)}
+    p.update({key[len(PREFIX):]: value for key, value in data.items() if key.startswith(PREFIX)})
+    absent = [name for name in PARAMETER_NAMES if name not in p]
+    if absent:
+        raise ValueError('Solder-paste tool lacks the settings: %s.' % ', '.join(absent))
     p['unit_mm'] = 25.4 if units.upper() == 'IN' else 1.0
     if units.upper() not in ('IN', 'MM'):
         raise ValueError('Unsupported job units.')
@@ -204,7 +229,7 @@ def generate_program(job, tool, is_first=False):
     import numpy as np
     from camlib import new_rtree_index, grace
 
-    p = parameters(tool['data'], job.units)
+    p = parameters(tool['data'], job.units, defaults=option_defaults(job.app))
     paths = tool['solid_geometry']
     volumes = tool.get('dispense_volumes', ())
     if not paths or len(paths) != len(volumes):

@@ -42,7 +42,7 @@ from appPlugins.ToolPaint import PaintModel
 from appPlugins.Common.clearing import regions
 from appPlugins.Common.clearing.job import ClearingJob, MainThreadCall as _MainThreadCall, PAINT, stock_is_left
 from appPlugins.Common.clearing.params import (
-    clearing_diameter, project_tool_data, selected_specs,
+    clearing_diameter, distinct_sizes, project_tool_data, selected_specs,
     JobSpec, SourceSnapshot, copy_geometry, distinct_zones, freeze_options, object_zones, tool_spec,
     tool_direction)
 
@@ -548,6 +548,7 @@ class PaintGen:
                     sorted_paint_tools = [float(tooldia)]
                 else:
                     sorted_paint_tools = tooldia
+            sorted_paint_tools = distinct_sizes(self.app, sorted_paint_tools)
         else:
             table = getattr(self.ui, 'tools_table', None) if self.ui is not None else None
             sel_rows = {t.row() for t in table.selectedItems()} if table is not None else set()

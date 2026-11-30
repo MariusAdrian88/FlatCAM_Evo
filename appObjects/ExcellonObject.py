@@ -12,7 +12,8 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 
-from appParsers.ParseExcellon import Excellon, hole_ids, to_state, fuse_tool_records
+from appParsers.ParseExcellon import (Excellon, hole_ids, to_state, fuse_tool_records, drop_duplicate_holes,
+                                      overlapping_holes, duplicate_conflicts_message)
 from appParsers.gerber_attributes import format_attribute, merge_to_table
 from appCommon.tool_diameter import same_diameter, same_tool_properties, table_diameter
 from appObjects.AppObjectTemplate import FlatCAMObj, OffsetUiMixin, PropertiesPanelMixin, ObjectDeleted
@@ -39,106 +40,42 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
-def dedupe_joined_holes(tools, sources, decimals):
+def dedupe_joined_holes(tools, sources, decimals, units='MM', to_table=None):
     """
     Check the holes of the tools of a join: drills (and slots) of different source objects.
 
-    An exact duplicate (same center, or same start and stop, after rounding to decimals) with the same physical
-    diameter is removed from the tools (the first one stays). Two holes whose diameters only round to the same value
-    are not duplicates: both are kept, even when they are coincident. Other conflicts are kept and returned: a hole
-    with another diameter and a drill that overlaps a drill of another source (center distance < r1 + r2, tangent is
-    allowed). The drills are searched in a grid of the size of the largest diameter, so the time grows linearly.
+    A hole at the same position (rounded to decimals) with the same diameter is drilled once (the first one stays),
+    also inside one source and also when the copies have other attributes or other tool properties (see
+    drop_duplicate_holes). Other conflicts are kept and returned: a slot with another diameter and a drill that
+    overlaps a drill of another source (center distance < r1 + r2, tangent is allowed).
 
     :param tools:       {tool id: tool dict with 'tooldia', 'drills' (Points) and 'slots' ((Point, Point))}, changed
     :param sources:     {tool id: index of the source object of the tool}
     :param decimals:    the decimals of the coordinates and of the bucket of a diameter
-    :return:            (number of removed duplicates, [(x, y)] of the kept conflicts, drills before slots)
+    :param units:       the units of the diameters
+    :param to_table:    {TO id: attributes} of the holes
+    :return:            (number of removed duplicates, [(x, y)] of the kept conflicts, [(x, y, [dropped values])] of the
+                        removed duplicates with other values)
     """
-    removed = 0
-    seen = {}
-    drills = []     # (x, y, radius, source)
+    removed, dropped = drop_duplicate_holes(tools, units=units, decimals=decimals, to_table=to_table)
+
     slot_conflicts = []
     slot_dias = {}
-
+    drills = []     # (x, y, radius, source)
     for tid, tool in tools.items():
         src = sources.get(tid)
         diameter = float(tool.get('tooldia', 0.0))
-        dia = round(diameter, decimals)
-
-        # drills: keep a drill unless a kept one of another source has the same center and physical diameter
-        # the TO ids of the holes (None: the tool has none) follow the kept holes
-        ids = hole_ids(tool, 'drills')
-        kept = []
-        kept_ids = []
-        for i, drill in enumerate(tool.get('drills') or []):
-            x, y = drill.x, drill.y
-            key = ('d', round(x, decimals), round(y, decimals), dia, ids[i] if ids else 0)
-            if any(s != src and same_diameter(d, diameter) and same_tool_properties(previous, tool)
-                   for d, s, previous in seen.get(key, ())):
-                removed += 1
-                continue
-            seen.setdefault(key, []).append((diameter, src, tool))
-            kept.append(drill)
-            if ids is not None:
-                kept_ids.append(ids[i])
-            drills.append((x, y, diameter / 2.0, src))
-        if 'drills' in tool:
-            tool['drills'] = kept
-        if ids is not None:
-            tool['drills_to'] = kept_ids
-        else:
-            tool.pop('drills_to', None)
-
-        ids = hole_ids(tool, 'slots')
-        kept = []
-        kept_ids = []
-        for i, slot in enumerate(tool.get('slots') or []):
+        for drill in tool.get('drills') or []:
+            drills.append((drill.x, drill.y, diameter / 2.0, src))
+        for slot in tool.get('slots') or []:
             ends = sorted(((round(p.x, decimals), round(p.y, decimals)) for p in slot))
-            key = ('s', ends[0], ends[1], dia, ids[i] if ids else 0)
-            if any(s != src and same_diameter(d, diameter) and same_tool_properties(previous, tool)
-                   for d, s, previous in seen.get(key, ())):
-                removed += 1
-                continue
-            seen.setdefault(key, []).append((diameter, src, tool))
-            kept.append(slot)
-            if ids is not None:
-                kept_ids.append(ids[i])
             # the same slot with another physical diameter
-            if any(s != src and not same_diameter(d, diameter) for d, s in slot_dias.get(key[:3], ())):
+            if any(s != src and not same_diameter(d, diameter) for d, s in slot_dias.get(tuple(ends), ())):
                 slot_conflicts.append((slot[0].x, slot[0].y))
-            slot_dias.setdefault(key[:3], []).append((diameter, src))
-        if 'slots' in tool:
-            tool['slots'] = kept
-        if ids is not None:
-            tool['slots_to'] = kept_ids
-        else:
-            tool.pop('slots_to', None)
+            slot_dias.setdefault(tuple(ends), []).append((diameter, src))
 
-    conflicts = []
-    if len(drills) > 1:
-        cell = 2.0 * max(d[2] for d in drills)
-        if cell > 0:
-            tol = 10.0 ** -decimals
-            grid = {}
-            for i, (x, y, r, src) in enumerate(drills):
-                cx, cy = int(x // cell), int(y // cell)
-                hit = False
-                for gx in (cx - 1, cx, cx + 1):
-                    for gy in (cy - 1, cy, cy + 1):
-                        for j in grid.get((gx, gy), ()):
-                            ox, oy, orad, osrc = drills[j]
-                            if osrc != src and math.hypot(x - ox, y - oy) < r + orad - tol:
-                                hit = True
-                                break
-                        if hit:
-                            break
-                    if hit:
-                        break
-                if hit:
-                    conflicts.append((x, y))
-                grid.setdefault((cx, cy), []).append(i)
-
-    return removed, conflicts + slot_conflicts
+    conflicts = overlapping_holes(drills, decimals)
+    return removed, conflicts + slot_conflicts, dropped
 
 
 class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
@@ -1625,13 +1562,25 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
 
         # duplicates and overlaps between the holes of different source objects
         if len(flattened_list) > 1 and exc_final.tools:
-            removed, conflicts = dedupe_joined_holes(exc_final.tools, tool_sources, decimals_exc)
+            removed, conflicts, dropped = dedupe_joined_holes(
+                exc_final.tools, tool_sources, decimals_exc, exc_final.units or 'MM', to_table)
+            if removed:
+                # a tool that lost all its holes is gone: the ids are 1..n again
+                exc_final.tools = dict(enumerate(exc_final.tools.values(), 1))
             if removed:
                 msg = _("Excellon join: duplicate holes removed") + ": %d" % removed
                 if log:
                     log.info(msg)
                 if inform:
                     inform('[success] %s' % msg)
+            if dropped:
+                msg = duplicate_conflicts_message(
+                    _("Excellon join: a hole is drilled once, the values of the first source are kept; dropped"),
+                    dropped, decimals_exc)
+                if log:
+                    log.warning(msg)
+                if inform:
+                    inform('[WARNING_NOTCL] %s' % msg)
             if conflicts:
                 where = ", ".join("(%.*f, %.*f)" % (decimals_exc, x, decimals_exc, y) for x, y in conflicts[:5])
                 msg = _("Excellon join: holes that overlap or duplicate with another diameter") + \

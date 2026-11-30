@@ -28,7 +28,6 @@ import appTranslation as fcTranslate
 import builtins
 
 from appDatabase import load_tools_database, tools_database_error_message
-from defaults import AppDefaults
 from camlib import Geometry, app_option, grace, deepcopy_keep_geometry, object_circle_steps
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
@@ -2733,6 +2732,7 @@ class ToolMilling(Geometry, AppTool):
         current = self.target_obj.tools[tooluid]
         if current['tooldia'] == tool_dia:
             self.ui_connect()
+            self.build_ui_sig.emit()  # the cell shows the stored value, not the typed text
             return
         candidate = dict(current, tooldia=tool_dia, data=dict(current['data'], tools_mill_tooldia=tool_dia))
         is_v_tool = self._form_tool_data(self.target_obj, tooluid).get('tools_mill_tool_shape') == 5
@@ -3202,7 +3202,7 @@ class ToolMilling(Geometry, AppTool):
         missing_pp = set()
         for tool in tools_dict.values():
             data = tool['data']
-            for key in AppDefaults.factory_defaults:
+            for key in list(self.app.options):
                 if not key.startswith('tools_mill_') or key in data:
                     continue
                 found, value = legacy_mill_value(tool, key)

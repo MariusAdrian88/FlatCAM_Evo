@@ -120,7 +120,8 @@ class ImportContext:
         :param doc:         ezdxf Document, used for the layer table and the units
         :param text_mode:   'stroke', 'outline' or 'none'; anything else falls back to 'stroke'
         :param tolerance:   flattening tolerance in drawing units; None = derived from $INSUNITS
-        :param options:     the application options for the circle steps; None = the factory defaults
+        :param options:     the application options for the circle steps; the caller passes the live options; without them
+                        the factory value is the last fallback of the option chain
         :param kind:        'gerber' or 'geometry': whose circle preferences set the steps of the circles
         """
         if text_mode not in TEXT_MODES:

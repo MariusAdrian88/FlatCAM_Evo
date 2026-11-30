@@ -149,7 +149,7 @@ class HoleTools:
         if hole is None:
             return False
         # a measured (inferred) diameter keeps the established precision of the join, not the raw measurement
-        dia = hole[2]
+        dia = round(hole[2], self.decimals)
         if hole[0] == 'drill':
             self.drill(hole[1], dia, record)
         else:

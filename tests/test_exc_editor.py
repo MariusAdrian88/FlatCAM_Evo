@@ -323,10 +323,30 @@ def test_saved_drills_keep_source_tool_metadata(app, second_width):
     by_x = {point.x: tool for tool in source.tools.values() for point in tool['drills']}
     assert len(source.tools) == 3 and set(by_x) == {1, 2, 3}
     for x, width in ((2, second_width), (3, 2.0), (1, 1.5)):
-        assert by_x[x]['tooldia'] == round(width, editor.decimals)
+        assert by_x[x]['tooldia'] == (1.5 if x == 1 else width)
         assert by_x[x]['data']['tag'] == x
         assert by_x[x]['attributes'] == {'Tool': [str(x)]}
         assert by_x[x]['plated'] is (x != 1)
+
+
+def test_save_numbers_the_tools_from_1_after_equal_tools_merge(app):
+    _, editor = qt_editor()
+    source = make_same_diameter_excellon(app)
+    source.tools = {x: {'tooldia': width, 'drills': [Point(x, 0)], 'slots': [], 'data': {'tag': 1}}
+                    for x, width in enumerate((1.0, 1.0, 2.0), 1)}
+    editor.edit_fcexcellon(source)
+    app.f_handlers = appIO(app)
+    app.main_thread = QtCore.QThread.currentThread()
+    editor.app = app
+    editor.deactivate = Mock()
+    editor.history.submit = lambda build, commit: commit(build())
+    editor.update_fcexcellon(source, in_place=True)
+
+    assert sorted(source.tools) == [1, 2]
+    assert [(t['tooldia'], len(t['drills'])) for t in source.tools.values()] == [(1.0, 2), (2.0, 1)]
+    for tool in source.tools.values():
+        assert all(g.area == pytest.approx(math.pi * (tool['tooldia'] / 2) ** 2, rel=0.02)
+                   for g in tool['solid_geometry'])
 
 
 def test_object_attribute_ids_follow_the_holes_through_edit_and_save():

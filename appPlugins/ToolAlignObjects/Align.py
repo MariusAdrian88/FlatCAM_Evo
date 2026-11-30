@@ -232,15 +232,14 @@ class AlignObjects(AppTool):
 
     def _pref_value(self, key, allowed):
         """
-        The stored preference, or the factory default if the stored value is not one of the allowed ones.
+        The stored preference; a value that is not one of the allowed ones is reported and the first allowed choice
+        is used. The value is read through app_option: project, Preferences, then factory value.
         """
-        try:
-            value = app_option(self.app, key)
-            if value in allowed:
-                return value
-        except Exception:
-            pass
-        return app_option(None, key)
+        value = app_option(self.app, key)
+        if value in allowed:
+            return value
+        self.app.log.warning("Align: the preference %s has the invalid value %r, using %r" % (key, value, allowed[0]))
+        return allowed[0]
 
     def on_type_obj_changed(self, val):
         obj_type, obj_name = OBJ_TYPES[val]

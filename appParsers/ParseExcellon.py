@@ -16,12 +16,13 @@ import numpy as np
 
 import math
 import re
+from numbers import Real
 import logging
 import traceback
 from copy import deepcopy
 
 from appParsers.gerber_attributes import AttributeState, file_attributes
-from appCommon.tool_diameter import same_tool_diameter, same_tool_properties, table_diameter
+from appCommon.tool_diameter import same_tool_diameter, same_tool_properties, tool_properties
 
 # import AppTranslation as fcTranslate
 
@@ -34,31 +35,192 @@ if '_' not in builtins.__dict__:
 log = logging.getLogger('base')
 
 
-def fuse_tool_records(tools, *, units, decimals):
-    """Copy matching operations into the first owner's record, keeping per-hole arrays in step."""
-    result = {}
-    precision = {'units': units, 'decimals': decimals}
+def _padded_ids(tool, kind):
+    """The ids of the holes of a kind, cut or padded with 0 to the hole count."""
+    count = len(tool.get(kind) or [])
+    ids = list(tool.get(kind + '_to') or [])[:count]
+    return ids + [0] * (count - len(ids))
+
+
+def fuse_tool_records(tools, *, units, decimals, full_precision=False):
+    """
+    Tools with the same diameter and the same settings become one record, the first owner's (its number, its raw
+    diameter), with the drills and slots of all of them. Per-hole arrays stay in step. The sources are not changed;
+    the geometry objects are shared (they are immutable), only the lists are new.
+
+    :param full_precision:  compare the diameters at full float precision (a machine job), not at the table
+                            precision of the units
+    """
+    compare = {'units': 'IN' if full_precision else units, 'decimals': decimals}
     with_ids = any(k + '_to' in t for t in tools.values() for k in ('drills', 'slots'))
-    for number, original in tools.items():
-        tool = deepcopy(original)
-        tool['tooldia'] = table_diameter(tool['tooldia'], **precision)
+
+    # the groups are found on the sources, nothing is copied for them
+    members = {}
+    mergeable = []
+    for number, tool in tools.items():
+        diameter = tool.get('tooldia')
+        # a tool without a number as diameter is never merged
+        numeric = isinstance(diameter, Real) and not isinstance(diameter, bool) and math.isfinite(diameter)
+        target = None
+        if numeric:
+            target = next((n for n in mergeable if same_tool_diameter(tools[n]['tooldia'], diameter, **compare)
+                           and same_tool_properties(tools[n], tool)), None)
+            if target is None:
+                mergeable.append(number)
+        members.setdefault(number if target is None else target, []).append(number)
+
+    result = {}
+    for number, group in members.items():
+        original = tools[number]
+        tool = dict(original)
+        if 'data' in original:
+            tool['data'] = dict(original['data'])
+        for key in ('drills', 'slots', 'drills_to', 'slots_to', 'solid_geometry', '_2sided_generated'):
+            if key in original:
+                tool[key] = list(original[key] or [])
         if with_ids:
             for kind in ('drills', 'slots'):
-                count = len(tool.get(kind) or [])
-                ids = list(tool.get(kind + '_to') or [])[:count]
-                tool[kind + '_to'] = ids + [0] * (count - len(ids))
-        target = next((t for t in result.values() if same_tool_diameter(t['tooldia'], tool['tooldia'], **precision)
-                       and same_tool_properties(t, tool)), None)
-        if target is None:
-            result[number] = tool
-            continue
-        if tool.get('_2sided_generated'):
-            offset = len(target.get('drills') or [])
-            target.setdefault('_2sided_generated', []).extend(offset + i for i in tool['_2sided_generated'])
-        for key in ('drills', 'slots', 'drills_to', 'slots_to', 'solid_geometry'):
-            if tool.get(key):
-                target.setdefault(key, []).extend(tool[key])
+                tool[kind + '_to'] = _padded_ids(original, kind)
+        for other in group[1:]:
+            source = tools[other]
+            if source.get('_2sided_generated'):
+                offset = len(tool.get('drills') or [])
+                tool.setdefault('_2sided_generated', []).extend(offset + i for i in source['_2sided_generated'])
+            for key in ('drills', 'slots', 'drills_to', 'slots_to', 'solid_geometry'):
+                values = _padded_ids(source, key[:-3]) if with_ids and key.endswith('_to') else source.get(key)
+                if values:
+                    tool.setdefault(key, []).extend(values)
+        result[number] = tool
     return result
+
+
+def _tool_order(tools, tool_ids):
+    """The ids of the tools to check in the order of the ids (= the order of the sources of a join or a job)."""
+    ids = list(tools) if tool_ids is None else [t for t in tool_ids if t in tools]
+    try:
+        return sorted(ids, key=int)
+    except (TypeError, ValueError):
+        return ids
+
+
+def _property_differences(kept_tool, tool):
+    """The properties of `tool` (plated, attributes, machining data) that differ from the tool that keeps the hole."""
+    try:
+        kept, other = tool_properties(kept_tool), tool_properties(tool)
+    except Exception:
+        return []
+    return ['%s: %s' % (key, value) for key, value in other.items() if value is not None and kept.get(key) != value]
+
+
+def drop_duplicate_holes(tools, *, units, decimals, to_table=None, tool_ids=None):
+    """
+    A hole at the same position (rounded to decimals) with the same diameter (the same_tool_diameter rule of the units)
+    is drilled once, also inside one source and also when the copies have other attributes or other tool properties:
+    drilling the same place twice is a waste and can break the bit. The first hole (in the order of the tool ids) is
+    kept; a copy without a TO id gives its id to a kept hole without one, where both have other values the kept one
+    wins. The tool records of `tools` are changed (their hole lists are replaced), not the hole objects; a tool that
+    lost its last hole is removed from `tools`.
+
+    :param tools:       {tool id: tool dict}
+    :param to_table:    {TO id: attributes} that resolves the ids of the holes
+    :param tool_ids:    check only these tools (None: all)
+    :return:            (number of removed holes, [(x, y, [dropped value, ...])] of the copies that had other values)
+    """
+    removed = 0
+    seen = {}
+    notes = {}
+    pending = []
+    lost = set()
+    for tid in _tool_order(tools, tool_ids):
+        tool = tools[tid]
+        try:
+            diameter = float(tool.get('tooldia'))
+        except (TypeError, ValueError):
+            continue
+        for kind in ('drills', 'slots'):
+            if kind not in tool:
+                continue
+            ids = hole_ids(tool, kind)
+            kept_holes, kept_ids, new_index = [], [], {}
+            for i, hole in enumerate(tool[kind] or []):
+                if kind == 'drills':
+                    key = ('d', round(hole.x, decimals), round(hole.y, decimals))
+                    where = (hole.x, hole.y)
+                else:
+                    ends = sorted((round(p.x, decimals), round(p.y, decimals)) for p in hole)
+                    key = ('s', ends[0], ends[1])
+                    where = (hole[0].x, hole[0].y)
+                own_id = ids[i] if ids else 0
+                match = next((m for m in seen.get(key, ())
+                              if same_tool_diameter(m[0], diameter, units=units, decimals=decimals)), None)
+                if match is None:
+                    new_index[i] = len(kept_holes)
+                    kept_holes.append(hole)
+                    kept_ids.append(own_id)
+                    seen.setdefault(key, []).append((diameter, kept_ids, len(kept_ids) - 1, tool))
+                    continue
+                removed += 1
+                lost.add(tid)
+                __, ids_of_kept, at, kept_tool = match
+                dropped = []
+                if own_id and not ids_of_kept[at]:
+                    ids_of_kept[at] = own_id
+                elif own_id and own_id != ids_of_kept[at]:
+                    state = to_state(to_table, own_id)
+                    if state is not None and state != to_state(to_table, ids_of_kept[at]):
+                        dropped.append('TO: %s' % (state,))
+                if kept_tool is not tool:
+                    dropped += _property_differences(kept_tool, tool)
+                if dropped:
+                    notes.setdefault(key, (where[0], where[1], []))[2].extend(
+                        d for d in dropped if d not in notes[key][2])
+            pending.append((tool, kind, kept_holes, kept_ids, ids is not None, new_index))
+
+    for tool, kind, kept_holes, kept_ids, had_ids, new_index in pending:
+        tool[kind] = kept_holes
+        if had_ids or any(kept_ids):
+            tool[kind + '_to'] = kept_ids
+        else:
+            tool.pop(kind + '_to', None)
+        if kind == 'drills' and tool.get('_2sided_generated'):
+            tool['_2sided_generated'] = [new_index[g] for g in tool['_2sided_generated'] if g in new_index]
+    for tid in lost:
+        if not tools[tid].get('drills') and not tools[tid].get('slots'):
+            del tools[tid]
+    return removed, list(notes.values())
+
+
+def duplicate_conflicts_message(prefix, notes, decimals):
+    """One line for the user: the number of the duplicates with other values, the first 5 positions and what was dropped."""
+    where = "; ".join("(%.*f, %.*f) %s" % (decimals, x, decimals, y, ", ".join(texts)) for x, y, texts in notes[:5])
+    return "%s: %d. %s: %s%s" % (prefix, len(notes), _("First"), where, " ..." if len(notes) > 5 else "")
+
+
+def overlapping_holes(drills, decimals, across_sources=True):
+    """
+    The drills that overlap a drill met before (center distance < r1 + r2, tangent is allowed). The drills are searched
+    in a grid of the size of the largest diameter, so the time grows linearly.
+
+    :param drills:          [(x, y, radius, source)]
+    :param across_sources:  only drills of different sources overlap each other
+    :return:                [(x, y)] of the later drill of each overlap
+    """
+    conflicts = []
+    if len(drills) > 1:
+        cell = 2.0 * max(d[2] for d in drills)
+        if cell > 0:
+            tol = 10.0 ** -decimals
+            grid = {}
+            for i, (x, y, r, src) in enumerate(drills):
+                cx, cy = int(x // cell), int(y // cell)
+                hit = any(
+                    (drills[j][3] != src or not across_sources) and
+                    math.hypot(x - drills[j][0], y - drills[j][1]) < r + drills[j][2] - tol
+                    for gx in (cx - 1, cx, cx + 1) for gy in (cy - 1, cy, cy + 1) for j in grid.get((gx, gy), ()))
+                if hit:
+                    conflicts.append((x, y))
+                grid.setdefault((cx, cy), []).append(i)
+    return conflicts
 
 
 def hole_ids(tool, kind):

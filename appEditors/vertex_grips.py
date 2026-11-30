@@ -21,11 +21,11 @@ import shapely
 from shapely import LineString, Polygon, box
 from shapely.errors import GEOSException
 
-from appEditors.vertex_ops import SUPPORTED_TYPES, DEFAULT_CIRCLE_STEPS, vertex_grips, ring_after_edit, \
+from appEditors.vertex_ops import SUPPORTED_TYPES, vertex_grips, ring_after_edit, \
     edit_vertex, check_vertex_result, contrast_color
 from appEditors.segment_drag import SegmentDrag, CLICK_DRAG_THRESHOLD_PX
 import appTranslation as fcTranslate
-from camlib import object_circle_steps
+from camlib import object_circle_steps, app_option
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -123,7 +123,7 @@ class VertexGrips:
         if self.steps_option is None:
             app = self.editor.app
             return lambda radius: object_circle_steps(app.options, 'geometry', radius, app.app_units)
-        return self.editor.app.options.get(self.steps_option, DEFAULT_CIRCLE_STEPS)
+        return app_option(self.editor.app, self.steps_option)
 
     def grid_step(self):
         """The larger grid gap of the editor, or 0."""

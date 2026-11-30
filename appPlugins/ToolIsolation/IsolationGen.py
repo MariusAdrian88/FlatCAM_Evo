@@ -13,7 +13,6 @@ from shapely.ops import unary_union
 
 from camlib import app_option, flatten_shapely_geometry, milling_orient, polygon_gap_pairs, clip_paths_to_area, \
     pass_covers_area, isolation_leftover_paths, gerber_quad_segs, PassBuffers, grace
-from defaults import AppDefaults
 
 import gettext
 import appTranslation as fcTranslate
@@ -25,6 +24,13 @@ if '_' not in builtins.__dict__:
 
 # index of the V-shape in the tool shape combo
 V_SHAPE_INDEX = 5
+
+# the meaning of an old tool saved before the Voronoi strategy: Offset, spacing 0.05, no pad isolation
+OLD_TOOL_STRATEGY = 'offset'
+OLD_TOOL_VORONOI_SPACING = 0.05
+OLD_TOOL_VORONOI_PADS = False
+OLD_TOOL_VALUES = {'tools_iso_strategy': OLD_TOOL_STRATEGY, 'tools_iso_voronoi_spacing': OLD_TOOL_VORONOI_SPACING,
+                   'tools_iso_voronoi_pads': OLD_TOOL_VORONOI_PADS}
 
 
 def dec_format(value, decimals):
@@ -38,14 +44,14 @@ def iso_default_data(options, defaults=None):
     """
     The data of a new Isolation tool: every geometry_* option (prefix stripped) and every tools_* option, then the
     tool shape, cut depth and V-tip values of the Isolation preferences copied to the Milling keys.
-    A key that is missing in the options takes the value of the defaults, then the factory default.
+    A key that is missing in the options takes the value of the Preferences (defaults), then the factory value (app_option).
 
     :param options:     the application options
-    :param defaults:    the application defaults (None: only the factory defaults)
+    :param defaults:    the application Preferences (None: only the options)
     :return:            a new dict
     """
     app = SimpleNamespace(options=options, defaults=defaults)
-    names = dict.fromkeys((*options, *AppDefaults.factory_defaults))
+    names = dict.fromkeys((*options, *(defaults if defaults is not None else ())))
     data = {}
     for option in names:
         if option.find('geometry_') == 0:
@@ -280,7 +286,7 @@ def pad_solids(gerber_obj, geometry=None):
 def tool_strategy(value):
     """The strategy of a tool as 'offset' or 'voronoi'; None denotes an old Offset tool."""
     if value is None:
-        return 'offset'
+        return OLD_TOOL_STRATEGY
     if isinstance(value, int) and not isinstance(value, bool):
         return ('offset', 'voronoi')[value] if 0 <= value <= 1 else None
     value = str(value).lower()

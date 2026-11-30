@@ -8,7 +8,7 @@ from appCommon.Common import LoudDict
 from appCommon.PhotoCarveDefaults import DEFAULTS as PHOTOCARVE_DEFAULTS
 from appCommon.units_registry import convert_options as convert_length_options, normalize_units
 from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
-from camlib import to_dict, Geometry
+from camlib import to_dict, Geometry, factory_fallback
 import json
 import logging
 import gettext
@@ -1289,12 +1289,12 @@ class AppDefaults:
         return self.defaults.__getattribute__(item)
 
     def get(self, key, default=_MISSING):
-        """Return an application preference with its factory-default baseline."""
+        """Return an application preference; a missing key returns "default", else its factory value (warned once)."""
         if key in self.defaults:
             return self.defaults[key]
         if default is not _MISSING:
             return default
-        return deepcopy(self.factory_defaults.get(key))
+        return deepcopy(factory_fallback(key, self.factory_defaults))
 
     # #### Additional Methods #####
     def store_from_options(self, options: 'AppOptions') -> None:
@@ -1653,9 +1653,8 @@ class AppDefaults:
         self.defaults['global_stats'] = stats
 
 
-# A marker for a missing key. Do not use _MISSING for this: AppDefaults.get(key, _MISSING) returns the factory value.
+# A marker for a missing key (the "default" argument of get() distinguishes absent from None).
 _ABSENT = object()
-_FACTORY_APP_KEYS = frozenset(key for key in AppDefaults.factory_defaults if not is_project_key(key))
 
 
 class AppOptions:
@@ -1714,7 +1713,7 @@ class AppOptions:
 
     def __getitem__(self, item):
         defaults = self.app_defaults
-        if defaults is not None and (item in _FACTORY_APP_KEYS or not is_project_key(item)):
+        if defaults is not None and not is_project_key(item):
             value = defaults[item]
             if self.options.get('units') == 'MM':
                 return value
@@ -1801,7 +1800,10 @@ class AppOptions:
         return self.options.pop(key, *default)
 
     def get(self, key, default=_MISSING):
-        """Return an option or its copied baseline when the option is missing."""
+        """
+        Return an option; when it is missing, the copied Preferences value (or the loaded baseline of an unlinked
+        object), else "default", else the factory value as the last fallback (warned once per key).
+        """
         if key in self:
             return self[key]
         if default is not _MISSING:
@@ -1809,7 +1811,7 @@ class AppOptions:
         source = self.app_defaults if self.app_defaults is not None else self.baseline
         value = source.get(key, _ABSENT)
         if value is _ABSENT:
-            value = AppDefaults.factory_defaults.get(key)
+            value = factory_fallback(key, AppDefaults.factory_defaults)
         return self._from_metric(key, deepcopy(value))
 
     def reset_from_defaults(self, units: str | None = None):

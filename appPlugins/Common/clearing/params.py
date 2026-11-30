@@ -39,6 +39,19 @@ def duplicate_row(app, rows, candidate, edited=None):
                and same_tool_properties(row, candidate) for uid, row in rows.items())
 
 
+def distinct_sizes(app, sizes):
+    """The requested sizes of a script without the repeats of one table diameter; the first position stays."""
+    from camlib import project_units
+    units = project_units(app)
+    result = []
+    for size in sizes:
+        if isinstance(size, ToolSpec) or clearing_diameter(app, size) is None or not any(
+                not isinstance(kept, ToolSpec) and clearing_diameter(app, kept) is not None
+                and same_tool_diameter(kept, size, units=units, decimals=4) for kept in result):
+            result.append(size)
+    return result
+
+
 def project_tool_data(data):
     from defaults import is_project_key
     return {k: v for k, v in data.items() if is_project_key(k) or k in (
