@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: FlatCAM Evo\n"
-"PO-Revision-Date: 2026-12-01 00:50+0200\n"
+"PO-Revision-Date: 2026-12-01 18:37+0200\n"
 "Last-Translator: @bsvdoom\n"
 "Language-Team: \n"
 "Language: hu\n"
@@ -94,7 +94,7 @@ msgstr "Könyvjelző eltávolítva."
 msgid "Export Bookmarks"
 msgstr "Könyvjelzők exportálása"
 
-#: Bookmark.py:302 appGUI/MainGUI.py:748
+#: Bookmark.py:302 appGUI/MainGUI.py:752
 msgid "Bookmarks"
 msgstr "Könyvjelzők"
 
@@ -106,23 +106,23 @@ msgstr "Könyvjelzők"
 #: appEditors/geo_plugins/GeoPaintPlugin.py:113
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:138
 #: appEditors/grb_plugins/GrbOperationDialogs.py:81
-#: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3264
-#: appGUI/MainGUI.py:3387 appGUI/machine_profile_manager.py:354
+#: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3268
+#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:354
 #: appGUI/shortcut_actions.py:579 appGUI/shortcut_actions.py:735
 #: appGUI/shortcut_actions.py:815 appGUI/shortcut_actions.py:916
-#: appHandlers/appIO.py:907 appHandlers/appIO.py:950 appHandlers/appIO.py:992
-#: appHandlers/appIO.py:1017 appHandlers/appIO.py:1056
-#: appHandlers/appIO.py:1080 appHandlers/appIO.py:1132
-#: appHandlers/appIO.py:1202 appHandlers/appIO.py:1238
-#: appHandlers/appIO.py:1284 appHandlers/appIO.py:1326
-#: appHandlers/appIO.py:1388 appHandlers/appIO.py:1430
-#: appHandlers/appIO.py:1478 appHandlers/appIO.py:1542
-#: appHandlers/appIO.py:1572 appHandlers/appIO.py:1602
-#: appHandlers/appIO.py:1857 appHandlers/appIO.py:1894
-#: appHandlers/appIO.py:1937 appHandlers/appIO.py:1976
-#: appHandlers/appIO.py:2103 appHandlers/appIO.py:2150
-#: appHandlers/appIO.py:2565 appHandlers/appIO.py:2610
-#: appHandlers/appIO.py:3758 appHandlers/appIO.py:3809
+#: appHandlers/appIO.py:927 appHandlers/appIO.py:970 appHandlers/appIO.py:1012
+#: appHandlers/appIO.py:1037 appHandlers/appIO.py:1076
+#: appHandlers/appIO.py:1100 appHandlers/appIO.py:1152
+#: appHandlers/appIO.py:1222 appHandlers/appIO.py:1258
+#: appHandlers/appIO.py:1304 appHandlers/appIO.py:1346
+#: appHandlers/appIO.py:1408 appHandlers/appIO.py:1450
+#: appHandlers/appIO.py:1498 appHandlers/appIO.py:1562
+#: appHandlers/appIO.py:1592 appHandlers/appIO.py:1622
+#: appHandlers/appIO.py:1877 appHandlers/appIO.py:1914
+#: appHandlers/appIO.py:1957 appHandlers/appIO.py:1996
+#: appHandlers/appIO.py:2123 appHandlers/appIO.py:2170
+#: appHandlers/appIO.py:2585 appHandlers/appIO.py:2630
+#: appHandlers/appIO.py:3778 appHandlers/appIO.py:3829
 #: appHandlers/appObjectOps.py:529 appMain.py:1960 appMain.py:1996
 #: appMain.py:3253 appObjects/CNCJobObject.py:1040
 #: appObjects/ObjectCollection.py:309 appParsers/ParseGerber.py:2990
@@ -155,10 +155,10 @@ msgstr "Könyvjelzők"
 msgid "Cancelled."
 msgstr "Megszakítva."
 
-#: Bookmark.py:317 appEditors/appTextEditor.py:564 appHandlers/appIO.py:2481
-#: appHandlers/appIO.py:2535 appHandlers/appIO.py:2733
-#: appHandlers/appIO.py:2934 appHandlers/appIO.py:3024
-#: appHandlers/appIO.py:4559 appMain.py:3258 appObjects/CNCJobObject.py:1457
+#: Bookmark.py:317 appEditors/appTextEditor.py:564 appHandlers/appIO.py:2501
+#: appHandlers/appIO.py:2555 appHandlers/appIO.py:2753
+#: appHandlers/appIO.py:2954 appHandlers/appIO.py:3044
+#: appHandlers/appIO.py:4579 appMain.py:3258 appObjects/CNCJobObject.py:1457
 #: appPlugins/Common/levelling_core.py:1826
 #: appPlugins/ToolLevelling/Levelling.py:497
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1223
@@ -169,7 +169,7 @@ msgstr ""
 "Hozzáférés megtagadva, a mentés nem lehetséges.\n"
 "Valószínűleg egy másik alkalmazás nyitva tartja és zárolja a fájlt."
 
-#: Bookmark.py:328 Bookmark.py:359 defaults.py:1510 defaults.py:1864
+#: Bookmark.py:328 Bookmark.py:359 defaults.py:1511 defaults.py:1865
 msgid "Could not load the file."
 msgstr "A fájl betöltése sikertelen."
 
@@ -403,8 +403,8 @@ msgstr ""
 msgid "General"
 msgstr "Általános"
 
-#: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1377
-#: appGUI/MainGUI.py:2693 appGUI/ObjectUI.py:777 appGUI/ObjectUI.py:1059
+#: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1381
+#: appGUI/MainGUI.py:2697 appGUI/ObjectUI.py:777 appGUI/ObjectUI.py:1059
 #: appGUI/ToolLibrary.py:14 appGUI/preferences/PreferencesWindow.py:33
 #: appGUI/shortcut_actions.py:171 appPlugins/ToolMilling/Milling.py:302
 #: appPlugins/ToolMilling/Milling.py:304 appPlugins/ToolMilling/Milling.py:328
@@ -412,8 +412,8 @@ msgstr "Általános"
 msgid "Milling"
 msgstr "Marás"
 
-#: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1375
-#: appGUI/MainGUI.py:2691 appGUI/ObjectUI.py:769 appGUI/ToolLibrary.py:14
+#: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1379
+#: appGUI/MainGUI.py:2695 appGUI/ObjectUI.py:769 appGUI/ToolLibrary.py:14
 #: appGUI/preferences/PreferencesWindow.py:32 appGUI/shortcut_actions.py:162
 #: appPlugins/ToolDrilling/Drilling.py:87
 #: appPlugins/ToolDrilling/Drilling.py:229
@@ -422,8 +422,8 @@ msgid "Drilling"
 msgstr "Fúrás"
 
 #: appDatabase.py:141 appDatabase.py:145 appDatabase.py:462 appDatabase.py:716
-#: appDatabase.py:1047 appEditors/appGCodeEditor.py:194 appGUI/MainGUI.py:1382
-#: appGUI/MainGUI.py:2698 appGUI/ToolLibrary.py:14
+#: appDatabase.py:1047 appEditors/appGCodeEditor.py:194 appGUI/MainGUI.py:1386
+#: appGUI/MainGUI.py:2702 appGUI/ToolLibrary.py:14
 #: appGUI/preferences/PreferencesWindow.py:46
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:163
 #: appGUI/shortcut_actions.py:167 appObjects/CNCJobObject.py:416
@@ -435,23 +435,23 @@ msgstr "Izolálás"
 
 #: appDatabase.py:141 appDatabase.py:716 appEditors/appGeoEditor.py:129
 #: appEditors/geo_plugins/GeoPaintPlugin.py:208
-#: appEditors/geo_plugins/GeoPaintPlugin.py:323 appGUI/MainGUI.py:864
-#: appGUI/MainGUI.py:1386 appGUI/MainGUI.py:1497 appGUI/MainGUI.py:1966
-#: appGUI/MainGUI.py:2703 appGUI/MainGUI.py:2812 appGUI/ObjectUI.py:1067
+#: appEditors/geo_plugins/GeoPaintPlugin.py:323 appGUI/MainGUI.py:868
+#: appGUI/MainGUI.py:1390 appGUI/MainGUI.py:1501 appGUI/MainGUI.py:1970
+#: appGUI/MainGUI.py:2707 appGUI/MainGUI.py:2816 appGUI/ObjectUI.py:1067
 #: appGUI/ToolLibrary.py:14 appGUI/preferences/PreferencesWindow.py:48
 #: appPlugins/ToolPaint/Paint.py:191 appPlugins/ToolPaint/PaintUI.py:46
 msgid "Paint"
 msgstr "Kitöltés"
 
-#: appDatabase.py:141 appDatabase.py:716 appGUI/MainGUI.py:1384
-#: appGUI/MainGUI.py:2701 appGUI/ObjectUI.py:420 appGUI/ObjectUI.py:1077
+#: appDatabase.py:141 appDatabase.py:716 appGUI/MainGUI.py:1388
+#: appGUI/MainGUI.py:2705 appGUI/ObjectUI.py:420 appGUI/ObjectUI.py:1077
 #: appGUI/ToolLibrary.py:14 appGUI/preferences/PreferencesWindow.py:47
 #: appPlugins/ToolNCC/Ncc.py:178 appPlugins/ToolNCC/NccUI.py:32
 msgid "NCC"
 msgstr "NCC"
 
-#: appDatabase.py:141 appDatabase.py:716 appGUI/MainGUI.py:1394
-#: appGUI/MainGUI.py:2711 appGUI/ObjectUI.py:391 appGUI/ToolLibrary.py:14
+#: appDatabase.py:141 appDatabase.py:716 appGUI/MainGUI.py:1398
+#: appGUI/MainGUI.py:2715 appGUI/ObjectUI.py:391 appGUI/ToolLibrary.py:14
 #: appGUI/preferences/PreferencesWindow.py:35 appGUI/shortcut_actions.py:63
 #: appPlugins/ToolCutOut/CutOut.py:254 appPlugins/ToolCutOut/CutOutUI.py:22
 msgid "Cutout"
@@ -496,8 +496,8 @@ msgstr "Polírozás"
 #: appDatabase.py:147 appDatabase.py:461 appEditors/appGeoEditor.py:125
 #: appEditors/appGeoEditor.py:4536 appEditors/appGeoEditor.py:5965
 #: appEditors/appGeoEditor.py:5975 appEditors/appGeoEditor.py:6044
-#: appEditors/appGeoEditor.py:6358 appGUI/MainGUI.py:809 appGUI/MainGUI.py:1486
-#: appGUI/MainGUI.py:1947 appGUI/MainGUI.py:2803
+#: appEditors/appGeoEditor.py:6358 appGUI/MainGUI.py:813 appGUI/MainGUI.py:1490
+#: appGUI/MainGUI.py:1951 appGUI/MainGUI.py:2807
 #: appPlugins/ToolMilling/MillingUI.py:458
 msgid "Path"
 msgstr "Útvonal"
@@ -512,8 +512,8 @@ msgstr "Belső"
 msgid "Out"
 msgstr "Külső"
 
-#: appDatabase.py:147 appDatabase.py:461 appGUI/MainGUI.py:1093
-#: appGUI/MainGUI.py:1932
+#: appDatabase.py:147 appDatabase.py:461 appGUI/MainGUI.py:1097
+#: appGUI/MainGUI.py:1936
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:118
 #: appHandlers/appPlotManager.py:417 appPlugins/ToolMilling/MillingUI.py:458
 #: appPlugins/ToolMilling/MillingUI.py:466
@@ -840,7 +840,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:98
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:101
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:109
-#: appHandlers/appIO.py:3541 appPlugins/ToolCalculators/CalculatorUI.py:150
+#: appHandlers/appIO.py:3561 appPlugins/ToolCalculators/CalculatorUI.py:150
 #: appPlugins/ToolCutOut/CutOutUI.py:207
 #: appPlugins/ToolDrilling/DrillingUI.py:204
 #: appPlugins/ToolIsolation/IsolationUI.py:338
@@ -887,7 +887,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:95
 #: appGUI/preferences/tools/ToolsGrblSenderPrefGroupUI.py:135
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:128
-#: appHandlers/appIO.py:3541 appPlugins/ToolDrilling/DrillingUI.py:246
+#: appHandlers/appIO.py:3561 appPlugins/ToolDrilling/DrillingUI.py:246
 #: appPlugins/ToolDrilling/DrillingUI.py:1085
 #: appPlugins/ToolMilling/MillingUI.py:716
 #: appPlugins/ToolMilling/MillingUI.py:1365
@@ -945,7 +945,7 @@ msgstr ""
 
 #: appDatabase.py:938 appGUI/preferences/tools/ToolsMillPrefGroupUI.py:200
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:167
-#: appHandlers/appIO.py:3541 appPlugins/ToolMilling/MillingUI.py:734
+#: appHandlers/appIO.py:3561 appPlugins/ToolMilling/MillingUI.py:734
 msgid "Feedrate X-Y"
 msgstr "X-Y előtolás"
 
@@ -961,7 +961,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:156
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:215
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:194
-#: appHandlers/appIO.py:3542 appPlugins/ToolDrilling/DrillingUI.py:263
+#: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:263
 #: appPlugins/ToolMilling/MillingUI.py:749
 msgid "Feedrate Z"
 msgstr "Z előtolás"
@@ -992,7 +992,7 @@ msgstr ""
 
 #: appDatabase.py:987 appDatabase.py:1589
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:231
-#: appHandlers/appIO.py:3542 appPlugins/ToolDrilling/DrillingUI.py:302
+#: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:302
 #: appPlugins/ToolDrilling/DrillingUI.py:1103
 #: appPlugins/ToolMilling/MillingUI.py:819
 #: appPlugins/ToolMilling/MillingUI.py:1383
@@ -2185,11 +2185,11 @@ msgstr "Duplikálás"
 #: appGUI/ApertureLibrary.py:63 appGUI/GUIElements.py:566
 #: appGUI/GUIElements.py:1349 appGUI/GUIElements.py:1612
 #: appGUI/GUIElements.py:2116 appGUI/GUIElements.py:2404
-#: appGUI/GUIElements.py:5004 appGUI/MainGUI.py:551 appGUI/MainGUI.py:848
-#: appGUI/MainGUI.py:907 appGUI/MainGUI.py:1033 appGUI/MainGUI.py:1113
-#: appGUI/MainGUI.py:1317 appGUI/MainGUI.py:1466 appGUI/MainGUI.py:1541
-#: appGUI/MainGUI.py:1609 appGUI/MainGUI.py:2048 appGUI/MainGUI.py:2635
-#: appGUI/MainGUI.py:2783 appGUI/MainGUI.py:2847 appGUI/MainGUI.py:2916
+#: appGUI/GUIElements.py:5004 appGUI/MainGUI.py:555 appGUI/MainGUI.py:852
+#: appGUI/MainGUI.py:911 appGUI/MainGUI.py:1037 appGUI/MainGUI.py:1117
+#: appGUI/MainGUI.py:1321 appGUI/MainGUI.py:1470 appGUI/MainGUI.py:1545
+#: appGUI/MainGUI.py:1613 appGUI/MainGUI.py:2052 appGUI/MainGUI.py:2639
+#: appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2851 appGUI/MainGUI.py:2920
 #: appGUI/machine_profile_manager.py:60 appGUI/machine_profile_manager.py:203
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:414
 #: appGUI/shortcut_actions.py:397 appGUI/shortcut_actions.py:626
@@ -2208,7 +2208,7 @@ msgstr "Törlés"
 msgid "Remove a selection of tools in the Tools Database."
 msgstr "Kijelölt eszközök eltávolítása az Eszközadatbázisból."
 
-#: appDatabase.py:1966 appGUI/MainGUI.py:366 appGUI/MainGUI.py:1117
+#: appDatabase.py:1966 appGUI/MainGUI.py:370 appGUI/MainGUI.py:1121
 #: appGUI/preferences/excellon/ExcellonExpPrefGroupUI.py:21
 #: appGUI/preferences/geometry/GeometryExpPrefGroupUI.py:21
 #: appGUI/preferences/gerber/GerberExpPrefGroupUI.py:21
@@ -2223,9 +2223,9 @@ msgid "Save the Tools Database to a custom text file."
 msgstr "Az Eszközadatbázis mentése egyéni szövegfájlba."
 
 #: appDatabase.py:1973 appEditors/appGeoEditor.py:128
-#: appEditors/appGerberEditor.py:3549 appGUI/ImportDialog.py:144
-#: appGUI/MainGUI.py:288 appGUI/MainGUI.py:842 appGUI/MainGUI.py:1536
-#: appGUI/MainGUI.py:1600 appGUI/MainGUI.py:2843
+#: appEditors/appGerberEditor.py:3549 appGUI/ImportDialog.py:151
+#: appGUI/MainGUI.py:288 appGUI/MainGUI.py:846 appGUI/MainGUI.py:1540
+#: appGUI/MainGUI.py:1604 appGUI/MainGUI.py:2847
 #: appPlugins/ToolGcodeSender/SenderMacros.py:78
 msgid "Import"
 msgstr "Importálás"
@@ -2235,7 +2235,7 @@ msgid "Load the Tools Database information's from a custom text file."
 msgstr "Az Eszközadatbázis adatainak betöltése egyéni szövegfájlból."
 
 #: appDatabase.py:1980 appGUI/ApertureLibrary.py:64 appGUI/MainGUI.py:234
-#: appGUI/MainGUI.py:1115 appGUI/ObjectUI.py:1481
+#: appGUI/MainGUI.py:1119 appGUI/ObjectUI.py:1481
 #: appGUI/machine_profile_manager.py:60
 #: appGUI/preferences/PreferencesWindow.py:522 appMain.py:2862
 #: appObjects/ObjectCollection.py:670
@@ -2267,13 +2267,13 @@ msgstr ""
 #: appDatabase.py:1999 appDatabase.py:3349 appGUI/GUIElements.py:3036
 #: appGUI/GUIElements.py:3106 appGUI/GUIElements.py:3167
 #: appGUI/GUIElements.py:3232 appGUI/GUIElements.py:4942
-#: appGUI/preferences/PreferencesUIManager.py:1412
+#: appGUI/preferences/PreferencesUIManager.py:1413
 #: appGUI/preferences/PreferencesWindow.py:514
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:211
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:436
 #: appGUI/shortcut_actions.py:879 appGUI/shortcut_actions.py:983
 #: appGUI/shortcut_actions.py:986 appGUI/shortcut_actions.py:994
-#: appHandlers/appIO.py:4148 appHandlers/appLifecycle.py:330
+#: appHandlers/appIO.py:4168 appHandlers/appLifecycle.py:330
 #: appHandlers/appObjectOps.py:1017 appHandlers/appProjects.py:586
 #: appMain.py:2129 appMain.py:2868 appMain.py:3619 appObjects/AppObject.py:89
 #: appPlugins/ToolGcodeSender/Sender.py:5892
@@ -2296,7 +2296,7 @@ msgstr "Mégse"
 #: appEditors/grb_plugins/GrbCopyPlugin.py:459
 #: appEditors/grb_plugins/GrbCopyPlugin.py:468
 #: appEditors/grb_plugins/GrbPadArrayPlugin.py:335
-#: appEditors/grb_plugins/GrbPadArrayPlugin.py:344 appGUI/MainGUI.py:3297
+#: appEditors/grb_plugins/GrbPadArrayPlugin.py:344 appGUI/MainGUI.py:3301
 #: appGUI/ObjectUI.py:161 appGUI/ObjectUI.py:172
 #: appPlugins/ToolAlignObjects/AlignUI.py:332
 #: appPlugins/ToolAlignObjects/AlignUI.py:343
@@ -2461,7 +2461,7 @@ msgid "Replace library from file…"
 msgstr "Könyvtár cseréje fájlból…"
 
 #: appDatabase.py:2683 appDatabase.py:2992 appDatabase.py:3202
-#: appDatabase.py:3227 appDatabase.py:3318 appGUI/MainGUI.py:621
+#: appDatabase.py:3227 appDatabase.py:3318 appGUI/MainGUI.py:625
 #: appHandlers/appUIActions.py:39 appHandlers/appUIActions.py:52
 #: appHandlers/appUIActions.py:815
 #: appPlugins/Common/clearing/controller_base.py:572
@@ -2475,7 +2475,7 @@ msgstr "Eszközadatbázis"
 msgid "Loaded Tools DB from"
 msgstr "Eszközadatbázis betöltve innen"
 
-#: appDatabase.py:2787 appGUI/MainGUI.py:585 appGUI/MainGUI.py:1670
+#: appDatabase.py:2787 appGUI/MainGUI.py:589 appGUI/MainGUI.py:1674
 #: appGUI/preferences/PreferencesWindow.py:348 appGUI/shortcut_actions.py:70
 msgid "Preferences"
 msgstr "Beállítások"
@@ -2493,7 +2493,7 @@ msgid "Tools Dia"
 msgstr "Eszközátmérők"
 
 #: appDatabase.py:2787 appEditors/appExcEditor.py:3562
-#: appEditors/appExcEditor.py:3568 appGUI/MainGUI.py:3294
+#: appEditors/appExcEditor.py:3568 appGUI/MainGUI.py:3298
 #: appPlugins/ToolDrilling/Drilling.py:2045
 #: appPlugins/ToolIsolation/Isolation.py:1784
 #: appPlugins/ToolMilling/Milling.py:2720
@@ -2609,9 +2609,9 @@ msgstr ""
 "Egy vagy több eszköz módosult.\n"
 "Módosítások mentése?"
 
-#: appDatabase.py:3347 appGUI/MainGUI.py:2566
-#: appGUI/preferences/PreferencesUIManager.py:1411
-#: appGUI/preferences/PreferencesUIManager.py:1605
+#: appDatabase.py:3347 appGUI/MainGUI.py:2570
+#: appGUI/preferences/PreferencesUIManager.py:1412
+#: appGUI/preferences/PreferencesUIManager.py:1606
 #: appGUI/preferences/PreferencesWindow.py:541
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:560
 #: appHandlers/appLifecycle.py:328 appHandlers/appProjects.py:563
@@ -2623,8 +2623,8 @@ msgstr ""
 msgid "Yes"
 msgstr "Igen"
 
-#: appDatabase.py:3348 appGUI/MainGUI.py:2567
-#: appGUI/preferences/PreferencesUIManager.py:1606
+#: appDatabase.py:3348 appGUI/MainGUI.py:2571
+#: appGUI/preferences/PreferencesUIManager.py:1607
 #: appGUI/preferences/PreferencesWindow.py:542
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:300
 #: appHandlers/appLifecycle.py:329 appHandlers/appProjects.py:564
@@ -2643,14 +2643,14 @@ msgstr "Eszköz hozzáadása az adatbázisból megszakítva."
 
 #: appEditors/appExcEditor.py:73 appEditors/appExcEditor.py:318
 #: appEditors/appExcEditor.py:336 appEditors/appExcEditor.py:5453
-#: appGUI/MainGUI.py:887 appGUI/MainGUI.py:2033
+#: appGUI/MainGUI.py:891 appGUI/MainGUI.py:2037
 msgid "Drill"
 msgstr "Furat"
 
 #: appEditors/appExcEditor.py:73 appEditors/appExcEditor.py:1006
 #: appEditors/appExcEditor.py:1023 appEditors/appExcEditor.py:5453
-#: appEditors/exc_plugins/ExcSlotArrayPlugin.py:167 appGUI/MainGUI.py:895
-#: appGUI/MainGUI.py:2038
+#: appEditors/exc_plugins/ExcSlotArrayPlugin.py:167 appGUI/MainGUI.py:899
+#: appGUI/MainGUI.py:2042
 msgid "Slot"
 msgstr "Hosszlyuk"
 
@@ -2747,9 +2747,9 @@ msgstr "Kész."
 #: appEditors/appGerberEditor.py:1742 appEditors/appGerberEditor.py:4609
 #: appEditors/geo_plugins/GeoImportImagePlugin.py:134
 #: appEditors/geo_plugins/GeoSimplificationPlugin.py:106
-#: appHandlers/appEdit.py:723 appHandlers/appIO.py:2125
-#: appHandlers/appIO.py:2252 appHandlers/appIO.py:3862
-#: appHandlers/appIO.py:4444 appHandlers/appIO.py:4477
+#: appHandlers/appEdit.py:739 appHandlers/appIO.py:2145
+#: appHandlers/appIO.py:2272 appHandlers/appIO.py:3882
+#: appHandlers/appIO.py:4464 appHandlers/appIO.py:4497
 #: appHandlers/appObjectOps.py:57 appHandlers/appObjectOps.py:89
 #: appHandlers/appObjectOps.py:581 appHandlers/appObjectOps.py:773
 #: appHandlers/appObjectOps.py:1035 appHandlers/appPlotManager.py:482
@@ -2794,7 +2794,7 @@ msgstr ""
 "eszköztáblázatban"
 
 #: appEditors/appExcEditor.py:577 appEditors/appExcEditor.py:594
-#: appGUI/MainGUI.py:884 appGUI/MainGUI.py:2035
+#: appGUI/MainGUI.py:888 appGUI/MainGUI.py:2039
 msgid "Drill Array"
 msgstr "Furatkiosztás"
 
@@ -2856,7 +2856,7 @@ msgstr ""
 "eszköztáblázatban"
 
 #: appEditors/appExcEditor.py:1388 appEditors/appExcEditor.py:1404
-#: appGUI/MainGUI.py:892 appGUI/MainGUI.py:2040
+#: appGUI/MainGUI.py:896 appGUI/MainGUI.py:2044
 msgid "Slot Array"
 msgstr "Hosszlyuk-kiosztás"
 
@@ -2919,11 +2919,11 @@ msgstr "Nincs kijelölve semmi."
 #: appEditors/appGeoEditor.py:6735 appGUI/GUIElements.py:552
 #: appGUI/GUIElements.py:1335 appGUI/GUIElements.py:1598
 #: appGUI/GUIElements.py:2104 appGUI/GUIElements.py:2394
-#: appGUI/GUIElements.py:4999 appGUI/MainGUI.py:545 appGUI/MainGUI.py:839
-#: appGUI/MainGUI.py:904 appGUI/MainGUI.py:1030 appGUI/MainGUI.py:1111
-#: appGUI/MainGUI.py:1314 appGUI/MainGUI.py:1464 appGUI/MainGUI.py:1534
-#: appGUI/MainGUI.py:1607 appGUI/MainGUI.py:2046 appGUI/MainGUI.py:2632
-#: appGUI/MainGUI.py:2781 appGUI/MainGUI.py:2841 appGUI/MainGUI.py:2914
+#: appGUI/GUIElements.py:4999 appGUI/MainGUI.py:549 appGUI/MainGUI.py:843
+#: appGUI/MainGUI.py:908 appGUI/MainGUI.py:1034 appGUI/MainGUI.py:1115
+#: appGUI/MainGUI.py:1318 appGUI/MainGUI.py:1468 appGUI/MainGUI.py:1538
+#: appGUI/MainGUI.py:1611 appGUI/MainGUI.py:2050 appGUI/MainGUI.py:2636
+#: appGUI/MainGUI.py:2785 appGUI/MainGUI.py:2845 appGUI/MainGUI.py:2918
 #: appGUI/shortcut_actions.py:643 appGUI/shortcut_actions.py:793
 #: appObjects/ExcellonObject.py:595 appPlugins/ToolDrilling/Drilling.py:374
 #: appPlugins/ToolGcodeSender/SenderUI.py:302
@@ -2952,8 +2952,8 @@ msgstr "Érvénytelen kör alakú kiosztás."
 #: appEditors/appExcEditor.py:2855 appGUI/GUIElements.py:529
 #: appGUI/GUIElements.py:1312 appGUI/GUIElements.py:1575
 #: appGUI/GUIElements.py:2081 appGUI/GUIElements.py:2377
-#: appGUI/GUIElements.py:4982 appGUI/MainGUI.py:468 appGUI/MainGUI.py:475
-#: appGUI/MainGUI.py:3203 appGUI/MainGUI.py:3208 appGUI/shortcut_actions.py:108
+#: appGUI/GUIElements.py:4982 appGUI/MainGUI.py:472 appGUI/MainGUI.py:479
+#: appGUI/MainGUI.py:3207 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:108
 #: appGUI/shortcut_actions.py:370 appGUI/shortcut_actions.py:604
 #: appGUI/shortcut_actions.py:760 appHandlers/appHistory.py:805
 msgid "Undo"
@@ -2962,8 +2962,8 @@ msgstr "Visszavonás"
 #: appEditors/appExcEditor.py:2856 appGUI/GUIElements.py:536
 #: appGUI/GUIElements.py:1319 appGUI/GUIElements.py:1582
 #: appGUI/GUIElements.py:2088 appGUI/GUIElements.py:2382
-#: appGUI/GUIElements.py:4987 appGUI/MainGUI.py:471 appGUI/MainGUI.py:476
-#: appGUI/MainGUI.py:3204 appGUI/MainGUI.py:3208 appGUI/shortcut_actions.py:109
+#: appGUI/GUIElements.py:4987 appGUI/MainGUI.py:475 appGUI/MainGUI.py:480
+#: appGUI/MainGUI.py:3208 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:109
 #: appGUI/shortcut_actions.py:110 appGUI/shortcut_actions.py:371
 #: appGUI/shortcut_actions.py:372 appGUI/shortcut_actions.py:605
 #: appGUI/shortcut_actions.py:606 appGUI/shortcut_actions.py:761
@@ -3011,7 +3011,7 @@ msgstr "Összes hosszlyuk"
 
 #: appEditors/appExcEditor.py:3286 appEditors/appGCodeEditor.py:648
 #: appEditors/appGeoEditor.py:4433 appEditors/appGerberEditor.py:4929
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:237
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:245
 #: appObjects/CNCJobObject.py:767 appObjects/DocumentObject.py:276
 #: appObjects/ExcellonObject.py:301 appObjects/GeometryObject.py:755
 #: appObjects/GerberObject.py:264 appObjects/ScriptObject.py:199
@@ -3034,7 +3034,7 @@ msgstr "Kezdő"
 
 #: appEditors/appExcEditor.py:3297 appEditors/appGCodeEditor.py:661
 #: appEditors/appGeoEditor.py:4447 appEditors/appGerberEditor.py:4942
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:238
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:246
 #: appObjects/CNCJobObject.py:777 appObjects/DocumentObject.py:285
 #: appObjects/ExcellonObject.py:318 appObjects/GeometryObject.py:764
 #: appObjects/GerberObject.py:279 appObjects/ScriptObject.py:208
@@ -3339,7 +3339,7 @@ msgstr "Elem törlése"
 msgid "Convert slots to drills"
 msgstr "Hosszlyukak átalakítása furatokká"
 
-#: appEditors/appExcEditor.py:5781 appGUI/MainGUI.py:879 appGUI/ObjectUI.py:635
+#: appEditors/appExcEditor.py:5781 appGUI/MainGUI.py:883 appGUI/ObjectUI.py:635
 #: appGUI/shortcut_actions.py:47 appGUI/shortcut_actions.py:62
 msgid "Excellon Editor"
 msgstr "Excellon-szerkesztő"
@@ -3576,7 +3576,7 @@ msgstr "Találatok törlése"
 #: appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:97
 #: appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:155
 #: appGUI/preferences/tools/ToolsMarkersPrefGroupUI.py:104
-#: appHandlers/appEdit.py:652 appHandlers/appObjectOps.py:692
+#: appHandlers/appEdit.py:668 appHandlers/appObjectOps.py:692
 #: appPlugins/ToolFilm/FilmUI.py:123 appPlugins/ToolFilm/FilmUI.py:167
 #: appPlugins/ToolGeometryViewer/GeometryViewerUI.py:31
 #: appPlugins/ToolMarkers/MarkersUI.py:122
@@ -3800,18 +3800,18 @@ msgstr ""
 #: appEditors/appExcEditor.py:6156 appEditors/appGCodeEditor.py:77
 #: appEditors/appGCodeEditor.py:78 appEditors/appGCodeEditor.py:937
 #: appEditors/appGeoEditor.py:4401 appEditors/appGerberEditor.py:8849
-#: appGUI/MainGUI.py:486 appGUI/MainGUI.py:2052 appMain.py:2852
+#: appGUI/MainGUI.py:490 appGUI/MainGUI.py:2056 appMain.py:2852
 msgid "Exit Editor"
 msgstr "Kilépés a szerkesztőből"
 
 #: appEditors/appExcEditor.py:6159 appEditors/appGCodeEditor.py:940
 #: appEditors/appGeoEditor.py:4404 appEditors/appGerberEditor.py:8852
-#: appGUI/MainGUI.py:1308 appGUI/MainGUI.py:2627
+#: appGUI/MainGUI.py:1312 appGUI/MainGUI.py:2631
 msgid "Exit from Editor."
 msgstr "Kilépés a szerkesztőből."
 
 #: appEditors/appGCodeEditor.py:79 appGUI/GUIElements.py:5025
-#: appGUI/MainGUI.py:238 appGUI/MainGUI.py:486
+#: appGUI/MainGUI.py:238 appGUI/MainGUI.py:490
 msgid "Ctrl+S"
 msgstr "Ctrl+S"
 
@@ -3904,28 +3904,28 @@ msgstr "A fenti kód beszúrása a kurzor pozíciójába."
 #: appEditors/appGeoEditor.py:124 appEditors/appGeoEditor.py:4978
 #: appEditors/appGeoEditor.py:5221
 #: appEditors/geo_plugins/GeoCirclePlugin.py:139
-#: appEditors/geo_plugins/GeoCirclePlugin.py:191 appGUI/MainGUI.py:793
-#: appGUI/MainGUI.py:1478 appGUI/MainGUI.py:1952 appGUI/MainGUI.py:2795
+#: appEditors/geo_plugins/GeoCirclePlugin.py:191 appGUI/MainGUI.py:797
+#: appGUI/MainGUI.py:1482 appGUI/MainGUI.py:1956 appGUI/MainGUI.py:2799
 msgid "Circle"
 msgstr "Kör"
 
 #: appEditors/appGeoEditor.py:124 appEditors/appGeoEditor.py:5475
-#: appGUI/MainGUI.py:797 appGUI/MainGUI.py:1480 appGUI/MainGUI.py:1956
-#: appGUI/MainGUI.py:2797
+#: appGUI/MainGUI.py:801 appGUI/MainGUI.py:1484 appGUI/MainGUI.py:1960
+#: appGUI/MainGUI.py:2801
 msgid "Arc"
 msgstr "Ív"
 
 #: appEditors/appGeoEditor.py:124 appEditors/appGeoEditor.py:5498
 #: appEditors/appGeoEditor.py:5633
 #: appEditors/geo_plugins/GeoRectanglePlugin.py:176
-#: appEditors/geo_plugins/GeoRectanglePlugin.py:228 appGUI/MainGUI.py:801
-#: appGUI/MainGUI.py:1482 appGUI/MainGUI.py:1949 appGUI/MainGUI.py:2799
+#: appEditors/geo_plugins/GeoRectanglePlugin.py:228 appGUI/MainGUI.py:805
+#: appGUI/MainGUI.py:1486 appGUI/MainGUI.py:1953 appGUI/MainGUI.py:2803
 msgid "Rectangle"
 msgstr "Téglalap"
 
 #: appEditors/appGeoEditor.py:125 appEditors/appGeoEditor.py:3685
-#: appEditors/appGeoEditor.py:5756 appGUI/MainGUI.py:805 appGUI/MainGUI.py:1488
-#: appGUI/MainGUI.py:1954 appGUI/MainGUI.py:2805
+#: appEditors/appGeoEditor.py:5756 appGUI/MainGUI.py:809 appGUI/MainGUI.py:1492
+#: appGUI/MainGUI.py:1958 appGUI/MainGUI.py:2809
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:626
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:60
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:389
@@ -3947,17 +3947,17 @@ msgstr "Poligon"
 msgid "Split"
 msgstr "Felosztás"
 
-#: appEditors/appGeoEditor.py:126 appGUI/MainGUI.py:1513 appGUI/MainGUI.py:2828
+#: appEditors/appGeoEditor.py:126 appGUI/MainGUI.py:1517 appGUI/MainGUI.py:2832
 msgid "Explode"
 msgstr "Szétbontás"
 
 #: appEditors/appGeoEditor.py:126 appEditors/appGeoEditor.py:1095
 #: appEditors/appGeoEditor.py:6408 appEditors/appGeoEditor.py:6412
-#: appEditors/grb_plugins/GrbVertices.py:205 appGUI/MainGUI.py:853
-#: appGUI/MainGUI.py:913 appGUI/MainGUI.py:1038 appGUI/MainGUI.py:1470
-#: appGUI/MainGUI.py:1546 appGUI/MainGUI.py:1614 appGUI/MainGUI.py:1988
-#: appGUI/MainGUI.py:2061 appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2853
-#: appGUI/MainGUI.py:2921 appGUI/shortcut_actions.py:67
+#: appEditors/grb_plugins/GrbVertices.py:205 appGUI/MainGUI.py:857
+#: appGUI/MainGUI.py:917 appGUI/MainGUI.py:1042 appGUI/MainGUI.py:1474
+#: appGUI/MainGUI.py:1550 appGUI/MainGUI.py:1618 appGUI/MainGUI.py:1992
+#: appGUI/MainGUI.py:2065 appGUI/MainGUI.py:2791 appGUI/MainGUI.py:2857
+#: appGUI/MainGUI.py:2925 appGUI/shortcut_actions.py:67
 #: appGUI/shortcut_actions.py:657 appGUI/shortcut_actions.py:801
 #: appPlugins/ToolMove/Move.py:40 appPlugins/ToolMove/Move.py:254
 #: appPlugins/ToolTransform/TransformUI.py:435
@@ -3965,8 +3965,8 @@ msgid "Move"
 msgstr "Mozgatás"
 
 #: appEditors/appGeoEditor.py:127 appEditors/geo_plugins/GeoTextPlugin.py:244
-#: appEditors/geo_plugins/GeoTextPlugin.py:329 appGUI/MainGUI.py:813
-#: appGUI/MainGUI.py:1491 appGUI/MainGUI.py:1960 appGUI/MainGUI.py:2808
+#: appEditors/geo_plugins/GeoTextPlugin.py:329 appGUI/MainGUI.py:817
+#: appGUI/MainGUI.py:1495 appGUI/MainGUI.py:1964 appGUI/MainGUI.py:2812
 msgid "Text"
 msgstr "Szöveg"
 
@@ -3979,10 +3979,10 @@ msgstr "Szöveg"
 #: appEditors/grb_plugins/GrbBufferPlugin.py:159
 #: appEditors/grb_plugins/GrbBufferPlugin.py:168
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:180
-#: appEditors/grb_plugins/GrbTransformationPlugin.py:591 appGUI/MainGUI.py:856
-#: appGUI/MainGUI.py:957 appGUI/MainGUI.py:1495 appGUI/MainGUI.py:1592
-#: appGUI/MainGUI.py:1964 appGUI/MainGUI.py:2011 appGUI/MainGUI.py:2810
-#: appGUI/MainGUI.py:2899
+#: appEditors/grb_plugins/GrbTransformationPlugin.py:591 appGUI/MainGUI.py:860
+#: appGUI/MainGUI.py:961 appGUI/MainGUI.py:1499 appGUI/MainGUI.py:1596
+#: appGUI/MainGUI.py:1968 appGUI/MainGUI.py:2015 appGUI/MainGUI.py:2814
+#: appGUI/MainGUI.py:2903
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:288
 #: appGUI/shortcut_actions.py:641 appObjects/GerberObject.py:458
 #: appPlugins/ToolIsolation/Isolation.py:1900
@@ -3993,7 +3993,7 @@ msgstr "Buffer"
 #: appEditors/appGeoEditor.py:127 appEditors/appGerberEditor.py:2496
 #: appEditors/appGerberEditor.py:6960
 #: appEditors/geo_plugins/GeoSimplificationPlugin.py:290
-#: appEditors/grb_plugins/GrbSimplificationPlugin.py:200 appGUI/MainGUI.py:1493
+#: appEditors/grb_plugins/GrbSimplificationPlugin.py:200 appGUI/MainGUI.py:1497
 #: appGUI/ObjectUI.py:1168
 #: appGUI/preferences/gerber/GerberAdvOptPrefGroupUI.py:77
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:347
@@ -4007,9 +4007,9 @@ msgstr "Egyszerűsítés"
 msgid "Import image"
 msgstr "Kép importálása"
 
-#: appEditors/appGeoEditor.py:128 appGUI/MainGUI.py:970 appGUI/MainGUI.py:1499
-#: appGUI/MainGUI.py:1603 appGUI/MainGUI.py:1968 appGUI/MainGUI.py:2017
-#: appGUI/MainGUI.py:2814 appGUI/MainGUI.py:2910
+#: appEditors/appGeoEditor.py:128 appGUI/MainGUI.py:974 appGUI/MainGUI.py:1503
+#: appGUI/MainGUI.py:1607 appGUI/MainGUI.py:1972 appGUI/MainGUI.py:2021
+#: appGUI/MainGUI.py:2818 appGUI/MainGUI.py:2914
 msgid "Eraser"
 msgstr "Radír"
 
@@ -4190,7 +4190,7 @@ msgstr "Alkalmazás"
 #: appEditors/text_editor/find_bar.py:82 appGUI/ApertureLibrary.py:64
 #: appGUI/TitleBar.py:290 appGUI/TitleBar.py:347 appGUI/TitleBar.py:348
 #: appGUI/WelcomeDialog.py:212 appGUI/machine_profile_ui.py:148
-#: appGUI/shortcut_actions.py:1009 appHandlers/appIO.py:3952
+#: appGUI/shortcut_actions.py:1009 appHandlers/appIO.py:3972
 #: appHandlers/appUIActions.py:137 appHandlers/appUIActions.py:385
 #: appHandlers/appUIActions.py:559
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:231
@@ -4424,7 +4424,7 @@ msgstr ""
 "szükséges."
 
 #: appEditors/appGeoEditor.py:1947 appEditors/appGeoEditor.py:2121
-#: appGUI/MainGUI.py:167 appGUI/MainGUI.py:1882 appGUI/WelcomeDialog.py:36
+#: appGUI/MainGUI.py:167 appGUI/MainGUI.py:1886 appGUI/WelcomeDialog.py:36
 #: appGUI/WelcomeDialog.py:66 appGUI/preferences/PreferencesWindow.py:73
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:78
 #: appObjects/ObjectCollection.py:421
@@ -4585,7 +4585,7 @@ msgstr "Feldolgozás..."
 msgid "Loading the Geometry into the Editor..."
 msgstr "Geometria betöltése a Szerkesztőbe..."
 
-#: appEditors/appGeoEditor.py:3553 appHandlers/appIO.py:2006
+#: appEditors/appGeoEditor.py:3553 appHandlers/appIO.py:2026
 msgid "A save of the project is running. Wait until it ends."
 msgstr "A projekt mentése folyamatban van. A művelet befejezéséig várni kell."
 
@@ -5030,9 +5030,9 @@ msgid "Max length"
 msgstr "Max. hossz"
 
 #: appEditors/appGeoEditor.py:4362 appEditors/appGerberEditor.py:8533
-#: appGUI/MainGUI.py:977 appGUI/MainGUI.py:1450 appGUI/MainGUI.py:1476
-#: appGUI/MainGUI.py:1552 appGUI/MainGUI.py:2767 appGUI/MainGUI.py:2793
-#: appGUI/MainGUI.py:2859
+#: appGUI/MainGUI.py:981 appGUI/MainGUI.py:1454 appGUI/MainGUI.py:1480
+#: appGUI/MainGUI.py:1556 appGUI/MainGUI.py:2771 appGUI/MainGUI.py:2797
+#: appGUI/MainGUI.py:2863
 msgid "Select"
 msgstr "Kijelölés"
 
@@ -5407,14 +5407,14 @@ msgstr ""
 "Apertúratáblázatban."
 
 #: appEditors/appGerberEditor.py:343 appEditors/appGerberEditor.py:372
-#: appGUI/MainGUI.py:934 appGUI/MainGUI.py:1554 appGUI/MainGUI.py:1993
-#: appGUI/MainGUI.py:2861
+#: appGUI/MainGUI.py:938 appGUI/MainGUI.py:1558 appGUI/MainGUI.py:1997
+#: appGUI/MainGUI.py:2865
 msgid "Pad"
 msgstr "Pad"
 
 #: appEditors/appGerberEditor.py:611 appEditors/appGerberEditor.py:628
-#: appGUI/MainGUI.py:937 appGUI/MainGUI.py:1556 appGUI/MainGUI.py:1995
-#: appGUI/MainGUI.py:2863
+#: appGUI/MainGUI.py:941 appGUI/MainGUI.py:1560 appGUI/MainGUI.py:1999
+#: appGUI/MainGUI.py:2867
 msgid "Pad Array"
 msgstr "Pad-tömb"
 
@@ -5436,8 +5436,8 @@ msgstr "Túl sok elem a kiválasztott osztásszöghöz."
 msgid "Select shape(s) and then click ..."
 msgstr "Alakzat(ok) kijelölése, majd kattintás ..."
 
-#: appEditors/appGerberEditor.py:1025 appGUI/MainGUI.py:819
-#: appGUI/MainGUI.py:1508 appGUI/MainGUI.py:1974 appGUI/MainGUI.py:2823
+#: appEditors/appGerberEditor.py:1025 appGUI/MainGUI.py:823
+#: appGUI/MainGUI.py:1512 appGUI/MainGUI.py:1978 appGUI/MainGUI.py:2827
 msgid "Polygonize"
 msgstr "Poligonizálás"
 
@@ -5445,13 +5445,13 @@ msgstr "Poligonizálás"
 msgid "Failed. Nothing selected."
 msgstr "Sikertelen. Nincs kijelölés."
 
-#: appEditors/appGerberEditor.py:1108 appGUI/MainGUI.py:943
-#: appGUI/MainGUI.py:1563 appGUI/MainGUI.py:2001 appGUI/MainGUI.py:2870
+#: appEditors/appGerberEditor.py:1108 appGUI/MainGUI.py:947
+#: appGUI/MainGUI.py:1567 appGUI/MainGUI.py:2005 appGUI/MainGUI.py:2874
 msgid "Region"
 msgstr "Régió"
 
-#: appEditors/appGerberEditor.py:1359 appGUI/MainGUI.py:924
-#: appGUI/MainGUI.py:1576 appGUI/MainGUI.py:2883
+#: appEditors/appGerberEditor.py:1359 appGUI/MainGUI.py:928
+#: appGUI/MainGUI.py:1580 appGUI/MainGUI.py:2887
 msgid "Copper Pour"
 msgstr "Rézkitöltés"
 
@@ -5482,8 +5482,8 @@ msgid "No copper remains inside the outline."
 msgstr "Nem marad réz a körvonalon belül."
 
 #: appEditors/appGerberEditor.py:1473 appEditors/appGerberEditor.py:1490
-#: appGUI/MainGUI.py:940 appGUI/MainGUI.py:1558 appGUI/MainGUI.py:1999
-#: appGUI/MainGUI.py:2865
+#: appGUI/MainGUI.py:944 appGUI/MainGUI.py:1562 appGUI/MainGUI.py:2003
+#: appGUI/MainGUI.py:2869
 msgid "Track"
 msgstr "Vezetősáv"
 
@@ -5518,9 +5518,9 @@ msgstr "A kijelölt apertúrák egyszerűsítése ..."
 
 #: appEditors/appGerberEditor.py:2396
 #: appEditors/geo_plugins/GeoSimplificationPlugin.py:206
-#: appEditors/grb_plugins/GrbSimplificationPlugin.py:116 appGUI/MainGUI.py:860
-#: appGUI/MainGUI.py:960 appGUI/MainGUI.py:1594 appGUI/MainGUI.py:1962
-#: appGUI/MainGUI.py:2901 appGUI/ObjectUI.py:1116
+#: appEditors/grb_plugins/GrbSimplificationPlugin.py:116 appGUI/MainGUI.py:864
+#: appGUI/MainGUI.py:964 appGUI/MainGUI.py:1598 appGUI/MainGUI.py:1966
+#: appGUI/MainGUI.py:2905 appGUI/ObjectUI.py:1116
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:104
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:412
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:369
@@ -5773,9 +5773,9 @@ msgid ""
 msgstr ""
 "Nincsenek apertúradefiníciók a fájlban. A Gerber létrehozása megszakítva."
 
-#: appEditors/appGerberEditor.py:6215 appHandlers/appIO.py:3249
-#: appHandlers/appIO.py:3337 appHandlers/appIO.py:3629
-#: appHandlers/appIO.py:3701 appHandlers/appUIActions.py:901
+#: appEditors/appGerberEditor.py:6215 appHandlers/appIO.py:3269
+#: appHandlers/appIO.py:3357 appHandlers/appIO.py:3649
+#: appHandlers/appIO.py:3721 appHandlers/appUIActions.py:901
 #: appObjects/AppObject.py:412 appParsers/ParseExcellon.py:579
 #: appPlugins/ToolMilling/Milling.py:3275
 #: appPlugins/ToolPcbWizard/PcbWizard.py:302
@@ -5909,8 +5909,8 @@ msgstr ""
 #: appEditors/appGerberEditor.py:8094 appEditors/appGerberEditor.py:8763
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:591
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:193
-#: appEditors/grb_plugins/GrbTransformationPlugin.py:588 appGUI/MainGUI.py:964
-#: appGUI/MainGUI.py:1596 appGUI/MainGUI.py:2013 appGUI/MainGUI.py:2903
+#: appEditors/grb_plugins/GrbTransformationPlugin.py:588 appGUI/MainGUI.py:968
+#: appGUI/MainGUI.py:1600 appGUI/MainGUI.py:2017 appGUI/MainGUI.py:2907
 #: appGUI/ObjectUI.py:124 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:43
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:173
 #: appGUI/shortcut_actions.py:664 appObjects/AppObjectTemplate.py:1160
@@ -5932,8 +5932,8 @@ msgstr ""
 msgid "Delete marked polygons"
 msgstr "Megjelölt poligonok törlése"
 
-#: appEditors/appGerberEditor.py:8198 appGUI/MainGUI.py:918
-#: appGUI/MainGUI.py:1991 appGUI/ObjectUI.py:247 appGUI/shortcut_actions.py:45
+#: appEditors/appGerberEditor.py:8198 appGUI/MainGUI.py:922
+#: appGUI/MainGUI.py:1995 appGUI/ObjectUI.py:247 appGUI/shortcut_actions.py:45
 #: appGUI/shortcut_actions.py:61
 msgid "Gerber Editor"
 msgstr "Gerber-szerkesztő"
@@ -5942,7 +5942,7 @@ msgstr "Gerber-szerkesztő"
 msgid "Jump to any retained state of this editing session."
 msgstr "Ugrás a szerkesztési munkamenet bármely megőrzött állapotára."
 
-#: appEditors/appGerberEditor.py:8246 appGUI/MainGUI.py:1007
+#: appEditors/appGerberEditor.py:8246 appGUI/MainGUI.py:1011
 #: appGUI/ObjectUI.py:296
 #: appGUI/preferences/gerber/GerberEditorPrefGroupUI.py:129
 #: appObjects/AppObjectTemplate.py:1330 appPlugins/ToolFollow/FollowUI.py:78
@@ -6283,8 +6283,8 @@ msgstr "Anyagmetszet"
 msgid "Material Difference"
 msgstr "Anyagkülönbség"
 
-#: appEditors/appGerberEditor.py:8632 appGUI/MainGUI.py:930
-#: appGUI/MainGUI.py:1587 appGUI/MainGUI.py:2894
+#: appEditors/appGerberEditor.py:8632 appGUI/MainGUI.py:934
+#: appGUI/MainGUI.py:1591 appGUI/MainGUI.py:2898
 msgid "Diff. Keep"
 msgstr "Kül. megtart."
 
@@ -6815,7 +6815,7 @@ msgstr ""
 #: appEditors/grb_plugins/GrbPadPlugin.py:161
 #: appEditors/grb_plugins/GrbTrackPlugin.py:161
 #: appEditors/grb_plugins/GrberRegionPlugin.py:160 appGUI/GUIElements.py:5666
-#: appGUI/MainGUI.py:609 appGUI/MainGUI.py:834
+#: appGUI/MainGUI.py:613 appGUI/MainGUI.py:838
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:99
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:210
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:269
@@ -6843,7 +6843,7 @@ msgstr "X"
 #: appEditors/grb_plugins/GrbPadPlugin.py:169
 #: appEditors/grb_plugins/GrbTrackPlugin.py:169
 #: appEditors/grb_plugins/GrberRegionPlugin.py:168 appGUI/GUIElements.py:5673
-#: appGUI/MainGUI.py:612
+#: appGUI/MainGUI.py:616
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:100
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:211
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:270
@@ -7359,8 +7359,8 @@ msgstr "Kép elhelyezése"
 msgid "Convert the loaded image and place its paths on the canvas."
 msgstr "A betöltött kép konvertálása és útvonalainak elhelyezése a vásznon."
 
-#: appEditors/geo_plugins/GeoImportImagePlugin.py:68 appGUI/MainGUI.py:845
-#: appGUI/MainGUI.py:1538 appGUI/MainGUI.py:2845
+#: appEditors/geo_plugins/GeoImportImagePlugin.py:68 appGUI/MainGUI.py:849
+#: appGUI/MainGUI.py:1542 appGUI/MainGUI.py:2849
 #: appPlugins/ToolImage/ImageUI.py:308
 msgid "Import Image"
 msgstr "Kép importálása"
@@ -7618,7 +7618,7 @@ msgstr "Objektum"
 #: appPlugins/ToolIsolation/IsolationUI.py:574
 #: appPlugins/ToolMarkers/MarkersUI.py:184
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:219
-#: appPlugins/ToolTransform/TransformUI.py:70 defaults.py:899
+#: appPlugins/ToolTransform/TransformUI.py:70 defaults.py:900
 msgid "Selection"
 msgstr "Kijelölés"
 
@@ -8132,8 +8132,8 @@ msgstr ""
 "az alakzat geometriáját."
 
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:952
-#: appEditors/grb_plugins/GrbTransformationPlugin.py:947 appGUI/MainGUI.py:1321
-#: appGUI/MainGUI.py:2639 appGUI/preferences/PreferencesWindow.py:44
+#: appEditors/grb_plugins/GrbTransformationPlugin.py:947 appGUI/MainGUI.py:1325
+#: appGUI/MainGUI.py:2643 appGUI/preferences/PreferencesWindow.py:44
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:310
 #: appPlugins/ToolDistance/Distance.py:201
 #: appPlugins/ToolDistance/DistanceUI.py:15
@@ -8267,7 +8267,7 @@ msgid "{n} drawn pads converted to flashes"
 msgstr "{n} rajzolt pad flash-sé alakítva"
 
 #: appEditors/grb_plugins/GrbAutoPlugin.py:219
-#: appEditors/grb_plugins/GrbOperationDialogs.py:143 appGUI/MainGUI.py:1023
+#: appEditors/grb_plugins/GrbOperationDialogs.py:143 appGUI/MainGUI.py:1027
 msgid "Teardrops"
 msgstr "Könnycseppek"
 
@@ -8558,7 +8558,7 @@ msgid "Geometry changed. Retry the operation."
 msgstr "A geometria megváltozott. A művelet újbóli végrehajtása szükséges."
 
 #: appEditors/grb_plugins/GrbOperationDialogs.py:87
-#: appEditors/grb_plugins/GrbSelectionPlugin.py:138 appGUI/MainGUI.py:989
+#: appEditors/grb_plugins/GrbSelectionPlugin.py:138 appGUI/MainGUI.py:993
 #: appGUI/preferences/tools/ToolsPanelizePrefGroupUI.py:118
 #: appPlugins/ToolPanelize/PanelizeUI.py:256
 msgid "Step and Repeat"
@@ -8577,7 +8577,7 @@ msgid "There are no apertures."
 msgstr "Nincsenek apertúrák."
 
 #: appEditors/grb_plugins/GrbOperationDialogs.py:104
-#: appEditors/grb_plugins/GrbSelectionPlugin.py:168 appGUI/MainGUI.py:991
+#: appEditors/grb_plugins/GrbSelectionPlugin.py:168 appGUI/MainGUI.py:995
 msgid "Transcode"
 msgstr "Átkódolás"
 
@@ -8586,7 +8586,7 @@ msgid "Move the selection to the aperture"
 msgstr "Kijelölés áthelyezése apertúrába"
 
 #: appEditors/grb_plugins/GrbOperationDialogs.py:120
-#: appEditors/grb_plugins/GrbSelectionPlugin.py:203 appGUI/MainGUI.py:993
+#: appEditors/grb_plugins/GrbSelectionPlugin.py:203 appGUI/MainGUI.py:997
 msgid "Snap to Grid"
 msgstr "Tapadás a rácshoz"
 
@@ -8598,7 +8598,7 @@ msgstr "Rács X"
 msgid "Grid Y"
 msgstr "Rács Y"
 
-#: appEditors/grb_plugins/GrbOperationDialogs.py:129 appGUI/MainGUI.py:1011
+#: appEditors/grb_plugins/GrbOperationDialogs.py:129 appGUI/MainGUI.py:1015
 msgid "Renumber"
 msgstr "Újraszámozás"
 
@@ -8606,7 +8606,7 @@ msgstr "Újraszámozás"
 msgid "First aperture code"
 msgstr "Első apertúrakód"
 
-#: appEditors/grb_plugins/GrbOperationDialogs.py:136 appGUI/MainGUI.py:1021
+#: appEditors/grb_plugins/GrbOperationDialogs.py:136 appGUI/MainGUI.py:1025
 msgid "Drawn Pads to Flashes"
 msgstr "Rajzolt padek flash-ekké"
 
@@ -8618,7 +8618,7 @@ msgstr "Hossz (%)"
 msgid "Width (%)"
 msgstr "Szélesség (%)"
 
-#: appEditors/grb_plugins/GrbOperationDialogs.py:151 appGUI/MainGUI.py:1025
+#: appEditors/grb_plugins/GrbOperationDialogs.py:151 appGUI/MainGUI.py:1029
 msgid "Snowman Fillets"
 msgstr "Snowman lekerekítések"
 
@@ -8806,7 +8806,7 @@ msgstr ""
 msgid "Regions with clear geometry can't be clipped."
 msgstr "Clear geometriával rendelkező régiók nem vághatók le."
 
-#: appEditors/grb_plugins/GrbTrackEditPlugin.py:182 appGUI/MainGUI.py:997
+#: appEditors/grb_plugins/GrbTrackEditPlugin.py:182 appGUI/MainGUI.py:1001
 msgid "Clip"
 msgstr "Levágás"
 
@@ -8819,7 +8819,7 @@ msgstr "A levágási téglalapnak rendelkeznie kell szélességgel és magasság
 msgid "Clip and replace with pad"
 msgstr "Levágás és csere paddal"
 
-#: appEditors/grb_plugins/GrbTrackEditPlugin.py:253 appGUI/MainGUI.py:1001
+#: appEditors/grb_plugins/GrbTrackEditPlugin.py:253 appGUI/MainGUI.py:1005
 msgid "Stretch"
 msgstr "Nyújtás"
 
@@ -9475,7 +9475,7 @@ msgstr "Csak olvasható"
 
 #: appGUI/GUIElements.py:529 appGUI/GUIElements.py:1312
 #: appGUI/GUIElements.py:1575 appGUI/GUIElements.py:2081
-#: appGUI/GUIElements.py:2377 appGUI/GUIElements.py:4982 appGUI/MainGUI.py:468
+#: appGUI/GUIElements.py:2377 appGUI/GUIElements.py:4982 appGUI/MainGUI.py:472
 msgid "Ctrl+Z"
 msgstr "Ctrl+Z"
 
@@ -9487,7 +9487,7 @@ msgstr "Ctrl+Y"
 
 #: appGUI/GUIElements.py:545 appGUI/GUIElements.py:1328
 #: appGUI/GUIElements.py:1591 appGUI/GUIElements.py:2097
-#: appGUI/GUIElements.py:2389 appGUI/GUIElements.py:4994 appGUI/MainGUI.py:1982
+#: appGUI/GUIElements.py:2389 appGUI/GUIElements.py:4994 appGUI/MainGUI.py:1986
 #: appGUI/ObjectUI.py:1243 appGUI/preferences/cncjob/CNCJobOptPrefGroupUI.py:62
 msgid "Cut"
 msgstr "Kivágás"
@@ -9500,7 +9500,7 @@ msgstr "Ctrl+X"
 
 #: appGUI/GUIElements.py:552 appGUI/GUIElements.py:1335
 #: appGUI/GUIElements.py:1598 appGUI/GUIElements.py:2104
-#: appGUI/GUIElements.py:2394 appGUI/GUIElements.py:4999 appGUI/MainGUI.py:545
+#: appGUI/GUIElements.py:2394 appGUI/GUIElements.py:4999 appGUI/MainGUI.py:549
 msgid "Ctrl+C"
 msgstr "Ctrl+C"
 
@@ -9524,8 +9524,8 @@ msgstr "Del"
 
 #: appGUI/GUIElements.py:575 appGUI/GUIElements.py:1358
 #: appGUI/GUIElements.py:1621 appGUI/GUIElements.py:2123
-#: appGUI/GUIElements.py:2411 appGUI/GUIElements.py:5011 appGUI/MainGUI.py:579
-#: appGUI/MainGUI.py:718 appGUI/shortcut_actions.py:115
+#: appGUI/GUIElements.py:2411 appGUI/GUIElements.py:5011 appGUI/MainGUI.py:583
+#: appGUI/MainGUI.py:722 appGUI/shortcut_actions.py:115
 #: appGUI/shortcut_actions.py:609 appGUI/shortcut_actions.py:765
 #: appPlugins/ToolIsolation/IsolationUI.py:624
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:237
@@ -9535,7 +9535,7 @@ msgstr "Összes kijelölése"
 
 #: appGUI/GUIElements.py:575 appGUI/GUIElements.py:1358
 #: appGUI/GUIElements.py:1621 appGUI/GUIElements.py:2123
-#: appGUI/GUIElements.py:2411 appGUI/GUIElements.py:5011 appGUI/MainGUI.py:579
+#: appGUI/GUIElements.py:2411 appGUI/GUIElements.py:5011 appGUI/MainGUI.py:583
 msgid "Ctrl+A"
 msgstr "Ctrl+A"
 
@@ -9552,7 +9552,7 @@ msgid "mils"
 msgstr "mils"
 
 #: appGUI/GUIElements.py:1775 appGUI/preferences/CircleStepsRows.py:51
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:190
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:198
 msgid "µm"
 msgstr "µm"
 
@@ -9560,8 +9560,8 @@ msgstr "µm"
 #: appGUI/GUIElements.py:3166 appGUI/GUIElements.py:3231
 #: appGUI/GUIElements.py:4941
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:435
-#: appHandlers/appIO.py:1105 appHandlers/appIO.py:1181
-#: appHandlers/appIO.py:1520 appHandlers/appIO.py:4147
+#: appHandlers/appIO.py:1125 appHandlers/appIO.py:1201
+#: appHandlers/appIO.py:1540 appHandlers/appIO.py:4167
 #: appHandlers/appObjectOps.py:1016 appHandlers/appUIActions.py:690
 msgid "Ok"
 msgstr "OK"
@@ -9627,7 +9627,7 @@ msgstr "A kezdéshez a >help< parancs használható"
 msgid "Jog the Y axis."
 msgstr "Az Y tengely léptetése."
 
-#: appGUI/GUIElements.py:5575 appGUI/MainGUI.py:563
+#: appGUI/GUIElements.py:5575 appGUI/MainGUI.py:567
 #: appHandlers/appObjectOps.py:550
 msgid "Move to Origin"
 msgstr "Mozgatás az origóba"
@@ -9676,8 +9676,8 @@ msgstr "Z"
 msgid "Zero the CNC Z axes at current position."
 msgstr "A CNC Z tengely nullázása az aktuális pozícióban."
 
-#: appGUI/GUIElements.py:5689 appGUI/MainGUI.py:797 appGUI/MainGUI.py:884
-#: appGUI/MainGUI.py:937
+#: appGUI/GUIElements.py:5689 appGUI/MainGUI.py:801 appGUI/MainGUI.py:888
+#: appGUI/MainGUI.py:941
 msgid "A"
 msgstr "A"
 
@@ -9732,14 +9732,14 @@ msgid "Will show/hide the GUI."
 msgstr "Megjeleníti vagy elrejti a GUI-t."
 
 #: appGUI/GUIElements.py:6056 appGUI/MainGUI.py:195
-#: appGUI/shortcut_actions.py:126 appHandlers/appIO.py:1009
-#: appHandlers/appIO.py:1012 appHandlers/appIO.py:3982
-#: appHandlers/appIO.py:4226
+#: appGUI/shortcut_actions.py:126 appHandlers/appIO.py:1029
+#: appHandlers/appIO.py:1032 appHandlers/appIO.py:4002
+#: appHandlers/appIO.py:4246
 msgid "Open Project"
 msgstr "Projekt megnyitása"
 
-#: appGUI/GUIElements.py:6062 appGUI/MainGUI.py:202 appHandlers/appIO.py:888
-#: appHandlers/appIO.py:893
+#: appGUI/GUIElements.py:6062 appGUI/MainGUI.py:202 appHandlers/appIO.py:908
+#: appHandlers/appIO.py:913
 msgid "Open Gerber"
 msgstr "Gerber megnyitása"
 
@@ -9747,21 +9747,21 @@ msgstr "Gerber megnyitása"
 msgid "Ctrl+G"
 msgstr "Ctrl+G"
 
-#: appGUI/GUIElements.py:6067 appGUI/MainGUI.py:207 appHandlers/appIO.py:932
-#: appHandlers/appIO.py:937
+#: appGUI/GUIElements.py:6067 appGUI/MainGUI.py:207 appHandlers/appIO.py:952
+#: appHandlers/appIO.py:957
 msgid "Open Excellon"
 msgstr "Excellon megnyitása"
 
-#: appGUI/GUIElements.py:6067 appGUI/MainGUI.py:207 appGUI/MainGUI.py:970
+#: appGUI/GUIElements.py:6067 appGUI/MainGUI.py:207 appGUI/MainGUI.py:974
 msgid "Ctrl+E"
 msgstr "Ctrl+E"
 
-#: appGUI/GUIElements.py:6072 appGUI/MainGUI.py:212 appHandlers/appIO.py:973
-#: appHandlers/appIO.py:978
+#: appGUI/GUIElements.py:6072 appGUI/MainGUI.py:212 appHandlers/appIO.py:993
+#: appHandlers/appIO.py:998
 msgid "Open G-Code"
 msgstr "GCode megnyitása"
 
-#: appGUI/GUIElements.py:6082 appGUI/MainGUI.py:454 appGUI/UpdateDialog.py:303
+#: appGUI/GUIElements.py:6082 appGUI/MainGUI.py:458 appGUI/UpdateDialog.py:303
 msgid "Exit"
 msgstr "Kilépés"
 
@@ -9916,13 +9916,13 @@ msgstr ""
 "Beolvassa egy HPGL/2 plotfájl tollmozgásait, amely a tollas plotterek és "
 "fóliavágók formátuma."
 
-#: appGUI/ImportDialog.py:57 appGUI/MainGUI.py:1133
+#: appGUI/ImportDialog.py:57 appGUI/MainGUI.py:1137
 #: appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:277
 #: appPlugins/ToolFilm/FilmUI.py:301
 msgid "PDF"
 msgstr "PDF"
 
-#: appGUI/ImportDialog.py:58 appGUI/ImportDialog.py:128
+#: appGUI/ImportDialog.py:58 appGUI/ImportDialog.py:135
 msgid "Gerber and Excellon objects"
 msgstr "Gerber és Excellon objektumok"
 
@@ -10046,10 +10046,29 @@ msgstr ""
 "a nem elérhető rajzolatokról az importálás során jelentés készül."
 
 #: appGUI/ImportDialog.py:103
+msgid "Target3001 PCB"
+msgstr "Target3001 PCB"
+
+#: appGUI/ImportDialog.py:104
+msgid ""
+"Reads native TARGET boards. Formats 10031 (TARGET 17) and 10051 are tested; "
+"other serialization versions are attempted with a warning. Imports copper, "
+"pads, vias, drilling, outlines, mask, paste and graphic layers. Text labels "
+"use reconstructed stroke lettering. Unreadable or unsupported records and a "
+"missing closed outline stop the import."
+msgstr ""
+"Natív TARGET-lapokat olvas. A 10031 (TARGET 17) és 10051 formátum tesztelt; "
+"a többi szerializációs verziót figyelmeztetéssel próbálja beolvasni. "
+"Importálja a rezet, a pad-eket, a via-kat, a fúrásokat, a kontúrokat, a "
+"maszkot, a pasztát és a grafikus rétegeket. A szöveges feliratok "
+"rekonstruált vonalas betűkkel készülnek. Az olvashatatlan vagy nem "
+"támogatott rekordok és a hiányzó zárt kontúr megszakítják az importálást."
+
+#: appGUI/ImportDialog.py:110
 msgid "PADS Layout PCB"
 msgstr "PADS Layout PCB"
 
-#: appGUI/ImportDialog.py:104
+#: appGUI/ImportDialog.py:111
 msgid ""
 "Reads PADS Layout ASCII 9.4 to 10.0 and V2005.0, and native binary "
 "0x2026/0x2027. Imports tracks, pads, vias, drilling, outlines and explicit "
@@ -10065,11 +10084,11 @@ msgstr ""
 "Gyártás előtt az importálási figyelmeztetések és a létrehozott rajzolat "
 "ellenőrzése szükséges."
 
-#: appGUI/ImportDialog.py:110
+#: appGUI/ImportDialog.py:117
 msgid "EasyEDA Pro PCB"
 msgstr "EasyEDA Pro PCB"
 
-#: appGUI/ImportDialog.py:111
+#: appGUI/ImportDialog.py:118
 msgid ""
 "Reads an EasyEDA Pro project (V2 and V3) or a single PCB document. Imports "
 "tracks, pads, vias, stored pour fills, drilling, outlines and mask/paste "
@@ -10081,11 +10100,11 @@ msgstr ""
 "pasztanyílásokat. A szövegek kihagyásra kerülnek. Nem támogatott rézelem "
 "esetén az importálás leáll."
 
-#: appGUI/ImportDialog.py:115
+#: appGUI/ImportDialog.py:122
 msgid "ODB++ Job"
 msgstr "ODB++ Job"
 
-#: appGUI/ImportDialog.py:116
+#: appGUI/ImportDialog.py:123
 msgid ""
 "Reads an ODB++ job: a .tgz, .tar or .zip archive, or the matrix file of an "
 "unpacked job. Imports the graphic layers, the drill layers and the board "
@@ -10095,11 +10114,11 @@ msgstr ""
 "kibontott job matrix fájlját. Importálja egy lépés (step) grafikai "
 "rétegeit, furatrétegeit és NYÁK-profilját."
 
-#: appGUI/ImportDialog.py:119
+#: appGUI/ImportDialog.py:126
 msgid "IPC-2581 Board"
 msgstr "IPC-2581 NYÁK-lap"
 
-#: appGUI/ImportDialog.py:120
+#: appGUI/ImportDialog.py:127
 msgid ""
 "Reads an IPC-2581 revision B or C file, plain, gzip or zip. Imports the "
 "copper, mask, paste, silkscreen and outline layers, the plated and "
@@ -10112,48 +10131,48 @@ msgstr ""
 "együtt, valamint egy lépés (step) NYÁK-profilját. Nem támogatott "
 "rézalakzatok esetén az importálás leáll."
 
-#: appGUI/ImportDialog.py:131
+#: appGUI/ImportDialog.py:138
 msgid "Vector Files"
 msgstr "Vektorfájlok"
 
-#: appGUI/ImportDialog.py:131
+#: appGUI/ImportDialog.py:138
 msgid "Raster Images"
 msgstr "Raszterképek"
 
-#: appGUI/ImportDialog.py:131 appGUI/WelcomeDialog.py:66
+#: appGUI/ImportDialog.py:138 appGUI/WelcomeDialog.py:66
 msgid "PCB Boards"
 msgstr "NYÁK-lapok"
 
-#: appGUI/ImportDialog.py:157 appPlugins/ToolGcodeSender/SenderUI.py:233
+#: appGUI/ImportDialog.py:164 appPlugins/ToolGcodeSender/SenderUI.py:233
 msgid "Search"
 msgstr "Keresés"
 
-#: appGUI/ImportDialog.py:190
+#: appGUI/ImportDialog.py:197
 msgid "File type"
 msgstr "Fájltípus"
 
-#: appGUI/ImportDialog.py:191
+#: appGUI/ImportDialog.py:198
 msgid "Creates"
 msgstr "Létrehoz"
 
-#: appGUI/ImportDialog.py:202
+#: appGUI/ImportDialog.py:209
 msgid "Click Import to select the file."
 msgstr "Fájl kiválasztása az Importálás gombbal."
 
-#: appGUI/ImportDialog.py:215 appGUI/ProjectSelector.py:74
+#: appGUI/ImportDialog.py:222 appGUI/ProjectSelector.py:74
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:225
 msgid "Import..."
 msgstr "Importálás..."
 
-#: appGUI/ImportDialog.py:307
+#: appGUI/ImportDialog.py:314
 msgid "Select an import in the list."
 msgstr "Importálási mód kiválasztása a listából."
 
-#: appGUI/ImportDialog.py:309
+#: appGUI/ImportDialog.py:316
 msgid "No import matches the search."
 msgstr "Nincs a keresésnek megfelelő importálási mód."
 
-#: appGUI/MainGUI.py:139 appGUI/MainGUI.py:141 appGUI/MainGUI.py:1869
+#: appGUI/MainGUI.py:139 appGUI/MainGUI.py:141 appGUI/MainGUI.py:1873
 msgid "Toggle Panel"
 msgstr "Panel ki-/bekapcsolása"
 
@@ -10174,7 +10193,7 @@ msgstr "Ctrl+N"
 msgid "Will create a new, blank project"
 msgstr "Új, üres projekt létrehozása"
 
-#: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1880 appGUI/WelcomeDialog.py:381
+#: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1884 appGUI/WelcomeDialog.py:381
 #: appGUI/machine_profile_manager.py:59 appMain.py:2926
 #: appObjects/AppObject.py:544 appObjects/ObjectCollection.py:635
 #: appPlugins/ToolCompare/CompareUI.py:68
@@ -10182,7 +10201,7 @@ msgstr "Új, üres projekt létrehozása"
 msgid "New"
 msgstr "Új"
 
-#: appGUI/MainGUI.py:167 appGUI/MainGUI.py:805 appGUI/MainGUI.py:943
+#: appGUI/MainGUI.py:167 appGUI/MainGUI.py:809 appGUI/MainGUI.py:947
 msgid "N"
 msgstr "N"
 
@@ -10190,7 +10209,7 @@ msgstr "N"
 msgid "Will create a new, empty Geometry Object."
 msgstr "Új, üres Geometria objektum létrehozása."
 
-#: appGUI/MainGUI.py:172 appGUI/MainGUI.py:1276 appGUI/MainGUI.py:2593
+#: appGUI/MainGUI.py:172 appGUI/MainGUI.py:1280 appGUI/MainGUI.py:2597
 #: appGUI/WelcomeDialog.py:47 appGUI/preferences/PreferencesWindow.py:71
 #: appGUI/preferences/geometry/GeometryExpPrefGroupUI.py:66
 #: appGUI/preferences/tools/ToolsPanelizePrefGroupUI.py:95
@@ -10222,11 +10241,11 @@ msgstr "Új, üres Geometria objektum létrehozása."
 #: appPlugins/ToolPanelize/PanelizeUI.py:234
 #: appPlugins/ToolRulesCheck/RulesCheckUI.py:68 appPlugins/ToolSub/SubUI.py:75
 #: appPlugins/ToolTransform/Transform.py:195
-#: appPlugins/ToolTransform/TransformUI.py:98 defaults.py:900
+#: appPlugins/ToolTransform/TransformUI.py:98 defaults.py:901
 msgid "Gerber"
 msgstr "Gerber"
 
-#: appGUI/MainGUI.py:172 appGUI/MainGUI.py:856 appGUI/MainGUI.py:957
+#: appGUI/MainGUI.py:172 appGUI/MainGUI.py:860 appGUI/MainGUI.py:961
 msgid "B"
 msgstr "B"
 
@@ -10234,8 +10253,8 @@ msgstr "B"
 msgid "Will create a new, empty Gerber Object."
 msgstr "Új, üres Gerber objektum létrehozása."
 
-#: appGUI/MainGUI.py:177 appGUI/MainGUI.py:1279 appGUI/MainGUI.py:1886
-#: appGUI/MainGUI.py:2596 appGUI/WelcomeDialog.py:52
+#: appGUI/MainGUI.py:177 appGUI/MainGUI.py:1283 appGUI/MainGUI.py:1890
+#: appGUI/MainGUI.py:2600 appGUI/WelcomeDialog.py:52
 #: appGUI/preferences/PreferencesWindow.py:72
 #: appGUI/preferences/tools/Tools2PunchGerberPrefGroupUI.py:100
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:77
@@ -10277,7 +10296,7 @@ msgstr "Új, üres Excellon objektum létrehozása."
 msgid "Document"
 msgstr "Dokumentum"
 
-#: appGUI/MainGUI.py:184 appGUI/MainGUI.py:887 appGUI/MainGUI.py:954
+#: appGUI/MainGUI.py:184 appGUI/MainGUI.py:891 appGUI/MainGUI.py:958
 msgid "D"
 msgstr "D"
 
@@ -10327,11 +10346,11 @@ msgstr "Ctrl+Shift+S"
 msgid "Scripting"
 msgstr "Szkriptelés"
 
-#: appGUI/MainGUI.py:263 appGUI/MainGUI.py:1365 appGUI/MainGUI.py:2681
+#: appGUI/MainGUI.py:263 appGUI/MainGUI.py:1369 appGUI/MainGUI.py:2685
 msgid "New Script"
 msgstr "Új szkript"
 
-#: appGUI/MainGUI.py:265 appGUI/MainGUI.py:1367 appGUI/MainGUI.py:2683
+#: appGUI/MainGUI.py:265 appGUI/MainGUI.py:1371 appGUI/MainGUI.py:2687
 msgid "Open Script"
 msgstr "Szkript megnyitása"
 
@@ -10339,7 +10358,7 @@ msgstr "Szkript megnyitása"
 msgid "Open Example"
 msgstr "Példa megnyitása"
 
-#: appGUI/MainGUI.py:271 appGUI/MainGUI.py:1369 appGUI/MainGUI.py:2685
+#: appGUI/MainGUI.py:271 appGUI/MainGUI.py:1373 appGUI/MainGUI.py:2689
 msgid "Run Script"
 msgstr "Szkript futtatása"
 
@@ -10400,36 +10419,40 @@ msgid "DipTrace PCB (.dip)"
 msgstr "DipTrace PCB (.dip)"
 
 #: appGUI/MainGUI.py:348
+msgid "Target3001 PCB (.T3001)"
+msgstr "Target3001 PCB (.T3001)"
+
+#: appGUI/MainGUI.py:352
 msgid "PADS Layout PCB (.asc, .pcb)"
 msgstr "PADS Layout PCB (.asc, .pcb)"
 
-#: appGUI/MainGUI.py:352
+#: appGUI/MainGUI.py:356
 msgid "EasyEDA Pro PCB (.epro, .epro2, .epcb)"
 msgstr "EasyEDA Pro PCB (.epro, .epro2, .epcb)"
 
-#: appGUI/MainGUI.py:356
+#: appGUI/MainGUI.py:360
 msgid "ODB++ Job (.tgz, .zip, folder)"
 msgstr "ODB++ Job (.tgz, .zip, mappa)"
 
-#: appGUI/MainGUI.py:360
+#: appGUI/MainGUI.py:364
 msgid "IPC-2581 Board (.xml, .cvg, .gz, .zip)"
 msgstr "IPC-2581 PCB (.xml, .cvg, .gz, .zip)"
 
-#: appGUI/MainGUI.py:371 appHandlers/appIO.py:1191 appHandlers/appIO.py:1196
+#: appGUI/MainGUI.py:375 appHandlers/appIO.py:1211 appHandlers/appIO.py:1216
 #: appPlugins/ToolQRCode/QRCode.py:692
 msgid "Export SVG"
 msgstr "SVG exportálása"
 
-#: appGUI/MainGUI.py:376 appHandlers/appIO.py:1531 appHandlers/appIO.py:1536
+#: appGUI/MainGUI.py:380 appHandlers/appIO.py:1551 appHandlers/appIO.py:1556
 msgid "Export DXF"
 msgstr "DXF exportálása"
 
-#: appGUI/MainGUI.py:383 appHandlers/appIO.py:1114
+#: appGUI/MainGUI.py:387 appHandlers/appIO.py:1134
 #: appPlugins/ToolQRCode/QRCode.py:688
 msgid "Export PNG"
 msgstr "PNG exportálása"
 
-#: appGUI/MainGUI.py:385
+#: appGUI/MainGUI.py:389
 msgid ""
 "Will export an image in PNG format,\n"
 "the saved image will contain the visual \n"
@@ -10439,11 +10462,11 @@ msgstr ""
 "A mentett kép a FlatCAM kirajzolási területén\n"
 "jelenleg látható vizuális tartalmat fogja tartalmazni."
 
-#: appGUI/MainGUI.py:395 appHandlers/appIO.py:1419 appHandlers/appIO.py:1424
+#: appGUI/MainGUI.py:399 appHandlers/appIO.py:1439 appHandlers/appIO.py:1444
 msgid "Export Excellon"
 msgstr "Excellon exportálása"
 
-#: appGUI/MainGUI.py:397
+#: appGUI/MainGUI.py:401
 msgid ""
 "Will export an Excellon Object as Excellon file,\n"
 "the coordinates format, the file units and zeros\n"
@@ -10453,11 +10476,11 @@ msgstr ""
 "A koordinátaformátum, a fájl mértékegységei és a nullák\n"
 "a Beállítások -> Excellon exportálás menüben állíthatók be."
 
-#: appGUI/MainGUI.py:405 appHandlers/appIO.py:1467 appHandlers/appIO.py:1472
+#: appGUI/MainGUI.py:409 appHandlers/appIO.py:1487 appHandlers/appIO.py:1492
 msgid "Export Gerber"
 msgstr "Gerber exportálása"
 
-#: appGUI/MainGUI.py:407
+#: appGUI/MainGUI.py:411
 msgid ""
 "Will export an Gerber Object as Gerber file,\n"
 "the coordinates format, the file units and zeros\n"
@@ -10467,78 +10490,78 @@ msgstr ""
 "A koordinátaformátum, a fájl mértékegységei és a nullák\n"
 "a Beállítások -> Gerber exportálás menüben állíthatók be."
 
-#: appGUI/MainGUI.py:417
+#: appGUI/MainGUI.py:421
 msgid "Backup"
 msgstr "Biztonsági mentés"
 
-#: appGUI/MainGUI.py:422
+#: appGUI/MainGUI.py:426
 msgid "Import Preferences from file"
 msgstr "Beállítások importálása fájlból"
 
-#: appGUI/MainGUI.py:429
+#: appGUI/MainGUI.py:433
 msgid "Export Preferences to file"
 msgstr "Beállítások exportálása fájlba"
 
-#: appGUI/MainGUI.py:438 appGUI/preferences/PreferencesUIManager.py:1596
+#: appGUI/MainGUI.py:442 appGUI/preferences/PreferencesUIManager.py:1597
 msgid "Save Preferences"
 msgstr "Beállítások mentése"
 
-#: appGUI/MainGUI.py:445 appGUI/shortcut_actions.py:128
+#: appGUI/MainGUI.py:449 appGUI/shortcut_actions.py:128
 msgid "Print (PDF)"
 msgstr "Nyomtatás (PDF)"
 
-#: appGUI/MainGUI.py:445
+#: appGUI/MainGUI.py:449
 msgid "Ctrl+P"
 msgstr "Ctrl+P"
 
-#: appGUI/MainGUI.py:465 appGUI/MainGUI.py:1109 appGUI/MainGUI.py:2050
+#: appGUI/MainGUI.py:469 appGUI/MainGUI.py:1113 appGUI/MainGUI.py:2054
 #: appMain.py:2600 appMain.py:2947 appObjects/ObjectCollection.py:671
 #: appPlugins/ToolGcodeSender/SenderDock.py:479
 #: appPlugins/ToolGcodeSender/SenderMacros.py:147
 msgid "Edit"
 msgstr "Szerkesztés"
 
-#: appGUI/MainGUI.py:471
+#: appGUI/MainGUI.py:475
 msgid "Ctrl+Shift+Z"
 msgstr "Ctrl+Shift+Z"
 
-#: appGUI/MainGUI.py:483
+#: appGUI/MainGUI.py:487
 msgid "Edit Object"
 msgstr "Objektum szerkesztése"
 
-#: appGUI/MainGUI.py:483 appGUI/MainGUI.py:822 appGUI/MainGUI.py:951
+#: appGUI/MainGUI.py:487 appGUI/MainGUI.py:826 appGUI/MainGUI.py:955
 msgid "E"
 msgstr "E"
 
-#: appGUI/MainGUI.py:498
+#: appGUI/MainGUI.py:502
 msgid "Convert Project Units…"
 msgstr "Projekt mértékegységeinek átváltása…"
 
-#: appGUI/MainGUI.py:500
+#: appGUI/MainGUI.py:504
 msgid "Conversion"
 msgstr "Konvertálás"
 
-#: appGUI/MainGUI.py:504
+#: appGUI/MainGUI.py:508
 msgid "Convert Any to Geo"
 msgstr "Bármely objektum konvertálása Geometriává"
 
-#: appGUI/MainGUI.py:507
+#: appGUI/MainGUI.py:511
 msgid "Convert Any to Gerber"
 msgstr "Bármely objektum konvertálása Gerberré"
 
-#: appGUI/MainGUI.py:510
+#: appGUI/MainGUI.py:514
 msgid "Convert Any to Excellon"
 msgstr "Bármely objektum konvertálása Excellonná"
 
-#: appGUI/MainGUI.py:515
+#: appGUI/MainGUI.py:519
 msgid "Join Objects"
 msgstr "Objektumok egyesítése"
 
-#: appGUI/MainGUI.py:518
+#: appGUI/MainGUI.py:522
 msgid "Join Geo/Gerber/Exc -> Geo"
 msgstr "Geo/Gerber/Exc -> Geo egyesítése"
 
-#: appGUI/MainGUI.py:520
+#: appGUI/MainGUI.py:524
 msgid ""
 "Merge a selection of objects, which can be of type:\n"
 "- Gerber\n"
@@ -10552,73 +10575,73 @@ msgstr ""
 "- Geometria\n"
 "egy új, kombinált Geometria objektumba."
 
-#: appGUI/MainGUI.py:528
+#: appGUI/MainGUI.py:532
 msgid "Join Excellon(s) -> Excellon"
 msgstr "Excellon(ok) -> Excellon egyesítése"
 
-#: appGUI/MainGUI.py:530
+#: appGUI/MainGUI.py:534
 msgid "Merge a selection of Excellon objects into a new combo Excellon object."
 msgstr ""
 "Kijelölt Excellon objektumok egyesítése egy új, kombinált Excellon "
 "objektumba."
 
-#: appGUI/MainGUI.py:534
+#: appGUI/MainGUI.py:538
 msgid "Join Gerber(s) -> Gerber"
 msgstr "Gerber(ek) -> Gerber egyesítése"
 
-#: appGUI/MainGUI.py:536
+#: appGUI/MainGUI.py:540
 msgid "Merge a selection of Gerber objects into a new combo Gerber object."
 msgstr ""
 "Kijelölt Gerber objektumok egyesítése egy új, kombinált Gerber objektumba."
 
-#: appGUI/MainGUI.py:551 appGUI/MainGUI.py:848 appGUI/MainGUI.py:907
-#: appGUI/MainGUI.py:1033
+#: appGUI/MainGUI.py:555 appGUI/MainGUI.py:852 appGUI/MainGUI.py:911
+#: appGUI/MainGUI.py:1037
 msgid "DEL"
 msgstr "DEL"
 
-#: appGUI/MainGUI.py:557 appGUI/MainGUI.py:2057
+#: appGUI/MainGUI.py:561 appGUI/MainGUI.py:2061
 msgid "Num Move"
 msgstr "Numerikus mozgatás"
 
-#: appGUI/MainGUI.py:560 appGUI/MainGUI.py:1327 appGUI/MainGUI.py:2645
+#: appGUI/MainGUI.py:564 appGUI/MainGUI.py:1331 appGUI/MainGUI.py:2649
 #: appGUI/shortcut_actions.py:223 appHandlers/appObjectOps.py:452
 msgid "Set Origin"
 msgstr "Origó beállítása"
 
-#: appGUI/MainGUI.py:560 appGUI/MainGUI.py:793
+#: appGUI/MainGUI.py:564 appGUI/MainGUI.py:797
 msgid "O"
 msgstr "O"
 
-#: appGUI/MainGUI.py:563
+#: appGUI/MainGUI.py:567
 msgid "Shift+O"
 msgstr "Shift+O"
 
-#: appGUI/MainGUI.py:566 appHandlers/appEdit.py:654 appHandlers/appEdit.py:671
-#: appHandlers/appEdit.py:692
+#: appGUI/MainGUI.py:570 appHandlers/appEdit.py:670 appHandlers/appEdit.py:687
+#: appHandlers/appEdit.py:708
 msgid "Custom Origin"
 msgstr "Egyéni origó"
 
-#: appGUI/MainGUI.py:570
+#: appGUI/MainGUI.py:574
 msgid "Jump to Location"
 msgstr "Ugrás pozícióra"
 
-#: appGUI/MainGUI.py:570
+#: appGUI/MainGUI.py:574
 msgid "J"
 msgstr "J"
 
-#: appGUI/MainGUI.py:573 appGUI/shortcut_actions.py:137
+#: appGUI/MainGUI.py:577 appGUI/shortcut_actions.py:137
 msgid "Locate in Object"
 msgstr "Megkeresés az objektumban"
 
-#: appGUI/MainGUI.py:573
+#: appGUI/MainGUI.py:577
 msgid "Shift+J"
 msgstr "Shift+J"
 
-#: appGUI/MainGUI.py:585
+#: appGUI/MainGUI.py:589
 msgid "Shift+P"
 msgstr "Shift+P"
 
-#: appGUI/MainGUI.py:591 appGUI/ObjectUI.py:1557
+#: appGUI/MainGUI.py:595 appGUI/ObjectUI.py:1557
 #: appGUI/preferences/cncjob/CNCJobOptPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonOptPrefGroupUI.py:22
 #: appGUI/preferences/geometry/GeometryOptPrefGroupUI.py:22
@@ -10628,561 +10651,561 @@ msgstr "Shift+P"
 msgid "Options"
 msgstr "Opciók"
 
-#: appGUI/MainGUI.py:594
+#: appGUI/MainGUI.py:598
 msgid "Rotate Selection"
 msgstr "Kijelölés forgatása"
 
-#: appGUI/MainGUI.py:594
+#: appGUI/MainGUI.py:598
 msgid "Shift+(R)"
 msgstr "Shift+(R)"
 
-#: appGUI/MainGUI.py:600 appGUI/shortcut_actions.py:148
+#: appGUI/MainGUI.py:604 appGUI/shortcut_actions.py:148
 #: appHandlers/appObjectOps.py:296
 msgid "Skew on X axis"
 msgstr "Döntés az X tengely mentén"
 
-#: appGUI/MainGUI.py:600
+#: appGUI/MainGUI.py:604
 msgid "Shift+X"
 msgstr "Shift+X"
 
-#: appGUI/MainGUI.py:603 appGUI/shortcut_actions.py:149
+#: appGUI/MainGUI.py:607 appGUI/shortcut_actions.py:149
 #: appHandlers/appObjectOps.py:349
 msgid "Skew on Y axis"
 msgstr "Döntés az Y tengely mentén"
 
-#: appGUI/MainGUI.py:603
+#: appGUI/MainGUI.py:607
 msgid "Shift+Y"
 msgstr "Shift+Y"
 
-#: appGUI/MainGUI.py:609 appHandlers/appObjectOps.py:181
+#: appGUI/MainGUI.py:613 appHandlers/appObjectOps.py:181
 msgid "Flip on X axis"
 msgstr "Tükrözés az X tengelyre"
 
-#: appGUI/MainGUI.py:612 appHandlers/appObjectOps.py:127
+#: appGUI/MainGUI.py:616 appHandlers/appObjectOps.py:127
 msgid "Flip on Y axis"
 msgstr "Tükrözés az Y tengelyre"
 
-#: appGUI/MainGUI.py:618
+#: appGUI/MainGUI.py:622
 msgid "View source"
 msgstr "Forráskód megtekintése"
 
-#: appGUI/MainGUI.py:618
+#: appGUI/MainGUI.py:622
 msgid "Alt+S"
 msgstr "Alt+S"
 
-#: appGUI/MainGUI.py:621
+#: appGUI/MainGUI.py:625
 msgid "Ctrl+D"
 msgstr "Ctrl+D"
 
-#: appGUI/MainGUI.py:623 appHandlers/appUIActions.py:862
+#: appGUI/MainGUI.py:627 appHandlers/appUIActions.py:862
 msgid "Machine Profiles"
 msgstr "Gépprofilok"
 
-#: appGUI/MainGUI.py:629
+#: appGUI/MainGUI.py:633
 msgid "Experimental"
 msgstr "Kísérleti"
 
-#: appGUI/MainGUI.py:633
+#: appGUI/MainGUI.py:637
 msgid "3D Area"
 msgstr "3D terület"
 
-#: appGUI/MainGUI.py:640 appGUI/MainGUI.py:1865
+#: appGUI/MainGUI.py:644 appGUI/MainGUI.py:1869
 msgid "View"
 msgstr "Nézet"
 
-#: appGUI/MainGUI.py:642
+#: appGUI/MainGUI.py:646
 msgid "Restore Layout"
 msgstr "Elrendezés visszaállítása"
 
-#: appGUI/MainGUI.py:646 appGUI/shortcut_actions.py:151
+#: appGUI/MainGUI.py:650 appGUI/shortcut_actions.py:151
 msgid "Enable all"
 msgstr "Összes engedélyezése"
 
-#: appGUI/MainGUI.py:646
+#: appGUI/MainGUI.py:650
 msgid "Alt+1"
 msgstr "Alt+1"
 
-#: appGUI/MainGUI.py:649 appGUI/shortcut_actions.py:152
+#: appGUI/MainGUI.py:653 appGUI/shortcut_actions.py:152
 msgid "Disable all"
 msgstr "Összes letiltása"
 
-#: appGUI/MainGUI.py:649
+#: appGUI/MainGUI.py:653
 msgid "Alt+2"
 msgstr "Alt+2"
 
-#: appGUI/MainGUI.py:652
+#: appGUI/MainGUI.py:656
 msgid "Enable non-selected"
 msgstr "Nem kijelöltek engedélyezése"
 
-#: appGUI/MainGUI.py:652
+#: appGUI/MainGUI.py:656
 msgid "Alt+3"
 msgstr "Alt+3"
 
-#: appGUI/MainGUI.py:655
+#: appGUI/MainGUI.py:659
 msgid "Disable non-selected"
 msgstr "Nem kijelöltek letiltása"
 
-#: appGUI/MainGUI.py:655
+#: appGUI/MainGUI.py:659
 msgid "Alt+4"
 msgstr "Alt+4"
 
-#: appGUI/MainGUI.py:661 appGUI/MainGUI.py:1355 appGUI/MainGUI.py:1872
-#: appGUI/MainGUI.py:2673 appGUI/shortcut_actions.py:231
+#: appGUI/MainGUI.py:665 appGUI/MainGUI.py:1359 appGUI/MainGUI.py:1876
+#: appGUI/MainGUI.py:2677 appGUI/shortcut_actions.py:231
 #: appGUI/shortcut_actions.py:405 appGUI/shortcut_actions.py:668
 #: appGUI/shortcut_actions.py:785
 msgid "Zoom Fit"
 msgstr "Teljes nézet"
 
-#: appGUI/MainGUI.py:661
+#: appGUI/MainGUI.py:665
 msgid "V"
 msgstr "V"
 
-#: appGUI/MainGUI.py:664 appGUI/MainGUI.py:1351 appGUI/MainGUI.py:2669
+#: appGUI/MainGUI.py:668 appGUI/MainGUI.py:1355 appGUI/MainGUI.py:2673
 #: appGUI/shortcut_actions.py:234 appGUI/shortcut_actions.py:401
 #: appGUI/shortcut_actions.py:632 appGUI/shortcut_actions.py:779
 #: appGUI/shortcut_actions.py:1003
 msgid "Zoom In"
 msgstr "Nagyítás"
 
-#: appGUI/MainGUI.py:664
+#: appGUI/MainGUI.py:668
 msgid "="
 msgstr "="
 
-#: appGUI/MainGUI.py:667 appGUI/MainGUI.py:1353 appGUI/MainGUI.py:2671
+#: appGUI/MainGUI.py:671 appGUI/MainGUI.py:1357 appGUI/MainGUI.py:2675
 #: appGUI/shortcut_actions.py:237 appGUI/shortcut_actions.py:400
 #: appGUI/shortcut_actions.py:630 appGUI/shortcut_actions.py:778
 #: appGUI/shortcut_actions.py:1004
 msgid "Zoom Out"
 msgstr "Kicsinyítés"
 
-#: appGUI/MainGUI.py:667
+#: appGUI/MainGUI.py:671
 msgid "-"
 msgstr "-"
 
-#: appGUI/MainGUI.py:673
+#: appGUI/MainGUI.py:677
 msgid "Redraw All"
 msgstr "Összes újrarajzolása"
 
-#: appGUI/MainGUI.py:673
+#: appGUI/MainGUI.py:677
 msgid "F5"
 msgstr "F5"
 
-#: appGUI/MainGUI.py:678 appGUI/shortcut_actions.py:135
+#: appGUI/MainGUI.py:682 appGUI/shortcut_actions.py:135
 msgid "Toggle Code Editor"
 msgstr "Kódszerkesztő be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:678
+#: appGUI/MainGUI.py:682
 msgid "Shift+E"
 msgstr "Shift+E"
 
-#: appGUI/MainGUI.py:682
+#: appGUI/MainGUI.py:686
 msgid "Toggle FullScreen"
 msgstr "Teljes képernyő be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:682
+#: appGUI/MainGUI.py:686
 msgid "Alt+F10"
 msgstr "Alt+F10"
 
-#: appGUI/MainGUI.py:685 appGUI/shortcut_actions.py:131
+#: appGUI/MainGUI.py:689 appGUI/shortcut_actions.py:131
 msgid "Toggle Plot Area"
 msgstr "Kirajzolási terület be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:685
+#: appGUI/MainGUI.py:689
 msgid "Ctrl+F10"
 msgstr "Ctrl+F10"
 
-#: appGUI/MainGUI.py:688
+#: appGUI/MainGUI.py:692
 msgid "Toggle Project/Properties/Tool"
 msgstr "Projekt/Tulajdonságok/Eszköz be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:688
+#: appGUI/MainGUI.py:692
 msgid "`"
 msgstr "`"
 
-#: appGUI/MainGUI.py:692
+#: appGUI/MainGUI.py:696
 msgid "Toggle Grid Snap"
 msgstr "Rácstapadás be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:692
+#: appGUI/MainGUI.py:696
 msgid "G"
 msgstr "G"
 
-#: appGUI/MainGUI.py:695 appGUI/shortcut_actions.py:93
+#: appGUI/MainGUI.py:699 appGUI/shortcut_actions.py:93
 msgid "Toggle Grid Lines"
 msgstr "Rácsvonalak be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:695
+#: appGUI/MainGUI.py:699
 msgid "Shift+G"
 msgstr "Shift+G"
 
-#: appGUI/MainGUI.py:698
+#: appGUI/MainGUI.py:702
 msgid "Toggle Axis"
 msgstr "Tengelyek be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:698
+#: appGUI/MainGUI.py:702
 msgid "Shift+A"
 msgstr "Shift+A"
 
-#: appGUI/MainGUI.py:701
+#: appGUI/MainGUI.py:705
 msgid "Toggle Workspace"
 msgstr "Munkaterület be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:701
+#: appGUI/MainGUI.py:705
 msgid "Shift+W"
 msgstr "Shift+W"
 
-#: appGUI/MainGUI.py:704 appGUI/shortcut_actions.py:95
+#: appGUI/MainGUI.py:708 appGUI/shortcut_actions.py:95
 msgid "Toggle HUD"
 msgstr "HUD be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:704
+#: appGUI/MainGUI.py:708
 msgid "Shift+H"
 msgstr "Shift+H"
 
-#: appGUI/MainGUI.py:709
+#: appGUI/MainGUI.py:713
 msgid "Error Log"
 msgstr "Hibanapló"
 
-#: appGUI/MainGUI.py:714 appPlugins/ToolCompare/CompareUI.py:46
+#: appGUI/MainGUI.py:718 appPlugins/ToolCompare/CompareUI.py:46
 msgid "Objects"
 msgstr "Objektumok"
 
-#: appGUI/MainGUI.py:721 appPlugins/ToolIsolation/IsolationUI.py:630
+#: appGUI/MainGUI.py:725 appPlugins/ToolIsolation/IsolationUI.py:630
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:240
 msgid "Deselect All"
 msgstr "Kijelölés megszüntetése"
 
-#: appGUI/MainGUI.py:726 appGUI/ObjectUI.py:371 appGUI/ObjectUI.py:759
+#: appGUI/MainGUI.py:730 appGUI/ObjectUI.py:371 appGUI/ObjectUI.py:759
 #: appGUI/ObjectUI.py:1049 appGUI/ObjectUI.py:1439
 #: appGUI/preferences/PreferencesWindow.py:77
 msgid "Plugins"
 msgstr "Bővítmények"
 
-#: appGUI/MainGUI.py:730 appGUI/MainGUI.py:1363 appGUI/MainGUI.py:2679
+#: appGUI/MainGUI.py:734 appGUI/MainGUI.py:1367 appGUI/MainGUI.py:2683
 msgid "Command Line"
 msgstr "Parancssor"
 
-#: appGUI/MainGUI.py:730 appGUI/MainGUI.py:825 appGUI/MainGUI.py:964
+#: appGUI/MainGUI.py:734 appGUI/MainGUI.py:829 appGUI/MainGUI.py:968
 msgid "S"
 msgstr "S"
 
-#: appGUI/MainGUI.py:735
+#: appGUI/MainGUI.py:739
 msgid "Help"
 msgstr "Súgó"
 
-#: appGUI/MainGUI.py:738
+#: appGUI/MainGUI.py:742
 msgid "Wiki"
 msgstr "Wiki"
 
-#: appGUI/MainGUI.py:738
+#: appGUI/MainGUI.py:742
 msgid "F1"
 msgstr "F1"
 
-#: appGUI/MainGUI.py:741
+#: appGUI/MainGUI.py:745
 msgid "Check for Updates"
 msgstr "Frissítések keresése"
 
-#: appGUI/MainGUI.py:744
+#: appGUI/MainGUI.py:748
 msgid "Revert to Previous Version"
 msgstr "Visszaállítás az előző verzióra"
 
-#: appGUI/MainGUI.py:752 appHandlers/appUIActions.py:515
+#: appGUI/MainGUI.py:756 appHandlers/appUIActions.py:515
 #: appHandlers/appUIActions.py:524
 msgid "Bookmarks Manager"
 msgstr "Könyvjelzőkezelő"
 
-#: appGUI/MainGUI.py:757
+#: appGUI/MainGUI.py:761
 msgid "Report a bug"
 msgstr "Hiba bejelentése"
 
-#: appGUI/MainGUI.py:761
+#: appGUI/MainGUI.py:765
 msgid "Excellon Specification"
 msgstr "Excellon-specifikáció"
 
-#: appGUI/MainGUI.py:764
+#: appGUI/MainGUI.py:768
 msgid "Gerber Specification"
 msgstr "Gerber-specifikáció"
 
-#: appGUI/MainGUI.py:770 appGUI/shortcut_actions.py:193
+#: appGUI/MainGUI.py:774 appGUI/shortcut_actions.py:193
 #: appGUI/shortcut_actions.py:444 appGUI/shortcut_actions.py:671
 #: appGUI/shortcut_actions.py:788
 msgid "Shortcuts List"
 msgstr "Gyorsbillentyűk listája"
 
-#: appGUI/MainGUI.py:770
+#: appGUI/MainGUI.py:774
 msgid "F3"
 msgstr "F3"
 
-#: appGUI/MainGUI.py:773
+#: appGUI/MainGUI.py:777
 msgid "YouTube Channel"
 msgstr "YouTube-csatorna"
 
-#: appGUI/MainGUI.py:773
+#: appGUI/MainGUI.py:777
 msgid "F4"
 msgstr "F4"
 
-#: appGUI/MainGUI.py:779 appHandlers/appUIActions.py:334
+#: appGUI/MainGUI.py:783 appHandlers/appUIActions.py:334
 msgid "How To"
 msgstr "Útmutató"
 
-#: appGUI/MainGUI.py:783 appGUI/WelcomeDialog.py:360
+#: appGUI/MainGUI.py:787 appGUI/WelcomeDialog.py:360
 #: appHandlers/appUIActions.py:111
 msgid "About"
 msgstr "Névjegy"
 
-#: appGUI/MainGUI.py:788 appGUI/MainGUI.py:1945
+#: appGUI/MainGUI.py:792 appGUI/MainGUI.py:1949
 msgid "Geo Editor"
 msgstr "Geo-szerkesztő"
 
-#: appGUI/MainGUI.py:801 appGUI/MainGUI.py:900
+#: appGUI/MainGUI.py:805 appGUI/MainGUI.py:904
 msgid "R"
 msgstr "R"
 
-#: appGUI/MainGUI.py:809 appGUI/MainGUI.py:934 appGUI/ObjectUI.py:1409
+#: appGUI/MainGUI.py:813 appGUI/MainGUI.py:938 appGUI/ObjectUI.py:1409
 #: appGUI/ObjectUI.py:1420
 msgid "P"
 msgstr "P"
 
-#: appGUI/MainGUI.py:813 appGUI/MainGUI.py:940
+#: appGUI/MainGUI.py:817 appGUI/MainGUI.py:944
 msgid "T"
 msgstr "T"
 
-#: appGUI/MainGUI.py:817 appGUI/MainGUI.py:1503 appGUI/MainGUI.py:1972
-#: appGUI/MainGUI.py:2818 appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:90
+#: appGUI/MainGUI.py:821 appGUI/MainGUI.py:1507 appGUI/MainGUI.py:1976
+#: appGUI/MainGUI.py:2822 appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:90
 #: appPlugins/ToolFollow/FollowUI.py:145
 msgid "Union"
 msgstr "Unió"
 
-#: appGUI/MainGUI.py:817
+#: appGUI/MainGUI.py:821
 msgid "U"
 msgstr "U"
 
-#: appGUI/MainGUI.py:822 appGUI/MainGUI.py:1516 appGUI/MainGUI.py:1976
-#: appGUI/MainGUI.py:2831
+#: appGUI/MainGUI.py:826 appGUI/MainGUI.py:1520 appGUI/MainGUI.py:1980
+#: appGUI/MainGUI.py:2835
 msgid "Intersection"
 msgstr "Metszet"
 
-#: appGUI/MainGUI.py:825 appGUI/MainGUI.py:1518 appGUI/MainGUI.py:1978
-#: appGUI/MainGUI.py:2833
+#: appGUI/MainGUI.py:829 appGUI/MainGUI.py:1522 appGUI/MainGUI.py:1982
+#: appGUI/MainGUI.py:2837
 msgid "Subtraction"
 msgstr "Kivonás"
 
-#: appGUI/MainGUI.py:829 appGUI/MainGUI.py:1524 appGUI/MainGUI.py:1980
-#: appGUI/MainGUI.py:2835
+#: appGUI/MainGUI.py:833 appGUI/MainGUI.py:1528 appGUI/MainGUI.py:1984
+#: appGUI/MainGUI.py:2839
 msgid "Alt Subtraction"
 msgstr "Alternatív kivonás"
 
-#: appGUI/MainGUI.py:834 appGUI/MainGUI.py:1532 appGUI/MainGUI.py:2839
+#: appGUI/MainGUI.py:838 appGUI/MainGUI.py:1536 appGUI/MainGUI.py:2843
 msgid "Cut Path"
 msgstr "Útvonal elvágása"
 
-#: appGUI/MainGUI.py:839 appGUI/MainGUI.py:904 appGUI/MainGUI.py:1030
+#: appGUI/MainGUI.py:843 appGUI/MainGUI.py:908 appGUI/MainGUI.py:1034
 msgid "C"
 msgstr "C"
 
-#: appGUI/MainGUI.py:853 appGUI/MainGUI.py:913 appGUI/MainGUI.py:1038
+#: appGUI/MainGUI.py:857 appGUI/MainGUI.py:917 appGUI/MainGUI.py:1042
 msgid "M"
 msgstr "M"
 
-#: appGUI/MainGUI.py:864
+#: appGUI/MainGUI.py:868
 msgid "I"
 msgstr "I"
 
-#: appGUI/MainGUI.py:868 appGUI/MainGUI.py:973 appGUI/MainGUI.py:1543
-#: appGUI/MainGUI.py:1611 appGUI/MainGUI.py:1984 appGUI/MainGUI.py:2021
-#: appGUI/MainGUI.py:2849 appGUI/MainGUI.py:2918
+#: appGUI/MainGUI.py:872 appGUI/MainGUI.py:977 appGUI/MainGUI.py:1547
+#: appGUI/MainGUI.py:1615 appGUI/MainGUI.py:1988 appGUI/MainGUI.py:2025
+#: appGUI/MainGUI.py:2853 appGUI/MainGUI.py:2922
 #: appGUI/preferences/PreferencesWindow.py:39 appGUI/shortcut_actions.py:178
 #: appHandlers/appObjectOps.py:219 appHandlers/appObjectOps.py:279
 #: appHandlers/appObjectOps.py:332
 msgid "Transform"
 msgstr "Transzformálás"
 
-#: appGUI/MainGUI.py:868 appGUI/MainGUI.py:973
+#: appGUI/MainGUI.py:872 appGUI/MainGUI.py:977
 msgid "Alt+R"
 msgstr "Alt+R"
 
-#: appGUI/MainGUI.py:873 appGUI/shortcut_actions.py:403
+#: appGUI/MainGUI.py:877 appGUI/shortcut_actions.py:403
 #: appGUI/shortcut_actions.py:655 appGUI/shortcut_actions.py:783
 msgid "Toggle Corner Snap"
 msgstr "Saroktapadás be-/kikapcsolása"
 
-#: appGUI/MainGUI.py:873
+#: appGUI/MainGUI.py:877
 msgid "K"
 msgstr "K"
 
-#: appGUI/MainGUI.py:892
+#: appGUI/MainGUI.py:896
 msgid "Q"
 msgstr "Q"
 
-#: appGUI/MainGUI.py:895
+#: appGUI/MainGUI.py:899
 msgid "W"
 msgstr "W"
 
-#: appGUI/MainGUI.py:900 appGUI/MainGUI.py:1460 appGUI/MainGUI.py:2043
-#: appGUI/MainGUI.py:2773 appGUI/shortcut_actions.py:808
+#: appGUI/MainGUI.py:904 appGUI/MainGUI.py:1464 appGUI/MainGUI.py:2047
+#: appGUI/MainGUI.py:2777 appGUI/shortcut_actions.py:808
 msgid "Resize Drill"
 msgstr "Furat átméretezése"
 
-#: appGUI/MainGUI.py:922 appGUI/MainGUI.py:1572 appGUI/MainGUI.py:2879
+#: appGUI/MainGUI.py:926 appGUI/MainGUI.py:1576 appGUI/MainGUI.py:2883
 msgid "Rect. Reg"
 msgstr "Téglalap régió"
 
-#: appGUI/MainGUI.py:926 appGUI/MainGUI.py:1579 appGUI/MainGUI.py:2886
+#: appGUI/MainGUI.py:930 appGUI/MainGUI.py:1583 appGUI/MainGUI.py:2890
 msgid "Text Reg"
 msgstr "Szöveg régió"
 
-#: appGUI/MainGUI.py:928 appGUI/MainGUI.py:1583 appGUI/MainGUI.py:2890
+#: appGUI/MainGUI.py:932 appGUI/MainGUI.py:1587 appGUI/MainGUI.py:2894
 msgid "Arc Follow"
 msgstr "Ívkövetés"
 
-#: appGUI/MainGUI.py:948 appGUI/MainGUI.py:1565 appGUI/MainGUI.py:2003
-#: appGUI/MainGUI.py:2872
+#: appGUI/MainGUI.py:952 appGUI/MainGUI.py:1569 appGUI/MainGUI.py:2007
+#: appGUI/MainGUI.py:2876
 msgid "Poligonize"
 msgstr "Poligonizálás"
 
-#: appGUI/MainGUI.py:948
+#: appGUI/MainGUI.py:952
 msgid "Alt+N"
 msgstr "Alt+N"
 
-#: appGUI/MainGUI.py:951 appGUI/MainGUI.py:1568 appGUI/MainGUI.py:2005
-#: appGUI/MainGUI.py:2875
+#: appGUI/MainGUI.py:955 appGUI/MainGUI.py:1572 appGUI/MainGUI.py:2009
+#: appGUI/MainGUI.py:2879
 msgid "SemiDisc"
 msgstr "Félkorong"
 
-#: appGUI/MainGUI.py:954 appGUI/MainGUI.py:1570 appGUI/MainGUI.py:2007
-#: appGUI/MainGUI.py:2877
+#: appGUI/MainGUI.py:958 appGUI/MainGUI.py:1574 appGUI/MainGUI.py:2011
+#: appGUI/MainGUI.py:2881
 msgid "Disc"
 msgstr "Korong"
 
-#: appGUI/MainGUI.py:967 appGUI/MainGUI.py:1598 appGUI/MainGUI.py:2015
-#: appGUI/MainGUI.py:2905
+#: appGUI/MainGUI.py:971 appGUI/MainGUI.py:1602 appGUI/MainGUI.py:2019
+#: appGUI/MainGUI.py:2909
 msgid "Mark Area"
 msgstr "Terület megjelölése"
 
-#: appGUI/MainGUI.py:967
+#: appGUI/MainGUI.py:971
 msgid "Alt+A"
 msgstr "Alt+A"
 
-#: appGUI/MainGUI.py:979
+#: appGUI/MainGUI.py:983
 msgid "Invert Selection"
 msgstr "Kijelölés megfordítása"
 
-#: appGUI/MainGUI.py:981
+#: appGUI/MainGUI.py:985
 msgid "Pads Only"
 msgstr "Csak Pad elemek"
 
-#: appGUI/MainGUI.py:983
+#: appGUI/MainGUI.py:987
 msgid "Tracks Only"
 msgstr "Csak vezetősávok"
 
-#: appGUI/MainGUI.py:985
+#: appGUI/MainGUI.py:989
 msgid "Regions Only"
 msgstr "Csak régiók"
 
-#: appGUI/MainGUI.py:987
+#: appGUI/MainGUI.py:991
 msgid "Select Chain"
 msgstr "Lánc kijelölése"
 
-#: appGUI/MainGUI.py:995
+#: appGUI/MainGUI.py:999
 msgid "Track Edit"
 msgstr "Vezetősáv szerkesztése"
 
-#: appGUI/MainGUI.py:999
+#: appGUI/MainGUI.py:1003
 msgid "Clip and Replace with Pad"
 msgstr "Levágás és helyettesítés Pad elemmel"
 
-#: appGUI/MainGUI.py:1003
+#: appGUI/MainGUI.py:1007
 msgid "Insert Elbow"
 msgstr "Törés beszúrása"
 
-#: appGUI/MainGUI.py:1005
+#: appGUI/MainGUI.py:1009
 msgid "Insert 90° Elbow"
 msgstr "90°-os törés beszúrása"
 
-#: appGUI/MainGUI.py:1009
+#: appGUI/MainGUI.py:1013
 msgid "Delete Unused"
 msgstr "Nem használtak törlése"
 
-#: appGUI/MainGUI.py:1013
+#: appGUI/MainGUI.py:1017
 msgid "Merge Duplicates"
 msgstr "Duplikátumok egyesítése"
 
-#: appGUI/MainGUI.py:1015
+#: appGUI/MainGUI.py:1019
 msgid "Round Sizes"
 msgstr "Méretek kerekítése"
 
-#: appGUI/MainGUI.py:1017
+#: appGUI/MainGUI.py:1021
 msgid "Select Same Type"
 msgstr "Azonos típus kijelölése"
 
-#: appGUI/MainGUI.py:1019 appPlugins/ToolCutOut/CutOutUI.py:386
+#: appGUI/MainGUI.py:1023 appPlugins/ToolCutOut/CutOutUI.py:386
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:231
 msgid "Automatic"
 msgstr "Automatikus"
 
-#: appGUI/MainGUI.py:1055
+#: appGUI/MainGUI.py:1059
 msgid "Enable Plot"
 msgstr "Kirajzolás engedélyezése"
 
-#: appGUI/MainGUI.py:1057
+#: appGUI/MainGUI.py:1061
 msgid "Disable Plot"
 msgstr "Kirajzolás letiltása"
 
-#: appGUI/MainGUI.py:1061 appGUI/MainGUI.py:1900
+#: appGUI/MainGUI.py:1065 appGUI/MainGUI.py:1904
 msgid "Set Color"
 msgstr "Szín beállítása"
 
-#: appGUI/MainGUI.py:1064 appGUI/MainGUI.py:1903
+#: appGUI/MainGUI.py:1068 appGUI/MainGUI.py:1907
 #: appHandlers/appPlotManager.py:396
 msgid "Red"
 msgstr "Piros"
 
-#: appGUI/MainGUI.py:1067 appGUI/MainGUI.py:1906
+#: appGUI/MainGUI.py:1071 appGUI/MainGUI.py:1910
 #: appHandlers/appPlotManager.py:398
 msgid "Blue"
 msgstr "Kék"
 
-#: appGUI/MainGUI.py:1070 appGUI/MainGUI.py:1909
+#: appGUI/MainGUI.py:1074 appGUI/MainGUI.py:1913
 #: appHandlers/appPlotManager.py:401
 msgid "Yellow"
 msgstr "Sárga"
 
-#: appGUI/MainGUI.py:1073 appGUI/MainGUI.py:1912
+#: appGUI/MainGUI.py:1077 appGUI/MainGUI.py:1916
 #: appHandlers/appPlotManager.py:403
 msgid "Green"
 msgstr "Zöld"
 
-#: appGUI/MainGUI.py:1076 appGUI/MainGUI.py:1915
+#: appGUI/MainGUI.py:1080 appGUI/MainGUI.py:1919
 #: appHandlers/appPlotManager.py:405
 msgid "Purple"
 msgstr "Lila"
 
-#: appGUI/MainGUI.py:1079 appGUI/MainGUI.py:1918
+#: appGUI/MainGUI.py:1083 appGUI/MainGUI.py:1922
 #: appHandlers/appPlotManager.py:407
 msgid "Brown"
 msgstr "Barna"
 
-#: appGUI/MainGUI.py:1082 appGUI/MainGUI.py:1921
+#: appGUI/MainGUI.py:1086 appGUI/MainGUI.py:1925
 #: appHandlers/appPlotManager.py:409
 msgid "Indigo"
 msgstr "Indigó"
 
-#: appGUI/MainGUI.py:1085 appGUI/MainGUI.py:1924
+#: appGUI/MainGUI.py:1089 appGUI/MainGUI.py:1928
 #: appHandlers/appPlotManager.py:411 appHandlers/appPlotManager.py:487
 msgid "White"
 msgstr "Fehér"
 
-#: appGUI/MainGUI.py:1088 appGUI/MainGUI.py:1927
+#: appGUI/MainGUI.py:1092 appGUI/MainGUI.py:1931
 #: appHandlers/appPlotManager.py:413
 msgid "Black"
 msgstr "Fekete"
 
-#: appGUI/MainGUI.py:1098 appGUI/MainGUI.py:1937
+#: appGUI/MainGUI.py:1102 appGUI/MainGUI.py:1941
 #: appHandlers/appPlotManager.py:451
 msgid "Opacity"
 msgstr "Átlátszatlanság"
 
-#: appGUI/MainGUI.py:1101 appGUI/MainGUI.py:1940
+#: appGUI/MainGUI.py:1105 appGUI/MainGUI.py:1944
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:117
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:50
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:65
@@ -11197,112 +11220,112 @@ msgstr "Átlátszatlanság"
 msgid "Default"
 msgstr "Alapértelmezett"
 
-#: appGUI/MainGUI.py:1106
+#: appGUI/MainGUI.py:1110
 msgid "View Source"
 msgstr "Forráskód megtekintése"
 
-#: appGUI/MainGUI.py:1121
+#: appGUI/MainGUI.py:1125
 msgid "DXF"
 msgstr "DXF"
 
-#: appGUI/MainGUI.py:1125 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:275
+#: appGUI/MainGUI.py:1129 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:275
 #: appPlugins/ToolFilm/FilmUI.py:299
 msgid "SVG"
 msgstr "SVG"
 
-#: appGUI/MainGUI.py:1129 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:276
+#: appGUI/MainGUI.py:1133 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:276
 #: appPlugins/ToolFilm/FilmUI.py:300
 msgid "PNG"
 msgstr "PNG"
 
-#: appGUI/MainGUI.py:1137 appGUI/MainGUI.py:1505 appGUI/MainGUI.py:1560
-#: appGUI/MainGUI.py:2820 appGUI/MainGUI.py:2867
+#: appGUI/MainGUI.py:1141 appGUI/MainGUI.py:1509 appGUI/MainGUI.py:1564
+#: appGUI/MainGUI.py:2824 appGUI/MainGUI.py:2871
 msgid "Join"
 msgstr "Összefűzés"
 
-#: appGUI/MainGUI.py:1139
+#: appGUI/MainGUI.py:1143
 msgid "As Gerber"
 msgstr "Gerberként"
 
-#: appGUI/MainGUI.py:1141
+#: appGUI/MainGUI.py:1145
 msgid "As Excellon"
 msgstr "Excellonként"
 
-#: appGUI/MainGUI.py:1143
+#: appGUI/MainGUI.py:1147
 msgid "As Geometry"
 msgstr "Geometriaként"
 
-#: appGUI/MainGUI.py:1147 appGUI/MainGUI.py:1160 appGUI/MainGUI.py:1790
-#: appGUI/MainGUI.py:2063 appHandlers/appUIActions.py:1121 appMain.py:2724
+#: appGUI/MainGUI.py:1151 appGUI/MainGUI.py:1164 appGUI/MainGUI.py:1794
+#: appGUI/MainGUI.py:2067 appHandlers/appUIActions.py:1121 appMain.py:2724
 #: appMain.py:3111
 msgid "Properties"
 msgstr "Tulajdonságok"
 
-#: appGUI/MainGUI.py:1160 appGUI/MainGUI.py:1774 appGUI/MainGUI.py:1889
+#: appGUI/MainGUI.py:1164 appGUI/MainGUI.py:1778 appGUI/MainGUI.py:1893
 #: appGUI/WelcomeDialog.py:34 appGUI/WelcomeDialog.py:65
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:294
-#: appHandlers/appIO.py:2088 appHandlers/appProjects.py:72 appMain.py:2730
+#: appHandlers/appIO.py:2108 appHandlers/appProjects.py:72 appMain.py:2730
 #: appMain.py:3115
 msgid "Project"
 msgstr "Projekt"
 
-#: appGUI/MainGUI.py:1179
+#: appGUI/MainGUI.py:1183
 msgid "File Toolbar"
 msgstr "Fájl eszköztár"
 
-#: appGUI/MainGUI.py:1186
+#: appGUI/MainGUI.py:1190
 msgid "Edit Toolbar"
 msgstr "Szerkesztés eszköztár"
 
-#: appGUI/MainGUI.py:1191
+#: appGUI/MainGUI.py:1195
 msgid "View Toolbar"
 msgstr "Nézet eszköztár"
 
-#: appGUI/MainGUI.py:1196
+#: appGUI/MainGUI.py:1200
 msgid "Shell Toolbar"
 msgstr "Shell eszköztár"
 
-#: appGUI/MainGUI.py:1201
+#: appGUI/MainGUI.py:1205
 msgid "Plugin Toolbar"
 msgstr "Bővítmény eszköztár"
 
-#: appGUI/MainGUI.py:1212
+#: appGUI/MainGUI.py:1216
 msgid "Excellon Editor Toolbar"
 msgstr "Excellon-szerkesztő eszköztár"
 
-#: appGUI/MainGUI.py:1224
+#: appGUI/MainGUI.py:1228
 msgid "Geometry Editor Toolbar"
 msgstr "Geometria-szerkesztő eszköztár"
 
-#: appGUI/MainGUI.py:1234
+#: appGUI/MainGUI.py:1238
 msgid "Gerber Editor Toolbar"
 msgstr "Gerber-szerkesztő eszköztár"
 
-#: appGUI/MainGUI.py:1245
+#: appGUI/MainGUI.py:1249
 msgid "Delta Coordinates Toolbar"
 msgstr "Delta koordináták eszköztár"
 
-#: appGUI/MainGUI.py:1249
+#: appGUI/MainGUI.py:1253
 msgid "Coordinates Toolbar"
 msgstr "Koordináták eszköztár"
 
-#: appGUI/MainGUI.py:1253
+#: appGUI/MainGUI.py:1257
 msgid "Grid Toolbar"
 msgstr "Rács eszköztár"
 
-#: appGUI/MainGUI.py:1263
+#: appGUI/MainGUI.py:1267
 msgid "Status Toolbar"
 msgstr "Állapot eszköztár"
 
-#: appGUI/MainGUI.py:1277 appGUI/MainGUI.py:2594
+#: appGUI/MainGUI.py:1281 appGUI/MainGUI.py:2598
 msgid "Open a Gerber file."
 msgstr "Gerber fájl megnyitása."
 
-#: appGUI/MainGUI.py:1280 appGUI/MainGUI.py:2597
+#: appGUI/MainGUI.py:1284 appGUI/MainGUI.py:2601
 msgid "Open a Excellon file."
 msgstr "Excellon fájl megnyitása."
 
-#: appGUI/MainGUI.py:1287 appGUI/MainGUI.py:2604 appGUI/ObjectUI.py:1680
+#: appGUI/MainGUI.py:1291 appGUI/MainGUI.py:2608 appGUI/ObjectUI.py:1680
 #: appGUI/preferences/cncjob/CNCJobEditorPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:18
 #: appGUI/preferences/geometry/GeometryEditorPrefGroupUI.py:21
@@ -11311,84 +11334,84 @@ msgstr "Excellon fájl megnyitása."
 msgid "Editor"
 msgstr "Szerkesztő"
 
-#: appGUI/MainGUI.py:1292 appGUI/MainGUI.py:2609
+#: appGUI/MainGUI.py:1296 appGUI/MainGUI.py:2613
 msgid "Exit Edit"
 msgstr "Szerkesztés bezárása"
 
-#: appGUI/MainGUI.py:1315 appGUI/MainGUI.py:2633
+#: appGUI/MainGUI.py:1319 appGUI/MainGUI.py:2637
 msgid "Copy a selection of objects."
 msgstr "Kijelölt objektumok másolása."
 
-#: appGUI/MainGUI.py:1318 appGUI/MainGUI.py:2636
+#: appGUI/MainGUI.py:1322 appGUI/MainGUI.py:2640
 msgid "Delete a selection of objects."
 msgstr "Kijelölt objektumok törlése."
 
-#: appGUI/MainGUI.py:1322 appGUI/MainGUI.py:2640
+#: appGUI/MainGUI.py:1326 appGUI/MainGUI.py:2644
 msgid "Measure a distance between two or more points."
 msgstr "Két vagy több pont közötti távolság mérése."
 
-#: appGUI/MainGUI.py:1328 appGUI/MainGUI.py:2646
+#: appGUI/MainGUI.py:1332 appGUI/MainGUI.py:2650
 msgid "Set an origin to a custom location."
 msgstr "Origó beállítása egyéni pozícióra."
 
-#: appGUI/MainGUI.py:1337 appGUI/MainGUI.py:2655
+#: appGUI/MainGUI.py:1341 appGUI/MainGUI.py:2659
 msgid "Jump to"
 msgstr "Ugrás ide"
 
-#: appGUI/MainGUI.py:1338 appGUI/MainGUI.py:2656
+#: appGUI/MainGUI.py:1342 appGUI/MainGUI.py:2660
 msgid "Move the mouse cursor to a defined position and center into view."
 msgstr ""
 "Az egérmutató mozgatása egy megadott pozícióra és a nézet középre igazítása."
 
-#: appGUI/MainGUI.py:1340 appGUI/MainGUI.py:2658
+#: appGUI/MainGUI.py:1344 appGUI/MainGUI.py:2662
 msgid "Locate"
 msgstr "Megkeresés"
 
-#: appGUI/MainGUI.py:1341 appGUI/MainGUI.py:2659
+#: appGUI/MainGUI.py:1345 appGUI/MainGUI.py:2663
 msgid "Locate a predefined position on a selected object."
 msgstr "Előre megadott pozíció megkeresése a kijelölt objektumon."
 
-#: appGUI/MainGUI.py:1347 appGUI/MainGUI.py:1876 appGUI/MainGUI.py:2665
+#: appGUI/MainGUI.py:1351 appGUI/MainGUI.py:1880 appGUI/MainGUI.py:2669
 msgid "Replot"
 msgstr "Újrarajzolás"
 
-#: appGUI/MainGUI.py:1349 appGUI/MainGUI.py:1874 appGUI/MainGUI.py:2667
+#: appGUI/MainGUI.py:1353 appGUI/MainGUI.py:1878 appGUI/MainGUI.py:2671
 msgid "Clear Plot"
 msgstr "Kirajzolás törlése"
 
-#: appGUI/MainGUI.py:1388 appGUI/MainGUI.py:2705
+#: appGUI/MainGUI.py:1392 appGUI/MainGUI.py:2709
 msgid "Carve"
 msgstr "Gravírozás"
 
-#: appGUI/MainGUI.py:1389 appGUI/MainGUI.py:2706
+#: appGUI/MainGUI.py:1393 appGUI/MainGUI.py:2710
 msgid "Carve a loaded picture into a material."
 msgstr "Betöltött kép gravírozása anyagba."
 
-#: appGUI/MainGUI.py:1396 appGUI/MainGUI.py:2713
+#: appGUI/MainGUI.py:1400 appGUI/MainGUI.py:2717
 #: appGUI/preferences/tools/ToolsCutoutPrefGroupUI.py:118
 #: appPlugins/ToolCutOut/CutOutUI.py:85
 msgid "Panel"
 msgstr "Panel"
 
-#: appGUI/MainGUI.py:1398 appGUI/MainGUI.py:2715 appGUI/ObjectUI.py:406
+#: appGUI/MainGUI.py:1402 appGUI/MainGUI.py:2719 appGUI/ObjectUI.py:406
 #: appGUI/preferences/PreferencesWindow.py:36 appPlugins/ToolFilm/Film.py:263
 #: appPlugins/ToolFilm/Film.py:267 appPlugins/ToolFilm/Film.py:549
 #: appPlugins/ToolFilm/Film.py:586 appPlugins/ToolFilm/FilmUI.py:19
 msgid "Film"
 msgstr "Film"
 
-#: appGUI/MainGUI.py:1400 appGUI/MainGUI.py:2717
+#: appGUI/MainGUI.py:1404 appGUI/MainGUI.py:2721
 #: appGUI/preferences/PreferencesWindow.py:50 appGUI/shortcut_actions.py:54
 #: appPlugins/ToolDblSided/DblSided.py:203
 #: appPlugins/ToolDblSided/DblSidedUI.py:16
 msgid "2-Sided"
 msgstr "Kétoldalas"
 
-#: appGUI/MainGUI.py:1405 appGUI/MainGUI.py:2722
+#: appGUI/MainGUI.py:1409 appGUI/MainGUI.py:2726
 msgid "Align"
 msgstr "Igazítás"
 
-#: appGUI/MainGUI.py:1412 appGUI/MainGUI.py:2729
+#: appGUI/MainGUI.py:1416 appGUI/MainGUI.py:2733
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:361
 #: appPlugins/ToolCopperThieving/CopperThieving.py:482
 #: appPlugins/ToolCopperThieving/CopperThieving.py:494
@@ -11397,48 +11420,48 @@ msgstr "Igazítás"
 msgid "Thieving"
 msgstr "Rézkiegyenlítés"
 
-#: appGUI/MainGUI.py:1414 appGUI/MainGUI.py:2731
+#: appGUI/MainGUI.py:1418 appGUI/MainGUI.py:2735
 #: appGUI/preferences/PreferencesWindow.py:41 appGUI/shortcut_actions.py:56
 #: appGUI/shortcut_actions.py:160 appPlugins/ToolMarkers/Markers.py:154
 #: appPlugins/ToolMarkers/MarkersUI.py:16
 msgid "Markers"
 msgstr "Jelölők"
 
-#: appGUI/MainGUI.py:1416
+#: appGUI/MainGUI.py:1420
 msgid "Punch"
 msgstr "Lyukasztás"
 
-#: appGUI/MainGUI.py:1418 appGUI/MainGUI.py:2735
+#: appGUI/MainGUI.py:1422 appGUI/MainGUI.py:2739
 #: appGUI/preferences/PreferencesWindow.py:38 appGUI/shortcut_actions.py:161
 #: appPlugins/ToolCalculators/Calculator.py:87
 #: appPlugins/ToolCalculators/CalculatorUI.py:22
 msgid "Calculators"
 msgstr "Kalkulátorok"
 
-#: appGUI/MainGUI.py:1452 appGUI/MainGUI.py:2769 appGUI/shortcut_actions.py:796
+#: appGUI/MainGUI.py:1456 appGUI/MainGUI.py:2773 appGUI/shortcut_actions.py:796
 msgid "Add Drill"
 msgstr "Furat hozzáadása"
 
-#: appGUI/MainGUI.py:1454 appGUI/MainGUI.py:2771 appGUI/shortcut_actions.py:790
+#: appGUI/MainGUI.py:1458 appGUI/MainGUI.py:2775 appGUI/shortcut_actions.py:790
 msgid "Add Drill Array"
 msgstr "Furattömb hozzáadása"
 
-#: appGUI/MainGUI.py:1456 appGUI/MainGUI.py:2775 appGUI/shortcut_actions.py:786
+#: appGUI/MainGUI.py:1460 appGUI/MainGUI.py:2779 appGUI/shortcut_actions.py:786
 msgid "Add Slot"
 msgstr "Hosszlyuk hozzáadása"
 
-#: appGUI/MainGUI.py:1458 appGUI/MainGUI.py:2777 appGUI/shortcut_actions.py:805
+#: appGUI/MainGUI.py:1462 appGUI/MainGUI.py:2781 appGUI/shortcut_actions.py:805
 msgid "Add Slot Array"
 msgstr "Hosszlyuktömb hozzáadása"
 
-#: appGUI/MainGUI.py:1506 appGUI/MainGUI.py:2821
+#: appGUI/MainGUI.py:1510 appGUI/MainGUI.py:2825
 msgid ""
 "Join selected lines into polylines. Uses the Join tolerance in Properties."
 msgstr ""
 "Kijelölt vonalak összefűzése vonalláncokká. A Tulajdonságokban lévő "
 "összefűzési tűrést használja."
 
-#: appGUI/MainGUI.py:1510 appGUI/MainGUI.py:2825
+#: appGUI/MainGUI.py:1514 appGUI/MainGUI.py:2829
 msgid ""
 "Create polygons from selected closed paths or enclosing segments.\n"
 "Unused open segments are kept. Endpoints must meet exactly."
@@ -11447,7 +11470,7 @@ msgstr ""
 "A nem használt nyílt szakaszok megmaradnak. A végpontoknak pontosan "
 "találkozniuk kell."
 
-#: appGUI/MainGUI.py:1520
+#: appGUI/MainGUI.py:1524
 msgid ""
 "Polygon Subtraction. First selected is the target.\n"
 "The rest of the selected is subtracted from the first.\n"
@@ -11457,7 +11480,7 @@ msgstr ""
 "A többi kijelölt elem kivonódik az elsőből.\n"
 "Az elsőként kijelölt elemet az eredmény váltja fel."
 
-#: appGUI/MainGUI.py:1526
+#: appGUI/MainGUI.py:1530
 msgid ""
 "Alt Subtraction. First selected is the target.\n"
 "The rest of the selected is subtracted from the first.\n"
@@ -11467,36 +11490,36 @@ msgstr ""
 "A többi kijelölt elem kivonódik az elsőből.\n"
 "Az elsőként kijelölt elem megmarad az eredmény mellett."
 
-#: appGUI/MainGUI.py:1561 appGUI/MainGUI.py:2868
+#: appGUI/MainGUI.py:1565 appGUI/MainGUI.py:2872
 msgid "Join selected connected track sections into one track."
 msgstr ""
 "Kijelölt összefüggő vezetősáv-szakaszok összefűzése egyetlen vezetősávvá."
 
-#: appGUI/MainGUI.py:1573 appGUI/MainGUI.py:2880
+#: appGUI/MainGUI.py:1577 appGUI/MainGUI.py:2884
 msgid "Rectangular Region"
 msgstr "Téglalap alakú régió"
 
-#: appGUI/MainGUI.py:1580 appGUI/MainGUI.py:2887
+#: appGUI/MainGUI.py:1584 appGUI/MainGUI.py:2891
 msgid "Text Region"
 msgstr "Szövegrégió"
 
-#: appGUI/MainGUI.py:1584 appGUI/MainGUI.py:2891
+#: appGUI/MainGUI.py:1588 appGUI/MainGUI.py:2895
 msgid "Arc: Circular Follow"
 msgstr "Ív: körkörös követés"
 
-#: appGUI/MainGUI.py:1588 appGUI/MainGUI.py:2895
+#: appGUI/MainGUI.py:1592 appGUI/MainGUI.py:2899
 msgid "Difference: Keep Cutters"
 msgstr "Különbség: kivágó alakzatok megtartása"
 
-#: appGUI/MainGUI.py:1624
+#: appGUI/MainGUI.py:1628
 msgid "Snap to grid"
 msgstr "Tapadás a rácshoz"
 
-#: appGUI/MainGUI.py:1627
+#: appGUI/MainGUI.py:1631
 msgid "Grid X snapping distance"
 msgstr "Rács X tapadási távolság"
 
-#: appGUI/MainGUI.py:1632
+#: appGUI/MainGUI.py:1636
 msgid ""
 "When active, value on Grid_X\n"
 "is copied to the Grid_Y value."
@@ -11504,28 +11527,28 @@ msgstr ""
 "Aktív állapotban a Grid_X értéke\n"
 "átmásolódik a Grid_Y értékébe."
 
-#: appGUI/MainGUI.py:1639
+#: appGUI/MainGUI.py:1643
 msgid "Grid Y snapping distance"
 msgstr "Rács Y tapadási távolság"
 
-#: appGUI/MainGUI.py:1650
+#: appGUI/MainGUI.py:1654
 msgid "Snap to corner"
 msgstr "Tapadás a sarokhoz"
 
-#: appGUI/MainGUI.py:1654 appGUI/preferences/general/GeneralAPPSetGroupUI.py:78
+#: appGUI/MainGUI.py:1658 appGUI/preferences/general/GeneralAPPSetGroupUI.py:78
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:147
 msgid "Max. magnet distance"
 msgstr "Max. mágneses távolság"
 
-#: appGUI/MainGUI.py:1664
+#: appGUI/MainGUI.py:1668
 msgid "Toggle the display of axis on canvas"
 msgstr "Tengelyek megjelenítésének ki-/bekapcsolása a vásznon"
 
-#: appGUI/MainGUI.py:1676
+#: appGUI/MainGUI.py:1680
 msgid "HUD (Heads up display)"
 msgstr "HUD (Heads-up kijelző)"
 
-#: appGUI/MainGUI.py:1682
+#: appGUI/MainGUI.py:1686
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:106
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:157
 msgid ""
@@ -11535,16 +11558,16 @@ msgstr ""
 "Határoló téglalap rajzolása a vászonra.\n"
 "Célja a munkaterület határainak szemléltetése."
 
-#: appGUI/MainGUI.py:1691 appGUI/machine_profile_ui.py:47
+#: appGUI/MainGUI.py:1695 appGUI/machine_profile_ui.py:47
 #: appGUI/machine_profile_ui.py:101
 msgid "Machine profile: no check yet"
 msgstr "Gépprofil: még nincs ellenőrizve"
 
-#: appGUI/MainGUI.py:1694
+#: appGUI/MainGUI.py:1698
 msgid "The active machine profile"
 msgstr "Az aktív gépprofil"
 
-#: appGUI/MainGUI.py:1704
+#: appGUI/MainGUI.py:1708
 msgid ""
 "Relative measurement.\n"
 "Reference is last click position"
@@ -11552,11 +11575,11 @@ msgstr ""
 "Relatív mérés.\n"
 "A referencia az utolsó kattintás pozíciója"
 
-#: appGUI/MainGUI.py:1708
+#: appGUI/MainGUI.py:1712
 msgid "Polar Coords"
 msgstr "Polárkoordináták"
 
-#: appGUI/MainGUI.py:1724
+#: appGUI/MainGUI.py:1728
 msgid ""
 "Absolute measurement.\n"
 "Reference is (X=0, Y= 0) position"
@@ -11564,44 +11587,44 @@ msgstr ""
 "Abszolút mérés.\n"
 "A referencia az (X=0, Y=0) pozíció"
 
-#: appGUI/MainGUI.py:1731 appGUI/shortcut_actions.py:69
+#: appGUI/MainGUI.py:1735 appGUI/shortcut_actions.py:69
 msgid "TCL Shell"
 msgstr "TCL Shell"
 
-#: appGUI/MainGUI.py:1743 appGUI/shortcut_actions.py:57
+#: appGUI/MainGUI.py:1747 appGUI/shortcut_actions.py:57
 msgid "G-code Sender"
 msgstr "G-kód küldő"
 
-#: appGUI/MainGUI.py:1820 appGUI/MainGUI.py:1828 appGUI/MainGUI.py:3123
-#: appGUI/MainGUI.py:3129
+#: appGUI/MainGUI.py:1824 appGUI/MainGUI.py:1832 appGUI/MainGUI.py:3127
+#: appGUI/MainGUI.py:3133
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:292
-#: appHandlers/appIO.py:1783 appMain.py:3118
+#: appHandlers/appIO.py:1803 appMain.py:3118
 msgid "Plot Area"
 msgstr "Kirajzolási terület"
 
-#: appGUI/MainGUI.py:1867
+#: appGUI/MainGUI.py:1871
 msgid "Toggle Visibility"
 msgstr "Láthatóság váltása"
 
-#: appGUI/MainGUI.py:1894
+#: appGUI/MainGUI.py:1898
 msgid "Grids"
 msgstr "Rácsok"
 
-#: appGUI/MainGUI.py:2031
+#: appGUI/MainGUI.py:2035
 msgid "Exc Editor"
 msgstr "Exc-szerkesztő"
 
-#: appGUI/MainGUI.py:2059
+#: appGUI/MainGUI.py:2063
 msgid "Move2Origin"
 msgstr "Mozgatás origóba"
 
-#: appGUI/MainGUI.py:2097 appPlugins/ToolCalculators/CalculatorUI.py:197
+#: appGUI/MainGUI.py:2101 appPlugins/ToolCalculators/CalculatorUI.py:197
 #: appPlugins/ToolReport/ReportUI.py:120 appPlugins/ToolReport/ReportUI.py:125
 #: appPlugins/ToolReport/ReportUI.py:127
 msgid "Metric"
 msgstr "Metrikus"
 
-#: appGUI/MainGUI.py:2098
+#: appGUI/MainGUI.py:2102
 #: appGUI/preferences/excellon/ExcellonExpPrefGroupUI.py:47
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:195
 #: appGUI/preferences/gerber/GerberExpPrefGroupUI.py:41
@@ -11612,48 +11635,48 @@ msgstr "Metrikus"
 msgid "Inch"
 msgstr "Hüvelyk"
 
-#: appGUI/MainGUI.py:2119 appPlugins/ToolGcodeSender/Sender.py:907
+#: appGUI/MainGUI.py:2123 appPlugins/ToolGcodeSender/Sender.py:907
 msgid "E-Stop"
 msgstr "Vészleállítás"
 
-#: appGUI/MainGUI.py:2122
+#: appGUI/MainGUI.py:2126
 msgid "SOFTWARE emergency-stop request of the G-code Sender."
 msgstr "A G-kód küldő SZOFTVERES vészleállítási kérése."
 
-#: appGUI/MainGUI.py:2173
+#: appGUI/MainGUI.py:2177
 msgid "Lock Toolbars"
 msgstr "Eszköztárak zárolása"
 
-#: appGUI/MainGUI.py:2180
+#: appGUI/MainGUI.py:2184
 msgid "Show Text"
 msgstr "Szöveg megjelenítése"
 
-#: appGUI/MainGUI.py:2387 appGUI/MainGUI.py:2399 appHandlers/appIO.py:1790
-#: appHandlers/appIO.py:4238 appMain.py:1414
+#: appGUI/MainGUI.py:2391 appGUI/MainGUI.py:2403 appHandlers/appIO.py:1810
+#: appHandlers/appIO.py:4258 appMain.py:1414
 msgid "New Project - Not saved"
 msgstr "Új projekt - Nincs mentve"
 
-#: appGUI/MainGUI.py:2400 appGUI/TitleBar.py:410
+#: appGUI/MainGUI.py:2404 appGUI/TitleBar.py:410
 msgid "Untitled"
 msgstr "Névtelen"
 
-#: appGUI/MainGUI.py:2435
+#: appGUI/MainGUI.py:2439
 msgid "Detachable Tabs"
 msgstr "Leválasztható lapok"
 
-#: appGUI/MainGUI.py:2546
+#: appGUI/MainGUI.py:2550
 msgid "FlatCAM Preferences Folder opened."
 msgstr "FlatCAM beállítások mappa megnyitva."
 
-#: appGUI/MainGUI.py:2558 appGUI/preferences/PreferencesWindow.py:503
+#: appGUI/MainGUI.py:2562 appGUI/preferences/PreferencesWindow.py:503
 msgid "Clear GUI Settings"
 msgstr "GUI-beállítások törlése"
 
-#: appGUI/MainGUI.py:2559
+#: appGUI/MainGUI.py:2563
 msgid "Are you sure you want to delete the GUI Settings? \n"
 msgstr "Biztosan törlődjenek a GUI-beállítások?\n"
 
-#: appGUI/MainGUI.py:2733 appGUI/preferences/PreferencesWindow.py:59
+#: appGUI/MainGUI.py:2737 appGUI/preferences/PreferencesWindow.py:59
 #: appGUI/shortcut_actions.py:166 appPlugins/ToolPunchGerber/PunchGerber.py:55
 #: appPlugins/ToolPunchGerber/PunchGerber.py:180
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:16
@@ -11661,25 +11684,25 @@ msgstr "Biztosan törlődjenek a GUI-beállítások?\n"
 msgid "Punch Gerber"
 msgstr "Gerber lyukasztása"
 
-#: appGUI/MainGUI.py:2907
+#: appGUI/MainGUI.py:2911
 msgid "Import Shape"
 msgstr "Alakzat importálása"
 
-#: appGUI/MainGUI.py:2942
+#: appGUI/MainGUI.py:2946
 msgid "Key Shortcut List"
 msgstr "Gyorsbillentyűk listája"
 
-#: appGUI/MainGUI.py:3282
+#: appGUI/MainGUI.py:3286
 msgid "Go to Line ..."
 msgstr "Ugrás sorra ..."
 
-#: appGUI/MainGUI.py:3283 appGUI/machine_profile_ui.py:131
+#: appGUI/MainGUI.py:3287 appGUI/machine_profile_ui.py:131
 #: appPlugins/ToolGcodeSender/Sender.py:161
 #: appPlugins/ToolGcodeSender/Sender.py:8293
 msgid "Line"
 msgstr "Sor"
 
-#: appGUI/MainGUI.py:3400
+#: appGUI/MainGUI.py:3404
 msgid ""
 "An updater operation is active. Cancel it or wait for it to finish before "
 "closing FlatCAM."
@@ -11687,12 +11710,12 @@ msgstr ""
 "Egy frissítési művelet folyamatban van. A FlatCAM bezárása előtt meg kell "
 "szakítani, vagy meg kell várni a befejezését."
 
-#: appGUI/MainGUI.py:3407 appHandlers/appLifecycle.py:288
+#: appGUI/MainGUI.py:3411 appHandlers/appLifecycle.py:288
 msgid "Saving the project. FlatCAM closes when the save ends."
 msgstr ""
 "Projekt mentése folyamatban. A FlatCAM a mentés befejezése után bezárul."
 
-#: appGUI/MainGUI.py:3451
+#: appGUI/MainGUI.py:3455
 msgid "Shortcut Key List"
 msgstr "Gyorsbillentyűk listája"
 
@@ -13282,17 +13305,17 @@ msgstr "A mappa már nem érhető el."
 msgid "Failed to open folder"
 msgstr "A mappa megnyitása sikertelen"
 
-#: appGUI/WelcomeDialog.py:812 appHandlers/appIO.py:3103
-#: appHandlers/appIO.py:3167 appHandlers/appIO.py:3269
-#: appHandlers/appIO.py:3320 appHandlers/appIO.py:3400
-#: appHandlers/appIO.py:3708 appHandlers/appIO.py:3775
-#: appHandlers/appIO.py:4046 appPlugins/ToolImage/Image.py:163
+#: appGUI/WelcomeDialog.py:812 appHandlers/appIO.py:3123
+#: appHandlers/appIO.py:3187 appHandlers/appIO.py:3289
+#: appHandlers/appIO.py:3340 appHandlers/appIO.py:3420
+#: appHandlers/appIO.py:3728 appHandlers/appIO.py:3795
+#: appHandlers/appIO.py:4066 appPlugins/ToolImage/Image.py:163
 #: appPlugins/ToolPdf/PdfImport.py:127
 msgid "File no longer available."
 msgstr "A fájl már nem érhető el."
 
-#: appGUI/WelcomeDialog.py:840 appHandlers/appIO.py:3241
-#: appHandlers/appIO.py:3621 appHandlers/appIO.py:3693
+#: appGUI/WelcomeDialog.py:840 appHandlers/appIO.py:3261
+#: appHandlers/appIO.py:3641 appHandlers/appIO.py:3713
 msgid "Failed to open file"
 msgstr "A fájl megnyitása sikertelen"
 
@@ -13667,24 +13690,24 @@ msgstr ""
 "A körök lineáris közelítéséhez használt\n"
 "körlépések száma."
 
-#: appGUI/preferences/PreferencesUIManager.py:1374
+#: appGUI/preferences/PreferencesUIManager.py:1375
 msgid "Preferences applied."
 msgstr "Beállítások alkalmazva."
 
-#: appGUI/preferences/PreferencesUIManager.py:1403
+#: appGUI/preferences/PreferencesUIManager.py:1404
 msgid "Application will restart"
 msgstr "Az alkalmazás újraindul"
 
-#: appGUI/preferences/PreferencesUIManager.py:1404
+#: appGUI/preferences/PreferencesUIManager.py:1405
 #: appGUI/preferences/PreferencesWindow.py:539
 msgid "Are you sure you want to continue?"
 msgstr "Biztosan folytatódjon a művelet?"
 
-#: appGUI/preferences/PreferencesUIManager.py:1524
+#: appGUI/preferences/PreferencesUIManager.py:1525
 msgid "Preferences default values are restored."
 msgstr "A beállítások alapértelmezett értékei visszaállítva."
 
-#: appGUI/preferences/PreferencesUIManager.py:1547
+#: appGUI/preferences/PreferencesUIManager.py:1548
 msgid ""
 "Preferences weren't saved because the legacy import failed. Restart to "
 "retry the import."
@@ -13692,20 +13715,20 @@ msgstr ""
 "A beállítások mentése nem történt meg, mert a korábbi adatok importálása "
 "sikertelen volt. Újraindítással az importálás újra megkísérelhető."
 
-#: appGUI/preferences/PreferencesUIManager.py:1556 appHandlers/appIO.py:2618
+#: appGUI/preferences/PreferencesUIManager.py:1557 appHandlers/appIO.py:2638
 msgid "Failed to write defaults to file."
 msgstr "Az alapértelmezett értékek fájlba írása sikertelen."
 
-#: appGUI/preferences/PreferencesUIManager.py:1560
-#: appGUI/preferences/PreferencesUIManager.py:1614
+#: appGUI/preferences/PreferencesUIManager.py:1561
+#: appGUI/preferences/PreferencesUIManager.py:1615
 msgid "Preferences saved."
 msgstr "Beállítások mentve."
 
-#: appGUI/preferences/PreferencesUIManager.py:1572
+#: appGUI/preferences/PreferencesUIManager.py:1573
 msgid "Preferences edited but not saved."
 msgstr "Beállítások módosítva, de nincsenek mentve."
 
-#: appGUI/preferences/PreferencesUIManager.py:1597
+#: appGUI/preferences/PreferencesUIManager.py:1598
 msgid ""
 "One or more values are changed.\n"
 "Do you want to save?"
@@ -13713,7 +13736,7 @@ msgstr ""
 "Egy vagy több érték megváltozott.\n"
 "Módosítások mentése?"
 
-#: appGUI/preferences/PreferencesUIManager.py:1636
+#: appGUI/preferences/PreferencesUIManager.py:1637
 msgid "Preferences closed without saving."
 msgstr "Beállítások bezárva mentés nélkül."
 
@@ -15235,11 +15258,29 @@ msgstr ""
 "name>_drills' nevű\n"
 "Excellon objektummá alakulnak, és kimaradnak az importált objektumból."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:108
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:102
+msgid "Circle to Drill"
+msgstr "Kör fúrássá"
+
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:103
+msgid ""
+"At PDF import, circles of any colour become drills in an Excellon object.\n"
+"Keep the smallest circle at a shared centre or inside a larger circle.\n"
+"Circular outlines use the path diameter, without the line width.\n"
+"When disabled, only the existing white-hole detection is used."
+msgstr ""
+"PDF-import során a bármilyen színű körök Excellon-objektum fúrásaivá "
+"válnak.\n"
+"A legkisebb kör marad meg, ha közös középponttal rendelkezik vagy egy "
+"nagyobb kör belsejében van.\n"
+"A körkontúrok az útvonal átmérőjét használják, a vonalvastagság nélkül.\n"
+"Letiltva csak a meglévő fehérlyuk-felismerés használatos."
+
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:116
 msgid "Workers number"
 msgstr "Munkaszálak száma"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:110
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:118
 msgid ""
 "The number of Qthreads made available to the App.\n"
 "A bigger number may finish the jobs more quickly but\n"
@@ -15255,11 +15296,11 @@ msgstr ""
 "Alapértelmezett érték: 2.\n"
 "A módosítás a következő indításkor lép érvénybe."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:124
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:132
 msgid "Process number"
 msgstr "Folyamatok száma"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:126
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:134
 msgid ""
 "The number of processes.\n"
 "A larger number may improve performance but it will require more memory.\n"
@@ -15269,11 +15310,11 @@ msgstr ""
 "Nagyobb érték javíthatja a teljesítményt, de több memóriát igényel.\n"
 "A módosítás a következő indításkor lép érvénybe."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:137
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:145
 msgid "Geo Tolerance"
 msgstr "Geo tűrés"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:138
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:146
 msgid ""
 "This value can counter the effect of the Circle Steps\n"
 "parameter. Default value is 0.005.\n"
@@ -15289,11 +15330,11 @@ msgstr ""
 "Nagyobb érték jobb teljesítményt biztosít\n"
 "a részletesség rovására."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:154
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:162
 msgid "Portable app"
 msgstr "Hordozható alkalmazás"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:155
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:163
 msgid ""
 "Choose if the application should run as portable.\n"
 "\n"
@@ -15307,11 +15348,11 @@ msgstr ""
 "vagyis a beállításfájlok az alkalmazás mappájában,\n"
 "a lib\\config almappában kerülnek mentésre."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:163
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:171
 msgid "Verbose log"
 msgstr "Részletes napló"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:164
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:172
 msgid ""
 "Set the log level.\n"
 "Values:\n"
@@ -15327,11 +15368,11 @@ msgstr ""
 "2 -> részletes naplózás üzenetekkel a Tcl Shellben\n"
 "Újraindítást igényel."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:177
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:185
 msgid "Clearing Error"
 msgstr "Eltávolítási hiba"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:178
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:186
 msgid ""
 "Paint, NCC and the Paint of the Geometry Editor.\n"
 "The largest error of the arcs of the contour pass, in micrometers\n"
@@ -15351,11 +15392,11 @@ msgstr ""
 "A belső fogások nem használják: azok az átfedést követik.\n"
 "Nulla érték esetén az objektum Körlépések beállítása érvényesül."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:200
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:208
 msgid "Clearing Edge"
 msgstr "Eltávolítási szegély"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:201
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:209
 msgid ""
 "How the contour pass keeps the Clearing Error at the corners of the "
 "copper:\n"
@@ -15383,19 +15424,19 @@ msgstr ""
 "százalékával\n"
 "vág túl rajtuk)."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:212
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:220
 msgid "Touch"
 msgstr "Érintés"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:213
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:221
 msgid "Strict"
 msgstr "Szigorú"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:222
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:230
 msgid "Application Level"
 msgstr "Alkalmazási szint"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:223
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:231
 msgid ""
 "Choose the default level of usage for FlatCAM.\n"
 "BASIC level -> reduced functionality, best for beginner's.\n"
@@ -15411,20 +15452,20 @@ msgstr ""
 "Az itt megadott választás befolyásolja a Kiválasztott fül\n"
 "paramétereit minden FlatCAM objektumtípus esetén."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:245
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:253
 msgid "Languages"
 msgstr "Nyelvek"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:246
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:254
 msgid "Set the language used throughout FlatCAM."
 msgstr "A FlatCAM felületén használt nyelv beállítása."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:259
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:267
 #: appTranslation.py:125
 msgid "Apply Language"
 msgstr "Nyelv alkalmazása"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:260
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:268
 msgid ""
 "Set the language used throughout FlatCAM.\n"
 "The app will restart after click."
@@ -15432,43 +15473,43 @@ msgstr ""
 "A FlatCAM felületén használt nyelv beállítása.\n"
 "Kattintás után az alkalmazás újraindul."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:269
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:277
 msgid "Startup Settings"
 msgstr "Indítási beállítások"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:282
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:290
 msgid "Splash Screen"
 msgstr "Indítóképernyő"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:284
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:292
 msgid "Enable display of the splash screen at application startup."
 msgstr ""
 "Indítóképernyő megjelenítésének engedélyezése az alkalmazás indításakor."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:295
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:303
 msgid "Show welcome screen on startup"
 msgstr "Üdvözlőképernyő megjelenítése indításkor"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:296
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:304
 msgid ""
 "Show the welcome screen on an interactive launch without files or commands."
 msgstr ""
 "Üdvözlőképernyő megjelenítése fájlok és parancsok nélküli interaktív "
 "indításkor."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:300
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:308
 msgid "Sys Tray Icon"
 msgstr "Tálcaikon"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:302
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:310
 msgid "Enable display of FlatCAM icon in Sys Tray."
 msgstr "A FlatCAM ikon megjelenítésének engedélyezése a rendszertálcán."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:307
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:315
 msgid "Show Shell"
 msgstr "Shell megjelenítése"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:309
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:317
 msgid ""
 "Check this box if you want the shell to\n"
 "start automatically at startup."
@@ -15476,11 +15517,11 @@ msgstr ""
 "Bejelölve a Shell automatikusan\n"
 "megnyílik az alkalmazás indításakor."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:316
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:324
 msgid "Show Project"
 msgstr "Projekt megjelenítése"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:318
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:326
 msgid ""
 "Check this box if you want the project/selected/tool tab area to\n"
 "to be shown automatically at startup."
@@ -15488,11 +15529,11 @@ msgstr ""
 "Bejelölve a Projekt / Kiválasztott / Eszköz fülterület\n"
 "automatikusan megjelenik indításkor."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:324
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:332
 msgid "Check for updates automatically"
 msgstr "Frissítések automatikus keresése"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:326
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:334
 msgid ""
 "Check for updates automatically at startup.\n"
 "Use Help > Check for Updates for a manual check."
@@ -15500,11 +15541,11 @@ msgstr ""
 "Frissítések automatikus keresése indításkor.\n"
 "Kézi ellenőrzéshez a Súgó > Frissítések keresése menüpont használható."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:333
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:341
 msgid "Update source"
 msgstr "Frissítési forrás"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:335
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:343
 msgid ""
 "Where updates are downloaded from.\n"
 "GitHub: the GitHub Releases of the project (default).\n"
@@ -15514,30 +15555,30 @@ msgstr ""
 "GitHub: a projekt GitHub kiadásai (alapértelmezett).\n"
 "Digi (régi): a korábbi nyilvános Digi megosztás."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:340
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:348
 msgid "GitHub"
 msgstr "GitHub"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:341
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:349
 msgid "Digi (legacy)"
 msgstr "Digi (régi)"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:346
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:354
 msgid "Digi share URL"
 msgstr "Digi megosztás URL"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:348
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:356
 msgid ""
 "Address of the Digi public share used when the update source is Digi "
 "(legacy)."
 msgstr ""
 "A nyilvános Digi megosztás címe, amikor a frissítési forrás Digi (régi)."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:355
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:363
 msgid "Prepare Update Files (Digi Legacy)"
 msgstr "Frissítési fájlok előkészítése (Digi régi)"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:357
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:365
 msgid ""
 "Digi legacy: create local upload files for manual Digi publishing.\n"
 "GitHub releases are published separately.\n"
@@ -15547,11 +15588,11 @@ msgstr ""
 "A GitHub kiadások külön kerülnek közzétételre.\n"
 "Ez nem tölt fel és nem küld hitelesítő adatokat vagy alkalmazásadatokat."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:367
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:375
 msgid "Send Statistics"
 msgstr "Statisztikák küldése"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:369
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:377
 msgid ""
 "Check this box if you agree to send anonymous\n"
 "stats automatically at startup, to help improve FlatCAM."
@@ -15559,15 +15600,15 @@ msgstr ""
 "Bejelölés esetén a program indításkor automatikusan névtelen\n"
 "statisztikákat küld a FlatCAM fejlesztésének támogatásához."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:376
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:384
 msgid "Save Settings"
 msgstr "Mentési beállítások"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:389
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:397
 msgid "Save Compressed Project"
 msgstr "Tömörített projekt mentése"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:391
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:399
 msgid ""
 "Whether to save a compressed or uncompressed project.\n"
 "When checked it will save a compressed FlatCAM project."
@@ -15576,11 +15617,11 @@ msgstr ""
 "mentésre.\n"
 "Bejelölve tömörített FlatCAM projekt kerül mentésre."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:400
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:408
 msgid "Compression"
 msgstr "Tömörítés"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:402
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:410
 msgid ""
 "The Zstandard compression level used when saving\n"
 "a FlatCAM project. The default is 3.\n"
@@ -15592,45 +15633,45 @@ msgstr ""
 "A magasabb érték jobb tömörítést eredményez,\n"
 "de több RAM-ot és hosszabb feldolgozási időt igényel."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:413
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:421
 msgid "Text to PDF parameters"
 msgstr "Szöveg-PDF paraméterek"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:415
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:423
 msgid "Used when saving text in Code Editor or in FlatCAM Document objects."
 msgstr ""
 "Szöveg mentésekor használatos a Kódszerkesztőben vagy a FlatCAM dokumentum "
 "objektumokban."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:433
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:441
 msgid "Top Margin"
 msgstr "Felső margó"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:435
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:443
 msgid "Distance between text body and the top of the PDF file."
 msgstr "A szövegtörzs és a PDF-fájl felső széle közötti távolság."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:446
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:454
 msgid "Bottom Margin"
 msgstr "Alsó margó"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:448
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:456
 msgid "Distance between text body and the bottom of the PDF file."
 msgstr "A szövegtörzs és a PDF-fájl alsó széle közötti távolság."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:459
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:467
 msgid "Left Margin"
 msgstr "Bal margó"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:461
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:469
 msgid "Distance between text body and the left of the PDF file."
 msgstr "A szövegtörzs és a PDF-fájl bal széle közötti távolság."
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:472
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:480
 msgid "Right Margin"
 msgstr "Jobb margó"
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:474
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:482
 msgid "Distance between text body and the right of the PDF file."
 msgstr "A szövegtörzs és a PDF-fájl jobb széle közötti távolság."
 
@@ -19752,7 +19793,7 @@ msgstr ""
 "A feladat nem indul el és nem folytatódik automatikusan."
 
 #: appGUI/preferences/tools/ToolsGrblSenderPrefGroupUI.py:79
-#: appHandlers/appIO.py:658 appPlugins/ToolGcodeSender/SenderUI.py:364
+#: appHandlers/appIO.py:678 appPlugins/ToolGcodeSender/SenderUI.py:364
 msgid "Step"
 msgstr "Lépés"
 
@@ -22088,12 +22129,12 @@ msgid "The tool diameter in the Preferences is not valid."
 msgstr "A Beállításokban megadott eszközátmérő érvénytelen."
 
 #: appHandlers/appEdit.py:151 appHandlers/appEdit.py:237
-#: appHandlers/appEdit.py:414 appHandlers/appIO.py:1093
-#: appHandlers/appIO.py:1165 appHandlers/appIO.py:1257
-#: appHandlers/appIO.py:1302 appHandlers/appIO.py:1345
-#: appHandlers/appIO.py:1365 appHandlers/appIO.py:1406
-#: appHandlers/appIO.py:1451 appHandlers/appIO.py:1502
-#: appHandlers/appIO.py:2130 appHandlers/appObjectOps.py:106
+#: appHandlers/appEdit.py:430 appHandlers/appIO.py:1113
+#: appHandlers/appIO.py:1185 appHandlers/appIO.py:1277
+#: appHandlers/appIO.py:1322 appHandlers/appIO.py:1365
+#: appHandlers/appIO.py:1385 appHandlers/appIO.py:1426
+#: appHandlers/appIO.py:1471 appHandlers/appIO.py:1522
+#: appHandlers/appIO.py:2150 appHandlers/appObjectOps.py:106
 #: appHandlers/appObjectOps.py:160 appHandlers/appObjectOps.py:215
 #: appHandlers/appObjectOps.py:276 appHandlers/appObjectOps.py:329
 #: appHandlers/appObjectOps.py:684 appHandlers/appObjectOps.py:1035
@@ -22111,68 +22152,68 @@ msgstr "A Beállításokban megadott eszközátmérő érvénytelen."
 msgid "No object is selected."
 msgstr "Nincs kijelölt objektum."
 
-#: appHandlers/appEdit.py:457 appHandlers/appEdit.py:566
+#: appHandlers/appEdit.py:473 appHandlers/appEdit.py:582
 #: appObjects/GeometryObject.py:1286
 msgid "Certified photo engraving cannot be joined."
 msgstr "A hitelesített fotógravírozás nem egyesíthető."
 
-#: appHandlers/appEdit.py:466 appHandlers/appEdit.py:513
-#: appHandlers/appEdit.py:544 appHandlers/appEdit.py:573
+#: appHandlers/appEdit.py:482 appHandlers/appEdit.py:529
+#: appHandlers/appEdit.py:560 appHandlers/appEdit.py:589
 msgid "At least two objects are required for join. Objects currently selected"
 msgstr ""
 "Az egyesítéshez legalább két objektum szükséges. Jelenleg kijelölt "
 "objektumok"
 
-#: appHandlers/appEdit.py:479
+#: appHandlers/appEdit.py:495
 msgid "Geometry merging finished"
 msgstr "Geometria egyesítése befejeződött"
 
-#: appHandlers/appEdit.py:508
+#: appHandlers/appEdit.py:524
 msgid "Failed. Excellon joining works only on Excellon objects."
 msgstr "Sikertelen. Az Excellon egyesítés csak Excellon objektumokon működik."
 
-#: appHandlers/appEdit.py:521
+#: appHandlers/appEdit.py:537
 msgid "Excellon merging finished"
 msgstr "Excellon egyesítése befejeződött"
 
-#: appHandlers/appEdit.py:539
+#: appHandlers/appEdit.py:555
 msgid "Failed. Gerber joining works only on Gerber objects."
 msgstr "Sikertelen. A Gerber egyesítés csak Gerber objektumokon működik."
 
-#: appHandlers/appEdit.py:549
+#: appHandlers/appEdit.py:565
 msgid "Gerber merging finished"
 msgstr "Gerber egyesítése befejeződött"
 
-#: appHandlers/appEdit.py:577
+#: appHandlers/appEdit.py:593
 msgid "Failed. Only Gerber, Excellon and Geometry objects can be joined."
 msgstr ""
 "Sikertelen. Csak Gerber, Excellon és Geometria objektumok egyesíthetők."
 
-#: appHandlers/appEdit.py:596
+#: appHandlers/appEdit.py:612
 msgid "Shapes that can not be converted and are not joined"
 msgstr "Nem konvertálható és nem egyesített alakzatok"
 
-#: appHandlers/appEdit.py:599
+#: appHandlers/appEdit.py:615
 msgid "Failed. Nothing to join."
 msgstr "Sikertelen. Nincs mit egyesíteni."
 
-#: appHandlers/appEdit.py:644 appHandlers/appObjectOps.py:540
+#: appHandlers/appEdit.py:660 appHandlers/appObjectOps.py:540
 msgid "Failed. No object(s) selected..."
 msgstr "Sikertelen. Nincs kijelölt objektum..."
 
-#: appHandlers/appEdit.py:648
+#: appHandlers/appEdit.py:664
 msgid "Quadrant 2"
 msgstr "2. síknegyed"
 
-#: appHandlers/appEdit.py:649
+#: appHandlers/appEdit.py:665
 msgid "Quadrant 1"
 msgstr "1. síknegyed"
 
-#: appHandlers/appEdit.py:650
+#: appHandlers/appEdit.py:666
 msgid "Quadrant 3"
 msgstr "3. síknegyed"
 
-#: appHandlers/appEdit.py:651
+#: appHandlers/appEdit.py:667
 msgid "Quadrant 4"
 msgstr "4. síknegyed"
 
@@ -22223,59 +22264,63 @@ msgstr "A forrás újragenerálása sikertelen"
 msgid "The object could not be made again."
 msgstr "Az objektumot nem sikerült újra létrehozni."
 
-#: appHandlers/appIO.py:204
+#: appHandlers/appIO.py:207
 msgid "Import Proteus PCB"
 msgstr "Proteus PCB importálása"
 
-#: appHandlers/appIO.py:206
+#: appHandlers/appIO.py:209
 msgid "Import KiCad PCB"
 msgstr "KiCad PCB importálása"
 
-#: appHandlers/appIO.py:208
+#: appHandlers/appIO.py:211
 msgid "Import Sprint Layout"
 msgstr "Sprint Layout importálása"
 
-#: appHandlers/appIO.py:210
+#: appHandlers/appIO.py:213
 msgid "Import Eagle Board"
 msgstr "Eagle panel importálása"
 
-#: appHandlers/appIO.py:212
+#: appHandlers/appIO.py:215
 msgid "Import OrCAD/Allegro Board"
 msgstr "OrCAD/Allegro panel importálása"
 
-#: appHandlers/appIO.py:214
+#: appHandlers/appIO.py:217
 msgid "Import DipTrace PCB"
 msgstr "DipTrace PCB importálása"
 
-#: appHandlers/appIO.py:216
+#: appHandlers/appIO.py:219
+msgid "Import Target3001 PCB"
+msgstr "Target3001 PCB importálása"
+
+#: appHandlers/appIO.py:221
 msgid "Import PADS PCB"
 msgstr "PADS PCB importálása"
 
-#: appHandlers/appIO.py:218
+#: appHandlers/appIO.py:223
 msgid "Import ODB++ Job"
 msgstr "ODB++ job importálása"
 
-#: appHandlers/appIO.py:220
+#: appHandlers/appIO.py:225
 msgid "Import IPC-2581 Board"
 msgstr "IPC-2581 panel importálása"
 
-#: appHandlers/appIO.py:222
+#: appHandlers/appIO.py:227
 msgid "Import EasyEDA Pro PCB"
 msgstr "EasyEDA Pro PCB importálása"
 
-#: appHandlers/appIO.py:224
+#: appHandlers/appIO.py:229
 msgid "Import CircuitStudio / CircuitMaker PCB"
 msgstr "CircuitStudio / CircuitMaker PCB importálása"
 
-#: appHandlers/appIO.py:225
+#: appHandlers/appIO.py:230
 msgid "Import Altium PCB"
 msgstr "Altium PCB importálása"
 
-#: appHandlers/appIO.py:286
+#: appHandlers/appIO.py:291
 msgid "Reading the board file. Wait..."
 msgstr "A panelfájl beolvasása folyamatban. Várakozás..."
 
-#: appHandlers/appIO.py:369
+#: appHandlers/appIO.py:374
 msgid ""
 "Proteus import stopped. Previously imported boards remain open; the import "
 "is incomplete."
@@ -22283,44 +22328,44 @@ msgstr ""
 "A Proteus importálás leállt. A korábban importált panelek nyitva maradnak; "
 "az importálás hiányos."
 
-#: appHandlers/appIO.py:398
+#: appHandlers/appIO.py:403
 msgid "Invalid Proteus board name: %s"
 msgstr "Érvénytelen Proteus NYÁK-név: %s"
 
-#: appHandlers/appIO.py:418 appHandlers/appIO.py:462 appHandlers/appIO.py:856
-#: appHandlers/appIO.py:3143 appHandlers/appIO.py:3207
+#: appHandlers/appIO.py:423 appHandlers/appIO.py:470 appHandlers/appIO.py:876
+#: appHandlers/appIO.py:3163 appHandlers/appIO.py:3227
 msgid "Import failed."
 msgstr "Importálás sikertelen."
 
-#: appHandlers/appIO.py:558
+#: appHandlers/appIO.py:578
 msgid "The ODB++ job has more than 1 step. Select the step:"
 msgstr "Az ODB++ feladat több mint 1 lépést tartalmaz. Lépés kiválasztása:"
 
-#: appHandlers/appIO.py:574
+#: appHandlers/appIO.py:594
 msgid "The project has more than 1 PCB. Select the PCB:"
 msgstr "A projekt több mint 1 NYÁK-ot tartalmaz. NYÁK kiválasztása:"
 
-#: appHandlers/appIO.py:588
+#: appHandlers/appIO.py:608
 msgid "Tent vias"
 msgstr "Fedett viák"
 
-#: appHandlers/appIO.py:588
+#: appHandlers/appIO.py:608
 msgid "Open vias"
 msgstr "Nyitott viák"
 
-#: appHandlers/appIO.py:591
+#: appHandlers/appIO.py:611
 msgid "The board does not store via tenting (a DipTrace export setting)."
 msgstr "A NYÁK nem tárolja a via-fedést (DipTrace exportálási beállítás)."
 
-#: appHandlers/appIO.py:600
+#: appHandlers/appIO.py:620
 msgid "Solder-mask swell"
 msgstr "Forrasztásmaszk-bővítés"
 
-#: appHandlers/appIO.py:600
+#: appHandlers/appIO.py:620
 msgid "Paste-mask shrink"
 msgstr "Pasztamaszk-szűkítés"
 
-#: appHandlers/appIO.py:605
+#: appHandlers/appIO.py:625
 msgid ""
 "This older board does not store its inherited export settings.\n"
 "Enter the value used in the source DipTrace installation (mm).\n"
@@ -22332,17 +22377,17 @@ msgstr ""
 "A Mégse választásával az érintett nyílások nem kerülnek importálásra.\n"
 "\n"
 
-#: appHandlers/appIO.py:660 appPlugins/ToolPCBViewer/PCBViewerUI.py:23
+#: appHandlers/appIO.py:680 appPlugins/ToolPCBViewer/PCBViewerUI.py:23
 msgid "PCB"
 msgstr "NYÁK"
 
-#: appHandlers/appIO.py:661
+#: appHandlers/appIO.py:681
 msgid "Select layers and drill groups to import:"
 msgstr "Importálandó rétegek és furatcsoportok kiválasztása:"
 
-#: appHandlers/appIO.py:899 appHandlers/appIO.py:942 appHandlers/appIO.py:984
-#: appHandlers/appIO.py:1048 appHandlers/appIO.py:1915
-#: appHandlers/appIO.py:3832 appHandlers/appIO.py:4029
+#: appHandlers/appIO.py:919 appHandlers/appIO.py:962 appHandlers/appIO.py:1004
+#: appHandlers/appIO.py:1068 appHandlers/appIO.py:1935
+#: appHandlers/appIO.py:3852 appHandlers/appIO.py:4049
 msgid ""
 "Canvas initialization started.\n"
 "Canvas initialization finished in"
@@ -22350,259 +22395,259 @@ msgstr ""
 "Vászon inicializálása elindítva.\n"
 "Vászon inicializálása befejeződött"
 
-#: appHandlers/appIO.py:902
+#: appHandlers/appIO.py:922
 msgid "Opening Gerber file."
 msgstr "Gerber-fájl megnyitása."
 
-#: appHandlers/appIO.py:945
+#: appHandlers/appIO.py:965
 msgid "Opening Excellon file."
 msgstr "Excellon-fájl megnyitása."
 
-#: appHandlers/appIO.py:987
+#: appHandlers/appIO.py:1007
 msgid "Opening G-Code file."
 msgstr "GCode-fájl megnyitása."
 
-#: appHandlers/appIO.py:1039 appHandlers/appIO.py:1043
+#: appHandlers/appIO.py:1059 appHandlers/appIO.py:1063
 msgid "Open HPGL2"
 msgstr "HPGL2 megnyitása"
 
-#: appHandlers/appIO.py:1051
+#: appHandlers/appIO.py:1071
 msgid "Opening HPGL2 file."
 msgstr "HPGL2-fájl megnyitása."
 
-#: appHandlers/appIO.py:1073 appHandlers/appIO.py:1076
+#: appHandlers/appIO.py:1093 appHandlers/appIO.py:1096
 msgid "Open Configuration File"
 msgstr "Konfigurációs fájl megnyitása"
 
-#: appHandlers/appIO.py:1097
+#: appHandlers/appIO.py:1117
 msgid "Only Gerber, Excellon and Geometry objects can be exported as an image."
 msgstr "Csak Gerber-, Excellon- és Geometria-objektumok exportálhatók képként."
 
-#: appHandlers/appIO.py:1117
+#: appHandlers/appIO.py:1137
 msgid "Export PDF"
 msgstr "PDF exportálása"
 
-#: appHandlers/appIO.py:1173
+#: appHandlers/appIO.py:1193
 msgid "Only Geometry, Gerber and CNCJob objects can be used."
 msgstr "Csak Geometria, Gerber és CNC Munka objektumok használhatók."
 
-#: appHandlers/appIO.py:1221
+#: appHandlers/appIO.py:1241
 msgid "Data must be a 3D array with last dimension 3 or 4"
 msgstr ""
 "Az adatoknak 3D tömbnek kell lenniük, amelynek utolsó dimenziója 3 vagy 4"
 
-#: appHandlers/appIO.py:1227 appHandlers/appIO.py:1232
+#: appHandlers/appIO.py:1247 appHandlers/appIO.py:1252
 msgid "Export PNG Image"
 msgstr "PNG-kép exportálása"
 
-#: appHandlers/appIO.py:1262 appHandlers/appIO.py:1456
+#: appHandlers/appIO.py:1282 appHandlers/appIO.py:1476
 msgid "Failed. Only Gerber objects can be saved as Gerber files..."
 msgstr "Sikertelen. Csak Gerber-objektumok menthetők Gerber-fájlként..."
 
-#: appHandlers/appIO.py:1278
+#: appHandlers/appIO.py:1298
 msgid "Save Gerber source file"
 msgstr "Gerber-forrásfájl mentése"
 
-#: appHandlers/appIO.py:1307
+#: appHandlers/appIO.py:1327
 msgid "Failed. Only Script objects can be saved as TCL Script files..."
 msgstr "Sikertelen. Csak Szkript-objektumok menthetők Tcl-szkriptfájlként..."
 
-#: appHandlers/appIO.py:1320
+#: appHandlers/appIO.py:1340
 msgid "Save Script source file"
 msgstr "Szkript-forrásfájl mentése"
 
-#: appHandlers/appIO.py:1349
+#: appHandlers/appIO.py:1369
 msgid "Failed. Only Document objects can be saved as Document files..."
 msgstr "Sikertelen. Csak Dokumentum-objektumok menthetők dokumentumfájlként..."
 
-#: appHandlers/appIO.py:1370 appHandlers/appIO.py:1411
-#: appHandlers/appIO.py:2663
+#: appHandlers/appIO.py:1390 appHandlers/appIO.py:1431
+#: appHandlers/appIO.py:2683
 msgid "Failed. Only Excellon objects can be saved as Excellon files..."
 msgstr "Sikertelen. Csak Excellon-objektumok menthetők Excellon-fájlként..."
 
-#: appHandlers/appIO.py:1378 appHandlers/appIO.py:1383
+#: appHandlers/appIO.py:1398 appHandlers/appIO.py:1403
 msgid "Save Excellon source file"
 msgstr "Excellon-forrásfájl mentése"
 
-#: appHandlers/appIO.py:1508
+#: appHandlers/appIO.py:1528
 msgid "Unsupported objects were skipped."
 msgstr "A nem támogatott objektumok kimaradtak."
 
-#: appHandlers/appIO.py:1510
+#: appHandlers/appIO.py:1530
 msgid ""
 "Only Gerber, Excellon, Geometry and CNCJob objects can be exported as DXF."
 msgstr ""
 "Csak Gerber, Excellon, Geometria és CNC Munka objektumok exportálhatók "
 "DXF-ként."
 
-#: appHandlers/appIO.py:1559 appHandlers/appIO.py:1563
+#: appHandlers/appIO.py:1579 appHandlers/appIO.py:1583
 msgid "Import SVG"
 msgstr "SVG importálása"
 
-#: appHandlers/appIO.py:1589 appHandlers/appIO.py:1593
+#: appHandlers/appIO.py:1609 appHandlers/appIO.py:1613
 msgid "Import DXF"
 msgstr "DXF importálása"
 
-#: appHandlers/appIO.py:1651 appMain.py:2218 appMain.py:2486
+#: appHandlers/appIO.py:1671 appMain.py:2218 appMain.py:2486
 msgid "Cannot reset Tcl while a script is running."
 msgstr "A Tcl nem állítható alaphelyzetbe szkript futása közben."
 
-#: appHandlers/appIO.py:1725 appHandlers/appIO.py:1754
-#: appHandlers/appIO.py:1789 appHandlers/appIO.py:1810
+#: appHandlers/appIO.py:1745 appHandlers/appIO.py:1774
+#: appHandlers/appIO.py:1809 appHandlers/appIO.py:1830
 msgid "seconds"
 msgstr "másodperc"
 
-#: appHandlers/appIO.py:1770
+#: appHandlers/appIO.py:1790
 msgid "A tab"
 msgstr "Egy lap"
 
-#: appHandlers/appIO.py:1777
+#: appHandlers/appIO.py:1797
 msgid "%s remains open because its closure was canceled."
 msgstr "%s nyitva marad, mert a bezárása meg lett szakítva."
 
-#: appHandlers/appIO.py:1779
+#: appHandlers/appIO.py:1799
 msgid "%d tabs remain open because their closure was canceled."
 msgstr "%d lap nyitva marad, mert a bezárásuk meg lett szakítva."
 
-#: appHandlers/appIO.py:1789
+#: appHandlers/appIO.py:1809
 msgid "Project created in"
 msgstr "Projekt létrehozási ideje"
 
-#: appHandlers/appIO.py:1792
+#: appHandlers/appIO.py:1812
 msgid "New Project created"
 msgstr "Új projekt létrehozva"
 
-#: appHandlers/appIO.py:1822
+#: appHandlers/appIO.py:1842
 msgid "New TCL script file created in Code Editor."
 msgstr "Új Tcl-szkriptfájl létrehozva a Kódszerkesztőben."
 
-#: appHandlers/appIO.py:1849 appHandlers/appIO.py:1853
-#: appHandlers/appIO.py:1888 appHandlers/appIO.py:1890
+#: appHandlers/appIO.py:1869 appHandlers/appIO.py:1873
+#: appHandlers/appIO.py:1908 appHandlers/appIO.py:1910
 msgid "Open TCL script"
 msgstr "Tcl-szkript megnyitása"
 
-#: appHandlers/appIO.py:1917
+#: appHandlers/appIO.py:1937
 msgid "Executing ScriptObject file."
 msgstr "ScriptObject-fájl futtatása."
 
-#: appHandlers/appIO.py:1925 appHandlers/appIO.py:1929 appMain.py:2098
+#: appHandlers/appIO.py:1945 appHandlers/appIO.py:1949 appMain.py:2098
 msgid "Run TCL script"
 msgstr "Tcl-szkript futtatása"
 
-#: appHandlers/appIO.py:1948
+#: appHandlers/appIO.py:1968
 msgid "TCL script file opened in Code Editor and executed."
 msgstr "Tcl-szkriptfájl megnyitva a Kódszerkesztőben és lefuttatva."
 
-#: appHandlers/appIO.py:1953
+#: appHandlers/appIO.py:1973
 msgid "Failed to execute script"
 msgstr "Szkript futtatása sikertelen"
 
-#: appHandlers/appIO.py:1974 appHandlers/appProjects.py:729
+#: appHandlers/appIO.py:1994 appHandlers/appProjects.py:729
 msgid "Overwrite"
 msgstr "Felülírás"
 
-#: appHandlers/appIO.py:1974 appHandlers/appProjects.py:730
+#: appHandlers/appIO.py:1994 appHandlers/appProjects.py:730
 msgid "The file already exists"
 msgstr "A fájl már létezik"
 
-#: appHandlers/appIO.py:1975 appHandlers/appProjects.py:731
+#: appHandlers/appIO.py:1995 appHandlers/appProjects.py:731
 msgid "Do you want to overwrite it?"
 msgstr "Legyen felülírva?"
 
-#: appHandlers/appIO.py:2003 appHandlers/appIO.py:4120
-#: appHandlers/appIO.py:4160 appHandlers/appIO.py:4403
+#: appHandlers/appIO.py:2023 appHandlers/appIO.py:4140
+#: appHandlers/appIO.py:4180 appHandlers/appIO.py:4423
 #: appHandlers/appLifecycle.py:280 appHandlers/appLifecycle.py:398
 #: appHandlers/appLifecycle.py:411 appTranslation.py:236
 msgid "Geometry save is running. Wait until it ends."
 msgstr "A Geometria mentése folyamatban van. A befejezés megvárása szükséges."
 
-#: appHandlers/appIO.py:2041 appHandlers/appProjects.py:737
+#: appHandlers/appIO.py:2061 appHandlers/appProjects.py:737
 msgid "The project was not saved"
 msgstr "A projekt nem lett elmentve"
 
-#: appHandlers/appIO.py:2091 appHandlers/appIO.py:2097
+#: appHandlers/appIO.py:2111 appHandlers/appIO.py:2117
 #: appHandlers/appProjects.py:603
 msgid "Save Project As ..."
 msgstr "Projekt mentése másként ..."
 
-#: appHandlers/appIO.py:2122
+#: appHandlers/appIO.py:2142
 msgid "General_print"
 msgstr "Általános_nyomtatás"
 
-#: appHandlers/appIO.py:2130
+#: appHandlers/appIO.py:2150
 msgid "Print everything in the workspace."
 msgstr "A munkaterület teljes tartalmának nyomtatása."
 
-#: appHandlers/appIO.py:2136 appHandlers/appIO.py:2144
+#: appHandlers/appIO.py:2156 appHandlers/appIO.py:2164
 msgid "Save Object as PDF ..."
 msgstr "Objektum mentése PDF-ként ..."
 
-#: appHandlers/appIO.py:2154
+#: appHandlers/appIO.py:2174
 msgid "Printing PDF ..."
 msgstr "PDF nyomtatása ..."
 
-#: appHandlers/appIO.py:2343
+#: appHandlers/appIO.py:2363
 msgid "PDF file saved to"
 msgstr "PDF-fájl mentve ide"
 
-#: appHandlers/appIO.py:2491
+#: appHandlers/appIO.py:2511
 msgid "%s file exported to"
 msgstr "%s-fájl exportálva ide"
 
-#: appHandlers/appIO.py:2494 appHandlers/appIO.py:2527
-#: appHandlers/appIO.py:2753 appHandlers/appIO.py:2953
-#: appHandlers/appIO.py:3042
+#: appHandlers/appIO.py:2514 appHandlers/appIO.py:2547
+#: appHandlers/appIO.py:2773 appHandlers/appIO.py:2973
+#: appHandlers/appIO.py:3062
 msgid "Exporting ..."
 msgstr "Exportálás ..."
 
-#: appHandlers/appIO.py:2498 appHandlers/appIO.py:2503
-#: appHandlers/appIO.py:2758 appHandlers/appIO.py:2765
-#: appHandlers/appIO.py:2958 appHandlers/appIO.py:2965
-#: appHandlers/appIO.py:3047 appHandlers/appIO.py:3054
+#: appHandlers/appIO.py:2518 appHandlers/appIO.py:2523
+#: appHandlers/appIO.py:2778 appHandlers/appIO.py:2785
+#: appHandlers/appIO.py:2978 appHandlers/appIO.py:2985
+#: appHandlers/appIO.py:3067 appHandlers/appIO.py:3074
 msgid "Could not export."
 msgstr "Az exportálás nem sikerült."
 
-#: appHandlers/appIO.py:2542
+#: appHandlers/appIO.py:2562
 msgid "SVG file exported to"
 msgstr "SVG-fájl exportálva ide"
 
-#: appHandlers/appIO.py:2557 appHandlers/appIO.py:2561
+#: appHandlers/appIO.py:2577 appHandlers/appIO.py:2581
 msgid "Import FlatCAM Preferences"
 msgstr "FlatCAM-beállítások importálása"
 
-#: appHandlers/appIO.py:2578
+#: appHandlers/appIO.py:2598
 msgid "Imported Defaults from"
 msgstr "Alapértelmezések importálva innen"
 
-#: appHandlers/appIO.py:2580
+#: appHandlers/appIO.py:2600
 msgid "The unsaved Preferences edits were discarded by the import."
 msgstr "Az importálás elvetette a beállítások nem mentett módosításait."
 
-#: appHandlers/appIO.py:2601 appHandlers/appIO.py:2607
+#: appHandlers/appIO.py:2621 appHandlers/appIO.py:2627
 msgid "Export FlatCAM Preferences"
 msgstr "FlatCAM-beállítások exportálása"
 
-#: appHandlers/appIO.py:2624
+#: appHandlers/appIO.py:2644
 msgid "Exported preferences to"
 msgstr "Beállítások exportálva ide"
 
-#: appHandlers/appIO.py:2742
+#: appHandlers/appIO.py:2762
 msgid "Excellon file exported to"
 msgstr "Excellon-fájl exportálva ide"
 
-#: appHandlers/appIO.py:2943
+#: appHandlers/appIO.py:2963
 msgid "Gerber file exported to"
 msgstr "Gerber-fájl exportálva ide"
 
-#: appHandlers/appIO.py:3031
+#: appHandlers/appIO.py:3051
 msgid "DXF file exported to"
 msgstr "DXF-fájl exportálva ide"
 
-#: appHandlers/appIO.py:3086
+#: appHandlers/appIO.py:3106
 msgid "The drills of the SVG file could not be created."
 msgstr "Az SVG-fájl furatait nem sikerült létrehozni."
 
-#: appHandlers/appIO.py:3113 appHandlers/appIO.py:3177
+#: appHandlers/appIO.py:3133 appHandlers/appIO.py:3197
 msgid ""
 "Not supported type is picked as parameter. Only Geometry and Gerber are "
 "supported"
@@ -22610,39 +22655,39 @@ msgstr ""
 "Nem támogatott típus lett megadva paraméterként. Csak a Geometria és a "
 "Gerber támogatott"
 
-#: appHandlers/appIO.py:3133 appHandlers/appIO.py:3197
-#: appHandlers/appIO.py:3299 appHandlers/appIO.py:3379
-#: appHandlers/appIO.py:3594 appHandlers/appIO.py:3669
-#: appHandlers/appIO.py:3732 appHandlers/appIO.py:3789
+#: appHandlers/appIO.py:3153 appHandlers/appIO.py:3217
+#: appHandlers/appIO.py:3319 appHandlers/appIO.py:3399
+#: appHandlers/appIO.py:3614 appHandlers/appIO.py:3689
+#: appHandlers/appIO.py:3752 appHandlers/appIO.py:3809
 #: appPlugins/ToolImage/Image.py:231 appPlugins/ToolPdf/PdfImport.py:241
 msgid "Opened"
 msgstr "Megnyitva"
 
-#: appHandlers/appIO.py:3135 appHandlers/appIO.py:3199
+#: appHandlers/appIO.py:3155 appHandlers/appIO.py:3219
 #: appPlugins/ToolImage/Image.py:222 appPlugins/ToolPcbWizard/PcbWizard.py:321
 #: tclCommands/TclCommandImportSvg.py:87
 msgid "Importing"
 msgstr "Importálás"
 
-#: appHandlers/appIO.py:3244 appHandlers/appIO.py:3624
-#: appHandlers/appIO.py:3696
+#: appHandlers/appIO.py:3264 appHandlers/appIO.py:3644
+#: appHandlers/appIO.py:3716
 msgid "Failed to parse file"
 msgstr "A fájl feldolgozása sikertelen"
 
-#: appHandlers/appIO.py:3256
+#: appHandlers/appIO.py:3276
 msgid "Object is not Gerber file or empty. Aborting object creation."
 msgstr ""
 "Az objektum nem Gerber-fájl, vagy üres. Objektum létrehozásának "
 "megszakítása."
 
-#: appHandlers/appIO.py:3272 appHandlers/appIO.py:3361
-#: appHandlers/appIO.py:3578 appHandlers/appIO.py:3655
-#: appHandlers/appIO.py:3711 appHandlers/appIO.py:3781
+#: appHandlers/appIO.py:3292 appHandlers/appIO.py:3381
+#: appHandlers/appIO.py:3598 appHandlers/appIO.py:3675
+#: appHandlers/appIO.py:3731 appHandlers/appIO.py:3801
 #: tclCommands/TclCommandOpenDXF.py:106
 msgid "Opening"
 msgstr "Megnyitás"
 
-#: appHandlers/appIO.py:3280
+#: appHandlers/appIO.py:3300
 msgid ""
 "The Gerber file is DAMAGED. We could open it but the file parsing PARTIALLY "
 "FAILED.\n"
@@ -22662,84 +22707,84 @@ msgstr ""
 "!!! A FÁJL ELLENŐRZÉSE SZÜKSÉGES !!! --- NÉHÁNY rézelem (padek, vezetősávok "
 "stb.) HIÁNYZIK !!!\n"
 
-#: appHandlers/appIO.py:3292
+#: appHandlers/appIO.py:3312
 msgid "Open Gerber failed. Probable not a Gerber file."
 msgstr "A Gerber megnyitása sikertelen. Valószínűleg nem Gerber-fájl."
 
-#: appHandlers/appIO.py:3330 appPlugins/ToolPcbWizard/PcbWizard.py:294
+#: appHandlers/appIO.py:3350 appPlugins/ToolPcbWizard/PcbWizard.py:294
 msgid "This is not Excellon file."
 msgstr "Ez nem Excellon-fájl."
 
-#: appHandlers/appIO.py:3333
+#: appHandlers/appIO.py:3353
 msgid "Cannot open file"
 msgstr "A fájl nem nyitható meg"
 
-#: appHandlers/appIO.py:3358 appPlugins/ToolPcbWizard/PcbWizard.py:316
+#: appHandlers/appIO.py:3378 appPlugins/ToolPcbWizard/PcbWizard.py:316
 #: appPlugins/ToolPdf/PdfImport.py:274
 msgid "No geometry found in file"
 msgstr "Nem található geometria a fájlban"
 
-#: appHandlers/appIO.py:3372
+#: appHandlers/appIO.py:3392
 msgid "Open Excellon file failed. Probable not an Excellon file."
 msgstr ""
 "Az Excellon-fájl megnyitása sikertelen. Valószínűleg nem Excellon-fájl."
 
-#: appHandlers/appIO.py:3422
+#: appHandlers/appIO.py:3442
 msgid "Reading GCode file"
 msgstr "GCode-fájl beolvasása"
 
-#: appHandlers/appIO.py:3427 appPlugins/ToolPdf/PdfImport.py:179
+#: appHandlers/appIO.py:3447 appPlugins/ToolPdf/PdfImport.py:179
 msgid "Failed to open"
 msgstr "Megnyitás sikertelen"
 
-#: appHandlers/appIO.py:3465 appHandlers/appIO.py:3467
+#: appHandlers/appIO.py:3485 appHandlers/appIO.py:3487
 msgid "This is not GCODE"
 msgstr "Ez nem GCode"
 
-#: appHandlers/appIO.py:3474
+#: appHandlers/appIO.py:3494
 msgid "The G-code has unsupported parts"
 msgstr "A GCode nem támogatott részeket tartalmaz"
 
-#: appHandlers/appIO.py:3476
+#: appHandlers/appIO.py:3496
 msgid "no G20/G21 in the file, the units of the application are assumed"
 msgstr "nincs G20/G21 a fájlban, az alkalmazás mértékegységei feltételezve"
 
-#: appHandlers/appIO.py:3543
+#: appHandlers/appIO.py:3563
 msgid "Not in the file, the default values are used"
 msgstr "Nincs a fájlban, az alapértelmezett értékek kerülnek használatra"
 
-#: appHandlers/appIO.py:3546
+#: appHandlers/appIO.py:3566
 msgid "No tool diameter in the file for the tools %s: the default %s is used"
 msgstr ""
 "Nincs eszközátmérő a fájlban a(z) %s eszközökhöz: az alapértelmezett %s "
 "kerül használatra"
 
-#: appHandlers/appIO.py:3587
+#: appHandlers/appIO.py:3607
 msgid "Failed to create the CNCJob object from the G-code file."
 msgstr "A CNC Munka objektum létrehozása sikertelen a GCode fájlból."
 
-#: appHandlers/appIO.py:3596
+#: appHandlers/appIO.py:3616
 msgid "G-code without complete tool data"
 msgstr "GCode hiányos eszközadatokkal"
 
-#: appHandlers/appIO.py:3650
+#: appHandlers/appIO.py:3670
 msgid "Object is not HPGL2 file or empty. Aborting object creation."
 msgstr ""
 "Az objektum nem HPGL2 fájl, vagy üres. Objektum létrehozásának megszakítása."
 
-#: appHandlers/appIO.py:3662
+#: appHandlers/appIO.py:3682
 msgid "Failed. Probable not a HPGL2 file."
 msgstr "Sikertelen. Valószínűleg nem HPGL2 fájl."
 
-#: appHandlers/appIO.py:3688
+#: appHandlers/appIO.py:3708
 msgid "TCL script file opened in Code Editor."
 msgstr "Tcl szkriptfájl megnyitva a kódszerkesztőben."
 
-#: appHandlers/appIO.py:3722
+#: appHandlers/appIO.py:3742
 msgid "Failed to open TCL Script."
 msgstr "A Tcl szkript megnyitása sikertelen."
 
-#: appHandlers/appIO.py:3744
+#: appHandlers/appIO.py:3764
 msgid ""
 "Documents (*.pdf *.PDF *.txt *.TXT *.html *.HTML *.htm *.HTM *.FlatDoc "
 "*.flatdoc *.FLATDOC);;PDF Files (*.pdf *.PDF);;Text Files (*.txt "
@@ -22751,96 +22796,96 @@ msgstr ""
 "*.TXT);;HTML fájlok (*.html *.HTML *.htm *.HTM);;FlatCAM dokumentumok "
 "(*.FlatDoc *.flatdoc *.FLATDOC);;Minden fájl (*.*)"
 
-#: appHandlers/appIO.py:3753 appHandlers/appIO.py:3755
+#: appHandlers/appIO.py:3773 appHandlers/appIO.py:3775
 msgid "Open Document"
 msgstr "Dokumentum megnyitása"
 
-#: appHandlers/appIO.py:3785 appObjects/DocumentObject.py:143
+#: appHandlers/appIO.py:3805 appObjects/DocumentObject.py:143
 #: appObjects/DocumentObject.py:345
 msgid "Failed to open Document."
 msgstr "A dokumentum megnyitása sikertelen."
 
-#: appHandlers/appIO.py:3804 appHandlers/appIO.py:3806
+#: appHandlers/appIO.py:3824 appHandlers/appIO.py:3826
 msgid "Open Geometry"
 msgstr "Geometria megnyitása"
 
-#: appHandlers/appIO.py:3819
+#: appHandlers/appIO.py:3839
 msgid "Unsupported file type"
 msgstr "Nem támogatott fájltípus"
 
-#: appHandlers/appIO.py:3835
+#: appHandlers/appIO.py:3855
 msgid "Opening FlatCAM Config file."
 msgstr "FlatCAM konfigurációs fájl megnyitása."
 
-#: appHandlers/appIO.py:3935
+#: appHandlers/appIO.py:3955
 msgid "Source files relinked"
 msgstr "Forrásfájlok újracsatolva"
 
-#: appHandlers/appIO.py:3944
+#: appHandlers/appIO.py:3964
 msgid "These source files were not found"
 msgstr "A következő forrásfájlok nem találhatók"
 
-#: appHandlers/appIO.py:3949
+#: appHandlers/appIO.py:3969
 msgid "Missing Source Files"
 msgstr "Hiányzó forrásfájlok"
 
-#: appHandlers/appIO.py:3951
+#: appHandlers/appIO.py:3971
 msgid "Locate folder..."
 msgstr "Mappa megkeresése..."
 
-#: appHandlers/appIO.py:3957
+#: appHandlers/appIO.py:3977
 msgid "Locate the folder of the source files"
 msgstr "Forrásfájlok mappájának megkeresése"
 
-#: appHandlers/appIO.py:3979 tclCommands/TclCommandOpenProject.py:88
+#: appHandlers/appIO.py:3999 tclCommands/TclCommandOpenProject.py:88
 msgid "Failed to open project file"
 msgstr "A projektfájl megnyitása sikertelen"
 
-#: appHandlers/appIO.py:4005 appHandlers/appIO.py:4006
+#: appHandlers/appIO.py:4025 appHandlers/appIO.py:4026
 msgid "A project is loading. Wait until it ends."
 msgstr "Egy projekt betöltése folyamatban van. Meg kell várni a befejezését."
 
-#: appHandlers/appIO.py:4026
+#: appHandlers/appIO.py:4046
 msgid "Loading Project ... Please Wait ..."
 msgstr "Projekt betöltése ... Kis türelmet ..."
 
-#: appHandlers/appIO.py:4032
+#: appHandlers/appIO.py:4052
 msgid "Opening FlatCAM Project file."
 msgstr "FlatCAM projektfájl megnyitása."
 
-#: appHandlers/appIO.py:4037
+#: appHandlers/appIO.py:4057
 msgid "Parsing..."
 msgstr "Elemzés..."
 
-#: appHandlers/appIO.py:4058
+#: appHandlers/appIO.py:4078
 msgid "Invalid project structure"
 msgstr "Érvénytelen projektszerkezet"
 
-#: appHandlers/appIO.py:4075
+#: appHandlers/appIO.py:4095
 msgid "Unknown error"
 msgstr "Ismeretlen hiba"
 
-#: appHandlers/appIO.py:4108
+#: appHandlers/appIO.py:4128
 msgid "The units of the project are now used"
 msgstr "Mostantól a projekt mértékegységei vannak használatban"
 
-#: appHandlers/appIO.py:4126
+#: appHandlers/appIO.py:4146
 msgid "The project was made with a newer app version"
 msgstr "A projekt az alkalmazás egy újabb verziójával készült"
 
-#: appHandlers/appIO.py:4127 appHandlers/appIO.py:4156
+#: appHandlers/appIO.py:4147 appHandlers/appIO.py:4176
 msgid "It may not load correctly."
 msgstr "Előfordulhat, hogy nem töltődik be megfelelően."
 
-#: appHandlers/appIO.py:4130
+#: appHandlers/appIO.py:4150
 msgid "Newer Project"
 msgstr "Újabb projekt"
 
-#: appHandlers/appIO.py:4138
+#: appHandlers/appIO.py:4158
 msgid "Legacy Project"
 msgstr "Régebbi verziójú projekt"
 
-#: appHandlers/appIO.py:4139
+#: appHandlers/appIO.py:4159
 msgid ""
 "The project was made with an older app version.\n"
 "It may not load correctly.\n"
@@ -22852,68 +22897,68 @@ msgstr ""
 "\n"
 "Folytatás?"
 
-#: appHandlers/appIO.py:4155
+#: appHandlers/appIO.py:4175
 msgid "The project was made with an older app version."
 msgstr "A projekt az alkalmazás egy régebbi verziójával készült."
 
-#: appHandlers/appIO.py:4167
+#: appHandlers/appIO.py:4187
 msgid "The units of the project are not valid. They are ignored."
 msgstr "A projekt mértékegységei érvénytelenek. Figyelmen kívül maradnak."
 
-#: appHandlers/appIO.py:4219
+#: appHandlers/appIO.py:4239
 msgid "Some objects could not be added."
 msgstr "Néhány objektumot nem sikerült hozzáadni."
 
-#: appHandlers/appIO.py:4221
+#: appHandlers/appIO.py:4241
 msgid "Loading was cancelled."
 msgstr "A betöltés megszakítva."
 
-#: appHandlers/appIO.py:4222
+#: appHandlers/appIO.py:4242
 msgid "Project loaded without some objects"
 msgstr "A projekt néhány objektum nélkül töltődött be"
 
-#: appHandlers/appIO.py:4228
+#: appHandlers/appIO.py:4248
 msgid "Project loaded from"
 msgstr "Projekt betöltve innen"
 
-#: appHandlers/appIO.py:4351 appObjects/AppObject.py:86
+#: appHandlers/appIO.py:4371 appObjects/AppObject.py:86
 #: appObjects/AppObject.py:171 appObjects/AppObject.py:173
 msgid "Loading..."
 msgstr "Betöltés..."
 
-#: appHandlers/appIO.py:4369
+#: appHandlers/appIO.py:4389
 msgid "The name or the kind of the object is missing."
 msgstr "Az objektum neve vagy típusa hiányzik."
 
-#: appHandlers/appIO.py:4383
+#: appHandlers/appIO.py:4403
 msgid "The object could not be created."
 msgstr "Az objektumot nem sikerült létrehozni."
 
-#: appHandlers/appIO.py:4411
+#: appHandlers/appIO.py:4431
 msgid "Saving Project ..."
 msgstr "Projekt mentése ..."
 
-#: appHandlers/appIO.py:4472
+#: appHandlers/appIO.py:4492
 msgid "The object is used by another application."
 msgstr "Az objektumot egy másik alkalmazás használja."
 
-#: appHandlers/appIO.py:4482 appHandlers/appIO.py:4499
+#: appHandlers/appIO.py:4502 appHandlers/appIO.py:4519
 msgid "Project saved to"
 msgstr "Projekt mentve ide"
 
-#: appHandlers/appIO.py:4492
+#: appHandlers/appIO.py:4512
 msgid "Failed to parse saved project file"
 msgstr "A mentett projektfájl elemzése sikertelen"
 
-#: appHandlers/appIO.py:4494
+#: appHandlers/appIO.py:4514
 msgid "Retry to save it."
 msgstr "A mentést újra meg kell próbálni."
 
-#: appHandlers/appIO.py:4516
+#: appHandlers/appIO.py:4536
 msgid "Failed to save the project"
 msgstr "A projekt mentése sikertelen"
 
-#: appHandlers/appIO.py:4543
+#: appHandlers/appIO.py:4563
 msgid "Save cancelled because source file is empty. Try to export the file."
 msgstr ""
 "A mentés megszakítva, mert a forrásfájl üres. A fájl exportálása javasolt."
@@ -23899,35 +23944,35 @@ msgstr "Nincs kijelölt objektum, amelynek a forráskódja megjeleníthető lenn
 msgid "Failed to load the source code for the selected object"
 msgstr "A kijelölt objektum forráskódjának betöltése sikertelen"
 
-#: appMain.py:4445
+#: appMain.py:4446
 msgid "Cannot open image file. Image tool is not available."
 msgstr "A képfájl nem nyitható meg. A képkezelő eszköz nem érhető el."
 
-#: appMain.py:4515
+#: appMain.py:4517
 msgid "Failed to load recent item list."
 msgstr "A legutóbbi elemek listájának betöltése sikertelen."
 
-#: appMain.py:4539
+#: appMain.py:4541
 msgid "Recent files list was reset."
 msgstr "A legutóbbi fájlok listája alaphelyzetbe állítva."
 
-#: appMain.py:4552
+#: appMain.py:4554
 msgid "Recent projects list was reset."
 msgstr "A legutóbbi projektek listája alaphelyzetbe állítva."
 
-#: appMain.py:4580
+#: appMain.py:4582
 msgid "Clear Recent projects"
 msgstr "Legutóbbi projektek törlése"
 
-#: appMain.py:4605
+#: appMain.py:4607
 msgid "Clear Recent files"
 msgstr "Legutóbbi fájlok törlése"
 
-#: appMain.py:4650
+#: appMain.py:4652
 msgid "Failed checking for the latest version."
 msgstr "A legújabb verzió ellenőrzése sikertelen."
 
-#: appMain.py:4674
+#: appMain.py:4676
 msgid ""
 "OpenGL canvas initialization failed.\n"
 "Check your graphics drivers and OpenGL support, including remote desktop or "
@@ -23940,19 +23985,19 @@ msgstr ""
 "A technikai részletek az alkalmazásnaplóban és a hiba részleteiben érhetők "
 "el."
 
-#: appMain.py:4679
+#: appMain.py:4681
 msgid "OpenGL initialization failed"
 msgstr "OpenGL inicializálása sikertelen"
 
-#: appMain.py:4851
+#: appMain.py:4853
 msgid "Activate the script's project before running it."
 msgstr "Futtatás előtt a szkript projektjének aktiválása szükséges."
 
-#: appMain.py:4854
+#: appMain.py:4856
 msgid "A script is already running."
 msgstr "Egy szkript már fut."
 
-#: appMain.py:4861
+#: appMain.py:4863
 msgid "Timed-out script work is still running; changes are not rolled back."
 msgstr ""
 "Az időtúllépéses szkriptművelet még fut; a módosítások nem kerülnek "
@@ -40512,11 +40557,11 @@ msgstr ""
 "az összes (%d) fogás elkészült; a határolón belüli terület még nem biztos, "
 "hogy teljesen megtisztult (további fogások szükségesek hozzá)."
 
-#: defaults.py:1521 defaults.py:1873
+#: defaults.py:1522 defaults.py:1874
 msgid "Failed to parse defaults file."
 msgstr "Az alapértelmezett beállítások fájljának feldolgozása sikertelen."
 
-#: defaults.py:1876
+#: defaults.py:1877
 msgid "Preferences must be a JSON object."
 msgstr "A beállításoknak JSON-objektumnak kell lenniük."
 

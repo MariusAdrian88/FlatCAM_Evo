@@ -17,6 +17,7 @@ Target3001 import:
 - fixed: text lettering: Arial text runs on its own advance widths, the DIN letter gap includes the stroke width, the glyphs M, E, i, -, 1, 4, K, R, r and the brackets match the TARGET exports, and umlauts and ß are drawn
 - changed: a text with an English variant uses it; the project-name variable !PROJEKT is filled with the file name; other variables are skipped
 - changed: copper text in a font that is not available is drawn with the built-in stroke font instead of stopping the import; all texts are kept, also texts outside the board; the text issues are listed in one warning in a scrollable box of the layer dialog
+- fixed: the Import dialog text of Target3001 names what still stops an import (unreadable or unsupported records, a missing closed outline)
 
 PDF import:
 - added: Circle to Drill in General Preferences, enabled by default; filled circles and circular outlines of any colour become drills in an Excellon object while the imported artwork is kept
@@ -41,6 +42,7 @@ Tools Database:
 
 Translations:
 - updated: refreshed the translation template, all 11 language catalogs and their compiled translations for the latest tool settings and drilling messages
+- updated: translated the Target3001 import strings and the Circle to Drill preference in all 11 languages; no untranslated strings are left
 
 Other:
 - fixed: Solder Paste takes a missing setting from the Preferences, or shows a clear error
