@@ -56,6 +56,9 @@ Other:
 - changed: test suite pruned from 5024 to 4759 tests (under the budget of 4850): widget and text pins, private state checks, duplicates and repeated parameter cases removed; E-Cut, Levelling and Sender tests kept
 - changed: the clearing golden tests share identical Tcl runs and the project tests reuse their apps, so both files run faster
 
+- updated the app version string and splash images
+- RELEASE 1.12
+
 30.11.2026
 
 Project units:
