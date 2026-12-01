@@ -162,6 +162,7 @@ def reference_linear_strokes(filename, diameter):
     return paths, coordinate_factor
 
 
+@pytest.mark.boards
 class TestPcbDocParser(unittest.TestCase):
     def test_source_primitives_and_per_feature_cutout_fallback(self):
         from types import SimpleNamespace
@@ -352,7 +353,7 @@ class TestPcbDocParser(unittest.TestCase):
         import olefile
         from appParsers.ParsePcbDoc import _Reader
 
-        fixture = Path(__file__).parent / 'fixtures' / 'altium'
+        fixture = Path(__file__).parent / 'fixtures' / 'boards' / 'altium'
         references, quantum = reference_linear_strokes(fixture / 'Gerber' / 'I2C_level_shifter.GTO', 0.127)
         parser = PcbDocParser().parse_file(fixture / 'I2C_level_shifter.PcbDoc')
         with olefile.OleFileIO(str(fixture / 'I2C_level_shifter.PcbDoc')) as container:
@@ -411,7 +412,7 @@ class TestPcbDocParser(unittest.TestCase):
 
     def test_fixture_native_content_origin_and_drills(self):
         self.assertIsNotNone(PcbDocParser, 'native PcbDoc parser is not implemented')
-        filename = Path(__file__).parent / 'fixtures' / 'altium' / 'I2C_level_shifter.PcbDoc'
+        filename = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C_level_shifter.PcbDoc'
         parser = PcbDocParser().parse_file(filename)
         self.assertEqual(parser.record_counts['Tracks6'], 284)
         self.assertEqual(parser.record_counts['Pads6'], 34)
@@ -439,7 +440,7 @@ class TestPcbDocParser(unittest.TestCase):
         from appParsers.ParseGerber import Gerber
         from test_sprint_layout import _app
 
-        fixture = Path(__file__).parent / 'fixtures' / 'altium_cs'
+        fixture = Path(__file__).parent / 'fixtures' / 'boards' / 'altium_cs'
         filename = fixture / 'PCI Express_4-Port_Serial_Interface.CSPcbDoc'
         self.assertEqual(appIO._pcb_source_kind(filename), 'cspcbdoc')
         app = _app('MM')
@@ -484,9 +485,10 @@ class TestPcbDocParser(unittest.TestCase):
                                           ('NPTH', 3.3): 8}))
 
 
+@pytest.mark.boards
 @pytest.mark.diptrace
 class TestDipTraceBoard(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'diptrace' / 'STM-32_GPSDO_v1.0.dip'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'diptrace' / 'STM-32_GPSDO_v1.0.dip'
     _baseline = None
 
     @classmethod
@@ -999,6 +1001,7 @@ class TestDipTraceBoard(unittest.TestCase):
             expected = scale(rotate(slot, stored_angle, origin=center), -1, 1, origin=center)
             self.assertTrue(any(expected.hausdorff_distance(actual) < 1e-8 for actual in after))
 
+@pytest.mark.boards
 @pytest.mark.diptrace
 @pytest.mark.parametrize('units', ['MM', 'IN'])
 def test_diptrace_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_path, units):
@@ -1086,9 +1089,10 @@ class NativeExcellonObject(ExcellonObject):
         self.default_data = {}
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestPcbDocE2E(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'altium' / 'I2C_level_shifter.PcbDoc'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C_level_shifter.PcbDoc'
     LAYERS = [1, *range(32, 39), 56, 57, *range(69, 72)]
     GERBER_REFERENCES = ('GBL', 'GBO', 'GBS', 'GKO', 'GTL', 'GTO', 'GTS', 'TXT')
 

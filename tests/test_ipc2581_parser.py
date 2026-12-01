@@ -12,7 +12,7 @@ from shapely.ops import unary_union
 from appParsers.ParseIPC2581 import IPC2581ParseError, IPC2581Parser
 
 
-FIXTURE = Path(__file__).parent / 'fixtures' / 'ipc2581' / 'Easyduino_RP2040.xml.gz'
+FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'ipc2581' / 'Easyduino_RP2040.xml'
 NS = 'http://webstds.ipc.org/2581'
 
 
@@ -137,6 +137,7 @@ def test_nested_user_pad_holes_decorations_and_source_centres(tmp_path, units, f
     assert sum(isinstance(r.get('follow'), Point) for t in reloaded.tools.values() for r in t['geometry']) == 4
 
 
+@pytest.mark.boards
 def test_preserved_real_ipc_board_matches_regions(tmp_path):
     from types import SimpleNamespace
     parsed = IPC2581Parser(app=SimpleNamespace(options={'gerber_board_import_mode': 'primitives'})).parse_file(FIXTURE)
@@ -184,12 +185,13 @@ def square(x0, y0, x1, y1):
 
 @functools.lru_cache(maxsize=None)
 def easyduino():
-    # KiCad 10.0.8 export (revision C) of tests/fixtures/kicad/Easyduino_RP2040.kicad_pcb; see the README
+    # KiCad 10.0.8 export (revision C) of tests/fixtures/boards/kicad/Easyduino_RP2040.kicad_pcb; see the README
     return IPC2581Parser().parse_file(FIXTURE)
 
 
 @pytest.mark.parametrize('layer, area', [('F.Cu', 698.281), ('In1.Cu', 920.219), ('In2.Cu', 899.074),
                                          ('B.Cu', 860.901)])
+@pytest.mark.boards
 def test_copper_matches_the_kicad_gerbers(layer, area):
     # areas of the KiCad Gerbers of the same board (parsed by FlatCAM): the 4 layers have pours, tracks and pads
     # of both sides (the bottom ones are mirrored components); the symmetric difference has to stay below 0.02 %
@@ -201,6 +203,7 @@ def test_copper_matches_the_kicad_gerbers(layer, area):
     assert layer in easyduino().default_layers
 
 
+@pytest.mark.boards
 def test_mask_paste_silkscreen_outline_and_profile_of_the_real_board():
     parsed = easyduino()
     for layer, area in (('F.Mask', 198.733), ('B.Mask', 122.546), ('F.Paste', 70.828), ('F.Silkscreen', 24.975)):
@@ -212,6 +215,7 @@ def test_mask_paste_silkscreen_outline_and_profile_of_the_real_board():
     assert 'DIELECTRIC_1' not in parsed.layers
 
 
+@pytest.mark.boards
 def test_drills_and_slots_match_the_excellon_file():
     parsed = easyduino()
     groups = {}

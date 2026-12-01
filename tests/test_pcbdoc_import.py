@@ -60,12 +60,13 @@ class TestPcbDocImport(unittest.TestCase):
                 dialog.reject()
         self.qapp.processEvents()
 
+    @pytest.mark.boards
     @pytest.mark.diptrace
     def test_diptrace_chooser_imports_selected_native_layers_and_holes_in_project_units(self):
         from pathlib import Path
         from appGUI.ImportDialog import ImportDialog
 
-        filename = str(Path(__file__).parent / 'fixtures' / 'diptrace' / 'STM-32_GPSDO_v1.0.dip')
+        filename = str(Path(__file__).parent / 'fixtures' / 'boards' / 'diptrace' / 'STM-32_GPSDO_v1.0.dip')
         self.app.ui = QtWidgets.QWidget()
         self.app.get_last_folder = Mock(return_value='')
         self.app.resource_location = 'assets/resources'
@@ -119,13 +120,14 @@ class TestPcbDocImport(unittest.TestCase):
         self.qapp.processEvents()
         self.app.file_opened.emit.assert_called_once_with('diptrace', filename)
 
+    @pytest.mark.boards
     @pytest.mark.diptrace
     def test_legacy_diptrace_source_export_values_create_missing_mask_and_paste(self):
         from pathlib import Path
         from appParsers.ParseDipTrace import DipTraceParser
         from shapely.geometry import box
 
-        filename = str(Path(__file__).parent / 'fixtures' / 'diptrace' / 'DAP42v2.dip')
+        filename = str(Path(__file__).parent / 'fixtures' / 'boards' / 'diptrace' / 'DAP42v2.dip')
         self.app.ui = QtWidgets.QWidget()
         parsed = DipTraceParser().parse_file(filename)
         values = iter((0.1, -0.05))

@@ -3,6 +3,7 @@
 __pycache__/
 .idea/
 tests/tmp/
+tests/fixtures/boards/
 build/
 /venv/
 /.venv/
@@ -33,3 +34,4 @@ docs/superpowers/
 # Third-party reference manuals (not ours to publish)
 docs/CAMGuide.pdf
 docs/gerber/
+docs/mach3/

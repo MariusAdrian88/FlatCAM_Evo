@@ -28,6 +28,7 @@ def _params(names):
             if ITERATIONS is not None or name not in LONG_ONLY]
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('name', _params([n for n in fz.NAMES if n in SELECTED]))
 def test_parser_survives_mutated_input(name):
     target = fz.get_target(name)

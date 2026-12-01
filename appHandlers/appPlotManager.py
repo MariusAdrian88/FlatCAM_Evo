@@ -168,7 +168,6 @@ class AppPlotManager(QtCore.QObject):
                 if obj.obj_options['plot'] != visible and history.find(obj.history_uid) is obj:
                     changes.append((obj.history_uid, obj.obj_options['plot'], visible))
 
-        active = self.collection.get_active()
         for obj, visible in requests:
             if self._visibility_locks.get(obj) is None:
                 self._visibility_locks.setdefault(obj, Lock())
@@ -217,10 +216,11 @@ class AppPlotManager(QtCore.QObject):
                                 else:
                                     # Hiding an incomplete plot does not need new toolpath buffers.
                                     plot_obj.clear(update=True)
-                            if visible and active is plot_obj:
-                                plot_obj.bring_to_top()
                         elif not plot_obj.show_plotted_shapes(visible):
                             plot_obj.plot(visible=visible)
+                        # an object that is switched on is drawn over the other objects
+                        if visible:
+                            plot_obj.bring_to_top()
 
         self.worker_task.emit({'fcn': worker_task, 'params': [requests]})
 

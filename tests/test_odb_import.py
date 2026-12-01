@@ -368,8 +368,10 @@ def test_oval_drill_pads_are_slots(tmp_path):
     assert flat(tools[0.8]['drills']) == pytest.approx([30, 5])
 
 
+@pytest.mark.boards
 def test_kicad_zip_job_has_the_connector_slots(tmp_path):
-    result = ODBParser().parse_file(Path(__file__).parent / 'fixtures' / 'odb++' / 'Easyduino_RP2040-odb.zip')
+    result = ODBParser().parse_file(
+        Path(__file__).parent / 'fixtures' / 'boards' / 'odb++' / 'Easyduino_RP2040-odb.zip')
     assert (result.step, result.name) == ('PCB', 'Easyduino_RP2040-odb')
     assert 'F.CU' in result.layers and 'EDGE.CUTS' in result.layers
     tools = {t['tooldia']: t for t in result.drill_groups['DRILL_PLATED_F.CU-B.CU F.CU-B.CU PTH'].values()}
@@ -379,7 +381,7 @@ def test_kicad_zip_job_has_the_connector_slots(tmp_path):
          149, -80.55, 149, -79.45, 149, -76.2, 149, -75.4])
     assert not any('skipped' in w for w in result.warnings)
     baseline = ODBParser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})).parse_file(
-        Path(__file__).parent / 'fixtures' / 'odb++' / 'Easyduino_RP2040-odb.zip')
+        Path(__file__).parent / 'fixtures' / 'boards' / 'odb++' / 'Easyduino_RP2040-odb.zip')
     from tests.test_ipc2581_parser import assert_native_roundtrip
     for name in result.layers:
         assert same(copper(result, name), copper(baseline, name))
@@ -462,7 +464,7 @@ def test_text_first_character_placement(tmp_path, version, centre):
 # Job access, archive policy, .Z members, app flow
 # ----------------------------------------------------------------------------------------------------------------------
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'odb'
+FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'odb'
 
 TWO_STEPS = {
     'matrix/matrix': 'STEP {\nCOL=2\nNAME=PANEL\n}\nSTEP {\nCOL=1\nNAME=PCB\n}\n'
@@ -608,14 +610,16 @@ def z_job(tmp_path, packed):
     return ODBJob.open(write_tar(tmp_path / 'job.tgz', files))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('name', ['small', 'clear'])
 def test_compressed_member_decodes_to_its_source(tmp_path, name):
-    # made with the C code of ncompress (tests/fixtures/odb/make_z_fixtures.py): small = 9-bit codes only,
+    # made with the C code of ncompress (tests/fixtures/boards/odb/make_z_fixtures.py): small = 9-bit codes only,
     # wide = every code width 9..16 bits, clear = a block-mode CLEAR code
     job = z_job(tmp_path, (FIXTURES / (name + '.txt.Z')).read_bytes())
     assert job.read('steps/pcb/layers/top/features') == (FIXTURES / (name + '.txt')).read_bytes()
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('case', ['truncated', 'not_compress'])
 def test_bad_compressed_member_fails(tmp_path, monkeypatch, case):
     packed = (FIXTURES / 'wide.txt.Z').read_bytes()

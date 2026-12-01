@@ -15,7 +15,7 @@ from shapely.ops import unary_union
 """PADS manufacturing geometry, using real exports and focused in-memory records."""
 
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'pads'
+FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'pads'
 
 
 def parse(text):
@@ -31,6 +31,7 @@ def real(name, extension, mode='regions'):
     return PADSParser(app=app, circle_steps=128).parse_file(FIXTURES / (name + extension))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('extension', ['.asc', '.pcb'])
 def test_source_primitives_preserve_ascii_and_native_board_geometry(extension):
     baseline = real('LCORE_2', extension)
@@ -113,6 +114,7 @@ def lcore_saved_components():
     return '\n'.join(output + ['*END*'])
 
 
+@pytest.mark.boards
 def test_2005_real_component_records_preserve_pads_holes_and_arc_outline():
     result = parse(lcore_saved_components())
     assert result.copper_layers == [1, 2]
@@ -140,6 +142,7 @@ def test_2005_real_component_records_preserve_pads_holes_and_arc_outline():
     assert unary_union(result.layers[25]['solid_geometry']).covers(Point(7.25, -15.4))
 
 
+@pytest.mark.boards
 def test_2005_full_lcore_reconstructs_both_pours_and_copper_lettering():
     result = real('LCORE_2', '.asc')
     assert {pour['layer'] for pour in result.pours} == {1, 2}
@@ -339,6 +342,7 @@ def test_2005_unsafe_artwork_is_not_silently_omitted(body, message):
         parse(board(body).replace('V9.5', 'V2005.0'))
 
 
+@pytest.mark.boards
 def test_real_claysight_copper_holes_and_outline():
     result = real('ClaySight_MK1', '.asc')
     assert result.source_kind == 'pads'
@@ -360,6 +364,7 @@ def test_real_claysight_copper_holes_and_outline():
     assert result.layers['Outline']['follow_geometry']
 
 
+@pytest.mark.boards
 def test_real_tms_export_keeps_airwires_out_of_copper():
     result = real('TMS1mmX19', '.asc')
     assert result.layers[1]['solid_geometry'] and result.layers[2]['solid_geometry']
@@ -556,6 +561,7 @@ def test_native_binary_and_unrelated_asc_are_not_ascii_boards():
         parse(board('').replace('*END*', ''))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('damage', ['footer', 'reference', 'route_layer', 'pour_arc'])
 def test_native_sdb_rejects_truncation_and_out_of_range_references(damage, tmp_path):
     from appParsers.ParsePADS import PADSParseError, PADSParser
@@ -592,6 +598,7 @@ def test_native_sdb_rejects_truncation_and_out_of_range_references(damage, tmp_p
 
 @pytest.mark.parametrize(('name', 'counts', 'drills', 'slots'), [('LCORE_2', (16, 4, 0), 20, 0),
                                                                  ('TMS1mmX19', (61, 22, 3), 83, 3)])
+@pytest.mark.boards
 def test_native_board_imports_copper_outline_and_positioned_drilling(name, counts, drills, slots):
     result, reader = real(name, '.pcb'), native_reader(name)
     assert result.layers[1]['name'] == 'Top'
@@ -634,6 +641,7 @@ def test_native_board_imports_copper_outline_and_positioned_drilling(name, count
             assert unary_union(result.layers[layer]['solid_geometry']).covers(Point(-2.65, -10.05).buffer(0.19))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('name', ['LCORE_2', 'TMS1mmX19'])
 def test_native_board_equals_its_ascii_twin_in_saved_copper_outline_and_silkscreen(name):
     ascii_board, native = real(name, '.asc'), real(name, '.pcb')
@@ -670,6 +678,7 @@ def test_native_board_equals_its_ascii_twin_in_saved_copper_outline_and_silkscre
     assert not any('not imported' in warning and 'decal text' in warning for warning in native.warnings)
 
 
+@pytest.mark.boards
 def test_native_pour_keeps_the_files_own_clearance_from_foreign_copper_and_the_outline():
     native = real('LCORE_2', '.pcb')
     assert len(native.pours) == 2
@@ -682,6 +691,7 @@ def test_native_pour_keeps_the_files_own_clearance_from_foreign_copper_and_the_o
         assert pour['geometry'].distance(native.board_outline.boundary) >= 0.15 - 1e-3
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('damage', ['layer_rule', 'copper_pin_unreachable'])
 def test_native_unproven_rules_or_unreachable_copper_reject_the_file(damage):
     from appParsers.ParsePADS import PADSParseError
@@ -715,6 +725,7 @@ def parameters_offset(reader):
     return reader.sections[3]['offset'] + reader.sections[1]['size'] - 12
 
 
+@pytest.mark.boards
 def test_native_teardrop_copper_matches_the_ascii_tapers():
     from appParsers.ParsePADS import PADSParser
 
@@ -797,6 +808,7 @@ def test_invisible_label_draws_nothing_and_visibility_selects_name_or_value():
     assert widths['VALUE'] < widths['NAME'] < widths['BOTH']
 
 
+@pytest.mark.boards
 def test_real_lcore_labels_are_silkscreen_and_never_copper():
     text = lcore_saved_components()
     hidden = '\n'.join('NONE' + line[5:] if line.startswith('VALUE ') else line for line in text.splitlines())
@@ -822,6 +834,7 @@ def _label_and_text_records(reader):
     return base + head * 72, text
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('damage', ['cycle', 'justification'])
 def test_native_corrupt_or_unproven_label_records_reject_the_file(damage, tmp_path):
     import struct
@@ -844,6 +857,7 @@ def test_native_corrupt_or_unproven_label_records_reject_the_file(damage, tmp_pa
         PADSParser().parse_file(filename)
 
 
+@pytest.mark.boards
 def test_native_board_text_keeps_its_saved_justification():
     from appParsers.ParsePADSBinary import PADSBinaryReader
 
@@ -854,6 +868,7 @@ def test_native_board_text_keeps_its_saved_justification():
     assert any(lines[i].endswith(' CENTER UP') and 'Romansim' in lines[i + 1] for i in range(len(lines) - 1))
 
 
+@pytest.mark.boards
 class TestPadsImportWorker:
     """The PADS import path of the app (file chooser, worker, layer dialog, objects, export), with a small app stub."""
 

@@ -15,7 +15,7 @@ from shapely.ops import unary_union
 """EasyEDA Pro board reader: a real V3 project against the Gerber files of EasyEDA Pro, and focused synthetic V2 projects."""
 
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'easyeda_pro'
+FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'easyeda_pro'
 PROJECT = FIXTURES / 'Agent-Light-v1-layout.epro2'
 GERBERS = FIXTURES / 'Agent-Light-RevA-DRAFT-Gerber.zip'
 
@@ -91,12 +91,14 @@ def drills(parsed, *groups):
     ('Bottom Solder Mask Layer', 'Gerber_BottomSolderMaskLayer.GBS', 0.01),
     ('Top Paste Mask Layer', 'Gerber_TopPasteMaskLayer.GTP', 0.02),
     ('Board Outline Layer', 'Gerber_BoardOutlineLayer.GKO', 0.002)])
+@pytest.mark.boards
 def test_v3_layers_match_the_gerbers(layer, member, limit):
     # copper = tracks, vias, pads of both sides (rotated parts, polygon pads, slots) and the stored pour fills
     mine, reference = union(real(), layer), gerber(member)
     assert mine.symmetric_difference(reference).area < limit * reference.area
 
 
+@pytest.mark.boards
 def test_v3_drills_match_the_gerbers():
     parsed = real()
     assert drills(parsed, 'PTH_Through', 'PTH_Through_Via') == drill_file('Drill_PTH_Through.DRL')
@@ -106,6 +108,7 @@ def test_v3_drills_match_the_gerbers():
     assert any(tool['slots'] for tool in parsed.drill_groups['PTH_Through'].values())
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('units', ['MM', 'IN'])
 def test_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_path, units):
     from types import SimpleNamespace

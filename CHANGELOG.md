@@ -48,6 +48,8 @@ Other:
 - fixed: Solder Paste takes a missing setting from the Preferences, or shows a clear error
 - fixed: the updater uses the built-in update address when the setting is empty
 - changed: a setting that the project and the Preferences both lack uses the factory value and writes one log warning per setting; the text editor, the Gerber editor and vertex editing read the Preferences, not the factory values
+- changed: an object whose plot is switched on (Plot checkbox, project tree toggle, undo/redo) is drawn over the other objects
+- changed: the board files of other CAD programs used by the tests moved to tests/fixtures/boards, which is not kept in git; the tests read them from there and are skipped when the folder is missing
 
 30.11.2026
 

@@ -1,7 +1,7 @@
 """Golden contract of the NCC and Paint plugins (stage 0 of docs/superpowers/plans/2026-11-14-ncc-paint-shared-engine.md).
 
 Real entry points run headless on a cropped board window (fixtures/clearing/altium_crop.gbr, 7.1 mm window of the
-Altium CircuitMaker Signal_Top layer of fixtures/altium_cs/gerbers_x2) and on fixtures/unify/unify_mixed.gbr:
+Altium CircuitMaker Signal_Top layer of fixtures/boards/altium_cs/gerbers_x2) and on fixtures/unify/unify_mixed.gbr:
 
 - NCC: ``on_ncc_click`` (the GUI resolution through ``ncc_handler``) and ``clear_copper_tcl``.
 - Paint: ``paint_poly_all``, ``paint_poly`` (click), ``paint_poly_area_worker``, ``paint_poly_ref``.

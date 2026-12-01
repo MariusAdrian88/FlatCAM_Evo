@@ -345,6 +345,7 @@ class TestTableExportRoundTrip:
             assert flash_count(again) == flash_count(obj), (kind, tid)
 
 
+@pytest.mark.boards
 class TestUntransformedAndMixedFixtures:
     @pytest.mark.parametrize('kind', ['AM'])
     def test_untransformed_p_and_macro_flashes_stay_flashes(self, app, tmp_path, kind):
@@ -364,7 +365,7 @@ class TestUntransformedAndMixedFixtures:
         """A parsed file with clear objects keeps its apertures in the export: the records are written in the
         order of the file. Without that order (records made by an editor, a join, an older project) the records are
         still written with their apertures; the export adds at the end what their order can not give."""
-        obj = make_gerber(app, 'tests/fixtures/orcad_17.2/Copper_Bottom.art', name='clear')
+        obj = make_gerber(app, 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art', name='clear')
         assert obj.needs_region_export() is False
         text = export_gerber_text(app, obj)
         assert '%ADD' in text and '%LPC*%' in text
@@ -532,6 +533,7 @@ class TestLifecycleMerge:
             assert_exports_composed_geometry(app, final, expected, tmp_path, 'merge %s%s' % flags)
 
 
+@pytest.mark.boards
 class TestLifecycleProject:
     def save_and_load(self, app, tmp_path, source, change=None):
         """Save the object in a project file and give the object that the project load builds from it."""
@@ -561,7 +563,7 @@ class TestLifecycleProject:
         """The project keeps the file order of the objects: the export of the loaded object is the file order. A
         project without that field (an older version) and an object saved after a buffer have no known order: the
         export still writes the flashes and the clear objects, and adds what the order can not give."""
-        source = make_gerber(app, 'tests/fixtures/orcad_17.2/Copper_Bottom.art', name='clear')
+        source = make_gerber(app, 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art', name='clear')
         flashes = flash_count(source)
         assert flashes > 0
         loaded = self.save_and_load(app, tmp_path, source)

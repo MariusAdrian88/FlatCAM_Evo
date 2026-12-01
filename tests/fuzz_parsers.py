@@ -51,6 +51,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / 'tests' / 'fixtures'
+BOARDS = FIXTURES / 'boards'                  # the board files of other CAD programs (not in git)
 CORPUS = FIXTURES / 'fuzz_regressions'
 DEFAULT_SEED = 20261111
 
@@ -360,7 +361,8 @@ def replay(target, blob, tmp):
 # --- seeds and parser entries --------------------------------------------------------------------------------------
 
 def _read(*parts):
-    return (FIXTURES.joinpath(*parts)).read_bytes()
+    path = BOARDS.joinpath(*parts)
+    return (path if path.exists() else FIXTURES.joinpath(*parts)).read_bytes()
 
 
 def _app():
@@ -521,12 +523,12 @@ def _ole_target(name, path, parser_module, parser_name, short_n):
 
 
 def _t_pcbdoc():
-    return _ole_target('pcbdoc', FIXTURES / 'altium' / 'I2C_level_shifter.PcbDoc',
+    return _ole_target('pcbdoc', BOARDS / 'altium' / 'I2C_level_shifter.PcbDoc',
                        'appParsers.ParsePcbDoc', 'PcbDocParser', 24)
 
 
 def _t_cspcbdoc():
-    return _ole_target('cspcbdoc', FIXTURES / 'altium_cs' / 'PCI Express_4-Port_Serial_Interface.CSPcbDoc',
+    return _ole_target('cspcbdoc', BOARDS / 'altium_cs' / 'PCI Express_4-Port_Serial_Interface.CSPcbDoc',
                        'appParsers.ParseCSPcbDoc', 'CSPcbDocParser', 6)
 
 
@@ -534,7 +536,7 @@ def _t_proteus():
     seeds = (('Proteus9', 'pcb 1.pdsprj', 'ROOT.LYT'), ('Proteus', 'TP1_G1.pdsprj', 'BOARD3.LYT'))
 
     def archive(seed):
-        with zipfile.ZipFile(FIXTURES / seed[0] / seed[1]) as z:
+        with zipfile.ZipFile(BOARDS / seed[0] / seed[1]) as z:
             return {'PROJECT.XML': z.read('PROJECT.XML'), seed[2]: z.read(seed[2]),
                     **({'FIRMWARE.XML': z.read('FIRMWARE.XML')} if 'FIRMWARE.XML' in z.namelist() else {})}
 
@@ -556,7 +558,7 @@ def _t_proteus():
 
 
 def _t_odb():
-    path = FIXTURES / 'odb++' / 'Easyduino_RP2040-odb.zip'
+    path = BOARDS / 'odb++' / 'Easyduino_RP2040-odb.zip'
     wanted = re.compile(r'^(matrix/matrix|misc/info|fonts/standard|steps/pcb/(stephdr|profile|eda/data)|'
                         r'steps/pcb/layers/(b\.cu|drill[^/]*|f\.cu|edge[^/]*)/(features|tools)|'
                         r'steps/pcb/layers/comp_\+_top/components)$')
@@ -649,17 +651,16 @@ def _t_hpgl2():
 
 
 def _t_ipc2581():
-    import gzip
     from appParsers.ParseIPC2581 import IPC2581Parser, IPC2581ParseError
 
     def parts():
-        # the plain XML of the gzip fixture: mutating the compressed bytes only tests zlib
-        return [('Easyduino_RP2040.xml', 'text', gzip.decompress(_read('ipc2581', 'Easyduino_RP2040.xml.gz')))]
+        # the plain XML: mutating compressed bytes would only test zlib
+        return [('Easyduino_RP2040.xml', 'text', _read('ipc2581', 'Easyduino_RP2040.xml'))]
     return Target('ipc2581', parts, _run_bytes(IPC2581Parser), lambda: (IPC2581ParseError,), 2)
 
 
 def _t_easyeda_pro():
-    path = FIXTURES / 'easyeda_pro' / 'Agent-Light-v1-layout.epro2'
+    path = BOARDS / 'easyeda_pro' / 'Agent-Light-v1-layout.epro2'
     cache = {}
 
     def get():

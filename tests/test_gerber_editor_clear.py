@@ -682,7 +682,7 @@ class TestImportWithClear:
         assert snapshot(source.tools) == before
 
 
-ORCAD_CLEAR = 'tests/fixtures/orcad_17.2/Copper_Bottom.art'
+ORCAD_CLEAR = 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art'
 
 
 def native_records(source):
@@ -694,6 +694,7 @@ def clear_count(tools):
     return sum(1 for tool in tools.values() for rec in tool['geometry'] if 'clear' in rec)
 
 
+@pytest.mark.boards
 class TestNativeLoad:
     def test_unchanged_native_save_keeps_clear_objects_and_copper(self, app, tmp_path):
         source = make_gerber(app, ORCAD_CLEAR)
@@ -775,6 +776,7 @@ class TestNativeLoad:
         assert seqs[id(new)] == max(seqs.values()) == len(seqs) - 1
 
 
+@pytest.mark.boards
 class TestNativeLoadFallback:
     @staticmethod
     def saved_copper_gap(app, source, load_mode):

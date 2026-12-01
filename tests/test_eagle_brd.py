@@ -450,10 +450,11 @@ def _read_drill_file(path):
     return holes
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestEagleFixture(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'eagle_cad' / 'Pcb39.brd'
-    GERBERS = Path(__file__).parent / 'fixtures' / 'eagle_cad' / 'GERBER'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'eagle_cad' / 'Pcb39.brd'
+    GERBERS = Path(__file__).parent / 'fixtures' / 'boards' / 'eagle_cad' / 'GERBER'
     DRILLS = GERBERS / 'Pcb39.TXT'
     REFERENCE = {ext: 'Pcb39.%s' % ext for ext in ('GTL', 'GBL')}
     EXPECTED_LAYERS = ['Top', 'Bottom', 'Dimension', 'tPlace', 'bPlace', 'tNames', 'bNames', 'tValues', 'bValues',
@@ -511,6 +512,7 @@ class TestEagleFixture(unittest.TestCase):
             self.assertLessEqual(distance, 0.01, 'hole at (%.3f, %.3f) is %.4f mm off' % (x, y, distance))
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestEagleFixtureRoundTrip(unittest.TestCase):
     FIXTURE = TestEagleFixture.FIXTURE

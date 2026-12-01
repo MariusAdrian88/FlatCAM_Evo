@@ -33,7 +33,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 # sample boards. Coordinates are in the board's mils * 1000 (unit code 1, divisor 1000): 1 mil = 1000 = 0.0254 mm.
 
 MM = 1000 / 0.0254
-FIXTURE = Path(__file__).parent / 'fixtures' / 'orcad_17.2' / 'proiectCAD.brd'
+FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2' / 'proiectCAD.brd'
 
 
 def circle_area(radius):
@@ -612,6 +612,7 @@ class TestAllegroRobustness(unittest.TestCase):
                             # only a cut at a block boundary with a corrected size field is a valid shorter file
                             self.assertTrue(fix_size, 'a truncated file with the old size field was accepted')
 
+@pytest.mark.boards
 class TestAllegroFixtureBoards(unittest.TestCase):
     def test_sample_board_summary(self):
         parsed = parsed_sample(FIXTURE)
@@ -642,13 +643,14 @@ class TestAllegroFixtureBoards(unittest.TestCase):
             self.assertLess(unary_union(exported.solid_geometry).symmetric_difference(original).area, 0.01, name)
 
 
-BOARD = str(Path(__file__).parent / 'fixtures' / 'orcad_17.2' / 'proiectCAD.brd')
+BOARD = str(Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2' / 'proiectCAD.brd')
 EAGLE = '''<?xml version="1.0" encoding="utf-8"?>
 <eagle version="8.3.2"><drawing><layers><layer number="1" name="Top"/><layer number="16" name="Bottom"/></layers>
 <board><plain><wire x1="0" y1="0" x2="10" y2="0" width="0.5" layer="1"/></plain></board></drawing></eagle>
 '''
 
 
+@pytest.mark.boards
 class TestAllegroBrdImport(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -728,7 +730,7 @@ class TestAllegroBrdImport(unittest.TestCase):
     # ------------------------------------------------------------------ parse entry points
 
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'orcad_17.2'
+FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2'
 BOARD_A = FIXTURES / 'proiectCAD.brd'
 BOARD_B = FIXTURES / '2nd project' / 'TI28027.brd'
 FILMS_B_DIR = FIXTURES / '2nd project' / 'Gerbers'
@@ -875,6 +877,7 @@ class FixtureCase(unittest.TestCase):
         return worst
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestAllegro172Board(FixtureCase):
     @classmethod
@@ -904,6 +907,7 @@ class TestAllegro172Board(FixtureCase):
         self.assertEqual([(round(d, 3)) for d, _p in self.holes('NPTH')], [3.2] * 4)
         self.assertEqual(list(self.parsed.drill_groups), ['PTH', 'NPTH'])
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestAllegro181Board(FixtureCase):
     @classmethod
@@ -918,6 +922,7 @@ class TestAllegro181Board(FixtureCase):
             with self.subTest(layer=name):
                 self.assertLessEqual(self.ratio(name, self.films[name]), 0.01)
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestAllegroRoundTrip(unittest.TestCase):
     LAYERS = ['TOP', 'BOTTOM', 'SOLDERMASK_TOP', 'OUTLINE']

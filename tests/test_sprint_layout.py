@@ -440,10 +440,11 @@ def _holes(tools):
     return drills, slots
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestSprintLayoutFixture(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'sprint_layout_6' / 'cata.lay6'
-    GERBERS = Path(__file__).parent / 'fixtures' / 'sprint_layout_6' / 'Gerber'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'sprint_layout_6' / 'cata.lay6'
+    GERBERS = Path(__file__).parent / 'fixtures' / 'boards' / 'sprint_layout_6' / 'Gerber'
     DRILLS = GERBERS / 'cata.DRL'
     REFERENCE = {
         'C1': 'cata.GTL',
@@ -502,6 +503,7 @@ class TestSprintLayoutFixture(unittest.TestCase):
             self.assertLessEqual(best, 0.013)
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestSprintLayoutFixtureRoundTrip(unittest.TestCase):
     FIXTURE = TestSprintLayoutFixture.FIXTURE

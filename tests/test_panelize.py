@@ -749,7 +749,7 @@ def test_gerber_panel_exported_as_regions_has_the_copper_of_the_panel(app, tmp_p
     assert polygon_union(again.solid_geometry).symmetric_difference(want).area < 1e-6 * want.area
     assert 'region_polygons_once' not in vars(pan)      # a later export of a changed panel makes its own union
 
-CLEAR_GBR = 'tests/fixtures/orcad_17.2/Copper_Bottom.art'         # dark and clear objects, small
+CLEAR_GBR = 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art'         # dark and clear objects, small
 
 def flash_count(obj):
     return sum(1 for tool in obj.tools.values() if tool.get('type') != 'REG' for record in tool.get('geometry', ())
@@ -784,6 +784,7 @@ def test_normal_panel_keeps_patched_copper_and_flashes(app, tmp_path, spacing):
     pan.regenerate_source()
     same_copper(app, pan, tmp_path)
 
+@pytest.mark.boards
 @pytest.mark.parametrize('spacing', [5.0, -1.0])
 def test_panel_of_a_gerber_with_clear_objects_keeps_its_apertures(app, tmp_path, spacing):
     # copies apart: the records are written in the order of the file, copy after copy, with their apertures.
@@ -796,6 +797,7 @@ def test_panel_of_a_gerber_with_clear_objects_keeps_its_apertures(app, tmp_path,
     again = same_copper(app, pan, tmp_path)
     assert flash_count(again) == flash_count(pan) == 6 * flash_count(src)
 
+@pytest.mark.boards
 @pytest.mark.parametrize('spacing, used', [(5.0, True), (-1.0, False)])
 def test_step_and_repeat_option_writes_one_copy_in_a_block(app, tmp_path, spacing, used):
     for path in (CLEAR_GBR, None):                    # native records with clear objects / block apertures (AM)

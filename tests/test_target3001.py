@@ -10,7 +10,7 @@ from shapely.geometry import Point, box
 from shapely.ops import unary_union
 
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'target3001'
+FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'target3001'
 BOARD = FIXTURES / 'IRNAS IoT bank 1.2.T3001'
 ADAPTER = FIXTURES / 'X12S_ELRS_Adapter.T3001'
 PUMP = FIXTURES / 'circuits' / 'PumpControl_100x100' / 'ESP_PumpControl.T3001'
@@ -60,6 +60,7 @@ def adapter():
     return _board(ADAPTER, primitives=True)
 
 
+@pytest.mark.boards
 def test_adapter_newer_serialization_imports_saved_geometry(adapter):
     assert adapter.board_outline.bounds == pytest.approx((0, 0, 10.16, 20.955))
     assert {2, 4, 16, 18, 21, 23} == adapter.layers.keys()
@@ -71,6 +72,7 @@ def test_adapter_newer_serialization_imports_saved_geometry(adapter):
     assert lettering.area > 3
 
 
+@pytest.mark.boards
 def test_separate_component_names_and_values_are_included_by_default():
     parsed = _board(DEBOUNCER)
     selected = {parsed.layers[layer]['name']: unary_union(parsed.layers[layer]['solid_geometry'])
@@ -82,6 +84,7 @@ def test_separate_component_names_and_values_are_included_by_default():
     assert selected['Component Values Bottom'].area > 10
 
 
+@pytest.mark.boards
 def test_native_outline_and_manufacturing_layers(parsed):
     assert parsed.source_kind == 'target3001'
     assert {2, 16, 23, 4, 18, 5, 19, 7, 21} <= parsed.layers.keys()
@@ -102,6 +105,7 @@ def test_native_outline_and_manufacturing_layers(parsed):
         expected.intersection(window).bounds, abs=0.001)
 
 
+@pytest.mark.boards
 def test_native_drills_keep_the_saved_diameters_and_positions(parsed):
     tools = parsed.drill_groups['PTH']
     assert sum(len(tool['drills']) for tool in tools.values()) == 433
@@ -111,6 +115,7 @@ def test_native_drills_keep_the_saved_diameters_and_positions(parsed):
     assert (3.1, 46.385, 68.68) in holes
 
 
+@pytest.mark.boards
 def test_planes_clear_mounting_holes_and_the_saved_keepout(parsed):
     for layer in (2, 16):
         copper = unary_union(parsed.layers[layer]['solid_geometry'])
@@ -118,6 +123,7 @@ def test_planes_clear_mounting_holes_and_the_saved_keepout(parsed):
         assert not copper.covers(Point(60, 65))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('layer,extension', [(23, 'Outline'), (4, 'StopBot'), (5, 'PasteBot'), (21, 'PosiTop')])
 def test_unchanged_artwork_matches_target_cam_exports(parsed, layer, extension):
     expected = _export(FIXTURES / 'Gerber' / ('IRNASIoTbank1.2.' + extension))
@@ -156,6 +162,7 @@ def test_unchanged_artwork_matches_target_cam_exports(parsed, layer, extension):
     assert actual.symmetric_difference(expected).area < tolerance
 
 
+@pytest.mark.boards
 def test_rotated_polygon_pads_match_target_cam_export(parsed):
     expected = _export(FIXTURES / 'Gerber' / 'IRNASIoTbank1.2.StopTop')
     actual = unary_union(parsed.layers[18]['solid_geometry'])
@@ -183,6 +190,7 @@ def test_rotated_polygon_pads_match_target_cam_export(parsed):
     ('v34/pic', 'StopBot', 'Solder Mask Bottom', 0.03),
     # The silkscreen differs by the three help arrows of the sample board (the CAM export omits them).
     ('v34/pic', 'PosiTop', 'Silkscreen Top', 10.5)])
+@pytest.mark.boards
 def test_circuit_layers_match_their_target_cam_export(project, extension, layer_name, tolerance):
     board = _board(next((FIXTURES / Path(project).parent).glob(Path(project).name + '.[Tt]3001')))
     expected = _export(FIXTURES / Path(project).parent / 'XGerber' / (Path(project).name + '.' + extension))
@@ -194,6 +202,7 @@ def test_circuit_layers_match_their_target_cam_export(project, extension, layer_
     assert actual.symmetric_difference(expected.intersection(inside)).area < tolerance
 
 
+@pytest.mark.boards
 def test_v34_board_holes_and_dinfont_labels_match_the_target_cam_export():
     import re
     board = _board(FIXTURES / 'v34' / 'pic.t3001')
@@ -243,6 +252,7 @@ def test_umlauts_and_sharp_s_are_drawn_in_stroke_text():
     assert not parser._text_issues
 
 
+@pytest.mark.boards
 def test_arial_text_runs_on_its_width_and_text_variables_are_filled_or_skipped():
     from appParsers.ParseTarget3001 import Target3001Parser
 
@@ -265,6 +275,7 @@ def test_arial_text_runs_on_its_width_and_text_variables_are_filled_or_skipped()
     assert any('!PROJEKT' in warning for warning in anonymous.warnings)
 
 
+@pytest.mark.boards
 def test_copper_text_in_an_unavailable_font_is_drawn_and_text_outside_the_board_is_imported():
     # The thermostat holds a zero-radius arc (a dot), the copper text "PCB v2" in the TARGET font and
     # a licence line outside the board.
@@ -289,6 +300,7 @@ def test_copper_text_in_an_unavailable_font_is_drawn_and_text_outside_the_board_
             assert unary_union(layer['solid_geometry']).difference(limit).is_empty, layer['name']
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('damage', ['truncated', 'record'])
 def test_invalid_board_does_not_publish_partial_geometry(damage):
     from appParsers.ParseTarget3001 import Target3001ParseError, Target3001Parser
@@ -318,6 +330,7 @@ def untested():
                             circle_steps=128).parse_bytes(renamed)
 
 
+@pytest.mark.boards
 def test_untested_serialization_and_material_name_keep_manufacturing_geometry(parsed, untested):
     assert any('10032' in warning and '10031' in warning for warning in untested.warnings)
     assert untested.board_outline.equals(parsed.board_outline)
@@ -326,6 +339,7 @@ def test_untested_serialization_and_material_name_keep_manufacturing_geometry(pa
         unary_union(parsed.layers[2]['solid_geometry']))
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('entry,units', [('welcome', 'MM'), ('import', 'IN')])
 def test_choosers_import_selected_layers_and_drills_in_project_units(parsed, untested, entry, units):
     from PyQt6 import QtCore, QtWidgets
@@ -415,6 +429,7 @@ def test_choosers_import_selected_layers_and_drills_in_project_units(parsed, unt
     dialog.close()
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('units,board', [('MM', ADAPTER), ('IN', ADAPTER), ('MM', PUMP)])
 def test_native_artwork_and_drills_survive_export_reimport(adapter, units, board, tmp_path):
     from PyQt6 import QtWidgets

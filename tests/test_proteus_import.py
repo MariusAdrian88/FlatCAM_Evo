@@ -13,8 +13,8 @@ from camlib import circle_quad_segs, gerber_circle_steps
 """Native expectations, deliberately independent of the later CAM exports."""
 
 
-PROJECT = Path(__file__).parent / 'fixtures' / 'Proteus' / 'TP1_G1.pdsprj'
-PROJECT9 = Path(__file__).parent / 'fixtures' / 'Proteus9' / 'pcb 1.pdsprj'
+PROJECT = Path(__file__).parent / 'fixtures' / 'boards' / 'Proteus' / 'TP1_G1.pdsprj'
+PROJECT9 = Path(__file__).parent / 'fixtures' / 'boards' / 'Proteus9' / 'pcb 1.pdsprj'
 
 
 def unit_disc():
@@ -37,6 +37,7 @@ def rewrite_project(path, change):
     return path
 
 
+@pytest.mark.boards
 def test_all_embedded_boards_have_native_names_and_exportable_geometry(parsed):
     assert parsed.major_version == 8
     assert [(board.member_name, board.name) for board in parsed.boards] == [
@@ -59,6 +60,7 @@ def test_all_embedded_boards_have_native_names_and_exportable_geometry(parsed):
                    for tools in board.drill_groups.values() for tool in tools.values())
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('project', [PROJECT, PROJECT9], ids=['proteus8', 'proteus9'])
 @pytest.mark.parametrize('units', ['MM', 'IN'])
 def test_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_path, project, units):
@@ -123,6 +125,7 @@ def test_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_path, proj
         assert difference.area < expected.length * 0.003
 
 
+@pytest.mark.boards
 def test_wireless_drills_are_native_not_the_later_export(parsed):
     board = parsed.boards[3]
     tools = list(board.drill_groups['PTH'].values())
@@ -156,6 +159,7 @@ def test_only_hollow_board_circles_become_drills_anywhere(layer, hollow):
         assert not board.drill_groups
 
 
+@pytest.mark.boards
 def test_saved_pours_preserve_voids_islands_and_touching_holes(parsed):
     wireless = parsed.boards[3]
     polygons = wireless.layers['Bottom Copper.GBL']['solid_geometry']
@@ -291,6 +295,7 @@ def test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard(span, 
             assert represented.symmetric_difference(unary_union(layer['solid_geometry'])).area < 1e-10
 
 
+@pytest.mark.boards
 def test_wireless_openings_mask_custom_antenna_without_paste_or_outline(parsed):
     board = parsed.boards[3]
     mask = unary_union(board.layers['Top Resist.GTS']['solid_geometry'])
@@ -320,6 +325,7 @@ def test_wireless_openings_mask_custom_antenna_without_paste_or_outline(parsed):
     assert openings[0]['solid'].equals(copper[0]['solid'])
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('label, extension', [('C1', '.GTO')])
 def test_native_reference_text_changes_silkscreen_not_copper(tmp_path, label, extension):
     path = tmp_path / 'reference.pdsprj'
@@ -346,6 +352,7 @@ def test_native_reference_text_changes_silkscreen_not_copper(tmp_path, label, ex
     assert different[0] in changed.default_layers
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('damage', ['truncated'])
 def test_damaged_board_fails_atomically(tmp_path, damage):
     def change(name, data):
@@ -367,6 +374,7 @@ def test_damaged_board_fails_atomically(tmp_path, damage):
     assert parser.boards == []
 
 
+@pytest.mark.boards
 def test_invalid_archive_and_unsupported_version_fail(tmp_path):
     path = tmp_path / 'invalid.pdsprj'
     path.write_bytes(b'not a zip archive')
@@ -379,6 +387,7 @@ def test_invalid_archive_and_unsupported_version_fail(tmp_path):
         ProteusParser().parse_file(path)
 
 
+@pytest.mark.boards
 def test_firmware_source_is_embedded_or_beside_the_project_only(tmp_path):
     (tmp_path / 'Firmware').mkdir()
     (tmp_path / 'Firmware' / 'util.c').write_bytes(b'int util(void);\n')
@@ -397,6 +406,7 @@ def test_firmware_source_is_embedded_or_beside_the_project_only(tmp_path):
     assert any('secret.c' in warning for warning in result.warnings)
 
 
+@pytest.mark.boards
 @pytest.mark.parametrize('project', [PROJECT9], ids=['proteus9'])
 def test_native_tools_survive_existing_exports_and_reparse(parsed, project):
     from types import SimpleNamespace

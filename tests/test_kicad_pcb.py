@@ -379,10 +379,11 @@ def _holes(tools):
     return drills, slots
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestKiCadPcbFixture(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'kicad' / 'Easyduino_RP2040.kicad_pcb'
-    GERBERS = Path(__file__).parent / 'fixtures' / 'kicad' / 'Gerbers'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'kicad' / 'Easyduino_RP2040.kicad_pcb'
+    GERBERS = Path(__file__).parent / 'fixtures' / 'boards' / 'kicad' / 'Gerbers'
     DRILLS = GERBERS / 'Easyduino_RP2040.drl'
     REFERENCE = {
         'F.Cu': 'Easyduino_RP2040-F_Cu.gtl',
@@ -444,6 +445,7 @@ class TestKiCadPcbFixture(unittest.TestCase):
             self.assertLessEqual(best, 0.005)
 
 
+@pytest.mark.boards
 @pytest.mark.slow
 class TestKiCadPcbFixtureRoundTrip(unittest.TestCase):
     FIXTURE = TestKiCadPcbFixture.FIXTURE
@@ -607,11 +609,12 @@ def test_native_primitives_survive_object_creation_and_gerber_roundtrip(units, t
     ('ParsePADS', 'PADSParser', 'pads/LCORE_2.pcb'),
     ('ParseAllegroBrd', 'AllegroBrdParser', 'orcad_17.2/proiectCAD.brd'),
 ])
+@pytest.mark.boards
 def test_other_native_source_records_survive_gerber_roundtrip(module, parser_name, fixture, tmp_path):
     import importlib
     app = _app('MM')
     app.options.update(gerber_board_import_mode='primitives', gerber_exp_decimals=6)
-    filename = Path(__file__).parent / 'fixtures' / fixture
+    filename = Path(__file__).parent / 'fixtures' / 'boards' / fixture
     parser_class = getattr(importlib.import_module('appParsers.' + module), parser_name)
     parsed = parser_class(app=app).parse_file(filename)
     layers = []
