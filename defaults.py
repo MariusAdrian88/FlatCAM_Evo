@@ -195,6 +195,7 @@ class AppDefaults:
         "text_editor_tab_width": 4,
 
         "pdf_python_parser": True,
+        "pdf_circle_to_drill": True,
 
         "svg_drill_detect": True,  # SVG import: white circles with a dark stroke become an Excellon object
 

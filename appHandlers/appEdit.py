@@ -320,8 +320,24 @@ class appEditor(QtCore.QObject):
             for aperture_id in obj.tools:
                 if 'geometry' in obj.tools[aperture_id]:
                     for geo_dict in obj.tools[aperture_id]['geometry']:
-                        if 'follow' in geo_dict:
-                            if isinstance(geo_dict['follow'], Point):
+                        if 'solid' in geo_dict:
+                            follow = geo_dict.get('follow')
+                            if obj.tools[aperture_id].get('type') == 'REG':
+                                geo = geo_dict['solid']
+                                if not isinstance(geo, Polygon) or geo.is_empty or not geo.is_valid or geo.interiors:
+                                    continue
+                                minx, miny, maxx, maxy = geo.bounds
+                                radius = ((maxx - minx) + (maxy - miny)) / 4.0
+                                if radius <= 0:
+                                    continue
+                                # Compare the entire outline, not only its vertices: a square's corners also
+                                # lie on a circle. Allow the small rounding and faceting of PDF-derived circles.
+                                circle = geo.centroid.buffer(radius, quad_segs=64)
+                                if geo.exterior.hausdorff_distance(circle.exterior) > radius * 0.02:
+                                    continue
+                                follow = geo.centroid
+
+                            if isinstance(follow, Point):
                                 geo = geo_dict['solid']
                                 minx, miny, maxx, maxy = geo.bounds
                                 new_dia = min([maxx - minx, maxy - miny])
@@ -357,8 +373,8 @@ class appEditor(QtCore.QObject):
                                     obj_init.solid_geometry.append(new_drill_geo)
                                 except (TypeError, AttributeError):
                                     obj_init.solid_geometry = [new_drill_geo]
-                            elif isinstance(geo_dict['follow'], LineString):
-                                geo_coordinates = list(geo_dict['follow'].coords)
+                            elif isinstance(follow, LineString):
+                                geo_coordinates = list(follow.coords)
 
                                 # slots can have only a start and stop point and no intermediate points
                                 if len(geo_coordinates) != 2:

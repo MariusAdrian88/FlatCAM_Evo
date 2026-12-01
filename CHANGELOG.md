@@ -8,6 +8,21 @@ CHANGELOG for FlatCAM Evo
 
 01.12.2026
 
+Target3001 import:
+- added: import of native TARGET 3001! boards (.T3001 / .t3001) from the File > Import menu, the Import dialog, the Welcome screen and the recent files: copper, pads, vias, planes, drills, board outline, solder mask, paste, silkscreen, component names/values and graphic layers, with a layer and drill group chooser
+- fixed: TARGET 3001! v34 boards import; the signal records end in a net-name string that shifted every following record
+- fixed: solder mask openings follow the SOLDERSTOP flags (closed only when both sides are set), so castellated module pads stay open
+- fixed: octagon pads cut a quarter of the shorter side on both axes; rectangular octagons matched no export before
+- fixed: a zero-radius arc is a round dot of the pen width, not an import error
+- fixed: text lettering: Arial text runs on its own advance widths, the DIN letter gap includes the stroke width, the glyphs M, E, i, -, 1, 4, K, R, r and the brackets match the TARGET exports, and umlauts and ß are drawn
+- changed: a text with an English variant uses it; the project-name variable !PROJEKT is filled with the file name; other variables are skipped
+- changed: copper text in a font that is not available is drawn with the built-in stroke font instead of stopping the import; all texts are kept, also texts outside the board; the text issues are listed in one warning in a scrollable box of the layer dialog
+
+PDF import:
+- added: Circle to Drill in General Preferences, enabled by default; filled circles and circular outlines of any colour become drills in an Excellon object while the imported artwork is kept
+- changed: circle detection keeps the smallest bore at a shared centre or inside a larger circle, removes duplicate drills and keeps partially overlapping holes; circular outlines use the path diameter without the line width, and clipped shapes must still be circular
+- changed: disabling Circle to Drill keeps the existing white-hole detection
+
 Tool tables and clearing:
 - fixed: NCC writes the NCC Cut Z and V-tip into the output again, not the Milling values. A default tool row takes them from Preferences when the job runs; a Tools Database tool keeps its own
 - fixed: NCC and Paint keep the settings of a row when its diameter is edited and the Tools Database has no tool of the new size
@@ -19,9 +34,13 @@ Excellon and Drilling:
 - changed: a hole at the same position with the same diameter is drilled once, also inside one object and when the copies have other tool settings or attributes (Join Excellon, Drilling with more objects, Tcl `drillcncjob`). Missing attributes come from the other copy, then the first copy wins; a warning lists the dropped values. Drills that overlap partly are kept, with a warning
 - fixed: joining Excellon objects is fast again; measured hole diameters group at the project precision; the Excellon editor numbers the tools 1..n after a save
 - fixed: Drilling does not fail when a tool has fewer hole attribute ids than holes
+- fixed: converting Gerber to Excellon recognizes solid circular regions, including rounded circles from PDF-derived Gerbers, in metric and inch projects; rings and non-circular regions are excluded, and the resulting drills can be exported
 
 Tools Database:
 - changed: a tool with an invalid segment length is kept with segment length 0 and a warning that names the tool
+
+Translations:
+- updated: refreshed the translation template, all 11 language catalogs and their compiled translations for the latest tool settings and drilling messages
 
 Other:
 - fixed: Solder Paste takes a missing setting from the Preferences, or shows a clear error

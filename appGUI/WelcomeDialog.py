@@ -60,7 +60,7 @@ def welcome_entries(app):
     ]
     boards = [entry for entry in imports.values() if entry['key'] in (
         'pcbdoc', 'cspcbdoc', 'proteus', 'kicad_pcb', 'sprint_layout', 'eagle_brd', 'allegro_brd', 'diptrace', 'pads',
-        'easyeda_pro')]
+        'easyeda_pro', 'target3001')]
     # in the order of CATEGORY_IDS
     return [(_('Project'), [project]), (_('PCB Manufacturing files'), pcb),
             (_('Geometry'), geometry), (_('PCB Boards'), boards)]

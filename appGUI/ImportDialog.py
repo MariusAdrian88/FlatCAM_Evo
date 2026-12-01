@@ -100,6 +100,12 @@ def import_entries(app):
                    'Imports saved copper, pads, vias, drilling, outlines, mask, paste and documentation layers. '
                    'Unsupported records and unavailable artwork are reported during import.'),
          'run': lambda: handlers.on_file_import_diptrace()},
+        {'key': 'target3001', 'title': _('Target3001 PCB'), 'ext': '.T3001',
+         'text': _('Reads native TARGET boards. Formats 10031 (TARGET 17) and 10051 are tested; '
+                   'other serialization versions are attempted with a warning. '
+                   'Imports copper, pads, vias, drilling, outlines, mask, paste and graphic layers. '
+                   'Text labels use reconstructed stroke lettering. Unsupported copper stops the import.'),
+         'run': lambda: handlers.on_file_import_target3001()},
         {'key': 'pads', 'title': _('PADS Layout PCB'), 'ext': '.asc .pcb',
          'text': _('Reads PADS Layout ASCII 9.4 to 10.0 and V2005.0, and native binary 0x2026/0x2027. '
                    'Imports tracks, pads, vias, drilling, outlines and explicit mask/paste shapes. '

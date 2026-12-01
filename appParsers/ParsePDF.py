@@ -242,6 +242,27 @@ class PdfParser:
                 layer['0'] = {'size': 0.0, 'type': 'C', 'geometry': []}
             self._store_geometry(layer, geometries, '0', clear_geo=True)
 
+    def _collect_drill_candidates(self, subpaths, ctx, stroke_only=False):
+        """Keep painted contours for circle detection, independently of their colour.
+
+        Stroke contours use the original path, so line width does not change the drill diameter.
+        These records belong only to the drill layer; they do not erase the copper artwork.
+        """
+        if not (self.options if self.options is not None else {}).get('pdf_circle_to_drill', True):
+            return
+        for subpath in subpaths:
+            points = subpath['points']
+            if len(points) < 4:
+                continue
+            if stroke_only and not subpath.get('closed') and points[0] != points[-1]:
+                continue
+            polygon = Polygon(self._transform_points(points, subpath['ctm']))
+            if polygon.is_empty or not polygon.is_valid:
+                continue
+            polygon = self._clip_geometry(polygon)
+            if not polygon.is_empty:
+                ctx.clear_apertures_dict[0]['geometry'].append({'drill': polygon})
+
     def parse_pdf(self, pdf_content):
 
         if self.units.upper() == 'MM':
@@ -428,6 +449,8 @@ class PdfParser:
                         state['line_width'], state['fill_color'], state['stroke_color'],
                         ctx, aperture
                     )
+                if op not in ('S', 's') or state['line_width'] > 0:
+                    self._collect_drill_candidates(subpaths, ctx, stroke_only=op in ('S', 's'))
                 if pending_clip:
                     # the path is painted with the old clip; the new one applies from now on
                     self._intersect_clip(state, subpaths, pending_clip == 'W*')

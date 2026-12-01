@@ -99,6 +99,92 @@ def parse(text, **kwargs):
     return exc, app
 
 
+def test_gerber_circular_regions_convert_to_exportable_drills(subtests):
+    from appHandlers.appEdit import appEditor
+    from shapely import Polygon
+
+    # First circle from the PDF-derived Gerber, including its rounded coordinates.
+    coordinates = [tuple(map(int, pair.split(','))) for pair in '''
+        52533,11267 52654,11399 52786,11519 52929,11626 53083,11720 53246,11798
+        53417,11861 53595,11907 53780,11935 53971,11944 54161,11935 54346,11907
+        54525,11861 54696,11798 54859,11720 55012,11626 55156,11519 55288,11399
+        55408,11267 55515,11123 55609,10970 55687,10807 55750,10636 55795,10457
+        55824,10272 55833,10082 55824,9891 55795,9706 55750,9528 55687,9357
+        55609,9194 55515,9040 55408,8897 55288,8765 55156,8645 55012,8537
+        54859,8444 54696,8366 54525,8303 54346,8257 54161,8229 53971,8219
+        53780,8229 53595,8257 53417,8303 53246,8366 53083,8444 52929,8537
+        52786,8645 52654,8765 52533,8897 52426,9040 52333,9194 52255,9357
+        52192,9528 52146,9706 52118,9891 52108,10082 52118,10272 52146,10457
+        52192,10636 52255,10807 52333,10970 52426,11123 52533,11267
+    '''.split()]
+
+    for units, scale in [('IN', 1.0), ('MM', 25.4)]:
+        with subtests.test(units=units):
+            app = make_app()
+            app.app_units = units
+            app.dec_format = lambda value, digits: round(value, digits)
+            app.f_handlers = appIO(app)
+            lines = ['%FSLAX46Y46*%', '%%MO%s*%%' % units, 'G01*', '%LPD*%', 'G36*']
+            for index, (x, y) in enumerate(coordinates):
+                move = 'X%dY%dD%02d*' % (round(x * scale * 100), round(y * scale * 100),
+                                          2 if index == 0 else 1)
+                lines.extend([move, move] if index else [move])
+            lines.extend(['D02*', 'G37*', 'M02*'])
+            source = make_gerber_0b(lines, app)
+            source.kind = 'gerber'
+            source.obj_options = {'name': 'regions'}
+            app.collection.get_selected.return_value = [source]
+            created = []
+
+            def new_object(kind, name, initialize):
+                result = ExcellonObject(name, app)
+                assert initialize(result, app) != 'fail'
+                created.append(result)
+
+            app.app_obj.new_object = new_object
+            editor = appEditor(app)
+            assert editor.convert_any2excellon() is None
+            converted, = created
+            tool, = converted.tools.values()
+            assert tool['tooldia'] == pytest.approx(0.3725 * scale)
+            drill, = tool['drills']
+            assert (drill.x / scale, drill.y / scale) == pytest.approx((5.39705, 1.00815), abs=0.0001)
+            assert tool['slots'] == []
+            assert not converted.solid_geometry.is_empty
+            reparsed, _ = parse(converted.source_file)
+            exported_tool, = reparsed.tools.values()
+            assert exported_tool['tooldia'] == pytest.approx(9.4615, abs=0.001)
+            assert len(exported_tool['drills']) == 1
+
+            # Solid-only regions also occur on imported objects. Rounded small PDF circles can be slightly oval.
+            circle = Point(0, 0).buffer(0.0271 * scale)
+            rounded_circle = affinity.scale(circle, xfact=0.0533 / 0.0542)
+            ring = circle.difference(Point(0, 0).buffer(0.01 * scale))
+            square = Polygon([(0, 0), (scale, 0), (scale, scale), (0, scale)])
+            ellipse = affinity.scale(circle, xfact=1.2)
+            notched = circle.difference(Polygon([(0, 0), (scale, 0), (scale, scale)]))
+            source.tools[0]['geometry'] = [
+                {'solid': rounded_circle}, {'solid': rounded_circle},
+                {'solid': ring}, {'solid': square}, {'solid': ellipse}, {'solid': notched},
+                {'clear': circle}, {'solid': Polygon()},
+            ]
+            # Keep the existing flash and slot workflows working alongside regions.
+            flash = Point(2 * scale, 0)
+            slot = LineString([(3 * scale, 0), (4 * scale, 0)])
+            source.tools[10] = {'type': 'C', 'size': 0.1 * scale, 'geometry': [
+                {'follow': flash, 'solid': flash.buffer(0.05 * scale)},
+                {'follow': slot, 'solid': slot.buffer(0.05 * scale)},
+            ]}
+            created.clear()
+            assert editor.convert_any2excellon() is None
+            converted, = created
+            assert sum(len(t['drills']) for t in converted.tools.values()) == 2
+            assert sum(len(t['slots']) for t in converted.tools.values()) == 1
+            region_tool = next(t for t in converted.tools.values() if t['tooldia'] < 0.06 * scale)
+            assert region_tool['tooldia'] == pytest.approx(0.0533 * scale)
+            assert region_tool['drills'][0].distance(Point(0, 0)) < 1e-10
+
+
 def dump(exc):
     return {t: (round(v['tooldia'], 5),
                 [(round(p.x, 4), round(p.y, 4)) for p in v['drills']],

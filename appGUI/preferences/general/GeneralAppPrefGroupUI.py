@@ -99,6 +99,14 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
             "named '<svg name>_drills' and are left out of the imported object."))
         grid1.addWidget(self.svg_drill_detect_cb, 5, 0, 1, 2)
 
+        self.pdf_circle_to_drill_cb = FCCheckBox(_("Circle to Drill"))
+        self.pdf_circle_to_drill_cb.setToolTip(_(
+            "At PDF import, circles of any colour become drills in an Excellon object.\n"
+            "Keep the smallest circle at a shared centre or inside a larger circle.\n"
+            "Circular outlines use the path diameter, without the line width.\n"
+            "When disabled, only the existing white-hole detection is used."))
+        grid1.addWidget(self.pdf_circle_to_drill_cb, 7, 0, 1, 2)
+
         # separator_line = QtWidgets.QFrame()
         # separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         # separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)

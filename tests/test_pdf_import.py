@@ -417,7 +417,7 @@ def _reportlab_pdf(path, kinds):
     return str(path)
 
 
-def _open_pdf(filename, parser=None):
+def _open_pdf(filename, parser=None, options=None):
     """Open and render a PDF with the stub app of _make_tool; returns {object name: object}."""
     tool, _ = _make_tool()
     named = {}
@@ -436,7 +436,7 @@ def _open_pdf(filename, parser=None):
     tool.parsing_promises = []
     tool.pdf_parsed = {}
     tool.pdf_decompressed = {}
-    tool.parser = PdfParser(units='MM', resolution=64, abort=False)
+    tool.parser = PdfParser(units='MM', resolution=64, abort=False, options=options)
     tool.pdf_stream_parser = parser or PurePythonPdfParser()
     tool.check_thread = SimpleNamespace(stop=lambda: None)
     tool.open_pdf(filename)
@@ -444,13 +444,75 @@ def _open_pdf(filename, parser=None):
     return named
 
 
+@pytest.mark.parametrize('enabled', [None, False])
+def test_circle_to_drill_keeps_smallest_bores_and_artwork(tmp_path, enabled):
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path / 'circles.pdf'
+    c = canvas.Canvas(str(path), pagesize=(200, 200))
+    c.setFillColorRGB(0, 0, 1)
+    c.circle(40, 40, 10, fill=1, stroke=0)
+    c.setFillColorRGB(0.7, 0.5, 0)
+    c.circle(40.001, 40, 3, fill=1, stroke=0)
+    # A duplicate in another colour must not add another drill.
+    c.setFillColorRGB(1, 0, 0)
+    c.circle(40.001, 40, 3, fill=1, stroke=0)
+    c.setStrokeColorRGB(0, 1, 0)
+    c.setLineWidth(2)
+    c.circle(100, 40, 4, fill=0, stroke=1)
+    c.setFillColorRGB(1, 1, 1)
+    c.circle(150, 40, 2, fill=1, stroke=0)
+    c.setFillColorRGB(0, 0, 0)
+    c.rect(20, 100, 10, 10, fill=1, stroke=0)
+    c.ellipse(80, 100, 100, 110, fill=1, stroke=0)
+    c.save()
+
+    options = None if enabled is None else {'pdf_circle_to_drill': enabled}
+    named = _open_pdf(str(path), options=options)
+    drills = named['circles.pdf_0'].tools
+    diameters = sorted(tool['tooldia'] for tool in drills.values())
+    scale = 25.4 / 72
+    expected = [4, 6, 8] if enabled is None else [4]
+    assert diameters == pytest.approx([dia * scale for dia in expected], abs=0.001)
+    assert all(len(tool['drills']) == 1 for tool in drills.values())
+    # Enabling circle conversion adds drills without removing the copper pads.
+    artwork = unary_union([geometry for obj in named.values() if hasattr(obj, 'solid_geometry')
+                           for geometry in obj.solid_geometry])
+    assert artwork.covers(Point(40 * scale, 40 * scale))
+
+
+def test_circle_to_drill_respects_clips_and_keeps_intersecting_holes(tmp_path):
+    from reportlab.pdfgen import canvas
+
+    path = tmp_path / 'clipped.pdf'
+    c = canvas.Canvas(str(path), pagesize=(200, 200))
+    c.circle(40, 40, 5, fill=1, stroke=1)
+    c.circle(48, 40, 5, fill=1, stroke=0)
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(100, 0, 100, 200)
+    c.clipPath(clip, stroke=0)
+    c.circle(90, 40, 3, fill=1, stroke=0)
+    c.circle(100, 80, 5, fill=1, stroke=0)
+    c.restoreState()
+    c.save()
+
+    drills = _open_pdf(str(path))['clipped.pdf_0'].tools
+    assert len(drills) == 1
+    tool = next(iter(drills.values()))
+    assert tool['tooldia'] == pytest.approx(10 * 25.4 / 72, abs=0.001)
+    assert sorted(point.x for point in tool['drills']) == pytest.approx([40 * 25.4 / 72, 48 * 25.4 / 72])
+
+
 def test_each_page_gets_its_suffix_and_a_blank_page_gives_nothing(tmp_path):
     named = _open_pdf(_reportlab_pdf(tmp_path / 'three.pdf', ['rect', 'blank', 'circle']))
     assert any('_p1' in name for name in named)
     assert any('_p3' in name for name in named)
     assert not any('_p2' in name for name in named)
-    page3 = [obj for name, obj in named.items() if '_p3' in name]
+    page3 = [obj for name, obj in named.items() if '_p3' in name and hasattr(obj, 'solid_geometry')]
     assert len(page3) == 1
+    drills = named['three.pdf_0_p3'].tools
+    assert next(iter(drills.values()))['tooldia'] == pytest.approx(40 * 25.4 / 72, abs=0.001)
     # the circle of page 3 (80..120 pt on both axes) in mm
     assert unary_union(page3[0].solid_geometry).bounds == pytest.approx(
         (80 * 25.4 / 72, 80 * 25.4 / 72, 120 * 25.4 / 72, 120 * 25.4 / 72), abs=0.05)

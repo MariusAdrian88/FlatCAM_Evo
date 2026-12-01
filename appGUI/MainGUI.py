@@ -343,6 +343,10 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('DipTrace PCB (.dip)'), self)
         self.menufileimport.addAction(self.menufileimportdiptrace)
+        self.menufileimporttarget3001 = QtGui.QAction(
+            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            '%s...' % _('Target3001 PCB (.T3001)'), self)
+        self.menufileimport.addAction(self.menufileimporttarget3001)
         self.menufileimportpads = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('PADS Layout PCB (.asc, .pcb)'), self)

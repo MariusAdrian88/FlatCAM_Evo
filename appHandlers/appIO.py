@@ -177,6 +177,9 @@ class appIO(QtCore.QObject):
         'diptrace': {
             'ext': '.dip', 'filter': 'DipTrace PCB (*.dip *.DIP)',
             'log': 'DipTrace PCB', 'name_first': True},
+        'target3001': {
+            'ext': '.t3001', 'filter': 'Target3001 PCB (*.T3001 *.t3001)',
+            'log': 'Target3001 PCB', 'name_first': True},
         # before 'pads': '.epcb' also ends with '.pcb'. The .zip backups of a project are recognized by content
         # (the parser sets parsed.source_kind).
         'easyeda_pro': {
@@ -212,6 +215,8 @@ class appIO(QtCore.QObject):
             return _('Import OrCAD/Allegro Board')
         if kind == 'diptrace':
             return _('Import DipTrace PCB')
+        if kind == 'target3001':
+            return _('Import Target3001 PCB')
         if kind == 'pads':
             return _('Import PADS PCB')
         if kind == 'odb':
@@ -435,6 +440,9 @@ class appIO(QtCore.QObject):
     def on_file_import_diptrace(self, name=None):
         self._import_pcb_file('diptrace', name, self.parse_diptrace)
 
+    def on_file_import_target3001(self, name=None):
+        self._import_pcb_file('target3001', name, self.parse_target3001)
+
     def on_file_import_pads(self, name=None):
         self._import_pcb_file('pads', name, self.parse_pads)
 
@@ -509,6 +517,12 @@ class appIO(QtCore.QObject):
             return DipTraceParser(app=self.app, opening_defaults=opening_defaults)
         return self._parse_pcb_file('diptrace', filename, make_parser, request)
 
+    def parse_target3001(self, filename, *, request=None):
+        def make_parser():
+            from appParsers.ParseTarget3001 import Target3001Parser
+            return Target3001Parser(app=self.app)
+        return self._parse_pcb_file('target3001', filename, make_parser, request)
+
     def parse_pads(self, filename, *, request=None):
         def make_parser():
             from appParsers.ParsePADS import PADSParser
@@ -548,6 +562,12 @@ class appIO(QtCore.QObject):
             self.app.projects.inform_busy()
             self._release_pcb_request(request)
             return
+        if kind == 'target3001' and getattr(parsed, 'serialization_warning', None):
+            QtWidgets.QMessageBox.warning(
+                self._pcb_parent(request), self._pcb_title(kind), parsed.serialization_warning)
+            if self.app.abort_flag:
+                self._release_pcb_request(request)
+                return
         if kind == 'odb' and getattr(parsed, 'step', None) is None:
             steps = list(getattr(parsed, 'steps', []))
             if not steps:
@@ -688,7 +708,7 @@ class appIO(QtCore.QObject):
         if kind == 'proteus' and self._proteus_import is not None:
             warnings = self._proteus_import['warnings'] + warnings
         if warnings:
-            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro'):
+            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro', 'target3001'):
                 warning = QtWidgets.QPlainTextEdit('\n'.join(dict.fromkeys(warnings)))
                 warning.setReadOnly(True)
                 warning.setMaximumHeight(160)

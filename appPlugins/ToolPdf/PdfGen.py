@@ -82,11 +82,12 @@ def _circular_opening(geometry):
 
 def drill_points(ap_dict, units):
     """Group circular bores by diameter, excluding duplicates and enclosing antipads."""
-    clear_geo = [geo_el['clear'] for geo_el in ap_dict.get(0, {}).get('geometry', [])
-                 if 'clear' in geo_el]
+    candidates = [geo_el['drill'] if 'drill' in geo_el else geo_el['clear']
+                  for geo_el in ap_dict.get(0, {}).get('geometry', [])
+                  if 'drill' in geo_el or 'clear' in geo_el]
     all_holes = []
     tolerance = 0.001 if str(units).upper() == 'MM' else 0.0001
-    for geo in clear_geo:
+    for geo in candidates:
         opening = _circular_opening(geo)
         if opening is None:
             continue
