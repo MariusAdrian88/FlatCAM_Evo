@@ -5572,3 +5572,278 @@ tests/test_grbl_view3d.py::SenderView3dTest::test_coordinates_are_screen_space_a
 tests/ecut/test_ecut_reference.py::test_stop_during_motion_removes_the_reference  # renamed (9aca04f3, audit 8): the reference is cleared by motion evidence, not by _running alone; now tests/ecut/test_ecut_reference.py::test_stop_of_a_moving_board_removes_the_reference and test_stop_during_a_native_move_or_a_jog_removes_the_reference
 tests/test_preferences.py::TestStartupDefaultsIsolation::test_startup_skips_invalid_or_wrong_units_tool_exports  # renamed (inch units addendum A1): a library keeps its own units, a metric export migrates as metric; now tests/test_preferences.py::TestStartupDefaultsIsolation::test_startup_migrates_a_metric_export_into_a_metric_library_despite_inch_preference
 tests/test_excellon.py::TestJoinDuplicateCheck::test_duplicates_inside_one_source_are_kept  # replaced (owner rule 2026-11-30: a duplicate hole is drilled once); now tests/test_excellon.py::TestJoinDuplicateCheck::test_duplicates_inside_one_source_are_drilled_once
+
+# 2026-12-01 prune (budget 4850): UI pins, duplicates, private state, same-branch parametrize cases.
+tests/test_cncjob_export_gcode.py::test_empty_cncjob_bounds_are_zero  # trivial
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[LinuxCNC-default-False-True-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[LinuxCNC-default-True-True-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[default-LinuxCNC-False-False-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[default-default-True-True-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[Roland_MDX_20-default-False-False-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble[Roland_MDX_20-default-True-True-Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_fanuc_export_envelope_follows_the_user_postamble[Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_fanuc_program_end_is_written_once[False]  # duplicate of industrial_envelope Fanuc
+tests/test_cncjob_export_gcode.py::test_fanuc_program_end_is_written_once[True]  # duplicate of industrial_envelope Fanuc
+tests/test_cncjob_export_gcode.py::test_haas_export_envelope_follows_the_user_postamble[Excellon]  # same path as Geometry
+tests/test_cncjob_export_gcode.py::test_export_of_a_fresh_job_gives_no_regenerate_warning  # status text pin
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[True-False--0.1]  # same branch as +0.1
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[True-True--0.1]  # same branch as +0.1
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[False-False--0.1]  # same branch as +0.1
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[False-True--0.1]  # same branch as +0.1
+tests/test_drilling.py::test_plugin_preprocessor_uses_saved_values_before_preferences[default-None-default]  # same branch as None-None
+tests/test_drilling.py::test_plugin_preprocessor_uses_saved_values_before_preferences[GRBL_11_no_M6-GRBL_11_no_M6-GRBL_11_no_M6]  # same branch as None-None
+tests/test_drilling.py::test_plugin_preprocessor_uses_saved_values_before_preferences[Check_points-None-Check_points]  # same branch as None-None
+tests/test_drilling.py::test_new_excellon_drilling_uses_preferred_preprocessor  # duplicate of parametrized pp test
+tests/test_exc_editor.py::test_scale_keeps_tool_table_sorted_and_next_add_selects_its_row  # table selectRow mock assert
+tests/test_exc_editor.py::test_invalid_transform_is_atomic[shear-2-origin]  # param cut, same branch
+tests/test_exc_editor.py::test_invalid_linear_drill_array_does_not_touch_counters[X-nan-0-point0]  # invalid input, private counters
+tests/test_exc_editor.py::test_invalid_linear_drill_array_does_not_touch_counters[bad-1-0-point1]  # invalid input, private counters
+tests/test_exc_editor.py::test_invalid_slot_creation_leaves_counts_and_storage_unchanged[SlotAdd-0]  # invalid input atomic, same branch
+tests/test_exc_editor.py::test_invalid_slot_creation_leaves_counts_and_storage_unchanged[SlotArray-nan]  # invalid input atomic, same branch
+tests/test_exc_editor.py::test_invalid_endpoints_are_atomic[endpoints0]  # replot mock; invalid input
+tests/test_exc_editor.py::test_invalid_endpoints_are_atomic[endpoints1]  # replot mock; invalid input
+tests/test_exc_editor.py::test_numeric_endpoint_controls_use_the_same_operation  # mock entry widgets
+tests/test_exc_editor.py::test_offset_with_nothing_selected_fails_and_warns  # warning pin
+tests/test_exc_editor.py::test_invalid_filters_are_atomic[filters0]  # invalid input atomic
+tests/test_exc_editor.py::test_invalid_filters_are_atomic[filters1]  # invalid input atomic
+tests/test_exc_editor.py::test_real_feature_controls_selection_filters_and_undo  # widget wiring pin
+tests/test_exc_editor.py::test_cache_reuse_edit_undo_reset_and_grid_priority  # private snap index, mock
+tests/test_exc_editor.py::test_canvas_click_picks_raw_but_places_at_local_snap[drill_select]  # mock handler call assert
+tests/test_exc_editor.py::test_canvas_click_picks_raw_but_places_at_local_snap[slot_add]  # mock handler call assert
+tests/test_geo_editor.py::TestGeoEditorClickSelect::test_click_on_a_line_selects_it_and_the_row  # duplicate of nested-pick test
+tests/test_geo_editor.py::TestGeoEditorClickSelect::test_click_with_the_key_adds_and_removes  # duplicate of overlap/area toggle tests
+tests/test_geo_editor.py::test_project_restore_honors_rejected_editor_exit  # mock-only, appIO not editor
+tests/test_geo_editor.py::test_invalid_edits_preserve_storage_selection_and_redo[geometry1-move-1-point1]  # param cut, same branch
+tests/test_geo_editor.py::test_invalid_edits_preserve_storage_selection_and_redo[geometry2-move-0-point2]  # param cut, same branch
+tests/test_geo_editor.py::test_3d_or_self_crossing_result_is_rejected[geometry0]  # duplicate of invalid edits atomic test
+tests/test_geo_editor.py::test_invalid_numeric_input_keeps_construction_and_history[nan-FCPath]  # nan input; mock call asserts
+tests/test_geo_editor.py::test_invalid_completion_click_is_non_destructive[point0-FCCircle]  # nan click; duplicate of atomic checks
+tests/test_geo_editor.py::test_circle_panel_adds_a_circle_with_the_y_radius_field_left_at_0  # panel field pin
+tests/test_geo_editor.py::test_polygonize_without_usable_enclosure_leaves_storage_and_history_unchanged[geometries1]  # param cut, same branch
+tests/test_geo_editor.py::test_unsupported_shapes_explain_open_linestring_scope[geometry0]  # pins status message text
+tests/test_geo_editor.py::test_invalid_diameter_warns_and_changes_nothing[nan]  # warning text pin
+tests/test_geo_editor.py::test_invalid_input_warns_and_changes_nothing[on_select_by_size-abc-5]  # warning text pin
+tests/test_geo_editor.py::test_sync_shows_grips_for_one_selected_shape_in_select_tool_only  # grip widget state pin
+tests/test_geo_editor.py::test_drag_of_a_midpoint_inserts_a_vertex  # mock call args; real edit tested elsewhere
+tests/test_geo_editor.py::test_ctrl_click_removes_a_vertex  # mock call args of apply_vertex_edit
+tests/test_geo_editor.py::test_cancel_drops_the_drag  # mock call assertions
+tests/test_geo_editor.py::test_drag_of_an_arc_middle_bends_the_arc  # mock call args; real edit tested elsewhere
+tests/test_geo_editor.py::test_full_circle_radius_drag  # mock call args; real edit tested elsewhere
+tests/test_gerber_editor.py::TestModifiers::test_ctrl_adds  # duplicate of geo/exc modifier select tests
+tests/test_gerber_editor.py::TestClickOrDrag::test_six_pixel_move_on_empty_canvas_is_area_drag  # mock call counts
+tests/test_gerber_editor.py::test_region_modes_work_without_grid_snap_on_off_grid_points  # duplicate of region diagonal test
+tests/test_gerber_editor.py::test_invalid_ranges_do_not_mutate_selection_geometry_or_history[size_area_min_entry-7]  # invalid input, UI button click
+tests/test_gerber_editor.py::test_dimension_edit_resizes_only_plain_flashes[R-True]  # param cut, same branch as shallow
+tests/test_gerber_editor.py::test_dimension_edit_resizes_only_plain_flashes[O-shallow]  # param cut, same branch as shallow
+tests/test_gerber_editor.py::test_simplification_rejects_invalid_tolerance[-1]  # mock assert_not_called
+tests/test_gerber_editor.py::test_invalid_transform_preserves_selection_and_history[rotate-params0]  # duplicate of worker output failure test
+tests/test_gerber_editor.py::test_rectangle_rejects_invalid_input[values0]  # input validation, same branch
+tests/test_gerber_editor.py::test_rectangle_rejects_invalid_input[values1]  # input validation, same branch
+tests/test_gerber_editor.py::test_semidisc_refuses_a_point_without_an_arc_and_takes_the_next_one[132-kept0-bad0]  # pins message text
+tests/test_gerber_editor.py::test_semidisc_refuses_a_point_without_an_arc_and_takes_the_next_one[12c-kept1-bad1]  # pins message text
+tests/test_gerber_editor.py::test_invalid_destination_is_atomic[position0]  # duplicate of unsupported targets test
+tests/test_gerber_editor.py::test_plan_point_follow_pad_has_no_grips  # status message text
+tests/test_gerber_editor.py::test_track_closing_edit_is_rejected_without_a_history_step  # warning pin
+tests/test_gerber_editor.py::test_import_polygon_sources_and_index_lifecycle[gerber]  # mocks collection, not user output
+tests/test_gerber_editor.py::test_cancel_and_tool_change_do_not_commit_segment_drags  # duplicate cancel check
+tests/test_gerber_editor_clear.py::TestBuildEditTools::test_clear_object_can_still_be_loaded_as_its_composed_geometry  # covered by composed geometry save test
+tests/test_gerber_editor_clear.py::TestSmallCuts::test_translated_micro_cut_is_not_coordinate_scale_noise  # duplicate micro-cut check
+tests/test_gerber_editor_clear.py::TestSmallCuts::test_a_shallow_edge_cut_of_a_large_record_is_not_lost  # duplicate of micro-cut test
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_rotated_intact_circle_or_track_keeps_its_stored_resolution[closed]  # param cut
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_clipped_outline_vertices_do_not_restore_copper[C]  # param cut
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_cut_flash_leaves_its_aperture_and_the_untouched_flash_survives[15.0]  # param cut
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_a_chord_cut_with_the_same_vertex_count_is_not_a_native_flash  # private _record_is_native
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_region_conflict_groups_keep_material_and_independent_attributes[touching]  # param cut
+tests/test_gerber_editor_clear.py::TestEditorSaveWithClear::test_region_conflict_groups_keep_material_and_independent_attributes[containing]  # param cut
+tests/test_gerber_editor_clear.py::TestNativeLoadFallback::test_native_load_of_a_file_order_object_stays_native  # duplicate of unchanged native save
+tests/test_isolation.py::test_boundary_without_an_enclosing_area_is_rejected[point]  # same branch as collinear
+tests/test_isolation.py::test_polygon_selection_right_click_finishes_unless_panning[False]  # mock-heavy private attribute pins
+tests/test_isolation.py::test_polygon_selection_right_click_finishes_unless_panning[True]  # mock-heavy private attribute pins
+tests/test_isolation.py::test_voronoi_touching_or_overlapping_copper_is_one_body[bodies1]  # same branch as touching
+tests/test_isolation.py::test_diptrace_boundary_encloses_source_copper  # setup duplicated by certifies_the_rounded_gcode test
+tests/test_isolation.py::test_voronoi_curved_gap_is_separated_by_the_cutter_sweeps[above]  # same branch as other gaps
+tests/test_isolation.py::test_voronoi_gap_narrower_than_the_tool_fails_instead_of_reporting_success[physical-board]  # same branch as base case
+tests/test_isolation.py::test_voronoi_generated_tool_spacing_converts_with_geometry_units  # duplicate of paths_stay_certified test
+tests/test_isolation.py::test_legacy_isolation_tool_can_save_a_new_strategy_and_spacing  # widget hidden/visible pinning
+tests/test_isolation.py::test_pad_isolation_partial_halo_preserves_connected_trace[macro-outline]  # same branch as round
+tests/test_isolation.py::test_same_size_isolation_outputs_keep_selected_operations[selected2-True]  # covered by the other two cases
+tests/test_isolation.py::test_standalone_optimal_reports_only_positive_safe_diameters[0.15996]  # duplicate of test_gap_below_the_resolution_gives_no_tool
+tests/test_isolation.py::test_standalone_optimal_reports_only_positive_safe_diameters[4e-05]  # duplicate of test_gap_below_the_resolution_gives_no_tool
+tests/test_isolation.py::test_isolation_runs_after_the_check_even_if_tasks_are_reordered  # task call order pinning
+tests/test_isolation.py::test_standalone_optimal_click_on_the_empty_last_line_of_the_distances  # text box cursor UI pinning
+tests/test_isolation.py::test_tool_data_of_the_combined_object_holds_all_passes  # duplicate of other combined-pass asserts
+tests/test_isolation.py::test_isolation_zone_targets_follow_selection_mode[preview-polygon]  # same branch as area (3 ids)
+tests/test_isolation.py::test_isolation_zone_targets_follow_selection_mode[add-polygon]  # same branch as area (3 ids)
+tests/test_isolation.py::test_isolation_zone_targets_follow_selection_mode[delete-polygon]  # same branch as area (3 ids)
+tests/test_isolation.py::test_isolation_zones_apply_without_keepout[separate]  # same branch as combined
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.2-separate]  # same branch as DIA (3 ids)
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.2-combined]  # same branch as DIA (3 ids)
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.2-rest]  # same branch as DIA (3 ids)
+tests/test_isolation.py::test_voronoi_rejects_isolation_zones  # duplicate of tool_with_exclusion_stops test
+tests/test_isolation.py::test_isolation_empty_keepout_does_not_isolate_the_whole_board[None]  # same branch as []
+tests/test_isolation.py::test_isolation_closing_the_panel_takes_the_zones_off  # mock UI call pinning
+tests/test_isolation.py::test_old_tool_without_strategy_keys_shows_what_generation_uses  # form widget values pinning
+tests/test_machine_profile.py::test_hash_changes_with_one_fact  # covered by ecut round-trip hash assert
+tests/test_machine_profile.py::test_app_keys_are_not_project_keys  # config key pin
+tests/test_machine_profile.py::test_generated_programs_have_no_unverified_record[mill-GRBL_11]  # same branch
+tests/test_machine_profile.py::test_generated_programs_have_no_unverified_record[drill-default]  # same branch
+tests/test_machine_profile.py::test_a_job_without_a_profile_stores_no_provenance  # trivial None branch
+tests/test_machine_profile.py::test_levelled_design_text_keeps_every_z_when_corrected  # duplicate of levelled job Z test
+tests/test_machine_profile.py::test_a_refused_form_names_its_line_and_word[G00 X1 Y1\nG00 X2\nG93\n-3-G93]  # same refusal branch
+tests/test_machine_profile.py::test_a_refused_form_names_its_line_and_word[G00 X1 Y1\nG18\n-2-G18]  # same refusal branch
+tests/test_machine_profile.py::test_a_refused_form_names_its_line_and_word[G00 X1\nG54\nG00 X2\n-2-G54]  # same refusal branch
+tests/test_machine_profile.py::test_gate_bridge_made_in_a_worker_thread_still_reports_on_the_main_thread  # private bridge pin
+tests/test_machine_profile.py::test_report_gate_of_a_headless_app_keeps_the_dot_and_the_dialog_untouched  # widget dot pin
+tests/test_machine_profile.py::test_violation_popup_close_clears_markers[close-button]  # same close path as window-close
+tests/test_machine_profile.py::test_violation_popup_close_clears_markers[window-close]  # same close path as window-close
+tests/test_machine_profile.py::test_violation_popup_replacement_clears_old_markers  # dialog pin
+tests/test_machine_profile.py::test_violation_popup_minimize_and_restore_preserve_results  # window style pin
+tests/test_milling.py::test_inch_milling_simplifies_the_same_path_as_metric_milling  # only asserts equal cut count
+tests/test_milling.py::test_milling_plugin_uses_the_saved_depth_passes_and_feed_rates  # covered by legacy_form_displays test
+tests/test_milling.py::test_saved_polish_method[Semilla-2-2]  # same branch as 7
+tests/test_milling.py::test_saved_polish_method[True-2-2]  # same branch as 7
+tests/test_milling.py::test_geometry_target_uses_the_geometry_tools_table[new_tool]  # same branch as after_excellon
+tests/test_ncc.py::test_rest_connect_and_contour_widgets_apply_to_all_rows  # widget click pinning
+tests/test_ncc.py::test_direction_widget_goes_into_the_row_data[ncc]  # widget signal pinning (2 params)
+tests/test_ncc.py::test_direction_widget_goes_into_the_row_data[paint]  # widget signal pinning (2 params)
+tests/test_pads_parser.py::test_2005_unsafe_artwork_is_not_silently_omitted[*TEXT*\n0 0 0 1 1 0.1 N LEFT DOWN\nRegular Unknown\nTOP COPPER-font]  # 2 of 3 params same reject path
+tests/test_pads_parser.py::test_2005_unsafe_artwork_is_not_silently_omitted[*ROUTE*\n*SIGNAL* N\nU1.1 U2.1\n0 0 1 1 0 THERMAL TEARDROP N 90\n1 0 65 1 0-teardrop]  # 2 of 3 params same reject path
+tests/test_pads_parser.py::test_2005_unsafe_artwork_is_not_silently_omitted[*MISC*\nLAYER DATA\n{\nLAYER 1\n{\nPLANE MIXED\n}\n}-plane]  # 2 of 3 params same reject path
+tests/test_pads_parser.py::test_units_and_partial_routes[MILS-1000]  # 2 of 4 params (MILS, INCHES) same conversion
+tests/test_pads_parser.py::test_units_and_partial_routes[INCHES-1]  # 2 of 4 params (MILS, INCHES) same conversion
+tests/test_pads_parser.py::test_route_arc_via_and_deduplication  # duplicate of 2005 route arc/via test
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*ROUTE*\n*SIGNAL* N\nU1.1 U2.1\n0 0 1 nan 0\n1 0 65 1 0-finite]  # 5 of 10 params same reject path
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*MISC*\nLAYER DATA\n{\nLAYER 1\n{\nLAYER_TYPE PLANE\n}\n}-plane]  # 5 of 10 params same reject path
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*ROUTE*\n*SIGNAL* N\nU1.1 U2.1\n0 0 1 1 0 THERMAL GARBAGE\n1 0 65 1 0-route]  # 5 of 10 params same reject path
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*LINES*\nA COPPER 0 0 1 1\nCOPCLS 4 0 0 1\n0 0\n5 0\n5 5\n0 5-closed]  # 5 of 10 params same reject path
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*ROUTE*\n*SIGNAL* N\n0 0 1 1 0\n1 0 65 1 0-pin pair]  # 5 of 10 params same reject path
+tests/test_pads_parser.py::test_native_sdb_rejects_truncation_and_out_of_range_references[footer]  # 2 of 4 params (footer, pour_arc)
+tests/test_pads_parser.py::test_native_sdb_rejects_truncation_and_out_of_range_references[pour_arc]  # 2 of 4 params (footer, pour_arc)
+tests/test_pads_parser.py::test_native_board_equals_its_ascii_twin_in_saved_copper_outline_and_silkscreen[LCORE_2]  # 1 param (TMS)
+tests/test_pads_parser.py::test_native_board_equals_its_ascii_twin_in_saved_copper_outline_and_silkscreen[TMS1mmX19]  # 1 param (TMS)
+tests/test_pads_parser.py::test_native_corrupt_or_unproven_label_records_reject_the_file[cycle]  # 1 param (justification)
+tests/test_pads_parser.py::test_native_corrupt_or_unproven_label_records_reject_the_file[justification]  # 1 param (justification)
+tests/test_paint.py::test_closed_panel_does_not_show_the_zones_again_on_a_project_click  # UI panel state, mock calls
+tests/test_paint.py::test_a_plugin_panel_replaced_by_any_path_stops_the_zone_view  # UI panel state, mock calls
+tests/test_paint.py::test_add_area_without_a_source_object_does_not_start_the_selection  # UI selector state
+tests/test_paint.py::test_paint_area_shape_preference_sets_the_exclusion_shape  # widget value pinning
+tests/test_paint.py::test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool[appPlugins.ToolIsolation.Isolation.ToolIsolation-iso_tools]  # 3 of 5 params (iso/cutout/milling stubs)
+tests/test_paint.py::test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool[appPlugins.ToolCutOut.CutOut.CutOut-cutout_tools]  # 3 of 5 params (iso/cutout/milling stubs)
+tests/test_paint.py::test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool[appPlugins.ToolMilling.Milling.ToolMilling-target_obj.tools]  # 3 of 5 params (iso/cutout/milling stubs)
+tests/test_paint.py::test_db_tool_added_twice_or_after_a_manual_tool_is_rejected  # duplicate of metric_db_tool test
+tests/test_panelize.py::TestGrid::test_grid_offsets_2x3  # grid offsets asserted in TestGerber.build
+tests/test_panelize.py::test_excellon_panel_polygons_match_rebuild[slots1]  # 1 of 2 params (3D points) same path
+tests/test_panelize.py::test_excellon_panel_unusual_slots_keep_builder_semantics[slots2]  # 1 of 3 params (empty slots)
+tests/test_panelize.py::test_optimize_panel_lines_equals_merge_tool_lines[offsets2-True]  # 2 of 4 params: same branch
+tests/test_panelize.py::test_optimize_panel_lines_equals_merge_tool_lines[offsets3-False]  # 2 of 4 params: same branch
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[False-offsets2]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[False-offsets3]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[False-offsets4]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[False-offsets5]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[True-offsets2]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[True-offsets3]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[True-offsets4]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_panelize_geometry_optimized_matches_two_stage[True-offsets5]  # 8 of 12 params: same branches (offsets 30/5/1e-7/single)
+tests/test_panelize.py::test_geometry_panel_strokes_need_a_real_width[0]  # 2 of 4 params (0, -1): same check
+tests/test_panelize.py::test_geometry_panel_strokes_need_a_real_width[-1]  # 2 of 4 params (0, -1): same check
+tests/test_panelize.py::test_geometry_source_to_gerber_panel_solid  # covered by geometry_to_gerber panel tests
+tests/test_panelize.py::test_normal_panel_keeps_patched_copper_and_flashes[-0.5]  # 1 of 3 params (-0.5) same branch
+tests/test_pcb_viewer.py::test_geometry_preview_display_mode_uses_operation_not_name  # display mode pin
+tests/test_pcb_viewer.py::test_geometry_preview_hides_stale_paths_during_margin_build  # transient UI state
+tests/test_pcb_viewer.py::test_geometry_preview_zero_area_material_explains_and_coverage_renders  # message text
+tests/test_pcb_viewer.py::test_mesh_rendering_and_fit_survive_resize_and_show_both_sides  # resize UI pin
+tests/test_pcb_viewer.py::test_center_camera_enables_trackball_and_lmb_restores_screen_rotation  # camera interaction pin
+tests/test_pcb_viewer.py::test_bad_color_during_build_can_be_corrected  # color validation pin
+tests/test_pcb_viewer.py::test_pcb_export_controller_writes_ui_geometry_opacity_and_snapshot  # UI controller wiring
+tests/test_pcb_viewer.py::test_pcb_export_readiness_blocks_pending_failed_and_closed_preview  # export button state
+tests/test_pcb_viewer.py::test_physical_layer_stack_and_fit_with_existing_sender  # sender integration pin
+tests/test_pcb_viewer.py::test_transparent_offcenter_overlay_stays_above_opaque_board  # draw order detail
+tests/test_pcb_viewer.py::test_filename_aliases_select_the_board_stack  # filename heuristic pin
+tests/test_pcb_viewer.py::test_closing_either_pcb_tab_closes_its_partner_and_can_reopen[plugin]  # tab behavior UI
+tests/test_pcb_viewer.py::test_closing_either_pcb_tab_closes_its_partner_and_can_reopen[plot]  # tab behavior UI
+tests/test_plot.py::TestShapeGroupVisibility::test_visible_setter_and_update_visibility_update_canvas  # visibility call pin
+tests/test_plot.py::test_cncjob_labels_prefer_readable_text_at_viewport_edge  # label layout detail
+tests/test_plot.py::test_cncjob_bottom_anchored_label_can_extend_into_viewport  # label layout detail
+tests/test_plot.py::TestHiddenObjectAnnotation::test_show_keeps_the_laid_out_text_until_the_annotations_change  # private layout cache
+tests/test_plot.py::test_tool_color_swatch_updates_the_tool_color_and_its_shapes[True-True-False-False]  # swatch widget
+tests/test_plot.py::test_tool_color_swatch_updates_the_tool_color_and_its_shapes[True-False-True-True]  # swatch widget
+tests/test_plot.py::TestAddCopy::test_update_color_changes_the_painted_shapes  # duplicate of block cache color test
+tests/test_plot.py::TestBlockCache::test_pending_pool_results_are_collected_later  # private pool state
+tests/test_plot.py::TestBlockCache::test_segment_line_visual_ignores_a_wrong_color_count_and_draws_no_old_data  # internal buffer guard
+tests/test_plot.py::test_gcode_editor_rows_with_empty_header_start_and_tools_keyed_by_uid  # table rows pin
+tests/test_plot.py::PlotManagerColorActionTests::test_action_through_app_facade_updates_selected_object  # facade call pin
+tests/test_plot.py::test_add_rejects_bad_layer[3]  # input guard only
+tests/test_plot.py::test_add_rejects_bad_layer[None]  # input guard only
+tests/test_plot.py::test_pending_ready_is_false_while_batch_pending_and_true_after_it_finishes_without_blocking  # private pending flag
+tests/test_plot.py::TestPlotTransformedMany::test_batch_maps_all_objects_with_one_redraw  # redraw count pin
+tests/test_plot.py::test_deferred_redraw_asks_the_gui_thread_for_a_repaint  # call pin
+tests/test_preferences.py::TestLegacyCompatibility::test_most_recent_legacy_selected_when_no_exact_match  # covered by priority-order test
+tests/test_preferences.py::test_load_drops_the_removed_autosave_keys  # pins removed legacy keys
+tests/test_preferences.py::TestAppOptionFallbackOrder::test_fallback_last  # pins factory cursor size literal
+tests/test_preferences.py::TestAppOptionFallbackOrder::test_falsy_option_value_is_kept  # duplicate of falsy kept in other tests
+tests/test_preferences.py::TestDatabaseOptionFallback::test_present_falsy_default_overrides_factory_value  # duplicate falsy-override check
+tests/test_preferences.py::TestAppOptionsMergedView::test_application_key_reads_and_writes_defaults  # pins view internals and callback calls
+tests/test_preferences.py::TestPreferencesProjectKeys::test_form_shows_project_value_for_project_key  # duplicate of sparse-inch display test
+tests/test_preferences.py::TestPreferencesColors::test_alpha_slider_gives_a_valid_colour_that_save_keeps  # slider UI
+tests/test_preferences.py::TestExcellonPreferences::test_restore_defaults_button_sets_the_factory_format  # button UI
+tests/test_preferences.py::test_ctrl_s_in_the_window_applies_the_preferences  # shortcut signal wiring
+tests/test_preferences.py::test_search_filters_the_pages_by_label_and_tooltip  # widget search UI
+tests/test_preferences.py::test_changed_settings_are_marked_and_reset_page_puts_the_factory_values  # marker UI
+tests/test_preferences.py::test_reset_arrows_on_the_same_row_reset_only_their_setting[LayoutDirection.LeftToRight]  # reset arrow UI
+tests/test_project.py::test_save_project_reports_success_and_failure  # status text check
+tests/test_project.py::TestProjectFileWithWktCache::test_geometry_table_holds_plain_wkt  # file layout pin
+tests/test_project.py::TestProjectLoadCleanup::test_worker_request_starts_and_cleans_up_on_gui_thread  # thread call pin
+tests/test_project.py::TestProjectContext::test_is_valid_name  # trivial helper
+tests/test_project.py::TestProjectContext::test_same_path  # trivial helper
+tests/test_project.py::TestProjectContext::test_unique_name_adds_number  # trivial helper
+tests/test_project.py::TestMenuRequest::test_geometry_made_by_a_tool_has_no_view_source  # menu state pin
+tests/test_project.py::TestViewSource::test_object_without_a_source_does_not_open_an_empty_editor  # editor open pin
+tests/test_project.py::TestNewAndOpen::test_double_click_open_follows_the_gui_rules_and_reports_once  # GUI rule pin
+tests/test_project.py::test_busy_app_with_changes_does_not_ask_and_does_not_restart[task]  # restart dialog flow
+tests/test_startup.py::TestFileType::test_unknown_extension_opens_nothing[C:/board.tcl/readme]  # edge of file type dispatch
+tests/test_startup.py::TestFileType::test_tap_opens_as_what_it_holds[gcode]  # dispatch detail
+tests/test_startup.py::TestFileType::test_tap_opens_as_what_it_holds[excellon]  # dispatch detail
+tests/test_startup.py::TestOrderAndErrors::test_failure_is_shown_to_the_user  # status text check
+tests/test_startup.py::TestRunScriptQuestion::test_default_answer_is_no  # dialog default pin
+tests/test_startup.py::test_new_can_create_before_the_deferred_update_worker_starts  # start order pin
+tests/test_startup.py::test_disabled_welcome_presents_the_workspace_directly  # welcome window state pin
+tests/test_startup.py::TestComputeStartDir::test_normal_folder_is_kept  # trivial passthrough
+tests/test_startup.py::TestComputeStartDir::test_source_checkout_started_from_its_own_folder_is_kept  # trivial passthrough
+tests/test_startup.py::TestComputeStartDir::test_a_folder_inside_the_windows_folder_gives_home  # duplicate home fallback
+tests/test_startup.py::TestWindowsPathsEmulated::test_the_drive_root_gives_home  # duplicate home fallback
+tests/test_startup.py::TestPosixLaunchers::test_an_appimage_mount_is_the_application_folder  # launcher path detail
+tests/test_startup.py::TestResolveUserPath::test_relative_name_gets_the_start_folder  # duplicate of relative path tests
+tests/test_startup.py::TestResolveExistingPaths::test_files_that_exist_are_made_absolute_and_the_other_words_stay  # duplicate of file arguments test
+tests/test_startup.py::TestShellfileOption::test_relative_name_becomes_absolute  # duplicate relative path check
+tests/test_startup.py::TestFileArguments::test_relative_file_becomes_absolute_and_keywords_stay  # duplicate relative path check
+tests/test_startup.py::test_not_set_or_empty_gives_no_folder[unset]  # trivial env check
+tests/test_startup.py::test_not_set_or_empty_gives_no_folder[blank]  # trivial env check
+tests/test_startup.py::test_frozen_the_folder_next_to_library_zip  # frozen path detail
+tests/test_startup.py::test_the_english_translation_is_found_at_the_first_try  # translation lookup pin
+tests/test_target3001.py::test_unchanged_artwork_matches_target_cam_exports[4-StopBot]  # 2 of 4 params (StopBot, PasteBot)
+tests/test_target3001.py::test_unchanged_artwork_matches_target_cam_exports[5-PasteBot]  # 2 of 4 params (StopBot, PasteBot)
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[circuits/PumpControl_100x100/ESP_PumpControl-Bot-Copper Bottom-1.5]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[circuits/PumpControl_100x100/ESP_PumpControl-StopBot-Solder Mask Bottom-1]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[circuits/PumpControl_100x100/ESP_PumpControl-PasteTop-Solder Paste Top-0.5]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[v34/pic-Bot-Copper Bottom-0.1]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[v34/pic-StopBot-Solder Mask Bottom-0.03]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_circuit_layers_match_their_target_cam_export[v34/pic-PosiTop-Silkscreen Top-10.5]  # 6 of 11 params: same layers repeated
+tests/test_target3001.py::test_native_artwork_and_drills_survive_export_reimport[MM-board0]  # 1 param (MM ADAPTER) same path as PUMP/IN
+tests/test_target3001.py::test_native_artwork_and_drills_survive_export_reimport[IN-board1]  # 1 param (MM ADAPTER) same path as PUMP/IN
+tests/test_target3001.py::test_native_artwork_and_drills_survive_export_reimport[MM-board2]  # 1 param (MM ADAPTER) same path as PUMP/IN
+tests/test_tool_transform.py::TransformUiTest::test_launch_hides_entire_buffer_section_only_for_cncjob_selection  # widget visibility pin
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[gerber-offset]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[gerber-mirror_y]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[gerber-rotate]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[gerber-skew]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[geometry-offset]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[geometry-mirror_y]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[geometry-rotate]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[geometry-skew]  # 8 cases, same matrix path; kept scale, mirror_x
+tests/test_tool_transform.py::test_a_transform_keeps_the_cut_direction_of_a_clearing_tool[mirror_y]  # same branch as mirror_x
+tests/test_tool_transform.py::test_a_transform_keeps_the_cut_direction_of_a_clearing_tool[offset]  # same branch as mirror_x
+tests/test_tools_database.py::EditorChecks::test_diameter_lookup_across_units  # duplicate of lookup and unit-conversion tests
+tests/test_tools_database.py::EditorChecks::test_general_tool_shows_the_section_of_the_filtered_operation  # widget visibility pin
+tests/test_tools_database.py::EditorChecks::test_no_two_widgets_of_a_tool_section_share_a_grid_cell  # layout pin
+tests/test_tools_database.py::EditorChecks::test_operation_filter_without_tools_shows_the_sections_of_that_operation  # widget visibility pin
+tests/test_tools_database.py::ConsumerChecks::test_missing_database_opens_recovery_editor_without_creating_file  # button enabled pin

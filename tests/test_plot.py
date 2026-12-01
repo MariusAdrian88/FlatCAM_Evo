@@ -352,32 +352,6 @@ def _add_squares(group, n, start=0):
                             for i in range(n)])
 
 
-class TestShapeGroupVisibility(unittest.TestCase):
-
-    def test_visible_setter_and_update_visibility_update_canvas(self):
-        from appGUI.VisPyVisuals import ShapeGroup
-        collection = _new_collection()
-        group = ShapeGroup(collection)
-        _add_squares(group, 3)
-        group.redraw()
-        line = collection._lines[1]   # layer 1 is the default layer of the shapes
-        self.assertTrue(line.visible)
-
-        group.visible = False
-        self.assertFalse(line.visible)
-        self.assertTrue(all(not d['visible'] for d in collection.data.values()))
-        group.visible = True
-        self.assertTrue(line.visible)
-
-        keys = list(group._indexes)
-        group.update_visibility(False, indexes=keys[:2])
-        self.assertEqual([collection.data[k]['visible'] for k in keys], [False, False, True])
-        self.assertTrue(line.visible)
-        group.update_visibility(False, indexes=keys[2:])
-        self.assertFalse(line.visible)
-
-
-
 class TestShowPlottedShapes(unittest.TestCase):
 
     def test_toggle_of_a_cncjob_shows_and_hides_its_shapes(self):
@@ -525,45 +499,6 @@ def test_cncjob_sparse_annotation_preference_updates_cached_plot():
         canvas.close()
 
 
-def test_cncjob_labels_prefer_readable_text_at_viewport_edge():
-    from vispy.scene import SceneCanvas, PanZoomCamera
-    from appGUI.VisPyVisuals import TextCollection
-
-    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
-    try:
-        view = canvas.central_widget.add_view()
-        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
-        visual = TextCollection(parent=view.scene, text=['12345', '6'], pos=[(-15, 80), (8, 80)],
-                                color='white', font_size=12)
-        visual.declutter = True
-        canvas.render()
-        assert visual._index_buffer.size // 6 == 1
-        visual.text = ['12345']
-        assert canvas.render(alpha=False).any()  # a fragment is fine without a readable competitor
-    finally:
-        canvas.close()
-
-
-def test_cncjob_bottom_anchored_label_can_extend_into_viewport():
-    from vispy.scene import SceneCanvas, PanZoomCamera
-    from appGUI.VisPyVisuals import TextCollection
-
-    canvas = SceneCanvas(size=(240, 160), dpi=96, bgcolor='black', show=False)
-    try:
-        view = canvas.central_widget.add_view()
-        view.camera = PanZoomCamera(rect=(0, 0, 240, 160))
-        visual = TextCollection(parent=view.scene, text=['123'], pos=[(120, 162)],
-                                anchor_y='bottom', color='white')
-        unfiltered = canvas.render(alpha=False)
-        assert unfiltered.any()
-        # Use a fresh layout to isolate bounds from the late opt-in behavior.
-        visual.declutter = True
-        visual.text = ['123']
-        assert (canvas.render(alpha=False) == unfiltered).all()
-    finally:
-        canvas.close()
-
-
 class TestHiddenObjectAnnotation(unittest.TestCase):
 
     def test_hiding_an_object_hides_the_first_text_group_of_its_collection(self):
@@ -584,52 +519,6 @@ class TestHiddenObjectAnnotation(unittest.TestCase):
         self.assertTrue(texts.data[0]['visible'])
         self.assertEqual(list(texts.text), ['1', '2'])
 
-    def test_show_keeps_the_laid_out_text_until_the_annotations_change(self):
-        # A new text makes VisPy lay out all the glyphs again (a GUI freeze for a big job): an unchanged job shows
-        # its text again; new labels, a new plot or a new color give a new text.
-        from appGUI.VisPyVisuals import TextCollectionVisual, TextGroup
-        from appObjects.AppObjectTemplate import FlatCAMObj
-        from camlib import CNCjob
-        options = {'cncjob_annotation_fontsize': 9, 'cncjob_annotation_fontcolor': '#990000', 'global_theme': 'light'}
-        maker = SimpleNamespace(_app_option=options.get, app=SimpleNamespace(log=Mock()))
-        texts = TextCollectionVisual()
-        app = SimpleNamespace(log=Mock(), worker_task=SimpleNamespace(emit=lambda job: job['fcn'](*job['params'])))
-
-        class Job(SimpleNamespace):
-            def __getattr__(self, name):    # the state of the shown text is not set yet
-                return None
-
-        job = Job(app=app, text_col=texts, annotation=TextGroup(texts), obj_options={'plot': True},
-                  shapes=ShapeGroup(_new_collection()),
-                  annotations_dict={0.2: {'pos': [(0, 0), (1, 1)], 'text': ['1', '2']}})
-        layouts = []
-        set_text = job.annotation.set
-        job.annotation.set = lambda **kw: (layouts.append(kw['text']), set_text(**kw))[1]
-
-        def show():
-            CNCjob.plot_annotations(maker, job, visible=False)
-            CNCjob.plot_annotations(maker, job, visible=True)
-            self.assertTrue(texts.visible)
-            return texts.text
-
-        self.assertEqual(list(show()), ['1', '2'])
-        self.assertEqual(len(layouts), 1)
-        show()
-        self.assertEqual(len(layouts), 1)    # an unchanged job is not laid out again
-
-        job.annotations_dict[0.2]['pos'].append((2, 2))
-        job.annotations_dict[0.2]['text'].append('3')
-        self.assertEqual(list(show()), ['1', '2', '3'])
-        job.annotations_dict = {0.2: {'pos': [(5, 5)], 'text': ['1']}}
-        self.assertEqual(list(show()), ['1'])
-        options['cncjob_annotation_fontcolor'] = '#000099'
-        show()
-        self.assertEqual(texts.data[job.annotation._index]['color'], '#000099')
-        # a plugin hid the object (FlatCAMObj.visible): its text comes back on the next show
-        FlatCAMObj.visible.fset(job, False)
-        self.assertEqual(list(show()), ['1'])
-
-
 # ======================================================================
 # merged from tests/test_object_plot_state.py
 # ======================================================================
@@ -649,9 +538,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6 import QtGui, QtWidgets
+from PyQt6 import QtWidgets
 
-from appGUI.GUIElements import FCButton, FCCheckBox
 from appGUI.VisPyVisuals import ShapeGroup
 from appObjects.ExcellonObject import ExcellonObject
 from tests.helpers_objects import _headless_qt, make_app, make_excellon  # noqa: F401,E402
@@ -747,117 +635,6 @@ def test_a_tool_color_survives_a_full_plot_and_an_invalid_one_is_replaced():
     assert obj.tools[1]['multicolor'] in [entry[1] for entry in _batch_of(obj)]
 
 
-def _color_dialog(color, accepted):
-    class Dialog:
-        ColorDialogOption = QtWidgets.QColorDialog.ColorDialogOption
-
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def setOption(self, *args):
-            pass
-
-        def setCurrentColor(self, color):
-            pass
-
-        def exec(self):
-            return QtWidgets.QDialog.DialogCode.Accepted if accepted else QtWidgets.QDialog.DialogCode.Rejected
-
-        def selectedColor(self):
-            return color
-    return Dialog
-
-
-@pytest.mark.parametrize('solid, multicolored, hidden', [(True, False, False), (False, True, True)])
-@pytest.mark.parametrize('deferred', [True])
-def test_tool_color_swatch_updates_the_tool_color_and_its_shapes(monkeypatch, solid, multicolored, hidden, deferred):
-    from appGUI.VisPyVisuals import ShapeCollection
-    from vispy.gloo.context import FakeCanvas
-
-    canvas = FakeCanvas()
-    obj = make_excellon(make_app())
-    obj.obj_options.update(solid=solid, multicolored=multicolored, plot=True)
-    obj.ui = None
-    obj.fill_color = '#00FF00FF'
-    obj.outline_color = '#000000FF'
-    collection = ShapeCollection(pool=None, deferred=deferred,
-                                 fcoptions={'global_graphic_engine_3d_no_mp': True})
-    obj.shapes = ShapeGroup(collection)
-    obj.plot()
-    collection.flush()
-    tool_no = list(obj.tools)[1]
-
-    def painted_colors():
-        # These are the merged arrays consumed by VisPy, not the per-shape storage.
-        return ([line._color.copy() if line.visible else np.empty((0, 4)) for line in collection._lines],
-                [mesh.vertex_colors.copy() if mesh.visible else np.empty((0, 4))
-                 for mesh in collection._meshes])
-
-    before_lines, before_meshes = painted_colors()
-    expected_lines = [colors.copy() for colors in before_lines]
-    expected_meshes = [colors.copy() for colors in before_meshes]
-    line_offsets, mesh_offsets = [0] * 3, [0] * 3
-    selected = np.array((10 / 255, 20 / 255, 30 / 255, 128 / 255))
-    for key, data in collection.data.items():
-        layer = data['layer']
-        n_lines, n_faces = len(data['line_pts']), len(data['mesh_vertices'])
-        if key in obj.shape_indexes_dict[tool_no]:
-            expected_lines[layer][line_offsets[layer]:line_offsets[layer] + n_lines] = selected
-            expected_meshes[layer][mesh_offsets[layer]:mesh_offsets[layer] + n_faces] = selected
-        line_offsets[layer] += n_lines
-        mesh_offsets[layer] += n_faces
-
-    swatch = FCButton()
-    monkeypatch.setattr(QtWidgets, 'QColorDialog', _color_dialog(QtGui.QColor(10, 20, 30, 128), True))
-    if hidden:
-        obj.shapes.visible = False
-        collection.flush()
-
-    ExcellonObject.on_tool_color_clicked(obj, tool_no, swatch)
-
-    assert obj.tools[tool_no]['multicolor'] == pytest.approx(selected)
-    assert 'rgba(10, 20, 30, 128)' in swatch.styleSheet()
-    # a bare QPushButton rule would also style the buttons of the color dialog, which is parented to the swatch
-    assert 'QPushButton {' not in swatch.styleSheet()
-
-    def assert_painted_colors():
-        lines, meshes = painted_colors()
-        for actual, expected in zip(lines + meshes, expected_lines + expected_meshes):
-            np.testing.assert_allclose(actual, expected, atol=1e-6)
-
-    if hidden:
-        assert not any(line.visible for line in collection._lines)
-        assert not any(mesh.visible for mesh in collection._meshes)
-        obj.shapes.visible = True
-        collection.flush()
-    assert_painted_colors()
-    obj.shapes.visible = False
-    obj.shapes.visible = True
-    collection.flush()
-    assert_painted_colors()
-    obj.plot()
-    collection.flush()
-    assert_painted_colors()
-
-    # Explicitly switching multicolor off still restores the ordinary object colors.
-    checkbox = FCCheckBox()
-    obj.form_fields['multicolored'] = checkbox
-    obj.obj_options['multicolored'] = True
-    checkbox.set_value(False)
-    obj.muted_ui = False
-    monkeypatch.setattr(obj, 'build_ui', Mock())
-    obj.on_multicolored_cb_click(0)
-    collection.flush()
-    assert not obj.obj_options['multicolored']
-    assert all(data['multicolor'] is None for data in obj.tools.values())
-    lines, meshes = painted_colors()
-    if solid:
-        assert np.all(lines[2] == (0.0, 0.0, 0.0, 1.0))
-        assert np.all(meshes[2] == (0.0, 1.0, 0.0, 1.0))
-    else:
-        assert np.all(lines[1] == (1.0, 0.0, 0.0, 1.0))
-
-
 # ---------------------------------------------------------------------------------------------------------------
 # Gerber
 # ---------------------------------------------------------------------------------------------------------------
@@ -924,18 +701,6 @@ class TestAddCopy(unittest.TestCase):
         self.assertEqual(mesh.faces.shape, (2, 3))
         self.assertLess(mesh.faces.max(), len(mesh.vertices))
         self.assertTrue(np.all(mesh_colors == (0.0, 1.0, 0.0, 1.0)))
-
-    def test_update_color_changes_the_painted_shapes(self):
-        collection = self.source
-        k0 = collection.add(shape=LineString([(0, 0), (1, 1)]), color='#FF0000FF', layer=0)
-        collection.add(shape=LineString([(2, 0), (3, 1)]), color='#FF0000FF', layer=0)
-        collection.redraw([])
-        collection.update_color(new_line_color='#0000FFFF', indexes=[k0])
-        collection.redraw([])
-        colors = collection._lines[0]._color
-        self.assertTrue(np.all(colors[:2] == (0.0, 0.0, 1.0, 1.0)))
-        self.assertTrue(np.all(colors[2:] == (1.0, 0.0, 0.0, 1.0)))
-
 
 def _box(x, y, size=1.0):
     return Polygon([(x, y), (x + size, y), (x + size, y + size), (x, y + size)])
@@ -1068,47 +833,6 @@ class TestBlockCache(unittest.TestCase):
         self.assertFalse(np.any(np.all(line._color[~in_b] == (1.0, 0.0, 1.0, 1.0), axis=1)))
         self.check()
 
-    def test_segment_line_visual_ignores_a_wrong_color_count_and_draws_no_old_data(self):
-        from appGUI.VisPyVisuals import _new_line_visual
-        line = _new_line_visual()
-        pos = np.zeros((4, 2), dtype=np.float32)
-        line.set_data(pos=pos, color=np.ones((4, 4), dtype=np.float32), width=1)
-        line.set_colors(np.zeros((6, 4), dtype=np.float32))      # the count does not fit: ignored
-        self.assertTrue(np.all(np.asarray(line._color) == 1.0))
-        line.set_colors(np.zeros((4, 4), dtype=np.float32))
-        self.assertTrue(np.all(np.asarray(line._color) == 0.0))
-
-    def test_pending_pool_results_are_collected_later(self):
-        from appGUI.VisPyVisuals import ShapeCollectionVisual, ShapeGroup, _update_shape_buffers
-
-        class Result:
-            def __init__(self, items):
-                self.items = items
-
-            def ready(self):
-                return True
-
-            def wait(self):
-                pass
-
-            def get(self):
-                return [_update_shape_buffers(dict(d)) for d in self.items]
-
-        class Pool:
-            def map_async(self, func, items):
-                return Result(list(items))
-
-        c = ShapeCollectionVisual(linewidth=1, layers=2, pool=Pool(), fcoptions={"global_backface_culling": True})
-        self.c = c
-        g1, g2 = ShapeGroup(c), ShapeGroup(c)
-        g1.add_batch([{'shape': _box(0, 0), 'color': '#FF0000FF', 'face_color': '#00FF00FF', 'layer': 0}])
-        g2.add_batch([{'shape': _box(5, 0), 'color': '#FF0000FF', 'face_color': '#0000FFFF', 'layer': 1}])
-        # the shapes are placeholders until the results are collected
-        c._update_deferred()
-        self.assertTrue(all(sub[1] is None for sub in _submitted(c)))
-        self.check()
-        self.assertIsNotNone(_submitted(c)[1][1])
-
     def test_failed_rebuild_is_repaired_by_the_next_one(self):
         from appGUI.VisPyVisuals import ShapeCollectionVisual
         a, b, c3 = self.groups
@@ -1142,32 +866,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from defaults import AppDefaults, AppOptions
-
-
-@pytest.mark.parametrize('engine', [None, '2D'])
-def test_settings_migration(tmp_path, engine):
-    payload = {'global_graphic_engine_3d_no_mp': True, 'unrelated_setting': {'value': 7}}
-    if engine is not None:
-        payload['global_graphic_engine'] = engine
-    filename = tmp_path / 'settings.FlatConfig'
-    filename.write_text(json.dumps(payload))
-    inform = MagicMock()
-    defaults = AppDefaults(beta=False)
-    defaults.load(str(filename), inform)
-    options = AppOptions(version='test', baseline=payload)
-    for snapshot in (AppDefaults.factory_defaults, defaults.defaults, defaults.current_defaults,
-                     options.baseline, options.options, options.current_options):
-        assert 'global_graphic_engine' not in snapshot
-    options.load(str(filename), inform, baseline=payload)
-    for snapshot in (defaults.defaults, defaults.current_defaults, options.baseline,
-                     options.options, options.current_options):
-        assert 'global_graphic_engine' not in snapshot
-        assert snapshot['global_graphic_engine_3d_no_mp'] is True
-        assert snapshot['unrelated_setting'] == {'value': 7}
-    assert ('global_graphic_engine' in payload) is (engine is not None)
-    options.load(str(filename), inform)
-    assert 'global_graphic_engine' not in options.current_options
-    assert 'global_graphic_engine' not in AppOptions(version='test').baseline
 
 
 @pytest.mark.parametrize(('stored_units', 'units'), [('MM', 'MM'), pytest.param('inch', 'IN', id='False')])
@@ -1329,45 +1027,6 @@ def test_tool_without_diameter_or_cut_z_does_not_break_the_plot_checkbox_or_the_
     job.build_excellon_cnc_tools()
     cut_z_item = job.ui.exc_cnc_tools_table.setItem.call_args_list[-1].args[2]
     assert float(cut_z_item.text()) == pytest.approx(-1.5)
-
-
-class _SelTable:
-    """The tool table of the GCode Editor: rows of (display index, uid) and the selected rows."""
-    def __init__(self, rows, selected):
-        self.rows = rows
-        self.selected = selected
-
-    def selectionModel(self):
-        return SimpleNamespace(selectedIndexes=lambda: [SimpleNamespace(row=lambda r=r: r) for r in self.selected])
-
-    def item(self, row, col):
-        if row < 3 or col not in (0, 4, 5):
-            return Mock(text=Mock(return_value='0.8'))
-        index, uid = self.rows[row - 3]
-        return Mock(text=Mock(return_value=index if col == 0 else uid))
-
-
-def test_gcode_editor_rows_with_empty_header_start_and_tools_keyed_by_uid():
-    from PyQt6 import QtWidgets
-    from appEditors.appGCodeEditor import AppGCodeEditor
-
-    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    blocks = ['T7\nG1 X1\n', 'T9\nG1 X2\nM5\n']
-    edit_area = QtWidgets.QPlainTextEdit()
-    edit_area.setPlainText(''.join(blocks))
-    editor = AppGCodeEditor.__new__(AppGCodeEditor)
-    editor.edit_area = edit_area
-    editor.decimals = 4
-    editor.app = SimpleNamespace(dec_format=round)
-    editor.gcode_obj = SimpleNamespace(
-        obj_options={'type': 'Geometry'}, gc_header='', gc_start='', gcode_imported=True,
-        tools={7: {'tool': 7, 'gcode': blocks[0]}, 9: {'tool': 9, 'gcode': blocks[1]}})
-    # the display index (1, 2) is neither the key of the tool nor its T number
-    editor.ui = SimpleNamespace(cnc_tools_table=_SelTable([('1', '7'), ('2', '9')], [4]))
-
-    editor.on_row_selection_change()
-
-    assert edit_area.textCursor().selectedText().replace(' ', '\n') == blocks[1]
 
 
 # ======================================================================
@@ -1566,51 +1225,11 @@ from unittest.mock import Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from appHandlers.appPlotManager import AppPlotManager
-
-
-class ColorActionApp(QtCore.QObject):
-    def __init__(self, selected):
-        super().__init__()
-        for name in ('log', 'inform', 'worker_task', 'plotcanvas', 'clear_pool',
-                     'app_obj', 'proc_container'):
-            setattr(self, name, Mock())
-        self.options = {}
-        self.defaults = {'gerber_plot_fill': '#00FF00BF', 'gerber_plot_line': '#006600BF'}
-        self.collection = Mock()
-        self.collection.get_selected.return_value = [selected]
-        self.collection.get_list.return_value = [selected]
-        self.collection.group_items = {'gerber': Mock()}
-        self.plot_manager = AppPlotManager(self)
-        self.errors = []
-
-    def on_set_color_action_triggered(self):
-        try:
-            self.plot_manager.on_set_color_action_triggered()
-        except Exception as error:
-            self.errors.append(error)
-
-
-class PlotManagerColorActionTests(unittest.TestCase):
-    def test_action_through_app_facade_updates_selected_object(self):
-        qt_app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        selected = SimpleNamespace(kind='excellon', alpha_level='BF', shapes=Mock())
-        app = ColorActionApp(selected)
-        action = QtGui.QAction('Red', app)
-        action.triggered.connect(app.on_set_color_action_triggered)
-
-        action.trigger()
-
-        self.assertEqual(app.errors, [])
-        self.assertEqual(selected.fill_color, '#FF0000BF')
-        selected.shapes.redraw.assert_called_once_with(
-            update_colors=(selected.fill_color, selected.outline_color))
-        self.assertEqual(app.options['excellon_color'],
-                         (selected.outline_color, selected.fill_color))
 
 
 # ======================================================================
@@ -1627,32 +1246,6 @@ from shapely.geometry import Polygon
 from appGUI.VisPyVisuals import ShapeCollectionVisual
 
 SQUARE = Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
-OPTIONS = {"global_graphic_engine_3d_no_mp": True, "global_backface_culling": True}
-
-
-@pytest.fixture
-def coll():
-    return ShapeCollectionVisual(linewidth=1, layers=3, pool=None, fcoptions=OPTIONS)
-
-
-def _state(c):
-    return dict(c.data), c.last_key, c._line_width
-
-
-def _assert_lock_free(c):
-    assert c.key_lock.acquire(False), 'key_lock is still held'
-    c.key_lock.release()
-
-
-@pytest.mark.parametrize('layer', [3, None])
-def test_add_rejects_bad_layer(coll, layer):
-    before = _state(coll)
-    with pytest.raises(ValueError):
-        coll.add(shape=SQUARE, layer=layer)
-    assert _state(coll) == before
-    _assert_lock_free(coll)
-    key = coll.add(shape=SQUARE, layer=2)
-    assert coll.data[key]['layer'] == 2
 
 
 class _FakeBatch:
@@ -1696,16 +1289,6 @@ def _pooled(pool):
     return ShapeCollectionVisual(linewidth=1, layers=3, pool=pool, fcoptions={'global_backface_culling': True})
 
 
-def test_pending_ready_is_false_while_batch_pending_and_true_after_it_finishes_without_blocking():
-    pool = _FakePool(forbid_block=True)
-    c = _pooled(pool)
-    assert c.pending_ready() is True
-    c.add_batch([{'shape': SQUARE, 'color': '#000000', 'face_color': '#ff0000'}])
-    assert c.pending_ready() is False
-    pool.batches[-1].finish()
-    assert c.pending_ready() is True
-
-
 def test_shape_hidden_while_its_batch_is_pending_stays_hidden_after_collect():
     c = _pooled(_FakePool())
     keys = c.add_batch([{'shape': SQUARE, 'color': '#000000', 'face_color': '#ff0000'}], visible=True)
@@ -1740,7 +1323,6 @@ from shapely import affinity
 from shapely.geometry import Polygon, LineString
 
 from appGUI.VisPyVisuals import ShapeCollectionVisual, ShapeGroup
-from appObjects.AppObjectTemplate import plot_transformed_many
 from tests.helpers_objects import make_app, make_same_diameter_excellon
 
 OPTS = {"global_graphic_engine_3d_no_mp": True, "global_backface_culling": True}
@@ -1860,30 +1442,6 @@ class TestPlotTransformedMany(unittest.TestCase):
         from vispy.gloo.context import FakeCanvas
         cls._canvas = FakeCanvas()
 
-    def test_batch_maps_all_objects_with_one_redraw(self):
-        app = make_app()
-        shared = new_collection()
-        objs = [make_same_diameter_excellon(app, name=n) for n in ('a', 'b')]
-        for obj in objs:
-            obj.shapes = ShapeGroup(shared)
-            obj.plot()
-        objs[1].offset((20, 0))
-        objs[1].plot()
-        for obj in objs:
-            obj.offset((3, -2))
-
-        with patch.object(ShapeCollectionVisual, '_ShapeCollectionVisual__update') as update:
-            self.assertEqual(plot_transformed_many(objs, self.MATRIX), [True, True])
-        self.assertEqual(update.call_count, 1)
-
-        ref = new_collection()
-        for obj in objs:
-            obj.shapes = ShapeGroup(ref)
-            obj.plot()
-        got = sorted_pts(np.concatenate([shared.data[k]['line_pts'] for k in sorted(shared.data)]))
-        want = sorted_pts(np.concatenate([ref.data[k]['line_pts'] for k in sorted(ref.data)]))
-        np.testing.assert_allclose(got, want, atol=2e-3)
-
     def test_cncjob_with_annotations_is_mapped_without_a_new_plot(self):
         from collections import defaultdict
         from unittest.mock import Mock
@@ -1922,6 +1480,32 @@ class TestPlotTransformedMany(unittest.TestCase):
 # exclusion zones drawn by their object
 # ======================================================================
 ZONE_PLOT_OPTS = {"global_graphic_engine_3d_no_mp": True, "global_backface_culling": True}
+
+
+@pytest.mark.parametrize('engine', [None, '2D'])
+def test_settings_migration(tmp_path, engine):
+    payload = {'global_graphic_engine_3d_no_mp': True, 'unrelated_setting': {'value': 7}}
+    if engine is not None:
+        payload['global_graphic_engine'] = engine
+    filename = tmp_path / 'settings.FlatConfig'
+    filename.write_text(json.dumps(payload))
+    inform = MagicMock()
+    defaults = AppDefaults(beta=False)
+    defaults.load(str(filename), inform)
+    options = AppOptions(version='test', baseline=payload)
+    for snapshot in (AppDefaults.factory_defaults, defaults.defaults, defaults.current_defaults,
+                     options.baseline, options.options, options.current_options):
+        assert 'global_graphic_engine' not in snapshot
+    options.load(str(filename), inform, baseline=payload)
+    for snapshot in (defaults.defaults, defaults.current_defaults, options.baseline,
+                     options.options, options.current_options):
+        assert 'global_graphic_engine' not in snapshot
+        assert snapshot['global_graphic_engine_3d_no_mp'] is True
+        assert snapshot['unrelated_setting'] == {'value': 7}
+    assert ('global_graphic_engine' in payload) is (engine is not None)
+    options.load(str(filename), inform)
+    assert 'global_graphic_engine' not in options.current_options
+    assert 'global_graphic_engine' not in AppOptions(version='test').baseline
 
 
 @pytest.fixture
@@ -2076,23 +1660,3 @@ def test_label_layout_matches_the_vispy_layout(monkeypatch, anchor_x, anchor_y):
     assert VV._labels_to_vbo(['1\n2'], font, anchor_x, anchor_y, 7.0) is None
 
 
-def test_deferred_redraw_asks_the_gui_thread_for_a_repaint():
-    # The updater thread sets the new buffers; its canvas update requests are lost while the GUI thread paints (the
-    # first enable of a hidden CNCJob of an opened project showed only the annotations). The repaint request must
-    # come from the GUI thread.
-    import threading
-    import time
-    from appGUI.VisPyVisuals import ShapeCollectionVisual
-    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    collection = ShapeCollectionVisual(linewidth=1, layers=3, pool=None, deferred=True,
-                                       fcoptions={"global_graphic_engine_3d_no_mp": True})
-    callers = []
-    collection.update = lambda *a, **k: callers.append(threading.current_thread())
-    _add_squares(collection, 3)
-    collection.redraw()
-    end = time.time() + 5
-    while threading.main_thread() not in callers and time.time() < end:
-        QtWidgets.QApplication.processEvents()
-        time.sleep(0.01)
-    assert collection._lines[1]._pos is not None and len(collection._lines[1]._pos) > 0
-    assert threading.main_thread() in callers

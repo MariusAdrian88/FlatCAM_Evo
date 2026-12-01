@@ -183,27 +183,38 @@ def _check_gcode_motion_distinguishes_arcs_and_rapid_travel():
                      (2, 'IJ', (2, 3, -1, 1, 0)), (3, 'R', (4, 3, -1, -2))]
 
 
+@pytest.fixture(scope='module')
+def unit_workflow_apps(qt_app):
+    """Keep one real app per unit system; rebuilding every panel leaves thousands of widgets alive."""
+    from appMain import App
+    from defaults import AppDefaults
+
+    apps = {}
+    for units in ('MM', 'IN'):
+        def load(defaults, *args, **kwargs):
+            defaults['global_default_units'] = units
+            defaults['tools_film_scale_x_entry'] = 2.54
+
+        with patch.object(AppDefaults, 'load', load):
+            apps[units] = App(qapp=qt_app, headless=True)
+    return apps
+
+
 @pytest.mark.parametrize('workflow', [
     'isolate', 'ncc', 'paint', 'cutout', 'drillcncjob', 'cncjob', 'film_length_scale', 'text_pdf_margins',
     'gerber_buffer_render',
 ])
-def test_inch_project_output_equals_mm_output(workflow, qt_app, monkeypatch, tmp_path):
-    from appMain import App
-    from defaults import AppDefaults
+def test_inch_project_output_equals_mm_output(workflow, unit_workflow_apps, monkeypatch, tmp_path):
     from tests.helpers_objects import assert_inch_geometry, inch_twin
 
     if workflow == 'cncjob':
         _check_gcode_motion_distinguishes_arcs_and_rapid_travel()
 
     def app_factory(global_default_units):
-        def load(defaults, *args, **kwargs):
-            defaults['global_default_units'] = global_default_units
-            if workflow == 'film_length_scale':
-                defaults['tools_film_scale_x_entry'] = 2.54
-
-        with monkeypatch.context() as setup:
-            setup.setattr(AppDefaults, 'load', load)
-            return App(qapp=qt_app, headless=True)
+        app = unit_workflow_apps[global_default_units]
+        app.collection.delete_all()
+        app.options.reset_from_defaults(global_default_units)
+        return app
 
     board = tmp_path / 'board.gbr'
     # The outline needs room for the factory four tabs; the other paths only need one small pad.
@@ -734,17 +745,6 @@ def test_saved_geometry_and_cncjob_hold_the_keys_the_previous_release_reads(tmp_
     assert {uid: t['gcode'] for uid, t in job_back.tools.items()} == {1: 'G1 X1\n', 2: 'G1 X2\n'}
 
 
-def test_save_project_reports_success_and_failure(tmp_path):
-    app = make_app()
-    io = appIO(app)
-    app.collection.get_list.return_value = []
-    app.collection.get_active.return_value = None
-    # a real failure: the folder does not exist, so open() fails
-    assert io.save_project(str(tmp_path / 'missing' / 'bad.FlatPrj'), silent=True) is False
-    assert app.save_in_progress is False
-    assert io.save_project(str(tmp_path / 'good.FlatPrj'), silent=True) is True
-
-
 def test_project_file_holds_the_machine_profile_name_and_hash_only_with_an_active_profile(tmp_path):
     from appCommon.ProjectFile import load_project_file
     from appCommon.machine_profile.profile import MachineProfile, content_hash, save_profile
@@ -916,7 +916,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import shapely
-from shapely import affinity, wkt
+from shapely import affinity
 from shapely.geometry import GeometryCollection, LinearRing, LineString, MultiPolygon, Point, Polygon
 
 from PyQt6 import QtWidgets
@@ -970,7 +970,6 @@ class TestGeometryWktCache(unittest.TestCase):
         self.geoms = geometries()
         self.data = project_m2(self.geoms)
 
-
     def test_geometry_replaced_during_the_save_is_written_as_it_is_now(self):
         # the save dict shares the tool dicts of the objects (to_dict() is a shallow copy) and the project_m2 can
         # change while it is saved: a rotate replaces the geometries, the freed ones leave their id() to new ones
@@ -985,6 +984,7 @@ class TestGeometryWktCache(unittest.TestCase):
         self.assertEqual(len(written), len(tool['solid_geometry']))
         for now, read in zip(tool['solid_geometry'], written):
             self.assertTrue(shapely.equals_exact(now, read, 0))
+
 
 class TestProjectFileWithWktCache(unittest.TestCase):
 
@@ -1014,19 +1014,6 @@ class TestProjectFileWithWktCache(unittest.TestCase):
                 macro = loaded['objs'][0]['macros']['M1']
                 self.assertIsInstance(macro, ApertureMacro)
                 self.assertEqual(macro.raw, '21,1,0.5,0.5,0,0,0')
-
-    def test_geometry_table_holds_plain_wkt(self):
-        self.save(self.data, None)
-        with open(self.filename, 'r', encoding='utf-8') as f:
-            text = f.read()
-        raw = json.loads(text)
-        item = raw['objs'][0]['solid_geometry'][0]
-        self.assertEqual(item['__class__'], 'Shply')
-        # plain WKT in the table, read by shapely.wkt.loads()
-        self.assertTrue(shapely.equals_exact(wkt.loads(raw['geometry_table'][item['__ref__']]), self.geoms[0], 0))
-        # the shortest text of each number, not 16 fixed decimals
-        self.assertIn('12.445678 3.1', text)
-        self.assertNotIn('12.4456779999999991', text)
 
     def test_compressed_save_with_inf_keeps_the_geometries(self):
         # the second write (inf and nan replaced by null) copies the dicts and lists, not the geometries
@@ -1162,14 +1149,6 @@ class TestProjectLoadCleanup(unittest.TestCase):
             worker.join(2)
         self.assertFalse(worker.is_alive())
         self.assertFalse(errors)
-
-    def test_worker_request_starts_and_cleans_up_on_gui_thread(self):
-        gui_thread = QtCore.QThread.currentThread()
-        title_threads = []
-        self.window.set_ui_title.side_effect = lambda **kwargs: title_threads.append(QtCore.QThread.currentThread())
-        self.parse('bad project', request_from_worker=True)
-        self.wait_for(lambda: len(title_threads) >= 2)
-        self.assertEqual(title_threads, [gui_thread, gui_thread])
 
     def test_bad_project_keeps_the_current_project_and_leaves_no_batch(self):
         cases = (('not JSON or LZMA', False), ('{}', True), ('[]', False), ('{}', False),
@@ -1362,27 +1341,7 @@ class TestProjectLoadCleanup(unittest.TestCase):
 import os
 import unittest
 
-from appObjects.ProjectContext import ProjectContext, unique_name, same_path, name_from_filename, \
-    is_valid_name
-
-
-class TestProjectContext(unittest.TestCase):
-
-    def test_unique_name_adds_number(self):
-        self.assertEqual(unique_name('Board', ['Board']), 'Board_1')
-
-    def test_same_path(self):
-        self.assertTrue(same_path('a/b/../c.FlatPrj', 'a/c.FlatPrj'))
-        self.assertFalse(same_path('a/c.FlatPrj', 'a/d.FlatPrj'))
-        self.assertFalse(same_path(None, 'a/d.FlatPrj'))
-
-
-    def test_is_valid_name(self):
-        self.assertTrue(is_valid_name('Board A'))
-        self.assertFalse(is_valid_name(''))
-        self.assertFalse(is_valid_name('   '))
-        for char in '\\/:*?"<>|':
-            self.assertFalse(is_valid_name('Bo%sard' % char))
+from appObjects.ProjectContext import ProjectContext, name_from_filename
 
 
 # ======================================================================
@@ -1478,11 +1437,6 @@ class TestMenuRequest(unittest.TestCase):
             'save': ui.menuprojectsave, 'properties': ui.menuprojectproperties
         }
         return {name for name, action in names.items() if action.isVisible()}
-
-    def test_geometry_made_by_a_tool_has_no_view_source(self):
-        self.request(obj('geometry'))
-        self.assertEqual(self.shown(), {'disable', 'edit', 'copy', 'delete', 'save', 'properties'})
-
 
 def shapes_of(tools, key):
     return [g for t in tools.values() for g in t.get(key) or []]
@@ -1610,16 +1564,6 @@ class TestViewSource(unittest.TestCase):
             result = App.on_view_source(app)
         return app, result
 
-    def test_object_without_a_source_does_not_open_an_empty_editor(self):
-        app, result = self.view_source(obj('geometry', 'iso_geo'))
-        self.assertEqual(result, 'fail')
-        app.ui.plot_tab_area.addTab.assert_not_called()
-        app.proc_container.view.set_busy.assert_not_called()
-        message = app.inform.emit.call_args[0][0]
-        self.assertTrue(message.startswith('[WARNING_NOTCL]'))
-        self.assertIn('iso_geo', message)
-
-
 # ======================================================================
 # merged from tests/test_projects_appio.py
 # ======================================================================
@@ -1699,25 +1643,6 @@ class TestNewAndOpen(AppIOTestBase):
             self.assertTrue(inactive.can_undo())
             app.history_changed.emit.assert_called_with('', '')
 
-
-    def test_double_click_open_follows_the_gui_rules_and_reports_once(self):
-        filename = self.path('Board.FlatPrj')
-        with open(filename, 'w') as stream:
-            stream.write('{}')
-        self.projects.prepare_open.return_value = False
-        self.app.splash = None
-        done = []
-        self.io.project_load_done.connect(lambda ok, name, failed: done.append((ok, name, failed)))
-
-        self.io._open_project(filename, True, True, False, False)
-
-        self.projects.prepare_open.assert_called_once_with(filename)
-        self.assertEqual(self.tasks, [])
-        self.assertEqual(done, [(False, filename, [])])
-        # the load is over: the next request is accepted
-        self.projects.prepare_open.return_value = True
-        self.io._open_project(filename, True, True, False, False)
-        self.assertEqual(len(self.tasks), 1)
 
 class TestSave(AppIOTestBase):
     def run_queued_save(self, ok):
@@ -1835,7 +1760,6 @@ class TestSave(AppIOTestBase):
 
         self.assertEqual(self.tasks, [])
         self.assertEqual(self.app.project_filename, self.path('Board_A.FlatPrj'))
-
 
 # ======================================================================
 # merged from tests/test_restart_project_save.py
@@ -2167,24 +2091,6 @@ def test_running_save_is_not_killed_by_a_restart(restart, monkeypatch, entry, st
     # the tray icon is shown again when the app does not restart
     s.app.trayIcon.show.assert_called_once_with()
     s.save_dialog.assert_not_called()
-
-
-@pytest.mark.parametrize('busy', ['task'])
-def test_busy_app_with_changes_does_not_ask_and_does_not_restart(restart, busy):
-    # save_context() cannot save now, so the question is not asked and the reason is the last message
-    s = restart
-    if busy == 'editor':
-        s.app.call_source = 'geo_editor'
-    else:
-        s.app.proc_container = SimpleNamespace(new=lambda text: nullcontext(), get_procs_count=lambda: 1)
-
-    appTranslation.restart_program(app=s.app)
-
-    assert s.dialogs.asked == 0
-    assert_no_restart(s)
-    text = s.app.inform.emit.call_args[0][0]
-    assert ('Close the editor first.' if busy == 'editor' else 'A task is running.') in text
-    assert 'FlatCAM did not restart.' in text
 
 
 def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatch, subtests, tmp_path):

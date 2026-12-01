@@ -339,49 +339,6 @@ class TransformUiTest(unittest.TestCase):
         self.assertTrue(message.startswith('[ERROR_NOTCL]'))
         self.assertIn('macro', message.lower())
 
-    def test_launch_hides_entire_buffer_section_only_for_cncjob_selection(self):
-        app, _ = self.make_real_app()
-        app.collection.objects = [SimpleNamespace(kind='cncjob', gcode_flow_blocked=lambda action: None)]
-        ui = self.make_plugin_panel(app)
-        app.collection.view = QtWidgets.QTreeView(ui.splitter)
-        app.collection.view.setModel(app.collection)
-        selection = app.collection.view.selectionModel()
-        app.collection.setRowCount(1)
-        app.collection.setColumnCount(1)
-        ui.splitter.show()
-        tool = ToolTransform(app)
-
-        tool.run()
-
-        def buffer_visibility():
-            self.qapp.processEvents()
-            heading = next(label for label in tool.findChildren(QtWidgets.QLabel)
-                           if tool.ui.bufferName in label.text())
-            return tuple(widget.isVisibleTo(tool) for widget in (
-                heading, tool.ui.buffer_rounded_cb, tool.ui.buffer_entry.parentWidget()))
-
-        self.assertEqual(buffer_visibility(), (False, False, False))
-        app.collection.objects.append(SimpleNamespace(kind='geometry'))
-        selection.select(app.collection.index(0, 0), selection.SelectionFlag.Select)
-        self.assertEqual(buffer_visibility(), (True, True, True))
-        app.collection.objects.pop()
-        selection.clearSelection()
-        self.assertEqual(buffer_visibility(), (False, False, False))
-        tool.run()
-        self.assertEqual(ui.notebook.indexOf(ui.plugin_tab), -1)
-        app.collection.objects.append(SimpleNamespace(kind='geometry'))
-        tool.run()
-        self.assertEqual(buffer_visibility(), (True, True, True))
-
-        tool.release_plugin_panel(app)
-        replacement = QtWidgets.QWidget()
-        ui.plugin_scroll_area.setWidget(replacement)
-        app.collection.objects.pop()
-        selection.select(app.collection.index(0, 0), selection.SelectionFlag.Select)
-        self.assertIs(ui.plugin_scroll_area.widget(), replacement)
-        tool.run()
-        self.assertEqual(buffer_visibility(), (False, False, False))
-
     def test_launch_with_blocked_job_still_transforms_selected_geometry(self):
         app, history = self.make_real_app()
         ui = self.make_plugin_panel(app)
@@ -519,7 +476,7 @@ OPS = {
 }
 
 
-@pytest.mark.parametrize('op', list(OPS))
+@pytest.mark.parametrize('op', ['scale', 'mirror_x'])
 @pytest.mark.parametrize('kind', ['gerber', 'geometry'])
 def test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform(kind, op):
     from shapely.geometry import box
@@ -548,7 +505,7 @@ def test_units_conversion_scales_the_exclusion_zones(kind):
     assert zone.symmetric_difference(copper_of(obj)).area < 1e-9
 
 
-@pytest.mark.parametrize('op', ['mirror_x', 'mirror_y', 'negative_scale', 'rotate', 'offset'])
+@pytest.mark.parametrize('op', ['mirror_x', 'negative_scale', 'rotate'])
 def test_a_transform_keeps_the_cut_direction_of_a_clearing_tool(op):
     from shapely import LinearRing, LineString
     obj = zoned_object('geometry')

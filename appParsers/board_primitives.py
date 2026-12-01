@@ -200,15 +200,16 @@ class BoardPrimitives:
         exact = clipper_ops.boolean(parts, preserved, 'difference')
         if exact is None:
             return None
-        # the slivers go first: a sliver must not mark a feature as touching a region
+        # Drop slivers before growing them into exportable regions.
         exact = BoardPrimitives._without_grid_slivers(exact)
         if not exact:
             return []
-        # only the features that touch a region are shrunk: an isolated pad leaves no ring
-        touching = set(STRtree(preserved).query(exact, predicate='intersects')[1].tolist())
-        others = [solid for index, solid in enumerate(preserved) if index not in touching]
-        shrunk = [preserved[index] for index in sorted(touching)]
-        overlap = clipper_ops.difference_with_shrunk(parts, others, shrunk, OVERLAP)
+        # Grow the remaining regions, as in the GEOS path. Shrinking overlapping source features instead
+        # creates thousands of tiny pieces on dense boards. Clip the growth to the composed copper.
+        array = np.empty(len(exact), dtype=object)
+        array[:] = exact
+        grown = shapely.buffer(array, OVERLAP, join_style='mitre')
+        overlap = clipper_ops.boolean(grown, parts, 'intersection')
         if overlap is None:
             return None
         overlap = BoardPrimitives._without_grid_slivers(overlap)

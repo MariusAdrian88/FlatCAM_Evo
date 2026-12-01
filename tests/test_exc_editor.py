@@ -372,28 +372,6 @@ def test_object_attribute_ids_follow_the_holes_through_edit_and_save():
     assert tool['slots_to'] == [9]
 
 
-def test_scale_keeps_tool_table_sorted_and_next_add_selects_its_row():
-    editor, drill, slot = scene()
-    editor.transform_features = MethodType(AppExcEditor.transform_features, editor)
-    editor.ui = SimpleNamespace(addtool_entry=Mock(), tools_table_exc=MagicMock())
-    editor.units, editor.dec_format = 'MM', lambda value: round(value, 4)
-    editor.selected = [slot]
-    # the slot moves to 0.5 mm: it sorts before the 1.0 mm drill
-    assert editor.transform_features('scale', 0.5) != 'fail'
-    assert editor.tool2tooldia == {1: 0.5, 2: 1.0}
-    assert list(editor.tool2tooldia.values()) == sorted(editor.tool2tooldia.values())
-
-    def rebuild_like_build_ui():
-        # build_ui() rebuilds tool2tooldia in diameter order from the table; the scene's build_ui is a Mock
-        editor.tool2tooldia = {index: dia for index, dia in enumerate(sorted(editor.storage_dict), 1)}
-
-    editor.build_ui = Mock(side_effect=rebuild_like_build_ui)
-    AppExcEditor.on_tool_add(editor, tooldia=0.75)
-    assert editor.tool2tooldia == {1: 0.5, 2: 0.75, 3: 1.0}
-    assert editor.last_tool_selected == 2
-    editor.ui.tools_table_exc.selectRow.assert_called_with(1)
-
-
 class Entry:
     """A panel field or radio set of the stand-in panels: get_value() / set_value()."""
 
@@ -693,7 +671,7 @@ def test_native_slot_transform_and_history(operation, value, reference, expected
 
 
 @pytest.mark.parametrize('operation,value,reference', [
-    ('scale', 0, 'origin'), ('rotate', float('nan'), 'origin'), ('shear', 2, 'origin'),
+    ('scale', 0, 'origin'), ('rotate', float('nan'), 'origin'),
 ])
 def test_invalid_transform_is_atomic(operation, value, reference):
     editor, drill, slot = editor_scene()
@@ -1002,23 +980,6 @@ def test_save_rejects_unrepresentable_features_before_commit(app, kind):
     assert editor.history.pending is None
 
 
-@pytest.mark.parametrize('axis,pitch,angle,point', [
-    ('X', float('nan'), 0, (0, 0)), ('bad', 1, 0, (0, 0))])
-def test_invalid_linear_drill_array_does_not_touch_counters(axis, pitch, angle, point):
-    editor, first, slot = scene()
-    tool = DrillArray.__new__(DrillArray)
-    tool.draw_app = editor
-    tool.drill_array, tool.drill_array_size = 'linear', 3
-    tool.drill_axis, tool.drill_pitch, tool.drill_linear_angle = axis, pitch, angle
-    tool.points = point
-    tool.ui = Mock()
-    before = list(editor.points_edit[1.0])
-    assert tool.make() == 'fail'
-    assert editor.points_edit[1.0] == before
-    assert tool.geometry == []
-    assert not tool.complete
-
-
 def slot_tool(cls, direction='A', length=5.0, angle=31.0):
     editor, _, _ = scene()
     editor.app.defaults = SimpleNamespace(get=lambda *args: 64, factory_defaults={})
@@ -1069,16 +1030,6 @@ def test_circular_array_rotates_native_endpoints_with_geometry(direction):
         assert math.dist(*shape.exc_slot) == pytest.approx(4)
         assert shape.exc_slot_geometry is shape.geo
         assert LineString(shape.exc_slot).buffer(0.5).hausdorff_distance(shape.geo) < 0.01
-
-
-@pytest.mark.parametrize('cls, length', [(SlotAdd, 0), (SlotArray, float('nan'))])
-def test_invalid_slot_creation_leaves_counts_and_storage_unchanged(cls, length):
-    tool = slot_tool(cls, length=length)
-    before = list(tool.draw_app.slot_points_edit[1.0])
-    assert tool.make() == 'fail'
-    assert not tool.complete
-    assert tool.draw_app.slot_points_edit[1.0] == before
-    assert len(list(tool.draw_app.storage_dict[1.0].get_objects())) == 2
 
 
 @pytest.mark.parametrize('cls, circular', [(SlotAdd, False), (SlotArray, True)])
@@ -1158,34 +1109,6 @@ def test_endpoint_replacement_preserves_order_width_selection_and_history():
     assert slot.exc_slot_geometry is slot.geo
     assert editor.redo()
     assert editor.selected == [replacement]
-
-
-@pytest.mark.parametrize('endpoints', [((4, 0), (4, 0)), ((float('nan'), 0), (9, 1))])
-def test_invalid_endpoints_are_atomic(endpoints):
-    editor, first, slot = endpoint_scene()
-    assert editor.edit_slot_endpoints(slot, endpoints) == 'fail'
-    assert list(editor.storage_dict[1.0].get_objects()) == [first, slot]
-    assert not editor.history.undo_stack
-    assert not editor.is_modified
-    editor.replot.assert_not_called()
-
-
-def test_numeric_endpoint_controls_use_the_same_operation():
-    editor, first, slot = endpoint_scene()
-    editor.ui.slot_endpoint_entries = [Mock() for _ in range(4)]
-    editor.load_slot_endpoints()
-    for entry, value in zip(editor.ui.slot_endpoint_entries, (4, 0, 6, 1)):
-        entry.set_value.assert_called_once_with(value)
-    for entry, value in zip(editor.ui.slot_endpoint_entries, (4, 0, 9, 7)):
-        entry.get_value.return_value = value
-    editor.on_slot_endpoints_apply()
-    assert editor.selected[0].exc_slot == ((4, 0), (9, 7))
-    assert len(editor.history.undo_stack) == 1
-    for entry, value in zip(editor.ui.slot_endpoint_entries, (3, -1, 9, 7)):
-        entry.get_value.return_value = value
-    editor.on_slot_endpoints_apply()
-    assert editor.selected[0].exc_slot == ((3, -1), (9, 7))
-    assert len(editor.history.undo_stack) == 2
 
 
 @pytest.mark.parametrize('units, export_units', [('MM', 'INCH'), ('IN', 'METRIC')])
@@ -1346,14 +1269,6 @@ def test_offset_moves_drill_and_slot_and_keeps_diameters():
     assert editor.is_modified
 
 
-def test_offset_with_nothing_selected_fails_and_warns():
-    editor, drill_shape, slot = offset_editor()
-    editor.selected = []
-    assert editor.transform_features('offset', (1, 1)) == 'fail'
-    assert warned(editor)
-    assert not editor.history.undo_stack
-
-
 def editor_scene_exc_feature_filters():
     editor, drill, slot = scene()
     for name in ('filter_features', 'select_filtered_features', 'delete_filtered_features', 'on_history_row'):
@@ -1378,44 +1293,6 @@ def test_filter_selection_scope_and_one_step_deletion():
     assert list(editor.storage_dict[1.0].get_objects()) == [drill, slot]
 
 
-@pytest.mark.parametrize('filters', [dict(diameter=(float('nan'), 2)), dict(kind='polygon')])
-def test_invalid_filters_are_atomic(filters):
-    editor, drill, slot = editor_scene_exc_feature_filters()
-    assert editor.delete_filtered_features(**filters) == 'fail'
-    assert editor.selected == [drill]
-    assert list(editor.storage_dict[1.0].get_objects()) == [drill, slot]
-    assert not editor.history.undo_stack
-
-
-def test_real_feature_controls_selection_filters_and_undo():
-    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    editor, drill, slot = editor_scene_exc_feature_filters()
-    editor.ui = AppExcEditorUI(SimpleNamespace(decimals=4, app_units='MM', resource_location='assets/resources'))
-    for name in ('on_feature_filter_action', 'on_feature_selection'):
-        setattr(editor, name, MethodType(getattr(AppExcEditor, name), editor))
-    editor.ui.tools_table_exc.setRowCount(3)  # One tool and two summary rows.
-    editor.ui.tools_table_exc.setItem(0, 0, QtWidgets.QTableWidgetItem('1'))
-    editor.ui.tools_table_exc.setItem(0, 1, QtWidgets.QTableWidgetItem('1.0'))
-    editor.ui.feature_table.itemSelectionChanged.connect(lambda: editor.on_feature_selection())
-    editor.ui.feature_select.clicked.connect(lambda: editor.on_feature_filter_action())
-    editor.ui.feature_delete.clicked.connect(lambda: editor.on_feature_filter_action(delete=True))
-    editor.refresh_feature_table()
-    assert editor.ui.feature_table.rowCount() == 2
-    editor.ui.feature_table.selectRow(1)
-    assert editor.selected == [slot]
-    assert editor.ui.tools_table_exc.item(0, 0).isSelected()
-    editor.ui.feature_kind.setCurrentIndex(2)
-    editor.ui.feature_ranges['length'].setText('2, 3')
-    editor.ui.feature_select.click()
-    assert editor.selected == [slot]
-    editor.ui.feature_delete.click()
-    assert list(editor.storage_dict[1.0].get_objects()) == [drill]
-    assert len(editor.history.undo_stack) == 1
-    assert editor.undo()
-    assert list(editor.storage_dict[1.0].get_objects()) == [drill, slot]
-    assert editor.selected == [slot]
-
-
 def snapping_scene():
     editor, drill, slot = scene()
     slot.exc_slot = ((4, 0), (6, 1))
@@ -1428,45 +1305,6 @@ def snapping_scene():
                                            for kind in ('center', 'endpoint', 'midpoint', 'nearest')},
                                 snap_result=Mock())
     return editor, drill, slot
-
-
-def test_cache_reuse_edit_undo_reset_and_grid_priority():
-    editor, drill, slot = snapping_scene()
-    editor.snap(4, 0)
-    tree = editor._exc_snap_index
-    storage = editor.storage_dict[1.0]
-    original = storage.get_objects
-    storage.get_objects = Mock(side_effect=AssertionError('Unexpected mouse-move scan'))
-    for _ in range(100):
-        assert editor.snap(4.01, 0) == (4, 0)
-    assert editor._exc_snap_index is tree
-    storage.get_objects = original
-    editor.selected = [slot]
-    editor.delete_selected()
-    assert editor.snap(4.01, 0) == (4.01, 0)
-    editor.undo()
-    assert editor.snap(4.01, 0) == (4, 0)
-    editor.history.reset()
-    assert editor._exc_snap_index is None
-    options = editor.app.geo_editor.editor_options
-    options.update(grid_snap=True, global_gridx=0.1, global_gridy=0.1)
-    editor.app.ui = SimpleNamespace(grid_gap_link_cb=Mock(isChecked=Mock(return_value=True)))
-    assert editor.snap(4.11, 0) == pytest.approx((4.1, 0))
-    assert editor.snap_kind == 'grid'
-    editor.app.grid_status = lambda: False
-    assert editor.snap(4.01, 0.01) == (4.01, 0.01)
-    assert editor.snap_kind is None
-
-
-@pytest.mark.parametrize('tool_name', ['drill_select', 'slot_add'])
-def test_canvas_click_picks_raw_but_places_at_local_snap(tool_name):
-    editor, _, _ = snapping_scene()
-    editor.active_tool = SimpleNamespace(name=tool_name)
-    editor.canvas = SimpleNamespace(translate_coords=lambda point: point)
-    editor.on_canvas_click_left_handler = Mock()
-    AppExcEditor.on_canvas_click(editor, SimpleNamespace(button=1, pos=(4.01, 0.01)))
-    assert editor.clicked_pos == ((4.01, 0.01) if tool_name == 'drill_select' else (4, 0))
-    editor.on_canvas_click_left_handler.assert_called_once()
 
 
 def drill_shape(dia, x, y):

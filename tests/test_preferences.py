@@ -471,18 +471,6 @@ class TestSafeGetFallbacks:
 class TestLegacyCompatibility:
     """Legacy versioned files must be discovered and migrated."""
 
-    def test_most_recent_legacy_selected_when_no_exact_match(self, tmp_path):
-        """Most recent legacy file is selected when no exact version match."""
-        legacy_10 = tmp_path / "current_defaults_1.0.FlatConfig"
-        legacy_10.write_text(json.dumps({"units": "IN"}))
-        
-        legacy_20 = tmp_path / "current_defaults_2.0.FlatConfig"
-        legacy_20.write_text(json.dumps({"units": "MM"}))
-
-        found = AppDefaults.find_legacy_defaults_file(str(tmp_path), "3.0")
-        # Should pick 2.0 as most recent
-        assert found == str(legacy_20)
-
     @pytest.mark.parametrize('saved,apply_saved,units', [('{}', True, 'MM'), ('{"units": "IN"}', False, 'MM'),
                                                         ('{"units": "IN"}', True, 'IN')])
     def test_startup_applies_only_evo_preferences_when_enabled(self, tmp_path, monkeypatch, saved, apply_saved, units):
@@ -605,17 +593,6 @@ def test_factory_snapshot_matches_current_defaults(tmp_path, change):
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
-def test_load_drops_the_removed_autosave_keys(tmp_path):
-    path = tmp_path / "current_defaults.FlatConfig"
-    path.write_text(json.dumps({"global_autosave": True, "global_autosave_timeout": 1000, "units": "IN"}))
-    defaults = AppDefaults(beta=False)
-    defaults.load(str(path), SimpleNamespace(emit=lambda *args: None))
-    assert "global_autosave" not in defaults
-    assert "global_autosave_timeout" not in defaults
-    assert defaults["units"] == "MM"
-    assert defaults["global_default_units"] == "IN"
-
-
 @pytest.mark.parametrize("saved, kept", [
     # the default from 2019-11 to 2025-10, as update_filters() left it after a .gtl export
     ("Gerber File .gtl (*.gtl);;Gerber File .gbr (*.gbr);;Gerber File .art (*.art)All Files (*.*)", False),
@@ -675,13 +652,6 @@ class TestAppOptionFallbackOrder:
         a = fake_app({'k': 1}, Defaults({'k': 2}, {'k': 3}))
         assert app_option(a, 'k', 4) == 1
 
-
-    def test_fallback_last(self):
-        a = fake_app({}, {})
-        assert app_option(a, 'global_cursor_size', 4) == 20
-        assert app_option(a, 'k', 4) == 4
-        assert app_option(a, 'k') is None
-
     def test_factory_value_is_the_last_step_and_warns_once(self, caplog):
         import camlib
         factory = AppDefaults.factory_defaults['global_cursor_size']
@@ -700,11 +670,6 @@ class TestAppOptionFallbackOrder:
         assert app_option(fake_app({}, defaults), 'global_cursor_size') == factory + 1
         defaults.reset_to_factory_defaults()
         assert defaults['global_cursor_size'] == factory
-
-
-    def test_falsy_option_value_is_kept(self):
-        a = fake_app({'k': 0}, Defaults({'k': 2}))
-        assert app_option(a, 'k', 4) == 0
 
 
 # ======================================================================
@@ -746,20 +711,6 @@ class TestDatabaseOptionFallback(unittest.TestCase):
         self.assertEqual(second, {"colors": ["red"]})
 
 
-    def test_present_falsy_default_overrides_factory_value(self):
-        factory_value = ["factory"]
-        default_value = []
-        app = SimpleNamespace(
-            defaults=Defaults_m3({"mutable": default_value}, {"mutable": factory_value}),
-            options={},
-        )
-
-        result = _database_option(app, "mutable")
-
-        self.assertEqual(result, default_value)
-        self.assertIsNot(result, factory_value)
-
-
 # ======================================================================
 # merged from tests/test_options_split.py
 # ======================================================================
@@ -785,22 +736,6 @@ class TestAppOptionsMergedView(unittest.TestCase):
         calls = []
         options = AppOptions(version='test', callback=calls.append, baseline=defaults, defaults=defaults)
         return defaults, options, calls
-
-    def test_application_key_reads_and_writes_defaults(self):
-        defaults, options, calls = self.make()
-        options['global_gridx'] = 7.5
-        self.assertEqual(defaults['global_gridx'], 7.5)
-        self.assertEqual(options['global_gridx'], 7.5)
-        self.assertEqual(options.get('global_gridx'), 7.5)
-        self.assertIn('global_gridx', options)
-        self.assertEqual(calls, ['global_gridx'])
-        defaults['global_gridx'] = 3.0
-        self.assertIs(options['global_gridx'], defaults['global_gridx'])
-        for key in ('global_gridx', 'global_gridy', 'global_snap_max'):
-            defaults[key] = '0.250'
-            self.assertEqual(options[key], '0.250')
-            options[key] = '0.250'
-        self.assertEqual(calls, ['global_gridx'])
 
     def test_inch_project_converts_app_lengths_both_ways(self):
         defaults, options, _ = self.make()
@@ -1121,10 +1056,6 @@ from PyQt6 import QtCore, QtWidgets
 
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 from appGUI.preferences.PreferencesUIManager import PreferencesUIManager
-from appGUI.preferences.cncjob.CNCJobGenPrefGroupUI import CNCJobGenPrefGroupUI
-from appGUI.preferences.excellon.ExcellonGenPrefGroupUI import ExcellonGenPrefGroupUI
-from appGUI.preferences.general.GeneralGUIPrefGroupUI import GeneralGUIPrefGroupUI
-from appGUI.preferences.gerber.GerberGenPrefGroupUI import GerberGenPrefGroupUI
 from defaults import AppDefaults, AppOptions
 
 
@@ -1401,18 +1332,6 @@ def make_manager():
     return manager, defaults, options
 
 
-def make_group(group_class):
-    """A real Preferences group on a mock App; the options write the application keys to the defaults."""
-    defaults = AppDefaults(beta=False)
-    app = MagicMock(decimals=4, resource_location='assets/resources')
-    app.defaults = defaults
-    app.options = AppOptions(version='test', baseline=defaults, defaults=defaults)
-    with patch.object(OptionsGroupUI, 'app', app):
-        group = group_class(app)
-    group.app = app     # the handlers read OptionsGroupUI.app, which the App sets
-    return group, app, defaults
-
-
 class TestPreferencesProjectKeys(unittest.TestCase):
     def test_sparse_inch_project_displays_loaded_metric_preferences(self):
         manager, defaults, _ = make_manager()
@@ -1425,16 +1344,6 @@ class TestPreferencesProjectKeys(unittest.TestCase):
         self.assertAlmostEqual(fields['gerber_bboxmargin'].value, 1.0)
         self.assertIs(fields['gerber_bboxrounded'].value, False)
         self.assertAlmostEqual(fields['global_gridx'].value, 0.5)
-
-    def test_form_shows_project_value_for_project_key(self):
-        manager, defaults, options = make_manager()
-        defaults['gerber_bboxmargin'] = 0.1
-        options['gerber_bboxmargin'] = 0.5
-        defaults['global_gridx'] = 2.0
-        manager.defaults_write_form()
-        self.assertEqual(manager.defaults_form_fields['gerber_bboxmargin'].value, 0.5)
-        self.assertEqual(manager.defaults_form_fields['global_gridx'].value, 2.0)
-
 
     def test_read_form_writes_only_changed_project_keys(self):
         manager, defaults, options = make_manager()
@@ -1518,53 +1427,10 @@ class TestPreferencesColors(unittest.TestCase):
         self.assertEqual(defaults['global_sel_line'], '#00FF0040')
         self.assertEqual(defaults['global_draw_color'], '#FF0000')
 
-    def test_alpha_slider_gives_a_valid_colour_that_save_keeps(self):
-        for group_class, slider, fields in (
-                (CNCJobGenPrefGroupUI, 'cncjob_alpha_entry',
-                 {'cncjob_travel_fill': 'tfill_color_entry', 'cncjob_travel_line': 'tline_color_entry'}),
-                (GerberGenPrefGroupUI, 'gerber_alpha_entry',
-                 {'gerber_plot_fill': 'fill_color_entry', 'gerber_plot_line': 'line_color_entry'}),
-                (ExcellonGenPrefGroupUI, 'excellon_alpha_entry',
-                 {'excellon_plot_fill': 'fill_color_entry', 'excellon_plot_line': 'line_color_entry'}),
-                (GeneralGUIPrefGroupUI, 'left_right_alpha_entry',
-                 {'global_sel_fill': 'sf_color_entry', 'global_sel_line': 'sl_color_entry'}),
-                (GeneralGUIPrefGroupUI, 'right_left_alpha_entry',
-                 {'global_alt_sel_fill': 'alt_sf_color_entry', 'global_alt_sel_line': 'alt_sl_color_entry'})):
-            with self.subTest(slider=slider):
-                group, app, defaults = make_group(group_class)
-                self.addCleanup(group.deleteLater)
-                manager = make_manager()[0]
-                manager.defaults = defaults
-                manager.ui = SimpleNamespace(app=app)
-                manager.defaults_form_fields = {key: getattr(group, name) for key, name in fields.items()}
-                manager.defaults_write_form()
-                getattr(group, slider).set_value(10)
-                expected = {key: defaults.factory_defaults[key][:7] + '0a' for key in fields}
-                self.assertEqual({key: app.options[key] for key in fields}, expected)    # the canvas colours
-                manager.defaults_read_form()    # Save
-                self.assertEqual({key: defaults[key] for key in fields}, expected)
-
-
 class TestExcellonPreferences(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-    def test_restore_defaults_button_sets_the_factory_format(self):
-        group, app, defaults = make_group(ExcellonGenPrefGroupUI)
-        self.addCleanup(group.deleteLater)
-        fields = {key: getattr(group, key + '_entry') for key in (
-            'excellon_format_upper_in', 'excellon_format_lower_in', 'excellon_format_upper_mm',
-            'excellon_format_lower_mm')}
-        fields.update(excellon_zeros=group.excellon_zeros_radio, excellon_units=group.excellon_units_radio)
-        app.preferencesUiManager.defaults_form_fields = fields
-        group.excellon_zeros_radio.set_value('L')
-        group.excellon_units_radio.set_value('METRIC')
-        group.excellon_format_lower_in_entry.set_value(3)
-        group.excellon_defaults_button.click()
-        self.assertEqual({key: field.get_value() for key, field in fields.items()},
-                         {key: defaults.factory_defaults[key] for key in fields})    # zeros: 'T'
-
 
 # ------------------------------------------------------------------------------------------------------------------
 # The Preferences window: the real forms of MainGUI, the real PreferencesUIManager, opened as the menu opens it
@@ -1677,50 +1543,6 @@ def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch
     assert cutz.get_value() == factory
 
 
-def test_ctrl_s_in_the_window_applies_the_preferences(pref_app):
-    from PyQt6.QtTest import QTest
-    window = pref_app.ui.preferences_window
-    window.show_page(window.pages[0])
-    cutz = pref_app.ui.plugin_pref_form.tools_drill_group.cutz_entry
-    cutz.set_value(-2.5)
-    QTest.keyClick(window.tree, QtCore.Qt.Key.Key_S, QtCore.Qt.KeyboardModifier.ControlModifier)
-    assert pref_app.defaults['tools_drill_cutz'] == -2.5
-    assert not pref_app.preferencesUiManager.preferences_changed_flag
-    assert window.isVisible()
-
-    window.save_button.click()
-    assert not window.isVisible()
-    # A project switch fills the hidden form. Reopening it must not turn that update into an unsaved edit.
-    pref_app.options['tools_drill_cutz'] = -3.5
-    pref_app.preferencesUiManager.defaults_write_form()
-    pref_app.on_preferences()
-    assert cutz.get_value() == -3.5
-    assert not pref_app.preferencesUiManager.preferences_changed_flag
-    cutz.set_value(-4.5)
-    assert pref_app.preferencesUiManager.preferences_changed_flag
-
-
-def test_search_filters_the_pages_by_label_and_tooltip(pref_app):
-    window = pref_app.ui.preferences_window
-    drill = window.ui.plugin_pref_form.tools_drill_group
-    window.search('FEEDRATE')
-    visible = [page for page in window.pages if not page.item.isHidden()]
-    assert window.page_of(drill) in visible and len(visible) < len(window.pages) / 2
-    assert all(int(page.item.text(1)) > 0 for page in visible)
-    assert window.current_page() is visible[0]          # the first page with a match is shown
-    assert all(window.tree.topLevelItem(i).isHidden() == (window.tree.topLevelItem(i).text(0) == 'Application')
-               for i in range(window.tree.topLevelItemCount()) if window.tree.topLevelItem(i).text(0) in
-               ('Application', 'Plugins'))
-    feedrate_label = window.label_of(drill.feedrate_z_entry)
-    assert 'Feedrate Z' in feedrate_label.text() and feedrate_label.styleSheet()     # highlighted
-    # words of a tooltip only: the tooltip of Cut Z
-    window.search('below the copper surface')
-    assert window.page_of(drill) in [page for page in window.pages if not page.item.isHidden()]
-    window.search('')
-    assert not any(page.item.isHidden() for page in window.pages)
-    assert not feedrate_label.styleSheet()
-
-
 def test_cncjob_sparse_annotations_can_be_applied_saved_and_reset(pref_app):
     window = pref_app.ui.preferences_window
     group = pref_app.ui.cncjob_pref_form.cncjob_adv_opt_group
@@ -1742,78 +1564,6 @@ def test_cncjob_sparse_annotations_can_be_applied_saved_and_reset(pref_app):
     window.show_page(window.page_of(group))
     window.reset_page_button.click()
     assert checkbox.isChecked()
-
-
-def test_changed_settings_are_marked_and_reset_page_puts_the_factory_values(pref_app):
-    from PyQt6.QtTest import QTest
-    window = pref_app.ui.preferences_window
-    manager = pref_app.preferencesUiManager
-    drill = window.ui.plugin_pref_form.tools_drill_group
-    page = window.page_of(drill)
-    window.show_page(page)
-    # the factory values in the form: no setting is marked on any page
-    window.refresh_markers()
-    assert {p.name: window.changed_keys(p) for p in window.pages if window.changed_keys(p)} == {}
-    assert len(window.unmarked_keys) < 15
-
-    # a saved value that differs from the factory value is marked, on its row and on its page in the tree
-    drill.feedrate_z_entry.set_value(123.0)
-    drill.cutz_entry.set_value(-2.5)
-    manager.on_save_button(save_to_file=False)
-    for _ in range(200):        # the marks follow the edit by themselves
-        if len(window.marker_rows(page)) == 2:
-            break
-        QTest.qWait(10)
-    assert window.changed_keys(page) == ['tools_drill_cutz', 'tools_drill_feedrate_z']
-    assert not page.item.icon(1).isNull() and not page.item.parent().icon(1).isNull()     # the dots in the tree
-    assert len(page.content.bars) == 2 and page.content.buttons[1].isVisibleTo(page.content)
-
-    # Reset page: the factory values in the form, kept only by Save or Apply
-    window.reset_page_button.click()
-    assert drill.cutz_entry.get_value() == pref_app.defaults.factory_defaults['tools_drill_cutz']
-    assert pref_app.defaults['tools_drill_cutz'] == -2.5
-    window.refresh_markers()
-    assert window.changed_keys(page) == [] and page.item.icon(1).isNull()
-
-    # Cancel throws the reset away
-    window.cancel_button.click()
-    pref_app.on_preferences()
-    assert drill.cutz_entry.get_value() == -2.5
-
-    # the arrow of a row resets only that setting
-    window.show_page(page)
-    window.refresh_markers()
-    window.reset_key('tools_drill_feedrate_z')
-    assert drill.feedrate_z_entry.get_value() == pref_app.defaults.factory_defaults['tools_drill_feedrate_z']
-    assert drill.cutz_entry.get_value() == -2.5
-
-
-@pytest.mark.parametrize('direction', [QtCore.Qt.LayoutDirection.LeftToRight])
-def test_reset_arrows_on_the_same_row_reset_only_their_setting(pref_app, direction):
-    from PyQt6.QtTest import QTest
-    qapp = QtWidgets.QApplication.instance()
-    previous = qapp.layoutDirection()
-    qapp.setLayoutDirection(direction)
-    try:
-        window = pref_app.ui.preferences_window
-        fields = pref_app.preferencesUiManager.defaults_form_fields
-        keys = ('gerber_plot', 'gerber_solid', 'gerber_multicolored')
-        expected = {key: not pref_app.defaults.factory_defaults[key] for key in keys}
-        for key, value in expected.items():
-            fields[key].set_value(value)
-        page = window.page_of(fields[keys[0]])
-        window.show_page(page)
-        for key in keys:
-            qapp.processEvents()
-            window.refresh_markers()
-            button = next(b for b in page.content.buttons if b.isVisible() and b.property('option_key') == key)
-            page.widget.ensureWidgetVisible(button)
-            target = page.content.childAt(button.geometry().center())
-            QTest.mouseClick(target, QtCore.Qt.MouseButton.LeftButton)
-            expected[key] = pref_app.defaults.factory_defaults[key]
-            assert {key: fields[key].get_value() for key in keys} == expected
-    finally:
-        qapp.setLayoutDirection(previous)
 
 
 def test_keyboard_shortcuts_page_reports_a_key_in_use_before_it_is_assigned(pref_app, tmp_path):

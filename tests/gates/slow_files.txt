@@ -28,3 +28,23 @@ tests/ecut/test_ecut_settings_sender.py  # 7 s
 tests/test_grbl_toolchange.py  # 6 s
 tests/test_ortools.py  # old test_ortools_optimizer.py (5.6 s)
 tests/test_gerber_follow_ops.py  # 4.6 s
+
+# 2026-12-01: measured file totals from 8-worker gate runs (including setup and teardown)
+tests/test_project.py  # 32.1 s (was 323.2 s before reusing the MM/IN apps)
+tests/test_clearing_golden.py  # 45.4 s (was 59.3 s before sharing identical Tcl results)
+tests/test_milled_check.py  # 46.1 s
+tests/test_target3001.py  # 37.4 s
+tests/test_object_workflow.py  # 27.5 s
+tests/test_preferences.py  # 22.6 s
+tests/ecut/test_ecut_dialog_home_labels.py  # 13.7 s
+tests/test_pcb_viewer.py  # 13.5 s
+tests/test_language.py  # 13.4 s
+tests/test_easyeda_pro_parser.py  # 12.6 s
+tests/ecut/test_ecut_feed_hold.py  # 11.9 s
+tests/test_clearing_engine.py  # 11.2 s
+tests/test_tools_database.py  # 10.6 s
+tests/test_grbl_sender_construct.py  # 10.1 s
+tests/ecut/test_ecut_hardware_tabs.py  # 9.7 s
+tests/test_editor_common.py  # 9.6 s
+tests/ecut/test_ecut_program_control.py  # 9.1 s
+tests/test_compare.py  # 8.7 s

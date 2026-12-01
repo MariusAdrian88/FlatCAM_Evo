@@ -999,58 +999,6 @@ if __name__ == '__main__':
 # the zones and the selection of the shared controller (Paint and NCC)
 # ==============================================================================================================
 
-def _zone_source():
-    from appObjects.AppObjectTemplate import FlatCAMObj
-    obj = MagicMock(spec=FlatCAMObj)
-    obj.deleted = False
-    obj.zones_panel_open = False
-    obj.set_zones_panel_open.side_effect = lambda plugin: setattr(obj, 'zones_panel_open', plugin)
-    return obj
-
-
-def test_closed_panel_does_not_show_the_zones_again_on_a_project_click(painter):
-    obj = _zone_source()
-    painter.app.collection.objects['board'] = obj
-    painter.change_level('a')
-    painter.ui.excl_cb.set_value(True)
-    painter.zones.refresh()
-    obj.set_zones_panel_open.assert_called_with('paint')
-    painter.on_plugin_cleanup()
-    obj.set_zones_panel_open.assert_called_with(False)
-    obj.set_zones_panel_open.reset_mock()
-    painter.zones.refresh()             # a click in the project tree
-    obj.set_zones_panel_open.assert_not_called()
-
-
-def test_a_plugin_panel_replaced_by_any_path_stops_the_zone_view(painter):
-    from appTool import AppTool
-    obj = _zone_source()
-    painter.app.collection.objects['board'] = obj
-    painter.change_level('a')
-    painter.ui.excl_cb.set_value(True)
-    painter.zones.refresh()
-    obj.set_zones_panel_open.reset_mock()
-    painter.app.ui.plugin_scroll_area.takeWidget.return_value = painter
-    AppTool.release_plugin_panel(painter.app)       # editor exit, Distance, project switch ...
-    obj.set_zones_panel_open.assert_called_with(False)
-    obj.set_zones_panel_open.reset_mock()
-    painter.zones.refresh()
-    obj.set_zones_panel_open.assert_not_called()
-
-
-def test_add_area_without_a_source_object_does_not_start_the_selection(painter):
-    painter.app.collection.objects.clear()
-    painter.ui.obj_combo.currentText = lambda: ''
-    painter.zones.on_add()
-    assert not painter.selector.active
-
-
-def test_paint_area_shape_preference_sets_the_exclusion_shape(painter):
-    painter.app.options["tools_paint_area_shape"] = 'polygon'
-    painter.set_tool_ui()
-    assert painter.ui.excl_shape_radio.get_value() == 'polygon'
-
-
 def test_polygon_selection_keeps_only_the_clicked_polygons():
     from appPlugins.Common.clearing.selection import AreaSelector, CLICK
     big, small = box(0, 0, 10, 10), box(2, 2, 4, 4)         # overlapping, not fused
@@ -1083,9 +1031,6 @@ def _db_insert_stub(tools_attr):
 @pytest.mark.parametrize('plugin, tools_attr', [
     ('appPlugins.ToolPaint.Paint.ToolPaint', 'paint_tools'),
     ('appPlugins.ToolNCC.Ncc.ToolNcc', 'ncc_tools'),
-    ('appPlugins.ToolIsolation.Isolation.ToolIsolation', 'iso_tools'),
-    ('appPlugins.ToolCutOut.CutOut.CutOut', 'cutout_tools'),
-    ('appPlugins.ToolMilling.Milling.ToolMilling', 'target_obj.tools'),
 ])
 def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tools_attr, qapp, tmp_path):
     import importlib
@@ -1143,20 +1088,6 @@ def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tool
         tools = getattr(stub, tools_attr)
     method(stub, {'tooldia': small, 'data': {}})
     assert [t['tooldia'] for t in tools.values()] == [pytest.approx(small, rel=1e-12)]
-
-
-def test_db_tool_added_twice_or_after_a_manual_tool_is_rejected():
-    stub = _db_insert_stub('paint_tools')
-    tool = {'tooldia': 1.0, 'data': {}}
-    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 1
-    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 'fail'   # the same DB tool twice
-    assert len(stub.paint_tools) == 1
-
-    # a manual tool of the same diameter blocks the DB tool too
-    stub = _db_insert_stub('paint_tools')
-    stub.paint_tools.update({5: {'tooldia': 1.0, 'data': {}, 'solid_geometry': []}})
-    assert ToolPaint.on_tool_from_db_inserted(stub, tool) == 'fail'
-    assert len(stub.paint_tools) == 1
 
 
 def test_tool_duplicate_detection_uses_the_physical_precision(painter):

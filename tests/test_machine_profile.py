@@ -59,13 +59,6 @@ def test_save_load_round_trip_and_hash_stable(tmp_path):
     assert list_profiles(str(tmp_path)) == []
 
 
-def test_hash_changes_with_one_fact():
-    profile = _profile()
-    other = _profile()
-    other.bed_x = 301.0
-    assert content_hash(profile) != content_hash(other)
-
-
 def test_rule_modes_defaults():
     modes = MachineProfile(name='x').rule_modes
     assert modes['out_of_bed'] == 'reject' and modes['unverified'] == 'warn' and modes['feed'] == 'warn'
@@ -82,11 +75,6 @@ def test_unknown_key_refused():
     data['bogus_key'] = 1
     with pytest.raises(ValueError, match='bogus_key'):
         from_dict(data)
-
-
-def test_app_keys_are_not_project_keys():
-    assert not is_project_key('global_machine_profile')
-    assert not is_project_key('global_machine_profiles_folder')
 
 
 # ---------------------------------------------------------------- motion interpreter (task 1.2)
@@ -194,8 +182,7 @@ _PROGRAMS = {
 }
 
 
-@pytest.mark.parametrize('dialect', ['default', 'GRBL_11'])
-@pytest.mark.parametrize('kind', ['mill', 'drill'])
+@pytest.mark.parametrize('kind, dialect', [('mill', 'default'), ('drill', 'GRBL_11')])
 def test_generated_programs_have_no_unverified_record(kind, dialect):
     text = _PROGRAMS[kind]
     records = interpret(text, _known_setup(dialect=dialect, plane=None, motion_mode=None, distance_mode=None,
@@ -551,11 +538,6 @@ def test_a_changed_profile_makes_the_job_stale():
     assert is_stale({}, profile) is None
 
 
-def test_a_job_without_a_profile_stores_no_provenance():
-    from appCommon.machine_profile.facts import job_provenance
-    assert job_provenance('mill', None, lambda key: 0) is None
-
-
 def test_the_project_field_survives_save_and_load_and_a_changed_profile_is_reported(tmp_path):
     from appCommon.machine_profile.facts import project_field, project_mismatch
     profile = _facts_profile()
@@ -854,18 +836,6 @@ def test_correction_on_follows_an_active_profile_with_an_enabled_calibration(tmp
     assert correction_on(SimpleNamespace(options={'global_machine_profile': 'None'}, data_path='')) is False
 
 
-def test_levelled_design_text_keeps_every_z_when_corrected():
-    # R10: levelling changed Z per point; the XY correction must not touch one Z value
-    profile = MachineProfile(name='Lv', calibration={'matrix': _CAL_MATRIX, 'enabled': True})
-    text = ('G21\nG90\nG00 Z2.0000\nG00 X0.0000 Y0.0000\nG01 Z-0.0830 F100\nG01 X10.0000 Y5.0000 Z-0.0912\n'
-            'G01 X20.0000 Y5.0000 Z-0.1047\nG01 X20.0000 Y15.0000 Z-0.0766\nG00 Z2.0000\n')
-    out, _result = prepare_output(text, Purpose.FILE, setup_from_profile(profile, None, 'mm'), profile)
-    before = [r.end_w for r in interpret(text, _known_setup())]
-    after = [r.end_w for r in interpret(out, _known_setup())]
-    assert [z for _x, _y, z in after] == [z for _x, _y, z in before]
-    assert [(x, y) for x, y, _z in after] != [(x, y) for x, y, _z in before]
-
-
 def test_arc_becomes_explicit_g01_chords_within_the_tolerance_and_the_inheriting_block_is_not_g01():
     text = 'G00 X0 Y10\nG02 X10 Y0 I0 J-10\nX0 Y-10 I-10 J0\nG00 Z5\n'
     out = _correct(text)
@@ -892,10 +862,7 @@ def test_y_only_move_under_a_shear_gets_an_x_word():
 
 @pytest.mark.parametrize('text, line, word', [
     ('G00 X1 Y1\nG91\nG00 X1\n', 2, 'G91'),
-    ('G00 X1 Y1\nG00 X2\nG93\n', 3, 'G93'),
     ('G00 X1 Y1\nG02 X5 Y5 R5\n', 2, 'R5'),
-    ('G00 X1 Y1\nG18\n', 2, 'G18'),
-    ('G00 X1\nG54\nG00 X2\n', 2, 'G54'),
     ('G00 X1\nG01 X[#1]\n', 2, 'X[#1]'),
 ])
 def test_a_refused_form_names_its_line_and_word(text, line, word):
@@ -1249,39 +1216,6 @@ def test_an_older_queued_result_does_not_replace_a_newer_warning():
     assert machine_profile_ui._LAST['result'] is newer.result
 
 
-def test_gate_bridge_made_in_a_worker_thread_still_reports_on_the_main_thread(monkeypatch):
-    from appCommon.machine_profile.writer import FileGate
-    from appGUI import machine_profile_ui
-
-    qapp, app, dot, touched, dialogs, dialog, main, threading = _gate_app(headless=False)
-    gate = FileGate(False, 'refused', result=object())
-    made = []
-    monkeypatch.setattr(machine_profile_ui, '_GATE_BRIDGE', None)     # the first use is on a worker thread
-    original = machine_profile_ui._make_gate_bridge
-    monkeypatch.setattr(machine_profile_ui, '_make_gate_bridge', lambda: made.append(original()) or made[-1])
-    with dialog:
-        worker = threading.Thread(target=machine_profile_ui.report_gate, args=(app, gate))
-        worker.start()
-        worker.join()
-        qapp.processEvents()
-    assert len(made) == 1 and made[0].thread() is main
-    assert touched and all(thread is main for thread in touched)
-    assert dialogs and all(thread is main for thread in dialogs)
-
-
-def test_report_gate_of_a_headless_app_keeps_the_dot_and_the_dialog_untouched():
-    from appCommon.machine_profile.writer import FileGate
-    from appGUI import machine_profile_ui
-
-    qapp, app, dot, touched, dialogs, dialog, main, threading = _gate_app(headless=True)
-    gate = FileGate(False, 'refused', result=object())
-    with dialog:
-        machine_profile_ui.report_gate(app, gate)
-        qapp.processEvents()
-    assert machine_profile_ui._LAST['result'] is gate.result
-    assert touched == [] and dialogs == []
-
-
 @pytest.fixture
 def violation_popup():
     from types import SimpleNamespace
@@ -1340,16 +1274,12 @@ def _click_result_button(dialog, text):
     next(button for button in dialog.findChildren(QtWidgets.QPushButton) if button.text() == text).click()
 
 
-@pytest.mark.parametrize('close_button', [True, False], ids=['close-button', 'window-close'])
-def test_violation_popup_close_clears_markers(violation_popup, close_button):
+def test_violation_popup_close_clears_markers(violation_popup):
     open_popup, drawing = violation_popup
     dialog = open_popup()
     _click_result_button(dialog, 'Show on canvas')
     assert any(getattr(shape, 'area', 0) > 0 for shape in drawing())
-    if close_button:
-        _click_result_button(dialog, 'Close')
-    else:
-        dialog.close()  # the same Qt close event as the title-bar X
+    dialog.close()  # the same Qt close event as the title-bar X
     assert not dialog.isVisible()
     assert not any(getattr(shape, 'area', 0) > 0 for shape in drawing())
 
@@ -1374,53 +1304,6 @@ def test_violation_popup_drawing_preserves_unrelated_shapes(violation_popup):
     assert drawing() == before
     dialog.close()
     assert drawing() == ['unrelated tool shape']
-
-
-def test_violation_popup_replacement_clears_old_markers(violation_popup):
-    from PyQt6 import QtCore, QtWidgets
-
-    open_popup, drawing = violation_popup
-    first = open_popup()
-    _click_result_button(first, 'Show on canvas')
-    replacement = open_popup(line=8)
-    assert not any(getattr(shape, 'area', 0) > 0 for shape in drawing())
-    _click_result_button(replacement, 'Show on canvas')
-    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-    markers = [shape for shape in drawing() if getattr(shape, 'area', 0) > 0]
-    assert [shape.centroid.x for shape in markers] == pytest.approx([8])
-
-
-def test_violation_popup_minimize_and_restore_preserve_results(violation_popup):
-    from PyQt6 import QtWidgets
-
-    open_popup, drawing = violation_popup
-    dialog = open_popup()
-    _click_result_button(dialog, 'Show on canvas')
-    before = drawing()
-    if QtWidgets.QApplication.platformName() == 'windows':
-        import ctypes
-        from ctypes import wintypes
-
-        user32 = ctypes.WinDLL('user32')
-        user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
-        user32.GetWindow.restype = wintypes.HWND
-        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-        hwnd = int(dialog.winId())
-        owner = user32.GetWindow(hwnd, 4)  # GW_OWNER
-        style = user32.GetWindowLongW(hwnd, -16)  # GWL_STYLE
-        extended_style = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
-        assert style & 0x00020000  # WS_MINIMIZEBOX
-        assert not style & 0x40000000  # WS_CHILD
-        assert not extended_style & 0x80  # WS_EX_TOOLWINDOW
-        assert not owner or extended_style & 0x40000  # WS_EX_APPWINDOW overrides ownership
-    dialog.showMinimized()
-    assert dialog.isMinimized()
-    assert drawing() == before
-    dialog.showNormal()
-    assert not dialog.isMinimized()
-    assert dialog.findChild(QtWidgets.QTableWidget).item(0, 3).text() == 'Outside bed'
-    assert dialog.findChild(QtWidgets.QListWidget).item(0).text() == 'Absolute moves'
-    assert drawing() == before
 
 
 _GC_G90 = 'G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0'

@@ -800,7 +800,12 @@ class WelcomeDialog(QtWidgets.QDialog):
         # Use the application theme without inheriting the Welcome dialog's styling.
         menu = QtWidgets.QMenu()
         open_folder = menu.addAction(QtGui.QIcon(self.app.resource_location + '/folder32_bis.png'), _('Open folder'))
-        if menu.exec(self.recent_list.viewport().mapToGlobal(pos)) != open_folder:
+        copy_link = menu.addAction(QtGui.QIcon(self.app.resource_location + '/copy.png'), _('Copy link'))
+        action = menu.exec(self.recent_list.viewport().mapToGlobal(pos))
+        if action == copy_link:
+            QtWidgets.QApplication.clipboard().setText(folder)
+            return
+        if action != open_folder:
             return
         if not os.path.isdir(folder):
             self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (_('Folder no longer available.'), folder))

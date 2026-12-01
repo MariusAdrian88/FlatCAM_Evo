@@ -737,28 +737,43 @@ PAINT_CASES = {
 CASES = {**NCC_CASES, **PAINT_CASES}
 
 
+@pytest.fixture(scope='module')
+def ncc_tcl_results(boards, qapp, tmp_path_factory):
+    """The golden and GUI/Tcl comparisons share the same unchanged Tcl inputs and output snapshots."""
+    @functools.cache
+    def run(job):
+        plugin, (region, forbidden) = ncc_case_tcl(boards, qapp, tmp_path_factory.mktemp('ncc-tcl'), job)
+        try:
+            output = plugin.result()
+            return tools_snapshot(output), metrics_of(output, region, forbidden)
+        finally:
+            plugin.close()
+
+    return run
+
+
 @pytest.mark.parametrize('case', list(CASES))
-def test_clearing_golden(case, boards, qapp, tmp_path):
-    plugin, (region, forbidden) = CASES[case](boards, qapp, tmp_path)
-    try:
-        output = plugin.result()
-        tools = tools_snapshot(output)
-        assert tools, 'the run made no tool'
-        metrics = metrics_of(output, region, forbidden)
-    finally:
-        plugin.close()
+def test_clearing_golden(case, boards, qapp, tmp_path, ncc_tcl_results):
+    if case.startswith('ncc_tcl_'):
+        tools, metrics = ncc_tcl_results(case.removeprefix('ncc_tcl_'))
+    else:
+        plugin, (region, forbidden) = CASES[case](boards, qapp, tmp_path)
+        try:
+            output = plugin.result()
+            tools = tools_snapshot(output)
+            metrics = metrics_of(output, region, forbidden)
+        finally:
+            plugin.close()
+    assert tools, 'the run made no tool'
     check_golden(case, tools, metrics)
 
 
 @pytest.mark.parametrize('job', list(TCL_JOBS))
-def test_ncc_tcl_gives_the_paths_of_the_gui_for_the_same_inputs(job, boards, qapp, tmp_path):
+def test_ncc_tcl_gives_the_paths_of_the_gui_for_the_same_inputs(job, boards, qapp, tmp_path, ncc_tcl_results):
     """Tcl and the GUI run one generation path: the same settings give the same tools and paths."""
     spec = TCL_JOBS[job]
-    plugin, __ = ncc_case_tcl(boards, qapp, tmp_path / 'tcl', job)
-    try:
-        tcl = [(t['dia'], t['paths'], t['markers']) for t in tools_snapshot(plugin.result())]
-    finally:
-        plugin.close()
+    tools, _ = ncc_tcl_results(job)
+    tcl = [(t['dia'], t['paths'], t['markers']) for t in tools]
     rows = {dia: spec['row'] for dia in spec['dias']}
     plugin = Plugin(qapp, tmp_path / 'gui', 'ncc', boards['crop'], spec['dias'], tool_data=rows)
     try:

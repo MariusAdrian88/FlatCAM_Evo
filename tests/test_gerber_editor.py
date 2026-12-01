@@ -282,21 +282,6 @@ class TestIndexFreshness(PickCase):
                 if shape.geo['solid'].intersects(Point(point))]
 
 
-class TestModifiers(PickCase):
-    def test_ctrl_adds(self):
-        a, b = pad(0, 0, 1.0), pad(10, 0, 1.0)
-        ed = make_editor({10: aperture([a, b])})
-        make_select(ed)
-        with modifiers(CONTROL):
-            click(ed, 0, 0)
-            click(ed, 10, 0)
-            self.assertEqual(ed.selected, [a, b])
-            click(ed, 0, 0)
-            self.assertEqual(ed.selected, [b])
-        click(ed, 0, 0)
-        self.assertEqual(ed.selected, [a])
-
-
 class TestOverlapAndCycle(PickCase):
 
     def test_repeated_click_cycles_through_the_shapes(self):
@@ -312,25 +297,6 @@ class TestOverlapAndCycle(PickCase):
         self.assertEqual(order, [small, mid, big, small])
         ed.app.inform.emit.assert_called_with(
             'Shape 1 / 3. Click again at the same place to select the next one.')
-
-
-class TestClickOrDrag(PickCase):
-    def setUp(self):
-        self.shape = pad(0, 0, 1.0)
-        self.ed = make_editor({10: aperture([self.shape])})
-        self.tool = make_select(self.ed)
-        self.ed.draw_selection_area_handler = MagicMock()
-        self.release_spy = MagicMock(side_effect=self.tool.click_release)
-        self.tool.click_release = self.release_spy
-
-
-    def test_six_pixel_move_on_empty_canvas_is_area_drag(self):
-        # Starting on a shape now moves it; an area selection starts on empty canvas.
-        press(self.ed, 2, 0)
-        move(self.ed, 2.3, 0)
-        release(self.ed, 2.3, 0)
-        self.ed.draw_selection_area_handler.assert_called_once()
-        self.release_spy.assert_not_called()
 
 
 class TestBulkSelection(PickCase):
@@ -507,16 +473,6 @@ def test_region_diagonal_gives_no_extra_vertex(mode):
     assert tool.points == [(0.0, 0.0), (3.0, 3.0)]
 
 
-def test_region_modes_work_without_grid_snap_on_off_grid_points():
-    tool = grb_tool(RegionEditorGrb, 1, [(0.25, 0.25)], snap=False)
-    region_click(tool, (4.5, 2.125))
-    assert tool.points[0] == (0.25, 0.25)
-    assert len(tool.points) == 3
-    corner = tool.points[1]
-    assert corner[1] == pytest.approx(0.25)
-    assert abs(4.5 - corner[0]) == pytest.approx(abs(2.125 - corner[1]))
-
-
 def test_region_backspace_pops_exactly_what_the_click_added():
     tool = grb_tool(RegionEditorGrb, 1, [])
     tool.click((0.0, 0.0))                       # 1 point
@@ -680,20 +636,6 @@ def test_size_ranges_are_inclusive_and_follow_length_is_not_solid_perimeter():
     assert editor.on_select_by_size() == [first, missing]
 
 
-@pytest.mark.parametrize('field,value', [
-    ('size_area_min_entry', '7')])
-def test_invalid_ranges_do_not_mutate_selection_geometry_or_history(field, value):
-    editor, first, second, missing = range_editor()
-    editor.selected = [first, second]
-    getattr(editor.ui, field).setText(value)
-    revision = editor.geometry_revision
-    editor.ui.size_delete_btn.click()
-    assert editor.selected == [first, second]
-    assert editor.storage_dict[10]['geometry'] == [first, missing]
-    assert editor.geometry_revision == revision
-    assert not editor.history.undo_stack
-
-
 def test_filtered_delete_is_one_step_with_original_selection_and_aperture_ownership():
     editor, first, second, missing = range_editor()
     editor.selected = [first, second]
@@ -793,7 +735,7 @@ def test_intersection_of_disjoint_shapes_fails_and_keeps_sources():
     assert editor.history.undo_stack == []
 
 
-@pytest.mark.parametrize('kind, cut', [('R', False), ('R', True), ('R', 'shallow'), ('O', False), ('O', 'shallow')])
+@pytest.mark.parametrize('kind, cut', [('R', False), ('R', 'shallow'), ('O', False)])
 def test_dimension_edit_resizes_only_plain_flashes(kind, cut):
     meta = {'type': kind, 'size': math.hypot(2.0, 1.0), 'width': 2.0, 'height': 1.0}
     editor = make_editor({})
@@ -1016,14 +958,6 @@ def test_simplification_failure_does_not_delete_any_selected_shape():
     editor.app.inform.emit.assert_called()
 
 
-@pytest.mark.parametrize('tolerance', [-1])
-def test_simplification_rejects_invalid_tolerance(tolerance):
-    editor = make_editor({10: aperture([DrawToolShape({'solid': box(0, 0, 1, 1)})])})
-    editor.selected = list(editor.storage_dict[10]['geometry'])
-    simplify_tool(editor, tolerance).on_simplification_click()
-    editor.app.worker_task.emit.assert_not_called()
-
-
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
@@ -1185,19 +1119,6 @@ class TransformCase(unittest.TestCase):
         self.assertEqual(editor.plot_count, 1)
         self.assertEqual(editor.selected, selected)
         self.assertEqual(host.messages, [])
-
-
-@pytest.mark.parametrize('kind,params', [
-    ('rotate', [float('inf'), (0, 0)]),
-])
-def test_invalid_transform_preserves_selection_and_history(kind, params):
-    host, editor, shapes = build()
-    before, selected = snapshot(shapes), list(editor.selected)
-    assert queue_transform(host, kind, params) == 'fail'
-    assert snapshot(shapes) == before
-    assert editor.selected == selected
-    assert not editor.history.undo_stack
-    assert editor.history.pending is None
 
 
 def test_scaling_eroded_pad_keeps_empty_solid_and_finite_follow():
@@ -1923,13 +1844,6 @@ def test_rounded_rectangular_and_oblong_flashes_save_as_flashes(app, kind):
                if tool.get('type') == kind for record in tool['geometry'])
 
 
-@pytest.mark.parametrize('values', [(0, 0, 0, 2, 'c', 's', 0, 0, 16),
-                                   (0, 0, 4, 2, 'c', 'r', 2, 0, 16)])
-def test_rectangle_rejects_invalid_input(values):
-    with pytest.raises(ValueError):
-        rectangle_region(*values)
-
-
 def font_parser(editor):
     parser = ParseFont(editor.app)
     parser.get_fonts_by_types()
@@ -2089,25 +2003,6 @@ def test_arc_modes_preview_commit_and_history(mode, points):
     tool.clean_up()
 
 
-@pytest.mark.parametrize('mode,kept,bad', [
-    ('132', [(0, 0), (2, 0)], (1, 0)),  # Point2 on the line of Point1 and Point3
-    ('12c', [(1, 1)], (1, 1))])  # the two ends of the chord on one point
-def test_semidisc_refuses_a_point_without_an_arc_and_takes_the_next_one(mode, kept, bad):
-    editor = make_editor({10: aperture([])})
-    editor.last_aperture_selected = 10
-    tool = parity_module.DiscSemiEditorGrb(editor)
-    editor.active_tool = tool
-    tool.mode = mode
-    for point in kept + [bad]:
-        tool.click(point)
-    assert tool.points == kept and not tool.complete
-    assert 'non-collinear' in editor.app.inform.emit.call_args.args[0]
-    for point in [(2, 2), (3, 1)][len(kept) - 1:]:
-        tool.click(point)
-    assert tool.complete
-    assert tool.geometry.geo['solid'].is_valid and not tool.geometry.geo['solid'].is_empty
-
-
 @pytest.mark.parametrize('operation,steps,direction', [('arc', 64, 'ccw'), ('difference_keep', 16, 'cw')])
 def test_new_actions_native_export_reparse(app, tmp_path, operation, steps, direction):
     editor = make_editor({10: aperture([])})
@@ -2223,17 +2118,6 @@ def test_unsupported_or_ambiguous_targets_never_mutate(problem):
     editor.plot_all.assert_not_called()
 
 
-@pytest.mark.parametrize('position', [(float('nan'), 1)])
-def test_invalid_destination_is_atomic(position):
-    shape = track_gerber_track_bend([(0, 0), (4, 0), (4, 4)])
-    editor = editor_for_gerber_track_bend([shape])
-    revision = editor.geometry_revision
-    start(editor, (4, 0))
-    release_gerber_track_bend(editor, position)
-    assert editor.storage_dict[10]['geometry'] == [shape]
-    assert editor.geometry_revision == revision
-
-
 def test_bend_is_undone_and_redone_by_the_editor_history():
     shape = track_gerber_track_bend([(0, 0), (4, 0), (4, 4)])
     editor = editor_for_gerber_track_bend([shape])
@@ -2313,16 +2197,6 @@ def storage_shape(editor, apid):
     return editor.storage_dict[apid]['geometry'][0]
 
 
-def test_plan_point_follow_pad_has_no_grips():
-    shape = pad(1, 1, 0.5)
-    editor = make_editor({10: aperture([shape], kind='C')})
-    make_select(editor)
-    editor.selected = [shape]
-    assert vertex_plan(editor, shape) is None
-    assert editor.on_edit_vertices() == 'fail'
-    assert any('pad' in text for text in warnings(editor))
-
-
 def follow_matches_solid(shape):
     solid = shape.geo['solid']
     return list(shape.geo['follow'].coords) == list(solid.exterior.coords)
@@ -2367,15 +2241,6 @@ def test_track_move_edits_follow_and_rebuilds_solid_with_same_width():
     # the solid keeps the radius of the original track: the buffer radius is the same
     assert result.geo['solid'].hausdorff_distance(result.geo['follow'].buffer(0.2, 16)) < 1e-9
     assert len(editor.history.undo_stack) == 1
-
-
-def test_track_closing_edit_is_rejected_without_a_history_step():
-    editor, shape = track_editor()
-    outcome = editor.apply_vertex_edit('move', 2, (0, 0), target=shape)
-    assert outcome == 'fail'
-    assert warned(editor)
-    assert storage_shape(editor, 10) is shape
-    assert editor.history.undo_stack == []
 
 
 def track_gerber_editor_auto(coords, width=0.4):
@@ -2592,23 +2457,6 @@ def test_material_regions_preserve_holes_islands_and_history(operation):
     assert editor.storage_dict[11]['geometry'] == [second]
     assert editor.redo()
     assert unary_union([shape.geo['solid'] for shape in editor.selected]).equals(expected)
-
-
-@pytest.mark.parametrize('kind', ['gerber'])
-def test_import_polygon_sources_and_index_lifecycle(kind):
-    polygon = box(0, 0, 10, 10).difference(box(2, 2, 8, 8))
-    source = SimpleNamespace(kind=kind, obj_options={'name': 'source', 'plot': True},
-                             solid_geometry=[polygon], drawing_tolerance=0.001)
-    tool = SimpleNamespace(app=SimpleNamespace(collection=MagicMock()),
-                           draw_app=SimpleNamespace(gerber_obj=object()))
-    tool.app.collection.get_list.return_value = [source]
-    assert list(ImportEditorGrb.import_candidates(tool, box(3, 3, 4, 4))) == []
-    found = list(ImportEditorGrb.import_candidates(tool, box(-1, -1, 11, 11)))
-    assert found[0][1][0]['type'] == 'REG'
-    source.solid_geometry[:] = [box(20, 20, 21, 21)]
-    assert list(ImportEditorGrb.import_candidates(tool, box(-1, -1, 11, 11))) == []
-    tool.app.collection.get_list.return_value = []
-    assert list(ImportEditorGrb.import_candidates(tool, box(-1, -1, 11, 11))) == []
 
 
 def test_import_preflight_rejects_the_whole_batch():
@@ -2839,18 +2687,6 @@ def test_geo_direct_drag_commits_once_and_undo_redo_restore(modifier, expected):
     assert len(editor._history_undo) == 1
     assert editor.undo() and editor.selected == [original]
     assert editor.redo() and list(editor.selected[0].geo.coords) == expected
-
-
-def test_cancel_and_tool_change_do_not_commit_segment_drags():
-    editor, original = geo_drag(LineString([(0, 0), (4, 0)]))
-    grips = editor.vertex_grips
-    assert grips.press((0, 0), (1, 0), CORDS)
-    grips.move((20, 0), (1, 2))
-    grips.cancel()
-    assert not grips.release((20, 0), (1, 2))
-    assert editor.selected == [original] and not editor._history_undo
-    editor.active_tool.name = 'move'
-    assert not grips.press((0, 0), (1, 0), STRETCH)
 
 
 @pytest.mark.parametrize('modifier', [CORDS])

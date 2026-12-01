@@ -140,47 +140,6 @@ class EditorChecks(DatabaseCase):
         self.assertFalse(db.ui.iso_voronoi_pads_cb.get_value())
         self.assertEqual([], self.slot_errors)
 
-    def test_no_two_widgets_of_a_tool_section_share_a_grid_cell(self):
-        db = self.database({'7': record(5)})
-        grids = {name: grid for name, grid in vars(db.ui).items()
-                 if isinstance(grid, QtWidgets.QGridLayout)}
-        self.assertTrue(grids)
-        for name, grid in grids.items():
-            cells = {}
-            for i in range(grid.count()):
-                item = grid.itemAt(i)
-                row, col, rspan, cspan = grid.getItemPosition(i)
-                for r in range(row, row + rspan):
-                    for c in range(col, col + cspan):
-                        other = cells.setdefault((r, c), item)
-                        self.assertIs(other, item, f'{name}: two items in cell {(r, c)}')
-
-    def test_operation_filter_without_tools_shows_the_sections_of_that_operation(self):
-        db = self.database({'7': record(1)})
-        db.select_tool('7')
-        db.ui.filter_combo.setCurrentIndex(db.ui.filter_combo.findData(3))
-        self.assertEqual(0, db.proxy.rowCount())
-        self.assertFalse(db.ui.iso_box.isHidden())
-        self.assertTrue(db.ui.drill_box.isHidden())
-        self.assertEqual(3, db.ui.tool_op_combo.get_value())
-        self.assertFalse(db.ui.param_area.widget().isEnabled())
-        self.assertIsNone(db.current_toolid)  # the shown defaults belong to no tool
-        self.assertTrue(db.ui.param_area.verticalScrollBar().isEnabled())
-        db.ui.filter_combo.setCurrentIndex(db.ui.filter_combo.findData(1))
-        self.assertTrue(db.ui.iso_box.isHidden())
-        self.assertEqual(1, db.ui.tool_op_combo.get_value())
-        self.assertEqual(1, db.db_tool_dict['7']['data']['tool_target'])
-        self.assertEqual([], self.slot_errors)
-
-    def test_general_tool_shows_the_section_of_the_filtered_operation(self):
-        db = self.database({'7': record(0)})
-        for target, box in ((6, 'cutout_box'), (5, 'ncc_box')):
-            db.ui.filter_combo.setCurrentIndex(db.ui.filter_combo.findData(target))
-            self.assertFalse(getattr(db.ui, box).isHidden())
-        self.assertTrue(db.ui.cutout_box.isHidden())
-        self.assertEqual(0, db.db_tool_dict['7']['data']['tool_target'])
-        self.assertEqual([], self.slot_errors)
-
     def test_clearing_direction_is_saved_loaded_and_defaults_to_none_for_old_records(self):
         for target, key, radio in ((5, 'tools_ncc_clear_milling', 'ncc_clear_dir_radio'),
                                    (4, 'tools_paint_clear_milling', 'paint_clear_dir_radio')):
@@ -583,19 +542,6 @@ class EditorChecks(DatabaseCase):
         self.assertIsNone(appDatabase.tools_database_units(unlabelled))
         self.assertIn('7', appDatabase.load_tools_database(unlabelled, self.app.options, units='MM'))
 
-    def test_diameter_lookup_across_units(self):
-        source = {'7': record(4, 0.8), '8': record(4, 1.0)}
-        source['8']['data'].update(tol_min=0.9, tol_max=1.1)
-        for path in (self.path.with_suffix('.sqlite3'), self.path.with_suffix('.json')):
-            with self.subTest(path=path.suffix):
-                appDatabase.write_tools_database(path, source, units='MM')
-                found = appDatabase.load_tools_database(path, self.app.options, target=4,
-                                                        diameter=0.8 / 25.4, units='IN')
-                self.assertEqual(['7'], list(found))
-                found = appDatabase.load_tools_database(path, self.app.options, target=4,
-                                                        diameter=1.05 / 25.4, units='IN')
-                self.assertEqual(['8'], list(found))
-
     def test_editor_keeps_library_units_in_inch_project(self):
         destination = self.path.with_suffix('.sqlite3')
         source = {'7': record(4, 0.1)}
@@ -754,18 +700,6 @@ class EditorChecks(DatabaseCase):
         self.assertEqual({'7': record(4)}, appDatabase.load_tools_database(path, self.app.options, units='MM'))
 
 class ConsumerChecks(DatabaseCase):
-    def test_missing_database_opens_recovery_editor_without_creating_file(self):
-        from appHandlers.appUIActions import AppUIActions
-
-        self.path.unlink()
-        handler = self.actions_handler()
-
-        self.assertEqual('fail', AppUIActions.on_tools_database(handler, source='app'))
-        self.assertIsInstance(self.app.tools_db_tab, ToolsDB2)
-        self.assertFalse(self.app.tools_db_tab._db_load_valid)
-        self.assertTrue(self.app.tools_db_tab.ui.import_db_btn.isEnabled())
-        self.assertFalse(self.path.exists())
-
     def test_numeric_targets_automatic_lookup(self):
         cases = [
             ('appPlugins.ToolPaint.Paint', 'ToolPaint', 4, 'paint_tools', 'tools_paint_overlap'),

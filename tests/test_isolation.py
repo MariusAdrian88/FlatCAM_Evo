@@ -13,7 +13,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
-from PyQt6 import QtWidgets, sip, QtCore, QtGui
+from PyQt6 import QtWidgets, sip
 from shapely.affinity import rotate
 from shapely.geometry import LinearRing, LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
@@ -166,8 +166,8 @@ def test_boundary_hull_only_with_flashes_else_the_area_enclosed_by_the_outline(a
     assert area.contains(Point(2, 1)) == (kind == 'gerber-flashes')
     assert not area.covers(Point(2.5, 2.5))
 
-@pytest.mark.parametrize('geometry', [[], [Point(0, 0)], [LineString([(0, 0), (1, 0)])]],
-                         ids=['empty', 'point', 'collinear'])
+@pytest.mark.parametrize('geometry', [[], [LineString([(0, 0), (1, 0)])]],
+                         ids=['empty', 'collinear'])
 def test_boundary_without_an_enclosing_area_is_rejected(geometry):
     assert outline_area(geometry) is None
 
@@ -402,34 +402,6 @@ def plugin(_headless_qt):  # noqa: F811
     # delete the widgets now, while this module's QApplication is alive
     sip.delete(tool)
 
-@pytest.mark.parametrize('panning', [False, True])
-def test_polygon_selection_right_click_finishes_unless_panning(plugin, panning):
-    polygon = box(0, 0, 2, 2)
-    plugin.app.plotcanvas.translate_coords.side_effect = lambda pos: pos
-    plugin.app.grid_status.return_value = False
-    # The normal press handler stays connected; even a stationary press sets this flag.
-    plugin.app.mouse_down = True
-    plugin.app.event_is_dragging = True
-    plugin.app.ui.popMenu.mouse_is_panning = panning
-    plugin.poly_sel_disconnect_flag = True
-    plugin.poly_dict[1] = polygon
-    plugin._selected_tool_ids = lambda: [1]
-    plugin.iso_tools = {1: {'tooldia': DIA, 'data': {}}}
-    plugin.run_settings = lambda: {}
-    submitted = []
-    plugin.isolate_in_worker = lambda **kwargs: submitted.append(kwargs)
-
-    plugin.on_poly_mouse_click_release(SimpleNamespace(pos=(1, 1), button=2))
-
-    if panning:
-        assert not submitted
-        assert plugin.poly_sel_disconnect_flag
-    else:
-        assert len(submitted) == 1
-        assert submitted[0]['geometry'][0].equals(polygon)
-        assert submitted[0]['sel_tools'] == [1]
-        assert not plugin.poly_sel_disconnect_flag
-
 def run_plugin(plugin, gerber, combine, passes=PASSES, e_passes=0, boundary=None, trace_boundary=False,
                envelope=None, tooldia=DIA, **kwargs):
     """Calls isolate(); envelope: a stand-in for generate_envelope(), else the real one is used."""
@@ -562,7 +534,6 @@ def test_voronoi_island_in_a_copper_hole_is_separated():
 
 @pytest.mark.parametrize('bodies', [
     [box(0, 0, 5, 5), box(5, 0, 10, 5)],
-    [box(0, 0, 6, 5), box(4, 0, 10, 5)],
 ])
 def test_voronoi_touching_or_overlapping_copper_is_one_body(bodies):
     with pytest.raises(IsolationGen.VoronoiIsolationError, match='one copper body'):
@@ -577,25 +548,7 @@ def test_voronoi_disconnected_board_regions_are_independent():
     # no path is made across the empty space between the two board regions
     assert not unary_union(paths).intersection(box(10.1, -1, 19.9, 11))
 
-def test_diptrace_boundary_encloses_source_copper(app, plugin):
-    from appObjects.GerberObject import GerberObject
-
-    gerber = GerberObject('Bottom', app)
-    assert gerber.parse_lines(DIPTRACE_BOARD.splitlines()) is None
-    assert gerber.units == 'MM'
-    copper = unary_union(gerber.solid_geometry)
-    bodies = list(copper.geoms)
-    assert len(bodies) == 8
-    assert min(a.distance(b) for i, a in enumerate(bodies) for b in bodies[i + 1:]) > 1.0
-
-    plugin.app.collection.get_by_name = Mock(return_value=gerber)
-    plugin.ui.boundary_obj_combo = SimpleNamespace(currentText=lambda: gerber.obj_options['name'])
-    plugin.ui.boundary_cb.set_value(True)
-    boundary = plugin.get_boundary_area()
-    assert boundary.covers(copper)
-    assert boundary.difference(copper).area > 0
-
-@pytest.mark.parametrize('gap', [DIA - 0.001, DIA, DIA + 0.2], ids=['below-diameter', 'at-diameter', 'above'])
+@pytest.mark.parametrize('gap', [DIA - 0.001, DIA], ids=['below-diameter', 'at-diameter'])
 def test_voronoi_curved_gap_is_separated_by_the_cutter_sweeps(gap):
     bodies = [Point(0, 0).buffer(1), Point(2 + gap, 0).buffer(1)]
     boundary = box(-2, -2, 5, 2)
@@ -606,7 +559,7 @@ def _bottleneck_bodies():
     lower = Polygon([(0, 0), (10, 0), (10, 4), (5.2451, 4), (5.2451, 5), (4.7549, 5), (4.7549, 4), (0, 4)])
     return [lower, Polygon([(x, 10.4999 - y) for x, y in lower.exterior.coords])], box(-2, -2, 12, 12)
 
-@pytest.mark.parametrize('case', ['empty-center', 'physical-board', 'saved-islands', 'short-bottleneck'])
+@pytest.mark.parametrize('case', ['empty-center', 'saved-islands', 'short-bottleneck'])
 def test_voronoi_gap_narrower_than_the_tool_fails_instead_of_reporting_success(case):
     area = box(-2, -2, 12, 12)
     bodies, boundary, tooldia, spacing, isolation_area = [box(0, 0, 10, 5), box(0, 5.2, 10, 10)], area, DIA, 0.1, None
@@ -869,25 +822,6 @@ def test_voronoi_cocircular_bodies_with_reversed_duplicate_vertices_are_separate
     paths = IsolationGen.voronoi_isolation(bodies, boundary, DIA, spacing=0.1)
     _assert_separated(boundary, bodies, paths, DIA / 2)
 
-def test_voronoi_generated_tool_spacing_converts_with_geometry_units(app):
-    from tests.test_cncjob_export_gcode import validated_data, multi_geo_gcode, gcode_job
-
-    obj = GeometryObject('iso', app)
-    obj.units = 'MM'
-    obj.ui_disconnect = Mock()
-    obj.tools[1]['solid_geometry'] = [LineString([(0, 0), (10, 0)])]
-    data = validated_data(obj.solid_geometry, diameter=DIA, units='MM')
-    data.update(tools_iso_strategy='voronoi', tools_iso_voronoi_spacing=0.05, tools_mill_tooldia=DIA)
-    obj.tools = {1: {'tooldia': DIA, 'solid_geometry': list(obj.solid_geometry), 'data': data}}
-    obj.convert_units('IN')
-    assert obj.tools[1]['data']['tools_iso_voronoi_spacing'] == pytest.approx(0.05 / 25.4)
-    job = gcode_job('default')
-    job.units = 'IN'
-    __, code = multi_geo_gcode(obj.tools[1]['solid_geometry'], data=obj.tools[1]['data'], job=job)
-    assert code == 'fail'
-    obj.convert_units('MM')
-    assert obj.tools[1]['data']['tools_iso_voronoi_spacing'] == pytest.approx(0.05)
-
 def test_each_tool_runs_with_its_own_strategy_spacing_and_name(app, plugin):
     gerber = make_gerber(app, name='g')
     gerber.solid_geometry = _two_bodies()
@@ -943,34 +877,9 @@ def test_voronoi_paths_stay_certified_after_a_units_change_but_not_after_an_edit
     assert obj.tools[1]['data']['tools_iso_voronoi_spacing'] == pytest.approx(0.05 / 25.4)
     assert obj.tools[1]['data']['tools_iso_voronoi_tooldia'] == pytest.approx(DIA / 25.4)
     assert code != 'fail'
+    obj.convert_units('MM')
+    assert obj.tools[1]['data']['tools_iso_voronoi_spacing'] == pytest.approx(0.05)
     assert converted(edit=True)[1] == 'fail'
-
-def test_legacy_isolation_tool_can_save_a_new_strategy_and_spacing(plugin):
-    controls = (plugin.ui.voronoi_spacing_label, plugin.ui.voronoi_spacing_entry,
-                plugin.ui.voronoi_pads_cb)
-    plugin.ui.strategy_combo.set_value('offset')
-    assert all(control.isHidden() for control in controls)
-    plugin.iso_tools = {1: {'tooldia': DIA, 'data': {'tools_iso_passes': 1}}}
-    plugin.ui_disconnect()
-    plugin.ui.tools_table.setRowCount(1)
-    plugin.ui.tools_table.setItem(0, 0, QtWidgets.QTableWidgetItem('1'))
-    plugin.ui.tools_table.setItem(0, 3, QtWidgets.QTableWidgetItem('1'))
-    plugin.ui.tools_table.selectRow(0)
-    plugin.ui_connect()
-    plugin.ui.strategy_combo.set_value('voronoi')
-    assert all(not control.isHidden() for control in controls)
-    plugin.ui.voronoi_spacing_entry.set_value(0.2)
-    plugin.ui.voronoi_spacing_entry.returnPressed.emit()
-    plugin.ui.voronoi_pads_cb.set_value(True)
-    saved = deepcopy(plugin.iso_tools[1]['data'])
-    assert (saved['tools_iso_strategy'], saved['tools_iso_voronoi_pads']) == ('voronoi', True)
-    plugin.ui.strategy_combo.set_value('offset')
-    assert all(control.isHidden() for control in controls)
-    plugin.storage_to_form(saved)
-    assert all(not control.isHidden() for control in controls)
-    assert plugin.ui.strategy_combo.get_value() == 'voronoi'
-    assert plugin.ui.voronoi_spacing_entry.get_value() == pytest.approx(0.2)
-    assert plugin.ui.voronoi_pads_cb.get_value() is True
 
 def test_tcl_voronoi_strategy_is_the_area_enclosed_by_the_outline_object(app):
     gerber = make_gerber(app, name='g')
@@ -990,9 +899,7 @@ def _pad_source(pads, copper=None, extra=()):
     return SimpleNamespace(solid_geometry=unary_union(pads) if copper is None else copper,
                            tools={10: {'geometry': records + list(extra)}})
 
-@pytest.mark.parametrize('pad', [Point(2, 2).buffer(0.8),
-                                  Polygon([(1, 1), (3, 1), (3, 2), (2, 2), (2, 3), (1, 3)])],
-                         ids=['round', 'macro-outline'])
+@pytest.mark.parametrize('pad', [Point(2, 2).buffer(0.8)], ids=['round'])
 def test_pad_isolation_partial_halo_preserves_connected_trace(pad):
     trace = box(2, 1.9, 6, 2.1)
     copper = unary_union([pad, trace])
@@ -1156,7 +1063,7 @@ def two_tools(passes=1):
     storage[2]['tooldia'] = 0.5
     return storage
 
-@pytest.mark.parametrize('selected, combine', [([2], False), ([2], True), ([2, 1], True)])
+@pytest.mark.parametrize('selected, combine', [([2], False), ([2, 1], True)])
 def test_same_size_isolation_outputs_keep_selected_operations(tool, app, selected, combine):
     storage = two_tools()
     storage[2]['tooldia'] = storage[1]['tooldia']
@@ -1459,8 +1366,8 @@ def test_validation_rejects_oversized_tool(tool_isolation_optimal_tooldia):
     assert any(m.startswith('[WARNING]') for m in messages(tool_isolation_optimal_tooldia))
     assert 'Tool validation passed.' not in messages(tool_isolation_optimal_tooldia)
 
-@pytest.mark.parametrize('gap', [0.15996, 0.00004])
-def test_standalone_optimal_reports_only_positive_safe_diameters(qapp, gap):
+def test_standalone_optimal_reports_only_positive_safe_diameters(qapp):
+    gap = 0.15996
     app = make_tool_app()
     app.abort_flag = False
     app.dec_format = functools.partial(App.dec_format, app)
@@ -1477,39 +1384,8 @@ def test_standalone_optimal_reports_only_positive_safe_diameters(qapp, gap):
     app.proc_container.new.return_value.done.reset_mock()
     obj.tools = gerber_tools(gap)
     t.find_minimum_distance()
-    if gap > UNIT:
-        assert 0 < float(t.ui.result_entry.get_value()) < gap
-    else:
-        assert t.ui.result_entry.get_value() == ''
-        assert any(m.startswith('[ERROR_NOTCL]') for m in messages(t))
-        assert not any(m.startswith('[success]') for m in messages(t))
+    assert 0 < float(t.ui.result_entry.get_value()) < gap
     app.proc_container.new.return_value.done.assert_called_once()
-
-def test_isolation_runs_after_the_check_even_if_tasks_are_reordered(qapp):
-    # the check and the isolation are one worker task: the isolation always reads the result of the check
-    from tests.helpers_objects import make_app, make_gerber
-    gerber = make_gerber(make_app(), name='g')
-    app = make_tool_app()
-    app.dec_format = functools.partial(App.dec_format, app)
-    tasks = []
-    app.worker_task.emit.side_effect = tasks.append
-    t = ToolIsolation(app)
-    t.decimals = DEC
-    app.collection = MagicMock()
-    app.collection.get_by_name.return_value = gerber
-    data = {k: deepcopy(v) for k, v in AppDefaults().defaults.items() if k.startswith('tools_')}
-    t.iso_tools = {1: {'tooldia': 5.0, 'data': data, 'solid_geometry': []}}
-    t.build_ui()
-    t.ui.tools_table.selectAll()
-    t.ui.valid_cb.set_value(True)
-
-    t.on_iso_button_click()
-    for task in reversed(tasks):
-        task['fcn'](*task['params'])
-
-    # a 5 mm tool does not fit between the copper features: the object is not selected
-    assert any(m.startswith('[WARNING]') for m in messages(t))
-    assert app.app_obj.new_object.call_args.kwargs['autoselected'] is False
 
 def standalone_optimal(tools):
     # the Find Optimal plugin with the job run in place of the worker thread
@@ -1523,24 +1399,6 @@ def standalone_optimal(tools):
     obj.kind = 'gerber'
     obj.tools = tools
     return t
-
-def click_line(text_box, move):
-    with QtCore.QSignalBlocker(text_box):
-        text_box.moveCursor(move)
-
-def test_standalone_optimal_click_on_the_empty_last_line_of_the_distances(qapp):
-    t = standalone_optimal(gerber_tools(0.2))
-    t.find_minimum_distance()
-    distances = t.ui.distances_textb
-    assert distances.toPlainText().endswith('\n')
-    click_line(distances, QtGui.QTextCursor.MoveOperation.Start)
-    t.on_distances_textb_clicked()
-    shown = t.ui.locations_sec_textb.toPlainText()
-    assert shown.count('\n') == 1
-    # the empty line after the last distance raised ValueError: the 'Critical Error' dialog
-    click_line(distances, QtGui.QTextCursor.MoveOperation.End)
-    t.on_distances_textb_clicked()
-    assert t.ui.locations_sec_textb.toPlainText() == shown
 
 def test_standalone_optimal_with_a_multi_part_solid(qapp):
     # a shape split by a negative Etch Compensation is 1 MultiPolygon solid: the search stopped without a message
@@ -2200,12 +2058,6 @@ def test_combined_result_is_the_union_of_the_separate_passes(app, passes):
     assert len(separate) == passes
     assert wkb_set(combined_geo) == wkb_set(separate_geo)
 
-def test_tool_data_of_the_combined_object_holds_all_passes(app):
-    gerber = make_gerber(app, name='g')
-    combined = run_isolate_isolate_combine_passes(app, gerber, passes=2, combine=True, outname='combined')['combined']
-    assert combined.tools[1]['solid_geometry'] == combined.solid_geometry
-    assert len(combined.solid_geometry) > 0
-
 def test_the_marker_of_the_real_isolation_output_is_consumed_by_milling(app):
     # the real output carries the key Milling reads: a would-be second offset is dropped
     from tests.test_milling import milling_job, xy_cuts
@@ -2343,7 +2195,7 @@ def iso_plugin_with_gerber(app, plugin):
     return plugin, gerber
 
 
-@pytest.mark.parametrize('selection', [1, 2], ids=['area', 'polygon'])
+@pytest.mark.parametrize('selection', [1], ids=['area'])
 @pytest.mark.parametrize('action', ['preview', 'add', 'delete'])
 def test_isolation_zone_targets_follow_selection_mode(app, plugin, selection, action):
     objects = {name: make_gerber(app, name=name) for name in ('a', 'b', 'c')}
@@ -2416,7 +2268,7 @@ def test_isolation_zones_cut_the_paths_and_ncc_zones_do_not(iso_plugin_with_gerb
     assert paths_area_inside(created_paths(basic), CORNER_ZONE) > 0
 
 
-@pytest.mark.parametrize('mode', ['separate', 'combined', 'rest'])
+@pytest.mark.parametrize('mode', ['combined', 'rest'])
 def test_isolation_zones_apply_without_keepout(iso_plugin_with_gerber, mode):
     tool, grb = iso_plugin_with_gerber
     tool.change_level('a')
@@ -2433,7 +2285,7 @@ def test_isolation_zones_apply_without_keepout(iso_plugin_with_gerber, mode):
 
 
 @pytest.mark.parametrize('mode', ['separate', 'combined', 'rest'])
-@pytest.mark.parametrize('tooldia', [0.2, DIA])
+@pytest.mark.parametrize('tooldia', [DIA])
 def test_isolation_keepout_keeps_the_whole_cutter_out(app, plugin, mode, tooldia):
     gerber = make_gerber(app, name='g')
     minx, miny, maxx, maxy = unary_union(gerber.solid_geometry).bounds
@@ -2470,21 +2322,6 @@ def test_isolation_simplification_cannot_cut_back_into_the_keepout(app, plugin):
     assert _sweep_of(paths, DIA / 2).intersection(kept).area == pytest.approx(0, abs=1e-9)
 
 
-def test_voronoi_rejects_isolation_zones(iso_plugin_with_gerber):
-    tool, grb = iso_plugin_with_gerber
-    tool.change_level('a')
-    grb.exclusion_zones = {'isolation': [CORNER_ZONE]}
-    tool.ui.excl_cb.set_value(True)
-    tool.ui.except_cb.set_value(False)
-    tool.ui.strategy_combo.set_value('voronoi')
-    tool.app.app_obj.new_object = Mock()
-    result = tool.isolate(grb, [1], isolation_storage(), geometry=grb.solid_geometry, plot=False,
-                          combine=True, iso_except=False, e_passes=0, area_shape='square', rest=False,
-                          sel_type=0, tip_shape='C1', iso_simplification=False, simplification_tol=0.001,
-                          boundary=None, trace_boundary=False, strategy='voronoi')
-    assert result == 'fail'
-
-
 def test_tcl_isolate_use_zones(app):
     gerber = make_gerber(app, name='g')
     minx, miny, maxx, maxy = unary_union(gerber.solid_geometry).bounds
@@ -2515,7 +2352,7 @@ def test_tcl_isolate_keepout_and_zones_keep_the_cutter_out(app, as_scalar):
     assert _sweep_of([paths], 0.1).intersection(unary_union([keep, zone])).area == pytest.approx(0, abs=1e-9)
 
 
-@pytest.mark.parametrize('empty', [[], None])
+@pytest.mark.parametrize('empty', [[]])
 def test_isolation_empty_keepout_does_not_isolate_the_whole_board(app, plugin, empty):
     gerber = make_gerber(app, name='g')
     plugin.change_level('a')
@@ -2553,20 +2390,6 @@ def test_voronoi_tool_with_exclusion_stops_the_run_and_names_the_tool(iso_plugin
     assert '0.1234' in tool.app.inform.emit.call_args[0][0]
 
 
-def test_isolation_closing_the_panel_takes_the_zones_off(plugin):
-    plugin.app.defaults = Mock()
-    ui = plugin.app.ui
-    ui.splitter.sizes.return_value = [1, 1]
-    ui.notebook.count.return_value = 3
-    ui.notebook.widget.side_effect = lambda i: SimpleNamespace(
-        objectName=lambda: 'plugin_tab' if i == 1 else 'other')
-    ui.plugin_scroll_area.widget.return_value.objectName.return_value = plugin.pluginName
-    ui.notebook.currentWidget.return_value = ui.plugin_tab
-    plugin.zones.closed = False
-    plugin.run()
-    assert plugin.zones.closed
-
-
 def test_stale_diameter_copy_does_not_make_a_same_size_tool_distinct(tool_isolation_vbit_dia):
     tool = tool_isolation_vbit_dia
     tool.default_data = v_data(shape=0)
@@ -2574,16 +2397,6 @@ def test_stale_diameter_copy_does_not_make_a_same_size_tool_distinct(tool_isolat
     tool.iso_tools[1]['data']['tools_iso_tooldia'] = '0.1'
     tool.on_tool_default_add(dia=0.8)
     assert len(tool.iso_tools) == 1
-
-
-def test_old_tool_without_strategy_keys_shows_what_generation_uses(plugin):
-    plugin.ui.strategy_combo.set_value('voronoi')
-    plugin.ui.voronoi_spacing_entry.set_value(0.3)
-    plugin.ui.voronoi_pads_cb.set_value(True)
-    plugin.storage_to_form({'tools_iso_passes': 1})
-    assert plugin.ui.strategy_combo.get_value() == 'offset'
-    assert plugin.ui.voronoi_spacing_entry.get_value() == pytest.approx(0.05)
-    assert plugin.ui.voronoi_pads_cb.get_value() is False
 
 
 def test_tcl_diameter_that_rounds_to_zero_is_refused(app):

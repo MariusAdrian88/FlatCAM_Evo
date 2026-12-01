@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "POT-Creation-Date: 2022-05-17 14:37+0300\n"
-"PO-Revision-Date: 2026-12-01 18:37+0200\n"
+"PO-Revision-Date: 2026-12-01 20:10+0200\n"
 "Last-Translator: Andrey Kultyapov <camellan@yandex.ru>\n"
 "Language-Team: \n"
 "Language: ru\n"
@@ -120,7 +120,7 @@ msgstr "Закладки"
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:138
 #: appEditors/grb_plugins/GrbOperationDialogs.py:81
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3268
-#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:354
+#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:364
 #: appGUI/shortcut_actions.py:579 appGUI/shortcut_actions.py:735
 #: appGUI/shortcut_actions.py:815 appGUI/shortcut_actions.py:916
 #: appHandlers/appIO.py:927 appHandlers/appIO.py:970 appHandlers/appIO.py:1012
@@ -412,7 +412,7 @@ msgstr ""
 "%s"
 
 #: appDatabase.py:140 appDatabase.py:716 appGUI/ToolLibrary.py:14
-#: appGUI/machine_profile_manager.py:100
+#: appGUI/machine_profile_manager.py:110
 #: appGUI/preferences/cncjob/CNCJobGenPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:27
 #: appGUI/preferences/geometry/GeometryGenPrefGroupUI.py:24
@@ -639,7 +639,7 @@ msgstr "Параметры выреза"
 #: appDatabase.py:648 appEditors/appGeoEditor.py:4131 appGUI/ObjectUI.py:225
 #: appGUI/ObjectUI.py:626 appGUI/ObjectUI.py:922 appGUI/ObjectUI.py:1253
 #: appGUI/ObjectUI.py:1548 appGUI/ObjectUI.py:1618 appGUI/ToolLibrary.py:36
-#: appGUI/machine_profile_manager.py:103 appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:113 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:394
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:397
 #: appHandlers/appUIActions.py:1166 appPlugins/ToolFiducials/FiducialsUI.py:66
@@ -1046,7 +1046,7 @@ msgstr ""
 "Используется только некоторыми устройствами, которые не поддерживают\n"
 "команду G0. В основном это 3D-принтеры."
 
-#: appDatabase.py:987 appDatabase.py:1589
+#: appDatabase.py:987 appDatabase.py:1589 appGUI/machine_profile_manager.py:46
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:231
 #: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:302
 #: appPlugins/ToolDrilling/DrillingUI.py:1103
@@ -1730,7 +1730,7 @@ msgstr "Наруж"
 msgid "Int"
 msgstr "Внутр"
 
-#: appDatabase.py:1421 appGUI/machine_profile_manager.py:197
+#: appDatabase.py:1421 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:632
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:242
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:509
@@ -2266,7 +2266,7 @@ msgstr ""
 "После добавления его можно отредактировать."
 
 #: appDatabase.py:1947 appEditors/appExcEditor.py:5446
-#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:59
+#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:69
 #: appGUI/shortcut_actions.py:1001
 msgid "Duplicate"
 msgstr "Дублировать"
@@ -2282,7 +2282,7 @@ msgstr "Дублировать"
 #: appGUI/MainGUI.py:1321 appGUI/MainGUI.py:1470 appGUI/MainGUI.py:1545
 #: appGUI/MainGUI.py:1613 appGUI/MainGUI.py:2052 appGUI/MainGUI.py:2639
 #: appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2851 appGUI/MainGUI.py:2920
-#: appGUI/machine_profile_manager.py:60 appGUI/machine_profile_manager.py:203
+#: appGUI/machine_profile_manager.py:70 appGUI/machine_profile_manager.py:213
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:414
 #: appGUI/shortcut_actions.py:397 appGUI/shortcut_actions.py:626
 #: appGUI/shortcut_actions.py:775 appHandlers/appObjectOps.py:1032
@@ -2330,7 +2330,7 @@ msgstr ""
 
 #: appDatabase.py:1980 appGUI/ApertureLibrary.py:64 appGUI/MainGUI.py:234
 #: appGUI/MainGUI.py:1119 appGUI/ObjectUI.py:1481
-#: appGUI/machine_profile_manager.py:60
+#: appGUI/machine_profile_manager.py:70
 #: appGUI/preferences/PreferencesWindow.py:522 appMain.py:2862
 #: appObjects/ObjectCollection.py:670
 msgid "Save"
@@ -4337,7 +4337,7 @@ msgstr "Индекс вершины / сегмента"
 #: appEditors/geo_plugins/GeoRectanglePlugin.py:201
 #: appEditors/geo_plugins/GeoTextPlugin.py:348
 #: appEditors/grb_plugins/GrbVertices.py:213
-#: appGUI/machine_profile_manager.py:334
+#: appGUI/machine_profile_manager.py:344
 #: appGUI/preferences/PreferencesWindow.py:518
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:431
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:447
@@ -6315,7 +6315,7 @@ msgid "Show if the selected polygon is valid."
 msgstr "Показывает, корректен ли выбранный полигон."
 
 # auto-review 2026-10-09: fuzzy corrected
-#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:244
+#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:254
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:89
 #: appGUI/preferences/tools/ToolsCalculatorsPrefGroupUI.py:125
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:47
@@ -6788,13 +6788,13 @@ msgstr "Экспорт кода ..."
 msgid "No such file or directory"
 msgstr "Нет такого файла или каталога"
 
-#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:360
+#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:370
 #: appObjects/CNCJobObject.py:1461 appObjects/DocumentObject.py:442
 #: appPlugins/ToolGcodeSender/Sender.py:7086
 msgid "Could not save the file"
 msgstr "Не удалось сохранить файл"
 
-#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:362
+#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:372
 #: appObjects/CNCJobObject.py:1417 appObjects/DocumentObject.py:449
 #: appObjects/ScriptObject.py:267
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1230
@@ -9771,7 +9771,7 @@ msgstr ""
 "Gerber.\n"
 "C: правка размера. R/O: правка ширины и высоты. Размеры в единицах строки."
 
-#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:105
+#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:115
 #: appGUI/preferences/excellon/ExcellonExpPrefGroupUI.py:42
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:185
 #: appGUI/preferences/general/GeneralAppPrefGroupUI.py:44
@@ -10543,7 +10543,7 @@ msgid "Will create a new, blank project"
 msgstr "Создаёт новый пустой проект"
 
 #: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1884 appGUI/WelcomeDialog.py:381
-#: appGUI/machine_profile_manager.py:59 appMain.py:2926
+#: appGUI/machine_profile_manager.py:69 appMain.py:2926
 #: appObjects/AppObject.py:544 appObjects/ObjectCollection.py:635
 #: appPlugins/ToolCompare/CompareUI.py:68
 #: appPlugins/ToolGcodeSender/SenderUI.py:259
@@ -13909,15 +13909,19 @@ msgstr "Все файлы"
 msgid "Open folder"
 msgstr "Открыть папку"
 
-#: appGUI/WelcomeDialog.py:806
+#: appGUI/WelcomeDialog.py:803
+msgid "Copy link"
+msgstr "Копировать путь папки"
+
+#: appGUI/WelcomeDialog.py:811
 msgid "Folder no longer available."
 msgstr "Папка больше недоступна."
 
-#: appGUI/WelcomeDialog.py:808
+#: appGUI/WelcomeDialog.py:813
 msgid "Failed to open folder"
 msgstr "Не удалось открыть папку"
 
-#: appGUI/WelcomeDialog.py:812 appHandlers/appIO.py:3123
+#: appGUI/WelcomeDialog.py:817 appHandlers/appIO.py:3123
 #: appHandlers/appIO.py:3187 appHandlers/appIO.py:3289
 #: appHandlers/appIO.py:3340 appHandlers/appIO.py:3420
 #: appHandlers/appIO.py:3728 appHandlers/appIO.py:3795
@@ -13926,81 +13930,167 @@ msgstr "Не удалось открыть папку"
 msgid "File no longer available."
 msgstr "Файл больше недоступен."
 
-#: appGUI/WelcomeDialog.py:840 appHandlers/appIO.py:3261
+#: appGUI/WelcomeDialog.py:845 appHandlers/appIO.py:3261
 #: appHandlers/appIO.py:3641 appHandlers/appIO.py:3713
 msgid "Failed to open file"
 msgstr "Не удалось открыть файл"
 
-#: appGUI/machine_profile_manager.py:101
-msgid "Profile details"
-msgstr "Сведения о профиле"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max XY feed"
+msgstr "Макс. подача XY"
 
-#: appGUI/machine_profile_manager.py:109
-msgid "Bed"
-msgstr "Рабочая зона"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max Z feed"
+msgstr "Макс. подача Z"
 
-#: appGUI/machine_profile_manager.py:110
-msgid "Machine dimensions"
-msgstr "Размеры станка"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max rapid feed"
+msgstr "Макс. скорость быстрого перемещения"
 
-#: appGUI/machine_profile_manager.py:111
-msgid "Work offset [mm]"
-msgstr "Смещение нуля детали [мм]"
+#: appGUI/machine_profile_manager.py:42
+msgid "Min spindle speed"
+msgstr "Мин. частота вращения шпинделя"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed X"
-msgstr "Размер зоны по X"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max spindle speed"
+msgstr "Макс. частота вращения шпинделя"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed Y"
-msgstr "Размер зоны по Y"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max cut depth"
+msgstr "Макс. глубина резания"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Origin corner"
-msgstr "Угол начала координат"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max speed [mm/min]"
+msgstr "Макс. скорость [mm/min]"
 
-#: appGUI/machine_profile_manager.py:119
+#: appGUI/machine_profile_manager.py:44
+msgid "Max acceleration [mm/s2]"
+msgstr "Макс. ускорение [mm/s2]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit min [mm]"
+msgstr "Мин. программный предел [mm]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit max [mm]"
+msgstr "Макс. программный предел [mm]"
+
+#: appGUI/machine_profile_manager.py:45
+#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
+#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
+#: appPlugins/ToolGcodeSender/SenderUI.py:170
+#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
+msgid "Tool change"
+msgstr "Смена инструмента"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "End position"
+msgstr "Конечное положение"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Probe plate"
+msgstr "Контактная пластина"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Out of bed"
+msgstr "Вне рабочей зоны"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Exclusion zone"
+msgstr "Запретная зона"
+
+# auto-review 2026-10-21: new
+#: appGUI/machine_profile_manager.py:46
+#: appPlugins/ToolGcodeSender/SenderUI.py:749
+msgid "Feed"
+msgstr "Подача"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Rapid feed"
+msgstr "Скорость быстрого перемещения"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Laser power"
+msgstr "Мощность лазера"
+
+#: appGUI/machine_profile_manager.py:47
+msgid "Cut depth"
+msgstr "Глубина резания"
+
+#: appGUI/machine_profile_manager.py:47 appGUI/machine_profile_manager.py:129
 msgid "Z travel"
 msgstr "Ход по Z"
 
-#: appGUI/machine_profile_manager.py:130
+#: appGUI/machine_profile_manager.py:47
+msgid "Unverified"
+msgstr "Не проверено"
+
+#: appGUI/machine_profile_manager.py:111
+msgid "Profile details"
+msgstr "Сведения о профиле"
+
+#: appGUI/machine_profile_manager.py:119
+msgid "Bed"
+msgstr "Рабочая зона"
+
+#: appGUI/machine_profile_manager.py:120
+msgid "Machine dimensions"
+msgstr "Размеры станка"
+
+#: appGUI/machine_profile_manager.py:121
+msgid "Work offset [mm]"
+msgstr "Смещение нуля детали [мм]"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed X"
+msgstr "Размер зоны по X"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed Y"
+msgstr "Размер зоны по Y"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Origin corner"
+msgstr "Угол начала координат"
+
+#: appGUI/machine_profile_manager.py:140
 msgid "Fixed stations"
 msgstr "Фиксированные позиции"
 
-#: appGUI/machine_profile_manager.py:137 appGUI/machine_profile_manager.py:160
-#: appGUI/machine_profile_manager.py:187
+#: appGUI/machine_profile_manager.py:147 appGUI/machine_profile_manager.py:170
+#: appGUI/machine_profile_manager.py:197
 msgid "unset"
 msgstr "не задано"
 
-#: appGUI/machine_profile_manager.py:147
+#: appGUI/machine_profile_manager.py:157
 msgid "Limits"
 msgstr "Пределы"
 
-#: appGUI/machine_profile_manager.py:148
+#: appGUI/machine_profile_manager.py:158
 msgid "Feed rates [mm/min]"
 msgstr "Скорости подачи [мм/мин]"
 
-#: appGUI/machine_profile_manager.py:149
+#: appGUI/machine_profile_manager.py:159
 msgid "Spindle speed [rpm]"
 msgstr "Обороты шпинделя [об/мин]"
 
-#: appGUI/machine_profile_manager.py:150
+#: appGUI/machine_profile_manager.py:160
 msgid "Cutting depth [mm]"
 msgstr "Глубина резания [мм]"
 
-#: appGUI/machine_profile_manager.py:169
+#: appGUI/machine_profile_manager.py:179
 msgid "E-Cut"
 msgstr "E-Cut"
 
-#: appGUI/machine_profile_manager.py:171
+#: appGUI/machine_profile_manager.py:181
 msgid "Axis motion limits"
 msgstr "Пределы перемещения осей"
 
-#: appGUI/machine_profile_manager.py:172
+#: appGUI/machine_profile_manager.py:182
 msgid "Soft limits"
 msgstr "Программные пределы"
 
-#: appGUI/machine_profile_manager.py:173
+#: appGUI/machine_profile_manager.py:183
 msgid ""
 "Per axis limits of the E-Cut. Machine frame. Apply them in the E-Cut "
 "machine settings of the G-code Sender."
@@ -14008,11 +14098,11 @@ msgstr ""
 "Пределы каждой оси E-Cut в системе координат станка. Задайте их в "
 "настройках станка E-Cut модуля отправки G-кода."
 
-#: appGUI/machine_profile_manager.py:195
+#: appGUI/machine_profile_manager.py:205
 msgid "Exclusions"
 msgstr "Зоны исключения"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:644
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:521
 #: appPlugins/ToolDrilling/DrillingUI.py:787
@@ -14022,62 +14112,62 @@ msgstr "Зоны исключения"
 msgid "Over Z"
 msgstr "Z обхода"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 msgid "Vertices"
 msgstr "Вершины"
 
-#: appGUI/machine_profile_manager.py:201 appGUI/machine_profile_manager.py:250
+#: appGUI/machine_profile_manager.py:211 appGUI/machine_profile_manager.py:260
 msgid "Add rectangle"
 msgstr "Добавить прямоугольник"
 
-#: appGUI/machine_profile_manager.py:202
+#: appGUI/machine_profile_manager.py:212
 msgid "Draw on canvas"
 msgstr "Нарисовать на холсте"
 
 # auto-review 2026-10-21: new
-#: appGUI/machine_profile_manager.py:286
+#: appGUI/machine_profile_manager.py:296
 #: appPlugins/ToolGcodeSender/SenderMotion.py:440
 #: appPlugins/ToolGcodeSender/SenderUI.py:160
 msgid "Calibration"
 msgstr "Калибровка"
 
-#: appGUI/machine_profile_manager.py:287
+#: appGUI/machine_profile_manager.py:297
 msgid "1. Pattern"
 msgstr "1. Шаблон"
 
-#: appGUI/machine_profile_manager.py:288
+#: appGUI/machine_profile_manager.py:298
 msgid "2. Measurements [mm]"
 msgstr "2. Измерения [мм]"
 
-#: appGUI/machine_profile_manager.py:289 appGUI/machine_profile_manager.py:327
+#: appGUI/machine_profile_manager.py:299 appGUI/machine_profile_manager.py:337
 msgid "3. Result"
 msgstr "3. Результат"
 
-#: appGUI/machine_profile_manager.py:290 appGUI/machine_profile_manager.py:336
+#: appGUI/machine_profile_manager.py:300 appGUI/machine_profile_manager.py:346
 msgid "4. Check cut"
 msgstr "4. Проверочный рез"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Side L [mm]"
 msgstr "Длина стороны L [мм]"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Cut depth [mm]"
 msgstr "Глубина резания [мм]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Travel Z [mm]"
 msgstr "Высота перехода Z [мм]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Feed [mm/min]"
 msgstr "Подача [мм/мин]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 msgid "Tool diameter [mm]"
 msgstr "Диаметр инструмента [мм]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:346
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:268
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:270
@@ -14087,11 +14177,11 @@ msgstr "Диаметр инструмента [мм]"
 msgid "Preprocessor"
 msgstr "Постпроцессор"
 
-#: appGUI/machine_profile_manager.py:311
+#: appGUI/machine_profile_manager.py:321
 msgid "Make G-code"
 msgstr "Создать G-код"
 
-#: appGUI/machine_profile_manager.py:315
+#: appGUI/machine_profile_manager.py:325
 msgid ""
 "Measure the cut square. d1 is the diagonal from the zero corner to the "
 "opposite corner, d2 the other one."
@@ -14099,84 +14189,84 @@ msgstr ""
 "Измерьте вырезанный квадрат: d1 — диагональ от угла начала координат, d2 — "
 "вторая диагональ."
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "a (X side)"
 msgstr "a (сторона X)"
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "b (Y side)"
 msgstr "b (сторона Y)"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d1 (zero corner diagonal)"
 msgstr "d1 (диагональ от начала координат)"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d2 (other diagonal)"
 msgstr "d2 (другая диагональ)"
 
-#: appGUI/machine_profile_manager.py:367
+#: appGUI/machine_profile_manager.py:377
 msgid "Save the machine profile first."
 msgstr "Сначала сохраните профиль станка."
 
-#: appGUI/machine_profile_manager.py:374
+#: appGUI/machine_profile_manager.py:384
 msgid "Save the calibration pattern"
 msgstr "Сохранить шаблон калибровки"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "skew"
 msgstr "перекос"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "residual"
 msgstr "отклонение"
 
-#: appGUI/machine_profile_manager.py:402
+#: appGUI/machine_profile_manager.py:412
 msgid "Save the machine profile and solve the measurements first."
 msgstr "Сначала сохраните профиль станка и обработайте измерения."
 
-#: appGUI/machine_profile_manager.py:411 appGUI/machine_profile_manager.py:512
+#: appGUI/machine_profile_manager.py:421 appGUI/machine_profile_manager.py:522
 msgid "The machine profile is not saved"
 msgstr "Профиль станка не сохранён"
 
-#: appGUI/machine_profile_manager.py:417
+#: appGUI/machine_profile_manager.py:427
 msgid "Calibration applied"
 msgstr "Калибровка применена"
 
-#: appGUI/machine_profile_manager.py:423
+#: appGUI/machine_profile_manager.py:433
 msgid "Apply a calibration first."
 msgstr "Сначала примените калибровку."
 
-#: appGUI/machine_profile_manager.py:431
+#: appGUI/machine_profile_manager.py:441
 msgid "Save the check cut"
 msgstr "Сохранить проверочный рез"
 
-#: appGUI/machine_profile_manager.py:434
+#: appGUI/machine_profile_manager.py:444
 #: appPlugins/ToolMilledCheck/MilledCheckUI.py:64
 msgid "Check"
 msgstr "Проверка"
 
-#: appGUI/machine_profile_manager.py:435
+#: appGUI/machine_profile_manager.py:445
 msgid "Travel and geometry"
 msgstr "Перемещения и геометрия"
 
-#: appGUI/machine_profile_manager.py:436
+#: appGUI/machine_profile_manager.py:446
 msgid "Machining limits"
 msgstr "Пределы обработки"
 
-#: appGUI/machine_profile_manager.py:437
+#: appGUI/machine_profile_manager.py:447
 msgid "Verification"
 msgstr "Проверка"
 
-#: appGUI/machine_profile_manager.py:485
+#: appGUI/machine_profile_manager.py:495
 msgid "copy"
 msgstr "копия"
 
-#: appGUI/machine_profile_manager.py:498
+#: appGUI/machine_profile_manager.py:508
 msgid "Could not delete the machine profile"
 msgstr "Не удалось удалить профиль станка"
 
-#: appGUI/machine_profile_manager.py:525
+#: appGUI/machine_profile_manager.py:535
 msgid "Machine profile saved"
 msgstr "Профиль станка сохранён"
 
@@ -19698,13 +19788,6 @@ msgstr "Прямой"
 msgid "Reverse"
 msgstr "Обратный"
 
-#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
-#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
-#: appPlugins/ToolGcodeSender/SenderUI.py:170
-#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
-msgid "Tool change"
-msgstr "Смена инструмента"
-
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:111
 #: appPlugins/ToolDrilling/DrillingUI.py:560
 #: appPlugins/ToolMilling/MillingUI.py:922
@@ -24302,7 +24385,7 @@ msgstr "Отображение всех объектов отключено."
 msgid "All plots enabled."
 msgstr "Отображение всех объектов включено."
 
-#: appHandlers/appPlotManager.py:203
+#: appHandlers/appPlotManager.py:202
 msgid "Updating plots ..."
 msgstr "Обновление изображений ..."
 
@@ -36148,11 +36231,6 @@ msgstr "Скорость шпинделя для кнопки «Шпиндель
 #: appPlugins/ToolGcodeSender/SenderUI.py:721
 msgid "The active work coordinate system."
 msgstr "Активная рабочая система координат."
-
-# auto-review 2026-10-21: new
-#: appPlugins/ToolGcodeSender/SenderUI.py:749
-msgid "Feed"
-msgstr "Подача"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderUI.py:750

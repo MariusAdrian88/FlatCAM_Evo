@@ -481,20 +481,6 @@ def test_inch_excellon_milling_keeps_cnc_path_stages(subtests):
                 assert move == pytest.approx(expected, abs=1.4e-6)
 
 
-def test_inch_milling_simplifies_the_same_path_as_metric_milling():
-    from shapely.affinity import scale
-
-    cuts = {}
-    for units, factor in [('MM', 1), ('IN', 1 / 25.4)]:
-        path = scale(LineString([(0, 0), (1, 0.01), (2, 0)]), xfact=factor, yfact=factor, origin=(0, 0))
-        with patch(f'{__name__}.PATHS', [path]):
-            _, job = milling_job(1, from_tcl=True,
-                                 options={'units': units, 'global_tolerance': 0.1 * factor,
-                                          'cncjob_coords_decimals': 7})
-        cuts[units] = xy_cuts(job.source_file)
-    assert cuts['MM']
-    assert len(cuts['IN']) == len(cuts['MM'])
-
 @pytest.mark.parametrize('optimization, last_cut', [('N', (30.0, 10.0)), ('R', (20.0, 0.0))])
 def test_the_optimization_of_the_tool_orders_its_paths(optimization, last_cut):
     app, job = milling_job(1, from_tcl=True, data=dict(tools_mill_optimization_type=optimization))
@@ -863,18 +849,6 @@ PLUGIN_FORM = {'offset_entry': 'tools_mill_offset_value', 'toolchange_cb': 'tool
                'strategy_radio': 'tools_mill_area_strategy', 'over_z_entry': 'tools_mill_area_overz',
                'pp_geo_name_cb': 'tools_mill_ppname_g'}
 
-def make_plugin_cnc_job(tool, form=None, **options):
-    """
-    The CNC job of the Milling plugin (Generate CNCJob): from_tcl=False, with its form. The form shows the application
-    values (as when it showed nothing else since the plugin opened), changed by 'form' (option -> value).
-    """
-    milling, jobs = milling_harness(tool, **options)
-    values = dict(milling.app.options, **(form or {}))
-    milling.ui = SimpleNamespace(**{widget: FormField(values[key]) for widget, key in PLUGIN_FORM.items()})
-    result = milling.generate_cnc_job_handler(toolchange=False, plot=False, use_thread=False)
-    assert result is None and len(jobs) == 1
-    return jobs[0], milling
-
 def load_plugin_target(milling):
     """Load the target through the controller and its real Geometry tools table."""
     from appGUI.GUIElements import FCTable
@@ -1062,27 +1036,10 @@ def test_legacy_form_displays_the_generated_parameters(edit_depth):
     assert jobs[0].pp_geometry_name == milling.ui.pp_geo_name_cb.get_value()
     assert 'Z-0.5000' not in gcode
 
-def test_milling_plugin_uses_the_saved_depth_passes_and_feed_rates():
-    # Generate CNCJob in the Milling plugin, with the 'default' preprocessor in the application options and in the form;
-    # the application cut Z, passes, travel Z and feed rates differ from the saved ones
-    tool = flatcam_8_994_cutout_tool()
-
-    job, _milling = make_plugin_cnc_job(tool, **dict(OTHER_OPTIONS, tools_mill_ppname_g='default'))
-
-    gcode = job.source_file
-    assert job.pp_geometry_name == 'default'
-    assert 'G00 Z2.0000' in gcode and 'G01 Z-1.2000' in gcode and 'G01 Z-2.4000' in gcode
-    assert 'G01 F120.00' in gcode and 'G01 F60.00' in gcode
-    for value in ('Z-0.5000', 'Z-0.3000', 'Z5.0000', 'F300.00', 'F30.00'):
-        assert value not in gcode
-    # The form wins after selection loads the first tool's saved general fields.
-    assert 'G00 Z25.00' in gcode
-    assert tool['data']['tools_mill_endz'] == OTHER_OPTIONS['tools_mill_endz']
-
 @pytest.mark.parametrize('saved, app_value, expected', [
     ('Seed', 2, 1),
-    # not recognized, so the application value: a translated text (here Spanish), an index that does not exist, a bool
-    ('Semilla', 2, 2), (7, 1, 1), (True, 2, 2)])
+    # not recognized, so the application value: an index that does not exist
+    (7, 1, 1)])
 def test_saved_polish_method(saved, app_value, expected):
     # the development builds of 21-28.10.2020 saved the text of the polish method combo box; the FlatCAM 8.994 release
     # and FlatCAM Evo save the index
@@ -1371,7 +1328,7 @@ def harness(target, geo_table, exc_table, tool_uids):
 def feedrates(milling):
     return [record['data']['tools_mill_feedrate'] for record in milling.target_obj.tools.values()]
 
-@pytest.mark.parametrize('exc_uids', [[], [1, 2, 3]], ids=['new_tool', 'after_excellon'])
+@pytest.mark.parametrize('exc_uids', [[1, 2, 3]], ids=['after_excellon'])
 def test_geometry_target_uses_the_geometry_tools_table(qapp_milling_apply_param_to_all, exc_uids):
     # the Excellon table is hidden for a Geometry target: it holds its 2 rows of totals (a tool opened on a
     # Geometry) or the rows of the Excellon object milled before

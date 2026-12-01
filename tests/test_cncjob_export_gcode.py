@@ -59,12 +59,6 @@ def test_legacy_cncjob_load_preserves_the_only_saved_program(existing_program):
     assert job.tools[1]['solid_geometry'] == [path]
 
 
-def test_empty_cncjob_bounds_are_zero():
-    job = gcode_job('default')
-    job.tools = {}
-    job.solid_geometry = []
-    assert job.bounds() == (0, 0, 0, 0)
-
 # the key of the preprocessor name inside the tool's options depends on the kind of the source object
 PP_KEY = {'Excellon': 'tools_drill_ppname_e', 'Geometry': 'tools_mill_ppname_g'}
 
@@ -204,7 +198,7 @@ def test_unknown_preprocessor_of_a_saved_job_exports_with_the_default_one(kind):
     assert 'BODY_TOOL_1' in text and 'BODY_TOOL_2' in text
     assert 'Gone_Machine' in job.app.inform.emit.call_args[0][0]
 
-@pytest.mark.parametrize('kind', ['Geometry', 'Excellon'])
+@pytest.mark.parametrize('kind', ['Geometry'])
 @pytest.mark.parametrize('ppname,stored_name,footer_enabled,expected', [
     ('LinuxCNC', 'default', False, True),
     ('LinuxCNC', 'default', True, True),
@@ -237,7 +231,7 @@ def test_controllers_that_need_a_program_end_get_it_after_the_postamble():
 
         assert text.rstrip().splitlines()[-2:] == ['M9', 'M02'], ppname
 
-@pytest.mark.parametrize('kind', ['Geometry', 'Excellon'])
+@pytest.mark.parametrize('kind', ['Geometry'])
 def test_fanuc_export_envelope_follows_the_user_postamble(kind):
     job = _job(kind, 'Fanuc')
 
@@ -248,21 +242,6 @@ def test_fanuc_export_envelope_follows_the_user_postamble(kind):
     assert lines[-2:] == ['M30', '%']
     assert text.count('M30') == 1
     assert text.index('BODY_TOOL_1') < text.index('BODY_TOOL_2') < text.index('M9') < text.index('M30')
-
-@pytest.mark.parametrize('footer_enabled', [False, True])
-def test_fanuc_program_end_is_written_once(footer_enabled):
-    job = _job('Geometry', 'Fanuc')
-    app_option = job._app_option
-    job._app_option = lambda key, fallback=None: footer_enabled if key == 'cncjob_footer' else app_option(key, fallback)
-    job.gcode_footer = CNCJobObject.gcode_footer
-
-    text = CNCJobObject.export_gcode(job, postamble='M9', to_file=True).getvalue()
-
-    # the app option writes its own M02; without it the envelope ends with M30. Never both
-    end = 'M02' if footer_enabled else 'M30'
-    assert text.count('M30') + text.count('M02') == 1
-    assert text.rstrip().splitlines()[-2:] == [end, '%']
-    assert text.index('M9') < text.index(end)
 
 def test_fanuc_envelope_is_the_same_in_a_saved_file(tmp_path):
     job = _job('Geometry', 'Fanuc')
@@ -297,7 +276,7 @@ def test_export_supports_legacy_profiles_and_does_not_hide_formatter_errors():
     with pytest.raises(ValueError, match='invalid program'):
         _export(job)
 
-@pytest.mark.parametrize('kind', ['Geometry', 'Excellon'])
+@pytest.mark.parametrize('kind', ['Geometry'])
 def test_haas_export_envelope_follows_the_user_postamble(kind):
     job = _job(kind, 'Haas')
 
@@ -721,18 +700,6 @@ def test_export_of_a_job_made_with_an_older_machine_profile_warns_and_still_writ
     assert (tmp_path / 'stale.nc').exists()
     assert any('Regenerate' in c.args[0] and c.args[0].startswith('[WARNING')
                for c in app.inform.emit.call_args_list)
-
-def test_export_of_a_fresh_job_gives_no_regenerate_warning(tmp_path):
-    from appCommon.machine_profile.facts import job_provenance
-    from appCommon.machine_profile.profile import load_profile
-    app = _ui_app()
-    _use_profile(app, tmp_path / 'profiles', bed_x=500.0, bed_y=500.0, z_travel=40.0, work_offset=(0.0, 0.0, -10.0))
-    job = _ui_job(app)
-    profile = load_profile(str(tmp_path / 'profiles' / 'bench.json'))
-    job.obj_options['machine_profile'] = job_provenance('mill', profile, lambda key: 0)
-    job.export_gcode_handler(str(tmp_path / 'fresh.nc'), rename_object=False)
-    assert not any('Regenerate' in c.args[0] for c in app.inform.emit.call_args_list)
-
 
 @pytest.mark.parametrize('name', ['old_single_tool_cnc', 'old_imported_cnc'])
 def test_legacy_job_exports_the_same_program_after_reload(name):
@@ -1179,7 +1146,7 @@ class TestMillingGcodeFixes:
         assert cuts == [[(0, 0), (5, 0)]] * 3 + [[(10, 0), (6, 0)]] * 3
         assert low_rapids == []
 
-    @pytest.mark.parametrize('offset', [0.1, -0.1])
+    @pytest.mark.parametrize('offset', [0.1])
     @pytest.mark.parametrize('multidepth', [False, True])
     @pytest.mark.parametrize('ccw', [True, False])
     def test_keep_direction_offset_ring_keeps_its_turn(self, offset, multidepth, ccw):

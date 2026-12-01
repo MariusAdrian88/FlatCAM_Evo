@@ -43,6 +43,7 @@ Tools Database:
 Translations:
 - updated: refreshed the translation template, all 11 language catalogs and their compiled translations for the latest tool settings and drilling messages
 - updated: translated the Target3001 import strings and the Circle to Drill preference in all 11 languages; no untranslated strings are left
+- updated: the labels of the machine profile tables and the Welcome screen menu are translated in all languages
 
 Other:
 - fixed: Solder Paste takes a missing setting from the Preferences, or shows a clear error
@@ -50,6 +51,10 @@ Other:
 - changed: a setting that the project and the Preferences both lack uses the factory value and writes one log warning per setting; the text editor, the Gerber editor and vertex editing read the Preferences, not the factory values
 - changed: an object whose plot is switched on (Plot checkbox, project tree toggle, undo/redo) is drawn over the other objects
 - changed: the board files of other CAD programs used by the tests moved to tests/fixtures/boards, which is not kept in git; the tests read them from there and are skipped when the folder is missing
+- added: the context menu of a recent file on the Welcome screen has Copy link, which copies the folder path
+- fixed: a board import with Preserve primitives grows the copper overlap of the remaining regions and clips it to the copper; shrinking the touching features made thousands of tiny pieces on dense boards
+- changed: test suite pruned from 5024 to 4759 tests (under the budget of 4850): widget and text pins, private state checks, duplicates and repeated parameter cases removed; E-Cut, Levelling and Sender tests kept
+- changed: the clearing golden tests share identical Tcl runs and the project tests reuse their apps, so both files run faster
 
 30.11.2026
 

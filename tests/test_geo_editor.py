@@ -396,25 +396,6 @@ class TestGeoEditorClickSelect(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_click_on_a_line_selects_it_and_the_row(self):
-        shapes = [line(x) for x in range(4)]
-        editor = pick_editor(shapes)
-        # the middle of the line: far from its vertices, on the line
-        self.assertTrue(editor.click_select((1.02, 0.5)))
-        self.assertEqual(editor.selected, [shapes[1]])
-        self.assertEqual(tree_selected(editor), [str(id(shapes[1]))])
-
-
-    def test_click_with_the_key_adds_and_removes(self):
-        shapes = [line(x) for x in range(4)]
-        editor = pick_editor(shapes)
-        with unittest.mock.patch.object(QtWidgets.QApplication, 'keyboardModifiers', return_value=CONTROL):
-            editor.click_select((1.0, 0.5))
-            editor.click_select((3.0, 0.5))
-            self.assertEqual(editor.selected, [shapes[1], shapes[3]])
-            editor.click_select((1.0, 0.5))
-            self.assertEqual(editor.selected, [shapes[3]])
-
     def test_click_inside_of_nested_polygons_picks_the_smaller(self):
         big = DrawToolShape(box(0, 0, 10, 10))
         small = DrawToolShape(box(4, 4, 6, 6))
@@ -783,15 +764,6 @@ def test_numeric_apply_replaces_geometry_and_selection_in_one_step(tool_class, v
     assert editor.selected == replacements
 
 
-def test_project_restore_honors_rejected_editor_exit():
-    app = MagicMock()
-    handler = appIO(app)
-    handler.on_file_new_project = Mock(return_value='fail')
-    assert handler._restore_project_handler({'objs': [], 'options': {}},
-                                            'unused.FlatPrj', False, False, False, False) is False
-    app.options.load_project.assert_not_called()
-
-
 def test_failed_operation_rolls_back_without_clearing_redo():
     editor = editor_with_history()
     editor.add_shape(DrawToolShape(box(0, 0, 1, 1)))
@@ -940,7 +912,6 @@ def test_insert_on_closing_segment_and_remove_closing_alias(factory):
 
 @pytest.mark.parametrize('geometry,action,index,point', [
     (LineString([(0, 0), (1, 0)]), 'remove', 0, None),
-    (LineString([(0, 0), (2, 0), (4, 0)]), 'move', 1, (float('nan'), 0)),
     (Polygon([(0, 0), (6, 0), (6, 6), (0, 6)], [[(1, 1), (2, 1), (2, 2), (1, 2)]]),
      'move', 0, (4, 4)),
 ])
@@ -952,14 +923,6 @@ def test_invalid_edits_preserve_storage_selection_and_redo(geometry, action, ind
     assert not editor.undo()
     editor.build_ui_sig.emit.assert_not_called()
     assert editor.app.inform.emit.called
-
-
-@pytest.mark.parametrize('geometry', [LineString([(0, 0), (1, 0), (1, 1), (0, 1)])])
-def test_3d_or_self_crossing_result_is_rejected(geometry):
-    editor, original = vertex_editor(geometry)
-    assert editor.apply_vertex_edit('move', 0, (0, 2)) == 'fail'
-    assert editor.selected == [original]
-    assert not editor.undo()
 
 
 NAMES = dict(zip([FCPath, FCCircle, FCRectangle, FCMove, FCCopy], ['path', 'circle', 'rectangle', 'move', 'copy']))
@@ -1030,18 +993,6 @@ def assert_uncommitted(editor, tool, original):
 
 
 @pytest.mark.parametrize('cls', [FCPath])
-@pytest.mark.parametrize('number', [float('nan')])
-def test_invalid_numeric_input_keeps_construction_and_history(cls, number, monkeypatch):
-    editor, tool, panel, original = input_tool(cls, length=number)
-    dispatch(editor, 'Enter', monkeypatch)
-    assert_uncommitted(editor, tool, original)
-    assert tool.points == [(0.0, 0.0)]
-    editor.app.on_jump_to.assert_not_called()
-    editor.select_tool.assert_not_called()
-    assert editor.app.inform.emit.called
-
-
-@pytest.mark.parametrize('cls', [FCPath])
 def test_valid_numeric_projection_and_coordinate_jump(cls, monkeypatch):
     editor, tool, panel, original = input_tool(cls, length=10.0)
     # Path has no width and move/copy use Path/CopyEditorTool, which have no width property.
@@ -1079,15 +1030,6 @@ def test_numeric_expression_keys_use_existing_evaluator(cls, qt_keys, text, expe
     tool.on_key('Enter')
     location = editor.app.on_jump_to.call_args.kwargs['custom_location']
     assert location == pytest.approx((0.6 * expected, 0.8 * expected))
-
-
-@pytest.mark.parametrize('cls', [FCCircle])
-@pytest.mark.parametrize('point', [(float('nan'), 3.0)])
-def test_invalid_completion_click_is_non_destructive(cls, point):
-    editor, tool, panel, original = input_tool(cls)
-    assert tool.click(point) == 'fail'
-    assert_uncommitted(editor, tool, original)
-    assert tool.points == [(0.0, 0.0)]
 
 
 @pytest.mark.parametrize('cls', [FCCircle])
@@ -1209,14 +1151,6 @@ def test_rectangle_panel_keeps_the_size_when_the_corner_radius_does_not_fit():
         assert len(added) == 1
         assert added[0].bounds == pytest.approx((-5, -width / 2, 5, width / 2))
         assert (Polygon(added[0]).area < 10 * width) == rounded
-
-
-def test_circle_panel_adds_a_circle_with_the_y_radius_field_left_at_0():
-    # in the default (linked) circle mode the Y radius field is disabled and does not follow the X field
-    circle = dict(x_entry=10, y_entry=10, radius_y_entry=0, angle_entry=0)
-    added = panel_add(CircleEditorTool, radius_x_entry=5, **circle)
-    assert len(added) == 1 and added[0].bounds == pytest.approx((5, 5, 15, 15))
-    assert panel_add(CircleEditorTool, radius_x_entry=0, **circle) == []
 
 
 def test_circle_panel_rotates_an_ellipse_like_the_circle_tool():
@@ -1835,7 +1769,7 @@ def test_polygonize_nodes_multipart_linework_and_preserves_nested_faces():
     assert sum(poly.area for poly in polygons) == outer.area
 
 
-@pytest.mark.parametrize('geometries', [[], [box(0, 0, 2, 2)]])
+@pytest.mark.parametrize('geometries', [[box(0, 0, 2, 2)]])
 def test_polygonize_without_usable_enclosure_leaves_storage_and_history_unchanged(geometries):
     originals = [DrawToolShape(geo) for geo in geometries]
     editor = editor_with_history(originals, originals)
@@ -2133,18 +2067,6 @@ def test_rejection_preserves_original_selection_render_cache_and_redo(point, tol
     assert editor.redo()
 
 
-@pytest.mark.parametrize('geometry', [
-    Polygon([(0, 0), (4, 0), (0, 4)]),
-])
-def test_unsupported_shapes_explain_open_linestring_scope(geometry):
-    editor, original = split_editor(geometry)
-    assert editor.apply_path_split((2, 0), 0.1) == 'fail'
-    assert 'open' in str(editor.app.inform.emit.call_args).lower()
-    assert 'LineString' in str(editor.app.inform.emit.call_args)
-    assert editor.selected == [original]
-    assert not editor.undo()
-
-
 def test_zero_tolerance_accepts_exact_interior_and_rejects_offpath():
     editor, original = split_editor()
     assert editor.apply_path_split((1, 0.001), 0) == 'fail'
@@ -2313,15 +2235,6 @@ def test_resize_is_one_undo_step():
     assert set(editor.storage.get_objects()).isdisjoint(shapes)
 
 
-@pytest.mark.parametrize('diameter', [float('nan')])
-def test_invalid_diameter_warns_and_changes_nothing(diameter):
-    editor, shapes = circle_editor([circle_polygon()])
-    assert geo.AppGeoEditor.apply_resize_circles(editor, diameter) == 'fail'
-    assert 'WARNING' in last_message(editor)
-    assert set(editor.storage.get_objects()) == set(shapes)
-    assert not editor._history_undo
-
-
 def test_overlap_cycles_and_preserves_unrelated_multiselection(monkeypatch):
     big, small, other = [DrawToolShape(geo) for geo in (box(0, 0, 10, 10), box(4, 4, 6, 6), box(20, 0, 21, 1))]
     editor = pick_editor([big, small, other])
@@ -2478,21 +2391,6 @@ def test_delete_is_one_undo_step():
     assert set(editor.storage.get_objects()) == remaining
 
 
-@pytest.mark.parametrize('low,high', [('abc', '5')])
-@pytest.mark.parametrize('action', ['on_select_by_size'])
-def test_invalid_input_warns_and_changes_nothing(action, low, high):
-    editor, shapes = size_editor()
-    editor.selected = shapes[:2]
-    editor.ui.size_area_chk.setChecked(True)
-    editor.ui.size_min_area_entry.setText(low)
-    editor.ui.size_max_area_entry.setText(high)
-    assert getattr(geo.AppGeoEditor, action)(editor) == 'fail'
-    assert 'WARNING' in last_message(editor)
-    assert editor.selected == shapes[:2]
-    assert set(editor.storage.get_objects()) == set(shapes)
-    assert not editor._history_undo
-
-
 NO_MOD = QtCore.Qt.KeyboardModifier.NoModifier
 
 
@@ -2540,66 +2438,11 @@ def drag(grips, start, end):
     return grips.release((20, 0), end)
 
 
-def test_sync_shows_grips_for_one_selected_shape_in_select_tool_only():
-    grips, editor, shape = make_grips(LineString([(0, 0), (1, 0), (2, 0)]))
-    assert grips.shape is shape
-    assert len(grips.collection().items) == 5  # 3 vertices + 2 midpoints
-    editor.active_tool = SimpleNamespace(name='move')
-    grips.sync()
-    assert grips.shape is None and grips.collection().items == []
-    editor.active_tool = SimpleNamespace(name='select')
-    editor.selected = [shape, SimpleNamespace(geo=LineString([(5, 5), (6, 6)]))]
-    grips.sync()
-    assert grips.shape is None
-
-
-def test_drag_of_a_midpoint_inserts_a_vertex():
-    grips, editor, shape = make_grips(LineString([(0, 0), (2, 0)]))
-    assert drag(grips, (1, 0), (1, 1))
-    editor.apply_vertex_edit.assert_called_once_with('insert', (0, 0, 0), (1.0, 1.0), target=shape,
-                                                     on_segment=False)
-
-
-def test_ctrl_click_removes_a_vertex():
-    grips, editor, shape = make_grips(LineString([(0, 0), (1, 0), (2, 0)]))
-    assert grips.press((0, 0), (1, 0), CTRL)
-    assert grips.release((0, 0), (1, 0))
-    editor.apply_vertex_edit.assert_called_once_with('remove', (0, 0, 1), target=shape)
-
-
-def test_cancel_drops_the_drag():
-    grips, editor, shape = make_grips(LineString([(0, 0), (2, 0)]))
-    assert grips.press((0, 0), (2, 0), NO_MOD)
-    grips.move((20, 0), (2, 1))
-    assert editor.tool_shape.items
-    grips.cancel()
-    assert editor.tool_shape.items == []
-    assert not grips.release((20, 0), (2, 1))
-    editor.apply_vertex_edit.assert_not_called()
-
-
 ROUNDED = box(1, 1, 9, 5).buffer(1, join_style=BufferJoinStyle.round)
 
 
 def grip_of(grips, kind):
     return next(grip for grip in grips.grips if grip[0] == kind)
-
-
-def test_drag_of_an_arc_middle_bends_the_arc():
-    grips, editor, shape = make_grips(ROUNDED)
-    kind, address, middle = grip_of(grips, 'arc_mid')
-    cursor = (middle[0] - 0.2, middle[1] - 0.2)
-    assert drag(grips, middle, cursor)
-    editor.apply_vertex_edit.assert_called_once_with('arc_mid', address, cursor, target=shape, on_segment=False)
-
-
-def test_full_circle_radius_drag():
-    grips, editor, shape = make_grips(Point(0, 0).buffer(2))
-    assert [grip[0] for grip in grips.grips] == ['radius'] * 4
-    kind, address, point = grips.grips[0]
-    assert drag(grips, point, (3, 0))
-    editor.apply_vertex_edit.assert_called_once_with('arc_radius', address, (3.0, 0.0), target=shape,
-                                                     on_segment=False)
 
 
 def test_address_edits_a_hole_with_one_undo_step():

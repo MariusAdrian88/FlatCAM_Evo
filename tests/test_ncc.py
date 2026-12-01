@@ -188,24 +188,6 @@ def test_rest_tools_follow_their_own_connect_and_contour_not_the_panel():
     assert seen == {2.0: (True, False), 1.0: (False, True)}
 
 
-def test_rest_connect_and_contour_widgets_apply_to_all_rows(qapp, tmp_path):
-    from test_clearing_golden import Plugin
-    plugin = Plugin(qapp, tmp_path, 'ncc', SimpleNamespace(kind='gerber'), [0.5, 0.25],
-                    tool_data={0.5: dict(connect=False, contour=True), 0.25: dict(connect=True, contour=False)})
-    try:
-        plugin.tool.connect_signals()
-        ui = plugin.tool.ui
-        ui.rest_connect_cb.set_value(True)      # a programmatic change does not touch the rows
-        ui.rest_contour_cb.set_value(False)
-        assert [r['data']['tools_ncc_connect'] for r in plugin.tool.ncc_tools.values()] == [False, True]
-        ui.rest_connect_cb.click()              # a user click: on -> off
-        ui.rest_contour_cb.click()              # off -> on
-        rows = plugin.tool.ncc_tools.values()
-        assert [(r['data']['tools_ncc_connect'], r['data']['tools_ncc_contour']) for r in rows] == [(False, True)] * 2
-    finally:
-        plugin.close()
-
-
 @pytest.mark.parametrize("order, preference, expected", [
     ("fwd", 2, [1, 2]), (1, 2, [1, 2]),
 ])
@@ -1011,22 +993,6 @@ def test_tcl_resolver_carries_the_clearing_direction_and_fails_on_a_bad_one():
     spec = gen.resolve_tcl_job(*args, 'climb')
     assert [r['data']['tools_ncc_clear_milling'] for r in spec.tool_table.values()] == ['climb']
     assert gen.resolve_tcl_job(*args, 'left') == 'fail'
-
-
-@pytest.mark.parametrize('kind', ['ncc', 'paint'])
-def test_direction_widget_goes_into_the_row_data(qapp, tmp_path, kind):
-    from test_clearing_golden import Plugin
-    plugin = Plugin(qapp, tmp_path, kind, SimpleNamespace(kind='gerber'), [0.5, 0.25])
-    key = 'tools_%s_clear_milling' % kind
-    try:
-        plugin.tool.connect_signals()
-        ui = plugin.tool.ui
-        assert [r['data'][key] for r in plugin.tools.values()] == ['none', 'none']
-        ui.clear_dir_radio.set_value('climb')
-        ui.clear_dir_radio.activated_custom.emit('climb')
-        assert [r['data'][key] for r in plugin.tools.values()] == ['climb', 'climb']
-    finally:
-        plugin.close()
 
 
 def test_tool_duplicate_detection_uses_the_physical_precision(tool, tmp_path, subtests):

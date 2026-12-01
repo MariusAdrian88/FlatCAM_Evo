@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "POT-Creation-Date: 2022-05-17 14:38+0300\n"
-"PO-Revision-Date: 2026-12-01 18:37+0200\n"
+"PO-Revision-Date: 2026-12-01 20:10+0200\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "Language: zh_CN\n"
@@ -124,7 +124,7 @@ msgstr "书签"
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:138
 #: appEditors/grb_plugins/GrbOperationDialogs.py:81
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3268
-#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:354
+#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:364
 #: appGUI/shortcut_actions.py:579 appGUI/shortcut_actions.py:735
 #: appGUI/shortcut_actions.py:815 appGUI/shortcut_actions.py:916
 #: appHandlers/appIO.py:927 appHandlers/appIO.py:970 appHandlers/appIO.py:1012
@@ -397,7 +397,7 @@ msgid ""
 msgstr "机器配置文件“%s”：未写入文件。第 %d 行拒绝校正，%s：%s"
 
 #: appDatabase.py:140 appDatabase.py:716 appGUI/ToolLibrary.py:14
-#: appGUI/machine_profile_manager.py:100
+#: appGUI/machine_profile_manager.py:110
 #: appGUI/preferences/cncjob/CNCJobGenPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:27
 #: appGUI/preferences/geometry/GeometryGenPrefGroupUI.py:24
@@ -609,7 +609,7 @@ msgstr "切割参数"
 #: appDatabase.py:648 appEditors/appGeoEditor.py:4131 appGUI/ObjectUI.py:225
 #: appGUI/ObjectUI.py:626 appGUI/ObjectUI.py:922 appGUI/ObjectUI.py:1253
 #: appGUI/ObjectUI.py:1548 appGUI/ObjectUI.py:1618 appGUI/ToolLibrary.py:36
-#: appGUI/machine_profile_manager.py:103 appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:113 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:394
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:397
 #: appHandlers/appUIActions.py:1166 appPlugins/ToolFiducials/FiducialsUI.py:66
@@ -1008,7 +1008,7 @@ msgstr ""
 "仅用于某些无法使用G0 G-code命令的设备，\n"
 "主要是3D打印机。"
 
-#: appDatabase.py:987 appDatabase.py:1589
+#: appDatabase.py:987 appDatabase.py:1589 appGUI/machine_profile_manager.py:46
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:231
 #: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:302
 #: appPlugins/ToolDrilling/DrillingUI.py:1103
@@ -1670,7 +1670,7 @@ msgid "Int"
 msgstr "内部"
 
 # auto-review 2026-10-09: corrected
-#: appDatabase.py:1421 appGUI/machine_profile_manager.py:197
+#: appDatabase.py:1421 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:632
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:242
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:509
@@ -2177,7 +2177,7 @@ msgstr ""
 "添加后可以对其进行编辑。"
 
 #: appDatabase.py:1947 appEditors/appExcEditor.py:5446
-#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:59
+#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:69
 #: appGUI/shortcut_actions.py:1001
 msgid "Duplicate"
 msgstr "复制"
@@ -2193,7 +2193,7 @@ msgstr "复制"
 #: appGUI/MainGUI.py:1321 appGUI/MainGUI.py:1470 appGUI/MainGUI.py:1545
 #: appGUI/MainGUI.py:1613 appGUI/MainGUI.py:2052 appGUI/MainGUI.py:2639
 #: appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2851 appGUI/MainGUI.py:2920
-#: appGUI/machine_profile_manager.py:60 appGUI/machine_profile_manager.py:203
+#: appGUI/machine_profile_manager.py:70 appGUI/machine_profile_manager.py:213
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:414
 #: appGUI/shortcut_actions.py:397 appGUI/shortcut_actions.py:626
 #: appGUI/shortcut_actions.py:775 appHandlers/appObjectOps.py:1032
@@ -2241,7 +2241,7 @@ msgstr "从自定义文本文件加载刀具数据库信息。"
 # auto-review 2026-10-09: corrected
 #: appDatabase.py:1980 appGUI/ApertureLibrary.py:64 appGUI/MainGUI.py:234
 #: appGUI/MainGUI.py:1119 appGUI/ObjectUI.py:1481
-#: appGUI/machine_profile_manager.py:60
+#: appGUI/machine_profile_manager.py:70
 #: appGUI/preferences/PreferencesWindow.py:522 appMain.py:2862
 #: appObjects/ObjectCollection.py:670
 msgid "Save"
@@ -4193,7 +4193,7 @@ msgstr "顶点 / 线段索引"
 #: appEditors/geo_plugins/GeoRectanglePlugin.py:201
 #: appEditors/geo_plugins/GeoTextPlugin.py:348
 #: appEditors/grb_plugins/GrbVertices.py:213
-#: appGUI/machine_profile_manager.py:334
+#: appGUI/machine_profile_manager.py:344
 #: appGUI/preferences/PreferencesWindow.py:518
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:431
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:447
@@ -6036,7 +6036,7 @@ msgstr "将所选保存到数据库"
 msgid "Show if the selected polygon is valid."
 msgstr "显示所选多边形是否有效。"
 
-#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:244
+#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:254
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:89
 #: appGUI/preferences/tools/ToolsCalculatorsPrefGroupUI.py:125
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:47
@@ -6460,14 +6460,14 @@ msgstr "导出代码..."
 msgid "No such file or directory"
 msgstr "没有此文件或目录"
 
-#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:360
+#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:370
 #: appObjects/CNCJobObject.py:1461 appObjects/DocumentObject.py:442
 #: appPlugins/ToolGcodeSender/Sender.py:7086
 msgid "Could not save the file"
 msgstr "无法保存文件"
 
 # auto-review 2026-10-09: corrected
-#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:362
+#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:372
 #: appObjects/CNCJobObject.py:1417 appObjects/DocumentObject.py:449
 #: appObjects/ScriptObject.py:267
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1230
@@ -9321,7 +9321,7 @@ msgstr ""
 "勾选“自动加载”时，光圈仅加载到空的 Gerber 编辑器中。\n"
 "C：编辑尺寸。R/O：编辑宽度和高度。尺寸使用该行的单位。"
 
-#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:105
+#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:115
 #: appGUI/preferences/excellon/ExcellonExpPrefGroupUI.py:42
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:185
 #: appGUI/preferences/general/GeneralAppPrefGroupUI.py:44
@@ -10042,7 +10042,7 @@ msgid "Will create a new, blank project"
 msgstr "将创建一个新的空白项目"
 
 #: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1884 appGUI/WelcomeDialog.py:381
-#: appGUI/machine_profile_manager.py:59 appMain.py:2926
+#: appGUI/machine_profile_manager.py:69 appMain.py:2926
 #: appObjects/AppObject.py:544 appObjects/ObjectCollection.py:635
 #: appPlugins/ToolCompare/CompareUI.py:68
 #: appPlugins/ToolGcodeSender/SenderUI.py:259
@@ -13224,15 +13224,19 @@ msgstr "所有文件"
 msgid "Open folder"
 msgstr "打开文件夹"
 
-#: appGUI/WelcomeDialog.py:806
+#: appGUI/WelcomeDialog.py:803
+msgid "Copy link"
+msgstr "复制文件夹路径"
+
+#: appGUI/WelcomeDialog.py:811
 msgid "Folder no longer available."
 msgstr "文件夹不再可用。"
 
-#: appGUI/WelcomeDialog.py:808
+#: appGUI/WelcomeDialog.py:813
 msgid "Failed to open folder"
 msgstr "无法打开文件夹"
 
-#: appGUI/WelcomeDialog.py:812 appHandlers/appIO.py:3123
+#: appGUI/WelcomeDialog.py:817 appHandlers/appIO.py:3123
 #: appHandlers/appIO.py:3187 appHandlers/appIO.py:3289
 #: appHandlers/appIO.py:3340 appHandlers/appIO.py:3420
 #: appHandlers/appIO.py:3728 appHandlers/appIO.py:3795
@@ -13241,91 +13245,177 @@ msgstr "无法打开文件夹"
 msgid "File no longer available."
 msgstr "文件不再可用。"
 
-#: appGUI/WelcomeDialog.py:840 appHandlers/appIO.py:3261
+#: appGUI/WelcomeDialog.py:845 appHandlers/appIO.py:3261
 #: appHandlers/appIO.py:3641 appHandlers/appIO.py:3713
 msgid "Failed to open file"
 msgstr "无法打开文件"
 
-#: appGUI/machine_profile_manager.py:101
-msgid "Profile details"
-msgstr "配置文件详情"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max XY feed"
+msgstr "最大 XY 进给速度"
 
-#: appGUI/machine_profile_manager.py:109
-msgid "Bed"
-msgstr "工作台"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max Z feed"
+msgstr "最大 Z 进给速度"
 
-#: appGUI/machine_profile_manager.py:110
-msgid "Machine dimensions"
-msgstr "机器尺寸"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max rapid feed"
+msgstr "最大快速移动速度"
 
-#: appGUI/machine_profile_manager.py:111
-msgid "Work offset [mm]"
-msgstr "工件偏移 [mm]"
+#: appGUI/machine_profile_manager.py:42
+msgid "Min spindle speed"
+msgstr "最低主轴转速"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed X"
-msgstr "工作台 X"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max spindle speed"
+msgstr "最高主轴转速"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed Y"
-msgstr "工作台 Y"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max cut depth"
+msgstr "最大切削深度"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Origin corner"
-msgstr "原点角"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max speed [mm/min]"
+msgstr "最大速度 [mm/min]"
 
-#: appGUI/machine_profile_manager.py:119
+#: appGUI/machine_profile_manager.py:44
+msgid "Max acceleration [mm/s2]"
+msgstr "最大加速度 [mm/s2]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit min [mm]"
+msgstr "软件限位最小值 [mm]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit max [mm]"
+msgstr "软件限位最大值 [mm]"
+
+#: appGUI/machine_profile_manager.py:45
+#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
+#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
+#: appPlugins/ToolGcodeSender/SenderUI.py:170
+#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
+msgid "Tool change"
+msgstr "换刀"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "End position"
+msgstr "终点位置"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Probe plate"
+msgstr "对刀板"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Out of bed"
+msgstr "超出工作范围"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Exclusion zone"
+msgstr "禁入区"
+
+# auto-review 2026-10-21: new
+#: appGUI/machine_profile_manager.py:46
+#: appPlugins/ToolGcodeSender/SenderUI.py:749
+msgid "Feed"
+msgstr "进给"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Rapid feed"
+msgstr "快速移动速度"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Laser power"
+msgstr "激光功率"
+
+#: appGUI/machine_profile_manager.py:47
+msgid "Cut depth"
+msgstr "切削深度"
+
+#: appGUI/machine_profile_manager.py:47 appGUI/machine_profile_manager.py:129
 msgid "Z travel"
 msgstr "Z 行程"
 
-#: appGUI/machine_profile_manager.py:130
+#: appGUI/machine_profile_manager.py:47
+msgid "Unverified"
+msgstr "未验证"
+
+#: appGUI/machine_profile_manager.py:111
+msgid "Profile details"
+msgstr "配置文件详情"
+
+#: appGUI/machine_profile_manager.py:119
+msgid "Bed"
+msgstr "工作台"
+
+#: appGUI/machine_profile_manager.py:120
+msgid "Machine dimensions"
+msgstr "机器尺寸"
+
+#: appGUI/machine_profile_manager.py:121
+msgid "Work offset [mm]"
+msgstr "工件偏移 [mm]"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed X"
+msgstr "工作台 X"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed Y"
+msgstr "工作台 Y"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Origin corner"
+msgstr "原点角"
+
+#: appGUI/machine_profile_manager.py:140
 msgid "Fixed stations"
 msgstr "固定站位"
 
-#: appGUI/machine_profile_manager.py:137 appGUI/machine_profile_manager.py:160
-#: appGUI/machine_profile_manager.py:187
+#: appGUI/machine_profile_manager.py:147 appGUI/machine_profile_manager.py:170
+#: appGUI/machine_profile_manager.py:197
 msgid "unset"
 msgstr "未设置"
 
-#: appGUI/machine_profile_manager.py:147
+#: appGUI/machine_profile_manager.py:157
 msgid "Limits"
 msgstr "限值"
 
-#: appGUI/machine_profile_manager.py:148
+#: appGUI/machine_profile_manager.py:158
 msgid "Feed rates [mm/min]"
 msgstr "进给速度 [mm/min]"
 
-#: appGUI/machine_profile_manager.py:149
+#: appGUI/machine_profile_manager.py:159
 msgid "Spindle speed [rpm]"
 msgstr "主轴转速 [rpm]"
 
-#: appGUI/machine_profile_manager.py:150
+#: appGUI/machine_profile_manager.py:160
 msgid "Cutting depth [mm]"
 msgstr "切削深度 [mm]"
 
-#: appGUI/machine_profile_manager.py:169
+#: appGUI/machine_profile_manager.py:179
 msgid "E-Cut"
 msgstr "E-Cut"
 
-#: appGUI/machine_profile_manager.py:171
+#: appGUI/machine_profile_manager.py:181
 msgid "Axis motion limits"
 msgstr "轴运动限位"
 
-#: appGUI/machine_profile_manager.py:172
+#: appGUI/machine_profile_manager.py:182
 msgid "Soft limits"
 msgstr "软限位"
 
-#: appGUI/machine_profile_manager.py:173
+#: appGUI/machine_profile_manager.py:183
 msgid ""
 "Per axis limits of the E-Cut. Machine frame. Apply them in the E-Cut "
 "machine settings of the G-code Sender."
 msgstr "E-Cut 的各轴限值（机器坐标系）。请在 G-code 发送器的 E-Cut 机器设置中应用。"
 
-#: appGUI/machine_profile_manager.py:195
+#: appGUI/machine_profile_manager.py:205
 msgid "Exclusions"
 msgstr "排除区域"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:644
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:521
 #: appPlugins/ToolDrilling/DrillingUI.py:787
@@ -13335,62 +13425,62 @@ msgstr "排除区域"
 msgid "Over Z"
 msgstr "掠过Z"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 msgid "Vertices"
 msgstr "顶点"
 
-#: appGUI/machine_profile_manager.py:201 appGUI/machine_profile_manager.py:250
+#: appGUI/machine_profile_manager.py:211 appGUI/machine_profile_manager.py:260
 msgid "Add rectangle"
 msgstr "添加矩形"
 
-#: appGUI/machine_profile_manager.py:202
+#: appGUI/machine_profile_manager.py:212
 msgid "Draw on canvas"
 msgstr "在画布上绘制"
 
 # auto-review 2026-10-21: new
-#: appGUI/machine_profile_manager.py:286
+#: appGUI/machine_profile_manager.py:296
 #: appPlugins/ToolGcodeSender/SenderMotion.py:440
 #: appPlugins/ToolGcodeSender/SenderUI.py:160
 msgid "Calibration"
 msgstr "校准"
 
-#: appGUI/machine_profile_manager.py:287
+#: appGUI/machine_profile_manager.py:297
 msgid "1. Pattern"
 msgstr "1. 图案"
 
-#: appGUI/machine_profile_manager.py:288
+#: appGUI/machine_profile_manager.py:298
 msgid "2. Measurements [mm]"
 msgstr "2. 测量值 [mm]"
 
-#: appGUI/machine_profile_manager.py:289 appGUI/machine_profile_manager.py:327
+#: appGUI/machine_profile_manager.py:299 appGUI/machine_profile_manager.py:337
 msgid "3. Result"
 msgstr "3. 结果"
 
-#: appGUI/machine_profile_manager.py:290 appGUI/machine_profile_manager.py:336
+#: appGUI/machine_profile_manager.py:300 appGUI/machine_profile_manager.py:346
 msgid "4. Check cut"
 msgstr "4. 验证切削"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Side L [mm]"
 msgstr "边长 L [mm]"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Cut depth [mm]"
 msgstr "切削深度 [mm]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Travel Z [mm]"
 msgstr "Z 空移高度 [mm]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Feed [mm/min]"
 msgstr "进给 [mm/min]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 msgid "Tool diameter [mm]"
 msgstr "刀具直径 [mm]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:346
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:268
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:270
@@ -13400,94 +13490,94 @@ msgstr "刀具直径 [mm]"
 msgid "Preprocessor"
 msgstr "预处理器"
 
-#: appGUI/machine_profile_manager.py:311
+#: appGUI/machine_profile_manager.py:321
 msgid "Make G-code"
 msgstr "生成 G-code"
 
-#: appGUI/machine_profile_manager.py:315
+#: appGUI/machine_profile_manager.py:325
 msgid ""
 "Measure the cut square. d1 is the diagonal from the zero corner to the "
 "opposite corner, d2 the other one."
 msgstr "测量铣出的正方形。d1 为经过零点角的对角线，d2 为另一条。"
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "a (X side)"
 msgstr "a（X 边）"
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "b (Y side)"
 msgstr "b（Y 边）"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d1 (zero corner diagonal)"
 msgstr "d1（零点角对角线）"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d2 (other diagonal)"
 msgstr "d2（另一条对角线）"
 
-#: appGUI/machine_profile_manager.py:367
+#: appGUI/machine_profile_manager.py:377
 msgid "Save the machine profile first."
 msgstr "请先保存机器配置文件。"
 
-#: appGUI/machine_profile_manager.py:374
+#: appGUI/machine_profile_manager.py:384
 msgid "Save the calibration pattern"
 msgstr "保存校准图案"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "skew"
 msgstr "偏斜"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "residual"
 msgstr "残差"
 
-#: appGUI/machine_profile_manager.py:402
+#: appGUI/machine_profile_manager.py:412
 msgid "Save the machine profile and solve the measurements first."
 msgstr "请先保存机器配置文件并计算测量结果。"
 
-#: appGUI/machine_profile_manager.py:411 appGUI/machine_profile_manager.py:512
+#: appGUI/machine_profile_manager.py:421 appGUI/machine_profile_manager.py:522
 msgid "The machine profile is not saved"
 msgstr "机器配置文件尚未保存"
 
-#: appGUI/machine_profile_manager.py:417
+#: appGUI/machine_profile_manager.py:427
 msgid "Calibration applied"
 msgstr "校准已应用"
 
-#: appGUI/machine_profile_manager.py:423
+#: appGUI/machine_profile_manager.py:433
 msgid "Apply a calibration first."
 msgstr "请先应用校准。"
 
-#: appGUI/machine_profile_manager.py:431
+#: appGUI/machine_profile_manager.py:441
 msgid "Save the check cut"
 msgstr "保存验证切削"
 
-#: appGUI/machine_profile_manager.py:434
+#: appGUI/machine_profile_manager.py:444
 #: appPlugins/ToolMilledCheck/MilledCheckUI.py:64
 msgid "Check"
 msgstr "检查"
 
-#: appGUI/machine_profile_manager.py:435
+#: appGUI/machine_profile_manager.py:445
 msgid "Travel and geometry"
 msgstr "移动和几何"
 
-#: appGUI/machine_profile_manager.py:436
+#: appGUI/machine_profile_manager.py:446
 msgid "Machining limits"
 msgstr "加工限值"
 
-#: appGUI/machine_profile_manager.py:437
+#: appGUI/machine_profile_manager.py:447
 msgid "Verification"
 msgstr "验证"
 
-#: appGUI/machine_profile_manager.py:485
+#: appGUI/machine_profile_manager.py:495
 msgid "copy"
 msgstr "复制"
 
-#: appGUI/machine_profile_manager.py:498
+#: appGUI/machine_profile_manager.py:508
 msgid "Could not delete the machine profile"
 msgstr "无法删除机器配置文件"
 
-#: appGUI/machine_profile_manager.py:525
+#: appGUI/machine_profile_manager.py:535
 msgid "Machine profile saved"
 msgstr "机器配置文件已保存"
 
@@ -18708,13 +18798,6 @@ msgstr "顺序"
 msgid "Reverse"
 msgstr "逆序"
 
-#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
-#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
-#: appPlugins/ToolGcodeSender/SenderUI.py:170
-#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
-msgid "Tool change"
-msgstr "换刀"
-
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:111
 #: appPlugins/ToolDrilling/DrillingUI.py:560
 #: appPlugins/ToolMilling/MillingUI.py:922
@@ -23093,7 +23176,7 @@ msgstr "所有绘图均已禁用。"
 msgid "All plots enabled."
 msgstr "所有绘图均已启用。"
 
-#: appHandlers/appPlotManager.py:203
+#: appHandlers/appPlotManager.py:202
 msgid "Updating plots ..."
 msgstr "正在更新绘图..."
 
@@ -34121,11 +34204,6 @@ msgstr "“主轴”按钮的主轴转速。"
 #: appPlugins/ToolGcodeSender/SenderUI.py:721
 msgid "The active work coordinate system."
 msgstr "当前工件坐标系。"
-
-# auto-review 2026-10-21: new
-#: appPlugins/ToolGcodeSender/SenderUI.py:749
-msgid "Feed"
-msgstr "进给"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderUI.py:750

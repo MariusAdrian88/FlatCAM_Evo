@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "POT-Creation-Date: 2022-05-17 14:36+0300\n"
-"PO-Revision-Date: 2026-12-01 18:37+0200\n"
+"PO-Revision-Date: 2026-12-01 20:10+0200\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "Language: tr_TR\n"
@@ -120,7 +120,7 @@ msgstr "Yer İşaretleri"
 #: appEditors/geo_plugins/GeoTransformationPlugin.py:138
 #: appEditors/grb_plugins/GrbOperationDialogs.py:81
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3268
-#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:354
+#: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:364
 #: appGUI/shortcut_actions.py:579 appGUI/shortcut_actions.py:735
 #: appGUI/shortcut_actions.py:815 appGUI/shortcut_actions.py:916
 #: appHandlers/appIO.py:927 appHandlers/appIO.py:970 appHandlers/appIO.py:1012
@@ -411,7 +411,7 @@ msgstr ""
 "%s: %s"
 
 #: appDatabase.py:140 appDatabase.py:716 appGUI/ToolLibrary.py:14
-#: appGUI/machine_profile_manager.py:100
+#: appGUI/machine_profile_manager.py:110
 #: appGUI/preferences/cncjob/CNCJobGenPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:27
 #: appGUI/preferences/geometry/GeometryGenPrefGroupUI.py:24
@@ -632,7 +632,7 @@ msgstr "Kart Kesimi Seçenekleri"
 #: appDatabase.py:648 appEditors/appGeoEditor.py:4131 appGUI/ObjectUI.py:225
 #: appGUI/ObjectUI.py:626 appGUI/ObjectUI.py:922 appGUI/ObjectUI.py:1253
 #: appGUI/ObjectUI.py:1548 appGUI/ObjectUI.py:1618 appGUI/ToolLibrary.py:36
-#: appGUI/machine_profile_manager.py:103 appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:113 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:394
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:397
 #: appHandlers/appUIActions.py:1166 appPlugins/ToolFiducials/FiducialsUI.py:66
@@ -1038,7 +1038,7 @@ msgstr ""
 "bazı cihazlarda kullanılır. Çoğunlukla 3D yazıcılar."
 
 # auto-review 2026-10-09: corrected
-#: appDatabase.py:987 appDatabase.py:1589
+#: appDatabase.py:987 appDatabase.py:1589 appGUI/machine_profile_manager.py:46
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:231
 #: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:302
 #: appPlugins/ToolDrilling/DrillingUI.py:1103
@@ -1714,7 +1714,7 @@ msgstr "Dış"
 msgid "Int"
 msgstr "İç"
 
-#: appDatabase.py:1421 appGUI/machine_profile_manager.py:197
+#: appDatabase.py:1421 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:632
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:242
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:509
@@ -2245,7 +2245,7 @@ msgstr ""
 "Eklendikten sonra düzenleyebilirsiniz."
 
 #: appDatabase.py:1947 appEditors/appExcEditor.py:5446
-#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:59
+#: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:69
 #: appGUI/shortcut_actions.py:1001
 msgid "Duplicate"
 msgstr "Çoğalt"
@@ -2261,7 +2261,7 @@ msgstr "Çoğalt"
 #: appGUI/MainGUI.py:1321 appGUI/MainGUI.py:1470 appGUI/MainGUI.py:1545
 #: appGUI/MainGUI.py:1613 appGUI/MainGUI.py:2052 appGUI/MainGUI.py:2639
 #: appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2851 appGUI/MainGUI.py:2920
-#: appGUI/machine_profile_manager.py:60 appGUI/machine_profile_manager.py:203
+#: appGUI/machine_profile_manager.py:70 appGUI/machine_profile_manager.py:213
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:414
 #: appGUI/shortcut_actions.py:397 appGUI/shortcut_actions.py:626
 #: appGUI/shortcut_actions.py:775 appHandlers/appObjectOps.py:1032
@@ -2309,7 +2309,7 @@ msgstr "Uç Veri Tabanı bilgilerini özel bir metin dosyasından yükler."
 
 #: appDatabase.py:1980 appGUI/ApertureLibrary.py:64 appGUI/MainGUI.py:234
 #: appGUI/MainGUI.py:1119 appGUI/ObjectUI.py:1481
-#: appGUI/machine_profile_manager.py:60
+#: appGUI/machine_profile_manager.py:70
 #: appGUI/preferences/PreferencesWindow.py:522 appMain.py:2862
 #: appObjects/ObjectCollection.py:670
 msgid "Save"
@@ -4290,7 +4290,7 @@ msgstr "Köşe / kenar dizini"
 #: appEditors/geo_plugins/GeoRectanglePlugin.py:201
 #: appEditors/geo_plugins/GeoTextPlugin.py:348
 #: appEditors/grb_plugins/GrbVertices.py:213
-#: appGUI/machine_profile_manager.py:334
+#: appGUI/machine_profile_manager.py:344
 #: appGUI/preferences/PreferencesWindow.py:518
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:431
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:447
@@ -6191,7 +6191,7 @@ msgstr "Seçileni Veri Tabanına Kaydet"
 msgid "Show if the selected polygon is valid."
 msgstr "Seçili çokgenin geçerli olup olmadığını göster."
 
-#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:244
+#: appEditors/appGerberEditor.py:8440 appGUI/machine_profile_manager.py:254
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:89
 #: appGUI/preferences/tools/ToolsCalculatorsPrefGroupUI.py:125
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:47
@@ -6652,13 +6652,13 @@ msgid "No such file or directory"
 msgstr "Böyle bir dosya ya da dizin yok"
 
 # auto-review 2026-10-21: new
-#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:360
+#: appEditors/appTextEditor.py:570 appGUI/machine_profile_manager.py:370
 #: appObjects/CNCJobObject.py:1461 appObjects/DocumentObject.py:442
 #: appPlugins/ToolGcodeSender/Sender.py:7086
 msgid "Could not save the file"
 msgstr "Dosya kaydedilemedi"
 
-#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:362
+#: appEditors/appTextEditor.py:577 appGUI/machine_profile_manager.py:372
 #: appObjects/CNCJobObject.py:1417 appObjects/DocumentObject.py:449
 #: appObjects/ScriptObject.py:267
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1230
@@ -9551,7 +9551,7 @@ msgstr ""
 "C: Boyutu düzenle. R/O: Genişlik ve Yüksekliği düzenle. Boyutlar satırın "
 "birimlerini kullanır."
 
-#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:105
+#: appGUI/ApertureLibrary.py:53 appGUI/machine_profile_manager.py:115
 #: appGUI/preferences/excellon/ExcellonExpPrefGroupUI.py:42
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:185
 #: appGUI/preferences/general/GeneralAppPrefGroupUI.py:44
@@ -10305,7 +10305,7 @@ msgid "Will create a new, blank project"
 msgstr "Yeni, boş bir proje oluşturur"
 
 #: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1884 appGUI/WelcomeDialog.py:381
-#: appGUI/machine_profile_manager.py:59 appMain.py:2926
+#: appGUI/machine_profile_manager.py:69 appMain.py:2926
 #: appObjects/AppObject.py:544 appObjects/ObjectCollection.py:635
 #: appPlugins/ToolCompare/CompareUI.py:68
 #: appPlugins/ToolGcodeSender/SenderUI.py:259
@@ -13629,15 +13629,19 @@ msgstr "Tüm Dosyalar"
 msgid "Open folder"
 msgstr "Klasörü aç"
 
-#: appGUI/WelcomeDialog.py:806
+#: appGUI/WelcomeDialog.py:803
+msgid "Copy link"
+msgstr "Klasör yolunu kopyala"
+
+#: appGUI/WelcomeDialog.py:811
 msgid "Folder no longer available."
 msgstr "Klasör artık mevcut değil."
 
-#: appGUI/WelcomeDialog.py:808
+#: appGUI/WelcomeDialog.py:813
 msgid "Failed to open folder"
 msgstr "Klasör açılamadı"
 
-#: appGUI/WelcomeDialog.py:812 appHandlers/appIO.py:3123
+#: appGUI/WelcomeDialog.py:817 appHandlers/appIO.py:3123
 #: appHandlers/appIO.py:3187 appHandlers/appIO.py:3289
 #: appHandlers/appIO.py:3340 appHandlers/appIO.py:3420
 #: appHandlers/appIO.py:3728 appHandlers/appIO.py:3795
@@ -13646,81 +13650,167 @@ msgstr "Klasör açılamadı"
 msgid "File no longer available."
 msgstr "Dosya artık mevcut değil."
 
-#: appGUI/WelcomeDialog.py:840 appHandlers/appIO.py:3261
+#: appGUI/WelcomeDialog.py:845 appHandlers/appIO.py:3261
 #: appHandlers/appIO.py:3641 appHandlers/appIO.py:3713
 msgid "Failed to open file"
 msgstr "Dosya açılamadı"
 
-#: appGUI/machine_profile_manager.py:101
-msgid "Profile details"
-msgstr "Profil ayrıntıları"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max XY feed"
+msgstr "Maks. XY ilerleme hızı"
 
-#: appGUI/machine_profile_manager.py:109
-msgid "Bed"
-msgstr "Tabla"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max Z feed"
+msgstr "Maks. Z ilerleme hızı"
 
-#: appGUI/machine_profile_manager.py:110
-msgid "Machine dimensions"
-msgstr "Makine boyutları"
+#: appGUI/machine_profile_manager.py:42
+msgid "Max rapid feed"
+msgstr "Maks. hızlı hareket hızı"
 
-#: appGUI/machine_profile_manager.py:111
-msgid "Work offset [mm]"
-msgstr "İş ofseti [mm]"
+#: appGUI/machine_profile_manager.py:42
+msgid "Min spindle speed"
+msgstr "Min. iş mili devri"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed X"
-msgstr "Tabla X"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max spindle speed"
+msgstr "Maks. iş mili devri"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Bed Y"
-msgstr "Tabla Y"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max cut depth"
+msgstr "Maks. kesme derinliği"
 
-#: appGUI/machine_profile_manager.py:118
-msgid "Origin corner"
-msgstr "Orijin köşesi"
+#: appGUI/machine_profile_manager.py:43
+msgid "Max speed [mm/min]"
+msgstr "Maks. hız [mm/min]"
 
-#: appGUI/machine_profile_manager.py:119
+#: appGUI/machine_profile_manager.py:44
+msgid "Max acceleration [mm/s2]"
+msgstr "Maks. ivme [mm/s2]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit min [mm]"
+msgstr "Yazılımsal alt limit [mm]"
+
+#: appGUI/machine_profile_manager.py:44
+msgid "Soft limit max [mm]"
+msgstr "Yazılımsal üst limit [mm]"
+
+#: appGUI/machine_profile_manager.py:45
+#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
+#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
+#: appPlugins/ToolGcodeSender/SenderUI.py:170
+#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
+msgid "Tool change"
+msgstr "Uç Değiştir"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "End position"
+msgstr "Bitiş konumu"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Probe plate"
+msgstr "Takım sıfırlama plakası"
+
+#: appGUI/machine_profile_manager.py:45
+msgid "Out of bed"
+msgstr "Çalışma alanı dışında"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Exclusion zone"
+msgstr "Yasak bölge"
+
+# auto-review 2026-10-21: new
+#: appGUI/machine_profile_manager.py:46
+#: appPlugins/ToolGcodeSender/SenderUI.py:749
+msgid "Feed"
+msgstr "İlerleme"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Rapid feed"
+msgstr "Hızlı hareket hızı"
+
+#: appGUI/machine_profile_manager.py:46
+msgid "Laser power"
+msgstr "Lazer gücü"
+
+#: appGUI/machine_profile_manager.py:47
+msgid "Cut depth"
+msgstr "Kesme derinliği"
+
+#: appGUI/machine_profile_manager.py:47 appGUI/machine_profile_manager.py:129
 msgid "Z travel"
 msgstr "Z hareket mesafesi"
 
-#: appGUI/machine_profile_manager.py:130
+#: appGUI/machine_profile_manager.py:47
+msgid "Unverified"
+msgstr "Doğrulanmamış"
+
+#: appGUI/machine_profile_manager.py:111
+msgid "Profile details"
+msgstr "Profil ayrıntıları"
+
+#: appGUI/machine_profile_manager.py:119
+msgid "Bed"
+msgstr "Tabla"
+
+#: appGUI/machine_profile_manager.py:120
+msgid "Machine dimensions"
+msgstr "Makine boyutları"
+
+#: appGUI/machine_profile_manager.py:121
+msgid "Work offset [mm]"
+msgstr "İş ofseti [mm]"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed X"
+msgstr "Tabla X"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Bed Y"
+msgstr "Tabla Y"
+
+#: appGUI/machine_profile_manager.py:128
+msgid "Origin corner"
+msgstr "Orijin köşesi"
+
+#: appGUI/machine_profile_manager.py:140
 msgid "Fixed stations"
 msgstr "Sabit istasyonlar"
 
-#: appGUI/machine_profile_manager.py:137 appGUI/machine_profile_manager.py:160
-#: appGUI/machine_profile_manager.py:187
+#: appGUI/machine_profile_manager.py:147 appGUI/machine_profile_manager.py:170
+#: appGUI/machine_profile_manager.py:197
 msgid "unset"
 msgstr "ayarlanmamış"
 
-#: appGUI/machine_profile_manager.py:147
+#: appGUI/machine_profile_manager.py:157
 msgid "Limits"
 msgstr "Sınırlar"
 
-#: appGUI/machine_profile_manager.py:148
+#: appGUI/machine_profile_manager.py:158
 msgid "Feed rates [mm/min]"
 msgstr "İlerleme hızları [mm/min]"
 
-#: appGUI/machine_profile_manager.py:149
+#: appGUI/machine_profile_manager.py:159
 msgid "Spindle speed [rpm]"
 msgstr "İş mili hızı [rpm]"
 
-#: appGUI/machine_profile_manager.py:150
+#: appGUI/machine_profile_manager.py:160
 msgid "Cutting depth [mm]"
 msgstr "Kesme derinliği [mm]"
 
-#: appGUI/machine_profile_manager.py:169
+#: appGUI/machine_profile_manager.py:179
 msgid "E-Cut"
 msgstr "E-Cut"
 
-#: appGUI/machine_profile_manager.py:171
+#: appGUI/machine_profile_manager.py:181
 msgid "Axis motion limits"
 msgstr "Eksen hareket sınırları"
 
-#: appGUI/machine_profile_manager.py:172
+#: appGUI/machine_profile_manager.py:182
 msgid "Soft limits"
 msgstr "Yazılım sınırları"
 
-#: appGUI/machine_profile_manager.py:173
+#: appGUI/machine_profile_manager.py:183
 msgid ""
 "Per axis limits of the E-Cut. Machine frame. Apply them in the E-Cut "
 "machine settings of the G-code Sender."
@@ -13728,11 +13818,11 @@ msgstr ""
 "Makine koordinatlarında E-Cut eksen sınırları. G-code Gönderici'nin E-Cut "
 "makine ayarlarında uygulayın."
 
-#: appGUI/machine_profile_manager.py:195
+#: appGUI/machine_profile_manager.py:205
 msgid "Exclusions"
 msgstr "Dışlamalar"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:644
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:521
 #: appPlugins/ToolDrilling/DrillingUI.py:787
@@ -13742,61 +13832,61 @@ msgstr "Dışlamalar"
 msgid "Over Z"
 msgstr "Z Yukarı"
 
-#: appGUI/machine_profile_manager.py:197
+#: appGUI/machine_profile_manager.py:207
 msgid "Vertices"
 msgstr "Köşeler"
 
-#: appGUI/machine_profile_manager.py:201 appGUI/machine_profile_manager.py:250
+#: appGUI/machine_profile_manager.py:211 appGUI/machine_profile_manager.py:260
 msgid "Add rectangle"
 msgstr "Dikdörtgen ekle"
 
-#: appGUI/machine_profile_manager.py:202
+#: appGUI/machine_profile_manager.py:212
 msgid "Draw on canvas"
 msgstr "Tuvalde çiz"
 
-#: appGUI/machine_profile_manager.py:286
+#: appGUI/machine_profile_manager.py:296
 #: appPlugins/ToolGcodeSender/SenderMotion.py:440
 #: appPlugins/ToolGcodeSender/SenderUI.py:160
 msgid "Calibration"
 msgstr "Kalibrasyon"
 
-#: appGUI/machine_profile_manager.py:287
+#: appGUI/machine_profile_manager.py:297
 msgid "1. Pattern"
 msgstr "1. Desen"
 
-#: appGUI/machine_profile_manager.py:288
+#: appGUI/machine_profile_manager.py:298
 msgid "2. Measurements [mm]"
 msgstr "2. Ölçümler [mm]"
 
-#: appGUI/machine_profile_manager.py:289 appGUI/machine_profile_manager.py:327
+#: appGUI/machine_profile_manager.py:299 appGUI/machine_profile_manager.py:337
 msgid "3. Result"
 msgstr "3. Sonuç"
 
-#: appGUI/machine_profile_manager.py:290 appGUI/machine_profile_manager.py:336
+#: appGUI/machine_profile_manager.py:300 appGUI/machine_profile_manager.py:346
 msgid "4. Check cut"
 msgstr "4. Deneme kesimi"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Side L [mm]"
 msgstr "Kenar L [mm]"
 
-#: appGUI/machine_profile_manager.py:305
+#: appGUI/machine_profile_manager.py:315
 msgid "Cut depth [mm]"
 msgstr "Kesme derinliği [mm]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Travel Z [mm]"
 msgstr "Boşta hareket Z [mm]"
 
-#: appGUI/machine_profile_manager.py:306
+#: appGUI/machine_profile_manager.py:316
 msgid "Feed [mm/min]"
 msgstr "İlerleme [mm/min]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 msgid "Tool diameter [mm]"
 msgstr "Uç çapı [mm]"
 
-#: appGUI/machine_profile_manager.py:307
+#: appGUI/machine_profile_manager.py:317
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:346
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:268
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:270
@@ -13806,11 +13896,11 @@ msgstr "Uç çapı [mm]"
 msgid "Preprocessor"
 msgstr "Önişlemci"
 
-#: appGUI/machine_profile_manager.py:311
+#: appGUI/machine_profile_manager.py:321
 msgid "Make G-code"
 msgstr "G-code oluştur"
 
-#: appGUI/machine_profile_manager.py:315
+#: appGUI/machine_profile_manager.py:325
 msgid ""
 "Measure the cut square. d1 is the diagonal from the zero corner to the "
 "opposite corner, d2 the other one."
@@ -13818,84 +13908,84 @@ msgstr ""
 "Kesilen kareyi ölçün. d1, sıfır köşesinden karşı köşeye olan köşegen; d2 "
 "diğer köşegendir."
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "a (X side)"
 msgstr "a (X kenarı)"
 
-#: appGUI/machine_profile_manager.py:320
+#: appGUI/machine_profile_manager.py:330
 msgid "b (Y side)"
 msgstr "b (Y kenarı)"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d1 (zero corner diagonal)"
 msgstr "d1 (sıfır köşesi köşegeni)"
 
-#: appGUI/machine_profile_manager.py:321
+#: appGUI/machine_profile_manager.py:331
 msgid "d2 (other diagonal)"
 msgstr "d2 (diğer köşegen)"
 
-#: appGUI/machine_profile_manager.py:367
+#: appGUI/machine_profile_manager.py:377
 msgid "Save the machine profile first."
 msgstr "Önce makine profilini kaydedin."
 
-#: appGUI/machine_profile_manager.py:374
+#: appGUI/machine_profile_manager.py:384
 msgid "Save the calibration pattern"
 msgstr "Kalibrasyon desenini kaydet"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "skew"
 msgstr "eğiklik"
 
-#: appGUI/machine_profile_manager.py:397
+#: appGUI/machine_profile_manager.py:407
 msgid "residual"
 msgstr "artık"
 
-#: appGUI/machine_profile_manager.py:402
+#: appGUI/machine_profile_manager.py:412
 msgid "Save the machine profile and solve the measurements first."
 msgstr "Önce makine profilini kaydedin ve ölçümleri çözün."
 
-#: appGUI/machine_profile_manager.py:411 appGUI/machine_profile_manager.py:512
+#: appGUI/machine_profile_manager.py:421 appGUI/machine_profile_manager.py:522
 msgid "The machine profile is not saved"
 msgstr "Makine profili kaydedilmedi"
 
-#: appGUI/machine_profile_manager.py:417
+#: appGUI/machine_profile_manager.py:427
 msgid "Calibration applied"
 msgstr "Kalibrasyon uygulandı"
 
-#: appGUI/machine_profile_manager.py:423
+#: appGUI/machine_profile_manager.py:433
 msgid "Apply a calibration first."
 msgstr "Önce bir kalibrasyon uygulayın."
 
-#: appGUI/machine_profile_manager.py:431
+#: appGUI/machine_profile_manager.py:441
 msgid "Save the check cut"
 msgstr "Deneme kesimini kaydet"
 
-#: appGUI/machine_profile_manager.py:434
+#: appGUI/machine_profile_manager.py:444
 #: appPlugins/ToolMilledCheck/MilledCheckUI.py:64
 msgid "Check"
 msgstr "Denetim"
 
-#: appGUI/machine_profile_manager.py:435
+#: appGUI/machine_profile_manager.py:445
 msgid "Travel and geometry"
 msgstr "Hareket ve geometri"
 
-#: appGUI/machine_profile_manager.py:436
+#: appGUI/machine_profile_manager.py:446
 msgid "Machining limits"
 msgstr "İşleme sınırları"
 
-#: appGUI/machine_profile_manager.py:437
+#: appGUI/machine_profile_manager.py:447
 msgid "Verification"
 msgstr "Doğrulama"
 
-#: appGUI/machine_profile_manager.py:485
+#: appGUI/machine_profile_manager.py:495
 msgid "copy"
 msgstr "kopyala"
 
-#: appGUI/machine_profile_manager.py:498
+#: appGUI/machine_profile_manager.py:508
 msgid "Could not delete the machine profile"
 msgstr "Makine profili silinemedi"
 
-#: appGUI/machine_profile_manager.py:525
+#: appGUI/machine_profile_manager.py:535
 msgid "Machine profile saved"
 msgstr "Makine profili kaydedildi"
 
@@ -19280,13 +19370,6 @@ msgstr "İleri"
 msgid "Reverse"
 msgstr "Geri"
 
-#: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:109
-#: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:144
-#: appPlugins/ToolGcodeSender/SenderUI.py:170
-#: appPlugins/ToolSolderPaste/SolderPasteUI.py:240
-msgid "Tool change"
-msgstr "Uç Değiştir"
-
 # auto-review 2026-10-09: corrected
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:111
 #: appPlugins/ToolDrilling/DrillingUI.py:560
@@ -23799,7 +23882,7 @@ msgstr "Tüm şekiller devre dışı."
 msgid "All plots enabled."
 msgstr "Tüm şekiller etkin."
 
-#: appHandlers/appPlotManager.py:203
+#: appHandlers/appPlotManager.py:202
 msgid "Updating plots ..."
 msgstr "Çizimler güncelleniyor ..."
 
@@ -35437,11 +35520,6 @@ msgstr "İş mili düğmesi için iş mili hızı."
 #: appPlugins/ToolGcodeSender/SenderUI.py:721
 msgid "The active work coordinate system."
 msgstr "Etkin iş koordinat sistemi."
-
-# auto-review 2026-10-21: new
-#: appPlugins/ToolGcodeSender/SenderUI.py:749
-msgid "Feed"
-msgstr "İlerleme"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderUI.py:750

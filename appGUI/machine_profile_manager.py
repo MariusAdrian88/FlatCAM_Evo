@@ -37,6 +37,16 @@ _KIND_LABELS = {
 }
 
 
+def _profile_texts():
+    """Never called: expose the labels translated from the profile tables to string extraction."""
+    return [_("Max XY feed"), _("Max Z feed"), _("Max rapid feed"), _("Min spindle speed"),
+            _("Max spindle speed"), _("Max cut depth"), _("Max speed [mm/min]"),
+            _("Max acceleration [mm/s2]"), _("Soft limit min [mm]"), _("Soft limit max [mm]"),
+            _("Tool change"), _("End position"), _("Probe plate"), _("Out of bed"),
+            _("Exclusion zone"), _("Feed"), _("Rapid feed"), _("Spindle speed"), _("Laser power"),
+            _("Cut depth"), _("Z travel"), _("Unverified")]
+
+
 def _spin(low=-100000.0, high=100000.0):
     spin = FCDoubleSpinner()
     spin.lineEdit().setValidator(None)      # the default validator allows no minus sign and 2 decimals
