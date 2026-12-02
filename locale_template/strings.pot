@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: FlatCAM Evo\n"
-"POT-Creation-Date: 2026-12-01 20:10+0200\n"
+"POT-Creation-Date: 2026-12-02 23:37+0200\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -100,23 +100,23 @@ msgstr ""
 #: appEditors/grb_plugins/GrbOperationDialogs.py:81
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:321 appGUI/MainGUI.py:3268
 #: appGUI/MainGUI.py:3391 appGUI/machine_profile_manager.py:364
-#: appGUI/shortcut_actions.py:579 appGUI/shortcut_actions.py:735
-#: appGUI/shortcut_actions.py:815 appGUI/shortcut_actions.py:916
+#: appGUI/shortcut_actions.py:582 appGUI/shortcut_actions.py:738
+#: appGUI/shortcut_actions.py:818 appGUI/shortcut_actions.py:919
 #: appHandlers/appIO.py:927 appHandlers/appIO.py:970 appHandlers/appIO.py:1012
-#: appHandlers/appIO.py:1037 appHandlers/appIO.py:1076
-#: appHandlers/appIO.py:1100 appHandlers/appIO.py:1152
-#: appHandlers/appIO.py:1222 appHandlers/appIO.py:1258
-#: appHandlers/appIO.py:1304 appHandlers/appIO.py:1346
-#: appHandlers/appIO.py:1408 appHandlers/appIO.py:1450
-#: appHandlers/appIO.py:1498 appHandlers/appIO.py:1562
-#: appHandlers/appIO.py:1592 appHandlers/appIO.py:1622
-#: appHandlers/appIO.py:1877 appHandlers/appIO.py:1914
-#: appHandlers/appIO.py:1957 appHandlers/appIO.py:1996
-#: appHandlers/appIO.py:2123 appHandlers/appIO.py:2170
-#: appHandlers/appIO.py:2585 appHandlers/appIO.py:2630
-#: appHandlers/appIO.py:3778 appHandlers/appIO.py:3829
-#: appHandlers/appObjectOps.py:529 appMain.py:1960 appMain.py:1996
-#: appMain.py:3253 appObjects/CNCJobObject.py:1040
+#: appHandlers/appIO.py:1039 appHandlers/appIO.py:1078
+#: appHandlers/appIO.py:1102 appHandlers/appIO.py:1154
+#: appHandlers/appIO.py:1224 appHandlers/appIO.py:1260
+#: appHandlers/appIO.py:1306 appHandlers/appIO.py:1348
+#: appHandlers/appIO.py:1410 appHandlers/appIO.py:1452
+#: appHandlers/appIO.py:1500 appHandlers/appIO.py:1564
+#: appHandlers/appIO.py:1594 appHandlers/appIO.py:1624
+#: appHandlers/appIO.py:1885 appHandlers/appIO.py:1922
+#: appHandlers/appIO.py:1965 appHandlers/appIO.py:2004
+#: appHandlers/appIO.py:2134 appHandlers/appIO.py:2181
+#: appHandlers/appIO.py:2596 appHandlers/appIO.py:2636
+#: appHandlers/appIO.py:3784 appHandlers/appIO.py:3835
+#: appHandlers/appObjectOps.py:529 appMain.py:1917 appMain.py:1953
+#: appMain.py:3209 appObjects/CNCJobObject.py:1040
 #: appObjects/ObjectCollection.py:309 appParsers/ParseGerber.py:2990
 #: appParsers/ParseGerber.py:3030 appParsers/ParseGerber.py:3047
 #: appParsers/ParseGerber.py:3064 appPlugins/Common/clearing/job.py:319
@@ -147,19 +147,19 @@ msgstr ""
 msgid "Cancelled."
 msgstr ""
 
-#: Bookmark.py:317 appEditors/appTextEditor.py:564 appHandlers/appIO.py:2501
-#: appHandlers/appIO.py:2555 appHandlers/appIO.py:2753
-#: appHandlers/appIO.py:2954 appHandlers/appIO.py:3044
-#: appHandlers/appIO.py:4579 appMain.py:3258 appObjects/CNCJobObject.py:1457
+#: Bookmark.py:317 appEditors/appTextEditor.py:564 appHandlers/appIO.py:2512
+#: appHandlers/appIO.py:2566 appHandlers/appIO.py:2759
+#: appHandlers/appIO.py:2960 appHandlers/appIO.py:3050
+#: appHandlers/appIO.py:4593 appMain.py:3214 appObjects/CNCJobObject.py:1457
 #: appPlugins/Common/levelling_core.py:1826
-#: appPlugins/ToolLevelling/Levelling.py:497
+#: appPlugins/ToolLevelling/Levelling.py:502
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1223
 msgid ""
 "Permission denied, saving not possible.\n"
 "Most likely another app is holding the file open and not accessible."
 msgstr ""
 
-#: Bookmark.py:328 Bookmark.py:359 defaults.py:1511 defaults.py:1865
+#: Bookmark.py:328 Bookmark.py:359 defaults.py:1516 defaults.py:1870
 msgid "Could not load the file."
 msgstr ""
 
@@ -185,13 +185,13 @@ msgstr ""
 
 #: appCommon/Common.py:314 appPlugins/Common/clearing/selection.py:131
 #: appPlugins/ToolCopperThieving/CopperThieving.py:326
-#: appPlugins/ToolFollow/Follow.py:455
+#: appPlugins/ToolFollow/Follow.py:461
 #: appPlugins/ToolIsolation/Isolation.py:2049
 msgid "Click the start point of the area."
 msgstr ""
 
 #: appCommon/Common.py:364 appPlugins/Common/clearing/selection.py:222
-#: appPlugins/ToolFollow/Follow.py:531
+#: appPlugins/ToolFollow/Follow.py:537
 msgid "Click the end point of the area."
 msgstr ""
 
@@ -199,7 +199,7 @@ msgstr ""
 #: appPlugins/Common/clearing/selection.py:225
 #: appPlugins/Common/clearing/selection.py:252
 #: appPlugins/ToolCopperThieving/CopperThieving.py:369
-#: appPlugins/ToolFollow/Follow.py:535 appPlugins/ToolFollow/Follow.py:581
+#: appPlugins/ToolFollow/Follow.py:541 appPlugins/ToolFollow/Follow.py:587
 #: appPlugins/ToolIsolation/Isolation.py:2661
 #: appPlugins/ToolIsolation/Isolation.py:2713
 msgid "Zone added. Click to start adding next zone or right click to finish."
@@ -211,7 +211,7 @@ msgstr ""
 #: appEditors/appGerberEditor.py:1142 appEditors/appGerberEditor.py:1323
 #: appEditors/appGerberEditor.py:1551
 #: appPlugins/Common/clearing/selection.py:236
-#: appPlugins/ToolFollow/Follow.py:551
+#: appPlugins/ToolFollow/Follow.py:557
 #: appPlugins/ToolIsolation/Isolation.py:2684
 msgid "Click on next Point or click right mouse button to complete ..."
 msgstr ""
@@ -370,14 +370,14 @@ msgstr ""
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:27
 #: appGUI/preferences/geometry/GeometryGenPrefGroupUI.py:24
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:26
-#: appHandlers/appUIActions.py:1164
+#: appHandlers/appUIActions.py:1165
 msgid "General"
 msgstr ""
 
 #: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1381
 #: appGUI/MainGUI.py:2697 appGUI/ObjectUI.py:777 appGUI/ObjectUI.py:1059
 #: appGUI/ToolLibrary.py:14 appGUI/preferences/PreferencesWindow.py:33
-#: appGUI/shortcut_actions.py:171 appPlugins/ToolMilling/Milling.py:302
+#: appGUI/shortcut_actions.py:172 appPlugins/ToolMilling/Milling.py:302
 #: appPlugins/ToolMilling/Milling.py:304 appPlugins/ToolMilling/Milling.py:328
 #: appPlugins/ToolMilling/Milling.py:463 appPlugins/ToolMilling/MillingUI.py:25
 msgid "Milling"
@@ -385,7 +385,7 @@ msgstr ""
 
 #: appDatabase.py:140 appDatabase.py:716 appGUI/MainGUI.py:1379
 #: appGUI/MainGUI.py:2695 appGUI/ObjectUI.py:769 appGUI/ToolLibrary.py:14
-#: appGUI/preferences/PreferencesWindow.py:32 appGUI/shortcut_actions.py:162
+#: appGUI/preferences/PreferencesWindow.py:32 appGUI/shortcut_actions.py:163
 #: appPlugins/ToolDrilling/Drilling.py:87
 #: appPlugins/ToolDrilling/Drilling.py:229
 #: appPlugins/ToolDrilling/DrillingUI.py:24
@@ -397,7 +397,7 @@ msgstr ""
 #: appGUI/MainGUI.py:2702 appGUI/ToolLibrary.py:14
 #: appGUI/preferences/PreferencesWindow.py:46
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:163
-#: appGUI/shortcut_actions.py:167 appObjects/CNCJobObject.py:416
+#: appGUI/shortcut_actions.py:168 appObjects/CNCJobObject.py:416
 #: appObjects/GeometryObject.py:327 appPlugins/ToolIsolation/Isolation.py:262
 #: appPlugins/ToolIsolation/IsolationUI.py:24
 #: appPlugins/ToolMilling/MillingUI.py:570 appPlugins/ToolNCC/NccUI.py:191
@@ -423,7 +423,7 @@ msgstr ""
 
 #: appDatabase.py:141 appDatabase.py:716 appGUI/MainGUI.py:1398
 #: appGUI/MainGUI.py:2715 appGUI/ObjectUI.py:391 appGUI/ToolLibrary.py:14
-#: appGUI/preferences/PreferencesWindow.py:35 appGUI/shortcut_actions.py:63
+#: appGUI/preferences/PreferencesWindow.py:35 appGUI/shortcut_actions.py:64
 #: appPlugins/ToolCutOut/CutOut.py:254 appPlugins/ToolCutOut/CutOutUI.py:22
 msgid "Cutout"
 msgstr ""
@@ -577,7 +577,7 @@ msgstr ""
 #: appGUI/machine_profile_manager.py:113 appGUI/machine_profile_manager.py:207
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:394
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:397
-#: appHandlers/appUIActions.py:1166 appPlugins/ToolFiducials/FiducialsUI.py:66
+#: appHandlers/appUIActions.py:1167 appPlugins/ToolFiducials/FiducialsUI.py:66
 #: appPlugins/ToolGcodeSender/SenderEcutIO.py:131
 #: appPlugins/ToolGcodeSender/SenderMacros.py:50
 msgid "Name"
@@ -677,7 +677,7 @@ msgstr ""
 #: appGUI/preferences/tools/Tools2ExtractPrefGroupUI.py:348
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:620
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:149
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:383
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:382
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:497
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:375
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:341
@@ -777,7 +777,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:98
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:101
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:109
-#: appHandlers/appIO.py:3561 appPlugins/ToolCalculators/CalculatorUI.py:150
+#: appHandlers/appIO.py:3567 appPlugins/ToolCalculators/CalculatorUI.py:150
 #: appPlugins/ToolCutOut/CutOutUI.py:207
 #: appPlugins/ToolDrilling/DrillingUI.py:204
 #: appPlugins/ToolIsolation/IsolationUI.py:338
@@ -817,7 +817,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:95
 #: appGUI/preferences/tools/ToolsGrblSenderPrefGroupUI.py:135
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:128
-#: appHandlers/appIO.py:3561 appPlugins/ToolDrilling/DrillingUI.py:246
+#: appHandlers/appIO.py:3567 appPlugins/ToolDrilling/DrillingUI.py:246
 #: appPlugins/ToolDrilling/DrillingUI.py:1085
 #: appPlugins/ToolMilling/MillingUI.py:716
 #: appPlugins/ToolMilling/MillingUI.py:1365
@@ -861,7 +861,7 @@ msgstr ""
 
 #: appDatabase.py:938 appGUI/preferences/tools/ToolsMillPrefGroupUI.py:200
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:167
-#: appHandlers/appIO.py:3561 appPlugins/ToolMilling/MillingUI.py:734
+#: appHandlers/appIO.py:3567 appPlugins/ToolMilling/MillingUI.py:734
 msgid "Feedrate X-Y"
 msgstr ""
 
@@ -875,7 +875,7 @@ msgstr ""
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:156
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:215
 #: appGUI/preferences/tools/ToolsSolderpastePrefGroupUI.py:194
-#: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:263
+#: appHandlers/appIO.py:3568 appPlugins/ToolDrilling/DrillingUI.py:263
 #: appPlugins/ToolMilling/MillingUI.py:749
 msgid "Feedrate Z"
 msgstr ""
@@ -900,7 +900,7 @@ msgstr ""
 
 #: appDatabase.py:987 appDatabase.py:1589 appGUI/machine_profile_manager.py:46
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:231
-#: appHandlers/appIO.py:3562 appPlugins/ToolDrilling/DrillingUI.py:302
+#: appHandlers/appIO.py:3568 appPlugins/ToolDrilling/DrillingUI.py:302
 #: appPlugins/ToolDrilling/DrillingUI.py:1103
 #: appPlugins/ToolMilling/MillingUI.py:819
 #: appPlugins/ToolMilling/MillingUI.py:1383
@@ -1896,7 +1896,7 @@ msgstr ""
 #: appGUI/ApertureLibrary.py:63
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:406
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:356
-#: appHandlers/appUIActions.py:1245
+#: appHandlers/appUIActions.py:1246
 #: appPlugins/Common/clearing/controller_base.py:266
 #: appPlugins/ToolCopperThieving/CopperThievingUI.py:319
 #: appPlugins/ToolDblSided/DblSidedUI.py:196
@@ -1916,7 +1916,7 @@ msgstr ""
 
 #: appDatabase.py:1947 appEditors/appExcEditor.py:5446
 #: appEditors/appGerberEditor.py:4244 appGUI/machine_profile_manager.py:69
-#: appGUI/shortcut_actions.py:1001
+#: appGUI/shortcut_actions.py:1004
 msgid "Duplicate"
 msgstr ""
 
@@ -1933,9 +1933,9 @@ msgstr ""
 #: appGUI/MainGUI.py:2787 appGUI/MainGUI.py:2851 appGUI/MainGUI.py:2920
 #: appGUI/machine_profile_manager.py:70 appGUI/machine_profile_manager.py:213
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:414
-#: appGUI/shortcut_actions.py:397 appGUI/shortcut_actions.py:626
-#: appGUI/shortcut_actions.py:775 appHandlers/appObjectOps.py:1032
-#: appHandlers/appUIActions.py:1247
+#: appGUI/shortcut_actions.py:400 appGUI/shortcut_actions.py:629
+#: appGUI/shortcut_actions.py:778 appHandlers/appObjectOps.py:1032
+#: appHandlers/appUIActions.py:1248
 #: appPlugins/Common/clearing/controller_base.py:273
 #: appPlugins/ToolDrilling/Drilling.py:378
 #: appPlugins/ToolGcodeSender/SenderMacros.py:148
@@ -1978,7 +1978,7 @@ msgstr ""
 #: appDatabase.py:1980 appGUI/ApertureLibrary.py:64 appGUI/MainGUI.py:234
 #: appGUI/MainGUI.py:1119 appGUI/ObjectUI.py:1481
 #: appGUI/machine_profile_manager.py:70
-#: appGUI/preferences/PreferencesWindow.py:522 appMain.py:2862
+#: appGUI/preferences/PreferencesWindow.py:533 appMain.py:2818
 #: appObjects/ObjectCollection.py:670
 msgid "Save"
 msgstr ""
@@ -2005,15 +2005,17 @@ msgstr ""
 #: appDatabase.py:1999 appDatabase.py:3349 appGUI/GUIElements.py:3036
 #: appGUI/GUIElements.py:3106 appGUI/GUIElements.py:3167
 #: appGUI/GUIElements.py:3232 appGUI/GUIElements.py:4942
-#: appGUI/preferences/PreferencesUIManager.py:1413
-#: appGUI/preferences/PreferencesWindow.py:514
+#: appGUI/preferences/PreferencesUIManager.py:1218
+#: appGUI/preferences/PreferencesUIManager.py:1698
+#: appGUI/preferences/PreferencesUIManager.py:1976
+#: appGUI/preferences/PreferencesWindow.py:525
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:211
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:436
-#: appGUI/shortcut_actions.py:879 appGUI/shortcut_actions.py:983
-#: appGUI/shortcut_actions.py:986 appGUI/shortcut_actions.py:994
-#: appHandlers/appIO.py:4168 appHandlers/appLifecycle.py:330
-#: appHandlers/appObjectOps.py:1017 appHandlers/appProjects.py:586
-#: appMain.py:2129 appMain.py:2868 appMain.py:3619 appObjects/AppObject.py:89
+#: appGUI/shortcut_actions.py:882 appGUI/shortcut_actions.py:986
+#: appGUI/shortcut_actions.py:989 appGUI/shortcut_actions.py:997
+#: appHandlers/appIO.py:4182 appHandlers/appLifecycle.py:337
+#: appHandlers/appObjectOps.py:1017 appHandlers/appProjects.py:622
+#: appMain.py:2085 appMain.py:2824 appMain.py:3591 appObjects/AppObject.py:89
 #: appPlugins/ToolGcodeSender/Sender.py:5892
 #: appPlugins/ToolGcodeSender/SenderMotion.py:114
 #: appPlugins/ToolImage/ImageImportMixin.py:189
@@ -2189,8 +2191,8 @@ msgstr ""
 msgid "Delete from DB"
 msgstr ""
 
-#: appDatabase.py:2604 appHandlers/appLifecycle.py:319
-#: appHandlers/appProjects.py:576
+#: appDatabase.py:2604 appHandlers/appLifecycle.py:326
+#: appHandlers/appProjects.py:612
 msgid "Save changes"
 msgstr ""
 
@@ -2201,7 +2203,7 @@ msgstr ""
 #: appDatabase.py:2683 appDatabase.py:2992 appDatabase.py:3202
 #: appDatabase.py:3227 appDatabase.py:3318 appGUI/MainGUI.py:625
 #: appHandlers/appUIActions.py:39 appHandlers/appUIActions.py:52
-#: appHandlers/appUIActions.py:815
+#: appHandlers/appUIActions.py:816
 #: appPlugins/Common/clearing/controller_base.py:572
 #: appPlugins/ToolCutOut/CutOut.py:596
 #: appPlugins/ToolIsolation/Isolation.py:2897
@@ -2214,7 +2216,7 @@ msgid "Loaded Tools DB from"
 msgstr ""
 
 #: appDatabase.py:2787 appGUI/MainGUI.py:589 appGUI/MainGUI.py:1674
-#: appGUI/preferences/PreferencesWindow.py:348 appGUI/shortcut_actions.py:70
+#: appGUI/preferences/PreferencesWindow.py:349 appGUI/shortcut_actions.py:71
 msgid "Preferences"
 msgstr ""
 
@@ -2342,13 +2344,14 @@ msgid ""
 msgstr ""
 
 #: appDatabase.py:3347 appGUI/MainGUI.py:2570
-#: appGUI/preferences/PreferencesUIManager.py:1412
-#: appGUI/preferences/PreferencesUIManager.py:1606
-#: appGUI/preferences/PreferencesWindow.py:541
+#: appGUI/preferences/PreferencesUIManager.py:1697
+#: appGUI/preferences/PreferencesUIManager.py:2066
+#: appGUI/preferences/PreferencesWindow.py:579
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:560
-#: appHandlers/appLifecycle.py:328 appHandlers/appProjects.py:563
-#: appHandlers/appProjects.py:584 appMain.py:2109 appMain.py:2862
-#: appObjects/CNCJobObject.py:1028 appPlugins/ToolGcodeSender/Sender.py:5528
+#: appHandlers/appIO.py:4608 appHandlers/appLifecycle.py:335
+#: appHandlers/appProjects.py:599 appHandlers/appProjects.py:620
+#: appMain.py:2065 appMain.py:2818 appObjects/CNCJobObject.py:1028
+#: appPlugins/ToolGcodeSender/Sender.py:5528
 #: appPlugins/ToolGcodeSender/Sender.py:5919
 #: appPlugins/ToolGcodeSender/Sender.py:5939
 #: appPlugins/ToolPanelize/Panelize.py:587 appTranslation.py:131
@@ -2356,12 +2359,13 @@ msgid "Yes"
 msgstr ""
 
 #: appDatabase.py:3348 appGUI/MainGUI.py:2571
-#: appGUI/preferences/PreferencesUIManager.py:1607
-#: appGUI/preferences/PreferencesWindow.py:542
+#: appGUI/preferences/PreferencesUIManager.py:2067
+#: appGUI/preferences/PreferencesWindow.py:580
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:300
-#: appHandlers/appLifecycle.py:329 appHandlers/appProjects.py:564
-#: appHandlers/appProjects.py:585 appMain.py:2110 appMain.py:2866
-#: appObjects/CNCJobObject.py:1029 appPlugins/ToolDrilling/DrillingUI.py:878
+#: appHandlers/appIO.py:4609 appHandlers/appLifecycle.py:336
+#: appHandlers/appProjects.py:600 appHandlers/appProjects.py:621
+#: appMain.py:2066 appMain.py:2822 appObjects/CNCJobObject.py:1029
+#: appPlugins/ToolDrilling/DrillingUI.py:878
 #: appPlugins/ToolGcodeSender/Sender.py:5529
 #: appPlugins/ToolGcodeSender/Sender.py:5920
 #: appPlugins/ToolGcodeSender/Sender.py:5940
@@ -2442,8 +2446,8 @@ msgstr ""
 #: appEditors/grb_plugins/GrbTrackEditPlugin.py:388
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:179
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:191
-#: appGUI/shortcut_actions.py:556 appGUI/shortcut_actions.py:573
-#: appGUI/shortcut_actions.py:840 appHandlers/appObjectOps.py:668
+#: appGUI/shortcut_actions.py:559 appGUI/shortcut_actions.py:576
+#: appGUI/shortcut_actions.py:843 appHandlers/appObjectOps.py:668
 #: appHandlers/appObjectOps.py:752 appObjects/GeometryObject.py:816
 #: appObjects/GeometryObject.py:930 appObjects/GeometryObject.py:971
 #: appObjects/GerberObject.py:462 appParsers/ParseGerber.py:2783
@@ -2479,9 +2483,9 @@ msgstr ""
 #: appEditors/appGerberEditor.py:1742 appEditors/appGerberEditor.py:4609
 #: appEditors/geo_plugins/GeoImportImagePlugin.py:134
 #: appEditors/geo_plugins/GeoSimplificationPlugin.py:106
-#: appHandlers/appEdit.py:739 appHandlers/appIO.py:2145
-#: appHandlers/appIO.py:2272 appHandlers/appIO.py:3882
-#: appHandlers/appIO.py:4464 appHandlers/appIO.py:4497
+#: appHandlers/appEdit.py:739 appHandlers/appIO.py:2156
+#: appHandlers/appIO.py:2283 appHandlers/appIO.py:3888
+#: appHandlers/appIO.py:4478 appHandlers/appIO.py:4511
 #: appHandlers/appObjectOps.py:57 appHandlers/appObjectOps.py:89
 #: appHandlers/appObjectOps.py:581 appHandlers/appObjectOps.py:773
 #: appHandlers/appObjectOps.py:1035 appHandlers/appPlotManager.py:482
@@ -2531,7 +2535,7 @@ msgstr ""
 #: appEditors/appExcEditor.py:608 appEditors/appExcEditor.py:2029
 #: appEditors/appExcEditor.py:2210 appEditors/appGerberEditor.py:642
 #: appEditors/appGerberEditor.py:2608 appEditors/appGerberEditor.py:2638
-#: appGUI/shortcut_actions.py:803
+#: appGUI/shortcut_actions.py:806
 msgid "Click on target location ..."
 msgstr ""
 
@@ -2608,8 +2612,8 @@ msgid "Resize features"
 msgstr ""
 
 #: appEditors/appExcEditor.py:2013 appEditors/appExcEditor.py:2024
-#: appGUI/shortcut_actions.py:711 appGUI/shortcut_actions.py:749
-#: appGUI/shortcut_actions.py:850
+#: appGUI/shortcut_actions.py:714 appGUI/shortcut_actions.py:752
+#: appGUI/shortcut_actions.py:853
 msgid "Cancelled. Nothing selected."
 msgstr ""
 
@@ -2652,7 +2656,7 @@ msgstr ""
 #: appGUI/MainGUI.py:1318 appGUI/MainGUI.py:1468 appGUI/MainGUI.py:1538
 #: appGUI/MainGUI.py:1611 appGUI/MainGUI.py:2050 appGUI/MainGUI.py:2636
 #: appGUI/MainGUI.py:2785 appGUI/MainGUI.py:2845 appGUI/MainGUI.py:2918
-#: appGUI/shortcut_actions.py:643 appGUI/shortcut_actions.py:793
+#: appGUI/shortcut_actions.py:646 appGUI/shortcut_actions.py:796
 #: appObjects/ExcellonObject.py:595 appPlugins/ToolDrilling/Drilling.py:374
 #: appPlugins/ToolGcodeSender/SenderUI.py:302
 #: appPlugins/ToolMilling/Milling.py:635 appPlugins/ToolMilling/Milling.py:646
@@ -2681,9 +2685,9 @@ msgstr ""
 #: appGUI/GUIElements.py:1312 appGUI/GUIElements.py:1575
 #: appGUI/GUIElements.py:2081 appGUI/GUIElements.py:2377
 #: appGUI/GUIElements.py:4982 appGUI/MainGUI.py:472 appGUI/MainGUI.py:479
-#: appGUI/MainGUI.py:3207 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:108
-#: appGUI/shortcut_actions.py:370 appGUI/shortcut_actions.py:604
-#: appGUI/shortcut_actions.py:760 appHandlers/appHistory.py:805
+#: appGUI/MainGUI.py:3207 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:109
+#: appGUI/shortcut_actions.py:373 appGUI/shortcut_actions.py:607
+#: appGUI/shortcut_actions.py:763 appHandlers/appHistory.py:805
 msgid "Undo"
 msgstr ""
 
@@ -2691,11 +2695,11 @@ msgstr ""
 #: appGUI/GUIElements.py:1319 appGUI/GUIElements.py:1582
 #: appGUI/GUIElements.py:2088 appGUI/GUIElements.py:2382
 #: appGUI/GUIElements.py:4987 appGUI/MainGUI.py:475 appGUI/MainGUI.py:480
-#: appGUI/MainGUI.py:3208 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:109
-#: appGUI/shortcut_actions.py:110 appGUI/shortcut_actions.py:371
-#: appGUI/shortcut_actions.py:372 appGUI/shortcut_actions.py:605
-#: appGUI/shortcut_actions.py:606 appGUI/shortcut_actions.py:761
-#: appGUI/shortcut_actions.py:762 appHandlers/appHistory.py:805
+#: appGUI/MainGUI.py:3208 appGUI/MainGUI.py:3212 appGUI/shortcut_actions.py:110
+#: appGUI/shortcut_actions.py:111 appGUI/shortcut_actions.py:374
+#: appGUI/shortcut_actions.py:375 appGUI/shortcut_actions.py:608
+#: appGUI/shortcut_actions.py:609 appGUI/shortcut_actions.py:764
+#: appGUI/shortcut_actions.py:765 appHandlers/appHistory.py:805
 msgid "Redo"
 msgstr ""
 
@@ -2739,7 +2743,7 @@ msgstr ""
 
 #: appEditors/appExcEditor.py:3286 appEditors/appGCodeEditor.py:648
 #: appEditors/appGeoEditor.py:4433 appEditors/appGerberEditor.py:4929
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:245
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:248
 #: appObjects/CNCJobObject.py:767 appObjects/DocumentObject.py:276
 #: appObjects/ExcellonObject.py:301 appObjects/GeometryObject.py:755
 #: appObjects/GerberObject.py:264 appObjects/ScriptObject.py:199
@@ -2754,7 +2758,7 @@ msgstr ""
 #: appPlugins/ToolMarkers/MarkersUI.py:309
 #: appPlugins/ToolMilling/Milling.py:929 appPlugins/ToolNCC/Ncc.py:583
 #: appPlugins/ToolPaint/Paint.py:432 appPlugins/ToolPanelize/PanelizeUI.py:355
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:179
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:184
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:333
 #: appPlugins/ToolQRCode/QRCodeUI.py:383 appPlugins/ToolSub/Sub.py:207
 msgid "Beginner"
@@ -2762,7 +2766,7 @@ msgstr ""
 
 #: appEditors/appExcEditor.py:3297 appEditors/appGCodeEditor.py:661
 #: appEditors/appGeoEditor.py:4447 appEditors/appGerberEditor.py:4942
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:246
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:249
 #: appObjects/CNCJobObject.py:777 appObjects/DocumentObject.py:285
 #: appObjects/ExcellonObject.py:318 appObjects/GeometryObject.py:764
 #: appObjects/GerberObject.py:279 appObjects/ScriptObject.py:208
@@ -2777,7 +2781,7 @@ msgstr ""
 #: appPlugins/ToolMarkers/MarkersUI.py:325
 #: appPlugins/ToolMilling/Milling.py:940 appPlugins/ToolNCC/Ncc.py:626
 #: appPlugins/ToolPaint/Paint.py:460 appPlugins/ToolPanelize/PanelizeUI.py:365
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:179
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:184
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:338
 #: appPlugins/ToolQRCode/QRCodeUI.py:386 appPlugins/ToolSub/Sub.py:210
 msgid "Advanced"
@@ -2863,7 +2867,7 @@ msgid ""
 "Save and reedit Excellon if you need to add this tool. "
 msgstr ""
 
-#: appEditors/appExcEditor.py:3591 appGUI/shortcut_actions.py:866
+#: appEditors/appExcEditor.py:3591 appGUI/shortcut_actions.py:869
 msgid "Added new tool with dia"
 msgstr ""
 
@@ -2932,7 +2936,7 @@ msgstr ""
 #: appEditors/appGeoEditor.py:4107 appEditors/appGerberEditor.py:6639
 #: appEditors/appGerberEditor.py:6643 appEditors/appGerberEditor.py:6701
 #: appGUI/preferences/tools/Tools2sidedPrefGroupUI.py:110
-#: appHandlers/appUIActions.py:1177 appPlugins/ToolDblSided/DblSidedUI.py:176
+#: appHandlers/appUIActions.py:1178 appPlugins/ToolDblSided/DblSidedUI.py:176
 msgid "Snap"
 msgstr ""
 
@@ -3059,7 +3063,7 @@ msgid "Convert slots to drills"
 msgstr ""
 
 #: appEditors/appExcEditor.py:5781 appGUI/MainGUI.py:883 appGUI/ObjectUI.py:635
-#: appGUI/shortcut_actions.py:47 appGUI/shortcut_actions.py:62
+#: appGUI/shortcut_actions.py:48 appGUI/shortcut_actions.py:63
 msgid "Excellon Editor"
 msgstr ""
 
@@ -3400,7 +3404,7 @@ msgstr ""
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:586
 #: appEditors/grb_plugins/GrbTransformationPlugin.py:688
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:90
-#: appGUI/shortcut_actions.py:637 appHandlers/appObjectOps.py:247
+#: appGUI/shortcut_actions.py:640 appHandlers/appObjectOps.py:247
 #: appPlugins/ToolTransform/TransformUI.py:24
 #: appPlugins/ToolTransform/TransformUI.py:154
 msgid "Rotate"
@@ -3496,7 +3500,7 @@ msgstr ""
 #: appEditors/appExcEditor.py:6156 appEditors/appGCodeEditor.py:77
 #: appEditors/appGCodeEditor.py:78 appEditors/appGCodeEditor.py:937
 #: appEditors/appGeoEditor.py:4401 appEditors/appGerberEditor.py:8849
-#: appGUI/MainGUI.py:490 appGUI/MainGUI.py:2056 appMain.py:2852
+#: appGUI/MainGUI.py:490 appGUI/MainGUI.py:2056 appMain.py:2808
 msgid "Exit Editor"
 msgstr ""
 
@@ -3511,8 +3515,8 @@ msgstr ""
 msgid "Ctrl+S"
 msgstr ""
 
-#: appEditors/appGCodeEditor.py:85 appGUI/shortcut_actions.py:68
-#: appMain.py:4362
+#: appEditors/appGCodeEditor.py:85 appGUI/shortcut_actions.py:69
+#: appMain.py:4353
 msgid "Code Editor"
 msgstr ""
 
@@ -3521,7 +3525,7 @@ msgstr ""
 #: appGUI/ObjectUI.py:1241 appGUI/preferences/cncjob/CNCJobOptPrefGroupUI.py:60
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:341
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:46
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:376
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:375
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:335
 #: appPlugins/ToolDrilling/DrillingUI.py:938
 #: appPlugins/ToolExtract/ExtractUI.py:67 appPlugins/ToolFollow/FollowUI.py:182
@@ -3564,7 +3568,7 @@ msgid "Open file"
 msgstr ""
 
 #: appEditors/appGCodeEditor.py:821 appGUI/ObjectUI.py:1261
-#: appGUI/shortcut_actions.py:49 appObjects/CNCJobObject.py:1020
+#: appGUI/shortcut_actions.py:50 appObjects/CNCJobObject.py:1020
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1123
 msgid "GCode Editor"
 msgstr ""
@@ -3622,7 +3626,7 @@ msgstr ""
 #: appGUI/MainGUI.py:1958 appGUI/MainGUI.py:2809
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:626
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:60
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:389
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:388
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:503
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:381
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:347
@@ -3651,8 +3655,8 @@ msgstr ""
 #: appGUI/MainGUI.py:917 appGUI/MainGUI.py:1042 appGUI/MainGUI.py:1474
 #: appGUI/MainGUI.py:1550 appGUI/MainGUI.py:1618 appGUI/MainGUI.py:1992
 #: appGUI/MainGUI.py:2065 appGUI/MainGUI.py:2791 appGUI/MainGUI.py:2857
-#: appGUI/MainGUI.py:2925 appGUI/shortcut_actions.py:67
-#: appGUI/shortcut_actions.py:657 appGUI/shortcut_actions.py:801
+#: appGUI/MainGUI.py:2925 appGUI/shortcut_actions.py:68
+#: appGUI/shortcut_actions.py:660 appGUI/shortcut_actions.py:804
 #: appPlugins/ToolMove/Move.py:40 appPlugins/ToolMove/Move.py:254
 #: appPlugins/ToolTransform/TransformUI.py:435
 msgid "Move"
@@ -3678,7 +3682,7 @@ msgstr ""
 #: appGUI/MainGUI.py:1968 appGUI/MainGUI.py:2015 appGUI/MainGUI.py:2814
 #: appGUI/MainGUI.py:2903
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:288
-#: appGUI/shortcut_actions.py:641 appObjects/GerberObject.py:458
+#: appGUI/shortcut_actions.py:644 appObjects/GerberObject.py:458
 #: appPlugins/ToolIsolation/Isolation.py:1900
 #: appPlugins/ToolTransform/TransformUI.py:30
 msgid "Buffer"
@@ -3690,7 +3694,7 @@ msgstr ""
 #: appEditors/grb_plugins/GrbSimplificationPlugin.py:200 appGUI/MainGUI.py:1497
 #: appGUI/ObjectUI.py:1168
 #: appGUI/preferences/gerber/GerberAdvOptPrefGroupUI.py:77
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:347
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:346
 #: appObjects/GeometryObject.py:800 appObjects/GeometryObject.py:801
 #: appPlugins/ToolFollow/FollowUI.py:119
 #: appPlugins/ToolIsolation/IsolationUI.py:524
@@ -3855,10 +3859,11 @@ msgstr ""
 #: appEditors/geo_plugins/GeoTextPlugin.py:348
 #: appEditors/grb_plugins/GrbVertices.py:213
 #: appGUI/machine_profile_manager.py:344
-#: appGUI/preferences/PreferencesWindow.py:518
+#: appGUI/preferences/PreferencesUIManager.py:1216
+#: appGUI/preferences/PreferencesWindow.py:529
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:431
 #: appGUI/preferences/general/GeneralGUIPrefGroupUI.py:447
-#: appGUI/shortcut_actions.py:988 appGUI/shortcut_actions.py:1008
+#: appGUI/shortcut_actions.py:991 appGUI/shortcut_actions.py:1011
 #: appPlugins/ToolAlignObjects/AlignUI.py:256
 #: appPlugins/ToolGcodeSender/SenderDock.py:482
 #: appPlugins/ToolGcodeSender/SenderMotion.py:116
@@ -3872,7 +3877,7 @@ msgstr ""
 #: appEditors/text_editor/find_bar.py:82 appGUI/ApertureLibrary.py:64
 #: appGUI/TitleBar.py:290 appGUI/TitleBar.py:347 appGUI/TitleBar.py:348
 #: appGUI/WelcomeDialog.py:212 appGUI/machine_profile_ui.py:148
-#: appGUI/shortcut_actions.py:1009 appHandlers/appIO.py:3972
+#: appGUI/shortcut_actions.py:1012 appHandlers/appIO.py:3978
 #: appHandlers/appUIActions.py:137 appHandlers/appUIActions.py:385
 #: appHandlers/appUIActions.py:559
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:231
@@ -4052,7 +4057,7 @@ msgstr ""
 #: appPlugins/ToolInvertGerber/InvertGerber.py:223
 #: appPlugins/ToolOptimal/Optimal.py:240
 #: appPlugins/ToolPanelize/Panelize.py:538
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:377
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:382
 #: appPlugins/ToolPhotoCarve/PhotoCarveGen.py:338
 #: appPlugins/ToolQRCode/QRCode.py:319 appPlugins/ToolReport/Report.py:111
 #: appPlugins/ToolSolderPaste/SolderPaste.py:937
@@ -4141,11 +4146,11 @@ msgstr ""
 msgid "No shape selected."
 msgstr ""
 
-#: appEditors/appGeoEditor.py:2807 appGUI/shortcut_actions.py:644
-#: appGUI/shortcut_actions.py:658 appGUI/shortcut_actions.py:731
-#: appGUI/shortcut_actions.py:787 appGUI/shortcut_actions.py:791
-#: appGUI/shortcut_actions.py:794 appGUI/shortcut_actions.py:797
-#: appGUI/shortcut_actions.py:806
+#: appEditors/appGeoEditor.py:2807 appGUI/shortcut_actions.py:647
+#: appGUI/shortcut_actions.py:661 appGUI/shortcut_actions.py:734
+#: appGUI/shortcut_actions.py:790 appGUI/shortcut_actions.py:794
+#: appGUI/shortcut_actions.py:797 appGUI/shortcut_actions.py:800
+#: appGUI/shortcut_actions.py:809
 msgid "Click on target point."
 msgstr ""
 
@@ -4195,7 +4200,7 @@ msgstr ""
 
 #: appEditors/appGeoEditor.py:3308 appEditors/appGerberEditor.py:6700
 #: appGUI/preferences/tools/ToolsLevelPrefGroupUI.py:50
-#: appHandlers/appUIActions.py:1172 appPlugins/Common/levelling_ui.py:194
+#: appHandlers/appUIActions.py:1173 appPlugins/Common/levelling_ui.py:194
 msgid "Grid"
 msgstr ""
 
@@ -4232,7 +4237,7 @@ msgstr ""
 msgid "Loading the Geometry into the Editor..."
 msgstr ""
 
-#: appEditors/appGeoEditor.py:3553 appHandlers/appIO.py:2026
+#: appEditors/appGeoEditor.py:3553 appHandlers/appIO.py:2034
 msgid "A save of the project is running. Wait until it ends."
 msgstr ""
 
@@ -4263,7 +4268,7 @@ msgid "A selection of minimum two items is required."
 msgstr ""
 
 #: appEditors/appGeoEditor.py:4029 appGUI/ObjectUI.py:929
-#: appGUI/shortcut_actions.py:43 appGUI/shortcut_actions.py:60
+#: appGUI/shortcut_actions.py:44 appGUI/shortcut_actions.py:61
 msgid "Geometry Editor"
 msgstr ""
 
@@ -5269,9 +5274,9 @@ msgstr ""
 msgid "Dim"
 msgstr ""
 
-#: appEditors/appGerberEditor.py:5401 appMain.py:4293
+#: appEditors/appGerberEditor.py:5401 appMain.py:4284
 #: appObjects/CNCJobObject.py:923 appObjects/ScriptObject.py:164
-#: appPlugins/ToolLevelling/Levelling.py:503
+#: appPlugins/ToolLevelling/Levelling.py:508
 msgid "Loading"
 msgstr ""
 
@@ -5289,7 +5294,7 @@ msgstr ""
 
 #: appEditors/appGerberEditor.py:5614 appEditors/appGerberEditor.py:5635
 #: appEditors/appGerberEditor.py:5685 appEditors/appGerberEditor.py:5692
-#: appMain.py:3031
+#: appMain.py:2987
 msgid "The edited content could not be saved. The object is unchanged."
 msgstr ""
 
@@ -5298,9 +5303,9 @@ msgid ""
 "There are no Aperture definitions in the file. Aborting Gerber creation."
 msgstr ""
 
-#: appEditors/appGerberEditor.py:6215 appHandlers/appIO.py:3269
-#: appHandlers/appIO.py:3357 appHandlers/appIO.py:3649
-#: appHandlers/appIO.py:3721 appHandlers/appUIActions.py:901
+#: appEditors/appGerberEditor.py:6215 appHandlers/appIO.py:3275
+#: appHandlers/appIO.py:3363 appHandlers/appIO.py:3655
+#: appHandlers/appIO.py:3727 appHandlers/appUIActions.py:902
 #: appObjects/AppObject.py:412 appParsers/ParseExcellon.py:579
 #: appPlugins/ToolMilling/Milling.py:3275
 #: appPlugins/ToolPcbWizard/PcbWizard.py:302
@@ -5366,7 +5371,7 @@ msgid "Copied to clipboard."
 msgstr ""
 
 #: appEditors/appGerberEditor.py:7538
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:419
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:418
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:394
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:361
 #: appHandlers/appObjectOps.py:394 appObjects/AppObject.py:639
@@ -5432,7 +5437,7 @@ msgstr ""
 #: appGUI/MainGUI.py:1600 appGUI/MainGUI.py:2017 appGUI/MainGUI.py:2907
 #: appGUI/ObjectUI.py:124 appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:43
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:173
-#: appGUI/shortcut_actions.py:664 appObjects/AppObjectTemplate.py:1160
+#: appGUI/shortcut_actions.py:667 appObjects/AppObjectTemplate.py:1160
 #: appObjects/AppObjectTemplate.py:1164 appPlugins/ToolFilm/FilmUI.py:92
 #: appPlugins/ToolTransform/TransformUI.py:26
 msgid "Scale"
@@ -5451,8 +5456,8 @@ msgid "Delete marked polygons"
 msgstr ""
 
 #: appEditors/appGerberEditor.py:8198 appGUI/MainGUI.py:922
-#: appGUI/MainGUI.py:1995 appGUI/ObjectUI.py:247 appGUI/shortcut_actions.py:45
-#: appGUI/shortcut_actions.py:61
+#: appGUI/MainGUI.py:1995 appGUI/ObjectUI.py:247 appGUI/shortcut_actions.py:46
+#: appGUI/shortcut_actions.py:62
 msgid "Gerber Editor"
 msgstr ""
 
@@ -5804,7 +5809,7 @@ msgstr ""
 
 #: appEditors/appGerberEditor.py:8687 appGUI/ObjectUI.py:240
 #: appGUI/ObjectUI.py:435 appGUI/preferences/PreferencesWindow.py:45
-#: appGUI/shortcut_actions.py:183 appPlugins/ToolFollow/Follow.py:143
+#: appGUI/shortcut_actions.py:184 appPlugins/ToolFollow/Follow.py:143
 #: appPlugins/ToolFollow/FollowUI.py:16
 #: appPlugins/ToolGcodeSender/SenderDock.py:473
 msgid "Follow"
@@ -5962,18 +5967,18 @@ msgid ""
 msgstr ""
 
 #: appEditors/appTextEditor.py:485 appEditors/appTextEditor.py:491
-#: appMain.py:4191 appMain.py:4197 appObjects/CNCJobObject.py:860
+#: appMain.py:4182 appMain.py:4188 appObjects/CNCJobObject.py:860
 #: appObjects/CNCJobObject.py:866 appPlugins/Common/levelling_core.py:1802
 #: appPlugins/Common/levelling_core.py:1808
-#: appPlugins/ToolLevelling/Levelling.py:459
-#: appPlugins/ToolLevelling/Levelling.py:465
+#: appPlugins/ToolLevelling/Levelling.py:464
+#: appPlugins/ToolLevelling/Levelling.py:470
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1185
 msgid "Export Code ..."
 msgstr ""
 
 #: appEditors/appTextEditor.py:560 appObjects/CNCJobObject.py:1454
 #: appPlugins/Common/levelling_core.py:1822
-#: appPlugins/ToolLevelling/Levelling.py:493
+#: appPlugins/ToolLevelling/Levelling.py:498
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1219
 msgid "No such file or directory"
 msgstr ""
@@ -6696,7 +6701,7 @@ msgstr ""
 #: appGUI/preferences/tools/Tools2QRCodePrefGroupUI.py:149
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:625
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:59
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:388
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:387
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:502
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:380
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:346
@@ -6768,9 +6773,9 @@ msgstr ""
 
 #: appEditors/geo_plugins/GeoImportImagePlugin.py:107
 #: appPlugins/ToolImage/Image.py:111
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:281
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:290
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:302
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:286
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:295
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:307
 msgid "Load an image first."
 msgstr ""
 
@@ -6897,7 +6902,7 @@ msgstr ""
 
 #: appEditors/geo_plugins/GeoSimplificationPlugin.py:278
 #: appEditors/grb_plugins/GrbSimplificationPlugin.py:188
-#: appGUI/ObjectUI.py:1156 appGUI/preferences/tools/ToolsISOPrefGroupUI.py:349
+#: appGUI/ObjectUI.py:1156 appGUI/preferences/tools/ToolsISOPrefGroupUI.py:348
 #: appPlugins/ToolIsolation/IsolationUI.py:526
 msgid ""
 "All points in the simplified object will be\n"
@@ -6982,7 +6987,7 @@ msgstr ""
 #: appGUI/preferences/tools/Tools2FiducialsPrefGroupUI.py:120
 #: appGUI/preferences/tools/Tools2InvertPrefGroupUI.py:62
 #: appGUI/preferences/tools/ToolsFollowPrefGroupUI.py:39
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:366
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:365
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:363
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:313
 #: appGUI/preferences/tools/ToolsTransformPrefGroupUI.py:54
@@ -6993,7 +6998,7 @@ msgstr ""
 #: appPlugins/ToolIsolation/IsolationUI.py:574
 #: appPlugins/ToolMarkers/MarkersUI.py:184
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:219
-#: appPlugins/ToolTransform/TransformUI.py:70 defaults.py:900
+#: appPlugins/ToolTransform/TransformUI.py:70 defaults.py:901
 msgid "Selection"
 msgstr ""
 
@@ -8322,7 +8327,7 @@ msgid "Unfold All"
 msgstr ""
 
 #: appEditors/text_editor/find_bar.py:61 appGUI/GUIElements.py:5016
-#: appGUI/shortcut_actions.py:997 appPlugins/ToolAlignObjects/AlignUI.py:242
+#: appGUI/shortcut_actions.py:1000 appPlugins/ToolAlignObjects/AlignUI.py:242
 msgid "Find"
 msgstr ""
 
@@ -8352,7 +8357,7 @@ msgid "Next match"
 msgstr ""
 
 #: appEditors/text_editor/find_bar.py:91 appEditors/text_editor/find_bar.py:94
-#: appGUI/shortcut_actions.py:998
+#: appGUI/shortcut_actions.py:1001
 msgid "Replace"
 msgstr ""
 
@@ -8390,7 +8395,7 @@ msgid "Heading level"
 msgstr ""
 
 #: appEditors/text_editor/rich_toolbar.py:70
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:417
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:416
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:392
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:358
 msgid "Normal"
@@ -8692,8 +8697,8 @@ msgstr ""
 #: appGUI/GUIElements.py:575 appGUI/GUIElements.py:1358
 #: appGUI/GUIElements.py:1621 appGUI/GUIElements.py:2123
 #: appGUI/GUIElements.py:2411 appGUI/GUIElements.py:5011 appGUI/MainGUI.py:583
-#: appGUI/MainGUI.py:722 appGUI/shortcut_actions.py:115
-#: appGUI/shortcut_actions.py:609 appGUI/shortcut_actions.py:765
+#: appGUI/MainGUI.py:722 appGUI/shortcut_actions.py:116
+#: appGUI/shortcut_actions.py:612 appGUI/shortcut_actions.py:768
 #: appPlugins/ToolIsolation/IsolationUI.py:624
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:237
 #: appPlugins/ToolRulesCheck/RulesCheckUI.py:58
@@ -8719,7 +8724,7 @@ msgid "mils"
 msgstr ""
 
 #: appGUI/GUIElements.py:1775 appGUI/preferences/CircleStepsRows.py:51
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:198
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:201
 msgid "µm"
 msgstr ""
 
@@ -8727,9 +8732,9 @@ msgstr ""
 #: appGUI/GUIElements.py:3166 appGUI/GUIElements.py:3231
 #: appGUI/GUIElements.py:4941
 #: appGUI/preferences/gerber/GerberGenPrefGroupUI.py:435
-#: appHandlers/appIO.py:1125 appHandlers/appIO.py:1201
-#: appHandlers/appIO.py:1540 appHandlers/appIO.py:4167
-#: appHandlers/appObjectOps.py:1016 appHandlers/appUIActions.py:690
+#: appHandlers/appIO.py:1127 appHandlers/appIO.py:1203
+#: appHandlers/appIO.py:1542 appHandlers/appIO.py:4181
+#: appHandlers/appObjectOps.py:1016 appHandlers/appUIActions.py:691
 msgid "Ok"
 msgstr ""
 
@@ -8887,9 +8892,9 @@ msgid "Will show/hide the GUI."
 msgstr ""
 
 #: appGUI/GUIElements.py:6056 appGUI/MainGUI.py:195
-#: appGUI/shortcut_actions.py:126 appHandlers/appIO.py:1029
-#: appHandlers/appIO.py:1032 appHandlers/appIO.py:4002
-#: appHandlers/appIO.py:4246
+#: appGUI/shortcut_actions.py:127 appHandlers/appIO.py:1031
+#: appHandlers/appIO.py:1034 appHandlers/appIO.py:4008
+#: appHandlers/appIO.py:4260
 msgid "Open Project"
 msgstr ""
 
@@ -9276,7 +9281,7 @@ msgid "File"
 msgstr ""
 
 #: appGUI/MainGUI.py:156 appGUI/ProjectSelector.py:72
-#: appGUI/shortcut_actions.py:124
+#: appGUI/shortcut_actions.py:125
 msgid "New Project"
 msgstr ""
 
@@ -9289,7 +9294,7 @@ msgid "Will create a new, blank project"
 msgstr ""
 
 #: appGUI/MainGUI.py:163 appGUI/MainGUI.py:1884 appGUI/WelcomeDialog.py:381
-#: appGUI/machine_profile_manager.py:69 appMain.py:2926
+#: appGUI/machine_profile_manager.py:69 appMain.py:2882
 #: appObjects/AppObject.py:544 appObjects/ObjectCollection.py:635
 #: appPlugins/ToolCompare/CompareUI.py:68
 #: appPlugins/ToolGcodeSender/SenderUI.py:259
@@ -9336,7 +9341,7 @@ msgstr ""
 #: appPlugins/ToolPanelize/PanelizeUI.py:234
 #: appPlugins/ToolRulesCheck/RulesCheckUI.py:68 appPlugins/ToolSub/SubUI.py:75
 #: appPlugins/ToolTransform/Transform.py:195
-#: appPlugins/ToolTransform/TransformUI.py:98 defaults.py:901
+#: appPlugins/ToolTransform/TransformUI.py:98 defaults.py:902
 msgid "Gerber"
 msgstr ""
 
@@ -9425,11 +9430,11 @@ msgid "Recent files"
 msgstr ""
 
 #: appGUI/MainGUI.py:238 appGUI/ProjectSelector.py:75 appGUI/TitleBar.py:283
-#: appGUI/TitleBar.py:284 appGUI/shortcut_actions.py:130
+#: appGUI/TitleBar.py:284 appGUI/shortcut_actions.py:131
 msgid "Save Project"
 msgstr ""
 
-#: appGUI/MainGUI.py:244 appGUI/shortcut_actions.py:112
+#: appGUI/MainGUI.py:244 appGUI/shortcut_actions.py:113
 msgid "Save Project As"
 msgstr ""
 
@@ -9533,16 +9538,16 @@ msgstr ""
 msgid "IPC-2581 Board (.xml, .cvg, .gz, .zip)"
 msgstr ""
 
-#: appGUI/MainGUI.py:375 appHandlers/appIO.py:1211 appHandlers/appIO.py:1216
+#: appGUI/MainGUI.py:375 appHandlers/appIO.py:1213 appHandlers/appIO.py:1218
 #: appPlugins/ToolQRCode/QRCode.py:692
 msgid "Export SVG"
 msgstr ""
 
-#: appGUI/MainGUI.py:380 appHandlers/appIO.py:1551 appHandlers/appIO.py:1556
+#: appGUI/MainGUI.py:380 appHandlers/appIO.py:1553 appHandlers/appIO.py:1558
 msgid "Export DXF"
 msgstr ""
 
-#: appGUI/MainGUI.py:387 appHandlers/appIO.py:1134
+#: appGUI/MainGUI.py:387 appHandlers/appIO.py:1136
 #: appPlugins/ToolQRCode/QRCode.py:688
 msgid "Export PNG"
 msgstr ""
@@ -9554,7 +9559,7 @@ msgid ""
 "information currently in FlatCAM Plot Area."
 msgstr ""
 
-#: appGUI/MainGUI.py:399 appHandlers/appIO.py:1439 appHandlers/appIO.py:1444
+#: appGUI/MainGUI.py:399 appHandlers/appIO.py:1441 appHandlers/appIO.py:1446
 msgid "Export Excellon"
 msgstr ""
 
@@ -9565,7 +9570,7 @@ msgid ""
 "are set in Preferences -> Excellon Export."
 msgstr ""
 
-#: appGUI/MainGUI.py:409 appHandlers/appIO.py:1487 appHandlers/appIO.py:1492
+#: appGUI/MainGUI.py:409 appHandlers/appIO.py:1489 appHandlers/appIO.py:1494
 msgid "Export Gerber"
 msgstr ""
 
@@ -9588,11 +9593,11 @@ msgstr ""
 msgid "Export Preferences to file"
 msgstr ""
 
-#: appGUI/MainGUI.py:442 appGUI/preferences/PreferencesUIManager.py:1597
-msgid "Save Preferences"
+#: appGUI/MainGUI.py:442 appHandlers/appIO.py:4605
+msgid "Use project settings as Preferences"
 msgstr ""
 
-#: appGUI/MainGUI.py:449 appGUI/shortcut_actions.py:128
+#: appGUI/MainGUI.py:449 appGUI/shortcut_actions.py:129
 msgid "Print (PDF)"
 msgstr ""
 
@@ -9601,7 +9606,7 @@ msgid "Ctrl+P"
 msgstr ""
 
 #: appGUI/MainGUI.py:469 appGUI/MainGUI.py:1113 appGUI/MainGUI.py:2054
-#: appMain.py:2600 appMain.py:2947 appObjects/ObjectCollection.py:671
+#: appMain.py:2556 appMain.py:2903 appObjects/ObjectCollection.py:671
 #: appPlugins/ToolGcodeSender/SenderDock.py:479
 #: appPlugins/ToolGcodeSender/SenderMacros.py:147
 msgid "Edit"
@@ -9682,7 +9687,7 @@ msgid "Num Move"
 msgstr ""
 
 #: appGUI/MainGUI.py:564 appGUI/MainGUI.py:1331 appGUI/MainGUI.py:2649
-#: appGUI/shortcut_actions.py:223 appHandlers/appObjectOps.py:452
+#: appGUI/shortcut_actions.py:224 appHandlers/appObjectOps.py:452
 msgid "Set Origin"
 msgstr ""
 
@@ -9707,7 +9712,7 @@ msgstr ""
 msgid "J"
 msgstr ""
 
-#: appGUI/MainGUI.py:577 appGUI/shortcut_actions.py:137
+#: appGUI/MainGUI.py:577 appGUI/shortcut_actions.py:138
 msgid "Locate in Object"
 msgstr ""
 
@@ -9737,7 +9742,7 @@ msgstr ""
 msgid "Shift+(R)"
 msgstr ""
 
-#: appGUI/MainGUI.py:604 appGUI/shortcut_actions.py:148
+#: appGUI/MainGUI.py:604 appGUI/shortcut_actions.py:149
 #: appHandlers/appObjectOps.py:296
 msgid "Skew on X axis"
 msgstr ""
@@ -9746,7 +9751,7 @@ msgstr ""
 msgid "Shift+X"
 msgstr ""
 
-#: appGUI/MainGUI.py:607 appGUI/shortcut_actions.py:149
+#: appGUI/MainGUI.py:607 appGUI/shortcut_actions.py:150
 #: appHandlers/appObjectOps.py:349
 msgid "Skew on Y axis"
 msgstr ""
@@ -9775,7 +9780,7 @@ msgstr ""
 msgid "Ctrl+D"
 msgstr ""
 
-#: appGUI/MainGUI.py:627 appHandlers/appUIActions.py:862
+#: appGUI/MainGUI.py:627 appHandlers/appUIActions.py:863
 msgid "Machine Profiles"
 msgstr ""
 
@@ -9795,7 +9800,7 @@ msgstr ""
 msgid "Restore Layout"
 msgstr ""
 
-#: appGUI/MainGUI.py:650 appGUI/shortcut_actions.py:151
+#: appGUI/MainGUI.py:650 appGUI/shortcut_actions.py:152
 msgid "Enable all"
 msgstr ""
 
@@ -9803,7 +9808,7 @@ msgstr ""
 msgid "Alt+1"
 msgstr ""
 
-#: appGUI/MainGUI.py:653 appGUI/shortcut_actions.py:152
+#: appGUI/MainGUI.py:653 appGUI/shortcut_actions.py:153
 msgid "Disable all"
 msgstr ""
 
@@ -9828,9 +9833,9 @@ msgid "Alt+4"
 msgstr ""
 
 #: appGUI/MainGUI.py:665 appGUI/MainGUI.py:1359 appGUI/MainGUI.py:1876
-#: appGUI/MainGUI.py:2677 appGUI/shortcut_actions.py:231
-#: appGUI/shortcut_actions.py:405 appGUI/shortcut_actions.py:668
-#: appGUI/shortcut_actions.py:785
+#: appGUI/MainGUI.py:2677 appGUI/shortcut_actions.py:234
+#: appGUI/shortcut_actions.py:408 appGUI/shortcut_actions.py:671
+#: appGUI/shortcut_actions.py:788
 msgid "Zoom Fit"
 msgstr ""
 
@@ -9839,9 +9844,9 @@ msgid "V"
 msgstr ""
 
 #: appGUI/MainGUI.py:668 appGUI/MainGUI.py:1355 appGUI/MainGUI.py:2673
-#: appGUI/shortcut_actions.py:234 appGUI/shortcut_actions.py:401
-#: appGUI/shortcut_actions.py:632 appGUI/shortcut_actions.py:779
-#: appGUI/shortcut_actions.py:1003
+#: appGUI/shortcut_actions.py:237 appGUI/shortcut_actions.py:404
+#: appGUI/shortcut_actions.py:635 appGUI/shortcut_actions.py:782
+#: appGUI/shortcut_actions.py:1006
 msgid "Zoom In"
 msgstr ""
 
@@ -9850,9 +9855,9 @@ msgid "="
 msgstr ""
 
 #: appGUI/MainGUI.py:671 appGUI/MainGUI.py:1357 appGUI/MainGUI.py:2675
-#: appGUI/shortcut_actions.py:237 appGUI/shortcut_actions.py:400
-#: appGUI/shortcut_actions.py:630 appGUI/shortcut_actions.py:778
-#: appGUI/shortcut_actions.py:1004
+#: appGUI/shortcut_actions.py:240 appGUI/shortcut_actions.py:403
+#: appGUI/shortcut_actions.py:633 appGUI/shortcut_actions.py:781
+#: appGUI/shortcut_actions.py:1007
 msgid "Zoom Out"
 msgstr ""
 
@@ -9868,7 +9873,7 @@ msgstr ""
 msgid "F5"
 msgstr ""
 
-#: appGUI/MainGUI.py:682 appGUI/shortcut_actions.py:135
+#: appGUI/MainGUI.py:682 appGUI/shortcut_actions.py:136
 msgid "Toggle Code Editor"
 msgstr ""
 
@@ -9884,7 +9889,7 @@ msgstr ""
 msgid "Alt+F10"
 msgstr ""
 
-#: appGUI/MainGUI.py:689 appGUI/shortcut_actions.py:131
+#: appGUI/MainGUI.py:689 appGUI/shortcut_actions.py:132
 msgid "Toggle Plot Area"
 msgstr ""
 
@@ -9908,7 +9913,7 @@ msgstr ""
 msgid "G"
 msgstr ""
 
-#: appGUI/MainGUI.py:699 appGUI/shortcut_actions.py:93
+#: appGUI/MainGUI.py:699 appGUI/shortcut_actions.py:94
 msgid "Toggle Grid Lines"
 msgstr ""
 
@@ -9932,7 +9937,7 @@ msgstr ""
 msgid "Shift+W"
 msgstr ""
 
-#: appGUI/MainGUI.py:708 appGUI/shortcut_actions.py:95
+#: appGUI/MainGUI.py:708 appGUI/shortcut_actions.py:96
 msgid "Toggle HUD"
 msgstr ""
 
@@ -10004,9 +10009,9 @@ msgstr ""
 msgid "Gerber Specification"
 msgstr ""
 
-#: appGUI/MainGUI.py:774 appGUI/shortcut_actions.py:193
-#: appGUI/shortcut_actions.py:444 appGUI/shortcut_actions.py:671
-#: appGUI/shortcut_actions.py:788
+#: appGUI/MainGUI.py:774 appGUI/shortcut_actions.py:194
+#: appGUI/shortcut_actions.py:447 appGUI/shortcut_actions.py:674
+#: appGUI/shortcut_actions.py:791
 msgid "Shortcuts List"
 msgstr ""
 
@@ -10092,7 +10097,7 @@ msgstr ""
 #: appGUI/MainGUI.py:872 appGUI/MainGUI.py:977 appGUI/MainGUI.py:1547
 #: appGUI/MainGUI.py:1615 appGUI/MainGUI.py:1988 appGUI/MainGUI.py:2025
 #: appGUI/MainGUI.py:2853 appGUI/MainGUI.py:2922
-#: appGUI/preferences/PreferencesWindow.py:39 appGUI/shortcut_actions.py:178
+#: appGUI/preferences/PreferencesWindow.py:39 appGUI/shortcut_actions.py:179
 #: appHandlers/appObjectOps.py:219 appHandlers/appObjectOps.py:279
 #: appHandlers/appObjectOps.py:332
 msgid "Transform"
@@ -10102,8 +10107,8 @@ msgstr ""
 msgid "Alt+R"
 msgstr ""
 
-#: appGUI/MainGUI.py:877 appGUI/shortcut_actions.py:403
-#: appGUI/shortcut_actions.py:655 appGUI/shortcut_actions.py:783
+#: appGUI/MainGUI.py:877 appGUI/shortcut_actions.py:406
+#: appGUI/shortcut_actions.py:658 appGUI/shortcut_actions.py:786
 msgid "Toggle Corner Snap"
 msgstr ""
 
@@ -10120,7 +10125,7 @@ msgid "W"
 msgstr ""
 
 #: appGUI/MainGUI.py:904 appGUI/MainGUI.py:1464 appGUI/MainGUI.py:2047
-#: appGUI/MainGUI.py:2777 appGUI/shortcut_actions.py:808
+#: appGUI/MainGUI.py:2777 appGUI/shortcut_actions.py:811
 msgid "Resize Drill"
 msgstr ""
 
@@ -10334,16 +10339,16 @@ msgid "As Geometry"
 msgstr ""
 
 #: appGUI/MainGUI.py:1151 appGUI/MainGUI.py:1164 appGUI/MainGUI.py:1794
-#: appGUI/MainGUI.py:2067 appHandlers/appUIActions.py:1121 appMain.py:2724
-#: appMain.py:3111
+#: appGUI/MainGUI.py:2067 appHandlers/appUIActions.py:1122 appMain.py:2680
+#: appMain.py:3067
 msgid "Properties"
 msgstr ""
 
 #: appGUI/MainGUI.py:1164 appGUI/MainGUI.py:1778 appGUI/MainGUI.py:1893
 #: appGUI/WelcomeDialog.py:34 appGUI/WelcomeDialog.py:65
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:294
-#: appHandlers/appIO.py:2108 appHandlers/appProjects.py:72 appMain.py:2730
-#: appMain.py:3115
+#: appHandlers/appIO.py:2119 appHandlers/appProjects.py:73 appMain.py:2686
+#: appMain.py:3071
 msgid "Project"
 msgstr ""
 
@@ -10407,8 +10412,8 @@ msgstr ""
 #: appGUI/preferences/cncjob/CNCJobEditorPrefGroupUI.py:22
 #: appGUI/preferences/excellon/ExcellonEditorPrefGroupUI.py:18
 #: appGUI/preferences/geometry/GeometryEditorPrefGroupUI.py:21
-#: appGUI/preferences/gerber/GerberEditorPrefGroupUI.py:22 appMain.py:2727
-#: appMain.py:3109
+#: appGUI/preferences/gerber/GerberEditorPrefGroupUI.py:22 appMain.py:2683
+#: appMain.py:3065
 msgid "Editor"
 msgstr ""
 
@@ -10478,7 +10483,7 @@ msgid "Film"
 msgstr ""
 
 #: appGUI/MainGUI.py:1404 appGUI/MainGUI.py:2721
-#: appGUI/preferences/PreferencesWindow.py:50 appGUI/shortcut_actions.py:54
+#: appGUI/preferences/PreferencesWindow.py:50 appGUI/shortcut_actions.py:55
 #: appPlugins/ToolDblSided/DblSided.py:203
 #: appPlugins/ToolDblSided/DblSidedUI.py:16
 msgid "2-Sided"
@@ -10498,8 +10503,8 @@ msgid "Thieving"
 msgstr ""
 
 #: appGUI/MainGUI.py:1418 appGUI/MainGUI.py:2735
-#: appGUI/preferences/PreferencesWindow.py:41 appGUI/shortcut_actions.py:56
-#: appGUI/shortcut_actions.py:160 appPlugins/ToolMarkers/Markers.py:154
+#: appGUI/preferences/PreferencesWindow.py:41 appGUI/shortcut_actions.py:57
+#: appGUI/shortcut_actions.py:161 appPlugins/ToolMarkers/Markers.py:154
 #: appPlugins/ToolMarkers/MarkersUI.py:16
 msgid "Markers"
 msgstr ""
@@ -10509,25 +10514,25 @@ msgid "Punch"
 msgstr ""
 
 #: appGUI/MainGUI.py:1422 appGUI/MainGUI.py:2739
-#: appGUI/preferences/PreferencesWindow.py:38 appGUI/shortcut_actions.py:161
+#: appGUI/preferences/PreferencesWindow.py:38 appGUI/shortcut_actions.py:162
 #: appPlugins/ToolCalculators/Calculator.py:87
 #: appPlugins/ToolCalculators/CalculatorUI.py:22
 msgid "Calculators"
 msgstr ""
 
-#: appGUI/MainGUI.py:1456 appGUI/MainGUI.py:2773 appGUI/shortcut_actions.py:796
+#: appGUI/MainGUI.py:1456 appGUI/MainGUI.py:2773 appGUI/shortcut_actions.py:799
 msgid "Add Drill"
 msgstr ""
 
-#: appGUI/MainGUI.py:1458 appGUI/MainGUI.py:2775 appGUI/shortcut_actions.py:790
+#: appGUI/MainGUI.py:1458 appGUI/MainGUI.py:2775 appGUI/shortcut_actions.py:793
 msgid "Add Drill Array"
 msgstr ""
 
-#: appGUI/MainGUI.py:1460 appGUI/MainGUI.py:2779 appGUI/shortcut_actions.py:786
+#: appGUI/MainGUI.py:1460 appGUI/MainGUI.py:2779 appGUI/shortcut_actions.py:789
 msgid "Add Slot"
 msgstr ""
 
-#: appGUI/MainGUI.py:1462 appGUI/MainGUI.py:2781 appGUI/shortcut_actions.py:805
+#: appGUI/MainGUI.py:1462 appGUI/MainGUI.py:2781 appGUI/shortcut_actions.py:808
 msgid "Add Slot Array"
 msgstr ""
 
@@ -10644,18 +10649,18 @@ msgid ""
 "Reference is (X=0, Y= 0) position"
 msgstr ""
 
-#: appGUI/MainGUI.py:1735 appGUI/shortcut_actions.py:69
+#: appGUI/MainGUI.py:1735 appGUI/shortcut_actions.py:70
 msgid "TCL Shell"
 msgstr ""
 
-#: appGUI/MainGUI.py:1747 appGUI/shortcut_actions.py:57
+#: appGUI/MainGUI.py:1747 appGUI/shortcut_actions.py:58
 msgid "G-code Sender"
 msgstr ""
 
 #: appGUI/MainGUI.py:1824 appGUI/MainGUI.py:1832 appGUI/MainGUI.py:3127
 #: appGUI/MainGUI.py:3133
 #: appGUI/preferences/general/GeneralShortcutsGroupUI.py:292
-#: appHandlers/appIO.py:1803 appMain.py:3118
+#: appHandlers/appIO.py:1811 appMain.py:3074
 msgid "Plot Area"
 msgstr ""
 
@@ -10708,8 +10713,8 @@ msgstr ""
 msgid "Show Text"
 msgstr ""
 
-#: appGUI/MainGUI.py:2391 appGUI/MainGUI.py:2403 appHandlers/appIO.py:1810
-#: appHandlers/appIO.py:4258 appMain.py:1414
+#: appGUI/MainGUI.py:2391 appGUI/MainGUI.py:2403 appHandlers/appIO.py:1818
+#: appHandlers/appIO.py:4272 appMain.py:1374
 msgid "New Project - Not saved"
 msgstr ""
 
@@ -10725,7 +10730,7 @@ msgstr ""
 msgid "FlatCAM Preferences Folder opened."
 msgstr ""
 
-#: appGUI/MainGUI.py:2562 appGUI/preferences/PreferencesWindow.py:503
+#: appGUI/MainGUI.py:2562 appGUI/preferences/PreferencesWindow.py:514
 msgid "Clear GUI Settings"
 msgstr ""
 
@@ -10734,7 +10739,7 @@ msgid "Are you sure you want to delete the GUI Settings? \n"
 msgstr ""
 
 #: appGUI/MainGUI.py:2737 appGUI/preferences/PreferencesWindow.py:59
-#: appGUI/shortcut_actions.py:166 appPlugins/ToolPunchGerber/PunchGerber.py:55
+#: appGUI/shortcut_actions.py:167 appPlugins/ToolPunchGerber/PunchGerber.py:55
 #: appPlugins/ToolPunchGerber/PunchGerber.py:180
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:16
 #: appPlugins/ToolPunchGerber/PunchGerberUI.py:246
@@ -10765,7 +10770,7 @@ msgid ""
 "closing FlatCAM."
 msgstr ""
 
-#: appGUI/MainGUI.py:3411 appHandlers/appLifecycle.py:288
+#: appGUI/MainGUI.py:3411 appHandlers/appLifecycle.py:293
 msgid "Saving the project. FlatCAM closes when the save ends."
 msgstr ""
 
@@ -11005,7 +11010,7 @@ msgstr ""
 #: appPlugins/ToolCutOut/CutOutUI.py:516 appPlugins/ToolFollow/FollowUI.py:210
 #: appPlugins/ToolIsolation/IsolationUI.py:759 appPlugins/ToolNCC/NccUI.py:336
 #: appPlugins/ToolPaint/PaintUI.py:296
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:387
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:392
 #: appPlugins/ToolPhotoCarve/PhotoCarveUI.py:304
 #: appPlugins/ToolSolderPaste/SolderPasteUI.py:454
 msgid "Generate Geometry"
@@ -11339,7 +11344,7 @@ msgid "Open the Transformation plugin for the selected objects."
 msgstr ""
 
 #: appGUI/ObjectUI.py:1453 appGUI/preferences/PreferencesWindow.py:51
-#: appGUI/shortcut_actions.py:65 appPlugins/ToolLevelling/Levelling.py:137
+#: appGUI/shortcut_actions.py:66 appPlugins/ToolLevelling/Levelling.py:137
 #: appPlugins/ToolLevelling/LevellingUI.py:23
 msgid "Levelling"
 msgstr ""
@@ -11360,7 +11365,7 @@ msgid "Send the CNC Code to a GRBL controller."
 msgstr ""
 
 #: appGUI/ObjectUI.py:1470 appGUI/preferences/PreferencesWindow.py:34
-#: appGUI/shortcut_actions.py:158
+#: appGUI/shortcut_actions.py:159
 #: appPlugins/ToolMilledCheck/MilledCheckUI.py:17
 msgid "Milled Check"
 msgstr ""
@@ -11845,11 +11850,11 @@ msgstr ""
 msgid "Published: %s"
 msgstr ""
 
-#: appGUI/UpdateDialog.py:222 appHandlers/appUIActions.py:1170
+#: appGUI/UpdateDialog.py:222 appHandlers/appUIActions.py:1171
 msgid "Release date"
 msgstr ""
 
-#: appGUI/UpdateDialog.py:226 appMain.py:3455
+#: appGUI/UpdateDialog.py:226 appMain.py:3425
 msgid "Release notes"
 msgstr ""
 
@@ -12044,7 +12049,7 @@ msgid "Continue to workspace"
 msgstr ""
 
 #: appGUI/WelcomeDialog.py:232 appGUI/preferences/PreferencesWindow.py:69
-#: appGUI/shortcut_actions.py:42
+#: appGUI/shortcut_actions.py:43
 msgid "Application"
 msgstr ""
 
@@ -12185,17 +12190,17 @@ msgstr ""
 msgid "Failed to open folder"
 msgstr ""
 
-#: appGUI/WelcomeDialog.py:817 appHandlers/appIO.py:3123
-#: appHandlers/appIO.py:3187 appHandlers/appIO.py:3289
-#: appHandlers/appIO.py:3340 appHandlers/appIO.py:3420
-#: appHandlers/appIO.py:3728 appHandlers/appIO.py:3795
-#: appHandlers/appIO.py:4066 appPlugins/ToolImage/Image.py:163
+#: appGUI/WelcomeDialog.py:817 appHandlers/appIO.py:3129
+#: appHandlers/appIO.py:3193 appHandlers/appIO.py:3295
+#: appHandlers/appIO.py:3346 appHandlers/appIO.py:3426
+#: appHandlers/appIO.py:3734 appHandlers/appIO.py:3801
+#: appHandlers/appIO.py:4077 appPlugins/ToolImage/Image.py:163
 #: appPlugins/ToolPdf/PdfImport.py:127
 msgid "File no longer available."
 msgstr ""
 
-#: appGUI/WelcomeDialog.py:845 appHandlers/appIO.py:3261
-#: appHandlers/appIO.py:3641 appHandlers/appIO.py:3713
+#: appGUI/WelcomeDialog.py:845 appHandlers/appIO.py:3267
+#: appHandlers/appIO.py:3647 appHandlers/appIO.py:3719
 msgid "Failed to open file"
 msgstr ""
 
@@ -12641,49 +12646,142 @@ msgid ""
 "linear approximation of circles."
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1375
-msgid "Preferences applied."
+#: appGUI/preferences/PreferencesUIManager.py:1166
+msgid "The import replaced typed Preferences values that were not applied:"
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1404
+#: appGUI/preferences/PreferencesUIManager.py:1208
+msgid ""
+"Apply or discard pending Project Preferences edits before changing projects."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1213
+msgid "Pending Preferences edits"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1214
+msgid "Apply the pending Preferences edits before continuing?"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1217
+msgid "Discard"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1653
+msgid "Could not apply the project settings."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1661
+msgid "Project settings applied. Save the project to keep them in its file."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1689
 msgid "Application will restart"
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1405
-#: appGUI/preferences/PreferencesWindow.py:539
+#: appGUI/preferences/PreferencesUIManager.py:1690
+#: appGUI/preferences/PreferencesWindow.py:577
 msgid "Are you sure you want to continue?"
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1525
+#: appGUI/preferences/PreferencesUIManager.py:1745
+msgid "Could not apply Preferences."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1765
+#: appGUI/preferences/PreferencesUIManager.py:2017
+msgid "Preferences saved."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1767
+msgid "Preferences applied."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1830
+#: appGUI/preferences/PreferencesUIManager.py:1886
+msgid "Could not change the portable setting."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1836
+msgid "OK"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1863
+msgid "Portable starts after a restart."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1867
+msgid "Portable is on."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1873
+msgid "Portable is off. The user data folder will be used after a restart."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1893
+msgid ""
+"The preferences file could not be restored with the previous portable "
+"setting."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1918
 msgid "Preferences default values are restored."
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1548
+#: appGUI/preferences/PreferencesUIManager.py:1930 appHandlers/appIO.py:4601
+msgid ""
+"Apply or discard pending Preferences edits before using project settings."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1967
+msgid "The Preferences could not be saved."
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1970
+msgid "Restart without saving them?"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1971
+msgid "Quit without saving them?"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1973
+msgid "Retry"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1974
+msgid "Restart without saving"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:1974
+msgid "Quit without saving"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:2004
 msgid ""
 "Preferences weren't saved because the legacy import failed. Restart to "
 "retry the import."
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1557 appHandlers/appIO.py:2638
+#: appGUI/preferences/PreferencesUIManager.py:2013 appHandlers/appIO.py:2644
 msgid "Failed to write defaults to file."
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1561
-#: appGUI/preferences/PreferencesUIManager.py:1615
-msgid "Preferences saved."
-msgstr ""
-
-#: appGUI/preferences/PreferencesUIManager.py:1573
+#: appGUI/preferences/PreferencesUIManager.py:2029
 msgid "Preferences edited but not saved."
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1598
+#: appGUI/preferences/PreferencesUIManager.py:2058
+msgid "Save Preferences"
+msgstr ""
+
+#: appGUI/preferences/PreferencesUIManager.py:2059
 msgid ""
 "One or more values are changed.\n"
 "Do you want to save?"
 msgstr ""
 
-#: appGUI/preferences/PreferencesUIManager.py:1637
+#: appGUI/preferences/PreferencesUIManager.py:2097
 msgid "Preferences closed without saving."
 msgstr ""
 
@@ -12699,20 +12797,20 @@ msgstr ""
 
 #: appGUI/preferences/PreferencesWindow.py:42
 #: appGUI/preferences/tools/ToolsSubPrefGroupUI.py:41
-#: appGUI/shortcut_actions.py:181 appPlugins/ToolSub/Sub.py:132
+#: appGUI/shortcut_actions.py:182 appPlugins/ToolSub/Sub.py:132
 #: appPlugins/ToolSub/Sub.py:338 appPlugins/ToolSub/Sub.py:339
 #: appPlugins/ToolSub/SubUI.py:22 appPlugins/ToolSub/SubUI.py:137
 #: appPlugins/ToolSub/SubUI.py:187
 msgid "Subtract"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:43 appGUI/shortcut_actions.py:157
+#: appGUI/preferences/PreferencesWindow.py:43 appGUI/shortcut_actions.py:158
 #: appPlugins/ToolCompare/Compare.py:176 appPlugins/ToolCompare/CompareUI.py:21
 #: appPlugins/ToolCompare/CompareUI.py:120
 msgid "Compare"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:49 appGUI/shortcut_actions.py:180
+#: appGUI/preferences/PreferencesWindow.py:49 appGUI/shortcut_actions.py:181
 #: appPlugins/ToolPhotoCarve/PhotoCarve.py:26
 #: appPlugins/ToolPhotoCarve/PhotoCarveUI.py:215
 msgid "Photo Carve"
@@ -12724,27 +12822,27 @@ msgstr ""
 msgid "Check Rules"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:54 appGUI/shortcut_actions.py:173
+#: appGUI/preferences/PreferencesWindow.py:54 appGUI/shortcut_actions.py:174
 #: appPlugins/ToolIsolation/IsolationUI.py:187 appPlugins/ToolNCC/NccUI.py:154
 msgid "Optimal"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:55 appGUI/shortcut_actions.py:52
-#: appGUI/shortcut_actions.py:175 appPlugins/ToolQRCode/QRCode.py:112
+#: appGUI/preferences/PreferencesWindow.py:55 appGUI/shortcut_actions.py:53
+#: appGUI/shortcut_actions.py:176 appPlugins/ToolQRCode/QRCode.py:112
 #: appPlugins/ToolQRCode/QRCode.py:501 appPlugins/ToolQRCode/QRCodeUI.py:19
 #: tclCommands/TclCommandQRCode.py:222
 msgid "QRCode"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:56 appGUI/shortcut_actions.py:53
-#: appGUI/shortcut_actions.py:168
+#: appGUI/preferences/PreferencesWindow.py:56 appGUI/shortcut_actions.py:54
+#: appGUI/shortcut_actions.py:169
 #: appPlugins/ToolCopperThieving/CopperThieving.py:140
 #: appPlugins/ToolCopperThieving/CopperThievingUI.py:16
 msgid "Copper Thieving"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:57 appGUI/shortcut_actions.py:55
-#: appGUI/shortcut_actions.py:164 appPlugins/ToolFiducials/Fiducials.py:126
+#: appGUI/preferences/PreferencesWindow.py:57 appGUI/shortcut_actions.py:56
+#: appGUI/shortcut_actions.py:165 appPlugins/ToolFiducials/Fiducials.py:126
 #: appPlugins/ToolFiducials/FiducialsUI.py:16
 msgid "Fiducials"
 msgstr ""
@@ -12755,7 +12853,7 @@ msgstr ""
 msgid "Extract Drills"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:60 appGUI/shortcut_actions.py:165
+#: appGUI/preferences/PreferencesWindow.py:60 appGUI/shortcut_actions.py:166
 #: appPlugins/ToolInvertGerber/InvertGerber.py:121
 #: appPlugins/ToolInvertGerber/InvertGerberUI.py:22
 #: appPlugins/ToolInvertGerber/InvertGerberUI.py:168
@@ -12773,59 +12871,71 @@ msgstr ""
 msgid "CNC Job"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:365
+#: appGUI/preferences/PreferencesWindow.py:357
+msgid "Settings for:"
+msgstr ""
+
+#: appGUI/preferences/PreferencesWindow.py:359
+msgid "Defaults for new projects"
+msgstr ""
+
+#: appGUI/preferences/PreferencesWindow.py:360
+msgid "Current project"
+msgstr ""
+
+#: appGUI/preferences/PreferencesWindow.py:376
 msgid "Search settings"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:480
+#: appGUI/preferences/PreferencesWindow.py:491
 msgid "Reset page to defaults"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:491
+#: appGUI/preferences/PreferencesWindow.py:502
 msgid "Open Pref Folder"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:492
+#: appGUI/preferences/PreferencesWindow.py:503
 msgid "Open the folder where FlatCAM save the preferences files."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:497
-#: appGUI/preferences/PreferencesWindow.py:535
+#: appGUI/preferences/PreferencesWindow.py:508
+#: appGUI/preferences/PreferencesWindow.py:573
 #: appGUI/preferences/excellon/ExcellonGenPrefGroupUI.py:214
 msgid "Restore Defaults"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:499
+#: appGUI/preferences/PreferencesWindow.py:510
 msgid ""
 "Restore the entire set of default values\n"
 "to the initial values loaded after first launch."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:505
+#: appGUI/preferences/PreferencesWindow.py:516
 msgid ""
 "Clear the GUI settings for FlatCAM,\n"
 "such as: layout, gui state, style etc."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:509
+#: appGUI/preferences/PreferencesWindow.py:520
 msgid "More"
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:515
+#: appGUI/preferences/PreferencesWindow.py:526
 msgid "Will not save the changes and will close the preferences window."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:519
+#: appGUI/preferences/PreferencesWindow.py:530
 msgid "Apply the current preferences without saving to a file."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:524
+#: appGUI/preferences/PreferencesWindow.py:535
 msgid ""
 "Save the current settings in the 'current_defaults' file\n"
 "which is the file storing the working default preferences."
 msgstr ""
 
-#: appGUI/preferences/PreferencesWindow.py:812
+#: appGUI/preferences/PreferencesWindow.py:850
 #: appPlugins/ToolGcodeSender/SenderIO.py:47
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:220
 #: appPlugins/ToolGcodeSender/SenderUI.py:280
@@ -13563,7 +13673,7 @@ msgstr ""
 
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:53
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:132
-#: appHandlers/appUIActions.py:1180
+#: appHandlers/appUIActions.py:1181
 msgid "X value"
 msgstr ""
 
@@ -13574,7 +13684,7 @@ msgstr ""
 
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:65
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:139
-#: appHandlers/appUIActions.py:1183
+#: appHandlers/appUIActions.py:1184
 msgid "Y value"
 msgstr ""
 
@@ -13619,14 +13729,14 @@ msgstr ""
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:185
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:171
 #: appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:296
-#: appHandlers/appUIActions.py:1200 appPlugins/ToolFilm/FilmUI.py:306
+#: appHandlers/appUIActions.py:1201 appPlugins/ToolFilm/FilmUI.py:306
 msgid "Portrait"
 msgstr ""
 
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:186
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:172
 #: appGUI/preferences/tools/ToolsFilmPrefGroupUI.py:297
-#: appHandlers/appUIActions.py:1202 appPlugins/ToolFilm/FilmUI.py:307
+#: appHandlers/appUIActions.py:1203 appPlugins/ToolFilm/FilmUI.py:307
 msgid "Landscape"
 msgstr ""
 
@@ -13652,7 +13762,7 @@ msgstr ""
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:227
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:365
 #: appGUI/preferences/general/GeneralAppSettingsGroupUI.py:189
-#: appHandlers/appUIActions.py:1188 appPlugins/ToolDblSided/DblSidedUI.py:154
+#: appHandlers/appUIActions.py:1189 appPlugins/ToolDblSided/DblSidedUI.py:154
 #: appPlugins/ToolFilm/FilmUI.py:185
 #: appPlugins/ToolGcodeSender/SenderEcutIO.py:222
 #: appPlugins/ToolGcodeSender/SenderMotion.py:450
@@ -13677,7 +13787,7 @@ msgstr ""
 
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:266
 #: appGUI/preferences/general/GeneralAPPSetGroupUI.py:287
-#: appHandlers/appUIActions.py:1205
+#: appHandlers/appUIActions.py:1206
 msgid "HUD"
 msgstr ""
 
@@ -14079,14 +14189,17 @@ msgid ""
 "\n"
 "If Checked the application will run portable,\n"
 "which means that the preferences files will be saved\n"
-"in the application folder, in the lib\\config subfolder."
+"in the application folder, in the config subfolder.\n"
+"Turning it on starts at Save; it waits for a restart only if the config\n"
+"folder keeps a different tools database.\n"
+"Turning it off starts after a restart."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:171
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:174
 msgid "Verbose log"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:172
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:175
 msgid ""
 "Set the log level.\n"
 "Values:\n"
@@ -14096,11 +14209,11 @@ msgid ""
 "Require restart."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:185
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:188
 msgid "Clearing Error"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:186
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:189
 msgid ""
 "Paint, NCC and the Paint of the Geometry Editor.\n"
 "The largest error of the arcs of the contour pass, in micrometers\n"
@@ -14112,11 +14225,11 @@ msgid ""
 "Zero uses the Circle Steps of the object."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:208
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:211
 msgid "Clearing Edge"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:209
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:212
 msgid ""
 "How the contour pass keeps the Clearing Error at the corners of the "
 "copper:\n"
@@ -14131,19 +14244,19 @@ msgid ""
 "them)."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:220
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:223
 msgid "Touch"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:221
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:224
 msgid "Strict"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:230
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:233
 msgid "Application Level"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:231
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:234
 msgid ""
 "Choose the default level of usage for FlatCAM.\n"
 "BASIC level -> reduced functionality, best for beginner's.\n"
@@ -14153,153 +14266,153 @@ msgid ""
 "the Selected Tab for all kinds of FlatCAM objects."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:253
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:256
 msgid "Languages"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:254
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:257
 msgid "Set the language used throughout FlatCAM."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:267
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:270
 #: appTranslation.py:125
 msgid "Apply Language"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:268
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:271
 msgid ""
 "Set the language used throughout FlatCAM.\n"
 "The app will restart after click."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:277
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:280
 msgid "Startup Settings"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:290
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:293
 msgid "Splash Screen"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:292
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:295
 msgid "Enable display of the splash screen at application startup."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:303
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:306
 msgid "Show welcome screen on startup"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:304
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:307
 msgid ""
 "Show the welcome screen on an interactive launch without files or commands."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:308
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:311
 msgid "Sys Tray Icon"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:310
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:313
 msgid "Enable display of FlatCAM icon in Sys Tray."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:315
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:318
 msgid "Show Shell"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:317
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:320
 msgid ""
 "Check this box if you want the shell to\n"
 "start automatically at startup."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:324
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:327
 msgid "Show Project"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:326
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:329
 msgid ""
 "Check this box if you want the project/selected/tool tab area to\n"
 "to be shown automatically at startup."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:332
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:335
 msgid "Check for updates automatically"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:334
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:337
 msgid ""
 "Check for updates automatically at startup.\n"
 "Use Help > Check for Updates for a manual check."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:341
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:344
 msgid "Update source"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:343
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:346
 msgid ""
 "Where updates are downloaded from.\n"
 "GitHub: the GitHub Releases of the project (default).\n"
 "Digi (legacy): the former Digi public share."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:348
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:351
 msgid "GitHub"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:349
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:352
 msgid "Digi (legacy)"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:354
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:357
 msgid "Digi share URL"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:356
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:359
 msgid ""
 "Address of the Digi public share used when the update source is Digi "
 "(legacy)."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:363
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:366
 msgid "Prepare Update Files (Digi Legacy)"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:365
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:368
 msgid ""
 "Digi legacy: create local upload files for manual Digi publishing.\n"
 "GitHub releases are published separately.\n"
 "This does not upload or send credentials or application data."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:375
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:378
 msgid "Send Statistics"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:377
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:380
 msgid ""
 "Check this box if you agree to send anonymous\n"
 "stats automatically at startup, to help improve FlatCAM."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:384
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:387
 msgid "Save Settings"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:397
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:400
 msgid "Save Compressed Project"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:399
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:402
 msgid ""
 "Whether to save a compressed or uncompressed project.\n"
 "When checked it will save a compressed FlatCAM project."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:408
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:411
 msgid "Compression"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:410
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:413
 msgid ""
 "The Zstandard compression level used when saving\n"
 "a FlatCAM project. The default is 3.\n"
@@ -14307,43 +14420,43 @@ msgid ""
 "but require more RAM usage and more processing time."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:421
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:424
 msgid "Text to PDF parameters"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:423
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:426
 msgid "Used when saving text in Code Editor or in FlatCAM Document objects."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:441
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:444
 msgid "Top Margin"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:443
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:446
 msgid "Distance between text body and the top of the PDF file."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:454
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:457
 msgid "Bottom Margin"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:456
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:459
 msgid "Distance between text body and the bottom of the PDF file."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:467
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:470
 msgid "Left Margin"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:469
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:472
 msgid "Distance between text body and the left of the PDF file."
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:480
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:483
 msgid "Right Margin"
 msgstr ""
 
-#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:482
+#: appGUI/preferences/general/GeneralAppPrefGroupUI.py:485
 msgid "Distance between text body and the right of the PDF file."
 msgstr ""
 
@@ -15099,7 +15212,7 @@ msgid "Circular Pad Array"
 msgstr ""
 
 #: appGUI/preferences/gerber/GerberEditorPrefGroupUI.py:231
-#: appGUI/shortcut_actions.py:408
+#: appGUI/shortcut_actions.py:411
 msgid "Buffer Tool"
 msgstr ""
 
@@ -15116,7 +15229,7 @@ msgid "Factor to scale the Gerber element."
 msgstr ""
 
 #: appGUI/preferences/gerber/GerberEditorPrefGroupUI.py:281
-#: appGUI/shortcut_actions.py:618
+#: appGUI/shortcut_actions.py:621
 msgid "Mark Area Tool"
 msgstr ""
 
@@ -15351,7 +15464,7 @@ msgid "Itself"
 msgstr ""
 
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:111
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:376
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:375
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:361
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:335
 #: appPlugins/ToolCopperThieving/CopperThievingUI.py:87
@@ -15362,7 +15475,7 @@ msgid "Area Selection"
 msgstr ""
 
 #: appGUI/preferences/tools/Tools2CThievingPrefGroupUI.py:111
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:376
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:375
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:361
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:335
 #: appPlugins/ToolCopperThieving/CopperThievingUI.py:87
@@ -16080,7 +16193,7 @@ msgid ""
 msgstr ""
 
 #: appGUI/preferences/tools/Tools2QRCodePrefGroupUI.py:44
-#: appHandlers/appUIActions.py:1168 appPlugins/ToolQRCode/QRCodeUI.py:79
+#: appHandlers/appUIActions.py:1169 appPlugins/ToolQRCode/QRCodeUI.py:79
 msgid "Version"
 msgstr ""
 
@@ -17431,7 +17544,7 @@ msgstr ""
 
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:609
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:486
-#: appGUI/shortcut_actions.py:51
+#: appGUI/shortcut_actions.py:52
 msgid "Exclusion areas"
 msgstr ""
 
@@ -17446,7 +17559,7 @@ msgid ""
 msgstr ""
 
 #: appGUI/preferences/tools/ToolsDrillPrefGroupUI.py:622
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:385
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:384
 #: appGUI/preferences/tools/ToolsMillPrefGroupUI.py:499
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:377
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:343
@@ -18332,17 +18445,18 @@ msgid "Combine all passes into one object"
 msgstr ""
 
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:319
-msgid "Except"
+#: appPlugins/ToolIsolation/IsolationUI.py:540
+msgid "Keepout"
 msgstr ""
 
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:320
+#: appPlugins/ToolIsolation/IsolationUI.py:541
 msgid ""
-"When the isolation geometry is generated,\n"
-"by checking this, the area of the object below\n"
-"will be subtracted from the isolation geometry."
+"Remove the area of a Gerber or Geometry object from the isolation\n"
+"geometry: the isolation paths are cut off inside it."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:326
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:325
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:403
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:382
 #: appPlugins/Common/clearing/ui_sections.py:346
@@ -18350,7 +18464,7 @@ msgstr ""
 msgid "Check validity"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:328
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:327
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:405
 #: appPlugins/ToolIsolation/IsolationUI.py:516 appPlugins/ToolNCC/NccUI.py:309
 msgid ""
@@ -18358,12 +18472,12 @@ msgid ""
 "if they will provide a complete isolation."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:335
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:334
 #: appPlugins/ToolIsolation/IsolationUI.py:501
 msgid "Clear leftovers"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:337
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:336
 #: appPlugins/ToolIsolation/IsolationUI.py:503
 msgid ""
 "Where the passes around two features meet, the last band can be too\n"
@@ -18373,17 +18487,17 @@ msgid ""
 "Full isolation with combined passes (not rest machining)."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:361
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:360
 #: appPlugins/ToolIsolation/IsolationUI.py:690
 msgid "Trace the boundary"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:362
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:361
 #: appPlugins/ToolIsolation/IsolationUI.py:691
 msgid "Also add one path along the boundary outline."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:368
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:367
 #: appPlugins/ToolIsolation/IsolationUI.py:576
 msgid ""
 "Isolation scope. Choose what to isolate:\n"
@@ -18393,7 +18507,7 @@ msgid ""
 "- 'Reference Object' - will process the area specified by another object."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:376
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:375
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:361
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:335
 #: appPlugins/ToolIsolation/IsolationUI.py:584 appPlugins/ToolNCC/NccUI.py:297
@@ -18401,24 +18515,24 @@ msgstr ""
 msgid "Polygon Selection"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:395
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:394
 #: appPlugins/ToolIsolation/IsolationUI.py:612
 msgid "Interiors"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:397
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:396
 #: appPlugins/ToolIsolation/IsolationUI.py:614
 msgid ""
 "When checked the user can select interiors of a polygon.\n"
 "(holes in the polygon)."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:402
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:401
 #: appPlugins/ToolIsolation/IsolationUI.py:482
 msgid "Forced Rest"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:404
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:403
 #: appPlugins/ToolIsolation/IsolationUI.py:484
 msgid ""
 "When checked the isolation will be done with the current tool even if\n"
@@ -18426,13 +18540,13 @@ msgid ""
 "Works when 'rest machining' is used."
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:418
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:417
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:393
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:359
 msgid "Progressive"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:421
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:420
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:396
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:363
 msgid ""
@@ -18440,7 +18554,7 @@ msgid ""
 "- 'Progressive' - each shape is plotted after it is generated"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:428
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:427
 #: appGUI/preferences/tools/ToolsNCCPrefGroupUI.py:425
 #: appGUI/preferences/tools/ToolsPaintPrefGroupUI.py:391
 #: appPlugins/ToolIsolation/IsolationUI.py:81
@@ -18448,7 +18562,7 @@ msgstr ""
 msgid "Selected objects"
 msgstr ""
 
-#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:430
+#: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:429
 #: appPlugins/ToolIsolation/IsolationUI.py:83
 msgid ""
 "Isolate all the Gerber objects selected in the Project tab, each with the "
@@ -19373,21 +19487,21 @@ msgstr ""
 msgid "Delete all extensions from the list."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:38
+#: appGUI/shortcut_actions.py:39
 msgid "while drawing"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:41
+#: appGUI/shortcut_actions.py:42
 msgid "Everywhere"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:50 appGUI/shortcut_actions.py:123
-#: appGUI/shortcut_actions.py:376 appGUI/shortcut_actions.py:613
-#: appGUI/shortcut_actions.py:768
+#: appGUI/shortcut_actions.py:51 appGUI/shortcut_actions.py:124
+#: appGUI/shortcut_actions.py:379 appGUI/shortcut_actions.py:616
+#: appGUI/shortcut_actions.py:771
 msgid "Distance Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:64 appGUI/shortcut_actions.py:159
+#: appGUI/shortcut_actions.py:65 appGUI/shortcut_actions.py:160
 #: appPlugins/ToolAlignObjects/Align.py:57
 #: appPlugins/ToolAlignObjects/Align.py:523
 #: appPlugins/ToolAlignObjects/Align.py:677
@@ -19395,379 +19509,383 @@ msgstr ""
 msgid "Align Objects"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:66
+#: appGUI/shortcut_actions.py:67
 msgid "Area selection"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:91
+#: appGUI/shortcut_actions.py:92
 msgid "Toggle the axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:96
+#: appGUI/shortcut_actions.py:97
 msgid "Toggle the workspace"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:98
+#: appGUI/shortcut_actions.py:99
 msgid "Sender: E-Stop"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:110 appGUI/shortcut_actions.py:372
-#: appGUI/shortcut_actions.py:606 appGUI/shortcut_actions.py:762
+#: appGUI/shortcut_actions.py:111 appGUI/shortcut_actions.py:375
+#: appGUI/shortcut_actions.py:609 appGUI/shortcut_actions.py:765
 msgid "Alternative"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:111 appGUI/shortcut_actions.py:878
+#: appGUI/shortcut_actions.py:112 appGUI/shortcut_actions.py:881
 msgid "Abort current task (gracefully)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:116
+#: appGUI/shortcut_actions.py:117
 msgid "Copy Obj"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:117
+#: appGUI/shortcut_actions.py:118
 msgid "Open Tools Database"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:119
+#: appGUI/shortcut_actions.py:120
 msgid "Open Excellon File"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:121
+#: appGUI/shortcut_actions.py:122
 msgid "Open Gerber File"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:122
+#: appGUI/shortcut_actions.py:123
 msgid "Import File"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:134
+#: appGUI/shortcut_actions.py:135
 msgid "Copy Obj_Name"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:139 appGUI/shortcut_actions.py:379
-#: appGUI/shortcut_actions.py:615 appGUI/shortcut_actions.py:770
+#: appGUI/shortcut_actions.py:140 appGUI/shortcut_actions.py:382
+#: appGUI/shortcut_actions.py:618 appGUI/shortcut_actions.py:773
 msgid "Distance Minimum Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:141
+#: appGUI/shortcut_actions.py:142
 msgid "Open Preferences Window"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:143
+#: appGUI/shortcut_actions.py:144
 msgid "Rotate by 90 degree CCW"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:146
+#: appGUI/shortcut_actions.py:147
 msgid "Run a Script"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:153
+#: appGUI/shortcut_actions.py:154
 msgid "Enable Non-selected Objects"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:155
+#: appGUI/shortcut_actions.py:156
 msgid "Disable Non-selected Objects"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:163 appPlugins/ToolExtract/Extract.py:276
+#: appGUI/shortcut_actions.py:164 appPlugins/ToolExtract/Extract.py:276
 #: appPlugins/ToolExtract/ExtractUI.py:17
 msgid "Extract"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:169
+#: appGUI/shortcut_actions.py:170
 msgid "Solder Paste Dispensing"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:170
+#: appGUI/shortcut_actions.py:171
 msgid "Film PCB"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:172
+#: appGUI/shortcut_actions.py:173
 msgid "Non-Copper Clearing"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:174
+#: appGUI/shortcut_actions.py:175
 msgid "Paint Area"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:176
+#: appGUI/shortcut_actions.py:177
 msgid "Rules Check"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:177
+#: appGUI/shortcut_actions.py:178
 msgid "View File Source"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:179
+#: appGUI/shortcut_actions.py:180
 msgid "2-Sided PCB"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:182
+#: appGUI/shortcut_actions.py:183
 msgid "Cutout PCB"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:184 appPlugins/ToolPanelize/Panelize.py:35
+#: appGUI/shortcut_actions.py:185 appPlugins/ToolPanelize/Panelize.py:35
 msgid "Panelize PCB"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:185
+#: appGUI/shortcut_actions.py:186
 msgid "Toggle Full Screen"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:188
+#: appGUI/shortcut_actions.py:189
 msgid "Zoom with a 1/10 step (2D and 3D)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:191
+#: appGUI/shortcut_actions.py:192
 msgid "Open Online Manual"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:192
+#: appGUI/shortcut_actions.py:193
 msgid "Rename Objects"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:194
+#: appGUI/shortcut_actions.py:195
 msgid "SHOW SHORTCUT LIST"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:195
+#: appGUI/shortcut_actions.py:196
 msgid "Open Online Tutorials"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:197
+#: appGUI/shortcut_actions.py:198
 msgid "Refresh Plots"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:198
+#: appGUI/shortcut_actions.py:199
 msgid "Switch to Project Tab"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:200
+#: appGUI/shortcut_actions.py:201
 msgid "Switch to Selected Tab"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:202
+#: appGUI/shortcut_actions.py:203
 msgid "Switch to Tool Tab"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:203 appGUI/shortcut_actions.py:776
+#: appGUI/shortcut_actions.py:204 appGUI/shortcut_actions.py:779
 msgid "Alternate: Delete Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:205
+#: appGUI/shortcut_actions.py:206
 #: appPlugins/ToolSolderPaste/SolderPasteUI.py:550
 msgid "Delete Object"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:206
+#: appGUI/shortcut_actions.py:207
 msgid "Deselects all objects"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:207
+#: appGUI/shortcut_actions.py:208
 msgid "En(Dis)able Obj Plot"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:208
+#: appGUI/shortcut_actions.py:209
 msgid "Select the previous object"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:210
+#: appGUI/shortcut_actions.py:211
 msgid "Select the next object"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:212
+#: appGUI/shortcut_actions.py:213
 msgid "New Gerber"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:213
+#: appGUI/shortcut_actions.py:214
 msgid "New Document"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:215
+#: appGUI/shortcut_actions.py:216
 msgid "Edit Object (if selected)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:216 appGUI/shortcut_actions.py:402
-#: appGUI/shortcut_actions.py:651 appGUI/shortcut_actions.py:782
-#: appGUI/shortcut_actions.py:877 appGUI/shortcut_actions.py:972
-#: appGUI/shortcut_actions.py:984 appGUI/shortcut_actions.py:990
-#: appHandlers/appUIActions.py:1233
+#: appGUI/shortcut_actions.py:217 appGUI/shortcut_actions.py:405
+#: appGUI/shortcut_actions.py:654 appGUI/shortcut_actions.py:785
+#: appGUI/shortcut_actions.py:880 appGUI/shortcut_actions.py:975
+#: appGUI/shortcut_actions.py:987 appGUI/shortcut_actions.py:993
+#: appHandlers/appUIActions.py:1234
 msgid "Grid On/Off"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:217
+#: appGUI/shortcut_actions.py:218
 msgid "Jump to Coordinates"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:218
+#: appGUI/shortcut_actions.py:219
 msgid "New Excellon"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:220
+#: appGUI/shortcut_actions.py:221
 msgid "Move Obj"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:221
+#: appGUI/shortcut_actions.py:222
 msgid "New Geometry"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:224
+#: appGUI/shortcut_actions.py:225
 msgid "Open Properties Plugin"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:225
-msgid "Rotate by 90 degree CW"
+#: appGUI/shortcut_actions.py:226
+msgid "Change Units"
 msgstr ""
 
 #: appGUI/shortcut_actions.py:228
+msgid "Rotate by 90 degree CW"
+msgstr ""
+
+#: appGUI/shortcut_actions.py:231
 msgid "Shell Toggle"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:229
+#: appGUI/shortcut_actions.py:232
 msgid ""
 "Add a Tool (when in Geometry Selected Tab or in Tools NCC or Tools Paint)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:232
+#: appGUI/shortcut_actions.py:235
 msgid "Flip on X_axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:233
+#: appGUI/shortcut_actions.py:236
 msgid "Flip on Y_axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:240 appGUI/shortcut_actions.py:393
-#: appGUI/shortcut_actions.py:634 appGUI/shortcut_actions.py:780
+#: appGUI/shortcut_actions.py:243 appGUI/shortcut_actions.py:396
+#: appGUI/shortcut_actions.py:637 appGUI/shortcut_actions.py:783
 msgid "(left to Key_1)Toggle Notebook Area (Left Side)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:375 appGUI/shortcut_actions.py:612
-#: appGUI/shortcut_actions.py:767 appGUI/shortcut_actions.py:881
+#: appGUI/shortcut_actions.py:378 appGUI/shortcut_actions.py:615
+#: appGUI/shortcut_actions.py:770 appGUI/shortcut_actions.py:884
 msgid "Save Object and Exit Editor"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:377
+#: appGUI/shortcut_actions.py:380
 msgid "Polygon Cut Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:381
+#: appGUI/shortcut_actions.py:384
 msgid "Skew shape on X axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:383
+#: appGUI/shortcut_actions.py:386
 msgid "Skew shape on Y axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:386
+#: appGUI/shortcut_actions.py:389
 msgid "Editor Transformation Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:388
+#: appGUI/shortcut_actions.py:391
 msgid "Offset shape on X axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:390
+#: appGUI/shortcut_actions.py:393
 msgid "Offset shape on Y axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:395 appGUI/shortcut_actions.py:774
+#: appGUI/shortcut_actions.py:398 appGUI/shortcut_actions.py:777
 msgid "Finish drawing for certain tools"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:396 appGUI/shortcut_actions.py:625
-#: appGUI/shortcut_actions.py:773
+#: appGUI/shortcut_actions.py:399 appGUI/shortcut_actions.py:628
+#: appGUI/shortcut_actions.py:776
 msgid "Abort and return to Select"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:398
+#: appGUI/shortcut_actions.py:401
 msgid "Rotate Geometry"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:407
+#: appGUI/shortcut_actions.py:410
 msgid "Draw an Arc"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:410
+#: appGUI/shortcut_actions.py:413
 msgid "Copy Geo Item"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:412
+#: appGUI/shortcut_actions.py:415
 msgid "Polygon Intersection Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:413
+#: appGUI/shortcut_actions.py:416
 msgid ""
 "Please select geometry items \n"
 "on which to perform Intersection Tool."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:416
+#: appGUI/shortcut_actions.py:419
 msgid "Geo Paint Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:418 appGUI/shortcut_actions.py:653
-#: appGUI/shortcut_actions.py:799 appGUI/shortcut_actions.py:876
-#: appGUI/shortcut_actions.py:942
+#: appGUI/shortcut_actions.py:421 appGUI/shortcut_actions.py:656
+#: appGUI/shortcut_actions.py:802 appGUI/shortcut_actions.py:879
+#: appGUI/shortcut_actions.py:945
 msgid "Jump to Location (x, y)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:420
+#: appGUI/shortcut_actions.py:423
 msgid "Move Geo Item"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:422
+#: appGUI/shortcut_actions.py:425
 msgid "Draw a Polygon"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:424
+#: appGUI/shortcut_actions.py:427
 msgid "Draw a Circle"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:426
+#: appGUI/shortcut_actions.py:429
 msgid "Draw a Path"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:427
+#: appGUI/shortcut_actions.py:430
 msgid "Draw Rectangle"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:429
+#: appGUI/shortcut_actions.py:432
 msgid "Polygon Subtraction Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:430
+#: appGUI/shortcut_actions.py:433
 msgid ""
 "Please select geometry items \n"
 "on which to perform Subtraction."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:433
+#: appGUI/shortcut_actions.py:436
 msgid "Add Text Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:435
+#: appGUI/shortcut_actions.py:438
 msgid "Polygon Union Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:436
+#: appGUI/shortcut_actions.py:439
 msgid ""
 "Please select geometry items \n"
 "on which to perform union."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:439
+#: appGUI/shortcut_actions.py:442
 msgid "Flip shape on X axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:441
+#: appGUI/shortcut_actions.py:444
 msgid "Flip shape on Y axis"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:499
+#: appGUI/shortcut_actions.py:502
 msgid "Warning"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:514
+#: appGUI/shortcut_actions.py:517
 msgid ""
 "Please first select a geometry item to be cut\n"
 "then select the geometry item that will be cut\n"
@@ -19775,55 +19893,55 @@ msgid ""
 "the toolbar button."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:542
+#: appGUI/shortcut_actions.py:545
 msgid "Click on the first construction or reference point before Enter."
 msgstr ""
 
-#: appGUI/shortcut_actions.py:611
+#: appGUI/shortcut_actions.py:614
 msgid "Eraser Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:620
+#: appGUI/shortcut_actions.py:623
 msgid "Poligonize Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:622
+#: appGUI/shortcut_actions.py:625
 msgid "Transformation Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:627
+#: appGUI/shortcut_actions.py:630
 msgid "Alternate: Delete Apertures"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:639
+#: appGUI/shortcut_actions.py:642
 msgid "Add Pad Array"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:646
+#: appGUI/shortcut_actions.py:649
 msgid "Add Disc"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:648
+#: appGUI/shortcut_actions.py:651
 msgid "Add SemiDisc"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:660
+#: appGUI/shortcut_actions.py:663
 msgid "Add Region"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:662
+#: appGUI/shortcut_actions.py:665
 msgid "Add Pad"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:666
+#: appGUI/shortcut_actions.py:669
 msgid "Add Track"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:810
+#: appGUI/shortcut_actions.py:813
 msgid "Add a new Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:858 appHandlers/appUIActions.py:661
+#: appGUI/shortcut_actions.py:861 appHandlers/appUIActions.py:662
 #: appPlugins/ToolIsolation/Isolation.py:1312 appPlugins/ToolNCC/Ncc.py:1188
 #: appPlugins/ToolPaint/Paint.py:530
 #: appPlugins/ToolSolderPaste/SolderPaste.py:403
@@ -19831,97 +19949,97 @@ msgstr ""
 msgid "New Tool"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:858 appHandlers/appUIActions.py:662
+#: appGUI/shortcut_actions.py:861 appHandlers/appUIActions.py:663
 #: appPlugins/ToolIsolation/Isolation.py:1313 appPlugins/ToolNCC/Ncc.py:1189
 #: appPlugins/ToolPaint/Paint.py:531
 #: appPlugins/ToolSolderPaste/SolderPaste.py:404
 msgid "Enter a Tool Diameter"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:868 appHandlers/appUIActions.py:678
+#: appGUI/shortcut_actions.py:871 appHandlers/appUIActions.py:679
 #: appPlugins/ToolIsolation/Isolation.py:1334 appPlugins/ToolNCC/Ncc.py:1213
 #: appPlugins/ToolPaint/Paint.py:544
 #: appPlugins/ToolSolderPaste/SolderPaste.py:416
 msgid "Adding Tool cancelled"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:885 appGUI/shortcut_actions.py:960
-#: appGUI/shortcut_actions.py:970 appGUI/shortcut_actions.py:987
+#: appGUI/shortcut_actions.py:888 appGUI/shortcut_actions.py:963
+#: appGUI/shortcut_actions.py:973 appGUI/shortcut_actions.py:990
 msgid "Remove the last point"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:943
+#: appGUI/shortcut_actions.py:946
 msgid "Toggle the cursor data"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:944 appGUI/shortcut_actions.py:989
+#: appGUI/shortcut_actions.py:947 appGUI/shortcut_actions.py:992
 msgid "End the selection"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:947 appPlugins/ToolPDFViewer/PDFViewerUI.py:161
+#: appGUI/shortcut_actions.py:950 appPlugins/ToolPDFViewer/PDFViewerUI.py:161
 #: appPlugins/ToolPDFViewer/PDFViewerUI.py:178
 msgid "Zoom"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:948
+#: appGUI/shortcut_actions.py:951
 msgid "Pan horizontally by a grid step (2D)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:950
+#: appGUI/shortcut_actions.py:953
 msgid "Pan vertically by a grid step (2D)"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:953
+#: appGUI/shortcut_actions.py:956
 msgid "Within Add Arc will toogle the ARC direction: CW or CCW"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:955
+#: appGUI/shortcut_actions.py:958
 msgid "Within Add Arc will cycle through the ARC modes"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:957
+#: appGUI/shortcut_actions.py:960
 msgid ""
 "Within Draw a Path / Polygon will cycle forward through the Corner Modes"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:959
+#: appGUI/shortcut_actions.py:962
 msgid ""
 "Within Draw a Path / Polygon will cycle backward through the Corner Modes"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:965
+#: appGUI/shortcut_actions.py:968
 msgid "Within Track & Region Tools will cycle in REVERSE the bend modes"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:967
+#: appGUI/shortcut_actions.py:970
 msgid "Within Track & Region Tools will cycle FORWARD the bend modes"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:969 appGUI/shortcut_actions.py:977
+#: appGUI/shortcut_actions.py:972 appGUI/shortcut_actions.py:980
 msgid "Toggle array direction"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:976
+#: appGUI/shortcut_actions.py:979
 msgid "Toggle Slot direction"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:982
+#: appGUI/shortcut_actions.py:985
 msgid "Delete a manual gap"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:999
+#: appGUI/shortcut_actions.py:1002
 msgid "Find next"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:1000
+#: appGUI/shortcut_actions.py:1003
 msgid "Find previous"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:1002
+#: appGUI/shortcut_actions.py:1005
 msgid "Comment or uncomment the lines"
 msgstr ""
 
-#: appGUI/shortcut_actions.py:1006
+#: appGUI/shortcut_actions.py:1009
 msgid ""
 "Paste Special. Will convert a Windows path style to the one required in Tcl "
 "Shell"
@@ -19962,17 +20080,17 @@ msgid "The tool diameter in the Preferences is not valid."
 msgstr ""
 
 #: appHandlers/appEdit.py:151 appHandlers/appEdit.py:237
-#: appHandlers/appEdit.py:430 appHandlers/appIO.py:1113
-#: appHandlers/appIO.py:1185 appHandlers/appIO.py:1277
-#: appHandlers/appIO.py:1322 appHandlers/appIO.py:1365
-#: appHandlers/appIO.py:1385 appHandlers/appIO.py:1426
-#: appHandlers/appIO.py:1471 appHandlers/appIO.py:1522
-#: appHandlers/appIO.py:2150 appHandlers/appObjectOps.py:106
+#: appHandlers/appEdit.py:430 appHandlers/appIO.py:1115
+#: appHandlers/appIO.py:1187 appHandlers/appIO.py:1279
+#: appHandlers/appIO.py:1324 appHandlers/appIO.py:1367
+#: appHandlers/appIO.py:1387 appHandlers/appIO.py:1428
+#: appHandlers/appIO.py:1473 appHandlers/appIO.py:1524
+#: appHandlers/appIO.py:2161 appHandlers/appObjectOps.py:106
 #: appHandlers/appObjectOps.py:160 appHandlers/appObjectOps.py:215
 #: appHandlers/appObjectOps.py:276 appHandlers/appObjectOps.py:329
 #: appHandlers/appObjectOps.py:684 appHandlers/appObjectOps.py:1035
-#: appHandlers/appObjectOps.py:1156 appHandlers/appUIActions.py:942
-#: appMain.py:2627 appMain.py:2847 appPlugins/ToolDblSided/DblSided.py:575
+#: appHandlers/appObjectOps.py:1156 appHandlers/appUIActions.py:943
+#: appMain.py:2583 appMain.py:2803 appPlugins/ToolDblSided/DblSided.py:575
 #: appPlugins/ToolDblSided/DblSided.py:660
 #: appPlugins/ToolExtract/Extract.py:415 appPlugins/ToolMilling/Milling.py:2464
 #: appPlugins/ToolMove/Move.py:216
@@ -20159,7 +20277,7 @@ msgid "Invalid Proteus board name: %s"
 msgstr ""
 
 #: appHandlers/appIO.py:423 appHandlers/appIO.py:470 appHandlers/appIO.py:876
-#: appHandlers/appIO.py:3163 appHandlers/appIO.py:3227
+#: appHandlers/appIO.py:3169 appHandlers/appIO.py:3233
 msgid "Import failed."
 msgstr ""
 
@@ -20208,8 +20326,8 @@ msgid "Select layers and drill groups to import:"
 msgstr ""
 
 #: appHandlers/appIO.py:919 appHandlers/appIO.py:962 appHandlers/appIO.py:1004
-#: appHandlers/appIO.py:1068 appHandlers/appIO.py:1935
-#: appHandlers/appIO.py:3852 appHandlers/appIO.py:4049
+#: appHandlers/appIO.py:1070 appHandlers/appIO.py:1943
+#: appHandlers/appIO.py:3858 appHandlers/appIO.py:4060
 msgid ""
 "Canvas initialization started.\n"
 "Canvas initialization finished in"
@@ -20227,280 +20345,276 @@ msgstr ""
 msgid "Opening G-Code file."
 msgstr ""
 
-#: appHandlers/appIO.py:1059 appHandlers/appIO.py:1063
+#: appHandlers/appIO.py:1061 appHandlers/appIO.py:1065
 msgid "Open HPGL2"
 msgstr ""
 
-#: appHandlers/appIO.py:1071
+#: appHandlers/appIO.py:1073
 msgid "Opening HPGL2 file."
 msgstr ""
 
-#: appHandlers/appIO.py:1093 appHandlers/appIO.py:1096
+#: appHandlers/appIO.py:1095 appHandlers/appIO.py:1098
 msgid "Open Configuration File"
 msgstr ""
 
-#: appHandlers/appIO.py:1117
+#: appHandlers/appIO.py:1119
 msgid "Only Gerber, Excellon and Geometry objects can be exported as an image."
 msgstr ""
 
-#: appHandlers/appIO.py:1137
+#: appHandlers/appIO.py:1139
 msgid "Export PDF"
 msgstr ""
 
-#: appHandlers/appIO.py:1193
+#: appHandlers/appIO.py:1195
 msgid "Only Geometry, Gerber and CNCJob objects can be used."
 msgstr ""
 
-#: appHandlers/appIO.py:1241
+#: appHandlers/appIO.py:1243
 msgid "Data must be a 3D array with last dimension 3 or 4"
 msgstr ""
 
-#: appHandlers/appIO.py:1247 appHandlers/appIO.py:1252
+#: appHandlers/appIO.py:1249 appHandlers/appIO.py:1254
 msgid "Export PNG Image"
 msgstr ""
 
-#: appHandlers/appIO.py:1282 appHandlers/appIO.py:1476
+#: appHandlers/appIO.py:1284 appHandlers/appIO.py:1478
 msgid "Failed. Only Gerber objects can be saved as Gerber files..."
 msgstr ""
 
-#: appHandlers/appIO.py:1298
+#: appHandlers/appIO.py:1300
 msgid "Save Gerber source file"
 msgstr ""
 
-#: appHandlers/appIO.py:1327
+#: appHandlers/appIO.py:1329
 msgid "Failed. Only Script objects can be saved as TCL Script files..."
 msgstr ""
 
-#: appHandlers/appIO.py:1340
+#: appHandlers/appIO.py:1342
 msgid "Save Script source file"
 msgstr ""
 
-#: appHandlers/appIO.py:1369
+#: appHandlers/appIO.py:1371
 msgid "Failed. Only Document objects can be saved as Document files..."
 msgstr ""
 
-#: appHandlers/appIO.py:1390 appHandlers/appIO.py:1431
-#: appHandlers/appIO.py:2683
+#: appHandlers/appIO.py:1392 appHandlers/appIO.py:1433
+#: appHandlers/appIO.py:2689
 msgid "Failed. Only Excellon objects can be saved as Excellon files..."
 msgstr ""
 
-#: appHandlers/appIO.py:1398 appHandlers/appIO.py:1403
+#: appHandlers/appIO.py:1400 appHandlers/appIO.py:1405
 msgid "Save Excellon source file"
 msgstr ""
 
-#: appHandlers/appIO.py:1528
+#: appHandlers/appIO.py:1530
 msgid "Unsupported objects were skipped."
 msgstr ""
 
-#: appHandlers/appIO.py:1530
+#: appHandlers/appIO.py:1532
 msgid ""
 "Only Gerber, Excellon, Geometry and CNCJob objects can be exported as DXF."
 msgstr ""
 
-#: appHandlers/appIO.py:1579 appHandlers/appIO.py:1583
+#: appHandlers/appIO.py:1581 appHandlers/appIO.py:1585
 msgid "Import SVG"
 msgstr ""
 
-#: appHandlers/appIO.py:1609 appHandlers/appIO.py:1613
+#: appHandlers/appIO.py:1611 appHandlers/appIO.py:1615
 msgid "Import DXF"
 msgstr ""
 
-#: appHandlers/appIO.py:1671 appMain.py:2218 appMain.py:2486
+#: appHandlers/appIO.py:1675 appMain.py:2174 appMain.py:2442
 msgid "Cannot reset Tcl while a script is running."
 msgstr ""
 
-#: appHandlers/appIO.py:1745 appHandlers/appIO.py:1774
-#: appHandlers/appIO.py:1809 appHandlers/appIO.py:1830
+#: appHandlers/appIO.py:1753 appHandlers/appIO.py:1782
+#: appHandlers/appIO.py:1817 appHandlers/appIO.py:1838
 msgid "seconds"
 msgstr ""
 
-#: appHandlers/appIO.py:1790
+#: appHandlers/appIO.py:1798
 msgid "A tab"
 msgstr ""
 
-#: appHandlers/appIO.py:1797
+#: appHandlers/appIO.py:1805
 msgid "%s remains open because its closure was canceled."
 msgstr ""
 
-#: appHandlers/appIO.py:1799
+#: appHandlers/appIO.py:1807
 msgid "%d tabs remain open because their closure was canceled."
 msgstr ""
 
-#: appHandlers/appIO.py:1809
+#: appHandlers/appIO.py:1817
 msgid "Project created in"
 msgstr ""
 
-#: appHandlers/appIO.py:1812
+#: appHandlers/appIO.py:1820
 msgid "New Project created"
 msgstr ""
 
-#: appHandlers/appIO.py:1842
+#: appHandlers/appIO.py:1850
 msgid "New TCL script file created in Code Editor."
 msgstr ""
 
-#: appHandlers/appIO.py:1869 appHandlers/appIO.py:1873
-#: appHandlers/appIO.py:1908 appHandlers/appIO.py:1910
+#: appHandlers/appIO.py:1877 appHandlers/appIO.py:1881
+#: appHandlers/appIO.py:1916 appHandlers/appIO.py:1918
 msgid "Open TCL script"
 msgstr ""
 
-#: appHandlers/appIO.py:1937
+#: appHandlers/appIO.py:1945
 msgid "Executing ScriptObject file."
 msgstr ""
 
-#: appHandlers/appIO.py:1945 appHandlers/appIO.py:1949 appMain.py:2098
+#: appHandlers/appIO.py:1953 appHandlers/appIO.py:1957 appMain.py:2054
 msgid "Run TCL script"
 msgstr ""
 
-#: appHandlers/appIO.py:1968
+#: appHandlers/appIO.py:1976
 msgid "TCL script file opened in Code Editor and executed."
 msgstr ""
 
-#: appHandlers/appIO.py:1973
+#: appHandlers/appIO.py:1981
 msgid "Failed to execute script"
 msgstr ""
 
-#: appHandlers/appIO.py:1994 appHandlers/appProjects.py:729
+#: appHandlers/appIO.py:2002 appHandlers/appProjects.py:772
 msgid "Overwrite"
 msgstr ""
 
-#: appHandlers/appIO.py:1994 appHandlers/appProjects.py:730
+#: appHandlers/appIO.py:2002 appHandlers/appProjects.py:773
 msgid "The file already exists"
 msgstr ""
 
-#: appHandlers/appIO.py:1995 appHandlers/appProjects.py:731
+#: appHandlers/appIO.py:2003 appHandlers/appProjects.py:774
 msgid "Do you want to overwrite it?"
 msgstr ""
 
-#: appHandlers/appIO.py:2023 appHandlers/appIO.py:4140
-#: appHandlers/appIO.py:4180 appHandlers/appIO.py:4423
-#: appHandlers/appLifecycle.py:280 appHandlers/appLifecycle.py:398
-#: appHandlers/appLifecycle.py:411 appTranslation.py:236
+#: appHandlers/appIO.py:2031 appHandlers/appIO.py:4154
+#: appHandlers/appIO.py:4194 appHandlers/appIO.py:4437
+#: appHandlers/appLifecycle.py:285 appHandlers/appLifecycle.py:408
+#: appHandlers/appLifecycle.py:421 appMain.py:3352 appTranslation.py:239
 msgid "Geometry save is running. Wait until it ends."
 msgstr ""
 
-#: appHandlers/appIO.py:2061 appHandlers/appProjects.py:737
+#: appHandlers/appIO.py:2069 appHandlers/appProjects.py:783
 msgid "The project was not saved"
 msgstr ""
 
-#: appHandlers/appIO.py:2111 appHandlers/appIO.py:2117
-#: appHandlers/appProjects.py:603
+#: appHandlers/appIO.py:2122 appHandlers/appIO.py:2128
+#: appHandlers/appProjects.py:639
 msgid "Save Project As ..."
 msgstr ""
 
-#: appHandlers/appIO.py:2142
+#: appHandlers/appIO.py:2153
 msgid "General_print"
 msgstr ""
 
-#: appHandlers/appIO.py:2150
+#: appHandlers/appIO.py:2161
 msgid "Print everything in the workspace."
 msgstr ""
 
-#: appHandlers/appIO.py:2156 appHandlers/appIO.py:2164
+#: appHandlers/appIO.py:2167 appHandlers/appIO.py:2175
 msgid "Save Object as PDF ..."
 msgstr ""
 
-#: appHandlers/appIO.py:2174
+#: appHandlers/appIO.py:2185
 msgid "Printing PDF ..."
 msgstr ""
 
-#: appHandlers/appIO.py:2363
+#: appHandlers/appIO.py:2374
 msgid "PDF file saved to"
 msgstr ""
 
-#: appHandlers/appIO.py:2511
+#: appHandlers/appIO.py:2522
 msgid "%s file exported to"
 msgstr ""
 
-#: appHandlers/appIO.py:2514 appHandlers/appIO.py:2547
-#: appHandlers/appIO.py:2773 appHandlers/appIO.py:2973
-#: appHandlers/appIO.py:3062
+#: appHandlers/appIO.py:2525 appHandlers/appIO.py:2558
+#: appHandlers/appIO.py:2779 appHandlers/appIO.py:2979
+#: appHandlers/appIO.py:3068
 msgid "Exporting ..."
 msgstr ""
 
-#: appHandlers/appIO.py:2518 appHandlers/appIO.py:2523
-#: appHandlers/appIO.py:2778 appHandlers/appIO.py:2785
-#: appHandlers/appIO.py:2978 appHandlers/appIO.py:2985
-#: appHandlers/appIO.py:3067 appHandlers/appIO.py:3074
+#: appHandlers/appIO.py:2529 appHandlers/appIO.py:2534
+#: appHandlers/appIO.py:2784 appHandlers/appIO.py:2791
+#: appHandlers/appIO.py:2984 appHandlers/appIO.py:2991
+#: appHandlers/appIO.py:3073 appHandlers/appIO.py:3080
 msgid "Could not export."
 msgstr ""
 
-#: appHandlers/appIO.py:2562
+#: appHandlers/appIO.py:2573
 msgid "SVG file exported to"
 msgstr ""
 
-#: appHandlers/appIO.py:2577 appHandlers/appIO.py:2581
+#: appHandlers/appIO.py:2588 appHandlers/appIO.py:2592
 msgid "Import FlatCAM Preferences"
 msgstr ""
 
-#: appHandlers/appIO.py:2598
+#: appHandlers/appIO.py:2607
 msgid "Imported Defaults from"
 msgstr ""
 
-#: appHandlers/appIO.py:2600
-msgid "The unsaved Preferences edits were discarded by the import."
-msgstr ""
-
-#: appHandlers/appIO.py:2621 appHandlers/appIO.py:2627
+#: appHandlers/appIO.py:2627 appHandlers/appIO.py:2633
 msgid "Export FlatCAM Preferences"
 msgstr ""
 
-#: appHandlers/appIO.py:2644
+#: appHandlers/appIO.py:2650
 msgid "Exported preferences to"
 msgstr ""
 
-#: appHandlers/appIO.py:2762
+#: appHandlers/appIO.py:2768
 msgid "Excellon file exported to"
 msgstr ""
 
-#: appHandlers/appIO.py:2963
+#: appHandlers/appIO.py:2969
 msgid "Gerber file exported to"
 msgstr ""
 
-#: appHandlers/appIO.py:3051
+#: appHandlers/appIO.py:3057
 msgid "DXF file exported to"
 msgstr ""
 
-#: appHandlers/appIO.py:3106
+#: appHandlers/appIO.py:3112
 msgid "The drills of the SVG file could not be created."
 msgstr ""
 
-#: appHandlers/appIO.py:3133 appHandlers/appIO.py:3197
+#: appHandlers/appIO.py:3139 appHandlers/appIO.py:3203
 msgid ""
 "Not supported type is picked as parameter. Only Geometry and Gerber are "
 "supported"
 msgstr ""
 
-#: appHandlers/appIO.py:3153 appHandlers/appIO.py:3217
-#: appHandlers/appIO.py:3319 appHandlers/appIO.py:3399
-#: appHandlers/appIO.py:3614 appHandlers/appIO.py:3689
-#: appHandlers/appIO.py:3752 appHandlers/appIO.py:3809
+#: appHandlers/appIO.py:3159 appHandlers/appIO.py:3223
+#: appHandlers/appIO.py:3325 appHandlers/appIO.py:3405
+#: appHandlers/appIO.py:3620 appHandlers/appIO.py:3695
+#: appHandlers/appIO.py:3758 appHandlers/appIO.py:3815
 #: appPlugins/ToolImage/Image.py:231 appPlugins/ToolPdf/PdfImport.py:241
 msgid "Opened"
 msgstr ""
 
-#: appHandlers/appIO.py:3155 appHandlers/appIO.py:3219
+#: appHandlers/appIO.py:3161 appHandlers/appIO.py:3225
 #: appPlugins/ToolImage/Image.py:222 appPlugins/ToolPcbWizard/PcbWizard.py:321
 #: tclCommands/TclCommandImportSvg.py:87
 msgid "Importing"
 msgstr ""
 
-#: appHandlers/appIO.py:3264 appHandlers/appIO.py:3644
-#: appHandlers/appIO.py:3716
+#: appHandlers/appIO.py:3270 appHandlers/appIO.py:3650
+#: appHandlers/appIO.py:3722
 msgid "Failed to parse file"
 msgstr ""
 
-#: appHandlers/appIO.py:3276
+#: appHandlers/appIO.py:3282
 msgid "Object is not Gerber file or empty. Aborting object creation."
 msgstr ""
 
-#: appHandlers/appIO.py:3292 appHandlers/appIO.py:3381
-#: appHandlers/appIO.py:3598 appHandlers/appIO.py:3675
-#: appHandlers/appIO.py:3731 appHandlers/appIO.py:3801
+#: appHandlers/appIO.py:3298 appHandlers/appIO.py:3387
+#: appHandlers/appIO.py:3604 appHandlers/appIO.py:3681
+#: appHandlers/appIO.py:3737 appHandlers/appIO.py:3807
 #: tclCommands/TclCommandOpenDXF.py:106
 msgid "Opening"
 msgstr ""
 
-#: appHandlers/appIO.py:3300
+#: appHandlers/appIO.py:3306
 msgid ""
 "The Gerber file is DAMAGED. We could open it but the file parsing PARTIALLY "
 "FAILED.\n"
@@ -20512,80 +20626,80 @@ msgid ""
 "MISSING !!!\n"
 msgstr ""
 
-#: appHandlers/appIO.py:3312
+#: appHandlers/appIO.py:3318
 msgid "Open Gerber failed. Probable not a Gerber file."
 msgstr ""
 
-#: appHandlers/appIO.py:3350 appPlugins/ToolPcbWizard/PcbWizard.py:294
+#: appHandlers/appIO.py:3356 appPlugins/ToolPcbWizard/PcbWizard.py:294
 msgid "This is not Excellon file."
 msgstr ""
 
-#: appHandlers/appIO.py:3353
+#: appHandlers/appIO.py:3359
 msgid "Cannot open file"
 msgstr ""
 
-#: appHandlers/appIO.py:3378 appPlugins/ToolPcbWizard/PcbWizard.py:316
+#: appHandlers/appIO.py:3384 appPlugins/ToolPcbWizard/PcbWizard.py:316
 #: appPlugins/ToolPdf/PdfImport.py:274
 msgid "No geometry found in file"
 msgstr ""
 
-#: appHandlers/appIO.py:3392
+#: appHandlers/appIO.py:3398
 msgid "Open Excellon file failed. Probable not an Excellon file."
 msgstr ""
 
-#: appHandlers/appIO.py:3442
+#: appHandlers/appIO.py:3448
 msgid "Reading GCode file"
 msgstr ""
 
-#: appHandlers/appIO.py:3447 appPlugins/ToolPdf/PdfImport.py:179
+#: appHandlers/appIO.py:3453 appPlugins/ToolPdf/PdfImport.py:179
 msgid "Failed to open"
 msgstr ""
 
-#: appHandlers/appIO.py:3485 appHandlers/appIO.py:3487
+#: appHandlers/appIO.py:3491 appHandlers/appIO.py:3493
 msgid "This is not GCODE"
 msgstr ""
 
-#: appHandlers/appIO.py:3494
+#: appHandlers/appIO.py:3500
 msgid "The G-code has unsupported parts"
 msgstr ""
 
-#: appHandlers/appIO.py:3496
+#: appHandlers/appIO.py:3502
 msgid "no G20/G21 in the file, the units of the application are assumed"
 msgstr ""
 
-#: appHandlers/appIO.py:3563
+#: appHandlers/appIO.py:3569
 msgid "Not in the file, the default values are used"
 msgstr ""
 
-#: appHandlers/appIO.py:3566
+#: appHandlers/appIO.py:3572
 msgid "No tool diameter in the file for the tools %s: the default %s is used"
 msgstr ""
 
-#: appHandlers/appIO.py:3607
+#: appHandlers/appIO.py:3613
 msgid "Failed to create the CNCJob object from the G-code file."
 msgstr ""
 
-#: appHandlers/appIO.py:3616
+#: appHandlers/appIO.py:3622
 msgid "G-code without complete tool data"
 msgstr ""
 
-#: appHandlers/appIO.py:3670
+#: appHandlers/appIO.py:3676
 msgid "Object is not HPGL2 file or empty. Aborting object creation."
 msgstr ""
 
-#: appHandlers/appIO.py:3682
+#: appHandlers/appIO.py:3688
 msgid "Failed. Probable not a HPGL2 file."
 msgstr ""
 
-#: appHandlers/appIO.py:3708
+#: appHandlers/appIO.py:3714
 msgid "TCL script file opened in Code Editor."
 msgstr ""
 
-#: appHandlers/appIO.py:3742
+#: appHandlers/appIO.py:3748
 msgid "Failed to open TCL Script."
 msgstr ""
 
-#: appHandlers/appIO.py:3764
+#: appHandlers/appIO.py:3770
 msgid ""
 "Documents (*.pdf *.PDF *.txt *.TXT *.html *.HTML *.htm *.HTM *.FlatDoc "
 "*.flatdoc *.FLATDOC);;PDF Files (*.pdf *.PDF);;Text Files (*.txt "
@@ -20593,96 +20707,100 @@ msgid ""
 "*.flatdoc *.FLATDOC);;All Files (*.*)"
 msgstr ""
 
-#: appHandlers/appIO.py:3773 appHandlers/appIO.py:3775
+#: appHandlers/appIO.py:3779 appHandlers/appIO.py:3781
 msgid "Open Document"
 msgstr ""
 
-#: appHandlers/appIO.py:3805 appObjects/DocumentObject.py:143
+#: appHandlers/appIO.py:3811 appObjects/DocumentObject.py:143
 #: appObjects/DocumentObject.py:345
 msgid "Failed to open Document."
 msgstr ""
 
-#: appHandlers/appIO.py:3824 appHandlers/appIO.py:3826
+#: appHandlers/appIO.py:3830 appHandlers/appIO.py:3832
 msgid "Open Geometry"
 msgstr ""
 
-#: appHandlers/appIO.py:3839
+#: appHandlers/appIO.py:3845
 msgid "Unsupported file type"
 msgstr ""
 
-#: appHandlers/appIO.py:3855
+#: appHandlers/appIO.py:3861
 msgid "Opening FlatCAM Config file."
 msgstr ""
 
-#: appHandlers/appIO.py:3955
+#: appHandlers/appIO.py:3961
 msgid "Source files relinked"
 msgstr ""
 
-#: appHandlers/appIO.py:3964
+#: appHandlers/appIO.py:3970
 msgid "These source files were not found"
 msgstr ""
 
-#: appHandlers/appIO.py:3969
+#: appHandlers/appIO.py:3975
 msgid "Missing Source Files"
 msgstr ""
 
-#: appHandlers/appIO.py:3971
+#: appHandlers/appIO.py:3977
 msgid "Locate folder..."
 msgstr ""
 
-#: appHandlers/appIO.py:3977
+#: appHandlers/appIO.py:3983
 msgid "Locate the folder of the source files"
 msgstr ""
 
-#: appHandlers/appIO.py:3999 tclCommands/TclCommandOpenProject.py:88
+#: appHandlers/appIO.py:4005 tclCommands/TclCommandOpenProject.py:88
 msgid "Failed to open project file"
 msgstr ""
 
-#: appHandlers/appIO.py:4025 appHandlers/appIO.py:4026
+#: appHandlers/appIO.py:4029 appHandlers/appIO.py:4152
+msgid "Project load cancelled by pending Preferences edits."
+msgstr ""
+
+#: appHandlers/appIO.py:4036 appHandlers/appIO.py:4037
 msgid "A project is loading. Wait until it ends."
 msgstr ""
 
-#: appHandlers/appIO.py:4046
+#: appHandlers/appIO.py:4057
 msgid "Loading Project ... Please Wait ..."
 msgstr ""
 
-#: appHandlers/appIO.py:4052
+#: appHandlers/appIO.py:4063
 msgid "Opening FlatCAM Project file."
 msgstr ""
 
-#: appHandlers/appIO.py:4057
+#: appHandlers/appIO.py:4068
 msgid "Parsing..."
 msgstr ""
 
-#: appHandlers/appIO.py:4078
+#: appHandlers/appIO.py:4089
 msgid "Invalid project structure"
 msgstr ""
 
-#: appHandlers/appIO.py:4095
+#: appHandlers/appIO.py:4106
 msgid "Unknown error"
 msgstr ""
 
-#: appHandlers/appIO.py:4128
+#: appHandlers/appIO.py:4139
 msgid "The units of the project are now used"
 msgstr ""
 
-#: appHandlers/appIO.py:4146
+#: appHandlers/appIO.py:4160
 msgid "The project was made with a newer app version"
 msgstr ""
 
-#: appHandlers/appIO.py:4147 appHandlers/appIO.py:4176
+#: appHandlers/appIO.py:4161 appHandlers/appIO.py:4190
 msgid "It may not load correctly."
 msgstr ""
 
-#: appHandlers/appIO.py:4150
+#: appHandlers/appIO.py:4164
 msgid "Newer Project"
 msgstr ""
 
-#: appHandlers/appIO.py:4158
+#: appHandlers/appIO.py:4172
 msgid "Legacy Project"
 msgstr ""
 
-#: appHandlers/appIO.py:4159
+#: appHandlers/appIO.py:4173
 msgid ""
 "The project was made with an older app version.\n"
 "It may not load correctly.\n"
@@ -20690,72 +20808,76 @@ msgid ""
 "Do you want to continue?"
 msgstr ""
 
-#: appHandlers/appIO.py:4175
+#: appHandlers/appIO.py:4189
 msgid "The project was made with an older app version."
 msgstr ""
 
-#: appHandlers/appIO.py:4187
+#: appHandlers/appIO.py:4201
 msgid "The units of the project are not valid. They are ignored."
 msgstr ""
 
-#: appHandlers/appIO.py:4239
+#: appHandlers/appIO.py:4253
 msgid "Some objects could not be added."
 msgstr ""
 
-#: appHandlers/appIO.py:4241
+#: appHandlers/appIO.py:4255
 msgid "Loading was cancelled."
 msgstr ""
 
-#: appHandlers/appIO.py:4242
+#: appHandlers/appIO.py:4256
 msgid "Project loaded without some objects"
 msgstr ""
 
-#: appHandlers/appIO.py:4248
+#: appHandlers/appIO.py:4262
 msgid "Project loaded from"
 msgstr ""
 
-#: appHandlers/appIO.py:4371 appObjects/AppObject.py:86
+#: appHandlers/appIO.py:4385 appObjects/AppObject.py:86
 #: appObjects/AppObject.py:171 appObjects/AppObject.py:173
 msgid "Loading..."
 msgstr ""
 
-#: appHandlers/appIO.py:4389
+#: appHandlers/appIO.py:4403
 msgid "The name or the kind of the object is missing."
 msgstr ""
 
-#: appHandlers/appIO.py:4403
+#: appHandlers/appIO.py:4417
 msgid "The object could not be created."
 msgstr ""
 
-#: appHandlers/appIO.py:4431
+#: appHandlers/appIO.py:4445
 msgid "Saving Project ..."
 msgstr ""
 
-#: appHandlers/appIO.py:4492
+#: appHandlers/appIO.py:4506
 msgid "The object is used by another application."
 msgstr ""
 
-#: appHandlers/appIO.py:4502 appHandlers/appIO.py:4519
+#: appHandlers/appIO.py:4516 appHandlers/appIO.py:4533
 msgid "Project saved to"
 msgstr ""
 
-#: appHandlers/appIO.py:4512
+#: appHandlers/appIO.py:4526
 msgid "Failed to parse saved project file"
 msgstr ""
 
-#: appHandlers/appIO.py:4514
+#: appHandlers/appIO.py:4528
 msgid "Retry to save it."
 msgstr ""
 
-#: appHandlers/appIO.py:4536
+#: appHandlers/appIO.py:4550
 msgid "Failed to save the project"
 msgstr ""
 
-#: appHandlers/appIO.py:4563
+#: appHandlers/appIO.py:4577
 msgid "Save cancelled because source file is empty. Try to export the file."
 msgstr ""
 
-#: appHandlers/appLifecycle.py:63
+#: appHandlers/appIO.py:4606
+msgid "Replace Preferences with the current project settings?"
+msgstr ""
+
+#: appHandlers/appLifecycle.py:61
 msgid "New projects use: %s"
 msgstr ""
 
@@ -20763,11 +20885,12 @@ msgstr ""
 msgid "Stop the running script before restarting."
 msgstr ""
 
-#: appHandlers/appLifecycle.py:276 appHandlers/appLifecycle.py:394
+#: appHandlers/appLifecycle.py:281 appHandlers/appLifecycle.py:404
+#: appMain.py:3349
 msgid "Stop the running script before closing."
 msgstr ""
 
-#: appHandlers/appLifecycle.py:320
+#: appHandlers/appLifecycle.py:327
 msgid ""
 "There are files/objects modified.\n"
 "Do you want to Save the project?"
@@ -20928,31 +21051,31 @@ msgstr ""
 msgid "Set alpha level ..."
 msgstr ""
 
-#: appHandlers/appProjects.py:128 appTranslation.py:251
+#: appHandlers/appProjects.py:151 appTranslation.py:257
 msgid "Close the editor first."
 msgstr ""
 
-#: appHandlers/appProjects.py:130 appTranslation.py:253
+#: appHandlers/appProjects.py:153 appTranslation.py:259
 msgid "A task is running. Wait until it ends."
 msgstr ""
 
-#: appHandlers/appProjects.py:581
+#: appHandlers/appProjects.py:617
 msgid "The project has changes"
 msgstr ""
 
-#: appHandlers/appProjects.py:582
+#: appHandlers/appProjects.py:618
 msgid "Do you want to Save the project?"
 msgstr ""
 
-#: appHandlers/appProjects.py:640
+#: appHandlers/appProjects.py:679
 msgid "Project already open"
 msgstr ""
 
-#: appHandlers/appProjects.py:641
+#: appHandlers/appProjects.py:680
 msgid "This project is already open"
 msgstr ""
 
-#: appHandlers/appProjects.py:642
+#: appHandlers/appProjects.py:681
 msgid "Do you want to overwrite it with the version from the file?"
 msgstr ""
 
@@ -21078,19 +21201,19 @@ msgid ""
 "use the YouTube channel link from the Help menu."
 msgstr ""
 
-#: appHandlers/appUIActions.py:578
+#: appHandlers/appUIActions.py:579
 msgid "Workspace enabled."
 msgstr ""
 
-#: appHandlers/appUIActions.py:581
+#: appHandlers/appUIActions.py:582
 msgid "Workspace disabled."
 msgstr ""
 
-#: appHandlers/appUIActions.py:612
+#: appHandlers/appUIActions.py:613
 msgid "FlatCAM log opened."
 msgstr ""
 
-#: appHandlers/appUIActions.py:671 appPlugins/ToolCutOut/CutOut.py:447
+#: appHandlers/appUIActions.py:672 appPlugins/ToolCutOut/CutOut.py:447
 #: appPlugins/ToolIsolation/Isolation.py:1329 appPlugins/ToolPaint/Paint.py:540
 #: appPlugins/ToolPaint/Paint.py:677 appPlugins/ToolPaint/Paint.py:737
 #: appPlugins/ToolPaint/Paint.py:791
@@ -21099,94 +21222,94 @@ msgstr ""
 msgid "Please enter a tool diameter with non-zero value, in Float format."
 msgstr ""
 
-#: appHandlers/appUIActions.py:681
+#: appHandlers/appUIActions.py:682
 msgid "Tool adding ..."
 msgstr ""
 
-#: appHandlers/appUIActions.py:682
+#: appHandlers/appUIActions.py:683
 msgid ""
 "Adding Tool works only when Advanced is checked.\n"
 "Go to Preferences -> General - Show Advanced Options."
 msgstr ""
 
-#: appHandlers/appUIActions.py:883
+#: appHandlers/appUIActions.py:884
 msgid "Plot 3D"
 msgstr ""
 
-#: appHandlers/appUIActions.py:947 appHandlers/appUIActions.py:953
+#: appHandlers/appUIActions.py:948 appHandlers/appUIActions.py:954
 #: appPlugins/Common/clearing/controller_base.py:546
 #: appPlugins/ToolCutOut/CutOut.py:542
 #: appPlugins/ToolIsolation/Isolation.py:2813
 msgid "Selected tool can't be used here. Pick another."
 msgstr ""
 
-#: appHandlers/appUIActions.py:957
+#: appHandlers/appUIActions.py:958
 msgid "Adding tool from DB is not allowed for this object."
 msgstr ""
 
-#: appHandlers/appUIActions.py:962
+#: appHandlers/appUIActions.py:963
 #: appPlugins/Common/clearing/controller_base.py:553
 #: appPlugins/ToolIsolation/Isolation.py:2820
 msgid "Tool from DB added in Tool Table."
 msgstr ""
 
-#: appHandlers/appUIActions.py:1166
+#: appHandlers/appUIActions.py:1167
 msgid "FlatCAM Evo"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1174
+#: appHandlers/appUIActions.py:1175
 msgid "Displayed"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1186
+#: appHandlers/appUIActions.py:1187
 msgid "Canvas"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1191
+#: appHandlers/appUIActions.py:1192
 msgid "Workspace active"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1195
+#: appHandlers/appUIActions.py:1196
 msgid "Workspace size"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1199
+#: appHandlers/appUIActions.py:1200
 msgid "Workspace orientation"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1263
+#: appHandlers/appUIActions.py:1264
 msgid "New Grid ..."
 msgstr ""
 
-#: appHandlers/appUIActions.py:1264
+#: appHandlers/appUIActions.py:1265
 msgid "Enter a Grid Value:"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1273 appHandlers/appUIActions.py:1303
+#: appHandlers/appUIActions.py:1274 appHandlers/appUIActions.py:1304
 msgid "Please enter a grid value with non-zero value, in Float format."
 msgstr ""
 
-#: appHandlers/appUIActions.py:1283
+#: appHandlers/appUIActions.py:1284
 msgid "New Grid added"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1285
+#: appHandlers/appUIActions.py:1286
 msgid "Grid already exists"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1287
+#: appHandlers/appUIActions.py:1288
 msgid "Adding New Grid cancelled"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1309 appHandlers/appUIActions.py:1314
+#: appHandlers/appUIActions.py:1310 appHandlers/appUIActions.py:1315
 msgid "Grid Value does not exist"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1316
+#: appHandlers/appUIActions.py:1317
 msgid "Grid Value deleted"
 msgstr ""
 
-#: appHandlers/appUIActions.py:1318
+#: appHandlers/appUIActions.py:1319
 msgid "Delete Grid value cancelled"
 msgstr ""
 
@@ -21198,190 +21321,190 @@ msgstr ""
 msgid "The application dimensional units is millimeter."
 msgstr ""
 
-#: appHandlers/appUnits.py:65
+#: appHandlers/appUnits.py:67
 msgid "Preferences show values in %s"
 msgstr ""
 
-#: appHandlers/appUnits.py:100
+#: appHandlers/appUnits.py:108
 msgid "an editor is open"
 msgstr ""
 
-#: appHandlers/appUnits.py:100
+#: appHandlers/appUnits.py:108
 msgid "the application is busy"
 msgstr ""
 
-#: appHandlers/appUnits.py:101 appHandlers/appUnits.py:160
-#: appHandlers/appUnits.py:211
+#: appHandlers/appUnits.py:109 appHandlers/appUnits.py:169
+#: appHandlers/appUnits.py:220
 msgid "Cannot convert project units"
 msgstr ""
 
-#: appHandlers/appUnits.py:106 appHandlers/appUnits.py:107
+#: appHandlers/appUnits.py:114 appHandlers/appUnits.py:115
 msgid "Project units must be MM or IN."
 msgstr ""
 
-#: appHandlers/appUnits.py:115
+#: appHandlers/appUnits.py:123
 msgid "Convert Project Units"
 msgstr ""
 
-#: appHandlers/appUnits.py:116
+#: appHandlers/appUnits.py:124
 msgid ""
 "Convert the open project to %s? All objects get scaled. The undo history of "
 "this project gets cleared."
 msgstr ""
 
-#: appHandlers/appUnits.py:124
+#: appHandlers/appUnits.py:132
 msgid "Project state changed during confirmation."
 msgstr ""
 
-#: appHandlers/appUnits.py:213
+#: appHandlers/appUnits.py:222
 msgid "Cannot convert project units; some views could not be restored"
 msgstr ""
 
-#: appHandlers/appUnits.py:229
+#: appHandlers/appUnits.py:241
 msgid "Project converted, redraw failed"
 msgstr ""
 
-#: appMain.py:1091
+#: appMain.py:1050
 msgid "The application is initializing ..."
 msgstr ""
 
-#: appMain.py:1108
+#: appMain.py:1067
 msgid "Could not find the Language files. The App strings are missing."
 msgstr ""
 
-#: appMain.py:1270
+#: appMain.py:1230
 msgid ""
 "The application is initializing ...\n"
 "Canvas initialization started."
 msgstr ""
 
-#: appMain.py:1312
+#: appMain.py:1272
 msgid "The application is initializing"
 msgstr ""
 
-#: appMain.py:1313
+#: appMain.py:1273
 msgid "Canvas initialization started"
 msgstr ""
 
-#: appMain.py:1314
+#: appMain.py:1274
 msgid "Canvas initialization finished in"
 msgstr ""
 
-#: appMain.py:1355
+#: appMain.py:1315
 msgid "The task failed"
 msgstr ""
 
-#: appMain.py:1696
+#: appMain.py:1653
 msgid ""
 "Found old default preferences files. Please reboot the application to "
 "update."
 msgstr ""
 
-#: appMain.py:1927
+#: appMain.py:1884
 msgid "The project did not finish loading"
 msgstr ""
 
-#: appMain.py:1944 appPlugins/ToolAlignObjects/AlignUI.py:219
+#: appMain.py:1901 appPlugins/ToolAlignObjects/AlignUI.py:219
 #: appPlugins/ToolGcodeSender/Sender.py:7779
 msgid "Error"
 msgstr ""
 
-#: appMain.py:1965
+#: appMain.py:1922
 msgid "Could not open the project file."
 msgstr ""
 
-#: appMain.py:1973
+#: appMain.py:1930
 msgid "Open Config file failed."
 msgstr ""
 
-#: appMain.py:1977
+#: appMain.py:1934
 msgid "Could not open the preferences file."
 msgstr ""
 
-#: appMain.py:1985
+#: appMain.py:1942
 msgid "Open Script file failed."
 msgstr ""
 
-#: appMain.py:1998
+#: appMain.py:1955
 msgid "Could not open the script file."
 msgstr ""
 
-#: appMain.py:2012
+#: appMain.py:1968
 msgid "Open Excellon file failed."
 msgstr ""
 
-#: appMain.py:2014
+#: appMain.py:1970
 msgid "Open GCode file failed."
 msgstr ""
 
-#: appMain.py:2016
+#: appMain.py:1972
 msgid "Open Gerber file failed."
 msgstr ""
 
-#: appMain.py:2039
+#: appMain.py:1995
 msgid "Could not open the file."
 msgstr ""
 
-#: appMain.py:2055
+#: appMain.py:2011
 msgid "Not a file that FlatCAM opens:"
 msgstr ""
 
-#: appMain.py:2101
+#: appMain.py:2057
 msgid "Run this script?"
 msgstr ""
 
-#: appMain.py:2105
+#: appMain.py:2061
 msgid ""
 "A Tcl script can start programs and change or delete files. Run it only if "
 "you trust its source."
 msgstr ""
 
-#: appMain.py:2118
+#: appMain.py:2074
 msgid "The new project replaces the plugins."
 msgstr ""
 
-#: appMain.py:2119
+#: appMain.py:2075
 msgid "Switch the project?"
 msgstr ""
 
-#: appMain.py:2120
+#: appMain.py:2076
 msgid "Close the GCode sender panel?"
 msgstr ""
 
-#: appMain.py:2122
+#: appMain.py:2078
 msgid "Machine connected"
 msgstr ""
 
-#: appMain.py:2124
+#: appMain.py:2080
 msgid "A machine is connected to the GCode sender."
 msgstr ""
 
-#: appMain.py:2127
+#: appMain.py:2083
 msgid "Keep connection"
 msgstr ""
 
-#: appMain.py:2128
+#: appMain.py:2084
 msgid "Stop and disconnect"
 msgstr ""
 
-#: appMain.py:2624
+#: appMain.py:2580
 msgid "Regenerate photo engraving instead of editing certified paths."
 msgstr ""
 
-#: appMain.py:2627 appMain.py:2648 appMain.py:2676 appMain.py:2692
-#: appMain.py:2711
+#: appMain.py:2583 appMain.py:2604 appMain.py:2632 appMain.py:2648
+#: appMain.py:2667
 msgid "The Editor could not start."
 msgstr ""
 
-#: appMain.py:2634
+#: appMain.py:2590
 msgid "Select a Geometry, Gerber, Excellon or CNCJob Object to edit."
 msgstr ""
 
-#: appMain.py:2656
+#: appMain.py:2612
 msgid "Edit only one geometry at a time."
 msgstr ""
 
-#: appMain.py:2664 appPlugins/Common/clearing/controller_base.py:351
+#: appMain.py:2620 appPlugins/Common/clearing/controller_base.py:351
 #: appPlugins/Common/clearing/controller_base.py:406
 #: appPlugins/ToolDrilling/Drilling.py:1229
 #: appPlugins/ToolDrilling/Drilling.py:1349
@@ -21395,95 +21518,95 @@ msgstr ""
 msgid "No Tool Selected"
 msgstr ""
 
-#: appMain.py:2751
+#: appMain.py:2707
 msgid "EDITOR Area"
 msgstr ""
 
-#: appMain.py:2754
+#: appMain.py:2710
 msgid "Editor is activated ..."
 msgstr ""
 
-#: appMain.py:2807
+#: appMain.py:2763
 msgid "The copy of the object could not be made."
 msgstr ""
 
-#: appMain.py:2853
+#: appMain.py:2809
 msgid "Do you want to save the changes?"
 msgstr ""
 
-#: appMain.py:2864
+#: appMain.py:2820
 msgid "Save as New"
 msgstr ""
 
-#: appMain.py:2919
+#: appMain.py:2875
 msgid "Object empty after edit."
 msgstr ""
 
-#: appMain.py:2936 appMain.py:2950 appMain.py:2969 appMain.py:2986
+#: appMain.py:2892 appMain.py:2906 appMain.py:2925 appMain.py:2942
 msgid "Editor exited. Editor content saved."
 msgstr ""
 
-#: appMain.py:2990 appMain.py:3074 appMain.py:3092
+#: appMain.py:2946 appMain.py:3030 appMain.py:3048
 msgid "Select a Gerber, Geometry, Excellon or CNCJob Object to update."
 msgstr ""
 
-#: appMain.py:3008
+#: appMain.py:2964
 msgid "is updated, returning to App..."
 msgstr ""
 
-#: appMain.py:3053
+#: appMain.py:3009
 msgid "Editor exited. Editor content was not saved."
 msgstr ""
 
-#: appMain.py:3241 appMain.py:3247 appPlugins/ToolGcodeSender/SenderDock.py:84
+#: appMain.py:3197 appMain.py:3203 appPlugins/ToolGcodeSender/SenderDock.py:84
 msgid "Save to file"
 msgstr ""
 
-#: appMain.py:3273
+#: appMain.py:3229
 msgid "Failed to write to file."
 msgstr ""
 
-#: appMain.py:3276
+#: appMain.py:3232
 msgid "Exported file to"
 msgstr ""
 
-#: appMain.py:3319
+#: appMain.py:3275
 msgid "Failed to open recent files file for writing."
 msgstr ""
 
-#: appMain.py:3328
+#: appMain.py:3284
 msgid "Failed to open recent projects file for writing."
 msgstr ""
 
-#: appMain.py:3392
+#: appMain.py:3357
 msgid "Update canceled while closing the tools database."
 msgstr ""
 
-#: appMain.py:3395
+#: appMain.py:3360
 msgid "Please wait for the project save to finish before updating."
 msgstr ""
 
-#: appMain.py:3398
+#: appMain.py:3368
 msgid "Save the current project before updating."
 msgstr ""
 
-#: appMain.py:3441
+#: appMain.py:3411
 msgid "Select completed Windows build"
 msgstr ""
 
-#: appMain.py:3448
+#: appMain.py:3418
 msgid "Select update output directory"
 msgstr ""
 
-#: appMain.py:3456
+#: appMain.py:3426
 msgid "Enter release notes:"
 msgstr ""
 
-#: appMain.py:3467
+#: appMain.py:3437
 msgid "Prepare update files"
 msgstr ""
 
-#: appMain.py:3468
+#: appMain.py:3438
 msgid ""
 "Version: %s\n"
 "Build: %s\n"
@@ -21493,47 +21616,47 @@ msgid ""
 "Create local Digi upload files now?"
 msgstr ""
 
-#: appMain.py:3481
+#: appMain.py:3451
 msgid "Release inputs are incomplete: %s"
 msgstr ""
 
-#: appMain.py:3486
+#: appMain.py:3456
 msgid "Preparing update files..."
 msgstr ""
 
-#: appMain.py:3488
+#: appMain.py:3458
 msgid "Preparing update files"
 msgstr ""
 
-#: appMain.py:3505
+#: appMain.py:3475
 msgid "Release preparation could not be started."
 msgstr ""
 
-#: appMain.py:3545
+#: appMain.py:3515
 msgid "Release preparation failed: %s"
 msgstr ""
 
-#: appMain.py:3550
+#: appMain.py:3520
 msgid "Local Digi upload files are ready:"
 msgstr ""
 
-#: appMain.py:3557
+#: appMain.py:3527
 msgid "No releases have been published yet."
 msgstr ""
 
-#: appMain.py:3559
+#: appMain.py:3529
 msgid "The application is up to date!"
 msgstr ""
 
-#: appMain.py:3605
+#: appMain.py:3577
 msgid "the source archive of the release is checked"
 msgstr ""
 
-#: appMain.py:3607
+#: appMain.py:3579
 msgid "the update archive is checked against its published checksum"
 msgstr ""
 
-#: appMain.py:3610
+#: appMain.py:3582
 msgid ""
 "FlatCAM Evo downloads the new version. The steps are:\n"
 "\n"
@@ -21547,157 +21670,163 @@ msgid ""
 "download and removes the downloaded files."
 msgstr ""
 
-#: appMain.py:3623
+#: appMain.py:3595
 msgid "Downloading the previous version"
 msgstr ""
 
-#: appMain.py:3625
+#: appMain.py:3597
 msgid "Downloading update"
 msgstr ""
 
-#: appMain.py:3648
+#: appMain.py:3620
 msgid "Update download could not be started."
 msgstr ""
 
-#: appMain.py:3733 appPlugins/ToolCompare/Compare.py:432
+#: appMain.py:3705 appPlugins/ToolCompare/Compare.py:432
 #: appPlugins/ToolCompare/CompareUI.py:106
 msgid "Added"
 msgstr ""
 
-#: appMain.py:3733 appPlugins/ToolCompare/Compare.py:431
+#: appMain.py:3705 appPlugins/ToolCompare/Compare.py:431
 #: appPlugins/ToolCompare/CompareUI.py:99
 msgid "Removed"
 msgstr ""
 
-#: appMain.py:3734
+#: appMain.py:3706
 msgid "Optional added"
 msgstr ""
 
-#: appMain.py:3734
+#: appMain.py:3706
 msgid "Optional removed"
 msgstr ""
 
-#: appMain.py:3748
+#: appMain.py:3720
 msgid ""
 "The application requirements changed. Update the Python environment and "
 "restart afterwards; otherwise FlatCAM may fail to start. FlatCAM does not "
 "run pip or change the environment itself."
 msgstr ""
 
-#: appMain.py:3754
+#: appMain.py:3726
 msgid ""
 "Optional packages changed. FlatCAM works without them. To install them, "
 "run: python install_optional.py"
 msgstr ""
 
-#: appMain.py:3767
+#: appMain.py:3739
 msgid "Trust: %s"
 msgstr ""
 
-#: appMain.py:3776
+#: appMain.py:3748
 msgid "Install update"
 msgstr ""
 
-#: appMain.py:3795
+#: appMain.py:3773
 msgid "Update download canceled."
 msgstr ""
 
-#: appMain.py:3808
+#: appMain.py:3786
 msgid "Update download failed; the installation was not changed."
 msgstr ""
 
-#: appMain.py:3816
+#: appMain.py:3794 appMain.py:3803
 msgid "Update was canceled; the installation was not changed."
 msgstr ""
 
-#: appMain.py:3824
+#: appMain.py:3808
 msgid "The updater could not be started."
 msgstr ""
 
-#: appMain.py:3858
+#: appMain.py:3821
+msgid ""
+"The updater started, but FlatCAM could not close. Close FlatCAM to install "
+"the update."
+msgstr ""
+
+#: appMain.py:3851
 msgid "Revert to %s (%s)"
 msgstr ""
 
-#: appMain.py:3868
+#: appMain.py:3863
 msgid "No usable previous version is available."
 msgstr ""
 
-#: appMain.py:3873
+#: appMain.py:3868
 msgid "Revert application update"
 msgstr ""
 
-#: appMain.py:3874
+#: appMain.py:3869
 msgid ""
 "Revert from %s (%s) to %s (%s)?\n"
 "\n"
 "FlatCAM Evo downloads version %s from GitHub and installs it."
 msgstr ""
 
-#: appMain.py:3999
+#: appMain.py:3990
 msgid "Aborting."
 msgstr ""
 
-#: appMain.py:3999
+#: appMain.py:3990
 msgid "The current task will be gracefully closed as soon as possible..."
 msgstr ""
 
-#: appMain.py:4009
+#: appMain.py:4000
 msgid "The current task was gracefully closed on user request..."
 msgstr ""
 
-#: appMain.py:4278 appMain.py:4282
+#: appMain.py:4269 appMain.py:4273
 msgid "Select an Gerber or Excellon file to view it's source file."
 msgstr ""
 
-#: appMain.py:4288
+#: appMain.py:4279
 msgid "The object has no source file to show"
 msgstr ""
 
-#: appMain.py:4292
+#: appMain.py:4283
 msgid "Viewing the source code of the selected object."
 msgstr ""
 
-#: appMain.py:4308
+#: appMain.py:4299
 msgid "Source Editor"
 msgstr ""
 
-#: appMain.py:4334 appMain.py:4342
+#: appMain.py:4325 appMain.py:4333
 msgid "There is no selected object for which to see it's source file code."
 msgstr ""
 
-#: appMain.py:4351
+#: appMain.py:4342
 msgid "Failed to load the source code for the selected object"
 msgstr ""
 
-#: appMain.py:4446
+#: appMain.py:4437
 msgid "Cannot open image file. Image tool is not available."
 msgstr ""
 
-#: appMain.py:4517
+#: appMain.py:4508
 msgid "Failed to load recent item list."
 msgstr ""
 
-#: appMain.py:4541
+#: appMain.py:4532
 msgid "Recent files list was reset."
 msgstr ""
 
-#: appMain.py:4554
+#: appMain.py:4545
 msgid "Recent projects list was reset."
 msgstr ""
 
-#: appMain.py:4582
+#: appMain.py:4573
 msgid "Clear Recent projects"
 msgstr ""
 
-#: appMain.py:4607
+#: appMain.py:4598
 msgid "Clear Recent files"
 msgstr ""
 
-#: appMain.py:4652
+#: appMain.py:4643
 msgid "Failed checking for the latest version."
 msgstr ""
 
-#: appMain.py:4676
+#: appMain.py:4667
 msgid ""
 "OpenGL canvas initialization failed.\n"
 "Check your graphics drivers and OpenGL support, including remote desktop or "
@@ -21705,19 +21834,19 @@ msgid ""
 "Technical details are available in the application log and error details."
 msgstr ""
 
-#: appMain.py:4681
+#: appMain.py:4672
 msgid "OpenGL initialization failed"
 msgstr ""
 
-#: appMain.py:4853
+#: appMain.py:4844
 msgid "Activate the script's project before running it."
 msgstr ""
 
-#: appMain.py:4856
+#: appMain.py:4847
 msgid "A script is already running."
 msgstr ""
 
-#: appMain.py:4863
+#: appMain.py:4854
 msgid "Timed-out script work is still running; changes are not rolled back."
 msgstr ""
 
@@ -21924,7 +22053,7 @@ msgstr ""
 
 #: appObjects/CNCJobObject.py:877 appPlugins/Common/levelling_core.py:1812
 #: appPlugins/ToolGcodeSender/Sender.py:7080
-#: appPlugins/ToolLevelling/Levelling.py:469
+#: appPlugins/ToolLevelling/Levelling.py:474
 #: appPlugins/ToolSolderPaste/SolderPaste.py:1189
 msgid "Export cancelled ..."
 msgstr ""
@@ -24728,7 +24857,7 @@ msgstr ""
 #: appPlugins/ToolIsolation/Isolation.py:1891
 #: appPlugins/ToolIsolation/Isolation.py:1932
 #: appPlugins/ToolIsolation/Isolation.py:2591
-#: appPlugins/ToolLevelling/Levelling.py:332
+#: appPlugins/ToolLevelling/Levelling.py:337
 #: appPlugins/ToolMilling/Milling.py:896 appPlugins/ToolMilling/Milling.py:1051
 #: appPlugins/ToolMilling/Milling.py:1531
 #: appPlugins/ToolMilling/Milling.py:2018
@@ -26307,7 +26436,7 @@ msgid "Etch Compensation failed"
 msgstr ""
 
 #: appPlugins/ToolEtchCompensation/EtchCompensation.py:328
-#: appPlugins/ToolEtchCompensation/EtchCompensation.py:388
+#: appPlugins/ToolEtchCompensation/EtchCompensation.py:393
 msgid "The compensated copper is empty."
 msgstr ""
 
@@ -26843,15 +26972,15 @@ msgstr ""
 msgid "Created %(count)d Follow Geometry object(s): %(names)s."
 msgstr ""
 
-#: appPlugins/ToolFollow/Follow.py:431
+#: appPlugins/ToolFollow/Follow.py:437
 msgid "There are no paths to follow."
 msgstr ""
 
-#: appPlugins/ToolFollow/Follow.py:501
+#: appPlugins/ToolFollow/Follow.py:507
 msgid "No zone was drawn. Nothing was created."
 msgstr ""
 
-#: appPlugins/ToolFollow/Follow.py:650
+#: appPlugins/ToolFollow/Follow.py:656
 msgid "Area selection cancelled."
 msgstr ""
 
@@ -31109,7 +31238,7 @@ msgstr ""
 #: appPlugins/ToolImage/ImageImportMixin.py:249
 #: appPlugins/ToolImage/ImageImportMixin.py:252
 #: appPlugins/ToolImage/ImageUI.py:34
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:238
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:243
 #: appPlugins/ToolPhotoCarve/PhotoCarveUI.py:244
 msgid "Load Image"
 msgstr ""
@@ -31724,16 +31853,6 @@ msgid ""
 "to do a complete isolation."
 msgstr ""
 
-#: appPlugins/ToolIsolation/IsolationUI.py:540
-msgid "Keepout"
-msgstr ""
-
-#: appPlugins/ToolIsolation/IsolationUI.py:541
-msgid ""
-"Remove the area of a Gerber or Geometry object from the isolation\n"
-"geometry: the isolation paths are cut off inside it."
-msgstr ""
-
 #: appPlugins/ToolIsolation/IsolationUI.py:550
 msgid "The type of the Keepout object: Gerber or Geometry."
 msgstr ""
@@ -31824,48 +31943,48 @@ msgid ""
 "diameter above."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:253
+#: appPlugins/ToolLevelling/Levelling.py:258
 msgid "The Levelling Plugin no longer has GRBL. Use the GCode sender Plugin."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:507
+#: appPlugins/ToolLevelling/Levelling.py:512
 msgid "There is nothing to view"
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:513
+#: appPlugins/ToolLevelling/Levelling.py:518
 msgid "Code Viewer"
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:550
+#: appPlugins/ToolLevelling/Levelling.py:555
 msgid "Loaded Machine Code into Code Viewer"
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:568
+#: appPlugins/ToolLevelling/Levelling.py:573
 msgid "Autolevelling apply is already running."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:575
+#: appPlugins/ToolLevelling/Levelling.py:580
 msgid "The probed object is no longer in the project."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:581
+#: appPlugins/ToolLevelling/Levelling.py:586
 msgid "No CNCJob object selected for autolevelling."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:596
+#: appPlugins/ToolLevelling/Levelling.py:601
 msgid ""
 "The height map or its CNCJob context changed. Apply autolevelling again."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:606
+#: appPlugins/ToolLevelling/Levelling.py:611
 msgid "Autolevelling"
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:684
+#: appPlugins/ToolLevelling/Levelling.py:689
 msgid "Failed to create the levelled CNCJob object."
 msgstr ""
 
-#: appPlugins/ToolLevelling/Levelling.py:691
+#: appPlugins/ToolLevelling/Levelling.py:696
 msgid "Finished autolevelling."
 msgstr ""
 
@@ -33490,51 +33609,51 @@ msgstr ""
 msgid "Rendered"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:172
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:177
 msgid "V-bit depth limit: %s"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:175
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:180
 msgid "Invalid V-bit parameters"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:213
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:218
 msgid ""
 "The parameters changed: the old Photo Carve geometry was deleted. Generate "
 "again."
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:232
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:237
 msgid "Pixels: %d × %d"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:233
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:238
 msgid "Height: %s"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:262
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:267
 msgid ""
 "This Photo Carve object has no source image. Load the image again in the "
 "Photo Carve plugin."
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:276
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:281
 msgid "Photo Carve opened with the image and the parameters of the object."
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:348
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:353
 msgid "Preview of the job: the area is shown on the canvas."
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:370
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:375
 msgid "photo"
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:387
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:392
 msgid "Generating..."
 msgstr ""
 
-#: appPlugins/ToolPhotoCarve/PhotoCarve.py:401
+#: appPlugins/ToolPhotoCarve/PhotoCarve.py:406
 msgid "Generate photo engraving geometry first."
 msgstr ""
 
@@ -35852,27 +35971,31 @@ msgstr ""
 msgid "Are you sure do you want to change the current language to"
 msgstr ""
 
-#: appTranslation.py:230 appTranslation.py:316
+#: appTranslation.py:233 appTranslation.py:328
 msgid "The setting will be applied at the next application start."
 msgstr ""
 
-#: appTranslation.py:231
+#: appTranslation.py:234
 msgid "FlatCAM did not restart."
 msgstr ""
 
-#: appTranslation.py:242
+#: appTranslation.py:245
 msgid "Saving the project. FlatCAM did not restart."
 msgstr ""
 
-#: appTranslation.py:261
+#: appTranslation.py:252
+msgid "Save the projects before restarting."
+msgstr ""
+
+#: appTranslation.py:267
 msgid "The project was not saved. FlatCAM did not restart."
 msgstr ""
 
-#: appTranslation.py:317
+#: appTranslation.py:329
 msgid "The user does not have admin rights or UAC issues."
 msgstr ""
 
-#: appTranslation.py:318 appTranslation.py:324
+#: appTranslation.py:330 appTranslation.py:336
 msgid "Quit"
 msgstr ""
 
@@ -36189,15 +36312,15 @@ msgid ""
 "(more passes are needed for it)."
 msgstr ""
 
-#: defaults.py:1522 defaults.py:1874
+#: defaults.py:1527 defaults.py:1879
 msgid "Failed to parse defaults file."
 msgstr ""
 
-#: defaults.py:1877
+#: defaults.py:1882
 msgid "Preferences must be a JSON object."
 msgstr ""
 
-#: flatcam.py:297
+#: flatcam.py:267
 msgid ""
 "The open FlatCAM window did not answer. The files open in this new window."
 msgstr ""
