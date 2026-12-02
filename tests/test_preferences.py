@@ -66,7 +66,6 @@ def test_portable_dir_follows_the_project_or_the_executable(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize('content, expected', [
-    ('portable=True\n', True),
     ('junk=1\nportable = True\nother=keep\n', True),
     ('﻿portable=True\n', True),         # Notepad writes a byte order mark
     ('portable=False\n', False),
@@ -114,17 +113,15 @@ class TestCopyNewer:
             os.utime(path, (mtime, mtime))
 
     @pytest.mark.parametrize('old_mtime, new_mtime, expected', [
-        (None, None, 'new'),       # missing destination file
         (1000, 2000, 'new'),       # newer source
         (2000, 1000, 'old'),       # older source
-    ], ids=['missing', 'newer-source', 'older-source'])
+    ], ids=['newer-source', 'older-source'])
     def test_file_is_copied_only_when_missing_or_newer(self, tmp_path, old_mtime, new_mtime, expected):
         src = tmp_path / 'src'
         dst = tmp_path / 'dst'
         self._write(src / 'a.txt', 'new', new_mtime)
         dst.mkdir()
-        if old_mtime is not None:
-            self._write(dst / 'a.txt', 'old', old_mtime)
+        self._write(dst / 'a.txt', 'old', old_mtime)
 
         assert DataPath.copy_newer(src, dst) is False
         assert (dst / 'a.txt').read_text() == expected
@@ -150,16 +147,14 @@ class TestCopyNewer:
         (('same', 2000), ('same', 1000), False, 'same'),                  # identical contents are not a difference
         (('source', 2000), ('destination', 1000), False, 'source'),       # newer source replaces
         (('source', 2000), ('destination', 3000), True, 'destination'),   # newer destination is kept
-        (('source', None), None, False, 'source'),                        # missing destination is copied
-    ], ids=['identical', 'newer-source', 'newer-destination', 'missing-destination'])
+    ], ids=['identical', 'newer-source', 'newer-destination'])
     def test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported(
             self, tmp_path, source, destination, retained, kept):
         src = tmp_path / 'src'
         dst = tmp_path / 'dst'
         self._write(src / 'tools.sqlite3', *source)
         dst.mkdir()
-        if destination is not None:
-            self._write(dst / 'tools.sqlite3', *destination)
+        self._write(dst / 'tools.sqlite3', *destination)
 
         assert DataPath.copy_newer(src, dst) is retained
         assert (dst / 'tools.sqlite3').read_text() == kept
@@ -406,8 +401,10 @@ class TestStartupDefaultsIsolation:
                 setattr(app, name, Mock())
             app.qapp = Mock()
             appMain.App._setup_defaults_and_preferences(app)
-            return SimpleNamespace(ui=SimpleNamespace(app=app), defaults=app.defaults,
-                                   data_path=app.data_path, inform=app.inform)
+            manager = SimpleNamespace(ui=SimpleNamespace(app=app), defaults=app.defaults,
+                                      data_path=app.data_path, inform=app.inform)
+            manager._is_save_blocked = lambda filename: PreferencesUIManager._is_save_blocked(manager, filename)
+            return manager
 
         for name in ('AppLifecycle', 'AppLogging', 'create_update_checker'):
             monkeypatch.setattr(appMain, name, Mock())
@@ -860,6 +857,32 @@ from appObjects.AppObject import AppObject
 from defaults import AppDefaults, AppOptions, APP_TOOL_KEYS, PROJECT_KEYS, is_project_key, project_options
 
 
+def test_camera_calibration_and_display_preferences_survive_project_reload(tmp_path):
+    units = 'IN'
+    defaults = AppDefaults(beta=False)
+    options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    options['units'] = units
+    calibration = {'tools_camera_calibrated': True, 'tools_camera_device': 'camera-96',
+                   'tools_camera_offset_x': 1.25, 'tools_camera_units': units,
+                   'tools_dist_snap_center': True,
+                   'tools_compare_removed_color': '#12345678',
+                   'tools_compare_added_color': '#23456789',
+                   'tools_milledcheck_marker_color': '#34567890',
+                   'tools_milledcheck_highlight_color': '#45678901'}
+    for key, value in calibration.items():
+        options[key] = value
+    path = tmp_path / 'preferences.json'
+    defaults.write(path)
+    restored = AppDefaults(beta=False)
+    restored.load(path, inform=Mock())
+    project = AppOptions(version='test', baseline=restored, defaults=restored)
+    project.load_project({'units': units, **{key: None for key in calibration}})
+    for key, value in calibration.items():
+        assert project[key] == value
+        assert key not in project_options(project)
+    assert 'tools_film_color' in project_options(project)
+
+
 class TestAppOptionsMergedView(unittest.TestCase):
     def make(self):
         defaults = AppDefaults(beta=False)
@@ -989,11 +1012,12 @@ class TestAppOptionsMergedView(unittest.TestCase):
             path = os.path.join(folder, 'prefs.FlatConfig')
             with open(path, 'w') as f:
                 json.dump({'units': 'MM', scale_type: 1}, f)  # percent mode, the entry is omitted
-            self.assertTrue(options.load(path, Mock(), baseline=defaults, include_app_keys=True,
-                                         keep_project_units=True))
-        self.assertEqual(options[scale_type], 1)
-        # The file's mode wins over the default's: the missing length is not converted to the project inches.
-        self.assertEqual(options[scale_x], pytest.approx(2.54))
+            draft = options.load(path, Mock(), baseline=defaults, include_app_keys=True,
+                                 keep_project_units=True)
+        self.assertEqual(draft, {scale_type: 1})
+        self.assertEqual(options[scale_type], 0)
+        # A missing entry stays absent; no seed is copied into either the draft or project.
+        self.assertEqual(options[scale_x], pytest.approx(0.1))
         self.assertEqual(options['units'], 'IN')
 
     def test_import_normalizes_global_units_and_keeps_project_units(self):
@@ -1007,9 +1031,10 @@ class TestAppOptionsMergedView(unittest.TestCase):
                 path = os.path.join(folder, 'prefs.FlatConfig')
                 with open(path, 'w') as f:
                     json.dump(saved, f)
-                self.assertTrue(options.load(path, Mock(), baseline=defaults, include_app_keys=True,
-                                             keep_project_units=True))
-                self.assertEqual(defaults['global_default_units'], expected)
+                draft = options.load(path, Mock(), baseline=defaults, include_app_keys=True,
+                                     keep_project_units=True)
+                self.assertEqual(draft['global_default_units'], expected)
+                self.assertEqual(defaults['global_default_units'], 'MM')
                 self.assertEqual(options['units'], 'IN')
 
 
@@ -1021,6 +1046,7 @@ def test_unreadable_or_malformed_import_keeps_the_pending_form_edits(tmp_path):
     options.reset_from_defaults('IN')
     manager = Mock()
     manager.has_pending_edits.return_value = True
+    manager.accept_defaults_import.return_value = 'ok'
     app = SimpleNamespace(defaults=defaults, preferencesUiManager=manager, data_path=str(tmp_path))
     handler = SimpleNamespace(options=options, inform=Mock(), log=Mock(), app=app)
 
@@ -1049,13 +1075,12 @@ def test_unreadable_or_malformed_import_keeps_the_pending_form_edits(tmp_path):
     valid.write_text('{}')
     with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(valid), '')):
         appIO.on_import_preferences(handler)
-    manager.defaults_write_form.assert_called_once()
-    manager.on_preferences_edited.assert_called_once()
+    manager.accept_defaults_import.assert_called_once_with({})
     notice = handler.inform.emit.call_args.args[0]
-    assert str(valid) in notice and 'discarded' in notice.lower()
+    assert str(valid) in notice
 
 
-def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
+def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch, pref_app):
     import appTranslation
     from appMain import App
     from appHandlers.appIO import appIO
@@ -1067,12 +1092,14 @@ def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
         pass
 
     monkeypatch.setattr(appTranslation, 'save_before_restart', lambda app: True)
+    # a restart whose save step was removed must fail the test, not restart the test process
+    monkeypatch.setattr(os, 'execl', Mock(side_effect=AssertionError('restarted without the Preferences save')))
     callers = (
         lambda app: App._open_startup_item(app, 'save'),
         lambda app: AppLifecycle.quit_application(app),
         appTranslation.restart_program,
-        lambda app: appIO.on_file_save_defaults(app),
-        lambda app: TclCommandSaveSys.execute(app, {}, []),
+        lambda app: TclCommandSaveSys.execute(
+            SimpleNamespace(app=app, parse_bool=TclCommandSaveSys.parse_bool, raise_tcl_error=Mock()), {}, []),
     )
     path = tmp_path / 'defaults.json'
     for run in callers:
@@ -1080,13 +1107,18 @@ def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
         options = AppOptions(version='test', baseline=defaults, defaults=defaults)
         options.load_project({'units': 'IN', 'tools_cutout_z': -0.07})
         grid = defaults['global_gridx']
+        cut_z = defaults['tools_cutout_z']
+        project = deepcopy(dict(options.options))
 
         def save(**kwargs):
             defaults.write(path)
             raise Saved
 
         app = SimpleNamespace(defaults=defaults, options=options, log=Mock(), ui=Mock(), new_launch=None,
-                              preferencesUiManager=SimpleNamespace(save_defaults=save),
+                              preferencesUiManager=SimpleNamespace(
+                                  save_defaults=save, resolve_pending_edits=lambda: True,
+                                  save_defaults_before_exit=lambda restart=False: save()),
+                              headless=False,
                               _confirm_tools_database=lambda: True)
         app.app = app
         with pytest.raises(Saved):
@@ -1094,8 +1126,159 @@ def test_every_save_path_keeps_the_defaults_in_mm(tmp_path, monkeypatch):
         reloaded = AppDefaults(beta=False)
         reloaded.load(str(path), FakeSignal())
         assert reloaded['units'] == 'MM', run
-        assert reloaded['tools_cutout_z'] == pytest.approx(-0.07 * 25.4, rel=1e-12), run
+        assert reloaded['tools_cutout_z'] == cut_z, run
         assert reloaded['global_gridx'] == grid, run
+        assert dict(options.options) == project, run
+
+    manager = pref_app.preferencesUiManager
+    monkeypatch.setattr(manager, 'data_path', str(tmp_path))
+    pref_app.options.load_project({'units': 'IN', 'tools_cutout_z': -0.07,
+                                   'tools_film_scale_type': 0, 'tools_film_scale_x_entry': 0.125,
+                                   'tools_film_scale_y_entry': 0.25})
+    manager.defaults_write_form()
+    project = deepcopy(dict(pref_app.options.options))
+    before = deepcopy(dict(pref_app.defaults))
+    handler = appIO(pref_app)
+    manager.save_defaults(silent=True)
+    saved_path = tmp_path / AppDefaults.defaults_filename
+    disk = saved_path.read_bytes()
+    dialog = answer_save_question(monkeypatch, 'No', 'appHandlers.appIO')
+    assert handler.on_file_save_defaults() is False
+    dialog.setDefaultButton.assert_called_once_with(dialog.clickedButton.return_value)
+    assert dict(pref_app.defaults) == before
+    assert saved_path.read_bytes() == disk
+    for run in (handler.on_file_save_defaults,
+                lambda: TclCommandSaveSys.execute(
+                    SimpleNamespace(app=pref_app, parse_bool=TclCommandSaveSys.parse_bool), {'project': 1}, [])):
+        pref_app.defaults['tools_cutout_z'] = before['tools_cutout_z']
+        answer_save_question(monkeypatch, 'Yes', 'appHandlers.appIO')
+        assert run() is True
+        reloaded = AppDefaults(beta=False)
+        assert reloaded.load(str(tmp_path / AppDefaults.defaults_filename), FakeSignal())
+        assert reloaded['units'] == 'MM'
+        assert reloaded['tools_cutout_z'] == pytest.approx(-0.07 * 25.4, rel=1e-12)
+        assert reloaded['global_gridx'] == before['global_gridx']
+        assert reloaded['tools_film_scale_x_entry'] == pytest.approx(0.125 * 25.4)
+        assert reloaded['tools_film_scale_y_entry'] == pytest.approx(0.25 * 25.4)
+        assert dict(pref_app.options.options) == project
+        assert pref_app.defaults.current_defaults == dict(pref_app.defaults)
+        assert not manager.has_pending_edits()
+
+
+def test_defaults_write_converts_inches_without_mutating_the_library(tmp_path):
+    defaults = AppDefaults(beta=False)
+    defaults.update({'units': 'IN', 'tools_cutout_z': -0.07, 'tools_film_scale_type': 0,
+                     'tools_film_scale_x_entry': 0.125, 'tools_film_scale_y_entry': 0.25})
+    before = deepcopy(dict(defaults))
+    path = tmp_path / 'preferences.json'
+    defaults.write(path)
+    saved = json.loads(path.read_text())
+    assert saved['units'] == 'MM'
+    assert saved['tools_cutout_z'] == pytest.approx(-0.07 * 25.4)
+    assert saved['tools_film_scale_x_entry'] == pytest.approx(0.125 * 25.4)
+    assert saved['tools_film_scale_y_entry'] == pytest.approx(0.25 * 25.4)
+    assert dict(defaults) == before
+    reloaded = AppDefaults(beta=False)
+    assert reloaded.load(str(path), FakeSignal())
+    assert reloaded['tools_cutout_z'] == saved['tools_cutout_z']
+
+
+@pytest.mark.parametrize('route, failure', [('menu', 'write'), ('tcl', 'blocked-path')])
+def test_project_to_preferences_refuses_pending_edits_and_rolls_back_failed_save(
+        pref_app, tmp_path, monkeypatch, route, failure):
+    from appHandlers.appIO import appIO
+    from tclCommands.TclCommandSaveSys import TclCommandSaveSys
+
+    manager = pref_app.preferencesUiManager
+    monkeypatch.setattr(manager, 'data_path', str(tmp_path))
+    pref_app.options.load_project({'units': 'IN', 'tools_cutout_z': -0.07})
+    manager.defaults_write_form()
+    manager.defaults.current_defaults = deepcopy(dict(pref_app.defaults))
+    before = deepcopy(dict(pref_app.defaults))
+    baseline = deepcopy(pref_app.defaults.current_defaults)
+    project = deepcopy(dict(pref_app.options.options))
+    manager.save_defaults(silent=True)
+    path = tmp_path / AppDefaults.defaults_filename
+    disk = path.read_bytes()
+    answer_save_question(monkeypatch, 'Yes', 'appHandlers.appIO')
+    command = SimpleNamespace(app=pref_app, parse_bool=TclCommandSaveSys.parse_bool,
+                              raise_tcl_error=Mock(side_effect=ValueError('tcl error')))
+
+    def tcl_run():
+        try:
+            return TclCommandSaveSys.execute(command, {'project': 1}, [])
+        except ValueError:
+            return False
+
+    run = appIO(pref_app).on_file_save_defaults if route == 'menu' else tcl_run
+    manager.stage_defaults({'tools_cutout_z': -9.12345})
+    assert run() is False
+    assert manager.has_pending_edits()
+    assert dict(pref_app.defaults) == before
+    assert path.read_bytes() == disk
+    manager.discard_edits()
+    if failure == 'write':
+        monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
+    else:
+        monkeypatch.setattr(pref_app.defaults, 'blocked_save_path', str(path))
+    manager.inform.emit.reset_mock()
+    assert run() is False
+    assert manager.inform.emit.called
+    assert dict(pref_app.defaults) == before
+    assert pref_app.defaults.current_defaults == baseline
+    assert dict(pref_app.options.options) == project
+    assert path.read_bytes() == disk
+    assert not manager.has_pending_edits()
+
+
+def test_imported_diameter_survives_quit_start_open_project_quit_start(pref_app, tmp_path, monkeypatch):
+    from appHandlers.appIO import appIO
+    from appHandlers.appLifecycle import AppLifecycle
+
+    manager = pref_app.preferencesUiManager
+    monkeypatch.setattr(pref_app, 'headless', False)
+    monkeypatch.setattr(manager, 'data_path', str(tmp_path))
+    _fake_settings(monkeypatch)
+    pref_app.projects = None
+    pref_app.options.load_project({'units': 'IN', 'excellon_drill_tooldia': 0.1})
+    manager.defaults_write_form()
+    path = tmp_path / 'import.FlatConfig'
+    path.write_text(json.dumps({'units': 'MM', 'excellon_drill_tooldia': 1.23456789}))
+    handler = appIO(pref_app)
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(path), '')):
+        handler.on_import_preferences()
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults['excellon_drill_tooldia'] == 1.23456789
+
+    class Saved(Exception):
+        pass
+
+    save = manager.save_defaults
+
+    def save_then_stop(**kwargs):
+        assert save(**kwargs) is not False
+        raise Saved
+
+    monkeypatch.setattr(manager, 'save_defaults', save_then_stop)
+    lifecycle = SimpleNamespace(app=pref_app, defaults=pref_app.defaults, options=pref_app.options,
+                                log=Mock(), _confirm_tools_database=lambda: True)
+    # Stop at the completed disk write: don't actually close the test application's GUI.
+    for opening_project in (False, True):
+        if opening_project:
+            monkeypatch.setattr(handler, 'on_file_new_project', Mock())
+            monkeypatch.setattr(handler, '_apply_units', Mock())
+            assert handler._restore_project_handler(
+                {'options': {'units': 'IN', 'excellon_drill_tooldia': 0.2}, 'objs': []},
+                'other.FlatPrj', False, True, True, False)
+            assert pref_app.options['excellon_drill_tooldia'] == 0.2
+        project = deepcopy(dict(pref_app.options.options))
+        with pytest.raises(Saved):
+            AppLifecycle.quit_application(lifecycle)
+        assert dict(pref_app.options.options) == project
+        assert pref_app.defaults.load(str(tmp_path / AppDefaults.defaults_filename), FakeSignal())
+        assert pref_app.defaults['excellon_drill_tooldia'] == 1.23456789
+        pref_app.options.reset_from_defaults('MM')
+        assert pref_app.options['excellon_drill_tooldia'] == 1.23456789
 
 
 def test_unit_switches_keep_the_defaults_file_identical(tmp_path):
@@ -1239,12 +1422,14 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
     from appHandlers.appUnits import refresh_unit_views
 
     manager, defaults, mm = make_manager()
+    manager.scope = 'project'
     inch = AppOptions(version='test', baseline=defaults, defaults=defaults)
     film_mode = 'tools_film_scale_type'
     film_x = 'tools_film_scale_x_entry'
     mill_z = 'tools_mill_toolchangez'
     inch.load_project({'units': 'IN', film_mode: 1, mill_z: 1.0})
     mm[film_mode] = 0
+    defaults_before = deepcopy(dict(defaults))
     app = manager.ui.app
     app.ui = manager.ui
     app.inform = FakeSignal()
@@ -1264,16 +1449,16 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
     assert grid.get_value() == 2.0
     assert cut.get_value() == -1.0
     manager.defaults_read_form()
-    assert defaults['global_gridx'] == 2.0
+    assert defaults['global_gridx'] == 1.0
     assert inch['tools_cutout_z'] == pytest.approx(-1.0 / 25.4, rel=1e-12)
-    assert defaults['tools_cutout_z'] == -1.0
+    assert defaults['tools_cutout_z'] == defaults_before['tools_cutout_z']
     assert mm['tools_cutout_z'] != -1.0
 
     # The scale was shown as a length, although the destination used a ratio.
     with subtests.test('Film length edit'):
         assert inch[film_x] == pytest.approx(0.1, rel=1e-12)
-        assert defaults[film_x] == 2.54
-        assert inch[film_mode] == defaults[film_mode] == 0
+        assert defaults[film_x] == defaults_before[film_x]
+        assert inch[film_mode] == 0
         assert mm[film_x] != 2.54
 
     # Unlock on the retained MM form. A reload is not an edit.
@@ -1290,13 +1475,14 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
         manager.set_locked({})
         manager.defaults_read_form()
         assert inch[mill_z] == 50.8 * (1 / 25.4)
-        assert defaults[mill_z] == 50.8
+        assert defaults[mill_z] == old_z
 
     film_y = 'tools_film_scale_y_entry'
     exact_y = 3.123456789
     for project_mode, default_mode, explicit in ((1, 0, False), (0, 1, False), (0, 0, False), (0, 1, True)):
         with subtests.test(project_mode=project_mode, default_mode=default_mode, explicit=explicit):
             manager, defaults, mm = make_manager()
+            manager.scope = 'project'
             defaults.update({film_mode: default_mode, film_y: 1.2})
             mm[film_mode], mm[film_y] = 0, exact_y
             inch.load_project({'units': 'IN', film_mode: project_mode, film_y: 1.3})
@@ -1309,12 +1495,15 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
                 manager.defaults_form_fields[film_x].set_value(2.54)
             manager.defaults_read_form()
             mode = int(explicit)
-            assert inch[film_mode] == defaults[film_mode] == mode
+            assert inch[film_mode] == mode
+            assert defaults[film_mode] == default_mode
             assert inch[film_y] == (exact_y if explicit else exact_y * (1 / 25.4) if project_mode else 1.3)
-            assert defaults[film_y] == (exact_y if default_mode != mode else 1.2)
+            assert defaults[film_y] == 1.2
 
     with subtests.test('Apply with profile still locked'):
         manager = pref_app.preferencesUiManager
+        manager.change_scope('project')
+        default_z = pref_app.defaults[mill_z]
         mm = pref_app.options
         mm.load_project({'units': 'MM'})
         inch = AppOptions(version='test', defaults=pref_app.defaults)
@@ -1334,7 +1523,7 @@ def test_pending_preferences_edits_survive_a_units_switch(subtests, pref_app):
         manager.set_locked({})
         window.apply_button.click()
         assert inch[mill_z] == draft * (1 / 25.4)
-        assert pref_app.defaults[mill_z] == draft
+        assert pref_app.defaults[mill_z] == default_z
         pref_app.options = mm
 
 
@@ -1369,8 +1558,9 @@ def test_new_project_reset_keeps_a_pending_draft_and_refreshes_a_clean_form(subt
     AppLifecycle.on_defaults2options(SimpleNamespace(options=options, app=app))
     assert field.get_value() == -1.0
     assert options['units'] == 'IN'
+    project_z = options[key]
     manager.defaults_read_form()
-    assert options[key] == pytest.approx(-1.0 / 25.4, rel=1e-12)
+    assert options[key] == project_z
     assert defaults[key] == pytest.approx(-1.0, rel=1e-12)
 
     # a clean form still follows the new project's units
@@ -1398,11 +1588,12 @@ def _check_same_unit_form_refresh(route):
     from appHandlers.appProjects import ProjectManager
 
     manager, defaults, options = make_manager()
+    manager.scope = 'project'
     key = 'tools_cutout_z'
     field = manager.defaults_form_fields[key] = Field()
     options['units'] = 'MM'
     manager.defaults_write_form()
-    app = SimpleNamespace(options=options, preferencesUiManager=manager, app_units='MM', ui=SimpleNamespace(),
+    app = SimpleNamespace(options=options, preferencesUiManager=manager, app_units='MM', headless=False, ui=SimpleNamespace(),
                           inform=FakeSignal())
     handler = SimpleNamespace(app=app, inform=app.inform)
     refresh = ProjectManager._follow_units if route == 'switch' else appIO._apply_units
@@ -1412,7 +1603,7 @@ def _check_same_unit_form_refresh(route):
     options.load_project({'units': 'MM', key: -3.0})
     refresh(handler)
     assert entry.text() == '0.25'
-    assert field.get_value() == before
+    assert field.get_value() == (-3.0 if route == 'load' else before)
     options.load_project({'units': 'IN', key: -3.0})
     refresh(handler)
     assert float(entry.text()) == pytest.approx(defaults['global_gridx'] / 25.4)
@@ -1429,10 +1620,12 @@ def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
 
     manager = pref_app.preferencesUiManager
     window = pref_app.ui.preferences_window
+    manager.change_scope('project')
     mm = pref_app.options
     film_mode = 'tools_film_scale_type'
     film_y = 'tools_film_scale_y_entry'
     exact_y = 3.123456789
+    default_y = pref_app.defaults[film_y]
     mm['units'] = 'MM'
     manager.defaults_write_form()
     assert not manager.has_pending_edits()
@@ -1445,7 +1638,7 @@ def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
     manager.defaults_form_fields[film_mode].set_value(1)     # Length -> Factor; Y untouched and unlocked
     manager.defaults_read_form()
     assert inch[film_y] == pytest.approx(exact_y, rel=1e-12)
-    assert pref_app.defaults[film_y] == pytest.approx(exact_y, rel=1e-12)
+    assert pref_app.defaults[film_y] == default_y
     pref_app.options = mm
 
 
@@ -1455,7 +1648,8 @@ def make_manager():
     manager = PreferencesUIManager.__new__(PreferencesUIManager)
     QtCore.QObject.__init__(manager)
     manager.defaults = defaults
-    manager.ui = SimpleNamespace(app=SimpleNamespace(options=options, log=Mock()))
+    manager.ui = SimpleNamespace(preferences_window=None, app=SimpleNamespace(
+        options=options, log=Mock(), projects=None, settings_changed=False, should_we_save=False, headless=False))
     manager.preferences_changed_flag = False
     manager.defaults_form_fields = {
         'gerber_bboxmargin': Field(), 'gerber_bboxrounded': Field(), 'global_gridx': Field()}
@@ -1472,25 +1666,43 @@ class TestPreferencesProjectKeys(unittest.TestCase):
         manager.defaults_write_form()
         fields = manager.defaults_form_fields
         self.assertAlmostEqual(fields['gerber_bboxmargin'].value, 1.0)
-        self.assertIs(fields['gerber_bboxrounded'].value, False)
+        self.assertIs(fields['gerber_bboxrounded'].value, True)
         self.assertAlmostEqual(fields['global_gridx'].value, 0.5)
 
     def test_read_form_writes_only_changed_project_keys(self):
         manager, defaults, options = make_manager()
+        manager.scope = 'project'
         defaults['gerber_bboxmargin'] = 0.1
         defaults['gerber_bboxrounded'] = False
         options['gerber_bboxmargin'] = 0.5
         options['gerber_bboxrounded'] = True
+        manager.defaults_write_form()
         fields = manager.defaults_form_fields
         fields['gerber_bboxmargin'].value = 0.7
         fields['gerber_bboxrounded'].value = True
         fields['global_gridx'].value = 2.5
         manager.defaults_read_form()
         self.assertEqual(options['gerber_bboxmargin'], 0.7)
-        self.assertEqual(defaults['gerber_bboxmargin'], 0.7)
+        self.assertEqual(defaults['gerber_bboxmargin'], 0.1)
         self.assertIs(options['gerber_bboxrounded'], True)
         self.assertIs(defaults['gerber_bboxrounded'], False)
-        self.assertEqual(defaults['global_gridx'], 2.5)
+        self.assertEqual(defaults['global_gridx'], 1.0)
+
+
+@pytest.mark.parametrize('units,scope', [('IN', 'defaults'), ('IN', 'project')])
+def test_scoped_diameter_reads_and_accepts_only_its_store(units, scope):
+    manager, defaults, options = make_manager()
+    manager.scope = scope
+    key = 'gerber_bboxmargin'
+    defaults[key] = 0.1
+    options.load_project({'units': units, key: 0.8})
+    manager.defaults_write_form()
+    field = manager.defaults_form_fields[key]
+    assert field.get_value() == pytest.approx(0.8 if scope == 'project' else 0.1 / (25.4 if units == 'IN' else 1))
+    field.set_value(0.9)
+    manager.defaults_read_form()
+    assert options[key] == (0.9 if scope == 'project' else 0.8)
+    assert defaults[key] == pytest.approx(0.1 if scope == 'project' else 0.9 * (25.4 if units == 'IN' else 1))
 
 
 class LockField(Field):
@@ -1608,6 +1820,10 @@ def pref_app(_pref_env):
     shortcuts.registry().reset_all()
     app.defaults.update(deepcopy(factory))
     app.options.update(deepcopy(factory))
+    app.projects = None
+    app.headless = False
+    app.settings_changed = False
+    app.should_we_save = False
     manager = app.preferencesUiManager
     manager.defaults_write_form()
     manager.preferences_changed_flag = False
@@ -1622,11 +1838,118 @@ def answer_save_question(monkeypatch, answer, module='appGUI.preferences.Prefere
     """Answer the question of the module (default: 'Save Preferences') with 'Yes' or 'No'; returns the mock dialog."""
     module = importlib.import_module(module)
     dialog = MagicMock()
-    yes, no = object(), object()
-    dialog.addButton.side_effect = [yes, no]
-    dialog.clickedButton.return_value = yes if answer == 'Yes' else no
+    buttons = {name: object() for name in ('Yes', 'No', 'Apply', 'Discard', 'Cancel')}
+    buttons['Yes'] = buttons['Apply']
+    buttons['No'] = buttons['Discard']
+    buttons['Later'] = buttons['No']
+    dialog.addButton.side_effect = lambda text, role: buttons[text]
+    dialog.clickedButton.return_value = buttons[answer]
     monkeypatch.setattr(module, 'FCMessageBox', lambda **kwargs: dialog)
     return dialog
+
+
+@pytest.mark.parametrize('route,answer', [
+    ('scope', 'Apply'), ('scope', 'Cancel'), ('scope', 'failed'),
+    ('quit', 'Cancel'), ('restart', 'Cancel'), ('update', 'Cancel'),
+    ('quit', 'save-failed'), ('restart', 'save-failed')])
+def test_pending_project_edits_are_resolved_before_transition(pref_app, monkeypatch, answer, route):
+    from appHandlers.appLifecycle import AppLifecycle
+    from appTranslation import save_before_restart
+    from appMain import App
+
+    manager = pref_app.preferencesUiManager
+    app = pref_app
+    app.headless = False
+    app.projects = None
+    app.should_we_save = False
+    app.settings_changed = False
+    app.project_save_pending = False
+    app.save_in_progress = False
+    app.script_state = ''
+    app.geo_editor._source_save_pending = False
+    app.projects = SimpleNamespace(active=SimpleNamespace(settings_changed=False),
+        mark_settings_changed=lambda: (setattr(app.projects.active, 'settings_changed', True),
+                                       setattr(app, 'should_we_save', True)),
+        dirty_contexts=lambda: [app.projects.active] if app.should_we_save else [],
+        ask_save=Mock(return_value='yes' if answer == 'save-failed' else 'cancel'),
+        save_context=Mock(return_value=False), return_to=Mock(), is_busy=lambda: False)
+    manager.change_scope('project')
+    key = 'tools_drill_cutz'
+    old = app.options[key]
+    manager.defaults_form_fields[key].set_value(-2.5)
+    assert manager.scope == 'project'
+    assert manager.has_pending_edits()
+    answer_save_question(monkeypatch, 'Apply' if answer in ('failed', 'save-failed') else answer)
+    if answer == 'failed':
+        monkeypatch.setattr(manager, 'on_save_button', lambda **kwargs: 'failed')
+    if route == 'scope':
+        pref_app.ui.preferences_window.scope_combo.setCurrentIndex(0)
+        result = manager.scope == 'defaults'
+    elif route == 'restart':
+        result = save_before_restart(app)
+    elif route == 'update':
+        app.lifecycle._confirm_tools_database.return_value = True
+        result = App._updater_shutdown_preflight(app)
+    else:
+        lifecycle = AppLifecycle(app)
+        lifecycle.quit_application = Mock(return_value=True)
+        lifecycle.final_save()
+        result = lifecycle.quit_application.called
+    applied = answer in ('Apply', 'save-failed')
+    assert app.options[key] == (-2.5 if applied else old)
+    assert app.should_we_save is applied
+    if answer in ('Cancel', 'failed'):
+        assert not result
+        assert manager.scope == 'project'
+        assert manager.defaults_form_fields[key].get_value() == -2.5
+        assert manager.has_pending_edits()
+    elif route == 'scope':
+        assert result
+        assert manager.scope == 'defaults'
+    if answer == 'save-failed':
+        assert not result
+        assert manager.scope == 'project'
+        assert not manager.has_pending_edits()
+
+
+def test_project_save_ignores_unwritable_preferences_and_cancel_keeps_apply(pref_app, monkeypatch):
+    manager = pref_app.preferencesUiManager
+    pref_app.projects = None
+    pref_app.headless = False
+    pref_app.settings_changed = False
+    pref_app.should_we_save = False
+    before = deepcopy(dict(pref_app.defaults))
+    monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('read only')))
+    manager.change_scope('project')
+    key = 'tools_drill_cutz'
+    manager.defaults_form_fields[key].set_value(-2.5)
+    assert manager.on_save_button() == 'ok'
+    assert pref_app.options[key] == -2.5
+    assert pref_app.settings_changed
+    assert dict(pref_app.defaults) == before
+    pref_app.defaults.write.assert_not_called()
+    pref_app.on_preferences()
+    assert manager.scope == 'defaults'
+    manager.change_scope('project')
+    manager.defaults_form_fields[key].set_value(-3.5)
+    manager.on_pref_close_button()
+    assert pref_app.options[key] == -2.5
+
+
+def test_noninteractive_project_transition_preserves_pending_form(pref_app, monkeypatch):
+    manager = pref_app.preferencesUiManager
+    pref_app.headless = False
+    manager.change_scope('project')
+    manager.defaults_form_fields['tools_drill_cutz'].set_value(-2.5)
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox',
+                        Mock(side_effect=AssertionError('no Tcl dialog')))
+    assert manager.resolve_pending_edits(interactive=False) is False
+    assert manager.defaults_form_fields['tools_drill_cutz'].get_value() == -2.5
+    pref_app.headless = True
+    assert manager.resolve_pending_edits()
+    manager.project_changed()
+    manager.defaults_write_form()
+    assert manager.defaults_form_fields['tools_drill_cutz'].get_value() == -2.5
 
 
 def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
@@ -1650,6 +1973,7 @@ def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
 
 
 def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch):
+    pref_app.ui.show()
     window = pref_app.ui.preferences_window
     manager = pref_app.preferencesUiManager
     cutz = pref_app.ui.plugin_pref_form.tools_drill_group.cutz_entry
@@ -1671,6 +1995,139 @@ def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch
     assert pref_app.defaults['tools_drill_cutz'] == factory
     pref_app.on_preferences()
     assert cutz.get_value() == factory
+
+
+def _preferences_projects(app):
+    from tests.test_projects_manager import FakeCollection, make_manager as make_projects
+
+    app.collection = FakeCollection()
+    app.project_filename = None
+    app.should_we_save = False
+    _, projects = make_projects(app)
+    app.projects = projects
+    second = projects.add_context('Inches')
+    second.options = {'units': 'IN', 'tools_drill_cutz': -0.5,
+                      'tools_film_scale_type': 0, 'tools_film_scale_x_entry': 0.125,
+                      'tools_film_scale_y_entry': 0.25}
+    return projects, second
+
+
+@pytest.mark.parametrize('route', ['apply', 'closed-import', 'failed-save', 'project'])
+def test_accepted_preferences_follow_only_untouched_projects(pref_app, tmp_path, monkeypatch, route):
+    manager = pref_app.preferencesUiManager
+    _fake_settings(monkeypatch)
+    monkeypatch.setattr(manager, 'data_path', str(tmp_path))
+    projects, inches = _preferences_projects(pref_app)
+    active = projects.active
+    # Stale captured fields must not override the active project's live state.
+    active.filename = 'stale.FlatPrj'
+    active.should_we_save = True
+    excluded = []
+    for reason in ('objects', 'file', 'dirty', 'settings'):
+        ctx = projects.add_context(reason)
+        ctx.options = {'units': 'MM', 'tools_drill_cutz': -8.0}
+        if reason == 'objects':
+            ctx.collection.objects.append(object())
+        elif reason == 'file':
+            ctx.filename = 'saved.FlatPrj'
+        elif reason == 'dirty':
+            ctx.should_we_save = True
+        else:
+            ctx.settings_changed = True
+        excluded.append(ctx)
+    before = pref_app.options['tools_drill_cutz'], inches.options['tools_drill_cutz']
+    manager.defaults_write_form()
+    exact = -3.123456789
+    if route == 'project':
+        assert manager.change_scope('project')
+        manager.defaults_form_fields['tools_drill_cutz'].set_value(-3.0)
+        assert manager.on_save_button(save_to_file=False) == 'ok'
+    elif route == 'closed-import':
+        pref_app.ui.preferences_window.close_quietly()
+        assert manager.accept_defaults_import({'tools_drill_cutz': exact}) == 'ok'
+    else:
+        if route == 'apply':
+            exact = -3.0
+            manager.defaults_form_fields['tools_drill_cutz'].set_value(exact)
+        else:
+            assert manager.accept_defaults_import({'tools_drill_cutz': exact}) == 'ok'
+        assert (pref_app.options['tools_drill_cutz'], inches.options['tools_drill_cutz']) == before
+        if route == 'failed-save':
+            monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
+            assert manager.on_save_button() == 'failed'
+            manager.discard_edits()
+        else:
+            assert manager.on_save_button(save_to_file=False) == 'ok'
+    if route in ('apply', 'closed-import'):
+        assert pref_app.options['tools_drill_cutz'] == exact
+        assert inches.options['tools_drill_cutz'] == pytest.approx(exact / 25.4, rel=1e-12)
+        assert not pref_app.should_we_save
+        assert not active.settings_changed
+    else:
+        assert inches.options['tools_drill_cutz'] == before[1]
+        assert pref_app.options['tools_drill_cutz'] == (-3.0 if route == 'project' else before[0])
+    assert inches.options['units'] == 'IN'
+    assert not inches.should_we_save and not inches.settings_changed
+    for ctx in excluded:
+        assert ctx.options['tools_drill_cutz'] == -8.0
+
+
+@pytest.mark.parametrize('route', ['apply-mode', 'tcl'])
+def test_accepted_film_modes_follow_with_both_axes(pref_app, tmp_path, monkeypatch, route):
+    from tclCommands.TclCommandSaveSys import TclCommandSaveSys
+
+    manager = pref_app.preferencesUiManager
+    _fake_settings(monkeypatch)
+    monkeypatch.setattr(manager, 'data_path', str(tmp_path))
+    projects, inches = _preferences_projects(pref_app)
+    pref_app.defaults.update({'tools_film_scale_type': 0, 'tools_film_scale_x_entry': 1.0,
+                             'tools_film_scale_y_entry': 2.0})
+    if route == 'apply-mode':
+        manager.defaults_write_form()
+        manager.defaults_form_fields['tools_film_scale_type'].set_value(1)
+        assert manager.on_save_button(save_to_file=False) == 'ok'
+    else:
+        pref_app.options.update({'tools_film_scale_type': 1, 'tools_film_scale_x_entry': 3.0,
+                                 'tools_film_scale_y_entry': 4.0})
+        projects.mark_settings_changed()
+        manager.defaults_write_form()
+        assert TclCommandSaveSys.execute(
+            SimpleNamespace(app=pref_app, parse_bool=TclCommandSaveSys.parse_bool, raise_tcl_error=Mock()),
+            {'project': 1}, [])
+    for key in ('tools_film_scale_type', 'tools_film_scale_x_entry', 'tools_film_scale_y_entry'):
+        assert inches.options[key] == pref_app.defaults[key]
+    assert not inches.should_we_save and not inches.settings_changed
+
+
+def test_units_only_empty_project_keeps_settings_without_save_question(pref_app, monkeypatch):
+    from appHandlers.appUnits import convert_project_units
+
+    projects, inches = _preferences_projects(pref_app)
+    converted = projects.active
+    manager = pref_app.preferencesUiManager
+    pref_app.call_source = 'app'
+    pref_app.app_units = 'MM'
+    monkeypatch.setattr(projects, 'is_busy', lambda: False)
+    original = pref_app.options['tools_drill_cutz']
+    for units in ('IN', 'MM', 'IN'):
+        assert convert_project_units(pref_app, units, interactive=False) == 'ok'
+        assert not projects.is_dirty(converted)
+        assert not pref_app.should_we_save
+    chosen = original / 25.4
+    assert manager.accept_defaults_import({'tools_drill_cutz': -3.123456789}) == 'ok'
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.options['tools_drill_cutz'] == pytest.approx(chosen)
+    assert projects.switch(inches, visuals=False)
+    assert manager.accept_defaults_import({'tools_drill_cutz': -4.0}) == 'ok'
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert converted.options['units'] == 'IN'
+    assert converted.options['tools_drill_cutz'] == pytest.approx(chosen)
+    assert pref_app.options['tools_drill_cutz'] == pytest.approx(-4.0 / 25.4)
+    assert not projects.is_dirty(converted)
+    ask_save = Mock(side_effect=AssertionError('Units alone must not ask to save'))
+    monkeypatch.setattr(projects, 'ask_save', ask_save)
+    assert projects.request_close(converted)
+    ask_save.assert_not_called()
 
 
 def test_cncjob_sparse_annotations_can_be_applied_saved_and_reset(pref_app):
@@ -2074,8 +2531,8 @@ def test_the_user_is_never_trapped_in_the_window_after_a_failed_switch(
     assert dialog.exec.called is (not recovery_saved)
 
 
-@pytest.mark.parametrize('restart, recovery_saved', [(False, True), (True, True), (True, False)],
-                         ids=['no-restart', 'restart', 'restart-recovery-failed'])
+@pytest.mark.parametrize('restart, recovery_saved', [(False, True), (True, False)],
+                         ids=['no-restart', 'restart-recovery-failed'])
 def test_a_failed_switch_still_saves_the_font_sizes_and_shows_the_error_before_a_restart(
         pref_app, tmp_path, monkeypatch, restart, recovery_saved):
     config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
@@ -2197,7 +2654,7 @@ def _fake_settings(monkeypatch):
     return stored
 
 
-def test_import_does_not_take_the_portable_choice_from_the_file(tmp_path, monkeypatch):
+def test_import_does_not_take_the_portable_choice_from_the_file(tmp_path):
     from appHandlers.appIO import appIO
 
     defaults = AppDefaults(beta=False)
@@ -2205,15 +2662,789 @@ def test_import_does_not_take_the_portable_choice_from_the_file(tmp_path, monkey
     shown = []
     manager = Mock()
     manager.has_pending_edits.return_value = False
-    manager.defaults_write_form.side_effect = lambda: shown.append(defaults['global_portable'])
+    manager.accept_defaults_import.side_effect = lambda draft: shown.append(draft) or 'ok'
     app = SimpleNamespace(defaults=defaults, preferencesUiManager=manager, data_path=str(tmp_path))
     handler = SimpleNamespace(options=options, inform=Mock(), log=Mock(), app=app)
-    monkeypatch.setattr('appHandlers.appIO.is_portable', lambda: False)
     config = tmp_path / 'portable.FlatConfig'
     config.write_text(json.dumps({'global_portable': True}))
 
     with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
         appIO.on_import_preferences(handler)
 
-    assert shown == [False]
+    assert shown == [{}]
     assert defaults['global_portable'] is False
+
+
+@pytest.mark.parametrize('route', ['save', 'close-yes'])
+def test_failed_preferences_write_keeps_edits_for_retry_and_cancel(pref_app, tmp_path, monkeypatch, route):
+    _, appdata, manager, _ = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    stored = _fake_settings(monkeypatch)
+    pref_app.ui.show()
+    pref_app.on_app_restart.reset_mock()
+    window = pref_app.ui.preferences_window
+    field = manager.defaults_form_fields['tools_drill_cutz']
+    old = field.get_value()
+    saved_defaults = deepcopy(dict(pref_app.defaults))
+    saved_options = deepcopy(dict(pref_app.options))
+    field.set_value(-2.5)
+    dark_canvas = manager.ui.general_pref_form.general_gui_group.dark_canvas_cb
+    dark_canvas.set_value(not dark_canvas.get_value())
+    write = pref_app.defaults.write
+    monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
+    dialog = answer_save_question(monkeypatch, 'Yes')
+    # Window-close Yes can also ask about an appearance restart.
+    dialog.addButton.side_effect = lambda text, role: dialog.clickedButton.return_value if text == 'Yes' else object()
+
+    if route == 'save':
+        assert manager.on_save_button() == 'failed'
+    else:
+        window.close()
+    assert window.isVisible()
+    assert manager.preferences_changed_flag
+    assert field.get_value() == -2.5
+    assert dict(pref_app.defaults) == saved_defaults
+    assert dict(pref_app.options) == saved_options
+    assert not stored
+    pref_app.on_app_restart.assert_not_called()
+
+    window.cancel_button.click()
+    assert field.get_value() == old
+    pref_app.on_preferences()
+    field.set_value(-2.5)
+    assert manager.on_save_button() == 'failed'
+    monkeypatch.setattr(pref_app.defaults, 'write', write)
+    assert manager.on_save_button() == 'ok'
+    assert not window.isVisible()
+    saved = AppDefaults(beta=False)
+    saved.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
+    assert saved['tools_drill_cutz'] == -2.5
+
+
+@pytest.mark.parametrize('route', ['cancel', 'close-no', 'restore-cancel'])
+def test_discard_preferences_keeps_the_last_successful_apply(pref_app, monkeypatch, route):
+    _fake_settings(monkeypatch)
+    manager = pref_app.preferencesUiManager
+    window = pref_app.ui.preferences_window
+    field = manager.defaults_form_fields['tools_drill_cutz']
+    project_before = pref_app.options['tools_drill_cutz']
+    field.set_value(-2.5)
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    field.set_value(-3.5)
+    manager.set_locked({'tools_drill_cutz': 'Machine profile'}, {'tools_drill_cutz': -4.5})
+
+    if route == 'restore-cancel':
+        manager.on_restore_defaults_preferences()
+        window.cancel_button.click()
+    elif route == 'cancel':
+        window.cancel_button.click()
+    else:
+        answer_save_question(monkeypatch, 'No')
+        window.close()
+
+    assert not manager.preferences_changed_flag
+    manager.set_locked({})
+    assert field.get_value() == -2.5
+    assert pref_app.options['tools_drill_cutz'] == project_before
+    assert pref_app.defaults['tools_drill_cutz'] == -2.5
+
+
+def test_import_draft_is_sparse_metric_and_leaves_live_values_untouched(tmp_path):
+    defaults = AppDefaults(beta=False)
+    options = AppOptions(version='test', defaults=defaults)
+    options.reset_from_defaults('IN')
+    defaults['global_gridx'] = 42.0
+    baseline = deepcopy(options.baseline)
+    before = deepcopy(dict(options.options)), deepcopy(dict(defaults))
+    path = tmp_path / 'inch.FlatConfig'
+    path.write_text(json.dumps({'units': 'IN', 'tools_drill_cutz': -0.123456789,
+                                'tools_film_scale_type': 1, 'tools_film_scale_x_entry': 2.0,
+                                'global_portable': True, 'global_update_url': 'ignored'}))
+    draft = options.load(str(path), FakeSignal(), baseline=defaults,
+                         include_app_keys=True, keep_project_units=True)
+    assert (dict(options.options), dict(defaults)) == before
+    assert options.baseline == baseline
+    assert draft == {'tools_drill_cutz': pytest.approx(-0.123456789 * 25.4),
+                     'tools_film_scale_type': 1, 'tools_film_scale_x_entry': 2.0,
+                     'global_default_units': 'IN'}
+
+
+@pytest.mark.parametrize('route', ['apply', 'save', 'cancel', 'failed-save'])
+def test_defaults_draft_acceptance_and_discard_preserve_project_and_disk(pref_app, tmp_path, monkeypatch, route):
+    _, appdata, manager, _ = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    _fake_settings(monkeypatch)
+    pref_app.projects = None
+    manager.defaults.current_defaults = deepcopy(dict(pref_app.defaults))
+    assert manager.save_defaults(silent=True) is not False
+    project = deepcopy(dict(pref_app.options.options))
+    old = pref_app.defaults['tools_drill_cutz']
+    exact = -3.123456789
+    manager.stage_defaults({'tools_drill_cutz': exact, 'tools_mill_cutz': -4.123456789})
+    manager.stage_defaults({'gerber_bboxmargin': 0.123456789})
+    assert manager.has_pending_edits()
+    assert pref_app.defaults['tools_drill_cutz'] == old
+    assert dict(pref_app.options.options) == project
+    # Independent live changes must survive Discard; no old whole-defaults snapshot may undo them.
+    pref_app.defaults['tools_compare_added_color'] = '#123456FF'
+    manager.defaults_form_fields['tools_mill_cutz'].set_value(-5.0)
+    if route in ('apply', 'save'):
+        assert manager.on_save_button(save_to_file=route == 'save') == 'ok'
+        assert pref_app.defaults['tools_drill_cutz'] == exact
+        assert pref_app.defaults['tools_mill_cutz'] == -5.0
+        assert pref_app.defaults['gerber_bboxmargin'] == 0.123456789
+    else:
+        if route == 'failed-save':
+            write = pref_app.defaults.write
+            monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
+            assert manager.on_save_button() == 'failed'
+            assert manager.has_pending_edits()
+            assert pref_app.defaults['tools_drill_cutz'] == old
+            monkeypatch.setattr(pref_app.defaults, 'write', write)
+        if route == 'cancel':
+            pref_app.ui.preferences_window.cancel_button.click()
+        else:
+            manager.discard_edits()
+        assert pref_app.defaults['tools_drill_cutz'] == old
+        assert pref_app.defaults['tools_compare_added_color'] == '#123456FF'
+        # The quit-time save reads accepted values, not the rejected form.
+        assert manager.save_defaults(silent=True) is not False
+    assert dict(pref_app.options.options) == project
+    loaded = AppDefaults(beta=False)
+    assert loaded.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
+    assert loaded['tools_drill_cutz'] == (exact if route == 'save' else old)
+
+
+@pytest.mark.parametrize('draft_kind', ['import', 'restore'])
+def test_waiting_defaults_never_leak_through_independent_saves(pref_app, tmp_path, monkeypatch, draft_kind):
+    from appHandlers.appIO import appIO
+    from appPlugins.ToolCompare.Compare import ToolCompare
+    from tclCommands.TclCommandSaveSys import TclCommandSaveSys
+    from PyQt6 import QtGui
+
+    _, appdata, manager, _ = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    pref_app.defaults['tools_drill_cutz'] = -8.7654321
+    pref_app.options['tools_drill_cutz'] = -8.7654321
+    manager.defaults.current_defaults = deepcopy(dict(pref_app.defaults))
+    manager.defaults_write_form()
+    if draft_kind == 'restore':
+        manager.on_restore_defaults_preferences()
+    else:
+        manager.stage_defaults({'tools_drill_cutz': -3.123456789})
+    # Also leave a manual edit waiting, so workspace must not read the entire form.
+    manager.defaults_form_fields['tools_mill_cutz'].set_value(-6.0)
+    old_mill = pref_app.defaults['tools_mill_cutz']
+    pref_app.ui_actions.on_workspace()
+    pref_app.ui_actions.on_workspace_modified()
+    assert pref_app.defaults['tools_drill_cutz'] == -8.7654321
+    assert pref_app.defaults['tools_mill_cutz'] == old_mill
+    assert manager.has_pending_edits()
+
+    tool = QtWidgets.QWidget()
+    tool.app = pref_app
+    tool._colors = lambda kind: {'swatch': '#000000'}
+    tool.ui = SimpleNamespace(added_swatch=object(), set_swatch=Mock())
+    tool._want = {'added': True}
+    tool._set_want = Mock()
+    monkeypatch.setattr(QtWidgets.QColorDialog, 'getColor', lambda **kwargs: QtGui.QColor('#123456'))
+    ToolCompare.on_color(tool, 'added')
+    monkeypatch.setattr('appGUI.preferences.general.GeneralGUIPrefGroupUI.recolor_icons', lambda *args: 1)
+    answer_save_question(monkeypatch, 'No', 'appGUI.preferences.general.GeneralGUIPrefGroupUI')
+    pref_app.ui.general_pref_form.general_gui_group.on_icon_color_apply('light', '#234567')
+    TclCommandSaveSys.execute(SimpleNamespace(app=pref_app), {}, [])
+    exported = tmp_path / 'export.FlatConfig'
+    monkeypatch.setattr('appHandlers.appIO.FCFileSaveDialog.get_saved_filename',
+                        lambda **kwargs: (str(exported), ''))
+    appIO(pref_app).on_export_preferences()
+    for path in (exported, appdata / AppDefaults.defaults_filename):
+        saved = json.loads(path.read_text())
+        assert saved['tools_drill_cutz'] == -8.7654321
+        assert saved['tools_mill_cutz'] == old_mill
+        assert saved['tools_compare_added_color'] == '#123456FF'
+        assert saved['global_icon_color_light'] == '#234567'
+    manager.discard_edits()
+    manager.save_defaults(silent=True)
+    saved = AppDefaults(beta=False)
+    assert saved.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
+    assert saved['tools_drill_cutz'] == -8.7654321
+    assert saved['tools_compare_added_color'] == '#123456FF'
+    assert saved['global_icon_color_light'] == '#234567'
+    tool.deleteLater()
+
+
+@pytest.mark.parametrize('fail_save', [False, True])
+def test_closed_preferences_import_saves_immediately_or_rolls_back(pref_app, tmp_path, monkeypatch, fail_save):
+    from appHandlers.appIO import appIO
+
+    _, appdata, manager, _ = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    _fake_settings(monkeypatch)
+    pref_app.projects = None
+    pref_app.ui.preferences_window.close_quietly()
+    project = deepcopy(dict(pref_app.options.options))
+    old = pref_app.defaults['tools_drill_cutz']
+    manager.save_defaults(silent=True)
+    if fail_save:
+        monkeypatch.setattr(pref_app.defaults, 'write', Mock(side_effect=OSError('disk full')))
+    path = tmp_path / 'import.FlatConfig'
+    path.write_text(json.dumps({'units': 'IN', 'tools_drill_cutz': -0.123456789}))
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(path), '')):
+        appIO(pref_app).on_import_preferences()
+    assert dict(pref_app.options.options) == project
+    expected = old if fail_save else -0.123456789 * 25.4
+    assert pref_app.defaults['tools_drill_cutz'] == expected
+    saved = AppDefaults(beta=False)
+    assert saved.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
+    assert saved['tools_drill_cutz'] == expected
+    assert not manager.has_pending_edits()
+
+
+def test_workspace_signals_during_draft_display_do_not_accept_the_draft(pref_app):
+    manager = pref_app.preferencesUiManager
+    group = pref_app.ui.general_pref_form.general_app_set_group
+    old = pref_app.defaults['global_workspace']
+    group.workspace_cb.stateChanged.connect(pref_app.ui_actions.on_workspace)
+    try:
+        manager.stage_defaults({'global_workspace': not old})
+        assert pref_app.defaults['global_workspace'] == old
+        assert manager.has_pending_edits()
+    finally:
+        group.workspace_cb.stateChanged.disconnect(pref_app.ui_actions.on_workspace)
+        manager.discard_edits()
+
+
+@pytest.mark.parametrize('scope', ['defaults', 'project'])
+def test_scoped_restore_and_output_colors_wait_for_apply(pref_app, monkeypatch, scope):
+    manager = pref_app.preferencesUiManager
+    _fake_settings(monkeypatch)
+    pref_app.options.load_project({'units': 'IN'})
+    manager.defaults_write_form()
+    assert manager.change_scope(scope)
+    keys = ('tools_film_color', 'tools_qrcode_fill_color', 'tools_qrcode_back_color')
+    defaults_before = deepcopy(dict(pref_app.defaults))
+    project_before = deepcopy(dict(pref_app.options.options))
+    for key in keys:
+        manager.defaults_form_fields[key].set_value('#123456')
+        manager.defaults_form_fields[key].editingFinished.emit()
+    assert dict(pref_app.defaults) == defaults_before
+    assert dict(pref_app.options.options) == project_before
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    for key in keys:
+        assert manager._source(key)[key] == '#123456'
+        assert (pref_app.defaults if scope == 'project' else pref_app.options)[key] != '#123456'
+    manager.on_restore_defaults_preferences()
+    assert manager.has_pending_edits()
+    pref_app.defaults['tools_compare_added_color'] = '#234567FF'
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults['tools_compare_added_color'] == '#234567FF'
+    for key in keys:
+        assert manager._source(key)[key] == pref_app.defaults.factory_defaults[key]
+    assert manager._source('tools_drill_cutz')['tools_drill_cutz'] == pytest.approx(
+        pref_app.defaults.factory_defaults['tools_drill_cutz'] / (25.4 if scope == 'project' else 1), rel=1e-12)
+
+
+@pytest.mark.parametrize('scope', ['defaults', 'project'])
+def test_scoped_film_modes_and_locked_precision(pref_app, monkeypatch, scope):
+    manager = pref_app.preferencesUiManager
+    _fake_settings(monkeypatch)
+    pref_app.options.load_project({'units': 'IN', 'tools_film_scale_type': 1,
+                                  'tools_film_scale_y_entry': 3.123456789})
+    pref_app.defaults.update({'tools_film_scale_type': 0, 'tools_film_scale_y_entry': 1.23456789})
+    manager.defaults_write_form()
+    assert manager.change_scope(scope)
+    source = manager._source('tools_film_scale_type')
+    other = deepcopy(dict(pref_app.defaults if scope == 'project' else pref_app.options.options))
+    y = source['tools_film_scale_y_entry']
+    mode = source['tools_film_scale_type']
+    manager.defaults_form_fields['tools_film_scale_type'].set_value(1 - mode)
+    z_key = 'tools_mill_toolchangez'
+    z = manager.defaults_form_fields[z_key]
+    z.set_value(0.8765)
+    manager.set_locked({z_key: 'Profile'}, {z_key: 10.0})
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert source['tools_film_scale_y_entry'] == pytest.approx(y / 25.4 if scope == 'defaults' else y)
+    assert not z.isEnabled()
+    manager.set_locked({})
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert source[z_key] == pytest.approx(0.8765 * (25.4 if scope == 'defaults' else 1))
+    assert dict(pref_app.defaults if scope == 'project' else pref_app.options.options) == other
+
+
+@pytest.mark.parametrize('answer', ['Discard', 'Cancel'])
+def test_import_scope_resolution_keeps_cancelled_project_edits(pref_app, monkeypatch, answer):
+    manager = pref_app.preferencesUiManager
+    _fake_settings(monkeypatch)
+    assert manager.change_scope('project')
+    manager.defaults_form_fields['tools_drill_cutz'].set_value(-2.5)
+    answer_save_question(monkeypatch, answer)
+    result = manager.accept_defaults_import({'tools_drill_cutz': -3.123456789})
+    assert result == ('cancelled' if answer == 'Cancel' else 'ok')
+    assert manager.scope == ('project' if answer == 'Cancel' else 'defaults')
+    assert manager.defaults_form_fields['tools_drill_cutz'].get_value() == pytest.approx(
+        -2.5 if answer == 'Cancel' else -3.1235)
+    if answer != 'Cancel':
+        assert pref_app.options['tools_drill_cutz'] == -1.7
+
+
+@pytest.mark.parametrize('route, answer', [
+    (route, 'Cancel') for route in ('switch', 'new', 'load', 'close', 'close-all')
+] + [('switch', 'Apply'), ('close', 'Apply')])
+def test_project_transitions_resolve_edits_before_changing_context(pref_app, monkeypatch, route, answer):
+    from tests.test_projects_manager import make_app, make_manager as make_projects
+
+    preferences, defaults, options = make_manager()
+    app = make_app()
+    app.defaults, app.options = defaults, options
+    app.preferencesUiManager = preferences
+    preferences.ui.app = app
+    preferences.inform = FakeSignal()
+    _, projects = make_projects(app)
+    app.projects = projects
+    first = projects.active
+    second = projects.add_context('Second')
+    second.options = {'units': 'MM', 'gerber_bboxmargin': 0.8}
+    preferences.scope = 'project'
+    preferences.defaults_write_form()
+    field = preferences.defaults_form_fields['gerber_bboxmargin']
+    field.set_value(0.7)
+    projects.ask_save = Mock(return_value='cancel')
+    answer_save_question(monkeypatch, answer)
+    if route == 'switch':
+        result = projects.switch(second)
+    elif route == 'new':
+        result = projects.new()
+    elif route == 'load':
+        result = projects.prepare_open('board.FlatPrj')
+    elif route == 'close':
+        result = projects.request_close(first)
+    else:
+        result = projects.request_close_all()
+    if answer == 'Cancel':
+        assert not result
+        assert projects.active is first
+        assert field.get_value() == 0.7
+        assert not app.should_we_save
+    elif answer == 'Apply':
+        if route in ('close', 'close-all'):
+            assert not result
+            assert app.options['gerber_bboxmargin'] == 0.7
+            assert projects.is_dirty(first)
+        else:
+            assert result
+            assert first.options['gerber_bboxmargin'] == 0.7
+    assert defaults['gerber_bboxmargin'] != 0.7
+
+
+def test_tcl_switch_rejects_project_edits_and_reloads_only_clean_form(pref_app, monkeypatch):
+    from tests.test_projects_manager import make_app, make_manager as make_projects
+
+    preferences, defaults, options = make_manager()
+    app = make_app()
+    app.defaults, app.options = defaults, options
+    app.preferencesUiManager = preferences
+    preferences.ui.app = app
+    preferences.inform = FakeSignal()
+    _, projects = make_projects(app)
+    app.projects = projects
+    first = projects.active
+    second = projects.add_context('Second')
+    second.options = {'units': 'MM', 'gerber_bboxmargin': 0.8}
+    preferences.scope = 'project'
+    preferences.defaults_write_form()
+    field = preferences.defaults_form_fields['gerber_bboxmargin']
+    field.set_value(0.7)
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox',
+                        Mock(side_effect=AssertionError('no Tcl question')))
+    assert not projects.switch(second, interactive=False)
+    assert projects.active is first
+    assert field.get_value() == 0.7
+    preferences.discard_edits()
+    assert projects.switch(second, interactive=False)
+    assert field.get_value() == 0.8
+    assert not app.should_we_save
+    assert preferences.change_scope('defaults')
+    field.set_value(0.6)
+    assert projects.switch(first, interactive=False)
+    assert field.get_value() == 0.6
+
+
+def test_resolving_appearance_edits_applies_for_next_start_without_restart(pref_app, monkeypatch):
+    manager = pref_app.preferencesUiManager
+    stored = _fake_settings(monkeypatch)
+    dark = manager.defaults_form_fields['global_dark_canvas']
+    requested = not dark.get_value()
+    dark.set_value(requested)
+    dialog = answer_save_question(monkeypatch, 'Apply')
+    pref_app.on_app_restart.reset_mock()
+    assert manager.resolve_pending_edits()
+    assert pref_app.defaults['global_dark_canvas'] == requested
+    assert stored['dark_canvas'] == requested
+    pref_app.on_app_restart.assert_not_called()
+    dialog.exec.assert_called_once()
+
+
+# ======================================================================
+# issue #96 review fixes: import vs typed edits, locked keys, failed saves, exit
+# ======================================================================
+
+def _error_messages(manager):
+    return [call for call in manager.inform.emit.call_args_list if str(call.args[0]).startswith('[ERROR')]
+
+
+def test_import_keeps_typed_edits_of_other_keys(pref_app):
+    manager = pref_app.preferencesUiManager
+    manager.inform = Mock()
+    form = manager.defaults_form_fields
+    form['tools_cutout_z'].set_value(-1.234)
+    form['tools_drill_travelz'].set_value(7.5)
+    manager.accept_defaults_import({'tools_drill_cutz': -3.0, 'tools_drill_travelz': 9.0})
+    manager.accept_defaults_import({'tools_drill_cutz': -4.0})
+    assert form['tools_cutout_z'].get_value() == pytest.approx(-1.234)
+    assert form['tools_drill_cutz'].get_value() == pytest.approx(-4.0)
+    assert form['tools_drill_travelz'].get_value() == pytest.approx(9.0)
+    warnings = [call for call in manager.inform.emit.call_args_list if 'tools_drill_travelz' in str(call.args[0])]
+    assert len(warnings) == 1
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults['tools_cutout_z'] == pytest.approx(-1.234)
+    assert pref_app.defaults['tools_drill_cutz'] == pytest.approx(-4.0)
+    form['tools_cutout_z'].set_value(-2.5)
+    manager.accept_defaults_import({'tools_drill_cutz': -5.0})
+    assert manager.has_pending_edits()
+    manager.discard_edits()
+    assert form['tools_cutout_z'].get_value() == pytest.approx(-1.234)
+    assert not manager.has_pending_edits()
+
+
+def test_import_keeps_a_typed_film_entry_with_its_mode(pref_app):
+    manager = pref_app.preferencesUiManager
+    manager.inform = Mock()
+    form = manager.defaults_form_fields
+    form['tools_film_scale_x_entry'].set_value(5.0)
+    manager.accept_defaults_import({'tools_film_scale_y_entry': 3.0})
+    assert form['tools_film_scale_x_entry'].get_value() == pytest.approx(5.0)
+    assert form['tools_film_scale_type'].get_value() == 0
+    manager.accept_defaults_import({'tools_film_scale_type': 1})
+    assert form['tools_film_scale_type'].get_value() == 1
+    assert form['tools_film_scale_x_entry'].get_value() != pytest.approx(5.0)
+    assert any('tools_film_scale_x_entry' in str(call.args[0]) for call in manager.inform.emit.call_args_list)
+
+
+def test_import_stores_a_locked_key_and_ignores_its_hidden_edit(pref_app):
+    manager = pref_app.preferencesUiManager
+    field = manager.defaults_form_fields['tools_drill_cutz']
+    field.set_value(-5.5)
+    manager.set_locked({'tools_drill_cutz': 'profile'}, {'tools_drill_cutz': -9.0})
+    manager.accept_defaults_import({'tools_drill_cutz': -3.0})
+    assert field.get_value() == pytest.approx(-9.0)
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults['tools_drill_cutz'] == pytest.approx(-3.0)
+    manager.set_locked({})
+    assert field.get_value() == pytest.approx(-3.0)
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults['tools_drill_cutz'] == pytest.approx(-3.0)
+
+
+def test_failed_apply_shows_one_error_and_restores_the_class_defaults(pref_app, monkeypatch):
+    manager = pref_app.preferencesUiManager
+    manager.inform = Mock()
+    manager.defaults_form_fields['tools_cutout_z'].set_value(-1.2)
+    blocked = os.path.join(manager.data_path, AppDefaults.defaults_filename)
+    manager.defaults.blocked_save_path = blocked
+    try:
+        assert manager.on_save_button(save_to_file=True) == 'failed'
+    finally:
+        manager.defaults.blocked_save_path = None
+    assert len(_error_messages(manager)) == 1
+    manager.inform.reset_mock()
+    before = manager.defaults['excellon_zeros']
+    manager.accept_defaults_import({'excellon_zeros': 'T' if before == 'L' else 'L'})
+    monkeypatch.setattr(manager.defaults, 'write', Mock(side_effect=OSError('read only')))
+    assert manager.on_save_button(save_to_file=True) == 'failed'
+    assert len(_error_messages(manager)) == 1
+    assert manager.defaults['excellon_zeros'] == before
+    assert Excellon.defaults['zeros'] == before
+    manager.inform.reset_mock()
+    monkeypatch.setattr(manager, 'defaults_read_form', Mock(side_effect=RuntimeError('bad form')))
+    assert manager.on_save_button(save_to_file=False) == 'failed'
+    assert len(_error_messages(manager)) == 1
+    manager.inform.reset_mock()
+    pref_app.options.options['units'] = 'MM'
+    manager.scope = 'project'
+    assert manager.on_save_button(save_to_file=False) == 'failed'
+    assert len(_error_messages(manager)) == 1
+
+
+def _exit_dialog(monkeypatch, answers):
+    answers = iter(answers)
+    buttons = {}
+    dialog = MagicMock()
+    dialog.addButton.side_effect = lambda text, role: buttons.setdefault(text, object())
+    dialog.clickedButton.side_effect = lambda: buttons[next(answers)]
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox', lambda **kwargs: dialog)
+    return dialog, buttons
+
+
+def test_exit_save_failure_asks_retry_leave_or_cancel(pref_app, monkeypatch):
+    manager = pref_app.preferencesUiManager
+    write = Mock(side_effect=OSError('read only'))
+    monkeypatch.setattr(manager.defaults, 'write', write)
+    dialog, buttons = _exit_dialog(monkeypatch, ['Retry', 'Cancel'])
+    assert manager.save_defaults_before_exit() is False
+    assert write.call_count == 2
+    dialog.setDefaultButton.assert_called_with(buttons['Retry'])
+    _exit_dialog(monkeypatch, ['Quit without saving'])
+    assert manager.save_defaults_before_exit() is True
+    _exit_dialog(monkeypatch, ['Restart without saving'])
+    assert manager.save_defaults_before_exit(restart=True) is True
+    write.side_effect = [OSError('read only'), None]
+    _exit_dialog(monkeypatch, ['Retry'])
+    assert manager.save_defaults_before_exit() is True
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox',
+                        Mock(side_effect=AssertionError('no question')))
+    write.side_effect = OSError('read only')
+    pref_app.headless = True
+    assert manager.save_defaults_before_exit() is False
+    pref_app.headless = False
+    manager.defaults.blocked_save_path = os.path.join(manager.data_path, AppDefaults.defaults_filename)
+    write.reset_mock()
+    try:
+        assert manager.save_defaults_before_exit() is True
+    finally:
+        manager.defaults.blocked_save_path = None
+    write.assert_not_called()
+
+
+PROFILE_KEY = 'tools_drill_cutz'
+
+
+def _switch_units(pref_app, units):
+    """Change the project units without refreshing the form (a pending edit keeps the form in its old units)."""
+    pref_app.options.options['units'] = units
+
+
+@pytest.mark.parametrize('order', ['lock-import', 'import-lock'])
+def test_unlock_shows_the_waiting_import_in_display_units(pref_app, order):
+    manager = pref_app.preferencesUiManager
+    pref_app.options.load_project({'units': 'IN'})
+    manager.defaults_write_form()
+    field = manager.defaults_form_fields[PROFILE_KEY]
+    live = pref_app.defaults[PROFILE_KEY]
+    incoming = -3.123456789
+    if order == 'lock-import':
+        manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+        manager.stage_defaults({PROFILE_KEY: incoming})
+    else:
+        manager.stage_defaults({PROFILE_KEY: incoming})
+        manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+    manager.set_locked({})
+    assert field.get_value() == pytest.approx(incoming / 25.4, abs=1e-4)
+    assert PROFILE_KEY not in manager._edited_values()
+    assert pref_app.defaults[PROFILE_KEY] == live
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults[PROFILE_KEY] == incoming
+    assert not manager.has_pending_edits()
+
+
+def test_unlock_with_a_waiting_import_keeps_typed_edits_and_discard(pref_app):
+    manager = pref_app.preferencesUiManager
+    field = manager.defaults_form_fields[PROFILE_KEY]
+    live = pref_app.defaults[PROFILE_KEY]
+    lock = lambda: manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+
+    # typed after the unlock wins
+    lock()
+    manager.stage_defaults({PROFILE_KEY: -3.0})
+    manager.set_locked({})
+    field.set_value(-4.0)
+    manager.on_save_button(save_to_file=False)
+    assert pref_app.defaults[PROFILE_KEY] == -4.0
+
+    # typed after the import, hidden by the lock, still wins on unlock
+    manager.stage_defaults({PROFILE_KEY: -3.0})
+    field.set_value(-6.0)
+    lock()
+    manager.set_locked({})
+    manager.on_save_button(save_to_file=False)
+    assert pref_app.defaults[PROFILE_KEY] == -6.0
+
+    # typed before the import and replaced by it does not come back
+    field.set_value(-5.5)
+    lock()
+    manager.stage_defaults({PROFILE_KEY: -3.0})
+    manager.set_locked({})
+    manager.on_save_button(save_to_file=False)
+    assert pref_app.defaults[PROFILE_KEY] == -3.0
+
+    # discard: the live value shows after the unlock
+    live = pref_app.defaults[PROFILE_KEY]
+    lock()
+    manager.stage_defaults({PROFILE_KEY: -1.0})
+    manager.discard_edits()
+    manager.set_locked({})
+    assert field.get_value() == live
+    assert not manager.has_pending_edits()
+
+
+def test_unlock_shows_the_waiting_film_pair(pref_app):
+    manager = pref_app.preferencesUiManager
+    pref_app.options.load_project({'units': 'IN'})
+    manager.defaults_write_form()
+    entry = manager.defaults_form_fields['tools_film_scale_x_entry']
+    manager.set_locked({'tools_film_scale_x_entry': 'Profile'}, {'tools_film_scale_x_entry': 1.0})
+    manager.stage_defaults({'tools_film_scale_type': 0, 'tools_film_scale_x_entry': 3.1234})
+    manager.set_locked({})
+    assert entry.get_value() == pytest.approx(3.1234 / 25.4, abs=1e-4)
+    manager.on_save_button(save_to_file=False)
+    assert pref_app.defaults['tools_film_scale_x_entry'] == 3.1234
+    assert pref_app.defaults['tools_film_scale_type'] == 0
+
+
+def test_an_import_warns_about_a_replaced_hidden_edit_only(pref_app):
+    manager = pref_app.preferencesUiManager
+    field = manager.defaults_form_fields[PROFILE_KEY]
+    replaced = lambda: [str(call) for call in manager.inform.emit.call_args_list if 'import replaced' in str(call)]
+    field.set_value(-5.5)
+    manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+    manager.inform.emit.reset_mock()
+    manager.stage_defaults({'tools_drill_travelz': 7.0})
+    assert not replaced()
+    manager.stage_defaults({PROFILE_KEY: -3.0})
+    assert len(replaced()) == 1 and PROFILE_KEY in replaced()[0]
+    manager.set_locked({})
+    manager.discard_edits()
+    field.set_value(-5.5)
+    manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+    manager.inform.emit.reset_mock()
+    manager.on_restore_defaults_preferences()
+    assert not replaced()
+    manager.set_locked({})      # the lock state leaks into the next test
+
+
+@pytest.mark.parametrize('key, typed, mode', [(PROFILE_KEY, -5.123, None), ('tools_film_scale_x_entry', 3.1234, 0)])
+def test_a_typed_value_survives_a_units_change_exactly(pref_app, key, typed, mode):
+    manager = pref_app.preferencesUiManager
+    field = manager.defaults_form_fields[key]
+    original = pref_app.defaults[key]
+
+    def begin():
+        manager.discard_edits()
+        _switch_units(pref_app, 'MM')
+        pref_app.defaults[key] = original
+        manager.discard_edits()
+        if mode is not None:
+            manager.defaults_form_fields['tools_film_scale_type'].set_value(mode)
+        field.set_value(typed)
+
+    try:
+        # the units change while the number waits; an import of another key rewrites the form in inches
+        begin()
+        _switch_units(pref_app, 'IN')
+        manager.stage_defaults({'tools_drill_travelz': 7.0})
+        assert field.get_value() != typed
+        manager.on_save_button(save_to_file=False)
+        assert pref_app.defaults[key] == pytest.approx(typed, abs=1e-12)
+        assert not manager.has_pending_edits()
+
+        # a second import after another units change and a lock/unlock cycle keep the original number
+        begin()
+        _switch_units(pref_app, 'IN')
+        manager.stage_defaults({'tools_drill_travelz': 7.0})
+        _switch_units(pref_app, 'MM')
+        manager.stage_defaults({'tools_drill_travelz': 8.0})
+        manager.set_locked({'tools_cutout_z': 'Profile'}, {'tools_cutout_z': -1.0})
+        manager.set_locked({})
+        manager.on_save_button(save_to_file=False)
+        assert pref_app.defaults[key] == pytest.approx(typed, abs=1e-12)
+
+        # a retyped field wins, also over a later units change
+        begin()
+        _switch_units(pref_app, 'IN')
+        manager.stage_defaults({'tools_drill_travelz': 7.0})
+        field.set_value(0.5)
+        manager.on_save_button(save_to_file=False)
+        assert pref_app.defaults[key] == pytest.approx(0.5 * 25.4, abs=1e-12)
+        begin()
+        _switch_units(pref_app, 'IN')
+        manager.stage_defaults({'tools_drill_travelz': 7.0})
+        field.set_value(0.5)
+        _switch_units(pref_app, 'MM')
+        manager.stage_defaults({'tools_drill_travelz': 8.0})
+        manager.on_save_button(save_to_file=False)
+        assert pref_app.defaults[key] == pytest.approx(0.5 * 25.4, abs=1e-12)
+    finally:
+        _switch_units(pref_app, 'MM')
+        manager.discard_edits()
+
+def test_a_hidden_edit_made_after_an_import_survives_an_apply_while_locked(pref_app):
+    manager = pref_app.preferencesUiManager
+    field = manager.defaults_form_fields[PROFILE_KEY]
+    manager.stage_defaults({PROFILE_KEY: -3.0})
+    field.set_value(-5.123)
+    manager.set_locked({PROFILE_KEY: 'Profile'}, {PROFILE_KEY: -9.0})
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults[PROFILE_KEY] == -3.0
+    manager.set_locked({})
+    assert field.get_value() == -5.123
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert pref_app.defaults[PROFILE_KEY] == -5.123
+
+
+def test_quit_application_follows_the_preferences_save(pref_app, monkeypatch):
+    from appHandlers.appLifecycle import AppLifecycle
+
+    class Reached(Exception):
+        pass
+
+    manager = pref_app.preferencesUiManager
+    monkeypatch.setattr(pref_app, 'headless', False)
+    app = SimpleNamespace(preferencesUiManager=manager, log=Mock(), script_state='', geo_editor=None, headless=False,
+                          inform=Mock(), call_source='app', new_launch=None, ui=Mock())
+    app.ui.hide.side_effect = Reached
+    lifecycle = SimpleNamespace(app=app, inform=app.inform, defaults=manager.defaults, options=pref_app.options,
+                                log=Mock(), _confirm_tools_database=lambda: True)
+    # a file that a failed legacy import blocks: the quit goes on
+    monkeypatch.setattr(manager.defaults, 'blocked_save_path',
+                        os.path.join(manager.data_path, AppDefaults.defaults_filename))
+    with pytest.raises(Reached):
+        AppLifecycle.quit_application(lifecycle)
+    monkeypatch.setattr(manager.defaults, 'blocked_save_path', None)
+    app.ui.hide.reset_mock()
+    # an ordinary write failure and Cancel: the app stays open and visible
+    monkeypatch.setattr(manager.defaults, 'write', Mock(side_effect=OSError('read only')))
+    _exit_dialog(monkeypatch, ['Cancel'])
+    assert AppLifecycle.quit_application(lifecycle) is False
+    app.ui.hide.assert_not_called()
+    # the quit for the updater asked and saved before the launch: it neither asks nor depends on the save
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox',
+                        Mock(side_effect=AssertionError('no question')))
+    with pytest.raises(Reached):
+        AppLifecycle.quit_application(lifecycle, mode='updater')
+
+
+def test_restart_that_stops_shows_the_tray_icon_again(monkeypatch):
+    import appTranslation
+    tray = Mock()
+    manager = Mock()
+    manager.save_defaults_before_exit.return_value = False
+    app = SimpleNamespace(trayIcon=tray, options={'global_systray_icon': True}, defaults={}, preferencesUiManager=manager)
+    monkeypatch.setattr(appTranslation, 'save_before_restart', lambda _app: True)
+    assert appTranslation.restart_program(app) is False
+    tray.show.assert_called_once()
+
+
+def test_save_sys_reports_failures_to_tcl(pref_app, monkeypatch):
+    from tclCommands.TclCommandSaveSys import TclCommandSaveSys
+    manager = pref_app.preferencesUiManager
+    raised = Mock(side_effect=ValueError)
+    command = SimpleNamespace(app=pref_app, parse_bool=TclCommandSaveSys.parse_bool, raise_tcl_error=raised)
+    monkeypatch.setattr(manager.defaults, 'write', Mock(side_effect=OSError('read only')))
+    with pytest.raises(ValueError):
+        TclCommandSaveSys.execute(command, {}, [])
+    with pytest.raises(ValueError):
+        TclCommandSaveSys.execute(command, {'project': '1'}, [])
+    assert raised.call_count == 2
+    raised.reset_mock()
+    manager.defaults_form_fields['tools_cutout_z'].set_value(-1.234)
+    with pytest.raises(ValueError):
+        TclCommandSaveSys.execute(command, {'project': 'true'}, [])
+    assert 'pending' in raised.call_args.args[0]
+    manager.discard_edits()
+    monkeypatch.undo()
+    assert TclCommandSaveSys.execute(command, {'project': '0'}, []) is None

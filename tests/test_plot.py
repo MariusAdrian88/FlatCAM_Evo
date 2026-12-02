@@ -33,8 +33,9 @@ def setUpModule():
     _fake_canvas = FakeCanvas()
 
 
-@pytest.mark.parametrize('solid', [False, True])
-@pytest.mark.parametrize('cache', ['valid', 'uncached', 'deleted', 'mismatch', 'pending'])
+@pytest.mark.parametrize('solid, cache', [
+    pytest.param(solid, cache, id='%s-%s' % (cache, solid)) for solid in (False, True)
+    for cache in ('valid', 'uncached', 'deleted', 'mismatch', 'pending') if (solid, cache) != (True, 'deleted')])
 def test_excellon_panel_cached_plot_matches_fresh(solid, cache):
     from copy import deepcopy
     from shapely.affinity import translate

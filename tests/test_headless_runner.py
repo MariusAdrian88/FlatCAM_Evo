@@ -172,6 +172,7 @@ def _native_interrupt_child():
     app = _gui_script_app()
     app.shell.app = app
     app.abort_flag = False
+    app.preferencesUiManager = Mock(resolve_pending_edits=Mock(return_value=True))
     app.cleanup = Mock()
     app.headless = False
     app.collection = object()

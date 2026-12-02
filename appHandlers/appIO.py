@@ -49,7 +49,6 @@ except ImportError:
 from datetime import datetime
 
 from appCommon.Common import LoudDict
-from appCommon.DataPath import is_portable
 from appCommon.ProjectFile import load_project_file, save_project_file
 
 from vispy.gloo.util import _screenshot
@@ -1023,6 +1022,8 @@ class appIO(QtCore.QObject):
         :return: None
         """
 
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return
         self.log.debug("on_file_open_project()")
 
         _filter_ = "FlatCAM Project (*.FlatPrj);;All Files (*.*)"
@@ -1663,6 +1664,8 @@ class appIO(QtCore.QObject):
         :return:            None
         """
 
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=cli is None):
+            return 'fail'
         self.log.debug("on_file_new_project()")
 
         pending = getattr(self.app, 'script_pending_work', [])
@@ -1685,6 +1688,10 @@ class appIO(QtCore.QObject):
             return 'fail'
 
         # The reset is now committed. Only this project's history is no longer replayable.
+        projects = self.app.projects
+        if projects is not None:
+            projects.active.settings_changed = False
+        self.app.settings_changed = False
         photocarve = getattr(self.app, 'photocarve_tool', None)
         if photocarve is not None:
             photocarve.on_project_reset()
@@ -2071,6 +2078,9 @@ class appIO(QtCore.QObject):
         else:
             self.app.file_opened.emit("project", filename)
         self.app.file_saved.emit("project", filename)
+
+        if make_copy and was_dirty:
+            self.app.should_we_save = True
 
         if not make_copy:
             self.app.project_filename = filename
@@ -2586,24 +2596,16 @@ class appIO(QtCore.QObject):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
             return
 
-        # Load in the options from the chosen file. The application settings go into the defaults; the active project
-        # keeps its units and its objects, and the file values are normalized from their own units. An unreadable or
-        # malformed file leaves the pending form edits untouched.
-        had_draft = self.app.preferencesUiManager.has_pending_edits()
-        if not self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True,
-                                 keep_project_units=True):
+        # Build a sparse canonical-MM draft. Open Preferences waits for acceptance; a closed window saves now.
+        # The active project is untouched. An unreadable or malformed file leaves the pending form edits untouched.
+        draft = self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults,
+                                  include_app_keys=True, keep_project_units=True)
+        if draft is False:
             return
-        # The portable choice belongs to this computer, not to the file: the next Save must not switch the folder.
-        self.app.defaults['global_portable'] = is_portable()
-        self.app.defaults.current_defaults['global_portable'] = is_portable()
-        self.app.preferencesUiManager.defaults_write_form()
-
-        self.app.preferencesUiManager.on_preferences_edited()
+        if self.app.preferencesUiManager.accept_defaults_import(draft) != 'ok':
+            return
         message = '%s: %s' % (_("Imported Defaults from"), filename)
-        if had_draft:
-            self.inform.emit('[WARNING] %s. %s' % (message, _("The unsaved Preferences edits were discarded by the import.")))
-        else:
-            self.inform.emit('[success] %s' % message)
+        self.inform.emit('[success] %s' % message)
 
     def on_export_preferences(self):
         """
@@ -4022,6 +4024,11 @@ class appIO(QtCore.QObject):
             self.project_load_done.emit(False, '', [])
 
     def _open_project(self, filename, run_from_arg, plot, cli, from_tcl):
+        if not self.app.preferencesUiManager.resolve_pending_edits(
+                interactive=self._is_interactive(cli, from_tcl)):
+            self.last_load_error = _('Project load cancelled by pending Preferences edits.')
+            self.project_load_done.emit(False, str(filename), [])
+            return
         project_filename = str(filename)
 
         self.log.debug("Opening project: " + project_filename)
@@ -4131,6 +4138,7 @@ class appIO(QtCore.QObject):
                 show_units(label, units)
             self.inform.emit('[WARNING_NOTCL] %s: %s' % (_("The units of the project are now used"), units))
             refresh_unit_views(self.app)
+        self.app.preferencesUiManager.project_changed()
 
     def _restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot):
         """
@@ -4140,6 +4148,8 @@ class appIO(QtCore.QObject):
                     self._load_reason ('' if the user declined).
         """
         interactive = self._is_interactive(cli, from_tcl)
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=interactive):
+            return self._fail(_('Project load cancelled by pending Preferences edits.'))
         if getattr(getattr(self.app, 'geo_editor', None), '_source_save_pending', False) is True:
             self.inform.emit('[WARNING_NOTCL] %s' % _("Geometry save is running. Wait until it ends."))
             return self._fail('')
@@ -4585,11 +4595,20 @@ class appIO(QtCore.QObject):
             return 'fail'
 
     def on_file_save_defaults(self):
-        """
-        Callback for menu item File->Save Defaults. Saves application default options
-        from the preferences manager to the EVO preferences file.
-
-        :return: None
-        """
-        self.app.defaults.store_from_options(self.app.options)
-        self.app.preferencesUiManager.save_defaults()
+        """Use project settings as Preferences only after explicit confirmation."""
+        manager = self.app.preferencesUiManager
+        if manager.has_pending_edits():
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                "Apply or discard pending Preferences edits before using project settings."))
+            return False
+        msgbox = FCMessageBox(parent=self.app.ui)
+        msgbox.setWindowTitle(_("Use project settings as Preferences"))
+        msgbox.setText(_("Replace Preferences with the current project settings?"))
+        msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
+        bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
+        msgbox.setDefaultButton(bt_no)
+        msgbox.exec()
+        if msgbox.clickedButton() != bt_yes:
+            return False
+        return manager.use_project_settings()

@@ -26,6 +26,7 @@ class ProjectContext:
         # None means: copy the project keys from the application defaults when the project becomes active
         self.options = None
         self.should_we_save = False
+        self.settings_changed = False
         # the canvas view rectangle when the project was last active
         self.view_rect = None
         # the Undo / Redo history (appHandlers.appHistory.HistoryManager); made by ProjectManager

@@ -27,7 +27,7 @@ class TclCommandSaveSys(TclCommandSignaled):
     # Dictionary of types from Tcl command, needs to be ordered.
     # For options like -optionname value
     option_types = collections.OrderedDict([
-
+        ('project', str),
     ])
 
     # array of mandatory options for current Tcl command: required = {'name','outname'}
@@ -36,8 +36,10 @@ class TclCommandSaveSys(TclCommandSignaled):
     # structured help for current command, args needs to be ordered
     help = {
         'main': "Saves the FlatCAM system parameters to defaults file.",
-        'args': collections.OrderedDict([]),
-        'examples': ['save_sys']
+        'args': collections.OrderedDict([
+            ('project', 'Set to 1 to copy current project settings to Preferences before saving.')
+        ]),
+        'examples': ['save_sys', 'save_sys -project 1']
     }
 
     def execute(self, args, unnamed_args):
@@ -50,6 +52,20 @@ class TclCommandSaveSys(TclCommandSignaled):
         :return: None or exception
         """
 
-        # as File -> Save Defaults: set_sys of a project key (units, tools_mill_*, ...) changes only the options
-        self.app.defaults.store_from_options(self.app.options)
-        return self.app.preferencesUiManager.save_defaults()
+        manager = self.app.preferencesUiManager
+        value = args.get('project')
+        if value is not None and self.parse_bool(value):
+            if manager.has_pending_edits():
+                self.raise_tcl_error('Apply or discard the pending Preferences edits before using the project '
+                                     'settings as Preferences.')
+                return 'fail'
+            result = manager.use_project_settings()
+            if result is False:
+                self.raise_tcl_error('Could not save the project settings as Preferences.')
+                return 'fail'
+            return result
+        result = manager.save_defaults()
+        if result is False:
+            self.raise_tcl_error('Could not save the Preferences.')
+            return 'fail'
+        return result

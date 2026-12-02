@@ -368,6 +368,8 @@ class ToolEtchCompensation(AppTool):
 
     def store_values(self, values):
         """Keep the values used for the session."""
+        before = {key: self.app.options.get(key) for key in (
+            'tools_etch_thickness', 'tools_etch_ratio', 'tools_etch_etchant', 'tools_etch_factor', 'tools_etch_offset')}
         self.app.options["tools_etch_thickness"] = values['thickness']
         self.app.options["tools_etch_ratio"] = values['mode']
         self.app.options["tools_etch_etchant"] = values['etchant']
@@ -375,6 +377,9 @@ class ToolEtchCompensation(AppTool):
             self.app.options["tools_etch_factor"] = values['factor']
         if values['offset_um'] is not None:
             self.app.options["tools_etch_offset"] = values['offset_um']
+        projects = self.app.projects
+        if projects is not None and any(self.app.options.get(key) != value for key, value in before.items()):
+            projects.mark_settings_changed()
 
     # ------------------------------------------------------------------------------------------------------------
     # the preview (GUI thread)

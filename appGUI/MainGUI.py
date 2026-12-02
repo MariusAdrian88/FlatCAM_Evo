@@ -439,7 +439,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # Save Defaults
         self.menufilesavedefaults = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/defaults.png'),
-            '%s\t%s' % (_('Save Preferences'), ''), self)
+            '%s\t%s' % (_('Use project settings as Preferences'), ''), self)
         self.menufile_backup.addAction(self.menufilesavedefaults)
 
         # Separator

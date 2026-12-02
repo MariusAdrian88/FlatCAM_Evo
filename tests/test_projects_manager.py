@@ -31,11 +31,13 @@ def make_app(collection=None):
     return SimpleNamespace(
         collection=collection or FakeCollection(), defaults=defaults,
         options=AppOptions(version='test', baseline=defaults, defaults=defaults), project_filename=None,
-        should_we_save=False, all_objects_list=[], inform=Mock(), log=Mock(),
-        ui=SimpleNamespace(set_ui_title=Mock()),
+        should_we_save=False, settings_changed=False, projects=None, all_objects_list=[], inform=Mock(), log=Mock(),
+        ui=SimpleNamespace(set_ui_title=Mock()), headless=False,
+        preferencesUiManager=SimpleNamespace(resolve_pending_edits=Mock(return_value=True), project_changed=Mock(),
+                                             has_pending_edits=lambda: False, defaults_write_form=Mock()),
         proc_container=SimpleNamespace(get_procs_count=Mock(return_value=0)),
         workers=SimpleNamespace(pending_count=Mock(return_value=0)), call_source='app',
-        save_in_progress=False, app_obj=SimpleNamespace(load_batches=set()), plotcanvas=None,
+        save_in_progress=False, project_save_pending=False, app_obj=SimpleNamespace(load_batches=set()), plotcanvas=None,
         keep_sender_on_reset=None, grbl_sender_tool=None, decide_machine_on_reset=Mock(return_value='replace'))
 
 
@@ -160,6 +162,136 @@ class TestProjectManagerLifecycle(unittest.TestCase):
         self.assertFalse(manager.close(manager.active))
         self.assertTrue(manager.close(manager.active, force=True))
 
+    def test_empty_settings_project_requires_save_before_close(self):
+        app, manager = make_manager()
+        ctx = manager.active
+        manager.mark_settings_changed()
+        self.assertTrue(manager.is_dirty(ctx))
+        self.assertFalse(manager.close(ctx))
+        manager.ask_save = Mock(return_value='cancel')
+        self.assertFalse(manager.request_close(ctx))
+        manager.ask_save = Mock(return_value='yes')
+        manager.ask_save_path = Mock(return_value='settings.FlatPrj')
+        app.f_handlers = SimpleNamespace(save_project_checked=Mock(return_value=False))
+        self.assertFalse(manager.request_close(ctx))
+        self.assertTrue(manager.is_dirty(ctx))
+        app.f_handlers.save_project_checked.return_value = True
+        self.assertTrue(manager.save_context(ctx))
+        self.assertFalse(manager.is_dirty(ctx))
+        self.assertTrue(ctx.settings_changed)
+        self.assertTrue(manager.request_close(ctx))
+
+    def test_tool_settings_changes_dirty_empty_project_only_when_changed(self):
+        from appPlugins.ToolEtchCompensation.EtchCompensation import ToolEtchCompensation
+        from appPlugins.ToolFollow.Follow import ToolFollow
+        from appPlugins.ToolPhotoCarve.PhotoCarve import ToolPhotoCarve
+        from appPlugins.ToolLevelling.Levelling import ToolLevelling
+
+        cases = (
+            (ToolEtchCompensation.store_values, {'thickness': 35, 'mode': 'factor', 'etchant': 'cucl2',
+                                               'factor': 2, 'offset_um': 0}),
+            (ToolFollow.store_values, {'simplify': True, 'tolerance': 0.1, 'union': False, 'merge': False,
+                                      'dia_mode': 'default', 'select': 'all', 'area_shape': 'square'}),
+            (ToolPhotoCarve.form_to_storage, None),
+            (ToolLevelling.persist_probe_preference, 'tools_al_plot_points'),
+            (ToolLevelling.persist_probe_preference, 'tools_al_avoid_exc_holes'),
+        )
+        for writer, values in cases:
+            with self.subTest(writer=writer.__qualname__, values=values):
+                app, manager = make_manager()
+                app.projects = manager
+                tool = SimpleNamespace(app=app, form_values=lambda: {'tools_photocarve_depth': 0.2})
+                args = (values, True) if isinstance(values, str) else (() if values is None else (values,))
+                writer(tool, *args)
+                self.assertTrue(manager.is_dirty(manager.active))
+                app.should_we_save = False
+                writer(tool, *args)
+                self.assertFalse(manager.is_dirty(manager.active))
+
+    def test_tcl_project_setting_changes_require_save_but_application_settings_do_not(self):
+        from tclCommands.TclCommandSetSys import TclCommandSetSys
+
+        app, manager = make_manager()
+        app.projects = manager
+        app.defaults = SimpleNamespace(propagate_defaults=lambda: None)
+        app.options['tools_mill_cutz'] = -1.0
+        command = TclCommandSetSys(app)
+        command.execute({'name': 'tools_mill_cutz', 'value': '-2'}, [])
+        self.assertTrue(manager.is_dirty(manager.active))
+        app.should_we_save = False
+        command.execute({'name': 'tools_mill_cutz', 'value': '-2'}, [])
+        self.assertFalse(manager.is_dirty(manager.active))
+        command.execute({'name': 'global_gridx', 'value': '2'}, [])
+        self.assertFalse(manager.is_dirty(manager.active))
+
+    def test_update_refuses_unsaved_settings_in_inactive_project(self):
+        from appMain import App
+
+        app, manager = make_manager()
+        app.projects = manager
+        manager.mark_settings_changed()
+        manager.new()
+        self.assertFalse(app.should_we_save)
+        self.assertFalse(App._updater_shutdown_preflight(app))
+
+    def test_exit_without_manager_asks_about_empty_settings_project(self):
+        from appHandlers.appLifecycle import AppLifecycle
+
+        app = make_app()
+        app.settings_changed = True
+        app.should_we_save = True
+        app.resource_location = 'assets/resources'
+        app.ui = QtWidgets.QWidget()
+        lifecycle = AppLifecycle(app)
+        lifecycle.quit_application = Mock()
+        cancel = object()
+        with patch('appHandlers.appLifecycle.FCMessageBox') as box:
+            box.return_value.addButton.side_effect = [object(), object(), cancel]
+            box.return_value.clickedButton.return_value = cancel
+            lifecycle.final_save()
+        lifecycle.quit_application.assert_not_called()
+        app.ui.close()
+
+    def test_synchronous_save_keeps_changes_made_while_writing(self):
+        app, manager = make_manager()
+        manager.mark_settings_changed()
+        manager.ask_save_path = Mock(return_value='settings.FlatPrj')
+
+        def save(path, silent):
+            manager.mark_settings_changed()
+            return True
+
+        app.f_handlers = SimpleNamespace(save_project_checked=save)
+        manager.ask_save = Mock(return_value='yes')
+        self.assertFalse(manager.request_close(manager.active))
+        self.assertTrue(manager.is_dirty(manager.active))
+
+    def test_empty_settings_project_close_all_quit_and_restart_answers(self):
+        from appHandlers.appLifecycle import AppLifecycle
+        from appTranslation import save_before_restart
+
+        for action in ('close_all', 'quit', 'restart'):
+            for answer, saved, allowed in (('yes', True, True), ('no', True, True),
+                                           ('cancel', True, False), ('yes', False, False)):
+                with self.subTest(action=action, answer=answer, saved=saved):
+                    app, manager = make_manager()
+                    app.projects = manager
+                    manager.mark_settings_changed()
+                    manager.ask_save = Mock(return_value=answer)
+                    manager.ask_save_path = Mock(return_value='settings.FlatPrj')
+                    app.f_handlers = SimpleNamespace(save_project_checked=Mock(return_value=saved))
+                    if action == 'close_all':
+                        self.assertEqual(manager.request_close_all(), allowed)
+                    elif action == 'restart':
+                        self.assertEqual(save_before_restart(app), allowed)
+                    else:
+                        lifecycle = AppLifecycle(app)
+                        lifecycle.quit_application = Mock(return_value=True)
+                        lifecycle.final_save()
+                        self.assertEqual(lifecycle.quit_application.called, allowed)
+                    if not allowed:
+                        self.assertTrue(manager.is_dirty(manager.active))
+
     def test_close_last_project_leaves_one_empty_project(self):
         app, manager = make_manager()
         first = manager.active
@@ -189,6 +321,17 @@ class TestProjectManagerDialogs(unittest.TestCase):
         self.assertTrue(manager.prepare_open(self.path('Board.FlatPrj')))
         self.assertIs(manager.active, first)
         manager.ask_yes_no.assert_called_once()
+
+    def test_prepare_open_preserves_explicit_settings_but_reuses_untouched_project(self):
+        app, manager = make_manager()
+        first = manager.active
+        self.assertTrue(manager.prepare_open(self.path('Board.FlatPrj')))
+        self.assertIs(manager.active, first)
+        manager.mark_settings_changed()
+        # A saved copy can clear the dirty flag without making explicit settings untouched again.
+        app.should_we_save = False
+        self.assertTrue(manager.prepare_open(self.path('Other.FlatPrj')))
+        self.assertIsNot(manager.active, first)
 
     def test_prepare_open_of_an_open_file_no_only_switches(self):
         app, manager = make_manager(make_app(FakeCollection([object()])))
@@ -254,7 +397,8 @@ class TestExitWithProjects(unittest.TestCase):
                                    ask_save=Mock(), save_context=Mock(return_value=True),
                                    switch=Mock(return_value=True), return_to=Mock())
         app = SimpleNamespace(save_in_progress=False, projects=projects, trayIcon=Mock(),
-                              inform=Mock(), log=Mock(), should_we_save=False)
+                              inform=Mock(), log=Mock(), should_we_save=False, headless=False,
+                              preferencesUiManager=SimpleNamespace(resolve_pending_edits=lambda: True))
         lifecycle = AppLifecycle.__new__(AppLifecycle)
         lifecycle.app = app
         lifecycle.inform = app.inform
@@ -350,7 +494,8 @@ class TestProjectRendering(unittest.TestCase):
                 app, manager = make_manager()
                 app.defaults['global_project_caching'] = caching
                 app.setup_default_properties_tab = Mock()
-                app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=lambda: False)
+                app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=lambda: False,
+                    resolve_pending_edits=lambda **kwargs: True, project_changed=Mock())
                 app.init_tools = Mock()
                 app.plotcanvas = SimpleNamespace(redraw=Mock())
                 app.proc_container.new = lambda *args: nullcontext()

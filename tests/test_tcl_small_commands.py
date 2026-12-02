@@ -17,19 +17,22 @@ from tclCommands.TclCommandSetSys import TclCommandSetSys
 def make_set_sys_command():
     defaults = AppDefaults(beta=False)
     options = AppOptions(version='test', baseline=defaults, defaults=defaults)
-    app = SimpleNamespace(defaults=defaults, options=options)
+    app = SimpleNamespace(defaults=defaults, options=options, projects=None,
+                          settings_changed=False, should_we_save=False)
     return SimpleNamespace(app=app, raise_tcl_error=Mock()), defaults, options
 
 
 class TestTclSetSys(unittest.TestCase):
-    def test_save_sys_saves_the_project_key_that_set_sys_changed(self):
+    def test_plain_save_sys_keeps_preferences_when_set_sys_changes_the_project(self):
         command, defaults, options = make_set_sys_command()
+        original = defaults['tools_cutout_z']
         TclCommandSetSys.execute(command, {'name': 'tools_cutout_z', 'value': -2.5}, [])
         written = {}
         command.app.preferencesUiManager = SimpleNamespace(
             save_defaults=lambda: written.update(tools_cutout_z=defaults['tools_cutout_z']))
         TclCommandSaveSys.execute(command, {}, [])
-        self.assertEqual(written, {'tools_cutout_z': -2.5})
+        self.assertEqual(written, {'tools_cutout_z': original})
+        self.assertEqual(options['tools_cutout_z'], -2.5)
 
 # ---- check_rules --------------------------------------------------------------------------------------------------
 def make_check_rules(tmp_objects):
@@ -237,7 +240,8 @@ def make_projects_app():
     def raise_tcl_error(text):
         raise TclError(text)
 
-    return SimpleNamespace(log=Mock(), projects=projects, shell=SimpleNamespace(raise_tcl_error=raise_tcl_error))
+    return SimpleNamespace(log=Mock(), projects=projects, shell=SimpleNamespace(raise_tcl_error=raise_tcl_error),
+                           preferencesUiManager=SimpleNamespace(resolve_pending_edits=lambda **kwargs: True))
 
 
 def test_list_and_select_project():
@@ -246,7 +250,7 @@ def test_list_and_select_project():
     app = make_projects_app()
     assert TclCommandListProjects(app).execute({}, []) == 'Board_A\nBoard_B'
     TclCommandSelectProject(app).execute({'name': 'Board_B'}, [])
-    app.projects.switch.assert_called_once_with(app.projects.get_by_name('Board_B'))
+    app.projects.switch.assert_called_once_with(app.projects.get_by_name('Board_B'), interactive=False)
     app.projects.switch.reset_mock()
     with pytest.raises(TclError):
         TclCommandSelectProject(app).execute({'name': 'Missing'}, [])
@@ -257,10 +261,10 @@ def test_close_project_by_default_and_by_name():
     from tclCommands.TclCommandCloseProject import TclCommandCloseProject
     app = make_projects_app()
     TclCommandCloseProject(app).execute({}, [])
-    app.projects.close.assert_called_once_with(app.projects.active, force=True)
+    app.projects.close.assert_called_once_with(app.projects.active, force=True, interactive=False)
     app.projects.close.reset_mock()
     TclCommandCloseProject(app).execute({'name': 'Board_B'}, [])
-    app.projects.close.assert_called_once_with(app.projects.get_by_name('Board_B'), force=True)
+    app.projects.close.assert_called_once_with(app.projects.get_by_name('Board_B'), force=True, interactive=False)
 
 
 def test_dirty_project_is_closed_only_with_force():
@@ -273,7 +277,7 @@ def test_dirty_project_is_closed_only_with_force():
     for value in ('1', 'True', 'true', None):
         app.projects.close.reset_mock()
         TclCommandCloseProject(app).execute({'force': value}, [])
-        app.projects.close.assert_called_once_with(app.projects.active, force=True)
+        app.projects.close.assert_called_once_with(app.projects.active, force=True, interactive=False)
 
 
 class FakeSignal:

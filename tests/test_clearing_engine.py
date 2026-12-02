@@ -275,9 +275,11 @@ def make_partial_selection(session, flow):
     session.assert_selecting()
 
 
-@pytest.mark.parametrize('fmt', list(EVENT_FORMATS))
-@pytest.mark.parametrize('mode', ['square', 'polygon', 'exclusion', 'click'])
-@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+# every kind and mode with the VisPy events, and each other event format once (only the key and position reading
+# depends on the format)
+@pytest.mark.parametrize('kind, mode, fmt', [
+    (kind, mode, 'vispy') for kind in ('ncc', 'paint') for mode in ('square', 'polygon', 'exclusion', 'click')
+] + [('ncc', 'square', 'int'), ('paint', 'polygon', 'qt')])
 def test_canvas_selection_escape_commit_and_the_next_selection(qapp, tmp_path, kind, mode, fmt):
     session = Canvas(qapp, tmp_path, kind, fmt)
     flow = mode if mode in ('polygon', 'click') else 'square'
@@ -310,8 +312,7 @@ def test_canvas_selection_escape_commit_and_the_next_selection(qapp, tmp_path, k
         session.close()
 
 
-@pytest.mark.parametrize('drag', [True, 1])
-@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+@pytest.mark.parametrize('kind, drag', [('ncc', True), ('paint', 1)])
 def test_canvas_selection_is_not_ended_by_a_right_button_drag(qapp, tmp_path, kind, drag):
     session = Canvas(qapp, tmp_path, kind, 'vispy')
     try:
@@ -326,8 +327,7 @@ def test_canvas_selection_is_not_ended_by_a_right_button_drag(qapp, tmp_path, ki
         session.close()
 
 
-@pytest.mark.parametrize('fmt', list(EVENT_FORMATS))
-@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+@pytest.mark.parametrize('kind, fmt', [('ncc', 'vispy'), ('paint', 'vispy'), ('ncc', 'int'), ('paint', 'qt')])
 def test_canvas_click_selection_is_ended_by_enter(qapp, tmp_path, kind, fmt):
     session = Canvas(qapp, tmp_path, kind, fmt)
     try:

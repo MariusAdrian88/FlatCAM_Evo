@@ -411,6 +411,9 @@ class ToolFollow(AppTool):
 
     def store_values(self, params):
         """Keep the values used for the session."""
+        before = {key: self.app.options.get(key) for key in (
+            'tools_follow_simplification', 'tools_follow_tolerance', 'tools_follow_union', 'tools_follow_merge',
+            'tools_follow_dia_mode', 'tools_follow_select', 'tools_follow_area_shape')}
         self.app.options["tools_follow_simplification"] = params['simplify']
         self.app.options["tools_follow_tolerance"] = params['tolerance']
         self.app.options["tools_follow_union"] = params['union']
@@ -418,6 +421,9 @@ class ToolFollow(AppTool):
         self.app.options["tools_follow_dia_mode"] = params['dia_mode']
         self.app.options["tools_follow_select"] = params['select']
         self.app.options["tools_follow_area_shape"] = params['area_shape']
+        projects = self.app.projects
+        if projects is not None and any(self.app.options.get(key) != value for key, value in before.items()):
+            projects.mark_settings_changed()
 
     # ------------------------------------------------------------------------------------------------------------
     # the preview (GUI thread)

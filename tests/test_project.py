@@ -131,6 +131,8 @@ def test_saved_project_has_only_project_options(tmp_path):
     destination.options = AppOptions(version=1.0, defaults=destination.defaults)
     destination.options.reset_from_defaults('MM')
     destination.ui.grid_gap_x_entry = destination.ui.grid_gap_y_entry = None
+    destination.preferencesUiManager = Mock(resolve_pending_edits=Mock(return_value=True))
+    destination.headless = True
     assert destination.app_units == destination.options['units'] == 'MM'
     reader = appIO(destination)
     restored_objects = []
@@ -184,19 +186,25 @@ def _check_gcode_motion_distinguishes_arcs_and_rapid_travel():
 
 
 @pytest.fixture(scope='module')
-def unit_workflow_apps(qt_app):
-    """Keep one real app per unit system; rebuilding every panel leaves thousands of widgets alive."""
+def unit_workflow_apps(qt_app, tmp_path_factory):
+    """Keep one real app per unit system; rebuilding every panel leaves thousands of widgets alive.
+
+    The apps get their own data folder: the folder of the worker is shared, and the inch app saves global_default_units
+    'IN' there, which a later App of another module (any test file in the same worker) would load as its own units.
+    """
     from appMain import App
     from defaults import AppDefaults
 
     apps = {}
-    for units in ('MM', 'IN'):
-        def load(defaults, *args, **kwargs):
-            defaults['global_default_units'] = units
-            defaults['tools_film_scale_x_entry'] = 2.54
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv('FLATCAM_DATA_PATH', str(tmp_path_factory.mktemp('unit-workflow-data')))
+        for units in ('MM', 'IN'):
+            def load(defaults, *args, **kwargs):
+                defaults['global_default_units'] = units
+                defaults['tools_film_scale_x_entry'] = 2.54
 
-        with patch.object(AppDefaults, 'load', load):
-            apps[units] = App(qapp=qt_app, headless=True)
+            with patch.object(AppDefaults, 'load', load):
+                apps[units] = App(qapp=qt_app, headless=True)
     return apps
 
 
@@ -540,6 +548,7 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
     job.set_ui(CNCObjectUI(app=app))
     job.ui.tooldia_entry.set_value(0.975)
     manager = PreferencesUIManager.__new__(PreferencesUIManager)
+    app.headless = False  # This case exercises GUI rollback, including the pending Preferences form.
     manager.ui = SimpleNamespace(app=app)
     manager.defaults = app.defaults
     manager.locked = manager.locked_values = {}
@@ -1088,7 +1097,7 @@ class TestProjectLoadCleanup(unittest.TestCase):
         self.signals = ProjectSignals()
         self.tasks = []
         self.app = SimpleNamespace(
-            log=Mock(), inform=Mock(), splash=Mock(), app_units='MM', preferencesUiManager=Mock(),
+            log=Mock(), inform=Mock(), splash=Mock(), app_units='MM', preferencesUiManager=Mock(), headless=False,
             options=AppOptions(version='test', baseline={}, defaults={}), defaults={},
             ui=self.window, new_project_signal=self.signals.new_project,
             restore_project=self.signals.restore, restore_project_objects_sig=self.signals.objects,
@@ -1610,7 +1619,7 @@ class AppIOTestBase(unittest.TestCase):
         self.projects = Mock()
         defaults = Defaults()
         self.app = SimpleNamespace(
-            log=Mock(), inform=Mock(), splash=Mock(), defaults=defaults, app_units='MM',
+            log=Mock(), inform=Mock(), splash=Mock(), defaults=defaults, app_units='MM', headless=False,
             options=AppOptions(version='test', baseline={}, defaults=defaults), preferencesUiManager=Mock(),
             ui=self.window, new_project_signal=self.signals.new_project,
             restore_project=self.signals.restore, restore_project_objects_sig=self.signals.objects,
@@ -1632,6 +1641,7 @@ class TestNewAndOpen(AppIOTestBase):
             app = MagicMock()
             app.headless = False
             app.call_source = 'app'
+            app.projects.active.settings_changed = True
             app.collection.get_list.return_value = []
             app.history = HistoryManager(app, app.collection)
             app.history.push(HistoryStep())
@@ -1640,6 +1650,7 @@ class TestNewAndOpen(AppIOTestBase):
             io = appIO(app)
             io.on_file_new_project(cli=True, use_thread=True, keep_scripts=keep_scripts)
             self.assertFalse(app.history.can_undo())
+            self.assertFalse(app.projects.active.settings_changed)
             self.assertTrue(inactive.can_undo())
             app.history_changed.emit.assert_called_with('', '')
 
@@ -1722,6 +1733,14 @@ class TestSave(AppIOTestBase):
         self.assertTrue(self.app.should_we_save)
         self.app.file_saved.emit.assert_not_called()
         self.app.file_opened.emit.assert_not_called()
+
+    def test_save_copy_keeps_original_unsaved_changes(self):
+        self.app.project_filename = self.path('Original.FlatPrj')
+        self.io._queue_project_save(self.path('Copy.FlatPrj'), make_copy=True)
+        self.run_queued_save(True)
+        self.assertTrue(self.app.should_we_save)
+        self.assertEqual(self.app.project_filename, self.path('Original.FlatPrj'))
+        self.projects.adopt_filename.assert_not_called()
 
     def test_change_during_the_save_keeps_the_project_dirty(self):
         self.app.project_filename = self.path('Board_A.FlatPrj')
@@ -1917,7 +1936,7 @@ def restart(qt_app, tmp_path, monkeypatch):
     defaults.update({'units': 'MM', 'global_systray_icon': True, 'global_save_compressed': False})
     workers = Workers()
     app = SimpleNamespace(
-        log=Mock(), inform=Mock(), splash=Mock(), defaults=defaults, app_units='MM', version='test',
+        log=Mock(), inform=Mock(), splash=Mock(), defaults=defaults, app_units='MM', version='test', headless=False,
         options=AppOptions(version='test', baseline=defaults, defaults=defaults), ui=window,
         new_project_signal=Mock(), worker_task=workers, workers=SimpleNamespace(pending_count=lambda: 0),
         proc_container=SimpleNamespace(new=lambda text: nullcontext(), get_procs_count=lambda: 0),
@@ -2258,20 +2277,29 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
 
 
-def test_import_preferences_normalizes_to_the_project_units(tmp_path):
+from tests.test_preferences import _pref_env, pref_app
+from copy import deepcopy
+
+
+def test_import_preferences_normalizes_to_defaults_without_changing_the_project(tmp_path, pref_app, monkeypatch):
     import pytest
     from appObjects.GeometryObject import GeometryObject
     from defaults import AppOptions
     from shapely.geometry import LineString
 
-    app = make_app()
+    from tests.test_preferences import _fake_settings
+    _fake_settings(monkeypatch)
+    app = pref_app
+    app.projects = None
     app.app_units = 'IN'
     app.options = AppOptions(version=1.0, defaults=app.defaults)
     app.options.reset_from_defaults('IN')
     app.options['gerber_bboxmargin'] = 0.01                  # project option, inches
     app.options['global_gridx'] = 0.05                       # application option, inches
-    app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=Mock(return_value=False),
-                                                on_preferences_edited=Mock())
+    manager = app.preferencesUiManager
+    manager.defaults_write_form()
+    project = deepcopy(dict(app.options.options))
+    old_defaults = deepcopy(dict(app.defaults))
     app.data_path = str(tmp_path)
     with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
         geo = GeometryObject('geo', app)
@@ -2291,41 +2319,45 @@ def test_import_preferences_normalizes_to_the_project_units(tmp_path):
 
     assert app.options['units'] == app.app_units == 'IN'
     assert geo.units == 'IN' and geo.bounds() == bounds
-    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
-    assert app.options['global_gridx'] == pytest.approx(0.508 / 25.4)
-    assert app.options['tools_film_scale_x_entry'] == pytest.approx(1.0)
-    # The application keys are stored canonical MM; keys missing from the file keep their project-unit default.
-    assert app.defaults.get('global_gridx') == pytest.approx(0.508)
-    assert app.options['gerber_noncoppermargin'] == pytest.approx(
-        app.defaults.get('gerber_noncoppermargin') / 25.4)
+    assert dict(app.options.options) == project
+    assert dict(app.defaults) == old_defaults
+    assert manager.defaults_form_fields['tools_film_scale_x_entry'].get_value() == 1.0
 
     # Importing the same file again does not scale a value that is already in the project units.
     with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
         handler.on_import_preferences()
     assert app.options['units'] == app.app_units == 'IN'
-    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
-    assert app.options['global_gridx'] == pytest.approx(0.508 / 25.4)
-    assert app.options['tools_film_scale_x_entry'] == pytest.approx(1.0)
+    assert dict(app.options.options) == project
 
     # A partial file without units is read as the canonical MM, not as the project label.
     partial = tmp_path / 'partial.FlatConfig'
-    partial.write_text(json.dumps({'gerber_bboxmargin': 0.254}))
+    partial.write_text(json.dumps({'gerber_bboxmargin': 0.123456789}))
     with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(partial), '')):
         handler.on_import_preferences()
     assert app.options['units'] == app.app_units == 'IN'
-    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254 / 25.4)
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert dict(app.options.options) == project
+    assert geo.units == 'IN' and geo.bounds() == bounds
+    assert app.defaults['gerber_bboxmargin'] == 0.123456789
+    assert app.defaults['tools_film_scale_x_entry'] == 25.4
+    assert app.defaults['global_gridx'] == 0.508
 
 
-def test_import_preferences_reads_a_legacy_inch_file_as_inches(tmp_path):
+def test_import_preferences_reads_a_legacy_inch_file_as_inches(tmp_path, pref_app, monkeypatch):
     import pytest
     from defaults import AppOptions
 
-    app = make_app()
-    app.app_units = 'MM'
+    from tests.test_preferences import _fake_settings
+    _fake_settings(monkeypatch)
+    app = pref_app
+    app.projects = None
+    app.app_units = 'IN'
     app.options = AppOptions(version=1.0, defaults=app.defaults)
-    app.options.reset_from_defaults('MM')
-    app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=Mock(return_value=False),
-                                                on_preferences_edited=Mock())
+    app.options.reset_from_defaults('IN')
+    app.options['gerber_bboxmargin'] = 1.0
+    manager = app.preferencesUiManager
+    manager.defaults_write_form()
+    project = deepcopy(dict(app.options.options))
     app.data_path = str(tmp_path)
     config = tmp_path / 'legacy.FlatConfig'
     config.write_text(json.dumps({'units': 'IN', 'gerber_bboxmargin': 0.01, 'global_gridx': 0.02}))
@@ -2333,9 +2365,13 @@ def test_import_preferences_reads_a_legacy_inch_file_as_inches(tmp_path):
     with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
         handler.on_import_preferences()
 
-    assert app.options['units'] == app.app_units == 'MM'
-    assert app.options['gerber_bboxmargin'] == pytest.approx(0.254)
-    assert app.options['global_gridx'] == pytest.approx(0.508)
+    assert app.options['units'] == app.app_units == 'IN'
+    assert dict(app.options.options) == project
+    assert manager.on_save_button(save_to_file=False) == 'ok'
+    assert dict(app.options.options) == project
+    assert app.defaults['gerber_bboxmargin'] == pytest.approx(0.254)
+    assert app.defaults['global_gridx'] == pytest.approx(0.508)
+    assert app.defaults['global_default_units'] == 'IN'
 
 
 @pytest.mark.parametrize('project_units, tooldia_option, expected_span, expected_tool', [

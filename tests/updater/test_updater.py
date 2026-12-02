@@ -219,6 +219,8 @@ def _fake_app(tmp_path):
     app._update_in_progress = False
     app._update_cancel_event = None
     app._shutdown_requested = False
+    app.preferencesUiManager = SimpleNamespace(resolve_pending_edits=MagicMock(return_value=True),
+                                               save_defaults_before_exit=MagicMock(return_value=True))
     app.quit_application = MagicMock()
     app._updater_shutdown_preflight = MagicMock(return_value=True)
     return app
@@ -258,6 +260,75 @@ def test_failed_launch_and_cancelled_shutdown_never_quit(monkeypatch, tmp_path):
     App.on_update_staged(app, {"archive_path": str(archive), "payload": payload})
     launch.assert_not_called()
     app.quit_application.assert_not_called()
+
+    app = _fake_app(tmp_path)
+    app.preferencesUiManager.resolve_pending_edits.return_value = False
+    App.on_update_staged(app, {"archive_path": str(archive), "payload": payload})
+    launch.assert_not_called()
+    app.quit_application.assert_not_called()
+
+
+def test_preferences_are_saved_before_the_updater_starts_and_quit_cannot_strand_the_app(monkeypatch, tmp_path):
+    from appMain import App
+
+    archive = tmp_path / "archive.zip"
+    archive.write_bytes(b"archive")
+    payload = {"manifest": _manifest(), "channel": "windows"}
+
+    def staged():
+        staging = tmp_path / "staging"
+        staging.mkdir(exist_ok=True)
+        return {"archive_path": str(archive), "payload": payload, "staging_dir": str(staging)}
+
+    order = []
+    app = _fake_app(tmp_path)
+    app.preferencesUiManager.save_defaults_before_exit.side_effect = lambda **kw: order.append("save") or True
+    monkeypatch.setattr("appMain.launch_update", MagicMock(side_effect=lambda *a, **kw: order.append("launch") or True))
+    App.on_update_staged(app, staged())
+    assert order == ["save", "launch"]
+    app.quit_application.assert_called_once_with(mode="updater")
+
+    # Cancel at the save question: no updater, the download is removed, the app can close
+    launch = MagicMock(return_value=True)
+    monkeypatch.setattr("appMain.launch_update", launch)
+    app = _fake_app(tmp_path)
+    app.preferencesUiManager.save_defaults_before_exit.return_value = False
+    data = staged()
+    App.on_update_staged(app, data)
+    launch.assert_not_called()
+    app.quit_application.assert_not_called()
+    assert not (tmp_path / "staging").exists()
+    assert app._update_in_progress is False
+
+    # a quit that does not happen after the launch leaves a window that can be closed
+    for outcome in (False, RuntimeError("boom")):
+        app = _fake_app(tmp_path)
+        if isinstance(outcome, Exception):
+            app.quit_application.side_effect = outcome
+        else:
+            app.quit_application.return_value = outcome
+        App.on_update_staged(app, staged())
+        assert app._update_in_progress is False
+
+    # App.quit_application hands the answer of the lifecycle on
+    lifecycle = SimpleNamespace(quit_application=MagicMock(return_value=False))
+    assert App.quit_application(SimpleNamespace(lifecycle=lifecycle), mode="updater") is False
+
+
+def test_updater_preflight_refuses_a_running_script_and_a_geometry_save(tmp_path):
+    from appMain import App
+
+    for state in ({"script_state": "running"}, {"geo_editor": SimpleNamespace(_source_save_pending=True)}):
+        app = _fake_app(tmp_path)
+        app.headless = False
+        app.script_state = ""
+        app.geo_editor = None
+        app.project_save_pending = False
+        app.projects = SimpleNamespace(dirty_contexts=lambda: [])
+        app.lifecycle = None
+        for key, value in state.items():
+            setattr(app, key, value)
+        assert App._updater_shutdown_preflight(app) is False
 
 
 @pytest.mark.parametrize("active_state", ["operation"])
@@ -1318,6 +1389,8 @@ def _fake_app_m6(tmp_path):
     app._update_in_progress = False
     app._update_cancel_event = None
     app._release_preparation_in_progress = False
+    app.preferencesUiManager = SimpleNamespace(resolve_pending_edits=MagicMock(return_value=True),
+                                               save_defaults_before_exit=MagicMock(return_value=True))
     app._manual_update_requested = False
     app._check_in_progress = False
     app._check_queued = False

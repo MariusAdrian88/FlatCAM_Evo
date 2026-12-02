@@ -227,6 +227,9 @@ def save_before_restart(app):
     :param app: the App
     :return:    True if the restart can go on
     """
+    if not app.preferencesUiManager.resolve_pending_edits():
+        return False
+
     next_start = _("The setting will be applied at the next application start.")
     not_restarted = _("FlatCAM did not restart.")
 
@@ -245,6 +248,9 @@ def save_before_restart(app):
     projects = app.projects
     start = projects.active
     to_ask = projects.dirty_contexts()
+    if app.headless is True and to_ask:
+        app.inform.emit('[WARNING_NOTCL] %s' % _('Save the projects before restarting.'))
+        return False
     # save_context() refuses a save while an editor is open or a task runs: do not ask a question that cannot be done
     if to_ask and projects.is_busy():
         if projects.is_editing():
@@ -275,6 +281,19 @@ def restart_program(app):
     """
     log.debug("FlatCAMTranslation.restart_program()")
 
+    _restart_steps(app)
+    # only a restart that did not happen gets here: on_app_restart() hid the tray icon
+    tray = getattr(app, 'trayIcon', None)
+    if tray is not None and app.options.get("global_systray_icon", app.defaults.get("global_systray_icon")):
+        try:
+            tray.show()
+        except Exception:
+            pass
+    return False
+
+
+def _restart_steps(app):
+    """The steps of restart_program(); returns only when there is no restart."""
     theme_settings = QSettings("Open Source", "FlatCAM_EVO")
     if theme_settings.contains("theme"):
         theme = theme_settings.value('theme', type=str)
@@ -288,14 +307,10 @@ def restart_program(app):
 
     # before the ArgsThread is stopped: without a restart the app goes on as it was
     if not save_before_restart(app):
-        # on_app_restart() hid the tray icon
-        tray = getattr(app, 'trayIcon', None)
-        if tray is not None and app.options.get("global_systray_icon", app.defaults.get("global_systray_icon")):
-            try:
-                tray.show()
-            except Exception:
-                pass
-        return False
+        return
+
+    if not app.preferencesUiManager.save_defaults_before_exit(restart=True):
+        return
 
     # the new process must find the socket free
     try:
@@ -303,9 +318,6 @@ def restart_program(app):
             app.new_launch.close()
     except Exception as err:
         log.error("FlatCAMTranslation.restart_program() --> %s" % str(err))
-
-    app.defaults.store_from_options(app.options)
-    app.preferencesUiManager.save_defaults()
 
     try:
         python = sys.executable

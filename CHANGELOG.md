@@ -8,6 +8,18 @@ CHANGELOG for FlatCAM Evo
 
 02.12.2026
 
+Preferences and project settings (issue #96):
+- fixed: saving, closing or restarting no longer replaces Preferences with the active project's settings. Application settings stay shared; project settings stay with their project, including settings-only projects with no objects
+- added: the Preferences selector separates Defaults for new projects from Current project. Apply and Save accept edits only for the selected scope; project settings are kept in the project file when the project is saved
+- fixed: imported Preferences and Restore Defaults wait for Apply or Save while the Preferences window is open; Cancel discards them. An import with the window closed saves immediately. A failed save keeps the previous accepted values and leaves edits available for retry
+- changed: accepted Defaults also update untouched empty projects, in each project's own units, without marking them as modified. Projects with objects, a file, unsaved changes or explicitly chosen settings keep their settings
+- changed: File > Use project settings as Preferences explicitly copies the current project settings after confirmation (No is the default). Tcl `save_sys` saves Preferences only; use `save_sys -project 1` to copy project settings first. Apply or discard pending Preferences edits before using either explicit copy command
+- fixed: an import no longer drops values that you typed in the Preferences form and did not apply (only the keys of the import are replaced, and you get a warning), and it also stores the values of keys that a machine profile locks
+- fixed: a Preferences file that cannot be saved no longer keeps the application from quitting or restarting: a file blocked by a failed legacy import is left as it is, other write errors ask Retry, Quit/Restart without saving, or Cancel. Apply and Save now show an error for each failure, a failed Apply restores the Gerber and Excellon class defaults, `save_sys` reports failures as Tcl errors and `-project` accepts true/false, and the tray icon comes back when a restart stops
+- fixed: an update saves the Preferences (with the Retry / without saving / Cancel question) before the updater starts. Cancel stops the update; after the start, the quit no longer asks or depends on that save, and a quit that does not happen leaves a window that can be closed
+- fixed: when a machine profile unlocks a key while an import waits, the field shows the imported value (not the old one); the import also warns when it replaces a value that you typed into a locked field. A number typed before a change of the display units keeps its exact value on Apply (-5.5 mm no longer becomes -5.4991)
+- note: settings already lost through the old automatic overwrite cannot be recovered by this fix; reimport them from a Preferences backup
+
 Portable installation (issue #95):
 - fixed: the Portable app checkbox did not turn on the portable mode. The portable data is now kept in the `config` folder of the application: next to FlatCAM.exe in a frozen build, in the project folder when run from source. The data folder of a non-portable installation is not changed
 - changed: the checkbox is applied on Save. Turning it on copies the newer or missing files into the `config` folder and uses it at once; it waits for a restart only when `config` keeps a different tools database. Turning it off copies nothing and the user data folder is used after a restart
@@ -23,6 +35,9 @@ Units:
 
 Isolation:
 - changed: in Preferences the Except checkbox is named Keepout, with a new tooltip
+
+Startup:
+- fixed: quitting (tray Exit, window close, quit_app) while the Welcome window is open no longer raises "Gloo requires a Canvas" and no longer opens the main window while the application closes
 
 01.12.2026
 

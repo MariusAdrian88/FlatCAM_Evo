@@ -54,6 +54,9 @@ class TclCommandCloseProject(TclCommand):
         :return:
         """
 
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=False):
+            self.raise_tcl_error('Apply or discard pending Project Preferences edits before closing projects.')
+            return 'fail'
         projects = self.app.projects
 
         if 'name' in args:
@@ -75,6 +78,6 @@ class TclCommandCloseProject(TclCommand):
                                                  "Use -force 1 to close it."))
             return 'fail'
 
-        if not projects.close(ctx, force=True):
+        if not projects.close(ctx, force=True, interactive=False):
             self.raise_tcl_error('%s: %s' % ("Could not close the project. A task is running", ctx.name))
             return 'fail'

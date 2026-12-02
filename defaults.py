@@ -39,11 +39,12 @@ PROJECT_KEYS = frozenset((
     'geometry_seg_x', 'geometry_seg_y',
 ))
 # "tools_" keys that belong to the application.
-APP_TOOL_PREFIXES = ('tools_grbl_', 'tools_calc_')
+APP_TOOL_PREFIXES = ('tools_grbl_', 'tools_calc_', 'tools_camera_', 'tools_dist_')
 APP_TOOL_SUFFIXES = ('_plotting', '_big_cursor', '_preprocessor_list')
 APP_TOOL_KEYS = frozenset((
-    'tools_al_controller', 'tools_gcode_fit_view', 'tools_dist_snap_center',
-    'tools_dist_snap_vertex',
+    'tools_al_controller', 'tools_gcode_fit_view',
+    'tools_compare_removed_color', 'tools_compare_added_color',
+    'tools_milledcheck_marker_color', 'tools_milledcheck_highlight_color',
     'tools_opt_precision', 'tools_qrcode_sel_limit', 'tools_qrcode_min_module',
 ))
 # Application keys that Import Preferences (File -> Backup) does not take from the file: the source of the updates. A
@@ -1324,6 +1325,10 @@ class AppDefaults:
         # ponytail: strip obsolete 'version' field before saving
         data = dict(self.defaults)
         data.pop('version', None)
+        if normalize_units(data.get('units')) == 'IN':
+            data.update(convert_length_options(data, 'IN', 'MM'))
+            data.setdefault('global_default_units', 'IN')
+        data['units'] = 'MM'
         # Write a temporary file in the same folder, then replace the old file with it. A value that cannot be
         # saved, a full disk, a crash or a power loss then leaves the old file as it was, instead of a cut file that
         # makes the next start use the factory values. The error goes on to the caller, which reports it.
@@ -1877,15 +1882,13 @@ class AppOptions:
             inform.emit('[ERROR] %s' % _("Preferences must be a JSON object."))
             return False
 
+        options.pop('global_graphic_engine', None)
+        if keep_project_units and self.app_defaults is not None:
+            return self._load_import(options, include_app_keys)
+
         if baseline is not None:
             self.baseline = deepcopy(dict(baseline))
         self.baseline.pop('global_graphic_engine', None)
-        options.pop('global_graphic_engine', None)
-
-        if keep_project_units and self.app_defaults is not None:
-            self._load_import(options, include_app_keys)
-            self.current_options = deepcopy(dict(self.options))
-            return True
 
         # Save the resulting defaults
         self.options.clear()
@@ -1902,42 +1905,22 @@ class AppOptions:
         return True
 
     def _load_import(self, options, include_app_keys):
-        """Apply an imported preferences file without changing the units of the active project."""
-        project_units = normalize_units(self.options.get('units')) or 'MM'
+        """Build a sparse canonical-MM draft, without touching either live settings store."""
         # A partial file without units is canonical MM, the same migration rule as AppDefaults.load().
         source_units = normalize_units(options.get('units')) or 'MM'
 
-        # The project settings that the file does not name keep their default, converted to the project units.
-        seed = self._own(self.baseline)
-        # The file's own modes decide the conditional (Film) lengths among the missing defaults.
-        effective = {**dict(self.baseline), **options}
-        seed.update(convert_length_options(effective, 'MM', project_units, keys=seed))
-        self.options.clear()
-        self.options.update(deepcopy(seed))
-
-        # The project values of the file are in the units of the file; store them in the project units.
-        file_project = {key: value for key, value in options.items() if is_project_key(key) and key != 'units'}
-        effective = {**dict(self.baseline), **options}
-        converted = convert_length_options(effective, source_units, project_units, keys=file_project)
-        for key, value in file_project.items():
-            self.options[key] = converted.get(key, value)
-        self.options['units'] = project_units
-
-        if not include_app_keys:
-            return
-        # The application settings are stored canonical MM; the file values are in the units of the file.
+        effective = {**dict(self.app_defaults), **options}
+        draft = {}
         for key, value in options.items():
-            if is_project_key(key) or key in UPDATE_SOURCE_KEYS or key == 'global_default_units':
+            if key in UPDATE_SOURCE_KEYS or key in ('units', 'global_default_units', 'global_portable'):
+                continue
+            if not include_app_keys and not is_project_key(key):
                 continue
             kind = kind_of(key, effective)
             factor = unit_factor(source_units, 'MM')
             if factor is not None and kind in CONVERTED_KINDS:
                 value = convert_value(kind, value, factor)
-            current = self.app_defaults.get(key, _ABSENT)
-            if current is not _ABSENT and current == value:
-                continue
-            self.app_defaults[key] = value
-            self.options.callback(key)
+            draft[key] = deepcopy(value)
 
         # Normalize the file's default units; a legacy file that only names 'units' derives them from it. The open
         # project keeps its own units.
@@ -1947,6 +1930,6 @@ class AppOptions:
             file_default_units = 'IN'
         else:
             file_default_units = None
-        if file_default_units is not None and self.app_defaults.get('global_default_units') != file_default_units:
-            self.app_defaults['global_default_units'] = file_default_units
-            self.options.callback('global_default_units')
+        if include_app_keys and file_default_units is not None:
+            draft['global_default_units'] = file_default_units
+        return draft

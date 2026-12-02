@@ -343,6 +343,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.ui = app.ui
         self.manager = app.preferencesUiManager
         self._quiet_close = False
+        self._scope_disabled = {}
 
         self.setObjectName('preferences_window')
         self.setWindowTitle(_("Preferences"))
@@ -351,6 +352,16 @@ class PreferencesWindow(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
+
+        scope_layout = QtWidgets.QHBoxLayout()
+        scope_layout.addWidget(QtWidgets.QLabel(_('Settings for:')))
+        self.scope_combo = QtWidgets.QComboBox()
+        self.scope_combo.addItem(_('Defaults for new projects'), 'defaults')
+        self.scope_combo.addItem(_('Current project'), 'project')
+        self.scope_combo.currentIndexChanged.connect(self.on_scope_changed)
+        scope_layout.addWidget(self.scope_combo)
+        scope_layout.addStretch(1)
+        layout.addLayout(scope_layout)
 
         self.splitter = QtWidgets.QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
@@ -528,6 +539,33 @@ class PreferencesWindow(QtWidgets.QWidget):
         for button in (self.cancel_button, self.apply_button, self.save_button):
             button.setMinimumWidth(100)
             self.bottom_layout.addWidget(button)
+
+    def on_scope_changed(self):
+        self.manager.change_scope(self.scope_combo.currentData())
+        self.update_scope()
+
+    def update_scope(self):
+        from defaults import is_project_key
+
+        with QtCore.QSignalBlocker(self.scope_combo):
+            self.scope_combo.setCurrentIndex(self.scope_combo.findData(self.manager.scope))
+        if self.manager.scope == 'defaults':
+            for widget, enabled in self._scope_disabled.items():
+                widget.setEnabled(enabled)
+            self._scope_disabled = {}
+        else:
+            widgets = [field for key, field in self.fields.items() if not is_project_key(key)]
+            widgets += [page.group for page in self.pages if not any(is_project_key(key) for key in page.keys)]
+            for widget in widgets:
+                if widget not in self._scope_disabled:
+                    self._scope_disabled[widget] = widget.isEnabled()
+                widget.setEnabled(False)
+        for key in self.manager.locked:
+            if key in self.fields:
+                self.fields[key].setEnabled(False)
+        # These actions change application settings outside the normal form acceptance.
+        self.clear_gui_action.setEnabled(self.manager.scope == 'defaults')
+        self.schedule_markers()
 
     def on_restore_defaults(self):
         """Restore Defaults of the More menu: all the settings get their factory values, after a question."""
@@ -838,9 +876,12 @@ class PreferencesWindow(QtWidgets.QWidget):
             self._write_factory(page.keys)
 
     def _write_factory(self, keys):
+        from defaults import is_project_key
+
         factory = self.app.defaults.factory_defaults
         for key in keys:
-            if key in factory and key not in self.manager.locked:
+            if (key in factory and key not in self.manager.locked and
+                    (self.manager.scope == 'defaults' or is_project_key(key))):
                 self.manager.defaults_write_form_field(key, defaults_dict=factory)
         for key in keys:
             self._show_alpha(key)
@@ -893,6 +934,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         """Show the window centred over the main window, with the size it had the last time."""
         if not self.isVisible():
             self.probe_factory_values()
+            self.manager.defaults_write_form()
             self.schedule_markers()
             settings = QSettings("Open Source", "FlatCAM_EVO")
             size = settings.value(self.settings_key, None)
@@ -939,17 +981,14 @@ class PreferencesWindow(QtWidgets.QWidget):
             self._quiet_close = False
 
     def closeEvent(self, event):
-        if not self._quiet_close:
+        if not self._quiet_close and self.ui.isVisible():
             # the close button of the window, Esc or the Preferences icon of the status bar
             if self.manager.on_close_preferences_tab(parent=self.ui) is False:
-                # QApplication.quit() closes every window and one ignored close cancels the quit: the main window
-                # is already hidden then, so the close is accepted (a hidden FlatCAM would keep running)
-                if isinstance(self.ui, QtWidgets.QWidget) and self.ui.isVisible():
-                    event.ignore()
-                    return
-                # the failed answer re-armed the edit tracking for a window that stays open; this one closes
-                self.manager.pref_disconnect()
-                self.set_edit_tracking(self.manager.on_preferences_edited, False)
+                event.ignore()
+                return
+        self.manager.scope = 'defaults'
+        self.manager.discard_edits()
+        self.update_scope()
         # every close (Save, Cancel, close button, Esc, status bar icon) removes the highlight of the status bar icon
         self.ui.pref_status_label.setStyleSheet("")
         settings = QSettings("Open Source", "FlatCAM_EVO")

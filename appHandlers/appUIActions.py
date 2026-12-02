@@ -569,7 +569,8 @@ class AppUIActions(QtCore.QObject):
         # self.save_defaults(silent=True)
 
         self.app.plotcanvas.delete_workspace()
-        self.app.preferencesUiManager.defaults_read_form()
+        self.app.preferencesUiManager.defaults_read_form(
+            keys=('global_workspaceT', 'global_workspace_orientation'))
         self.app.plotcanvas.draw_workspace(workspace_size=self.options.get('global_workspaceT', self._pref('global_workspaceT')))
 
     def on_workspace(self):
@@ -579,7 +580,7 @@ class AppUIActions(QtCore.QObject):
         else:
             self.app.plotcanvas.delete_workspace()
             self.inform[str, bool].emit(_("Workspace disabled."), False)
-        self.app.preferencesUiManager.defaults_read_form()
+        self.app.preferencesUiManager.defaults_read_form(keys=('global_workspace',))
         # self.save_defaults(silent=True)
 
     def on_workspace_toggle(self):

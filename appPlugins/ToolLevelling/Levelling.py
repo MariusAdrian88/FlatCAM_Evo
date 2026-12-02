@@ -176,7 +176,12 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.ui.reset_button.clicked.connect(self.set_tool_ui)
 
     def persist_probe_preference(self, key, state):
-        self.app.options[key] = False if not state else True
+        value = bool(state)
+        changed = self.app.options.get(key) != value
+        self.app.options[key] = value
+        projects = self.app.projects
+        if changed and projects is not None:
+            projects.mark_settings_changed()
 
     def on_plot_points_changed(self, state):
         self.persist_probe_preference("tools_al_plot_points", state)

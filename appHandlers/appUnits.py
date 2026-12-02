@@ -49,6 +49,8 @@ def snap_entry_text(value, units):
 
 def refresh_unit_views(app) -> None:
     """After a units change, show the project's lengths without writing widget values back."""
+    if app.headless is True:
+        return
     ui = getattr(app, 'ui', None)
     if ui is None:
         return
@@ -131,6 +133,7 @@ def convert_project_units(app, new_units: str, interactive: bool, *, on_error=No
 
     options = app.options
     history = history_of(app)
+    untouched = projects.is_untouched(projects.active)
     missing = object()
     try:
         converted = convert_options(options, old_units, units, keys=[key for key in options if is_project_key(key)])
@@ -222,7 +225,10 @@ def convert_project_units(app, new_units: str, interactive: bool, *, on_error=No
         return failed(message)
 
     history.clear()
-    app.should_we_save = True
+    if untouched:
+        # Choosing units stops following Preferences, but alone creates no work to save.
+        projects.active.settings_changed = True
+    app.should_we_save = dirty or bool(app.collection.get_list()) or projects.filename_of(projects.active) is not None
     if interactive and not app.headless:
         try:
             redrawn = app.plot_manager.plot_all(use_thread=False, check_result=True)

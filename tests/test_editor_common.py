@@ -325,6 +325,13 @@ def test_confirmed_quit_restores_and_saves_layout_before_editor_cleanup_can_repl
     assert saved == expected
     assert s.window.saveState(0) == expected
 
+    # Welcome open, workspace never shown (tray Exit): no editor was activated, the canvas has no GL context
+    s.app._deactivate_editor.reset_mock()
+    s.app._startup_workspace_pending = True
+    assert AppLifecycle.quit_application(s.lifecycle) is True
+    s.app._deactivate_editor.assert_not_called()
+    assert s.app._startup_workspace_shown is True  # the closing Welcome must not open the workspace
+
 
 @pytest.mark.parametrize('kind,attribute,method,source', [
     ('gerber', 'grb_editor', 'edit_fcgerber', 'grb_editor'),

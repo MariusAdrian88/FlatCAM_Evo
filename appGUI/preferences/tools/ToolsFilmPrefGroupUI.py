@@ -380,9 +380,3 @@ class ToolsFilmPrefGroupUI(OptionsGroupUI):
         # self.layout.addStretch(1)
 
         GLay.set_common_column_size([adj_grid, grid_par, grid_skew, grid_scale], 0)
-
-        # Film Tool
-        self.film_color_entry.editingFinished.connect(self.on_film_color_entry)
-
-    def on_film_color_entry(self):
-        self.app.options['tools_film_color'] = self.film_color_entry.get_value()

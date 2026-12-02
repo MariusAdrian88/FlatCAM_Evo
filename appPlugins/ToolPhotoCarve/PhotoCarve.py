@@ -119,7 +119,12 @@ class ToolPhotoCarve(AppTool):
         return {key: widget.get_value() for key, widget in self.form_fields.items()}
 
     def form_to_storage(self, *args):
-        self.app.options.update(self.form_values())
+        values = self.form_values()
+        changed = any(self.app.options.get(key) != value for key, value in values.items())
+        self.app.options.update(values)
+        projects = self.app.projects
+        if changed and projects is not None:
+            projects.mark_settings_changed()
 
     def connect_signals(self):
         if self._preview_timer is None:

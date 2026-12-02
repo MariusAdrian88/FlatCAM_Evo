@@ -5,6 +5,7 @@ from PyQt6.QtCore import QSettings
 import os
 import re
 import sys
+from copy import deepcopy
 
 from camlib import factory_fallback
 from defaults import AppDefaults, is_project_key
@@ -60,15 +61,26 @@ class PreferencesUIManager(QtCore.QObject):
         for key in previous:
             if key not in self.locked and key in self.defaults_form_fields:
                 widget = self.defaults_form_fields[key]
-                widget.setEnabled(True)
+                widget.setEnabled(self.scope == 'defaults' or is_project_key(key))
                 widget.setToolTip(tips.pop(key, ''))
                 if key in drafts:
                     value, units, _ = drafts[key]
-                    shown = convert_options({key: value}, units, self._shown_units).get(key, value)
-                    widget.set_value(shown)
+                    self._writing_form = True
+                    try:
+                        widget.set_value(self._draft_shown(key, value, units))
+                    finally:
+                        self._writing_form = False
                     drafts[key] = (value, units, widget.get_value())
                 else:
-                    self.defaults_write_form_field(key)
+                    # a waiting import shows its value, not the stored one; the unlock is no typed edit
+                    waiting = self._defaults_draft is not None and (
+                        key in self._defaults_draft or
+                        (key in CONDITIONAL and CONDITIONAL[key][0] in self._defaults_draft))
+                    self._writing_form = True
+                    try:
+                        self.defaults_write_form_field(key, defaults_dict=self._draft_source() if waiting else None)
+                    finally:
+                        self._writing_form = False
                     if self._shown_values is not None:
                         self._shown_values[key] = widget.get_value()
         for key, note in self.locked.items():
@@ -101,6 +113,11 @@ class PreferencesUIManager(QtCore.QObject):
         self.ui = ui
         self.inform = inform
         self.ignore_tab_close_event = False
+        self._defaults_draft = None
+        self.scope = 'defaults'
+        self._draft_baseline = {}
+        self._resolving_edits = False
+        self._writing_form = False
 
         # if Preferences are changed in the Edit -> Preferences tab the value will be set to True
         self.preferences_changed_flag = False
@@ -1006,9 +1023,29 @@ class PreferencesUIManager(QtCore.QObject):
 
     def _source(self, key):
         """Return the storage that the Preferences form shows for this key."""
-        if is_project_key(key):
+        if self.scope == 'project' and is_project_key(key):
             return self.ui.app.options
         return self.defaults
+
+    def _form_modes(self):
+        """The Film modes that the form shows now."""
+        return {mode: self.defaults_form_fields[mode].get_value() for mode, __ in CONDITIONAL.values()
+                if mode in self.defaults_form_fields}
+
+    def _draft_shown(self, key, value, units):
+        """The number that was typed in `units`, as the form shows it now (in the units of the form)."""
+        return convert_options({**self._form_modes(), key: value}, units, self._shown_units, (key,)).get(key, value)
+
+    def _draft_source(self):
+        """The canonical-MM values that the form shows while an import waits, or None without an import."""
+        if self._defaults_draft is None:
+            return None
+        source = dict(self.defaults)
+        if self.scope == 'project':
+            source.update(deepcopy(dict(self.ui.app.options.options)))
+            source.update(convert_options(dict(self.ui.app.options.options), self._shown_units, 'MM'))
+        source.update(self._defaults_draft)
+        return source
 
     def _pref_alpha(self, key):
         """
@@ -1036,11 +1073,116 @@ class PreferencesUIManager(QtCore.QObject):
     _shown_values = None
     _shown_units = 'MM'
     _shown_film_axes = None
+    _defaults_draft = None
+    scope = 'defaults'
+    _draft_baseline = {}
+    _resolving_edits = False
+    _writing_form = False
+
+    def _replaced_edits(self, edited, values):
+        """
+        Return the typed edits that the incoming values replace: a key of the values, a Film entry whose mode the
+        values change (the entry would change its meaning), a Film mode whose entries the values bring, and the
+        entries of a replaced mode.
+        """
+        modes = {mode for mode, __ in CONDITIONAL.values()}
+        replaced = set()
+        for key in edited:
+            if key in values:
+                replaced.add(key)
+            elif key in CONDITIONAL:
+                mode = CONDITIONAL[key][0]
+                if mode in values and values[mode] != self.defaults_form_fields[mode].get_value():
+                    replaced.add(key)
+            elif key in modes and any(axis in values for axis, (mode, __) in CONDITIONAL.items() if mode == key):
+                replaced.add(key)
+        replaced.update(key for key in edited if key in CONDITIONAL and CONDITIONAL[key][0] in replaced)
+        return replaced
+
+    def _is_hidden_edit(self, key, draft):
+        """True if the hidden draft of a locked key is a typed edit, not the value that the form showed before."""
+        value, units, __ = draft
+        shown = self._draft_shown(key, value, units)
+        baseline = (self._shown_values or {}).get(key)
+        if isinstance(shown, (int, float)) and isinstance(baseline, (int, float)):
+            return abs(shown - baseline) > 1e-9
+        return shown != baseline
+
+    def stage_defaults(self, values, *, keep_edits=True):
+        """
+        Merge canonical-MM Defaults values without publishing them to either live model.
+
+        The typed edits of keys that are not in the values stay in the form as pending edits; a key of the values
+        takes the incoming value and the user is told. Restore Defaults passes keep_edits=False.
+        """
+        typed = {}
+        drafts = {}
+        modes = {}
+        replaced = set()
+        old_units = self._shown_units
+        if keep_edits and self._shown_values is not None:
+            edited = self._edited_values()
+            replaced = self._replaced_edits(edited, values)
+            typed = {key: value for key, value in edited.items() if key not in replaced}
+            # the number typed into a Film entry has the unit and the mode that the form showed
+            modes = {mode: self.defaults_form_fields[mode].get_value() for mode, __ in CONDITIONAL.values()
+                     if mode in self.defaults_form_fields}
+            # a hidden edit of a locked key keeps its original value; an incoming value replaces it
+            drafts = {key: draft for key, draft in self._locked_drafts.items() if key not in values}
+            # a retyped field is no draft any more
+            for key in [key for key in drafts if key in typed and drafts[key][2] != typed[key]]:
+                del drafts[key]
+            # the import replaces a typed edit that a machine profile hides
+            replaced.update(key for key, draft in self._locked_drafts.items()
+                            if key in values and key in self.locked and self._is_hidden_edit(key, draft))
+        draft = {} if self._defaults_draft is None else dict(self._defaults_draft)
+        self._draft_baseline = {**self._draft_baseline,
+                                **{key: deepcopy(self.defaults.get(key)) for key in values if key not in draft}}
+        draft.update(deepcopy(values))
+        self._defaults_draft = draft
+        self.defaults_write_form()
+        self._locked_drafts = drafts
+        if typed:
+            exact = {}
+            if self._shown_units != old_units:
+                # convert from the number as it was typed, not from a widget that rounded it
+                for key, value in typed.items():
+                    original, units = (drafts[key][0], drafts[key][1]) if key in drafts else (value, old_units)
+                    converted = convert_options({**modes, key: original}, units, self._shown_units, (key,))
+                    if key in converted or key in drafts:
+                        typed[key] = converted.get(key, original)
+                        exact[key] = (original, units)
+            self._writing_form = True
+            try:
+                # the modes first: they set the range of their entries
+                for key in sorted(typed, key=lambda name: name not in modes):
+                    self.defaults_form_fields[key].set_value(typed[key])
+                for key, (original, units) in exact.items():
+                    drafts[key] = (original, units, self.defaults_form_fields[key].get_value())
+            finally:
+                self._writing_form = False
+        if replaced:
+            self.inform.emit('[WARNING_NOTCL] %s %s' % (
+                _("The import replaced typed Preferences values that were not applied:"), ', '.join(sorted(replaced))))
+        self.on_preferences_edited()
+
+    def accept_defaults_import(self, values):
+        """Stage an open-window import, or save it transactionally when Preferences is closed."""
+        window = self._window()
+        if not self.change_scope('defaults'):
+            return 'cancelled'
+        self.stage_defaults(values)
+        if window is not None and window.isVisible():
+            return 'ok'
+        result = self.on_save_button(save_to_file=True)
+        if result != 'ok':
+            self.discard_edits()
+        return result
 
     def _edited_values(self):
         edited = {}
         for key, field in self.defaults_form_fields.items():
-            if key in self.locked:
+            if key in self.locked or (self.scope == 'project' and not is_project_key(key)):
                 continue
             try:
                 value = field.get_value()
@@ -1052,7 +1194,58 @@ class PreferencesUIManager(QtCore.QObject):
         return edited
 
     def has_pending_edits(self) -> bool:
-        return self._shown_values is not None and bool(self._locked_drafts or self._edited_values())
+        return self._defaults_draft is not None or (
+            self._shown_values is not None and bool(self._locked_drafts or self._edited_values()))
+
+    def resolve_pending_edits(self, *, interactive=True) -> bool:
+        """Resolve before a transition. Noninteractive callers never ask or alter the form."""
+        if self.ui.app.headless is True:
+            return True
+        if not self.has_pending_edits():
+            return True
+        if not interactive:
+            if self.scope == 'project':
+                self.inform.emit('[WARNING_NOTCL] %s' % _(
+                    'Apply or discard pending Project Preferences edits before changing projects.'))
+                return False
+            return True
+        msgbox = FCMessageBox(parent=self.ui)
+        msgbox.setWindowTitle(_('Pending Preferences edits'))
+        msgbox.setText(_('Apply the pending Preferences edits before continuing?'))
+        msgbox.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        apply_button = msgbox.addButton(_('Apply'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        discard_button = msgbox.addButton(_('Discard'), QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        msgbox.addButton(_('Cancel'), QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        msgbox.setDefaultButton(apply_button)
+        msgbox.exec()
+        response = msgbox.clickedButton()
+        if response == discard_button:
+            self.discard_edits()
+            return True
+        if response != apply_button:
+            return False
+        self._resolving_edits = True
+        try:
+            return self.on_save_button(save_to_file=False) == 'ok' and not self.has_pending_edits()
+        finally:
+            self._resolving_edits = False
+
+    def change_scope(self, scope) -> bool:
+        if scope == self.scope:
+            return True
+        if not self.resolve_pending_edits():
+            return False
+        self.scope = scope
+        self.defaults_write_form()
+        window = self._window()
+        if window is not None:
+            window.update_scope()
+        return True
+
+    def project_changed(self):
+        """Reload only a clean GUI form after a project switch, load or reset."""
+        if self.ui.app.headless is not True and not self.has_pending_edits():
+            self.defaults_write_form()
 
     def snapshot_unit_view(self):
         """Capture the displayed Preferences independently of the full-precision model."""
@@ -1084,23 +1277,46 @@ class PreferencesUIManager(QtCore.QObject):
                 self.ui.app.log.exception('Could not restore Preferences field %s after unit rollback', key)
         return restored
 
-    def defaults_read_form(self):
+    def defaults_read_form(self, keys=None):
         """
-        Will read all the values in the Preferences GUI. An application key is written to the defaults. A project key
-        that is changed is written to the project options and to the defaults.
+        Read edited fields, optionally restricted to keys, without accepting an unrelated pending draft.
+        Canonical drafts and later form edits go only to the selected store.
 
         :return: None
         """
-        options = self.ui.app.options
+        if self._writing_form:
+            return
+        options = self.ui.app.options if self.scope == 'project' else self.defaults
+        project_before = deepcopy(dict(self.ui.app.options.options)) if self.scope == 'project' else None
         edited = self._edited_values()
-        units = options.get('units', 'MM')
+        if keys is not None:
+            # Workspace actions own application keys, even while Project scope is selected.
+            edited = {key: self.defaults_form_fields[key].get_value() for key in keys
+                      if key not in self.locked and (self._shown_values is None or
+                          self.defaults_form_fields[key].get_value() != self._shown_values.get(key))}
+        else:
+            # Publish the full-precision draft first. Widget snapshots identify only edits made afterwards.
+            if self._defaults_draft is not None:
+                # An import keeps the value of a key that a machine profile locks: the form shows the profile value
+                # until the unlock. A hidden edit of that key must not overwrite the import later.
+                draft = {key: value for key, value in self._defaults_draft.items() if
+                         (self.scope == 'defaults' or (is_project_key(key) and key not in self.locked)) and
+                         (is_project_key(key) or self.defaults.get(key) == self._draft_baseline.get(key) or
+                          key in edited)}
+                if self.scope == 'project':
+                    modes = {mode: options.get(mode) for mode, _ in CONDITIONAL.values()}
+                    draft.update(convert_options({**modes, **draft}, 'MM', options.get('units', 'MM'), draft))
+                options.update(deepcopy(draft))
+                self._defaults_draft = None
+                self._draft_baseline = {}
+        units = options.get('units', 'MM') if self.scope == 'project' else 'MM'
         # A Film entry and its shown mode make up one setting. Keep them together
         # when the destination project or the defaults use a different mode.
         if self._shown_values is not None:
             for key, (mode, _) in CONDITIONAL.items():
                 if key in edited and mode not in edited and mode in self._shown_values:
                     shown_mode = self._shown_values[mode]
-                    if shown_mode != options.get(mode) or shown_mode != self.defaults.get(mode):
+                    if shown_mode != options.get(mode):
                         edited[mode] = shown_mode
         effective = {mode: options.get(mode) for mode, _ in CONDITIONAL.values()}
         effective.update(edited)
@@ -1113,17 +1329,16 @@ class PreferencesUIManager(QtCore.QObject):
             if mode not in edited or key in edited or key in self.locked:
                 continue
             group = {mode: edited[mode], key: value}
-            for destination, target_units in ((options, units), (self.defaults, 'MM')):
-                if destination.get(mode) != edited[mode]:
-                    destination[key] = convert_options(group, self._shown_units, target_units).get(key, value)
+            if options.get(mode) != edited[mode]:
+                options[key] = convert_options(group, self._shown_units, units).get(key, value)
 
         drafts = dict(self._locked_drafts)
         for key in drafts.keys() & edited.keys():
             value, draft_units, displayed = drafts[key]
             if edited[key] == displayed:
                 # Convert straight from the original draft, not from the rounded restored widget.
-                canonical[key] = convert_options({key: value}, draft_units, 'MM').get(key, value)
-                project[key] = convert_options({key: value}, draft_units, units).get(key, value)
+                canonical[key] = convert_options({**effective, key: value}, draft_units, 'MM', (key,)).get(key, value)
+                project[key] = convert_options({**effective, key: value}, draft_units, units, (key,)).get(key, value)
         grbl_lengths = ('tools_grbl_toolchange_probe_distance', 'tools_grbl_toolchange_clearance',
                         'tools_grbl_toolchange_probe_feed', 'tools_grbl_toolchange_xy_tolerance',
                         'tools_grbl_toolchange_thickness')
@@ -1141,14 +1356,11 @@ class PreferencesUIManager(QtCore.QObject):
                 if option in self.alpha_color_keys:
                     value = self._alpha_color(option, value)
                 if not is_project_key(option):
-                    if option == 'global_default_units':
-                        options[option] = value
-                    else:
-                        self.defaults[option] = canonical.get(option, value)
-                elif self._shown_values is not None or options.get(option) != value:
-                    # a changed project key goes to the project and becomes the default for new projects
-                    options[option] = project.get(option, value)
                     self.defaults[option] = canonical.get(option, value)
+                elif self.scope == 'defaults':
+                    self.defaults[option] = canonical.get(option, value)
+                else:
+                    options[option] = project.get(option, value)
                 if self._shown_values is not None:
                     self._shown_values[option] = edited[option]
                 if self._shown_film_axes is not None and option in CONDITIONAL:
@@ -1156,7 +1368,14 @@ class PreferencesUIManager(QtCore.QObject):
                 drafts.pop(option, None)
             except Exception as e:
                 self.ui.app.log.error("App.defaults_read_form() --> %s" % str(e))
+                raise
         self._locked_drafts = drafts
+        if project_before is not None and dict(self.ui.app.options.options) != project_before:
+            if self.ui.app.projects is not None:
+                self.ui.app.projects.mark_settings_changed()
+            else:
+                self.ui.app.settings_changed = True
+                self.ui.app.should_we_save = True
 
     def defaults_write_form(self, factor=None, fl_units=None, source_dict=None, *, keep_locked_drafts=False):
         """
@@ -1170,18 +1389,32 @@ class PreferencesUIManager(QtCore.QObject):
         :return: None
         """
 
+        if self.ui.app.headless is True:
+            return
+        window = self._window()
+        if window is not None and self.scope == 'defaults':
+            window.update_scope()
         self._shown_units = self.ui.app.options.get('units', 'MM')
+        if source_dict is None:
+            source_dict = self._draft_source()
         self._shown_values = {}
         self._shown_film_axes = {}
         self._locked_drafts = {key: self._locked_drafts[key] for key in self.locked.keys() & self._locked_drafts.keys()
                                } if keep_locked_drafts else {}
-        for option in self.defaults_form_fields:
-            self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
-        for option, widget in self.defaults_form_fields.items():
-            try:
-                self._shown_values[option] = widget.get_value()
-            except Exception as err:
-                self.ui.app.log.debug("Preferences: could not snapshot %s: %s", option, err)
+        self._writing_form = True
+        try:
+            for option in self.defaults_form_fields:
+                self.defaults_write_form_field(option, factor=factor, units=fl_units, defaults_dict=source_dict)
+            for option, widget in self.defaults_form_fields.items():
+                try:
+                    self._shown_values[option] = widget.get_value()
+                except Exception as err:
+                    self.ui.app.log.debug("Preferences: could not snapshot %s: %s", option, err)
+        finally:
+            self._writing_form = False
+        window = self._window()
+        if window is not None:
+            window.update_scope()
 
     def defaults_write_form_field(self, field, factor=None, units=None, defaults_dict=None):
         """
@@ -1202,7 +1435,7 @@ class PreferencesUIManager(QtCore.QObject):
                 return
             value = self._pref(field, def_dict)
             source_units = 'MM'
-            if defaults_dict is None and is_project_key(field) and field in def_dict:
+            if defaults_dict is None and self.scope == 'project' and is_project_key(field) and field in def_dict:
                 source_units = def_dict.get('units', 'MM')
             if source_units != self._shown_units:
                 conversion = {field: value}
@@ -1238,9 +1471,9 @@ class PreferencesUIManager(QtCore.QObject):
 
         :return: None
         """
-        # Show the current values: the active project for the project keys, the defaults for the other keys.
-        if not self.preferences_changed_flag:
-            self.defaults_write_form()
+        self.scope = 'defaults'
+        self.discard_edits()
+        self._window().update_scope()
 
         self.pref_connect()
 
@@ -1364,20 +1597,69 @@ class PreferencesUIManager(QtCore.QObject):
         self.ui.plugin2_pref_form.tools2_qrcode_group.back_color_entry.set_value(
             self._pref('tools_qrcode_back_color'))
 
+    def _capture_state(self):
+        """Copy the models and the edit baseline that an Apply or a copy of the project settings can change."""
+        app = self.ui.app
+        active = app.projects.active if app.projects is not None else None
+        return {
+            'defaults': deepcopy(dict(self.defaults)),
+            'options': deepcopy(dict(app.options.options)),
+            'current': deepcopy(self.defaults.current_defaults),
+            'view': deepcopy((self._shown_values, self._shown_film_axes, self._locked_drafts)),
+            'draft': deepcopy(self._defaults_draft),
+            'baseline': deepcopy(self._draft_baseline),
+            'dirty': app.should_we_save,
+            'active': active,
+            'settings_changed': active.settings_changed if active is not None else False,
+        }
+
+    def _restore_state(self, state):
+        """
+        Put back what _capture_state() copied. The stores are replaced without their change callbacks: a callback
+        that fails or reads a half restored store must not leave the rollback half done. The form stays as it is.
+        """
+        app = self.ui.app
+        dict.clear(self.defaults.defaults)
+        dict.update(self.defaults.defaults, state['defaults'])
+        dict.clear(app.options.options)
+        dict.update(app.options.options, state['options'])
+        self.defaults.current_defaults = state['current']
+        self._shown_values, self._shown_film_axes, self._locked_drafts = state['view']
+        self._defaults_draft = state['draft']
+        self._draft_baseline = state['baseline']
+        app.should_we_save = state['dirty']
+        if state['active'] is not None:
+            state['active'].settings_changed = state['settings_changed']
+        # the Gerber and Excellon classes keep copies of some values
+        self.defaults.propagate_defaults()
+
     def on_save_button(self, save_to_file=True):
+        """Apply to the selected store; return 'ok', 'failed' or 'portable_failed'.
+
+        Resolver Apply defers appearance changes until the next start, without requesting a restart.
+        Project Save accepts edits without writing application Preferences.
+        """
         self.ui.app.log.debug("on_save_button() --> Applying preferences to file.")
+        app = self.ui.app
+        state = self._capture_state()
+        defaults_before = state['defaults']
 
-        # Preferences saved, update flag
-        self.preferences_changed_flag = False
-
-        # Preferences saved, the Apply button shows no pending edit
-        if self._window() is not None:
-            self._window().set_edited(False)
-
-        self.inform.emit('%s' % _("Preferences applied."))  # noqa
-
-        # make sure we update the self.current_defaults dict used to undo changes to self.defaults
-        self.defaults.current_defaults.update(self.defaults)
+        if self.scope == 'project':
+            try:
+                self.defaults_read_form()
+            except Exception:
+                app.log.exception('Could not apply the project settings')
+                self._restore_state(state)
+                self.inform.emit('[ERROR_NOTCL] %s' % _("Could not apply the project settings."))
+                return 'failed'
+            self.defaults_write_form(keep_locked_drafts=True)
+            self.preferences_changed_flag = False
+            if self._window() is not None:
+                self._window().set_edited(False)
+                if save_to_file:
+                    self._window().close_quietly()
+            self.inform.emit('%s' % _('Project settings applied. Save the project to keep them in its file.'))
+            return 'ok'
 
         # deal with appearance change
         appearance_settings = QtCore.QSettings("Open Source", "FlatCAM_EVO")
@@ -1400,7 +1682,8 @@ class PreferencesUIManager(QtCore.QObject):
         custom_titlebar = self._pref("global_custom_titlebar")
         custom_titlebar_new_val = self.ui.general_pref_form.general_gui_group.custom_titlebar_cb.get_value()
 
-        if (appearance_new_val != appearance or styling_new_val != styling or dark_canvas_new_val != dark_canvas or
+        if not self._resolving_edits and (
+                appearance_new_val != appearance or styling_new_val != styling or dark_canvas_new_val != dark_canvas or
                 custom_titlebar_new_val != custom_titlebar):
             msgbox = FCMessageBox(parent=self.ui)
             title = _("Application will restart")
@@ -1420,27 +1703,21 @@ class PreferencesUIManager(QtCore.QObject):
 
             if appearance_new_val != appearance:
                 if response == bt_yes:
-                    appearance_settings.setValue('appearance', appearance_new_val)
                     should_restart = True
                 else:
                     self.ui.general_pref_form.general_gui_group.appearance_radio.set_value(appearance)
 
             if styling_new_val != styling:
                 if response == bt_yes:
-                    appearance_settings.setValue('styling', styling_new_val)
                     should_restart = True
                 else:
                     self.ui.general_pref_form.general_gui_group.styling_combo.set_value(styling)
 
             if dark_canvas_new_val != dark_canvas:
                 if response == bt_yes:
-                    appearance_settings.setValue('dark_canvas', dark_canvas_new_val)
                     should_restart = True
                 else:
                     self.ui.general_pref_form.general_gui_group.dark_canvas_cb.set_value(dark_canvas)
-
-            # This will write the setting to the platform specific storage.
-            del appearance_settings
 
             if custom_titlebar_new_val != custom_titlebar:
                 if response == bt_yes:
@@ -1453,14 +1730,49 @@ class PreferencesUIManager(QtCore.QObject):
         # #############################################################################################################
         # update the `defaults` dict from the Preferences UI form
         old_sparse_annotations = self._pref('cncjob_sparse_annotations')
-        self.defaults_read_form()
-        if self._shown_units != self.ui.app.options.get('units', 'MM'):
-            self.defaults_write_form(keep_locked_drafts=True)
-        self.defaults.current_defaults.update(self.defaults)
+        acceptance_failed = False
+        try:
+            self.defaults_read_form()
+        except Exception:
+            self.ui.app.log.exception('Could not apply Preferences')
+            acceptance_failed = True
+        portable_requested = bool(self._pref('global_portable')) if save_to_file else None
+        if acceptance_failed or save_to_file or should_restart:
+            if acceptance_failed or self.save_defaults(silent=True) is False:
+                # Restore models and the Cancel baseline, but keep the user's form for a retry. A failed save has
+                # already shown its own error.
+                if acceptance_failed:
+                    self.inform.emit('[ERROR_NOTCL] %s' % _("Could not apply Preferences."))
+                self._restore_state(state)
+                self.preferences_changed_flag = True
+                if self._window() is not None:
+                    self._window().set_edited(True)
+                return 'failed'
+
+        # All values are accepted before callbacks see the new defaults. A waiting draft never triggers them.
+        if self.scope == 'defaults':
+            self._follow_preferences(defaults_before)
+            for key, value in self.defaults.items():
+                if key not in defaults_before or defaults_before[key] != value:
+                    app.options.options.callback(key)
+
+        self.defaults_write_form(keep_locked_drafts=True)
+        self.defaults.current_defaults = deepcopy(dict(self.defaults))
+        self.preferences_changed_flag = False
+        if self._window() is not None:
+            self._window().set_edited(False)
+        if save_to_file or should_restart:
+            self.inform.emit('[success] %s' % _("Preferences saved."))
+        else:
+            self.inform.emit('%s' % _("Preferences applied."))
+        if should_restart or self._resolving_edits:
+            appearance_settings.setValue('appearance', appearance_new_val)
+            appearance_settings.setValue('styling', styling_new_val)
+            appearance_settings.setValue('dark_canvas', dark_canvas_new_val)
         # #############################################################################################################
 
         sparse_annotations = self._pref('cncjob_sparse_annotations')
-        collection = getattr(self.ui.app, 'collection', None)
+        collection = self.ui.app.collection
         if old_sparse_annotations != sparse_annotations and collection is not None:
             for obj in collection.get_list():
                 if obj.kind == 'cncjob':
@@ -1472,18 +1784,8 @@ class PreferencesUIManager(QtCore.QObject):
         shortcuts.apply_to_gui(self.ui.app)
 
         self.ui.app.apply_dim_text(self._pref('global_dim_text'))
-        if getattr(self.ui, 'title_bar', None) is not None:
+        if self.ui.title_bar is not None:
             self.ui.title_bar.set_hamburger(self._pref('global_hamburger_menu'))
-
-        # The portable choice captured before the reload; the folder switch happens only after the save succeeded.
-        portable_requested = bool(self._pref('global_portable')) if save_to_file else None
-
-        if save_to_file or should_restart is True:
-            if self.save_defaults(silent=False) is False:
-                return
-            # load the defaults so they are updated into the app
-            saved_filename_path = os.path.join(self.data_path, AppDefaults.defaults_filename)
-            self.defaults.load(filename=saved_filename_path, inform=self.inform)
 
         # A failed switch is reported and recovered inside; the font sizes and a requested restart still follow.
         portable_error = None if portable_requested is None else self._apply_portable_setting(portable_requested)
@@ -1521,8 +1823,7 @@ class PreferencesUIManager(QtCore.QObject):
                 self._show_portable_error(portable_error)
             self.ui.app.on_app_restart()
 
-        # False: the portable switch failed, so a closing window must stay open; None: the save itself failed
-        return portable_ok
+        return 'ok' if portable_ok else 'portable_failed'
 
     def _show_portable_error(self, detail):
         msgbox = FCMessageBox(parent=self.ui)
@@ -1594,6 +1895,8 @@ class PreferencesUIManager(QtCore.QObject):
             detail = '%s\n%s' % (detail, restore_failed)
         else:
             # the old setting was written back: the form shows it and holds no pending edit
+            if self._shown_values is not None:
+                self._shown_values['global_portable'] = checkbox.get_value()
             self.preferences_changed_flag = False
             if self._window() is not None:
                 self._window().set_edited(False)
@@ -1601,19 +1904,84 @@ class PreferencesUIManager(QtCore.QObject):
 
     def on_restore_defaults_preferences(self):
         """
-        Loads the application's factory default settings into ``self.defaults``.
+        Stage the application's factory default settings without changing live preferences.
 
         :return: None
         """
         self.ui.app.log.debug("on_restore_defaults_preferences()")
-        self.defaults.reset_to_factory_defaults()
-        # show the factory values for all keys; a save writes the changed project keys to the project
-        for key in self.defaults_form_fields:
-            self.defaults_write_form_field(key, defaults_dict=self.defaults)
-        # a draft hidden by a profile lock belongs to the replaced values
+        self._defaults_draft = None
+        self._draft_baseline = {}
         self._locked_drafts = {}
-        self.on_preferences_edited()
+        self.stage_defaults({key: value for key, value in self.defaults.factory_defaults.items()
+                             if key not in self.locked and (self.scope == 'defaults' or
+                                 (is_project_key(key) and key in self.defaults_form_fields))})
         self.inform.emit('[success] %s' % _("Preferences default values are restored."))
+
+    def _follow_preferences(self, before):
+        """Follow accepted differences, including both axes whose Film mode changed."""
+        keys = {key for key, value in self.defaults.items() if key not in before or before[key] != value}
+        keys.update(key for key, (mode, _) in CONDITIONAL.items() if mode in keys)
+        if keys and self.ui.app.projects is not None:
+            self.ui.app.projects.follow_preferences(keys)
+
+    def use_project_settings(self) -> bool:
+        """Explicitly copy project settings to canonical-MM Preferences and persist atomically."""
+        if self.has_pending_edits():
+            self.inform.emit('[WARNING_NOTCL] %s' % _(
+                "Apply or discard pending Preferences edits before using project settings."))
+            return False
+        state = self._capture_state()
+        defaults_before = state['defaults']
+        self.defaults.store_from_options(self.ui.app.options)
+        if self.save_defaults() is False:
+            self._restore_state(state)
+            return False
+        self._follow_preferences(defaults_before)
+        self.defaults.current_defaults = deepcopy(dict(self.defaults))
+        self.defaults_write_form()
+        return True
+
+    def _is_save_blocked(self, filename):
+        """True if a failed legacy import blocks the write of this preferences file."""
+        blocked_path = self.defaults.blocked_save_path
+        return blocked_path is not None and (os.path.normcase(os.path.realpath(filename)) ==
+                                             os.path.normcase(os.path.realpath(blocked_path)))
+
+    def save_defaults_before_exit(self, restart=False) -> bool:
+        """
+        Save the Preferences before a quit or a restart.
+
+        A file that a failed legacy import blocks is not saved on purpose: the exit goes on. On another write error
+        the GUI asks Retry, exit without saving, or Cancel; there is no question in headless mode.
+
+        :param restart: True for a restart, the question then says so
+        :return:        True if the exit goes on, False if the app stays open
+        """
+        if self._is_save_blocked(os.path.join(self.data_path, AppDefaults.defaults_filename)):
+            self.ui.app.log.warning('Preferences not saved on exit: the legacy import failed.')
+            return True
+        while self.save_defaults(silent=True) is False:
+            if self.ui.app.headless is True:
+                return False
+            msgbox = FCMessageBox(parent=self.ui)
+            title = _("The Preferences could not be saved.")
+            msgbox.setWindowTitle(title)  # taskbar still shows it
+            msgbox.setText('<b>%s</b>' % title)
+            msgbox.setInformativeText(_("Restart without saving them?") if restart else
+                                      _("Quit without saving them?"))
+            msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+            bt_retry = msgbox.addButton(_("Retry"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            bt_leave = msgbox.addButton(_("Restart without saving") if restart else _("Quit without saving"),
+                                        QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+            msgbox.addButton(_("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            msgbox.setDefaultButton(bt_retry)
+            msgbox.exec()
+            response = msgbox.clickedButton()
+            if response == bt_leave:
+                return True
+            if response != bt_retry:
+                return False
+        return True
 
     def save_defaults(self, silent=False, data_path=None, first_time=False):
         """
@@ -1631,13 +1999,10 @@ class PreferencesUIManager(QtCore.QObject):
 
         # Save the options to disk
         filename = os.path.join(data_path, AppDefaults.defaults_filename)
-        blocked_path = self.defaults.blocked_save_path
-        if blocked_path is not None and (os.path.normcase(os.path.realpath(filename)) ==
-                                         os.path.normcase(os.path.realpath(blocked_path))):
+        if self._is_save_blocked(filename):
             self.ui.app.log.warning('Preferences save deferred after failed legacy import: %s', filename)
-            if not silent:
-                self.inform.emit('[ERROR_NOTCL] %s' % _(
-                    "Preferences weren't saved because the legacy import failed. Restart to retry the import."))
+            self.inform.emit('[ERROR_NOTCL] %s' % _(
+                "Preferences weren't saved because the legacy import failed. Restart to retry the import."))
             return False
 
         self.defaults.propagate_defaults()
@@ -1657,7 +2022,7 @@ class PreferencesUIManager(QtCore.QObject):
         Will show the Apply button in red.
         :return:
         """
-        if isinstance(self.sender(), QtWidgets.QScrollBar):
+        if self._writing_form or isinstance(self.sender(), QtWidgets.QScrollBar):
             return
 
         if self.preferences_changed_flag is False:
@@ -1672,7 +2037,7 @@ class PreferencesUIManager(QtCore.QObject):
         """
         Close question of the window.
 
-        :return: False when the window must stay open (the portable switch of the Save failed), else True
+        :return: False when Save did not return 'ok', else True
         """
         self.ui.app.log.debug("Preferences GUI was closed.")
         if self.ignore_tab_close_event:
@@ -1688,51 +2053,45 @@ class PreferencesUIManager(QtCore.QObject):
         if self._window() is not None:
             self._window().set_edit_tracking(self.on_preferences_edited, False)
 
-        # Prompt user to save
-        if self.preferences_changed_flag is True:
+        if self.has_pending_edits():
             msgbox = FCMessageBox(parent=self.ui)
-            title = _("Save Preferences")
-            txt = _("One or more values are changed.\n"
-                    "Do you want to save?")
-            msgbox.setWindowTitle(title)  # taskbar still shows it
+            title = _('Save Preferences')
+            txt = _('One or more values are changed.\n'
+                    'Do you want to save?')
+            msgbox.setWindowTitle(title)
             msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
             msgbox.setText('<b>%s</b>' % title)
             msgbox.setInformativeText(txt)
             msgbox.setIconPixmap(QtGui.QPixmap(self.ui.app.resource_location + '/save_as.png'))
-
             bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
             msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
-
             msgbox.setDefaultButton(bt_yes)
             msgbox.exec()
-            response = msgbox.clickedButton()
-
-            if response == bt_yes:
-                if self.on_save_button(save_to_file=True) is False:
-                    # the portable switch failed: the window stays open and must work as before the close
+            if msgbox.clickedButton() == bt_yes:
+                if self.on_save_button(save_to_file=True) != 'ok':
                     self.pref_connect()
                     self._window().set_edit_tracking(self.on_preferences_edited, True)
                     self.ui.pref_status_label.setStyleSheet(status_style)
                     return False
             else:
-                self.preferences_changed_flag = False
+                self.discard_edits()
                 self.inform.emit('')
         return True
 
-    def on_pref_close_button(self):
-        # Preferences saved, update flag
-        self.preferences_changed_flag = False
-        self.ignore_tab_close_event = True
-
-        # restore stylesheet to default for the statusBar icon
-        self.ui.pref_status_label.setStyleSheet("")
-
-        self.defaults.update(self.defaults.current_defaults)
-
+    def discard_edits(self):
+        """Discard the form and hidden locked edits, never a successful Apply."""
+        self._defaults_draft = None
+        self._draft_baseline = {}
         self.defaults_write_form()
-
+        self.preferences_changed_flag = False
         if self._window() is not None:
             self._window().set_edited(False)
+
+    def on_pref_close_button(self):
+        self.ignore_tab_close_event = True
+        self.ui.pref_status_label.setStyleSheet("")
+        self.discard_edits()
+        if self._window() is not None:
             self._window().close_quietly()
 
         self.inform.emit('%s' % _("Preferences closed without saving."))

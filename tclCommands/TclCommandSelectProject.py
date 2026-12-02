@@ -53,6 +53,7 @@ class TclCommandSelectProject(TclCommand):
             self.raise_tcl_error('%s: %s' % ("Project not found", name))
             return 'fail'
 
-        if not self.app.projects.switch(ctx):
-            self.raise_tcl_error('%s: %s' % ("Could not select the project. A task is running", name))
+        if not self.app.projects.switch(ctx, interactive=False):
+            self.raise_tcl_error('%s: %s' % (
+                "Could not select the project. Resolve pending Project Preferences edits or wait for the task", name))
             return 'fail'

@@ -303,9 +303,12 @@ class App(QtCore.QObject):
     # this variable will hold the project status
     # if True it will mean that the project was modified and not saved
     should_we_save = False
+    settings_changed = False
+    projects: ProjectManager | None = None
 
     # flag is True if saving action has been triggered
     save_in_progress = False
+    project_save_pending = False
     # flag is True if the app was closed while the project was saved; it closes when the save ends
     close_after_save = False
     _release_preparation_in_progress = False
@@ -1957,7 +1960,6 @@ class App(QtCore.QObject):
 
         elif arg_word == 'save':
             self.log.debug("App.on_startup_args() --> Save event. App Defaults saved.")
-            self.defaults.store_from_options(self.options)
             self.preferencesUiManager.save_defaults()
         else:
             # the file type is searched in the lists in turn; a file opens once and the next argument follows
@@ -3340,15 +3342,29 @@ class App(QtCore.QObject):
 
     def _updater_shutdown_preflight(self):
         """Confirm data safety before an external updater is allowed to start."""
+        if not self.preferencesUiManager.resolve_pending_edits():
+            return False
+        # the quit after the launch refuses these two: settle them before the updater starts
+        if getattr(self, 'script_state', '') == 'running' and not getattr(self, 'headless', False):
+            self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before closing."))
+            return False
+        if getattr(getattr(self, 'geo_editor', None), '_source_save_pending', False) is True:
+            self.inform.emit('[WARNING_NOTCL] %s' % _("Geometry save is running. Wait until it ends."))
+            return False
         lifecycle = getattr(self, "lifecycle", None)
         confirm_database = getattr(lifecycle, "_confirm_tools_database", None)
         if callable(confirm_database) and not confirm_database():
             self.inform.emit('[WARNING_NOTCL] %s' % _("Update canceled while closing the tools database."))
             return False
-        if getattr(self, "save_in_progress", False):
+        if getattr(self, "save_in_progress", False) or self.project_save_pending:
             self.inform.emit('[WARNING_NOTCL] %s' % _("Please wait for the project save to finish before updating."))
             return False
-        if getattr(self, "should_we_save", False):
+        projects = self.projects
+        dirty = bool(projects.dirty_contexts()) if projects is not None else (
+            self.should_we_save and (
+                bool(self.collection.get_list()) or self.project_filename is not None or
+                self.settings_changed))
+        if dirty:
             self.inform.emit('[WARNING_NOTCL] %s' % _("Save the current project before updating."))
             return False
         return True
@@ -3550,6 +3566,8 @@ class App(QtCore.QObject):
         dialog.open()
 
     def _start_update_download(self, payload):
+        if not self.preferencesUiManager.resolve_pending_edits():
+            return
         if self._update_operation_active():
             return
         self._update_in_progress = True
@@ -3739,6 +3757,12 @@ class App(QtCore.QObject):
         return answer == QtWidgets.QMessageBox.StandardButton.Yes
 
     def on_update_staged(self, data):
+        if not self.preferencesUiManager.resolve_pending_edits():
+            self._close_update_progress()
+            self._cleanup_staged_update(data)
+            self._update_cancel_event = None
+            self._update_in_progress = False
+            return
         self._close_update_progress()
         self._update_in_progress = True
         launched = False
@@ -3772,6 +3796,12 @@ class App(QtCore.QObject):
             if not self._updater_shutdown_preflight():
                 self._cleanup_staged_update(data)
                 return
+            # Save the Preferences while the update can still be stopped: after the launch the quit asks nothing
+            # and a failed save cannot keep the app open. "Quit without saving" holds for that quit too.
+            if not self.preferencesUiManager.save_defaults_before_exit():
+                self._cleanup_staged_update(data)
+                self.inform.emit('[WARNING_NOTCL] %s' % _("Update was canceled; the installation was not changed."))
+                return
 
             if not launch_update(self, manifest, archive_path, revert=bool(payload.get("revert"))):
                 self._cleanup_staged_update(data)
@@ -3780,7 +3810,16 @@ class App(QtCore.QObject):
             # The launcher owns a verified archive copy, so the download stage is disposable.
             self._cleanup_staged_update(data)
             launched = True
-            self.quit_application(mode="updater")
+            try:
+                quit_done = self.quit_application(mode="updater") is not False
+            except Exception:
+                self.log.exception("The quit for the updater failed")
+                quit_done = False
+            if not quit_done:
+                # the updater runs, the window stays: the user can close it normally
+                launched = False
+                self.inform.emit('[WARNING_NOTCL] %s' % _("The updater started, but FlatCAM could not close. "
+                                                          "Close FlatCAM to install the update."))
         finally:
             self._update_cancel_event = None
             if not launched:
@@ -3814,6 +3853,8 @@ class App(QtCore.QObject):
         )
 
     def on_revert_update(self):
+        if not self.preferencesUiManager.resolve_pending_edits():
+            return
         if self._update_operation_active():
             return
         try:
@@ -3853,9 +3894,8 @@ class App(QtCore.QObject):
 
     def quit_application(self, silent=False, mode=None):
         if mode is None:
-            self.lifecycle.quit_application(silent=silent)
-        else:
-            self.lifecycle.quit_application(silent=silent, mode=mode)
+            return self.lifecycle.quit_application(silent=silent)
+        return self.lifecycle.quit_application(silent=silent, mode=mode)
 
     @staticmethod
     def kill_app():

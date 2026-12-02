@@ -1,4 +1,5 @@
 from appHandlers.appUnits import convert_project_units
+from defaults import is_project_key
 from tclCommands.TclCommand import TclCommand
 
 import collections
@@ -96,6 +97,13 @@ class TclCommandSetSys(TclCommand):
                 return 'fail'
 
             self.app.options[param] = value
+            if value != current and is_project_key(param):
+                projects = self.app.projects
+                if projects is not None:
+                    projects.mark_settings_changed()
+                else:
+                    self.app.settings_changed = True
+                    self.app.should_we_save = True
             self.app.defaults.propagate_defaults()
 
         else:

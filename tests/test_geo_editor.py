@@ -1897,6 +1897,7 @@ def test_editor_grid_snap_uses_the_refreshed_grid_after_a_reopen():
     from appHandlers.appUnits import refresh_unit_views
 
     editor = snapping_editor([], grid_snap=True, global_gridx=1.0, global_gridy=1.0)
+    editor.app.headless = False
     ui = editor.app.ui
     ui.grid_gap_x_entry, ui.grid_gap_y_entry, ui.snap_max_dist_entry = FCEntry2(), FCEntry2(), FCEntry2()
     spacing = 0.12345678901234567

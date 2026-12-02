@@ -64,6 +64,8 @@ class AppLifecycle(QtCore.QObject):
     # Method 2: on_app_restart
     # --------------------------------------------------------------------------
     def on_app_restart(self):
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
         if getattr(self.app, 'script_state', '') == 'running':
             self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before restarting."))
             return False
@@ -270,6 +272,11 @@ class AppLifecycle(QtCore.QObject):
         """
         from PyQt6 import QtGui, QtWidgets
 
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
+        if self.app.headless is True:
+            return self.quit_application()
+
         if getattr(self.app, 'script_state', '') == 'running' and not getattr(self.app, 'headless', False):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before closing."))
             return False
@@ -312,7 +319,9 @@ class AppLifecycle(QtCore.QObject):
                     pass
             return
 
-        if ask_save and self.app.should_we_save and self.app.collection.get_list():
+        if ask_save and self.app.should_we_save and (
+                self.app.collection.get_list() or self.app.project_filename is not None or
+                self.app.settings_changed):
             msgbox = FCMessageBox(parent=self.app.ui)
             title = _("Save changes")
             txt = _("There are files/objects modified.\n"
@@ -388,6 +397,9 @@ class AppLifecycle(QtCore.QObject):
         from PyQt6.QtCore import QSettings
         from PyQt6 import QtCore, QtWidgets
 
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
+
         if getattr(self.app, 'script_state', '') == 'running' and not getattr(self.app, 'headless', False):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before closing."))
             return False
@@ -414,13 +426,14 @@ class AppLifecycle(QtCore.QObject):
         if getattr(self.app, 'call_source', 'app') == 'app' or not isinstance(gui_state, QtCore.QByteArray):
             gui_state = self.app.ui.saveState(0)
 
-        # make sure that any change we made while working in the app is saved to the defaults
+        # Persist Preferences without replacing them with the active project's settings.
         # WARNING !!! Do not hide UI before saving the state of the UI in the defaults file !!!
-        # TODO in the future we need to make a difference between settings that need to be persistent all the time
-        self.defaults.store_from_options(self.options)
-        saved = self.app.preferencesUiManager.save_defaults(silent=True)
+        # The update path saved the Preferences (and asked) before the updater started; a refusal now would leave
+        # the app open next to a running updater.
+        if mode != "updater" and not self.app.preferencesUiManager.save_defaults_before_exit():
+            return False
 
-        if silent is False and saved is not False:
+        if silent is False:
             self.log.debug("AppLifecycle.quit_application() --> App Defaults saved.")
 
         # hide the UI so the user experiences a faster shutdown
@@ -433,11 +446,18 @@ class AppLifecycle(QtCore.QObject):
         except Exception as e:
             self.log.error("AppLifecycle.quit_application() --> %s" % str(e))
 
+        # Welcome is open and the workspace was never shown: no editor was activated and the canvas has no GL context
+        # (clearing the editor shapes raises "Gloo requires a Canvas"). The Welcome window closes with the quit and
+        # must not open the workspace.
+        workspace_never_shown = getattr(self.app, '_startup_workspace_pending', False) is True
+        if workspace_never_shown:
+            self.app._startup_workspace_shown = True
+
         # close editors before quitting the app, if they are open
         for kind, editor_name in (('geometry', 'Geo Editor'), ('excellon', 'Excellon Editor'),
                                   ('gerber', 'Gerber Editor'), ('cncjob', 'GCode Editor')):
             editor = self.app._editor_for(kind)
-            if editor is not None:
+            if editor is not None and not workspace_never_shown:
                 self.app._deactivate_editor(kind)
                 # Keep destroyed() connections intact; Qt disconnects signals when the editor is destroyed.
                 if silent is False:
@@ -536,7 +556,18 @@ class AppLifecycle(QtCore.QObject):
         :param field:   the key of the "self.options" dictionary that was changed.
         :return:        None
         """
-        self.app.preferencesUiManager.defaults_write_form_field(field=field)
+        from defaults import is_project_key
+
+        manager = self.app.preferencesUiManager
+        if self.app.headless is True or manager._writing_form:
+            return
+        if is_project_key(field) and manager.scope != 'project':
+            return
+        if manager.has_pending_edits():
+            return
+        manager.defaults_write_form_field(field=field)
+        if manager._shown_values is not None and field in manager.defaults_form_fields:
+            manager._shown_values[field] = manager.defaults_form_fields[field].get_value()
         if field == 'units':
             # the clearing error is shown in micrometers or mils by the units of the project
             self.app.preferencesUiManager.defaults_write_form_field(field='tools_clearing_error')

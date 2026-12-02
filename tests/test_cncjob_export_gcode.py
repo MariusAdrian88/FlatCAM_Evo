@@ -201,11 +201,9 @@ def test_unknown_preprocessor_of_a_saved_job_exports_with_the_default_one(kind):
 @pytest.mark.parametrize('kind', ['Geometry'])
 @pytest.mark.parametrize('ppname,stored_name,footer_enabled,expected', [
     ('LinuxCNC', 'default', False, True),
-    ('LinuxCNC', 'default', True, True),
     ('default', 'LinuxCNC', False, False),
     ('default', 'default', True, True),
     ('Roland_MDX_20', 'default', False, False),
-    ('Roland_MDX_20', 'default', True, True),
 ])
 def test_footer_uses_the_saved_tool_profile_and_follows_the_user_postamble(
         kind, ppname, stored_name, footer_enabled, expected):

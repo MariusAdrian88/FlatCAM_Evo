@@ -8,6 +8,7 @@ from appTool import AppTool
 from appObjects.ProjectContext import ProjectContext, unique_name, same_path, name_from_filename, \
     is_valid_name, PROJECT_EXT
 from defaults import project_options, normalize_units
+from appCommon.units_registry import convert_options as convert_length_options
 
 # App Translation
 import gettext
@@ -86,6 +87,28 @@ class ProjectManager(QtCore.QObject):
             if same_path(self.filename_of(ctx), filename):
                 return ctx
         return None
+
+    def is_untouched(self, ctx):
+        """An empty, unsaved project with no explicit settings still follows Preferences."""
+        collection = self.app.collection if ctx is self.active else ctx.collection
+        flag = self.app.should_we_save if ctx is self.active else ctx.should_we_save
+        return not (collection.get_list() or self.filename_of(ctx) or flag or ctx.settings_changed)
+
+    def follow_preferences(self, keys):
+        """Copy accepted project defaults to untouched tabs, without changing their units or dirty state."""
+        values = {key: deepcopy(value) for key, value in project_options(self.app.defaults).items()
+                  if key in keys and key != 'units'}
+        if not values:
+            return
+        for ctx in self.contexts:
+            if not self.is_untouched(ctx):
+                continue
+            options = self.app.options if ctx is self.active else ctx.options
+            # A context not activated yet has no snapshot; reset_options will read the current Preferences.
+            if options is None:
+                continue
+            converted = convert_length_options(self.app.defaults, 'MM', options['units'], keys=values)
+            options.update(deepcopy({**values, **converted}))
 
     def is_editing(self):
         """
@@ -189,7 +212,7 @@ class ProjectManager(QtCore.QObject):
                 show_units(label, units)
             refresh_unit_views(self.app)
 
-    def switch(self, ctx, visuals=True, check_busy=True):
+    def switch(self, ctx, visuals=True, check_busy=True, *, interactive=True):
         """
         Make ctx the active project.
 
@@ -198,6 +221,8 @@ class ProjectManager(QtCore.QObject):
         :param check_busy: if False, the switch does not wait for the running tasks (used by abandon_open)
         :return:        True if ctx is now the active project
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=interactive):
+            return False
         if ctx is self.active:
             return True
         if ctx not in self.contexts:
@@ -211,7 +236,7 @@ class ProjectManager(QtCore.QObject):
             # (New Project, open and Close All asked already: their answer stays in keep_sender_on_reset)
             app = self.app
             if app.keep_sender_on_reset is None:
-                decision = app.decide_machine_on_reset(reason='project')
+                decision = app.decide_machine_on_reset(reason='project', ask=interactive and not app.headless)
             elif app.keep_sender_on_reset:
                 decision = 'keep'
             else:
@@ -238,6 +263,7 @@ class ProjectManager(QtCore.QObject):
 
         self.projects_changed.emit()
         self.update_title()
+        self.app.preferencesUiManager.project_changed()
         return True
 
     def update_title(self):
@@ -246,18 +272,20 @@ class ProjectManager(QtCore.QObject):
     # ------------------------------------------------------------------------------------------------------------
     # New, rename, close
     # ------------------------------------------------------------------------------------------------------------
-    def new(self, visuals=True):
+    def new(self, visuals=True, *, interactive=True):
         """
         Add an empty project and make it active.
 
         :return:    the new ProjectContext, or None if a task runs
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=interactive):
+            return None
         if self.is_busy():
             self.inform_busy()
             return None
 
         ctx = self.add_context(self.default_name())
-        if not self.switch(ctx, visuals=visuals):
+        if not self.switch(ctx, visuals=visuals, interactive=interactive):
             self._dispose(ctx)
             return None
         return ctx
@@ -278,21 +306,26 @@ class ProjectManager(QtCore.QObject):
             self.update_title()
         return True
 
+    def mark_settings_changed(self):
+        """Record an accepted change to the active project's settings, even without objects."""
+        self.active.settings_changed = True
+        self.app.should_we_save = True
+
     def is_dirty(self, ctx):
         """
         True if the project has unsaved changes. A project with a file is dirty when its flag is set, also when it
-        is empty: the deletion of all its objects is a change. A project without a file and without objects has
-        nothing to save, the same rule as the exit of the app with 1 project (AppLifecycle.final_save).
+        is empty: the deletion of all its objects is a change. An untitled empty project also needs saving
+        when its settings have been changed explicitly.
         """
         flag = self.app.should_we_save if ctx is self.active else ctx.should_we_save
         if not flag:
             return False
-        return bool(ctx.collection.get_list()) or self.filename_of(ctx) is not None
+        return bool(ctx.collection.get_list()) or self.filename_of(ctx) is not None or ctx.settings_changed
 
     def dirty_contexts(self):
         return [ctx for ctx in self.contexts if self.is_dirty(ctx)]
 
-    def close(self, ctx, force=False, visuals=True):
+    def close(self, ctx, force=False, visuals=True, *, interactive=True):
         """
         Close and remove a project. There is no dialog.
 
@@ -301,6 +334,8 @@ class ProjectManager(QtCore.QObject):
         :param visuals: passed to switch()
         :return:        True if the project is removed
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits(interactive=interactive):
+            return False
         if ctx not in self.contexts:
             return False
         if self.is_dirty(ctx) and not force:
@@ -313,9 +348,9 @@ class ProjectManager(QtCore.QObject):
             if len(self.contexts) > 1:
                 idx = self.contexts.index(ctx)
                 target = self.contexts[idx - 1] if idx > 0 else self.contexts[idx + 1]
-                if not self.switch(target, visuals=visuals):
+                if not self.switch(target, visuals=visuals, interactive=interactive):
                     return False
-            elif self.new(visuals=visuals) is None:
+            elif self.new(visuals=visuals, interactive=interactive) is None:
                 return False
 
         self._dispose(ctx)
@@ -402,6 +437,7 @@ class ProjectManager(QtCore.QObject):
         same for all projects, so they do not change.
         """
         self.app.on_defaults2options()
+        self.active.settings_changed = False
 
     def before_switch(self):
         """
@@ -619,6 +655,7 @@ class ProjectManager(QtCore.QObject):
         self._load(ctx)
         self.projects_changed.emit()
         self.update_title()
+        self.app.preferencesUiManager.project_changed()
 
     # ------------------------------------------------------------------------------------------------------------
     # Open, close request, save
@@ -629,6 +666,8 @@ class ProjectManager(QtCore.QObject):
 
         :return:    True if the load must continue. False if the load must stop.
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
         self.last_created = None
         if self.is_busy():
             self.inform_busy()
@@ -646,7 +685,7 @@ class ProjectManager(QtCore.QObject):
 
         # an empty project that was never saved receives the file; no new entry is needed
         active = self.active
-        if not active.collection.get_list() and not self.app.project_filename and not self.app.should_we_save:
+        if self.is_untouched(active):
             return True
 
         self.last_created = self.new()
@@ -672,6 +711,8 @@ class ProjectManager(QtCore.QObject):
 
         :return:    True if the project is removed
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
         if self.is_busy():
             self.inform_busy()
             return False
@@ -690,6 +731,8 @@ class ProjectManager(QtCore.QObject):
 
         :return:    True if all the projects are removed
         """
+        if not self.app.preferencesUiManager.resolve_pending_edits():
+            return False
         if self.is_busy():
             self.inform_busy()
             return False
@@ -731,8 +774,11 @@ class ProjectManager(QtCore.QObject):
                                                    _("Do you want to overwrite it?"))):
                 return False
 
+        was_dirty = self.app.should_we_save
+        self.app.should_we_save = False
         if not self.app.f_handlers.save_project_checked(path, silent=True):
             # the save failed: the project keeps its file name and its unsaved changes
+            self.app.should_we_save = self.app.should_we_save or was_dirty
             self.app.save_in_progress = False
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The project was not saved"), path))
             return False
@@ -744,5 +790,5 @@ class ProjectManager(QtCore.QObject):
 
         self.app.project_filename = path
         self.adopt_filename(path)
-        self.app.should_we_save = False
-        return True
+        # A change made while writing is not in this file. Close/restart must not discard it.
+        return not self.app.should_we_save

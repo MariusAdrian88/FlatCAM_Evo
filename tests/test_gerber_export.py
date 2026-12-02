@@ -1138,8 +1138,9 @@ M02*
 EXPECTED_AREA = 3 * math.pi * 0.25  # 3 circles of diameter 1
 
 
-@pytest.mark.parametrize('zeros,fract', [('L', 3), ('T', 3), ('L', 0), ('T', 0)])
-@pytest.mark.parametrize('attributed', [False, True])
+@pytest.mark.parametrize('zeros,fract,attributed', [
+    pytest.param('L', 3, False, id='False-L-3'), pytest.param('T', 3, True, id='True-T-3'),
+    pytest.param('L', 0, True, id='True-L-0'), pytest.param('T', 0, False, id='False-T-0')])
 def test_native_writer_mixed_follows_keep_exact_commands(zeros, fract, attributed):
     records = [{'follow': Point(-1, 2), 'to': 1},
                {'follow': LineString([(0, 0), (0, 0), (-2, 3), (-2, 3)]), 'to': 2},

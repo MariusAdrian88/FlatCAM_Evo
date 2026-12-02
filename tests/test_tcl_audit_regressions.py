@@ -47,6 +47,7 @@ def make_app():
     app = Signals()
     KEEP_ALIVE.append(app)
     app.log = Mock()
+    app.preferencesUiManager = SimpleNamespace(resolve_pending_edits=Mock(return_value=True))
     # a long default: a busy machine (parallel test workers) delays the queued work; the timeout tests pass -timeout
     app.options = {'global_background_timeout': 5000, 'global_verbose_error_level': 0}
     shell = SimpleNamespace(app=app, tcl=new_tcl(), TclErrorException=FCShell.TclErrorException,
