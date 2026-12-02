@@ -22,6 +22,7 @@ from PyQt6 import QtGui, QtWidgets
 
 from appDatabase import _database_option
 from appGUI.GUIElements import FCMessageBox, FCInputDoubleSpinner
+from appHandlers.appUnits import convert_to_other_units
 from appPlugins.ToolGcodeSender import SenderKeys
 from appGUI.shortcuts import (Context,Shortcut, Stop, STOP, SOURCE_CANVAS, SOURCE_PROJECT, PHASE_TOOL, PHASE_LATE)
 
@@ -222,6 +223,8 @@ def app_actions():
                  lambda ui, key: ui.app.app_obj.new_geometry_object()),
         Shortcut('app.set_origin', _("Set Origin"), app, 'O', lambda ui, key: ui.app.on_set_origin()),
         Shortcut('app.properties', _("Open Properties Plugin"), app, 'P', plugin('report_tool')),
+        Shortcut('app.change_units', _("Change Units"), app, 'Q',
+                 lambda ui, key: convert_to_other_units(ui.app)),
         Shortcut('app.rotate_cw', _("Rotate by 90 degree CW"), app, 'R',
                  lambda ui, key: ui.app.on_rotate(silent=True,
                                                   preset=_database_option(ui.app, 'tools_transform_rotate'))),

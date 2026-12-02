@@ -74,6 +74,12 @@ def convert_from_units_menu(app, new_units: str) -> None:
     app.ui.sync_units_menu()
 
 
+def convert_to_other_units(app) -> str:
+    """Edit -> Convert Project Units and the Q key: convert the active project to the other units (MM <-> IN)."""
+    target = {'MM': 'IN', 'IN': 'MM'}.get(normalize_units(app.options['units']) or '', '')
+    return convert_project_units(app, target, interactive=True)
+
+
 class UnitConversionRefusal(str):
     """Keep the object API's 'fail' result while carrying its validation message."""
 

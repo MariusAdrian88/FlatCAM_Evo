@@ -315,11 +315,10 @@ class ToolsISOPrefGroupUI(OptionsGroupUI):
 
         gen_grid.addWidget(self.combine_passes_cb, 0, 1)
 
-        # Exception Areas
-        self.except_cb = FCCheckBox(label=_('Except'))
-        self.except_cb.setToolTip(_("When the isolation geometry is generated,\n"
-                                    "by checking this, the area of the object below\n"
-                                    "will be subtracted from the isolation geometry."))
+        # Keepout
+        self.except_cb = FCCheckBox(label=_('Keepout'))
+        self.except_cb.setToolTip(_("Remove the area of a Gerber or Geometry object from the isolation\n"
+                                    "geometry: the isolation paths are cut off inside it."))
         gen_grid.addWidget(self.except_cb, 0, 2)
 
         # Check Tool validity

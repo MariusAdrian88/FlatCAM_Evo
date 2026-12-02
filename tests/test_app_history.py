@@ -1107,6 +1107,18 @@ class TestChangedShortcut(unittest.TestCase):
             registry.reset_all()
 
 
+class TestChangeUnitsKey(unittest.TestCase):
+    def test_q_asks_to_convert_the_project_to_the_other_units_only_in_the_application_context(self):
+        for units, other in (('MM', 'IN'), ('IN', 'MM')):
+            with patch('appHandlers.appUnits.convert_project_units') as convert:
+                gui = press(QtCore.Qt.Key.Key_Q, NO_MODIFIER, options={'units': units})
+                convert.assert_called_once_with(gui.app, other, interactive=True)
+                for kwargs in ({'source': 'geo_editor'}, {'source': 'grb_editor'}):
+                    convert.reset_mock()
+                    press(QtCore.Qt.Key.Key_Q, NO_MODIFIER, options={'units': units}, **kwargs)
+                    convert.assert_not_called()
+
+
 class TestShortcutCharacterization(unittest.TestCase):
     """Each key of each context runs what it ran before the keys moved to the registry (with the factory keys)."""
 

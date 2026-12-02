@@ -464,6 +464,14 @@
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
    ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
    ],
@@ -982,6 +990,14 @@
    ],
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
+   ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
    ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
@@ -1525,6 +1541,14 @@
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
    ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
    ],
@@ -2064,6 +2088,14 @@
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
    ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
    ],
@@ -2601,6 +2633,14 @@
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
    ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
    ],
@@ -3135,6 +3175,14 @@
    ],
    "none|QuoteLeft|list": [
     "on_toggle_notebook"
+   ],
+   "none|Q|canvas": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
+   ],
+   "none|Q|list": [
+    "app.projects.is_busy",
+    "app.projects.inform_busy"
    ],
    "none|R|canvas": [
     "app.on_rotate((), {'silent': True, 'preset': <MagicMock name='mock.app.options.get()'>})"
