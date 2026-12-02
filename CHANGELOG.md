@@ -6,6 +6,24 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+02.12.2026
+
+Portable installation (issue #95):
+- fixed: the Portable app checkbox did not turn on the portable mode. The portable data is now kept in the `config` folder of the application: next to FlatCAM.exe in a frozen build, in the project folder when run from source. The data folder of a non-portable installation is not changed
+- changed: the checkbox is applied on Save. Turning it on copies the newer or missing files into the `config` folder and uses it at once; it waits for a restart only when `config` keeps a different tools database. Turning it off copies nothing and the user data folder is used after a restart
+- changed: when the switch fails, the old folder stays in use, the checkbox is set back and the error is shown; the Preferences window stays open
+- changed: the checkbox shows the mode that is set in config/configuration.txt and is disabled when FLATCAM_DATA_PATH is set
+- changed: the frozen builds have no `lib\config` folder; the `config` folder is made when the portable mode is turned on. An old `lib\config` is ignored: copy its files by hand into `config` and turn on Portable app again. An update does not change the `config` folder
+- changed: the import of preferences does not change the portable mode
+- fixed: after closing Preferences with Yes, the message "Preferences saved." no longer hides an error of the save
+- the settings in the Windows registry (theme, layout, font sizes) are not portable
+
+Units:
+- added: the Q key (Change Units) converts the active project to the other units, like Edit -> Convert Project Units; it can be changed in the Keyboard Shortcuts
+
+Isolation:
+- changed: in Preferences the Except checkbox is named Keepout, with a new tooltip
+
 01.12.2026
 
 Target3001 import:

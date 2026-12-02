@@ -49,6 +49,7 @@ except ImportError:
 from datetime import datetime
 
 from appCommon.Common import LoudDict
+from appCommon.DataPath import is_portable
 from appCommon.ProjectFile import load_project_file, save_project_file
 
 from vispy.gloo.util import _screenshot
@@ -2592,6 +2593,9 @@ class appIO(QtCore.QObject):
         if not self.options.load(filename=filename, inform=self.inform, baseline=self.app.defaults, include_app_keys=True,
                                  keep_project_units=True):
             return
+        # The portable choice belongs to this computer, not to the file: the next Save must not switch the folder.
+        self.app.defaults['global_portable'] = is_portable()
+        self.app.defaults.current_defaults['global_portable'] = is_portable()
         self.app.preferencesUiManager.defaults_write_form()
 
         self.app.preferencesUiManager.on_preferences_edited()

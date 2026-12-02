@@ -46,7 +46,6 @@ import libs.qdarktheme.themes.dark.stylesheet as qdarksheet
 import libs.qdarktheme.themes.light.stylesheet as qlightsheet
 
 from typing import Union
-from ast import literal_eval
 
 # ###################################      Imports part of FlatCAM       #############################################
 # App appGUI
@@ -70,7 +69,7 @@ from appCommon.Common import ExclusionAreas
 from appCommon.Common import AppLogging
 from appCommon.SingleInstance import InstanceServer, FileOpenFilter, add_to_os_recent
 from appCommon.StartDir import resolve_user_path, resolve_existing_paths, local_path_from_url
-from appCommon.DataPath import data_path_from_env, DATA_PATH_ENV
+from appCommon.DataPath import data_path_from_env, default_data_path, is_portable, DATA_PATH_ENV
 from appCommon.RegisterFileKeywords import RegisterFK, Extensions, KeyWords, starts_like_excellon
 from appCommon.SafeEval import safe_eval
 
@@ -803,64 +802,13 @@ class App(QtCore.QObject):
 
         # ########################################## OS-specific #####################################################
 
-        portable = False
-
         # Folder for user settings.
         if sys.platform == 'win32':
-            # ####### CONFIG FILE WITH PARAMETERS REGARDING PORTABILITY #############################################
-            config_file = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
-                'config',
-                'configuration.txt'
-            )
-            try:
-                with open(config_file, 'r'):
-                    pass
-            except FileNotFoundError:
-                config_file = os.path.join(
-                    os.path.dirname(os.path.realpath(__file__)),
-                    'config',
-                    'configuration.txt'
-                )
-
-            try:
-                with open(config_file, 'r') as f:
-                    for line in f:
-                        key, _, value = line.partition('=')
-                        key = key.strip()
-                        value = value.strip()
-
-                        if key == 'portable':
-                            try:
-                                portable = bool(literal_eval(value))
-                            except (ValueError, SyntaxError):
-                                portable = False
-            except FileNotFoundError as e:
-                self.log.error(str(e))
-            except Exception as e:
-                self.log.error(f'App.__init__() --> {e}')
-                return
-
-            if not portable:
-                base_appdata = os.getenv('APPDATA') or os.path.join(
-                    os.path.expanduser('~'),
-                    'AppData',
-                    'Roaming'
-                )
-                self.data_path = os.path.join(base_appdata, 'FlatCAM')
-            else:
-                self.data_path = os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
-                    'config'
-                )
-
             self.os = 'windows'
         else:  # Linux/Unix/MacOS
-            self.data_path = os.path.join(
-                os.path.expanduser('~'),
-                '.FlatCAM'
-            )
             self.os = 'unix'
+
+        self.data_path = default_data_path()
 
         # a folder set in the FLATCAM_DATA_PATH environment variable is used instead (also instead of the portable one)
         env_data_path = data_path_from_env()
@@ -959,6 +907,14 @@ class App(QtCore.QObject):
             self.app_home = os.path.dirname(self.app_home)
 
         os.chdir(self.app_home)
+
+    def _apply_portable_startup_state(self):
+        """Show the portable flag from configuration.txt and disable it when the environment overrides the folder."""
+        portable = is_portable()
+        self.defaults['global_portable'] = portable
+        self.defaults.current_defaults['global_portable'] = portable
+        if data_path_from_env():
+            self.ui.general_pref_form.general_app_group.portability_cb.setEnabled(False)
 
     def _setup_defaults_and_preferences(self, user_defaults=True):
         """Phase 1: Setup defaults, preferences storage, themes, and object classes."""
@@ -1228,6 +1184,7 @@ class App(QtCore.QObject):
             defaults=self.defaults
         )
 
+        self._apply_portable_startup_state()
         self.preferencesUiManager.defaults_write_form()
         apply_machine_profile_locks(self)
 
@@ -1568,9 +1525,6 @@ class App(QtCore.QObject):
         self.ui.general_pref_form.general_app_set_group.cursor_radio.activated_custom.connect(self.on_cursor_type)
 
         # ######################################## Tools related signals ############################################
-
-        # portability changed signal
-        self.ui.general_pref_form.general_app_group.portability_cb.stateChanged.connect(self.on_portable_checked)
 
         # Object selection
         self.ui.menuobjects_selall.triggered.connect(lambda: self.collection.on_objects_selection(True))
@@ -3906,9 +3860,6 @@ class App(QtCore.QObject):
     @staticmethod
     def kill_app():
         AppLifecycle.kill_app()
-
-    def on_portable_checked(self, state):
-        self.lifecycle.on_portable_checked(state=state)
 
     def on_defaults_dict_change(self, field):
         self.lifecycle.on_defaults_dict_change(field=field)

@@ -4,10 +4,12 @@ from PyQt6.QtCore import QSettings
 
 import os
 import re
+import sys
 
 from camlib import factory_fallback
 from defaults import AppDefaults, is_project_key
 from appCommon.units_registry import CONDITIONAL, convert_options
+from appCommon.DataPath import copy_newer, data_path_from_env, is_portable, portable_dir, set_portable
 from appGUI.GUIElements import FCMessageBox
 from appGUI import shortcuts
 
@@ -1473,12 +1475,19 @@ class PreferencesUIManager(QtCore.QObject):
         if getattr(self.ui, 'title_bar', None) is not None:
             self.ui.title_bar.set_hamburger(self._pref('global_hamburger_menu'))
 
+        # The portable choice captured before the reload; the folder switch happens only after the save succeeded.
+        portable_requested = bool(self._pref('global_portable')) if save_to_file else None
+
         if save_to_file or should_restart is True:
             if self.save_defaults(silent=False) is False:
                 return
             # load the defaults so they are updated into the app
             saved_filename_path = os.path.join(self.data_path, AppDefaults.defaults_filename)
             self.defaults.load(filename=saved_filename_path, inform=self.inform)
+
+        # A failed switch is reported and recovered inside; the font sizes and a requested restart still follow.
+        portable_error = None if portable_requested is None else self._apply_portable_setting(portable_requested)
+        portable_ok = portable_error is None
 
         settgs = QSettings("Open Source", "FlatCAM_EVO")
 
@@ -1501,12 +1510,94 @@ class PreferencesUIManager(QtCore.QObject):
         # This will write the setting to the platform specific storage.
         del settgs
 
-        if save_to_file and self._window() is not None:
+        # After a failed portable switch the window stays open, so the user sees the error
+        if save_to_file and portable_ok and self._window() is not None:
             # close the window
             self._window().close_quietly()
 
         if should_restart is True:
+            if not portable_ok:
+                # the app restarts now, so the status bar message would be missed
+                self._show_portable_error(portable_error)
             self.ui.app.on_app_restart()
+
+        # False: the portable switch failed, so a closing window must stay open; None: the save itself failed
+        return portable_ok
+
+    def _show_portable_error(self, detail):
+        msgbox = FCMessageBox(parent=self.ui)
+        title = _("Could not change the portable setting.")
+        msgbox.setWindowTitle(title)  # taskbar still shows it
+        msgbox.setWindowIcon(QtGui.QIcon(self.ui.app.resource_location + '/app128.png'))
+        msgbox.setText('<b>%s</b>' % title)
+        msgbox.setInformativeText(detail)
+        msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        bt_ok = msgbox.addButton(_('OK'), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        msgbox.setDefaultButton(bt_ok)
+        msgbox.exec()
+
+    def _apply_portable_setting(self, requested):
+        """
+        Switch the settings folder after a successful Save.
+
+        :param requested: the portable state read from the form before the preferences were reloaded
+        :return:          None when all is well; the error text when the switch failed and the previous state
+                          was put back
+        """
+        if sys.platform != 'win32' or data_path_from_env() is not None:
+            return None
+
+        old_portable = is_portable()
+        if requested == old_portable:
+            return None
+
+        old_path = self.data_path
+        if requested:
+            try:
+                retained = copy_newer(old_path, portable_dir())
+                set_portable(True)
+            except Exception as error:
+                return self._restore_portable_setting(old_portable, old_path, error)
+            if retained:
+                self.inform.emit('%s' % _('Portable starts after a restart.'))
+            else:
+                self.data_path = portable_dir()
+                self.ui.app.data_path = self.data_path
+                self.inform.emit('[success] %s' % _('Portable is on.'))
+        else:
+            try:
+                set_portable(False)
+            except Exception as error:
+                return self._restore_portable_setting(old_portable, old_path, error)
+            self.inform.emit('[success] %s' % _('Portable is off. The user data folder will be used after a restart.'))
+        return None
+
+    def _restore_portable_setting(self, old_portable, old_path, error):
+        """Put back the portable flag and folder after a failed switch and report the error; returns its text."""
+        self.data_path = old_path
+        self.ui.app.data_path = old_path
+        checkbox = self.ui.general_pref_form.general_app_group.portability_cb
+        with QtCore.QSignalBlocker(checkbox):
+            checkbox.set_value(old_portable)
+        self.defaults['global_portable'] = old_portable
+        self.defaults.current_defaults['global_portable'] = old_portable
+        self.ui.app.log.error('Could not change the portable setting: %s' % str(error))
+        self.inform.emit('[ERROR_NOTCL] %s %s' % (_('Could not change the portable setting.'), str(error)))
+        detail = str(error)
+        if self.save_defaults(silent=True) is False:
+            # the saved file still holds the requested value: the form stays dirty so the user can retry Save
+            self.preferences_changed_flag = True
+            if self._window() is not None:
+                self._window().set_edited(True)
+            restore_failed = _('The preferences file could not be restored with the previous portable setting.')
+            self.inform.emit('[ERROR_NOTCL] %s' % restore_failed)
+            detail = '%s\n%s' % (detail, restore_failed)
+        else:
+            # the old setting was written back: the form shows it and holds no pending edit
+            self.preferences_changed_flag = False
+            if self._window() is not None:
+                self._window().set_edited(False)
+        return detail
 
     def on_restore_defaults_preferences(self):
         """
@@ -1578,11 +1669,17 @@ class PreferencesUIManager(QtCore.QObject):
             self.preferences_changed_flag = True
 
     def on_close_preferences_tab(self, parent):
+        """
+        Close question of the window.
+
+        :return: False when the window must stay open (the portable switch of the Save failed), else True
+        """
         self.ui.app.log.debug("Preferences GUI was closed.")
         if self.ignore_tab_close_event:
-            return
+            return True
 
         # restore stylesheet to default for the statusBar icon
+        status_style = self.ui.pref_status_label.styleSheet()
         self.ui.pref_status_label.setStyleSheet("")
 
         self.pref_disconnect()
@@ -1611,12 +1708,16 @@ class PreferencesUIManager(QtCore.QObject):
             response = msgbox.clickedButton()
 
             if response == bt_yes:
-                self.on_save_button(save_to_file=True)
-                self.inform.emit('[success] %s' % _("Preferences saved."))
+                if self.on_save_button(save_to_file=True) is False:
+                    # the portable switch failed: the window stays open and must work as before the close
+                    self.pref_connect()
+                    self._window().set_edit_tracking(self.on_preferences_edited, True)
+                    self.ui.pref_status_label.setStyleSheet(status_style)
+                    return False
             else:
                 self.preferences_changed_flag = False
                 self.inform.emit('')
-                return
+        return True
 
     def on_pref_close_button(self):
         # Preferences saved, update flag

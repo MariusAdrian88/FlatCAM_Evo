@@ -149,6 +149,14 @@ class TestMakeFreeze(unittest.TestCase):
             self.assertTrue(path.is_file(), str(path.relative_to(root)))
         self.assertFalse(unused.exists())
 
+    def test_include_files_skip_the_runtime_config_folder(self):
+        root = Path(self._tempdir.name)
+        for name in ('assets', 'resources', 'locale', 'locales', 'preprocessors', 'config'):
+            (root / name).mkdir()
+        included = {Path(target).name for _source, target in make_freeze.get_main_include_files(root)}
+        self.assertNotIn('config', included)
+        self.assertIn('preprocessors', included)
+
 
     def setUp(self):
         import tempfile

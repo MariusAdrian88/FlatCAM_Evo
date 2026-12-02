@@ -941,7 +941,15 @@ class PreferencesWindow(QtWidgets.QWidget):
     def closeEvent(self, event):
         if not self._quiet_close:
             # the close button of the window, Esc or the Preferences icon of the status bar
-            self.manager.on_close_preferences_tab(parent=self.ui)
+            if self.manager.on_close_preferences_tab(parent=self.ui) is False:
+                # QApplication.quit() closes every window and one ignored close cancels the quit: the main window
+                # is already hidden then, so the close is accepted (a hidden FlatCAM would keep running)
+                if isinstance(self.ui, QtWidgets.QWidget) and self.ui.isVisible():
+                    event.ignore()
+                    return
+                # the failed answer re-armed the edit tracking for a window that stays open; this one closes
+                self.manager.pref_disconnect()
+                self.set_edit_tracking(self.manager.on_preferences_edited, False)
         # every close (Save, Cancel, close button, Esc, status bar icon) removes the highlight of the status bar icon
         self.ui.pref_status_label.setStyleSheet("")
         settings = QSettings("Open Source", "FlatCAM_EVO")

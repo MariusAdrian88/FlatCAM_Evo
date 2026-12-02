@@ -163,7 +163,10 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         self.portability_cb.setToolTip(_("Choose if the application should run as portable.\n\n"
                                          "If Checked the application will run portable,\n"
                                          "which means that the preferences files will be saved\n"
-                                         "in the application folder, in the lib\\config subfolder."))
+                                         "in the application folder, in the config subfolder.\n"
+                                         "Turning it on starts at Save; it waits for a restart only if the config\n"
+                                         "folder keeps a different tools database.\n"
+                                         "Turning it off starts after a restart."))
 
         grid1.addWidget(self.portability_cb, 8, 0, 1, 2)
 

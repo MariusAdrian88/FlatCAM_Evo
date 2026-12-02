@@ -28,6 +28,10 @@ make_freeze*.py
 reports/
 research_notes/
 
+# Portable data folder written at runtime (issue #95); the sample config stays tracked
+config/*
+!config/configuration.txt
+
 # Design specs and plans of the agent sessions (local only)
 docs/superpowers/
 

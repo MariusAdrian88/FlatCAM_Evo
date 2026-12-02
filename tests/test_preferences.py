@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -33,6 +34,135 @@ from Bookmark import BookmarkManager
 from defaults import AppDefaults, AppOptions, Excellon, Gerber, Geometry
 import appDatabase
 from appDatabase import initialize_tools_database, load_tools_database, write_tools_database
+from appCommon import DataPath
+import appMain
+
+
+def _portable_root(tmp_path, monkeypatch, content='portable=False\n'):
+    """A temporary Windows project: portable_dir() points into it, so the real configuration.txt stays untouched."""
+    module_file = tmp_path / 'project' / 'appCommon' / 'DataPath.py'
+    module_file.parent.mkdir(parents=True)
+    monkeypatch.setattr(DataPath, '__file__', str(module_file))
+    monkeypatch.delattr(sys, 'frozen', raising=False)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.delenv(DataPath.DATA_PATH_ENV, raising=False)
+    config_dir = tmp_path / 'project' / 'config'
+    config_dir.mkdir()
+    if content is not None:
+        (config_dir / 'configuration.txt').write_bytes(content.encode('utf-8'))
+    return config_dir
+
+
+@pytest.mark.parametrize('frozen', [False, True], ids=['source', 'frozen'])
+def test_portable_dir_follows_the_project_or_the_executable(tmp_path, monkeypatch, frozen):
+    expected = _portable_root(tmp_path, monkeypatch)
+    if frozen:
+        monkeypatch.setattr(sys, 'frozen', True, raising=False)
+        monkeypatch.setattr(sys, 'executable', str(tmp_path / 'FlatCAM' / 'flatcam.exe'))
+        expected = tmp_path / 'FlatCAM' / 'config'
+    monkeypatch.chdir(tmp_path)
+
+    assert DataPath.portable_dir() == str(expected)
+
+
+@pytest.mark.parametrize('content, expected', [
+    ('portable=True\n', True),
+    ('junk=1\nportable = True\nother=keep\n', True),
+    ('﻿portable=True\n', True),         # Notepad writes a byte order mark
+    ('portable=False\n', False),
+    (None, False),
+])
+def test_is_portable_reads_the_configuration_file(tmp_path, monkeypatch, content, expected):
+    _portable_root(tmp_path, monkeypatch, content)
+
+    assert DataPath.is_portable() is expected
+
+
+@pytest.mark.parametrize('before, after', [
+    (None, 'portable=True\n'),
+    ('first=1\n# keep\nportable=False\nlast = value\n', 'first=1\n# keep\nportable=True\nlast = value\n'),
+    ('﻿portable=False\nlast=1\n', 'portable=True\nlast=1\n'),      # one portable line, no mark
+])
+def test_set_portable_keeps_the_other_configuration_lines(tmp_path, monkeypatch, before, after):
+    config_dir = _portable_root(tmp_path, monkeypatch, before)
+
+    DataPath.set_portable(True)
+
+    assert (config_dir / 'configuration.txt').read_bytes() == after.encode('utf-8')
+    assert DataPath.is_portable() is True
+
+
+def test_data_path_is_the_environment_then_the_portable_folder_then_appdata(tmp_path, monkeypatch):
+    config_dir = _portable_root(tmp_path, monkeypatch, 'portable=True\n')
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'roaming'))
+    assert DataPath.default_data_path() == str(config_dir)
+
+    monkeypatch.setenv(DataPath.DATA_PATH_ENV, str(tmp_path / 'override'))
+    assert DataPath.default_data_path() == str(tmp_path / 'override')
+
+    monkeypatch.delenv(DataPath.DATA_PATH_ENV)
+    DataPath.set_portable(False)
+    assert DataPath.default_data_path() == str(tmp_path / 'roaming' / 'FlatCAM')
+
+
+class TestCopyNewer:
+    @staticmethod
+    def _write(path, text, mtime=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+
+    @pytest.mark.parametrize('old_mtime, new_mtime, expected', [
+        (None, None, 'new'),       # missing destination file
+        (1000, 2000, 'new'),       # newer source
+        (2000, 1000, 'old'),       # older source
+    ], ids=['missing', 'newer-source', 'older-source'])
+    def test_file_is_copied_only_when_missing_or_newer(self, tmp_path, old_mtime, new_mtime, expected):
+        src = tmp_path / 'src'
+        dst = tmp_path / 'dst'
+        self._write(src / 'a.txt', 'new', new_mtime)
+        dst.mkdir()
+        if old_mtime is not None:
+            self._write(dst / 'a.txt', 'old', old_mtime)
+
+        assert DataPath.copy_newer(src, dst) is False
+        assert (dst / 'a.txt').read_text() == expected
+
+    def test_log_configuration_and_nested_downloads_are_skipped(self, tmp_path):
+        src = tmp_path / 'src'
+        dst = tmp_path / 'dst'
+        self._write(src / 'log.txt', 'log')
+        self._write(src / 'configuration.txt', 'portable=True')
+        self._write(src / 'nested' / 'deep' / 'keep.txt', 'keep')
+        self._write(src / 'update' / 'download.bin', 'download')
+        self._write(src / 'update' / 'downloads' / 'download.bin', 'temporary')
+        dst.mkdir()
+
+        assert DataPath.copy_newer(src, dst) is False
+        assert not (dst / 'log.txt').exists()
+        assert not (dst / 'configuration.txt').exists()
+        assert not (dst / 'update' / 'downloads').exists()
+        assert (dst / 'update' / 'download.bin').read_text() == 'download'
+        assert (dst / 'nested' / 'deep' / 'keep.txt').read_text() == 'keep'
+
+    @pytest.mark.parametrize('source, destination, retained, kept', [
+        (('same', 2000), ('same', 1000), False, 'same'),                  # identical contents are not a difference
+        (('source', 2000), ('destination', 1000), False, 'source'),       # newer source replaces
+        (('source', 2000), ('destination', 3000), True, 'destination'),   # newer destination is kept
+        (('source', None), None, False, 'source'),                        # missing destination is copied
+    ], ids=['identical', 'newer-source', 'newer-destination', 'missing-destination'])
+    def test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported(
+            self, tmp_path, source, destination, retained, kept):
+        src = tmp_path / 'src'
+        dst = tmp_path / 'dst'
+        self._write(src / 'tools.sqlite3', *source)
+        dst.mkdir()
+        if destination is not None:
+            self._write(dst / 'tools.sqlite3', *destination)
+
+        assert DataPath.copy_newer(src, dst) is retained
+        assert (dst / 'tools.sqlite3').read_text() == kept
 
 
 def test_every_numeric_default_has_a_unit_kind():
@@ -1753,3 +1883,337 @@ class TestMissingDestinationFailure:
             AppDefaults.save_factory_defaults(str(dest), "2.0")
 
         assert not dest.exists()
+
+
+# ======================================================================
+# Portable mode: Save switches the settings folder, Apply does not
+# ======================================================================
+
+def _portable_app(pref_app, tmp_path, monkeypatch, portable):
+    config_dir = _portable_root(tmp_path, monkeypatch, 'portable=%s\n' % bool(portable))
+    appdata = tmp_path / 'AppData' / 'FlatCAM'
+    appdata.mkdir(parents=True)
+    manager = pref_app.preferencesUiManager
+    session_path = config_dir if portable else appdata
+    monkeypatch.setattr(manager, 'data_path', str(session_path))
+    monkeypatch.setattr(pref_app, 'data_path', str(session_path))
+    pref_app.defaults['global_portable'] = portable
+    pref_app.defaults.current_defaults['global_portable'] = portable
+    manager.defaults_write_form()
+    return config_dir, appdata, manager, manager.ui.general_pref_form.general_app_group.portability_cb
+
+
+def _emitted(manager):
+    return [str(call.args[0]) for call in manager.inform.emit.call_args_list if call.args]
+
+
+def _save(pref_app, portable=None):
+    """Save in the window (a Save closed it, so it opens again first), with the portable checkbox set."""
+    pref_app.on_preferences()
+    if portable is not None:
+        pref_app.ui.general_pref_form.general_app_group.portability_cb.set_value(portable)
+    pref_app.ui.preferences_window.save_button.click()
+
+
+def _failing_copy(monkeypatch):
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.copy_newer', Mock(side_effect=OSError('copy failed')))
+
+
+def _fail_recovery_save(manager, monkeypatch):
+    """The second save (the one that puts the old portable value back) fails."""
+    real_save = manager.save_defaults
+    calls = []
+
+    def save(*args, **kwargs):
+        calls.append(args)
+        return False if len(calls) == 2 else real_save(*args, **kwargs)
+
+    monkeypatch.setattr(manager, 'save_defaults', save)
+
+
+def test_enabling_portable_copies_the_data_and_later_saves_stay_portable(pref_app, tmp_path, monkeypatch):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    (appdata / 'board.xyz').write_text('board')
+    (appdata / 'log.txt').write_text('log')
+
+    _save(pref_app, True)
+
+    assert (config_dir / 'board.xyz').read_text() == 'board'
+    assert not (config_dir / 'log.txt').exists()
+    assert DataPath.is_portable() is True
+    assert manager.data_path == pref_app.data_path == str(config_dir)
+    assert pref_app.defaults['global_portable'] is True
+    old_file = appdata / AppDefaults.defaults_filename
+    assert old_file.exists()
+    old_file.unlink()
+
+    _save(pref_app)
+
+    assert (config_dir / AppDefaults.defaults_filename).exists()
+    assert not old_file.exists()
+
+
+def test_a_newer_portable_database_defers_the_switch_to_the_restart_and_the_request_stays_on(
+        pref_app, tmp_path, monkeypatch):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    (config_dir / 'tools.sqlite3').write_text('newer')
+    os.utime(config_dir / 'tools.sqlite3', (3000, 3000))
+    (appdata / 'tools.sqlite3').write_text('older')
+    os.utime(appdata / 'tools.sqlite3', (1000, 1000))
+
+    _save(pref_app, True)
+    _save(pref_app)     # the second save uses the old folder for the session but keeps the request
+
+    assert DataPath.is_portable() is True
+    assert manager.data_path == pref_app.data_path == str(appdata)
+    assert (config_dir / 'tools.sqlite3').read_text() == 'newer'
+    assert DataPath.default_data_path() == str(config_dir)      # the next start uses the portable folder
+
+
+def test_disabling_portable_keeps_the_session_folder_and_uses_appdata_next_start(pref_app, tmp_path, monkeypatch):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, True)
+    (config_dir / 'board.xyz').write_text('board')
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'roaming'))
+
+    _save(pref_app, False)
+
+    assert DataPath.is_portable() is False
+    assert manager.data_path == pref_app.data_path == str(config_dir)
+    assert list(appdata.iterdir()) == [] and not (tmp_path / 'roaming').exists()     # nothing is copied back
+    assert DataPath.default_data_path() == str(tmp_path / 'roaming' / 'FlatCAM')
+
+    # on again before the restart: the folder in use is the portable one already
+    manager.inform.reset_mock()
+    _save(pref_app, True)
+
+    assert DataPath.is_portable() is True
+    assert manager.data_path == str(config_dir)
+    assert not any(message.startswith('[ERROR') for message in _emitted(manager))
+
+
+def test_apply_does_not_change_portable_mode_or_folder(pref_app, tmp_path, monkeypatch):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    checkbox.set_value(True)
+
+    manager.on_save_button(save_to_file=False)
+
+    assert DataPath.is_portable() is False
+    assert manager.data_path == pref_app.data_path == str(appdata)
+    assert not (config_dir / AppDefaults.defaults_filename).exists()
+
+
+@pytest.mark.parametrize('failure', ['copy', 'flag'])
+def test_a_failed_switch_restores_the_old_portable_state(pref_app, tmp_path, monkeypatch, failure):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    checkbox.set_value(True)
+    if failure == 'copy':
+        _failing_copy(monkeypatch)
+    else:
+        monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.set_portable',
+                            Mock(side_effect=OSError('flag failed')))
+
+    pref_app.ui.preferences_window.save_button.click()
+
+    assert DataPath.is_portable() is False
+    assert manager.data_path == pref_app.data_path == str(appdata)
+    assert checkbox.get_value() is False
+    assert pref_app.defaults['global_portable'] is False
+    assert pref_app.defaults.current_defaults['global_portable'] is False
+    saved = AppDefaults(beta=False)
+    saved.load(str(appdata / AppDefaults.defaults_filename), FakeSignal())
+    assert saved['global_portable'] is False
+    assert any(failure in message for message in _emitted(manager))
+
+
+def _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, recovery_saved, main_visible=True):
+    """Save with a failing portable switch and answer Yes when the closing window asks to save."""
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    checkbox.set_value(True)
+    _failing_copy(monkeypatch)
+    if not recovery_saved:
+        _fail_recovery_save(manager, monkeypatch)
+    answer_save_question(monkeypatch, 'Yes')
+    window = pref_app.ui.preferences_window
+    pref_app.ui.setVisible(main_visible)
+    window.close()
+    return manager, window
+
+
+def test_closing_after_a_failed_switch_keeps_the_window_open_and_working(pref_app, tmp_path, monkeypatch):
+    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, True)
+
+    assert window.isVisible()
+    assert pref_app.ui.pref_status_label.styleSheet()       # the status bar icon is still highlighted
+    manager.ui.plugin_pref_form.tools_drill_group.cutz_entry.set_value(-2.5)
+    assert manager.preferences_changed_flag is True         # the edits are tracked again
+    pref_app.prepare_update_files.reset_mock()
+    manager.ui.general_pref_form.general_app_group.prepare_update_files_btn.click()
+    pref_app.prepare_update_files.assert_called_once()      # and the signals are connected once
+
+
+def test_a_quit_is_not_cancelled_by_the_preferences_window_after_a_failed_switch(pref_app, tmp_path, monkeypatch):
+    # quit_application hides the main window first; one ignored close event would cancel QApplication.quit()
+    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, True, main_visible=False)
+
+    assert not window.isVisible()
+    assert not pref_app.ui.pref_status_label.styleSheet()
+
+
+@pytest.mark.parametrize('recovery_saved', [True, False], ids=['recovery-saved', 'recovery-failed'])
+def test_the_user_is_never_trapped_in_the_window_after_a_failed_switch(
+        pref_app, tmp_path, monkeypatch, recovery_saved):
+    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, recovery_saved)
+    assert window.isVisible()
+    assert manager.preferences_changed_flag is (not recovery_saved)
+    dialog = answer_save_question(monkeypatch, 'No')
+
+    window.close()
+
+    assert not window.isVisible()
+    # a saved recovery leaves nothing to ask; a failed one asks again and No lets the user go
+    assert dialog.exec.called is (not recovery_saved)
+
+
+@pytest.mark.parametrize('restart, recovery_saved', [(False, True), (True, True), (True, False)],
+                         ids=['no-restart', 'restart', 'restart-recovery-failed'])
+def test_a_failed_switch_still_saves_the_font_sizes_and_shows_the_error_before_a_restart(
+        pref_app, tmp_path, monkeypatch, restart, recovery_saved):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    stored = _fake_settings(monkeypatch)
+    checkbox.set_value(True)
+    dark_canvas = manager.ui.general_pref_form.general_gui_group.dark_canvas_cb
+    if restart:
+        dark_canvas.set_value(not dark_canvas.get_value())
+    _failing_copy(monkeypatch)
+    if not recovery_saved:
+        _fail_recovery_save(manager, monkeypatch)
+    order = []
+    boxes = []
+
+    def make_box(**kwargs):
+        box = MagicMock()
+        box.clickedButton.side_effect = lambda: box.addButton.return_value     # every question is answered Yes
+        box.exec.side_effect = lambda: order.append('box')
+        boxes.append(box)
+        return box
+
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.FCMessageBox', make_box)
+    pref_app.on_app_restart.side_effect = lambda: order.append('restart')
+    window = pref_app.ui.preferences_window
+
+    window.save_button.click()
+
+    assert 'notebook_font_size' in stored
+    if not restart:
+        assert order == [] and window.isVisible()
+        return
+    # the question about the restart, then the error, then the restart
+    assert order == ['box', 'box', 'restart']
+    text = boxes[-1].setInformativeText.call_args.args[0]
+    assert 'copy failed' in text
+    assert ('restored' in text) is (not recovery_saved)
+
+
+def test_portable_startup_flag_comes_from_the_configuration_file(tmp_path, monkeypatch):
+    _portable_root(tmp_path, monkeypatch, 'portable=True\n')
+    defaults = AppDefaults(beta=False)
+    defaults['global_portable'] = False
+    defaults.current_defaults['global_portable'] = False
+    app = SimpleNamespace(defaults=defaults, ui=SimpleNamespace(general_pref_form=SimpleNamespace(
+        general_app_group=SimpleNamespace(portability_cb=Mock()))))
+
+    appMain.App._apply_portable_startup_state(app)
+
+    assert defaults['global_portable'] is True
+    assert defaults.current_defaults['global_portable'] is True
+
+
+def test_environment_override_disables_the_portable_checkbox(tmp_path, monkeypatch):
+    _portable_root(tmp_path, monkeypatch, 'portable=True\n')
+    monkeypatch.setenv(DataPath.DATA_PATH_ENV, str(tmp_path / 'override'))
+    checkbox = Mock()
+    app = SimpleNamespace(defaults=AppDefaults(beta=False), ui=SimpleNamespace(general_pref_form=SimpleNamespace(
+        general_app_group=SimpleNamespace(portability_cb=checkbox))))
+
+    appMain.App._apply_portable_startup_state(app)
+
+    checkbox.setEnabled.assert_called_once_with(False)
+
+
+def test_startup_uses_the_portable_config_folder_without_writing_the_workspace(tmp_path, monkeypatch):
+    from tests.test_startup import SetupStub
+
+    expected = _portable_root(tmp_path, monkeypatch, 'portable=True\n')
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'roaming'))
+    monkeypatch.setattr(appMain, 'InstanceServer', MagicMock())
+    workspace_config = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                    'config', 'configuration.txt')
+    before = open(workspace_config, 'rb').read() if os.path.exists(workspace_config) else None
+
+    app = SetupStub()
+    appMain.App._setup_paths_and_config(app)
+
+    assert app.data_path == str(expected)
+    assert not (tmp_path / 'roaming').exists()
+    assert (open(workspace_config, 'rb').read() if os.path.exists(workspace_config) else None) == before
+
+
+def test_closing_with_yes_keeps_the_result_of_the_save(pref_app, tmp_path, monkeypatch):
+    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
+    pref_app.ui.plugin_pref_form.tools_drill_group.cutz_entry.set_value(-2.5)
+    answer_save_question(monkeypatch, 'Yes')
+    manager.inform.reset_mock()
+    pref_app.ui.preferences_window.close()
+    assert _emitted(manager)[-1] == '[success] Preferences saved.'
+
+    # the portable message of the switch is not covered by a second "saved" message
+    pref_app.on_preferences()
+    checkbox.set_value(True)
+    answer_save_question(monkeypatch, 'Yes')
+    manager.inform.reset_mock()
+    pref_app.ui.preferences_window.close()
+    assert 'Portable is on' in _emitted(manager)[-1]
+
+
+def _fake_settings(monkeypatch):
+    """Keep the QSettings of the tests out of the registry; returns the dict of the stored values."""
+    stored = {}
+
+    class FakeSettings:
+        def __init__(self, *args):
+            pass
+
+        def contains(self, key):
+            return False
+
+        def value(self, key, default=None, type=None):
+            return default
+
+        def setValue(self, key, value):
+            stored[key] = value
+
+    monkeypatch.setattr(QtCore, 'QSettings', FakeSettings)
+    monkeypatch.setattr('appGUI.preferences.PreferencesUIManager.QSettings', FakeSettings)
+    return stored
+
+
+def test_import_does_not_take_the_portable_choice_from_the_file(tmp_path, monkeypatch):
+    from appHandlers.appIO import appIO
+
+    defaults = AppDefaults(beta=False)
+    options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    shown = []
+    manager = Mock()
+    manager.has_pending_edits.return_value = False
+    manager.defaults_write_form.side_effect = lambda: shown.append(defaults['global_portable'])
+    app = SimpleNamespace(defaults=defaults, preferencesUiManager=manager, data_path=str(tmp_path))
+    handler = SimpleNamespace(options=options, inform=Mock(), log=Mock(), app=app)
+    monkeypatch.setattr('appHandlers.appIO.is_portable', lambda: False)
+    config = tmp_path / 'portable.FlatConfig'
+    config.write_text(json.dumps({'global_portable': True}))
+
+    with patch('PyQt6.QtWidgets.QFileDialog.getOpenFileName', return_value=(str(config), '')):
+        appIO.on_import_preferences(handler)
+
+    assert shown == [False]
+    assert defaults['global_portable'] is False

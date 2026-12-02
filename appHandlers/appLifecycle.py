@@ -5,7 +5,6 @@
 
 import sys
 import os
-import json
 import traceback
 
 import builtins
@@ -19,7 +18,6 @@ from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
 from appGUI.VisPyVisuals import stop_deferred_updates
 from appCommon.Headless import HeadlessExit
-from defaults import AppDefaults
 
 
 class AppLifecycle(QtCore.QObject):
@@ -526,96 +524,6 @@ class AppLifecycle(QtCore.QObject):
         # we use the following command
         sys.exit(0)
         # raise SystemExit
-
-    # --------------------------------------------------------------------------
-    # Method 7: on_portable_checked
-    # --------------------------------------------------------------------------
-    def on_portable_checked(self, state):
-        """
-        Callback called when the checkbox in Preferences GUI is checked.
-        It will set the application as portable by creating the preferences and recent files in the
-        'config' folder found in the FlatCAM installation folder.
-
-        :param state: boolean, the state of the checkbox when clicked/checked
-        :return:
-        """
-        from PyQt6.QtCore import Qt
-
-        line_no = 0
-        data = None
-
-        if sys.platform != 'win32':
-            # this won't work in Linux or macOS
-            return
-
-        app_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-        if getattr(sys, 'frozen', False) is True:
-            app_root = os.path.dirname(app_root)
-        current_data_path = os.path.join(app_root, 'config')
-        config_file = os.path.join(current_data_path, 'configuration.txt')
-        try:
-            with open(config_file, 'r') as f:
-                try:
-                    data = f.readlines()
-                except Exception as e:
-                    self.log.error('App.__init__() -->%s' % str(e))
-                    return
-        except FileNotFoundError:
-            pass
-
-        if data is None:
-            return
-
-        for line in data:
-            line = line.strip('\n')
-            param = str(line).rpartition('=')
-            if param[0] == 'portable':
-                break
-            line_no += 1
-
-        if state == Qt.CheckState.Checked:
-            if line_no >= len(data):
-                data.append('portable=True\n')
-            else:
-                data[line_no] = 'portable=True\n'
-            # create the EVO factory defaults file if it does not exist
-            factory_defaults_path = os.path.join(current_data_path, AppDefaults.factory_defaults_filename)
-            try:
-                with open(factory_defaults_path):
-                    pass
-            except IOError:
-                self.log.debug('Creating empty %s', AppDefaults.factory_defaults_filename)
-                with open(factory_defaults_path, 'w') as f:
-                    json.dump({}, f)
-
-            try:
-                with open(current_data_path + '/recent.json'):
-                    pass
-            except IOError:
-                self.log.debug('Creating empty recent.json')
-                with open(current_data_path + '/recent.json', 'w') as f:
-                    json.dump([], f)
-
-            try:
-                with open(current_data_path + '/recent_projects.json'):
-                    pass
-            except IOError:
-                self.log.debug('Creating empty recent_projects.json')
-                with open(current_data_path + '/recent_projects.json', 'w') as fp:
-                    json.dump([], fp)
-
-            # Let the manager create the file only if this destination can be saved.
-            if self.app.preferencesUiManager.save_defaults(data_path=current_data_path) is False:
-                return
-
-        else:
-            if line_no >= len(data):
-                data.append('portable=False\n')
-            else:
-                data[line_no] = 'portable=False\n'
-
-        with open(config_file, 'w') as f:
-            f.writelines(data)
 
     # --------------------------------------------------------------------------
     # Method 8: on_defaults_dict_change

@@ -135,7 +135,7 @@ if __name__ == '__main__':
     # Match make_freeze.py: appMain and the resource lookups live in lib/.
     include_files = [
         (str(ROOT / name), f'lib/{name}')
-        for name in ('assets', 'resources', 'locale', 'locales', 'preprocessors', 'config')
+        for name in ('assets', 'resources', 'locale', 'locales', 'preprocessors')
         if (ROOT / name).is_dir()
     ]
     if sys.platform == 'linux':

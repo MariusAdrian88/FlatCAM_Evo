@@ -72,42 +72,12 @@ if __name__ == '__main__':
     from PyQt6 import QtWidgets, QtGui, QtCore
     from PyQt6.QtCore import QSettings, QTimer
     from appMain import App
-    from appCommon.DataPath import data_path_from_env
+    from appCommon.DataPath import default_data_path
     from appGUI import VisPyPatches
     from appGUI.GUIElements import FCMessageBox
-    from appCommon.SafeEval import safe_eval
 
-    portable = False
-    # Resolve the override before reading the default or portable configuration.
-    data_path = data_path_from_env()
-    if data_path is None and sys.platform == 'win32':
-        # #######################################################################################################
-        # ####### CONFIG FILE WITH PARAMETERS REGARDING PORTABILITY #############################################
-        # #######################################################################################################
-        config_file = os.path.dirname(os.path.dirname(os.path.realpath(__file__))) + '\\config\\configuration.txt'
-        try:
-            with open(config_file, 'r'):
-                pass
-        except FileNotFoundError:
-            config_file = os.path.dirname(os.path.realpath(__file__)) + '\\config\\configuration.txt'
-
-        with open(config_file, 'r') as f:
-            for line in f:
-                param = str(line).replace('\n', '').rpartition('=')
-
-                if param[0] == 'portable':
-                    try:
-                        portable = safe_eval(param[2])
-                    except (NameError, ValueError):
-                        portable = False
-
-        if portable is False:
-            # data_path = shell.SHGetFolderPath(0, shellcon.CSIDL_APPDATA, None, 0) + '\\FlatCAM'
-            data_path = os.path.join(os.getenv('appdata'), 'FlatCAM')
-        else:
-            data_path = os.path.dirname(os.path.dirname(os.path.realpath(__file__))) + '\\config'
-    elif data_path is None:
-        data_path = os.path.expanduser('~') + '/.FlatCAM'
+    # Resolve the settings folder: the FLATCAM_DATA_PATH override, the portable config folder, or the system folder.
+    data_path = default_data_path()
 
     if not os.path.exists(data_path):
         os.makedirs(data_path)
