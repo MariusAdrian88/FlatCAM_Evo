@@ -111,11 +111,19 @@ jobs:
             umask 022
             image=(dist/*.AppImage)
             "${image[0]}" --appimage-extract
+            python scripts/package_caches.py squashfs-root
             python scripts/check_glibc.py squashfs-root
             python scripts/check_release.py squashfs-root/AppRun
           else
             python scripts/check_release.py build/FlatCAM_EVO.app/Contents/MacOS/FlatCAM
           fi
+
+      - name: Sign macOS app after smoke checks
+        if: runner.os == 'macOS'
+        run: |
+          python scripts/package_caches.py --remove build/FlatCAM_EVO.app
+          codesign --force --deep --sign - build/FlatCAM_EVO.app
+          codesign --verify --deep --strict build/FlatCAM_EVO.app
 
       - name: Create DMG from signed app
         if: runner.os == 'macOS'
@@ -126,6 +134,11 @@ jobs:
           mkdir -p dist
           hdiutil create -volname 'FlatCAM EVO' -srcfolder build/dmg -ov -format UDZO dist/FlatCAM_EVO.dmg
           hdiutil verify dist/FlatCAM_EVO.dmg
+          mount="$(mktemp -d "${TMPDIR:-/tmp}/flatcam-dmg.XXXXXX")"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/FlatCAM_EVO.dmg
+          python scripts/package_caches.py "$mount/FlatCAM_EVO.app"
+          codesign --verify --deep --strict "$mount/FlatCAM_EVO.app"
 
       - name: Check Linux GUI without network or build-host libraries
         if: runner.os == 'Linux'
