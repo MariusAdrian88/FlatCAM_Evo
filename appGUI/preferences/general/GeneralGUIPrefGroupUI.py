@@ -8,7 +8,7 @@ from appGUI.GUIElements import RadioSet, FCCheckBox, FCComboBox, FCSliderWithSpi
     GLay, FCFrame, FCButton, FCSpinner, FCMessageBox
 from appCommon.IconColors import recolor_icons
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
-from appTranslation import restart_program
+from appTranslation import restart_program, confirm_job_restart
 from appDatabase import _database_option
 
 import gettext
@@ -572,12 +572,15 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
 
     @staticmethod
     def handle_font_size(app, val):
+        # the job question comes before the setting is stored: No leaves the font size as it was
+        if not confirm_job_restart(app):
+            return
         settings = QSettings("Open Source", "FlatCAM_EVO")
         settings.setValue('font_size', str(val))
         # This will write the setting to the platform specific storage.
         del settings
 
-        restart_program(app=app)
+        restart_program(app=app, confirmed=True)
 
     @staticmethod
     def handle_style(style):

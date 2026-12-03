@@ -40,7 +40,8 @@ class FakeStep(HistoryStep):
 
 def fake_app(**options):
     app = SimpleNamespace(headless=False, call_source='app', inform=Mock(), history_changed=Mock(), log=Mock(),
-                          options=dict(options), projects=SimpleNamespace(is_busy=lambda: False))
+                          options=dict(options), projects=SimpleNamespace(is_busy=lambda: False),
+                          object_ops=SimpleNamespace(sender_job_uses=lambda objects: False))
     return app
 
 
@@ -2274,7 +2275,7 @@ def test_delete_inactive_keeps_surviving_properties(bulk):
                                  delete_objects=lambda selected: [objects.remove(obj) for obj in selected])
     app = SimpleNamespace(collection=collection, setup_default_properties_tab=Mock(),
                           delete_selection_shape=Mock(), exc_areas=Mock())
-    holder = SimpleNamespace(app=app, inform=Mock(), log=Mock())
+    holder = SimpleNamespace(app=app, inform=Mock(), log=Mock(), sender_job_uses=lambda objects: False)
     AppObjectOps.delete_objects_now(holder, [gone, other] if bulk else [gone])
     app.setup_default_properties_tab.assert_not_called()
     assert active in objects

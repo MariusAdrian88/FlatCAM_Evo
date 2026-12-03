@@ -16,8 +16,8 @@ from types import SimpleNamespace
 from appCommon.machine_profile.correct import MARKER_RE
 from appPlugins.Common.grbl.grbl_client import validate_stream_lines, GRBL_RX_BUFFER, GRBL_MAX_LINE, M6_WORD_RE
 from appPlugins.ToolGcodeSender import SenderEstimate
-from appPlugins.Common.gcode_arcs import split_arcs
-from appPlugins.Common.gcode_segment import _ModalState, _WORD_RE, _words, _fmt, split_long_moves
+from appPlugins.Common.gcode_arcs import arcs_need_live_modes, split_arcs
+from appPlugins.Common.gcode_segment import _ModalState, _WORD_RE, _words, _fmt, parse_toolpath, split_long_moves
 
 _COMMENT_PAREN_RE = re.compile(r'\([^)]*\)')
 # a word starts at its letter, also after a number (N10M1, G1X2M01), as in _words()
@@ -43,17 +43,79 @@ def clean_lines_numbered(text, keep_markers=False, optional_stop=False, block_de
         if keep_markers and MARKER_RE.match(raw):
             result.append((number, raw.strip()))
             continue
-        line = _COMMENT_PAREN_RE.sub('', raw)
-        line = line.split(';', 1)[0].strip()
+        # a TAB and a no-break space (G-code of other CAM programs) are white space
+        line = _strip_comments(raw.replace('\t', ' ').replace(' ', ' ')).strip()
         if line.startswith('/'):
             if block_delete:
                 continue
             line = line[1:].strip()
         line = _OPTIONAL_STOP_RE.sub('M0' if optional_stop else '', line).strip()
-        if not line or line == '%':
+        # '%' and '%O1234' (the tape mark and the program name) are no G-code
+        if not line or _TAPE_MARK_RE.fullmatch(line):
             continue
         result.append((number, line))
     return result
+
+
+_TAPE_MARK_RE = re.compile(r'%\s*(?:O\s*\d+)?', re.IGNORECASE)
+
+
+def _strip_comments(raw):
+    """The line without its '(...)' comments (also nested ones) and its ';' comment. An unclosed '(' stays as
+    '(' and a stray ')' stays: bad_comment_line() finds them."""
+    kept, depth = [], 0
+    for char in raw:
+        if char == '(':
+            depth += 1
+        elif char == ')' and depth:
+            depth -= 1
+        elif depth == 0:
+            if char == ';':
+                break
+            kept.append(char)
+    return ''.join(kept) + ('(' if depth else '')
+
+
+def bad_comment_line(numbered):
+    """:return: the source line number of the first clean line with a '(', ')' or '%' left (an unclosed comment,
+    a stray ')' or a '%' mark with other text), or None. The marker lines of a fixed sequence are no fault."""
+    for number, line in numbered:
+        if any(char in line for char in '()%') and not MARKER_RE.match(line):
+            return number
+    return None
+
+
+def system_command_line(numbered):
+    """:return: the source line number of the first clean line that starts with '$' (a controller command such as
+    $SLP, $H, $X or $RST: it is no G-code and a job never sends it), or None."""
+    for number, line in numbered:
+        if line.startswith('$'):
+            return number
+    return None
+
+
+def _system_command_error(number):
+    return _("Line %d of the G-code is a controller command ($...). A job sends only G-code. "
+             "The job was not made.") % number
+
+
+def _comment_error(number):
+    return _("Line %d of the G-code has an unclosed comment, a stray ')' or a '%%' mark. "
+             "The job was not made.") % number
+
+
+def has_control_text(lines, native):
+    """
+    The rule of a Start and of the Simulation for a job line: no system command and no real-time control.
+
+    :param native: True for a serial controller (ASCII only), False for the E-Cut adapter
+    """
+    return any(ord(char) < 32 or 0x7f <= ord(char) <= 0xa1 or char in '$!?~' or (native and not char.isascii())
+               for line in lines for char in line)
+
+
+def control_text_error():
+    return _('Job source contains a system or real-time command. Use operator controls outside the job.')
 
 
 def _is_block_deleted(raw):
@@ -82,6 +144,7 @@ def display_lines(lines, units, arc_segment, decimals, split_for_display):
         (None: lines[i] is the stream line i). chord_lines: the stream line indexes of the arcs that
         could not be split: the display draws their chords in grey.
     """
+    lines = preview_lines(lines, units, decimals)
     if not split_for_display:
         return lines, None, ()
     lines, _count, source_index, unsplit = split_arcs(list(lines), units, arc_segment, decimals=decimals)
@@ -106,6 +169,7 @@ class JobStart:
     spindle: int = None
     speed: float = None
     coolant: tuple = ()
+    arc_abs: bool = False       # G90.1 (GRBL and grblHAL have only G91.1 and report no arc mode)
 
     @classmethod
     def from_live(cls, work_pos, units, modal, feed=None, spindle=None, speed=None, coolant=()):
@@ -122,7 +186,8 @@ class JobStart:
                    motion=whole(number(modal.get('motion_mode'), 'G')),
                    feed_mode=whole(number(modal.get('feed_mode'), 'G')),
                    plane=whole(number(modal.get('plane'), 'G')),
-                   wcs=wcs, feed=feed, spindle=spindle, speed=speed, coolant=tuple(sorted(coolant)))
+                   wcs=wcs, feed=feed, spindle=spindle, speed=speed, coolant=tuple(sorted(coolant)),
+                   arc_abs=modal.get('arc_mode') == 'G90.1')
 
 
 def _split_comments(line):
@@ -170,8 +235,12 @@ def _feed_motion_before_f(lines, motion):
 
 
 def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwell=0.0, tool_change=False,
-                     initial=None):
+                     initial=None, confirmed_tlo=None, live_z=None):
     """Restore the state BEFORE a 1-based console line, without replaying skipped moves.
+
+    `live_z` (mm, work coordinates) is the Z of the controller now. If it is above the clearance, the X/Y move
+    is written first, at that height, and Z goes down to the clearance only over the target. Z never goes down
+    to the clearance at a place that nobody checked.
 
     Only deterministic GRBL modes are restored. Probes, tool changes, offset writes,
     expressions and controller commands in the skipped section require Beginning.
@@ -194,9 +263,10 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     if units not in ('MM', 'IN'):
         raise ValueError(_("The CNCJob units are not known."))
     state = _ModalState()
-    state.units = 20 if units == 'IN' else 21
+    # CNCJob metadata and today's controller position are not the original execution state.
+    state.units = state.dist = state.motion = state.inverse = None
     plane, wcs = None, None
-    spindle, speed, feed = 5, 0.0, None
+    spindle, speed, feed = None, None, None
     coolant = set()
     tool = None
     offset, offset_z = None, 0.0
@@ -231,6 +301,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 any(k == 'M' and v not in allowed_m for k, v in words)):
             raise ValueError(_("Cannot reconstruct the state at program line %d. Start from Beginning.") % number)
         # G91.1 is GRBL's incremental arc-centre mode; it doesn't affect endpoint tracking.
+        if any(k == 'G' and 54 <= v <= 59 and wcs != int(v) for k, v in words):
+            state.lose()
         state.advance(' '.join('%s%s' % (k, v) for k, v in words if (k, v) != ('G', 91.1)))
         for k, value in words:
             if k == 'G':
@@ -251,7 +323,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     offset = 'G43.1'
                     offset_z = z * (25.4 if state.units == 20 else 1.0)
             elif k == 'F':
-                feed = value * (25.4 if state.units == 20 else 1.0)
+                feed = None if state.units is None else value * (25.4 if state.units == 20 else 1.0)
             elif k == 'S':
                 speed = value
                 seen.add('speed')
@@ -265,12 +337,30 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     coolant.add(int(value))
                 elif value == 9:
                     coolant.clear()
+                    seen.add('coolant')
+        if state.units is None:
+            state.lose()
+    if initial is None:
+        for known, name in ((state.units, _("units")), (state.inverse, _("feed mode")),
+                            (plane, _("plane")), (wcs, _("work coordinate system")),
+                            (spindle, _("spindle state")),
+                            (speed if spindle in (3, 4) else 0, _("spindle speed")),
+                            (offset if offset is not None else confirmed_tlo, _("tool length offset")),
+                            (True if 'coolant' in seen else None, _("coolant state"))):
+            if known is None:
+                raise ValueError(_("The %s at the job start is not known.") % name)
     if initial is not None:
         if state.inverse:
-            raise ValueError(_("Inverse time feed (G93) is active. A tool change cannot be resumed."))
+            raise ValueError(_("Inverse time feed (G93) is active. A tool change cannot be resumed.") if tool_change
+                             else _("Inverse time feed (G93) is active. The job cannot start from a line."))
         if initial.feed_mode == 95 and 'feed' not in seen:
-            raise ValueError(_("Feed per revolution (G95) is active. A tool change cannot be resumed."))
+            raise ValueError(_("Feed per revolution (G95) is active. A tool change cannot be resumed.") if tool_change
+                             else _("Feed per revolution (G95) is active. The job cannot start from a line."))
+        if not tool_change and offset is None and confirmed_tlo is None:
+            # a start from a line: the TLO of the job, else the one that the controller reported at the Start
+            raise ValueError(_("The %s at the job start is not known.") % _("tool length offset"))
         for known, group, name in (
+                (state.units, None, _("units")),
                 (state.dist, 'dist', _("distance mode")), (state.motion, 'motion', _("motion mode")),
                 (state.inverse, 'feed', _("feed mode")),
                 (plane, None, _("plane")), (wcs, None, _("work coordinate system")),
@@ -297,7 +387,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         raise ValueError(_("A positive feed rate is needed before the selected line."))
     if not feed_known:
         feed = None
-    if speed < 0 or (spindle in (3, 4) and speed <= 0):
+    if speed is not None and (speed < 0 or (spindle in (3, 4) and speed <= 0)):
         raise ValueError(_("A positive spindle speed is needed before the selected line."))
     out = ['M5', 'M9', 'G%d' % state.units, 'G90', 'G94', 'G91.1', 'G40', 'G61']
     if plane is not None:
@@ -308,10 +398,14 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         out.append(offset + (' Z%s' % _fmt(offset_z / scale, decimals) if offset == 'G43.1' else ''))
     if tool is not None:
         out.append('T%s' % _fmt(tool, 0))
-    out.extend(['G0 Z%s' % _fmt(clearance, decimals),
-                'G0 X%s Y%s' % (_fmt(x, decimals), _fmt(y, decimals)) +
-                ('' if state.a is None else ' A%s' % _fmt(state.a, decimals))])
-    out.append('M%d S%s' % (spindle, _fmt(speed, decimals)))
+    move_z = 'G0 Z%s' % _fmt(clearance, decimals)
+    move_xy = ('G0 X%s Y%s' % (_fmt(x, decimals), _fmt(y, decimals)) +
+               ('' if state.a is None else ' A%s' % _fmt(state.a, decimals)))
+    if live_z is not None and live_z / scale > clearance:
+        out.extend([move_xy, move_z])
+    else:
+        out.extend([move_z, move_xy])
+    out.append('M%d' % spindle + ('' if speed is None else ' S%s' % _fmt(speed, decimals)))
     if spindle in (3, 4) and spindle_dwell > 0:
         # G4 P is in seconds; '%g' gives 3 and 1.5, never an exponent for 0..60
         out.append('G4 P%g' % spindle_dwell)
@@ -322,20 +416,66 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     if state.motion in (2, 3):
         # GRBL rejects a bare G2/G3. Restore it on the first inherited motion instead.
         for index, line in enumerate(resumed):
-            words = _words(line)
+            words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
             g_codes = {v for k, v in words if k == 'G'}
             if g_codes & {0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80}:
                 break
-            if (any(k in 'XYZ' for k, v in words) and
+            if (any(k in 'XYZIJK' for k, v in words) and
                     not g_codes & {10, 28, 30, 43.1, 49, 92}):
                 resumed[index] = 'G%d %s' % (state.motion, line)
                 break
     else:
         out.append('G%d' % state.motion if state.motion is not None else 'G80')
+    if spindle not in (3, 4):
+        if z < 0 and any(_starts_spindle(line) for line in resumed):
+            # the re-entry would put the tool into the material before the M3 of the job
+            raise ValueError(_("The tool is below Z0 with the spindle off at this line. Start from another line."))
+        if spindle_dwell > 0:
+            _dwell_after_spindle_start(resumed, spindle_dwell, state.motion)
     return out, resumed
 
 
-def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, spindle_dwell, initial):
+def _code_words(line):
+    return _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0])
+
+
+def _starts_spindle(line):
+    return any(k == 'M' and v in (3, 4) for k, v in _code_words(line))
+
+
+def _dwell_after_spindle_start(lines, seconds, motion):
+    """
+    The spindle is off when the job goes on and an M3/M4 of `lines` starts it: add a dwell (G4) to that block, in
+    place (the rows keep their numbers). GRBL and grblHAL start the spindle, then dwell, in 1 block (gcode.c steps 7
+    and 10). A job that dwells itself before its first feed move gets none.
+    """
+    start = next((i for i, line in enumerate(lines) if _starts_spindle(line)), None)
+    if start is None or any(_has_m6(line) for line in lines[:start]):
+        return      # a tool change before it: its own Resume starts the spindle
+    free = None     # the first block from the M3 on that can take the G4: no axis word and no other one-shot word
+    for index, line in enumerate(lines):
+        words = _code_words(line)
+        g_words = {v for k, v in words if k == 'G'}
+        for value in g_words & {0, 1, 2, 3}:
+            motion = int(value)
+        if index < start:
+            continue
+        if index > start and _has_m6(line):
+            return
+        if 4 in g_words:
+            return      # the dwell of the job
+        axes = any(k in 'XYZA' for k, _v in words)
+        if free is None and not axes and not any(k == 'P' for k, _v in words) and not any(
+                v in (10, 28, 30, 53, 92, 92.1) for v in g_words) and not any(
+                k == 'M' and v in (0, 1, 2, 5, 30) for k, v in words):
+            free = index
+        if axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5}):
+            break
+    if free is not None:
+        lines[free] = '%s G4 P%g' % (lines[free].split(';', 1)[0].rstrip(), seconds)
+
+
+def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, spindle_dwell, initial, live_z=None):
     """The lines to write after the operator changed the tool at the M6 line `m6_index` (0-based).
 
     :param next_index: the index of the line that the stream continues with (after the M6 and an M0-only line)
@@ -345,7 +485,7 @@ def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, s
     lines_tc = list(lines)
     lines_tc[m6_index] = _strip_m6_block(lines_tc[m6_index])
     preamble, resumed = restart_preamble(lines_tc, m6_index + 1, travel_z, units, decimals, spindle_dwell,
-                                         tool_change=True, initial=initial)
+                                         tool_change=True, initial=initial, live_z=live_z)
     if resumed[0]:
         preamble.append(resumed[0])
     return preamble, resumed[next_index - m6_index:]
@@ -379,11 +519,58 @@ def job_proxy(target_obj, lines):
     return SimpleNamespace(
         tools={'job': {'gcode': '\n'.join(lines) + '\n'}},
         units=target_obj.units,
+        gcode_imported=getattr(target_obj, 'gcode_imported', False) is True,
         coords_decimals=target_obj.coords_decimals,
         seg_x=getattr(target_obj, 'seg_x', 0) or 0,
         seg_y=getattr(target_obj, 'seg_y', 0) or 0,
         obj_options=target_obj.obj_options,
     )
+
+
+_CORRECTED_HEADER_RE = re.compile(r'\(Machine profile: ([^()\r\n]*), ([0-9a-f]{12}), XY corrected\)')
+
+
+def correction_required(text, target, profile):
+    """Resolve source provenance, not safety: already corrected text must still be checked."""
+    from appCommon.machine_profile.correct import CorrectionRefused
+    from appCommon.machine_profile.output import correction_matrix
+    from appCommon.machine_profile.profile import content_hash
+
+    if target is None:
+        return True
+    record = (getattr(target, 'obj_options', None) or {}).get('machine_profile') or {}
+    if record.get('bed_legacy') and correction_matrix(profile) is not None:
+        raise CorrectionRefused(1, 'XY', _('The job has legacy bed compensation. Regenerate it.'))
+    headers = []
+    executable = False
+    for number, raw in enumerate(text.splitlines(), 1):
+        if 'xy corrected' in raw.lower():
+            match = _CORRECTED_HEADER_RE.fullmatch(raw.strip())
+            if executable or match is None:
+                raise CorrectionRefused(number, 'XY', _('Ambiguous correction header. Regenerate the job.'))
+            headers.append((number, match.group(1), match.group(2)))
+        code = _COMMENT_PAREN_RE.sub('', raw).split(';', 1)[0].strip()
+        if code and code != '%':
+            executable = True
+    if headers:
+        number, name, digest = headers[0]
+        label = re.sub(r'[()\r\n;]', ' ', profile.name)
+        if len(headers) != 1 or name != label or digest != content_hash(profile)[:12]:
+            raise CorrectionRefused(number, 'XY', _(
+                'The corrected export belongs to another machine profile or calibration. Regenerate it.'))
+        return False
+    if getattr(target, 'gcode_imported', False) is True and correction_matrix(profile) is not None:
+        raise CorrectionRefused(1, 'XY', _(
+            'The imported file has unknown correction provenance. Use an uncorrected generated job, '
+            'or select a profile without XY correction.'))
+    return True
+
+
+def preview_lines(lines, units, decimals):
+    """Display copy in project units; never rewrite the stream or its source line indexes."""
+    from appParsers.ParseGCode import convert_gcode_units
+    text = convert_gcode_units('\n'.join(lines), 1.0, units, max(6, decimals), expressions='refuse')
+    return [line.upper() for line in text.split('\n')]
 
 
 @dataclasses.dataclass
@@ -396,7 +583,7 @@ class _ProfileOutcome:
     setup_key: object = None    # the key of the live state, or None
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class _StartInputs:
     """What a Start reads from the widgets and the options (GUI thread), for the worker of the preparation."""
     op: object                  # the reserved stream operation
@@ -416,11 +603,15 @@ class _StartInputs:
     optional_stop: bool = False  # M1 stops the job
     block_delete: bool = True   # the lines that start with '/' are skipped
     rapid_mm_min: float = 3000.0  # the rapid rate for the time estimate
+    motion: object = None         # SenderEstimate.Motion: the acceleration for the time estimate, None: not known
     m6_policy: str = 'native'   # 'send', 'skip', 'pause' (a controller with no tool change) or 'native'
     a_rule: object = None       # the SenderEstimate.ARule of the controller (a job with an A word), else None
+    travel_z: float = None
+    spindle_dwell: float = 0.0
+    options: dict = None        # the widgets and options of the Start (_start_options of the Sender), or None
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class _LevelInput:
     """What a levelled job reads from the widgets, the height map and the options (GUI thread)."""
     method: str                 # 'v', 'b' or 'c'
@@ -430,6 +621,8 @@ class _LevelInput:
     keep_markers: bool = False  # the marker lines of the fixed sequences stay (an active profile)
     generation: int = None      # the generation of the height map
     request: object = None      # the _StartRequest of the Start, or None
+    split_moves: bool = True
+    live_modes: tuple = None    # (plane, motion) that the controller reported at the Start ('G17', 'G0'), or None
 
 
 @dataclasses.dataclass
@@ -446,6 +639,9 @@ class _PreparedJob:
     cumulative: list = None     # the running total of the line durations (s), None: no estimate
     job_start: JobStart = None  # the controller state at the Start (M6 policy 'pause' and an M6 line)
     outside: int = 0            # the levelled samples outside the height map
+    live_start: JobStart = None  # the controller state that the job depends on (modes it does not set), or None
+    no_units: bool = False      # the program has no G20/G21: the controller runs it in its own units
+    size: tuple = None          # the size of such a program when those units are not the ones of the object
 
 
 @dataclasses.dataclass
@@ -460,16 +656,85 @@ class _PreparedRestart:
 
 def _cumulative(lines, inputs):
     return SenderEstimate.cumulative(
-        SenderEstimate.line_parts(lines, inputs.rapid_mm_min, inputs.units, inputs.a_rule))
+        SenderEstimate.line_parts(lines, inputs.rapid_mm_min, inputs.units, inputs.a_rule, inputs.motion))
 
 
-def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE)):
+def missing_start_modes(lines, units):
+    """
+    The mode words that a transformed program needs at its top: the transformation took G90, G17, G94 and `units`
+    for each mode that the program does not set before its first axis word.
+
+    :return: a G-code line, '' when the program sets them all
+    """
+    groups = [(('G20', 'G21'), 'G20' if str(units).upper() == 'IN' else 'G21'), (('G90', 'G91'), 'G90'),
+              (('G17', 'G18', 'G19'), 'G17'), (('G93', 'G94', 'G95'), 'G94')]
+    seen = set()
+    for line in lines:
+        words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
+        seen.update('G%d' % value for letter, value in words if letter == 'G' and value == int(value))
+        if any(letter in 'XYZABCIJKR' for letter, _value in words):
+            break
+    return ' '.join(word for group, word in groups if not seen & set(group))
+
+
+def sets_units(lines):
+    """:return: True if the program sets its units (G20/G21) before its first axis word, or moves no axis."""
+    for line in lines:
+        words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
+        if any(letter == 'G' and value in (20, 21) for letter, value in words):
+            return True
+        if any(letter in 'XYZIJKR' for letter, _value in words):
+            return False
+    return True
+
+
+def program_size(lines):
+    """:return: (width, height) of the X and Y moves of a program in its own numbers, or None"""
+    try:
+        points = [point for _index, a, b, _rapid in parse_toolpath(lines) for point in (a, b)]
+        if not points:
+            return None
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        return max(xs) - min(xs), max(ys) - min(ys)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def inherited_mode_error(lines, live):
+    """
+    The levelling takes G17 and G0 at the start of the program. Refuse a program that inherits another mode.
+
+    :param live: (plane, motion) that the controller reported ('G18', 'G1'), or None
+    :return: the text for the user, or None
+    """
+    if live is None:
+        return None
+    plane, motion = live
+    plane_set = motion_set = False
+    for line in lines:
+        words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
+        codes = {value for letter, value in words if letter == 'G'}
+        plane_set = plane_set or bool(codes & {17, 18, 19})
+        motion_set = motion_set or bool(codes & {0, 1, 2, 3, 80, 81, 82, 83})
+        if not plane_set and plane not in (None, 'G17') and codes & {2, 3}:
+            return _("The program has an arc and no plane word, and the controller is not in G17. "
+                     "Send G17, then press Start again.")
+        axes = any(letter in 'XYZ' for letter, _value in words)
+        if axes and not motion_set and motion not in (None, 'G0') and not codes & {28, 30, 53, 92, 10}:
+            return _("The program moves before its first motion word, and the controller is not in G0. "
+                     "Send G0, then press Start again.")
+    return None
+
+
+def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), live_start=None):
     """
     The full-file steps of a Start, with no GUI call (a worker): the machine profile computation, the clean, the
     line check and the arc split.
 
     :param inputs: _StartInputs
     :param profile_compute: callable(text, target, profile, op, line_map) -> _ProfileOutcome
+    :param live_start: callable() -> (JobStart or None, error text or None), asked when the arc split needs modes
+        that the program does not set; None: no controller (the program starts in its units, G90, G17 and G94)
     :return: _PreparedJob. A refused correction leaves no lines: the GUI thread tells the user.
     """
     prepared = _PreparedJob(inputs=inputs)
@@ -477,6 +742,17 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE))
     if inputs.block_delete:
         # a block-deleted line does not run: the profile must not check it (a blank line keeps the numbers)
         source = '\n'.join('' if _is_block_deleted(raw) else raw for raw in source.splitlines())
+    else:
+        # The operator enabled these blocks: the correction must see executable words, not an ambiguous '/'.
+        # Mask comments to find the slash without changing fixed-sequence markers or source line numbers.
+        source_lines = []
+        for raw in source.splitlines():
+            if _is_block_deleted(raw):
+                masked = _COMMENT_PAREN_RE.sub(lambda match: ' ' * len(match.group()), raw)
+                at = masked.index('/')
+                raw = raw[:at] + ' ' + raw[at + 1:]
+            source_lines.append(raw)
+        source = '\n'.join(source_lines)
     text = source
     if inputs.profile is not None and inputs.source.strip():
         outcome = prepared.profile = profile_compute(source, inputs.target, inputs.profile, inputs.op,
@@ -485,6 +761,15 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE))
             return prepared
         text = outcome.out
     numbered = clean_lines_numbered(text, optional_stop=inputs.optional_stop, block_delete=inputs.block_delete)
+    bad_number = bad_comment_line(numbered)
+    if bad_number is not None:
+        # the controller would refuse that text in the middle of the job
+        prepared.error = _comment_error(bad_number)
+        return prepared
+    system_number = system_command_line(numbered)
+    if system_number is not None:
+        prepared.error = _system_command_error(system_number)
+        return prepared
     if inputs.m6_policy == 'skip':
         # only the M6 word goes: the T word and the rest of the block stay; an empty block is dropped
         stripped = [(number, ' '.join(_M6_WORD_RE.sub(' ', line).split())) for number, line in numbered]
@@ -502,9 +787,19 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE))
         numbers = [line_map[number - 1] if 0 < number <= len(line_map) else number for number in numbers]
     elif text != source:
         numbers = []
+    initial = None
+    if live_start is not None:
+        prepared.no_units = not sets_units(lines)
+        if prepared.no_units or (inputs.arc_mode == 'split' and arcs_need_live_modes(lines)):
+            initial, prepared.error = live_start()
+            if prepared.error is not None:
+                return prepared
+            prepared.live_start = initial
+            if prepared.no_units and initial.units != str(inputs.units).upper():
+                prepared.size = program_size(lines)
     if inputs.arc_mode == 'split':
         lines, count, source_index, unsplit = split_arcs(lines, inputs.units, inputs.arc_segment,
-                                                         decimals=inputs.decimals)
+                                                         decimals=inputs.decimals, initial=initial)
         if unsplit:
             if any(letter == 'A' for letter, _value in _words(lines[unsplit[0]])):
                 message = _("An arc with an A axis move can not be split. Line %d.")
@@ -541,7 +836,18 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
     prepared = _PreparedJob(inputs=inputs)
     target = inputs.target
     numbered = clean_lines_numbered(inputs.source, level.keep_markers, inputs.optional_stop, inputs.block_delete)
+    bad_number = bad_comment_line(numbered)
+    if bad_number is not None:
+        prepared.error = _comment_error(bad_number)
+        return prepared
+    system_number = system_command_line(numbered)
+    if system_number is not None:
+        prepared.error = _system_command_error(system_number)
+        return prepared
     lines = [line for _number, line in numbered]
+    prepared.error = inherited_mode_error(lines, level.live_modes)
+    if prepared.error is not None:
+        return prepared
     bad_index = validate_stream_lines(lines, *limits)
     if bad_index is not None:
         prepared.error = _("Line %d of the G-code is longer than GRBL accepts. The job was not made.") % \
@@ -555,7 +861,7 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
         prepared.error = (_("The program changes the tool length offset (line %d). A levelled job can not do this. "
                             "Remove it, or make a new height map after the change.") % numbered[tlo_index][0])
         return prepared
-    if needs_segmentation(target):
+    if level.split_moves:
         lines, count = split_long_moves(lines, level.seg_len, decimals=target.coords_decimals)
         if count:
             prepared.diagnostics.append('%s: %d' % (_("Long G1 moves split for the levelling"), count))
@@ -587,17 +893,19 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
 
 
 def prepare_restart(lines, start_line, travel_z, units, decimals, profile_compute=None, spindle_dwell=0.0,
-                    limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE)):
+                    limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), confirmed_tlo=None, initial=None):
     """
     The restart preamble of a start from a line and its profile computation (a worker).
 
     :param profile_compute: callable(text) -> _ProfileOutcome for the preamble and the resumed part, or None
     :param spindle_dwell: seconds to wait after the spindle start (G4 P), 0 for none
+    :param initial: the JobStart that the controller reported at the Start: it gives the modes that the skipped
+        lines do not set
     :return: _PreparedRestart
     """
     try:
         preamble, resumed = restart_preamble(lines, start_line, travel_z, units, decimals,
-                                                  spindle_dwell)
+                                             spindle_dwell, confirmed_tlo=confirmed_tlo, initial=initial)
         if validate_stream_lines(preamble + resumed, *limits) is not None:
             raise ValueError(_("The restart preparation exceeds the GRBL line length limit."))
     except ValueError as err:

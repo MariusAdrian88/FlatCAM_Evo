@@ -1396,6 +1396,12 @@ def test_milling_unchanged_edit_and_project_unit_candidates(tmp_path, subtests):
         milling._on_tool_default_add(dia=dia)
     assert [record['tooldia'] for record in obj.tools.values()] == [0.123456789]
 
+    # the Tools Database can add a tool while the panel is closed: its defaults follow the units of the project
+    milling.default_data['tools_mill_cutz'] = 12345.0
+    milling.app.options['tools_mill_cutz'] = -0.75
+    milling.units_changed()
+    assert milling.default_data['tools_mill_cutz'] == -0.75
+
     for units, library, dia in [('MM', 'IN', 0.0039375), ('IN', 'MM', 0.1)]:
         with subtests.test(library=library, project=units):
             _check_library_diameter_through_search_pick_and_edit(tmp_path, units, library, dia)
@@ -1428,7 +1434,14 @@ def _check_library_diameter_through_search_pick_and_edit(tmp_path, units, librar
     assert obj.tools[2]['tooldia'] == expected
     assert job.tools[2]['data']['tools_mill_tooldia'] == expected
     assert job.tools[2]['data']['tools_mill_cutz'] == picked['data']['tools_mill_cutz']
-    table = milling.ui.tools_table_mill_geo
+    # the panel's target is gone from the project (deleted, or another project was opened): nothing is added to it
+    kept = dict(obj.tools)
+    milling.app.collection.get_by_name = lambda name: None
+    assert milling.on_tool_from_db_inserted(dict(picked, tooldia=0.75)) == 'fail'
+    assert obj.tools == kept
+    milling.app.collection.get_by_name = lambda name: obj
+    select(milling, 'A')
+    table =milling.ui.tools_table_mill_geo
     table.selectRow(1)
     table.editItem(table.item(1, 1))
     editor = table.findChild(QtWidgets.QLineEdit)

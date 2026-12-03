@@ -392,6 +392,16 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
         factor = 25.4 if self.fcapp.app_units.upper() == 'IN' else 1
         return tuple(size * factor for size in self.workspace_size)
 
+    def follow_units(self, old_units):
+        """The project units changed: the workspace keeps its size in millimetres and the axes show the new units."""
+        old_factor = 25.4 if old_units == 'IN' else 1
+        x_mm, y_mm = (size * old_factor for size in self.workspace_size)
+        units = self.fcapp.app_units.lower()
+        self.xaxis.axis_label = 'X (%s)' % units
+        self.yaxis.axis_label = 'Y (%s)' % units
+        self.view.camera.minimum_scene_size = 10 * (1 / 25.4 if units == 'in' else 1) / 3
+        self.set_grid_size(x_mm, y_mm)
+
     def _update_axis_label_margins(self):
         """Keep axis titles just beyond the numeric labels, in logical pixels."""
         for axis in (self.xaxis, self.yaxis):

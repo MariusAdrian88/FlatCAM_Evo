@@ -241,6 +241,13 @@ class ToolPaint(Geometry, ClearingToolBase):
     def on_paint_tool_add_from_db_clicked(self):
         return self.on_tool_add_from_db_clicked()
 
+    def units_changed(self):
+        # The tool table is in the old units, and the Tools Database can still add a tool to it while the panel is
+        # closed. The next run() builds the table again. The same for the defaults that a new tool starts from.
+        self.paint_tools.clear()
+        self.units = self.app.app_units.upper()
+        self._load_default_data()
+
     def set_tool_ui(self):
         # a Reset drops the selection, the preview, the zones from the canvas and the zones / polygons of the last run
         self.reset_drawn_regions()
@@ -275,15 +282,7 @@ class ToolPaint(Geometry, ClearingToolBase):
         self.tooluid = 0
 
         # init the working variables
-        self.default_data.clear()
-        kind = 'geometry'
-        for option in self.app.options:
-            if option.find(kind + "_") == 0:
-                oname = option[len(kind) + 1:]
-                self.default_data[oname] = app_option(self.app, option)
-
-            if option.find('tools_') == 0:
-                self.default_data[option] = app_option(self.app, option)
+        self._load_default_data()
 
         # self.default_data.clear()
         # self.default_data.update({

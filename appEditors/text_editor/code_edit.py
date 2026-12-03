@@ -28,6 +28,20 @@ FOLD_STRIP = 14         # pixels of the fold markers at the right of the line nu
 FOLDED_MARK = '…'  # painted after the text of a folded line
 
 
+def extra_selection(cursor, fmt):
+    """
+    A QTextEdit.ExtraSelection that is freed as soon as its last reference goes.
+
+    Do not change a selection through `selection.format` or `selection.cursor`: reading them makes a reference cycle
+    that only the garbage collector frees. If it runs in a slot called by QTextDocument.clear(), the document keeps a
+    pointer to the freed cursor and the next change of the text crashes.
+    """
+    selection = QtWidgets.QTextEdit.ExtraSelection()
+    selection.cursor = cursor
+    selection.format = fmt
+    return selection
+
+
 class _Gutter(QtWidgets.QWidget):
     def __init__(self, edit):
         super().__init__(edit)
@@ -231,12 +245,12 @@ class CodeEdit(FCPlainTextAreaExtended):
 
     def refresh_selections(self):
         colors = self.colors
-        line = QtWidgets.QTextEdit.ExtraSelection()
-        line.format.setBackground(QtGui.QColor(colors.current_line_bg))
-        line.format.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
-        line.cursor = self.textCursor()
-        line.cursor.clearSelection()
-        selections = [line]
+        fmt = QtGui.QTextCharFormat()
+        fmt.setBackground(QtGui.QColor(colors.current_line_bg))
+        fmt.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
+        cursor = self.textCursor()
+        cursor.clearSelection()
+        selections = [extra_selection(cursor, fmt)]
         selections.extend(self._find_selections)
         selections.extend(self._bracket_selections())
         QtWidgets.QPlainTextEdit.setExtraSelections(self, selections)
@@ -247,12 +261,12 @@ class CodeEdit(FCPlainTextAreaExtended):
             return []
         selections = []
         for position in found:
-            selection = QtWidgets.QTextEdit.ExtraSelection()
-            selection.format.setBackground(QtGui.QColor(self.colors.bracket_match_bg))
-            selection.cursor = QtGui.QTextCursor(self.document())
-            selection.cursor.setPosition(position)
-            selection.cursor.setPosition(position + 1, QtGui.QTextCursor.MoveMode.KeepAnchor)
-            selections.append(selection)
+            fmt = QtGui.QTextCharFormat()
+            fmt.setBackground(QtGui.QColor(self.colors.bracket_match_bg))
+            cursor = QtGui.QTextCursor(self.document())
+            cursor.setPosition(position)
+            cursor.setPosition(position + 1, QtGui.QTextCursor.MoveMode.KeepAnchor)
+            selections.append(extra_selection(cursor, fmt))
         return selections
 
     def matching_brackets(self):

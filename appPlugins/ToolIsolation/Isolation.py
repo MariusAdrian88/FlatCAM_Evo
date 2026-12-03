@@ -380,6 +380,17 @@ class ToolIsolation(Geometry, AppTool):
             return 'fail'
         return area
 
+    def _load_default_data(self):
+        self.default_data.clear()
+        self.default_data.update(IsolationGen.iso_default_data(self.app.options, getattr(self.app, 'defaults', None)))
+
+    def units_changed(self):
+        # The tool table is in the old units, and the Tools Database can still add a tool to it while the panel is
+        # closed. The next run() builds the table again. The same for the defaults that a new tool starts from.
+        self.iso_tools.clear()
+        self.units = self.app.app_units.upper()
+        ToolIsolation._load_default_data(self)
+
     def set_tool_ui(self):
         self._voronoi_diagnostic_token = object()
         # leave a running selection mode (canvas handlers, grid snap, shapes) before the UI is rebuilt
@@ -492,8 +503,7 @@ class ToolIsolation(Geometry, AppTool):
         #     outname = ''
 
         # init the working variables
-        self.default_data.clear()
-        self.default_data.update(IsolationGen.iso_default_data(self.app.options, getattr(self.app, 'defaults', None)))
+        ToolIsolation._load_default_data(self)
 
         # self.default_data.update({
         #     "name":                     outname + '_iso',

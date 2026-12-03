@@ -179,6 +179,10 @@ class ToolCompare(AppTool):
         self._active = False
         self._invalidate()
 
+    def units_changed(self):
+        # the shown difference was made from the objects in the old units
+        self._invalidate()
+
     def _cleanup_if_inactive(self):
         ui = self.app.ui
         if ui.plugin_scroll_area.widget() is not self or ui.notebook.indexOf(ui.plugin_tab) < 0:

@@ -60,6 +60,10 @@ def test_raw_inputs_and_logical_active_follow_applied_polarity(tabs):
     assert not tabs.input_leds[3].isChecked()
     assert not tabs.logical_leds['X_HOME'].isChecked()
     assert tabs.logical_leds['X_LIMIT_MINUS'].isChecked()
+    # the pin changed, the debounce time is not over: the state of the controller counts, the pin is named
+    tabs.update_io(fresh(inputs=8, configured=False, logical_inputs={'X_HOME': False, 'X_LIMIT_MINUS': True}))
+    assert not tabs.logical_leds['X_HOME'].isChecked() and 'pin active' in tabs.logical_leds['X_HOME'].text()
+    assert 'not configured' in tabs.io_status.text()
 
 
 def test_manual_click_requests_physical_output_without_optimistic_state(tabs):

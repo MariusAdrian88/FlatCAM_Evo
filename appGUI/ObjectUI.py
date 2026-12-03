@@ -1457,11 +1457,11 @@ class CNCObjectUI(ObjectUI):
         )
         plugins_grid.addWidget(self.autolevel_button, 1, 0)
 
-        # GRBL Sender - streams the G-code to a GRBL controller, with optional autolevelling
-        self.grbl_sender_button = FCButton(_('GCode sender'), bold=True)
-        self.grbl_sender_button.setIcon(QtGui.QIcon(self.app.resource_location + '/level32.png'))
+        # Open the job in the sender; opening does not start machine motion.
+        self.grbl_sender_button = FCButton(_('Open in G-code Sender'), bold=True)
+        self.grbl_sender_button.setIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         self.grbl_sender_button.setToolTip(
-            _("Send the CNC Code to a GRBL controller.")
+            _("Open this CNCJob in the G-code Sender. Review the program and connect a controller before starting.")
         )
         plugins_grid.addWidget(self.grbl_sender_button, 2, 0)
         # self.autolevel_button.setDisabled(True)

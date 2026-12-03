@@ -169,6 +169,12 @@ class TestMakeFreeze(unittest.TestCase):
 
 class TestReleasePackaging(unittest.TestCase):
 
+    def test_virtual_controller_runtime_smoke(self):
+        from PyQt6 import QtWidgets
+        from appCommon.ReleaseSmoke import virtual_controller_smoke
+        application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        virtual_controller_smoke()
+
     def test_pdf_runtime_smoke_loads_and_renders_owned_bytes(self):
         from PyQt6 import QtWidgets
         from appCommon.ReleaseSmoke import pdf_runtime_smoke
@@ -206,7 +212,7 @@ class TestReleasePackaging(unittest.TestCase):
     def test_release_rejects_missing_or_corrupt_bundled_resources(self):
         catalog_data = (Path(__file__).resolve().parents[1] / 'locale/de/LC_MESSAGES/strings.mo').read_bytes()
         for state in ('valid', 'missing_preprocessor', 'missing_translation', 'corrupt_translation',
-                      'missing_pdf_smoke'):
+                      'missing_pdf_smoke', 'missing_virtual_smoke', 'missing_dro_smoke'):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 executable = root / 'FlatCAM'
@@ -222,10 +228,17 @@ class TestReleasePackaging(unittest.TestCase):
                 stdout = 'FLATCAM_RELEASE_SMOKE_OK'
                 if state != 'missing_pdf_smoke':
                     stdout += '\nFLATCAM_PDF_RUNTIME_SMOKE_OK\nFLATCAM_FILM_PREVIEW_SMOKE_OK'
+                if state != 'missing_virtual_smoke':
+                    stdout += '\nFLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK'
+                if state != 'missing_dro_smoke':
+                    stdout += '\nFLATCAM_SENDER_DRO_PANEL_SMOKE_OK'
                 result = SimpleNamespace(returncode=0, stdout=stdout, stderr='')
                 with patch('scripts.check_release.subprocess.run', return_value=result):
                     if state == 'valid':
                         check_release(executable)
+                    elif state == 'missing_dro_smoke':
+                        with self.assertRaisesRegex(RuntimeError, 'FLATCAM_SENDER_DRO_PANEL_SMOKE_OK'):
+                            check_release(executable)
                     else:
                         with self.assertRaises((RuntimeError, OSError)):
                             check_release(executable)

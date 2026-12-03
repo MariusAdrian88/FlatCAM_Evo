@@ -122,6 +122,23 @@ def check_block_units_comments_and_inverse_time():
     assert words[0] == pytest.approx({'X': 10})
     assert words[1] == pytest.approx({'X': 25.4})
 
+    # G10 R is an angle; G61/G64 P and Q are tolerances; an M117 message is text; an exponent number is converted whole
+    def words_of(line):
+        return {k: float(v) for k, v in re.findall(r'([A-Z])(-?[\d.]+(?:[eE][-+]?\d+)?)', line)}
+
+    out = convert_gcode_units('G20\nG10 L2 P1 X1 Y2 R30\nG64 P0.001 Q0.002\nG61 P0.001\nG4 P2\nM117 X1 Z5 done',
+                              25.4, 'MM').splitlines()
+    assert words_of(out[1]) == pytest.approx({'G': 10, 'L': 2, 'P': 1, 'X': 25.4, 'Y': 50.8, 'R': 30})
+    assert words_of(out[2]) == pytest.approx({'G': 64, 'P': 0.0254, 'Q': 0.0508})
+    assert words_of(out[3]) == pytest.approx({'G': 61, 'P': 0.0254})
+    assert words_of(out[4]) == pytest.approx({'G': 4, 'P': 2})
+    assert out[5] == 'M117 X1 Z5 done'
+    # G10 L1 R is the tool radius (a length); a compact block keeps E as a word (Marlin extruder)
+    out = convert_gcode_units('G20\nG10 L1 P1 R0.5\nG10 L2 P1 X1 R30\nG1X1E5', 25.4, 'MM').splitlines()
+    assert words_of(out[1])['R'] == pytest.approx(12.7)
+    assert words_of(out[2]) == pytest.approx({'G': 10, 'L': 2, 'P': 1, 'X': 25.4, 'R': 30})
+    assert re.fullmatch(r'G1X25\.4(?:0*)E5', out[3])
+
 
 # ---------------------------------------------------------------- arcs
 
@@ -561,7 +578,10 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
     original = parse_gcode(text)
     app.preprocessors = {'default': default()}
     app.ui = None
-    cases = ((False, 'fallback', ''), (False, 'per-tool', text), (True, 'fallback', ''))
+    # appUnits reads the exclusion areas and the plugins of the project (none here)
+    app.exc_areas, app.app_plugins, app.geo_editor = None, [], None
+    app.rel_point1 = app.rel_point2 = app.pos_jump = app._mouse_click_pos = app._mouse_pos = None
+    cases =((False, 'fallback', ''), (False, 'per-tool', text), (True, 'fallback', ''))
     for imported, mode, tool_gcode in cases:
         with subtests.test(imported=imported, mode=mode):
             app.options = AppOptions('test', baseline=app.options, defaults=app.defaults)
@@ -582,6 +602,8 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
                 job.gcode = saved
             job.prepend_snippet = 'G0 Z2.53\n'
             job.append_snippet = 'G0 Z2.53\n'
+            job.gc_header = '(G-code generated)\n(Units: MM)\n(Created on Monday)\n'
+            job.obj_options['tools_iso_tooldia'] = '0.1'
             app.collection = FakeCollection([job])
             app.projects = ProjectManager(app)
 
@@ -596,13 +618,15 @@ def test_project_unit_conversion_of_fallback_program(app, subtests):
                     continue
 
                 assert program.startswith(word)
+                # the header names the new units (its date line stays), the options of the tool that made the job follow
+                assert job.gc_header == '(G-code generated)\n(Units: %s)\n(Created on Monday)\n' % units
+                assert float(job.obj_options['tools_iso_tooldia']) == pytest.approx(0.1 / factor, rel=1e-9)
                 quantum = 10 ** -job.coords_decimals
                 tolerance = 0.5 * quantum * (25.4 + (units == 'MM'))
-                feeds_in = {key: round(original['tools'][1][key] / 25.4, job.fr_decimals)
-                            for key in ('feedrate', 'feedrate_z')}
-                expected_feeds = {key: (value * 25.4 if units == 'IN'
-                                        else float('%.*f' % (job.fr_decimals, value * 25.4)))
-                                  for key, value in feeds_in.items()}
+                # inch text keeps 2 more decimals than the mm text, so the way back to mm gives the feeds again
+                expected_feeds = {key: (round(original['tools'][1][key] / 25.4, job.fr_decimals) * 25.4
+                                        if units == 'IN' else original['tools'][1][key])
+                                  for key in ('feedrate', 'feedrate_z')}
                 for stored in (program, job.source_file, job.edited_source_file):
                     result = parse_gcode(stored, target_units='MM')
                     assert result['units'] == units

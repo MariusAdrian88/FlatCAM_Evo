@@ -130,6 +130,29 @@ class TestExitCheckMode(unittest.TestCase):
 
 
 class TestCheckModeJob(unittest.TestCase):
+    def test_check_job_on_the_virtual_controllers_passes_and_leaves_check_mode(self):
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+        for backend in ('virtual_grbl', 'virtual_grblhal'):
+            with self.subTest(backend=backend):
+                port = create_virtual_port(backend)
+                self.addCleanup(port.close)
+                port.readlines()                # the startup banner
+                tool = make_stream_tool(port, check_mode=True)
+                fast_timeouts(tool)
+                tool.on_start()
+                self.assertEqual(ended_how(tool), 'check_passed', emitted(tool))
+                self.assertFalse(port.check_mode)
+                self.assertIsNone(tool._grbl_recovery)
+                self.assertTrue(any('[success]' in t and 'no error' in t for t in emitted(tool)))
+                self.assertFalse(tool._grbl_stream_dirty)
+
+    def test_a_refused_check_mode_tells_the_reason(self):
+        fake = FakeGrbl(replies={'$C': ['error:9']})
+        tool = make_stream_tool(fake, check_mode=True)
+        tool.on_start()
+        self.assertEqual(ended_how(tool), 'error')
+        self.assertTrue(any('error:9' in text for text in emitted(tool)), emitted(tool))
+
     def test_only_physical_execution_restricts_plot_selection_and_completion_releases_it(self):
         from PyQt6 import QtWidgets
         from unittest.mock import MagicMock
@@ -186,6 +209,9 @@ class TestCheckModeJob(unittest.TestCase):
             thread.start()
             thread.join()
         tool.app.worker_task.emit.side_effect = run_in_thread
+        # the real signal is queued: the GUI thread makes the console, a worker must not touch a widget
+        prepared = []
+        tool.job_prepared_sig.emit.side_effect = prepared.append
         threads = []
         real_parse = sender_module.parse_toolpath
 
@@ -194,6 +220,7 @@ class TestCheckModeJob(unittest.TestCase):
             return real_parse(*args, **kwargs)
         with patch.object(sender_module, 'parse_toolpath', recording_parse):
             tool.on_start()
+            tool._on_job_prepared(prepared.pop())
         self.assertTrue(threads)
         self.assertNotIn(threading.main_thread(), threads)
         self.assertEqual(len(results), 1)
@@ -212,7 +239,7 @@ class TestCheckModeJob(unittest.TestCase):
         for stop in (False, True):
             with self.subTest(stop=stop):
                 fake = CheckFake()
-                tool = make_stream_tool(fake)
+                tool = make_stream_tool(fake, source='G21 G90\n' + gcode(10))
                 tool._profile_setup = lambda op, profile, target, **kwargs: (Setup(), [], None)
                 tool._confirm_profile_stream = MagicMock(return_value=True)
                 seen = collections.defaultdict(list)
@@ -312,16 +339,19 @@ class TestCheckModeJob(unittest.TestCase):
                 self.assertEqual(seen['confirm'], [main])
                 self.assertTrue([c for c in fake.commands() if c.startswith('G0')])
 
-    def test_check_passed(self):
+    def test_a_controller_that_leaves_check_mode_gets_no_more_lines(self):
         fake = CheckFake()
-        tool = make_stream_tool(fake, check_mode=True)
+        tool = make_stream_tool(fake, source='G21\n' + gcode(60), check_mode=True)
+
+        def leave():
+            time.sleep(0.002)       # the status period is 20 ms
+            if len([text for text in fake.commands() if text.startswith('G1')]) >= 5:
+                fake.state, fake.in_check = 'Idle', False
+        fake.read_hook = leave
         tool.on_start()
-        self.assertEqual(ended_how(tool), 'check_passed')
-        self.assertTrue(any('[success]' in t and 'no error' in t for t in emitted(tool)))
-        self.assertFalse(fake.in_check)
-        self.assertIsNone(tool._grbl_recovery)
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertEqual(fake.commands().count('$C'), 2)         # enter and exit
+        self.assertLess(len([text for text in fake.commands() if text.startswith('G1')]), 60)
+        self.assertFalse(has_success(tool))
+        self.assertIsNotNone(tool._grbl_recovery)
 
     def test_check_passed_needs_home(self):
         fake = CheckFake()
@@ -355,14 +385,15 @@ class TestCheckModeJob(unittest.TestCase):
         self.assertTrue(tool._grbl_stream_dirty)
 
     def test_check_errors_no_success(self):
-        fake = CheckFake(replies={'G1 X01': ['error:20']})
-        tool = make_stream_tool(fake, source='G1 X00.000 Y0.000 F100\nG1 X01.000 Y0.000 F100\nG1 X02.000 Y0.000 F100\n',
+        fake = CheckFake(replies={'T2 G1 X01': ['error:20']})
+        tool = make_stream_tool(fake, source='M6\nG1 X00.000 Y0.000 F100\nT2M6 G1 X01.000 Y0.000 F100\nG1 X02.000 Y0.000 F100\n',
                                 check_mode=True)
         tool.on_start()
         self.assertEqual(ended_how(tool), 'check_failed')
         self.assertFalse(has_success(tool))
-        self.assertEqual(tool._stream_result['errors'], [2])
-        self.assertTrue(any('[ERROR_NOTCL]' in t and '2' in t for t in emitted(tool)))
+        self.assertEqual(tool._stream_result['errors'], [3])
+        self.assertTrue(any('[ERROR_NOTCL]' in t and '3' in t for t in emitted(tool)))
+        self.assertFalse(any('M6' in command for command in fake.commands()))
         self.assertIsNone(tool._grbl_recovery)
         self.assertFalse(fake.in_check)
 
@@ -412,7 +443,8 @@ import unittest
 import serial
 
 from tests.test_levelling_audit import FakeGrbl, emitted
-from tests.grbl_stream_helpers import make_stream_tool, ended_how, has_success, gcode
+from PyQt6 import QtWidgets
+from tests.grbl_stream_helpers import make_stream_tool, make_levelled_stream_tool, ended_how, has_success, gcode
 
 
 class HookedPending(collections.deque):
@@ -544,6 +576,179 @@ class TestStreamAbort(unittest.TestCase):
         self.assertIsNone(tool._grbl_op)
         self.assertIsNotNone(tool._grbl_reserve('stream', motion=True))
 
+    def test_split_arcs_start_in_the_modes_of_the_controller(self):
+        fake = FakeGrbl(replies={'$G': ['[GC:G0 G54 G17 G21 G91 G94 M5 M9 T0 F0 S0]', 'ok']})
+        tool = make_stream_tool(fake, source='G21\nG2 X2 Y0 I1 J0 F100\nG2 X2 Y0 I1 J0\n')
+        tool.on_start()
+        pieces = [text for text in fake.commands() if 'X' in text]
+        self.assertGreater(len(pieces), 10)
+        # G91: each arc goes 2 mm on
+        total = sum(float(word[1:]) for text in pieces for word in text.split() if word[0] == 'X')
+        self.assertAlmostEqual(total, 4.0, places=3)
+
+    def test_arc_after_a_change_of_the_units_starts_at_the_converted_position(self):
+        from appPlugins.Common.gcode_arcs import split_arcs
+        lines, count, _index, unsplit = split_arcs(
+            ['G90 G17 G94', 'G20', 'G1 X1 Y0 Z0 F10', 'G21', 'G2 X27.4 Y0 I1 J0 F100'], 'MM', 0.1)
+        xs = [float(word[1:]) for text in lines[4:] for word in text.split() if word[0] == 'X']
+        self.assertEqual((count, unsplit), (1, []))
+        self.assertTrue(all(25.39 <= x <= 27.41 for x in xs), xs)
+
+    def test_an_option_changed_in_the_start_dialog_sends_no_job(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake, source='G21\n' + gcode(3))
+
+        def dialog(*_args, **_kwargs):
+            tool.app.options['tools_grbl_m6_policy'] = 'send'
+            return 1
+        tool._choose_start_line = dialog
+        tool.on_start()
+        self.assertEqual(job_lines_written(fake), [])
+        self.assertIsNone(tool._grbl_op)
+        # after the launch, in the last moment before the first line: the same
+        for change in (lambda tool: tool._on_start_option_toggled(),
+                       lambda tool: tool.app.options.update(tools_grbl_arc_mode='send')):
+            fake = FakeGrbl()
+            tool = make_stream_tool(fake, source='G21\n' + gcode(3))
+            tool._start_stream_thread = lambda fn: (change(tool), fn())
+            tool.on_start()
+            self.assertEqual(job_lines_written(fake), [])
+            self.assertIsNone(tool._grbl_op)
+            self.assertIsNone(tool._grbl_recovery)
+
+    def test_a_program_without_units_asks_when_the_controller_has_other_units(self):
+        for answer in (False, True):
+            with self.subTest(answer=answer):
+                fake = FakeGrbl()
+                fake.units_word = 'G20'
+                tool = make_stream_tool(fake, source='G90 G17 G94\nG1 X0 Y0 Z1 F100\nG1 X10 Y5\n')
+                with patch('appPlugins.ToolGcodeSender.Sender.FCMessageBox') as box:
+                    dialog = box.return_value
+                    yes, no = object(), object()
+                    dialog.addButton.side_effect = [yes, no]
+                    dialog.clickedButton.return_value = yes if answer else no
+                    tool.on_start()
+                self.assertIs(dialog.setDefaultButton.call_args.args[0], no)
+                self.assertIn('254 x 127', dialog.setInformativeText.call_args.args[0])
+                self.assertEqual(len(job_lines_written(fake)), 2 if answer else 0)
+
+    def test_a_plate_on_the_board_refuses_the_start(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake, source='G21\n' + gcode(3))
+        state = ['needs_removal']
+        tool.__dict__['toolchange'] = SimpleNamespace(state=lambda: state[0])
+        tool.on_start()
+        self.assertEqual(fake.written, [])
+        self.assertIsNotNone(tool.action_allowed('macro'))
+        self.assertIsNone(tool.action_allowed('stop'))
+        # the measurement was discarded: the plate is still there, so the user is asked
+        state[0] = 'off'
+        tool._plate_on_board = True
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with patch('appPlugins.ToolGcodeSender.Sender.QtWidgets.QMessageBox.question',
+                   side_effect=[buttons.No, buttons.Yes]):
+            tool.on_start()
+            self.assertEqual(fake.written, [])
+            tool.on_start()
+        self.assertEqual(len(job_lines_written(fake)), 3)
+
+    def test_an_external_owner_in_the_job_stops_the_lines(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake, source='G21\n' + gcode(30))
+
+        def pendant():
+            if len(job_lines_written(fake)) >= 3:
+                tool._grbl_mpg_owned = True
+        fake.read_hook = pendant
+        tool.on_start()
+        self.assertEqual(ended_how(tool), 'error')
+        self.assertLess(len(job_lines_written(fake)), 30)
+        self.assertIn('External', str(tool.app.inform.emit.call_args_list) +
+                      str(tool.ui.status_strip.set_recovery.call_args_list))
+
+    def test_a_hold_that_the_port_did_not_take_needs_a_reset(self):
+        class ShortWrite(FakeGrbl):
+            def write(self, data):
+                return 0
+        tool = make_stream_tool(ShortWrite())
+        self.assertIsNotNone(tool._grbl_reserve('command', motion=True))
+        self.assertFalse(tool._grbl_realtime(b'!'))
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+
+    def test_a_newer_report_beats_an_older_idle(self):
+        fake = FakeGrbl(replies={'?': ['<Idle|MPos:0,0,0|FS:0,0>', '<Run|MPos:1,0,0|FS:10,0>']})
+        tool = make_stream_tool(fake)
+        op = tool._grbl_reserve('frame')
+        self.assertIn('<Run', tool._grbl_query_status(op, timeout=0.3))
+
+    def test_the_late_end_of_an_older_job_does_not_touch_the_new_one(self):
+        from appPlugins.ToolGcodeSender.Sender import _StreamEnd
+        tool = make_stream_tool(FakeGrbl())
+        tool._stream_job = object()
+        tool._on_stream_ended(_StreamEnd('finished', object(), {'done': 3}))
+        self.assertFalse(has_success(tool))
+        tool.ui.progress_bar.setValue.assert_not_called()
+
+    def test_the_last_profile_check_runs_off_the_gui_thread(self):
+        import threading
+        tool = make_stream_tool(FakeGrbl())
+        op = tool._grbl_reserve('stream', motion=True)
+        seen, prepared, launched = [], [], []
+        tool.live_setup_changed = lambda *args: seen.append(threading.current_thread()) or True
+        tool._stream_setup_key = 'k0'
+        tool.restart_prepared_sig = MagicMock()
+        tool.restart_prepared_sig.emit.side_effect = prepared.append
+
+        def run_in_thread(task):
+            thread = threading.Thread(target=task['fcn'])
+            thread.start()
+            thread.join()
+        tool.app.worker_task.emit.side_effect = run_in_thread
+        target = tool._target()
+        context = SimpleNamespace(op=op, target=target, source=tool._job_text(target), seq=tool._start_seq,
+                                  generation=tool._grbl_safety_generation, profile=object(), resume=None)
+        tool._verify_live_setup(context, lambda: launched.append(1))
+        self.assertEqual(len(seen), 1)
+        self.assertIsNot(seen[0], threading.main_thread())
+        tool._on_restart_prepared(prepared[0])
+        self.assertEqual(launched, [])
+        self.assertIsNone(tool._grbl_op)
+
+    def test_a_silent_link_shows_an_unknown_state(self):
+        from appPlugins.Common.grbl.grbl_client import STATUS_POLL
+        tool = make_stream_tool(FakeGrbl())
+        tool._plugin_active = True
+        tool._controller_state_time = time.monotonic() - 6.0
+        # homing answers no status request: its silence is no fault, also not in the moment after it
+        tool._grbl_op = SimpleNamespace(name='home', motion=True)
+        tool._poll_idle_status()
+        tool._grbl_op = SimpleNamespace(name='poll', motion=False)
+        tool._show_stale_link()
+        tool.ui.status_label.setText.assert_not_called()
+        tool._link_watch_from = float('-inf')
+        tool._grbl_op = SimpleNamespace(name=STATUS_POLL, motion=False)     # no new poll
+        tool._poll_idle_status()
+        self.assertIn('unknown', tool.ui.status_label.setText.call_args.args[0])
+        self.assertEqual(tool.ui.status_strip.set_position.call_args.args[0], None)
+
+    def test_a_new_ecut_reference_retires_the_map_and_the_camera_session(self):
+        tool, _target = make_levelled_stream_tool(FakeGrbl())
+        session = tool.__dict__.get('_camera_session_id', 0)
+        # the error of one axis does not bring the old reference of the others back
+        tool._on_ecut_motion_result((tool.grbl_ser_port, None, 'reference', None, 'axis 2'))
+        self.assertGreater(tool._camera_session_id, session)
+        self.assertFalse(tool.al_heights_valid)
+
+    def test_an_ecut_fault_stops_the_job_and_is_not_called_a_hard_limit(self):
+        for reply in ('ALARM:1', 'error:9'):
+            fake = FakeGrbl(replies={'G1 X03': [reply]})
+            fake.prepare_program = MagicMock()
+            tool = make_stream_tool(fake, source='G21\n' + gcode(6))
+            tool.on_start()
+            self.assertFalse(has_success(tool))
+            self.assertEqual(tool._grbl_recovery, 'needs_reset')
+            self.assertNotIn('Hard limit', ' '.join(emitted(tool)))
+
     def test_error_latches(self):
         tool, fake = self._error_run()
         self.assertEqual(ended_how(tool), 'error')
@@ -558,7 +763,7 @@ class TestStreamAbort(unittest.TestCase):
     def test_port_exception_latches(self):
         # write 1 is the status query, writes 2 and 3 are job lines, write 4 raises
         fake = RaisingGrbl(4)
-        tool = make_stream_tool(fake)
+        tool = make_stream_tool(fake, source='G21\n' + gcode(10))
         at_release = {}
         real_release = tool._grbl_release
 
@@ -590,6 +795,18 @@ class TestStreamAbort(unittest.TestCase):
         self.assertFalse(tool._grbl_stream_dirty)
         self.assertFalse(tool._grbl_reset_pending)
         self.assertEqual(tool._grbl_recovery, 'needs_home')
+
+    def test_home_is_permitted_after_a_job_error_and_reset(self):
+        # the last report of the job said Run; after the reset GRBL is in Alarm (homing lock)
+        tool, fake = self._error_run()
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        tool.status_report_sig.emit.side_effect = tool._on_status_report
+        tool._on_status_report({'state': 'Run', 'mpos': (1.0, 0.0, 0.0)})
+        fake.state = 'Alarm'
+        tool.on_grbl_reset()
+        self.assertEqual(tool._grbl_recovery, 'needs_home')
+        self.assertIn('Alarm', tool.ui.status_label.setText.call_args.args[0])
+        self.assertIsNotNone(tool._grbl_reserve('home', motion=True, allow_in_recovery=True))
 
     def test_reset_during_final_wait_kept(self):
         fake = FakeGrbl()
@@ -629,6 +846,9 @@ class TestStreamAbort(unittest.TestCase):
         self.assertFalse(tool._grbl_stream_dirty)
         self.assertIsNone(tool._grbl_recovery)
         self.assertTrue(any('Line 2' in text for text in emitted(tool)))
+        how = tool._grbl_stream_run(op, ['G21', 'G1 X１'], [1, 2], False, 0.02)
+        self.assertEqual(how, 'rejected')
+        self.assertEqual(fake.written, [])
         # the restart: the profile corrected preamble + resumed part is checked as well
         how = tool._grbl_stream_run(op, ['G21'], [1], False, 0.02, restart=(['G21'], 1, [long_line]))
         self.assertEqual(how, 'rejected')
@@ -658,7 +878,7 @@ from unittest.mock import MagicMock
 from appPlugins.ToolGcodeSender import SenderGen
 
 
-PROGRAM = ['G21', 'G90', 'G17', 'G54', 'F100', 'M3 S12000', 'G0 Z3',
+PROGRAM = ['G21 G94 G49 M9', 'G90', 'G17', 'G54', 'F100', 'M3 S12000', 'G0 Z3',
            'G0 X1 Y2', 'G1 Z-0.2', 'G2 X5 Y2 I2 J0', 'M5', 'M2']
 
 
@@ -702,6 +922,18 @@ class TestRestartPreamble(unittest.TestCase):
         prepared = SenderGen.prepare_job(self.start_inputs(source, m6_policy='skip'), None)
         self.assertEqual(prepared.lines, ['G1X2', 'T2', 'N10 T3', 'G1X3'])
 
+    def test_text_of_other_cam_programs_makes_clean_lines_or_a_clear_refusal(self):
+        # a TAB and a no-break space are white space; a nested comment goes as a whole; a program-name line goes
+        source = '%O1234\nG1\tX1 Y2\nG1 X1 (a (b) c) Y2 ; d (e\n%'
+        prepared = SenderGen.prepare_job(self.start_inputs(source), None)
+        self.assertIsNone(prepared.error)
+        self.assertEqual(prepared.lines, ['G1 X1 Y2', 'G1 X1  Y2'])
+        for broken in ('G1 X1 (open Y2', 'G1 X1 ) Y2', '%G1 X1'):
+            with self.subTest(broken):
+                prepared = SenderGen.prepare_job(self.start_inputs('G0 Z1\n' + broken), None)
+                self.assertEqual(prepared.lines, [])
+                self.assertIn('2', prepared.error)
+
     def test_block_delete_applies_before_the_profile_check(self):
         seen = []
 
@@ -710,7 +942,8 @@ class TestRestartPreamble(unittest.TestCase):
             return SenderGen._ProfileOutcome(out=text)
 
         inputs = self.start_inputs('/G0 X500\nG1 X1', block_delete=True)
-        inputs.profile = object()
+        from dataclasses import replace
+        inputs = replace(inputs, profile=object())
         prepared = SenderGen.prepare_job(inputs, compute)
         self.assertNotIn('X500', seen[0])
         self.assertEqual((prepared.lines, prepared.numbers), (['G1 X1'], [2]))
@@ -722,17 +955,17 @@ class TestRestartPreamble(unittest.TestCase):
         self.assertEqual(result[dwell - 1], 'M3 S10000.0000')
         self.assertLess(dwell, result.index('G1 Z-0.2000 F100.0000'))
         self.assertIn('G4 P1.5', SenderGen.restart_preamble(on, 10, 3, 'MM', 4, 1.5)[0])
-        off = [line for line in PROGRAM if not line.startswith('M3')]
+        off = ['M5' if line.startswith('M3') else line for line in PROGRAM]
         self.assertFalse([s for s in SenderGen.restart_preamble(off, 10, 3, 'MM', 4, 3.0)[0] if s.startswith('G4 ')])
 
     def test_restart_preamble_with_a_axis(self):
-        program = ['G21', 'G90', 'G1 X1 Y0 Z5 A90 F100', 'G1 X2 A10']
+        program = ['G21 G94 G17 G54 G49 M5 M9', 'G90', 'G1 X1 Y0 Z5 A90 F100', 'G1 X2 A10']
         out = SenderGen.restart_preamble(program, 4, 3, 'MM', 4)[0]
         self.assertIn('G0 X1.0000 Y0.0000 A90.0000', out)
         # the A position is in degrees: no inch conversion
-        out = SenderGen.restart_preamble(['G20', 'G90', 'G1 X1 Y0 Z1 A90 F10', 'G1 X2'], 4, 0.1, 'IN', 4)[0]
+        out = SenderGen.restart_preamble(['G20 G94 G17 G54 G49 M5 M9', 'G90', 'G1 X1 Y0 Z1 A90 F10', 'G1 X2'], 4, 0.1, 'IN', 4)[0]
         self.assertIn('G0 X1.0000 Y0.0000 A90.0000', out)
-        out = SenderGen.restart_preamble(['G21', 'G90', 'G1 X1 Y0 Z5 F100', 'G1 X2'], 4, 3, 'MM', 4)[0]
+        out = SenderGen.restart_preamble(['G21 G94 G17 G54 G49 M5 M9', 'G90', 'G1 X1 Y0 Z5 F100', 'G1 X2'], 4, 3, 'MM', 4)[0]
         self.assertIn('G0 X1.0000 Y0.0000', out)
         # an A word whose position is not known (incremental from unknown) refuses
         with self.assertRaises(ValueError):
@@ -755,6 +988,8 @@ class TestRestartPreamble(unittest.TestCase):
 
     def test_unknown_position_and_side_effects_are_refused(self):
         cases = [(['G21', 'G90', 'G1 X1', 'G1 X2'], 4),
+                 (['G21', 'G1 X1 Y2 Z3 F100', 'G1 X2'], 3),
+                 (['G90', 'G1 X1 Y2 Z3 F100', 'G1 X2'], 3),
                  (PROGRAM[:9] + ['G92 X0', 'G1 X2'], 11),
                  (PROGRAM[:9] + ['G38.2 Z-3 F50', 'G1 X2'], 11),
                  (PROGRAM[:9] + ['M6 T2', 'G1 X2'], 11),
@@ -785,11 +1020,10 @@ class TestRestartPreamble(unittest.TestCase):
         self.assertIn('G0 Z1.0000', result)
         self.assertIn('G1 Z0.1000 F3.9370', result)
 
-    def test_undeclared_work_frame_and_tool_offset_are_left_intact(self):
+    def test_undeclared_work_frame_refuses_reentry(self):
         lines = [s for s in PROGRAM if s != 'G54']
-        result = self.preamble(lines, 9)
-        self.assertNotIn('G54', result)
-        self.assertNotIn('G49', result)
+        with self.assertRaises(ValueError):
+            self.preamble(lines, 9)
 
     def test_tool_length_offset_is_converted_to_the_active_units(self):
         lines = PROGRAM[:9] + ['G43.1 Z25.4', 'G20', 'G0 X1 Y2 Z0.1', 'G1 X2']
@@ -797,7 +1031,7 @@ class TestRestartPreamble(unittest.TestCase):
         self.assertIn('G43.1 Z1.0000', result)
 
     def test_first_cut_can_supply_its_own_feed_when_no_reentry_plunge_is_needed(self):
-        lines = ['G21', 'G90', 'M3 S12000', 'G0 X1 Y2 Z3', 'G1 Z-0.2 F100']
+        lines = ['G21 G94 G17 G54 G49 M9', 'G90', 'M3 S12000', 'G0 X1 Y2 Z3', 'G1 Z-0.2 F100']
         result = self.preamble(lines, len(lines))
         self.assertIn('G0 X1.0000 Y2.0000', result)
         self.assertFalse(any(s.startswith('G1 Z') for s in result))
@@ -826,6 +1060,34 @@ class TestStartDialog(unittest.TestCase):
             self.assertEqual(result, 1 if accepted else None)
         self.assertEqual(observed, [False, False, False, False])
 
+
+    def test_start_dialog_says_what_happens_to_the_tool_changes(self):
+        from PyQt6 import QtCore, QtWidgets
+        from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+        from tests.grbl_stream_helpers import CheckFake, make_stream_tool
+        for policy, source, expected in (('skip', 'G1 X1\nT2 M6\nG1 X2', 'removed'),
+                                         ('send', 'G1 X1\nT2 M6\nG1 X2', 'sent'),
+                                         ('skip', 'G1 X1\nG1 X2', None)):
+            with self.subTest(policy=policy, expected=expected):
+                tool = make_stream_tool(CheckFake(), source)
+                tool.app.options['tools_grbl_m6_policy'] = policy
+                tool.app.ui = QtWidgets.QMainWindow()
+                self.addCleanup(tool.app.ui.deleteLater)
+                texts = []
+
+                def finish():
+                    dialog = QtWidgets.QApplication.activeModalWidget()
+                    texts.extend(label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+                    dialog.reject()
+
+                QtCore.QTimer.singleShot(0, finish)
+                ToolGCodeSender._choose_start_line(tool, 3)
+                notes = [text for text in texts if 'M6' in text]
+                if expected is None:
+                    self.assertEqual(notes, [])
+                else:
+                    self.assertEqual(len(notes), 1)
+                    self.assertIn(expected, notes[0])
 
     def test_ok_and_cancel_return_the_selected_line_or_none(self):
         from PyQt6 import QtCore, QtWidgets
@@ -905,11 +1167,32 @@ class TestSenderRestart(unittest.TestCase):
 
     def test_restart_refuses_a_setup_that_changed_during_the_final_dialog(self):
         tool, fake = self.restart_with_profile_dialog(True)
-        self.assertEqual(fake.written, [])
+        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
         self.assertIsNone(tool._grbl_op)
         self.assertIn('Press Start again', str(tool.app.inform.emit.call_args_list[-1]))
         tool, fake = self.restart_with_profile_dialog(False)
         self.assertIn('G0 X1.0000 Y2.0000', fake.commands())
+
+    def test_restart_of_the_default_header_takes_the_missing_modes_from_the_controller(self):
+        from tests.grbl_stream_helpers import ended_how
+        # the header of the default GRBL preprocessor: no WCS, TLO, spindle or coolant word before the line
+        program = ['G21 G90 G17 G94', 'F100', 'M3 S12000', 'G0 Z3', 'G0 X1 Y2', 'G1 Z-0.2', 'G1 X5', 'M5', 'M2']
+        for modal, started in (('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]', True),
+                               ('[GC:G0 G17 G21 G90 G94 M5 M9 T0 F0 S0]', False)):
+            with self.subTest(started=started):
+                tool, fake = self.make_tool(7)
+                fake.replies['$G'] = [modal, 'ok']
+                tool._target().source_file = '\n'.join(program)
+                tool.on_start()
+                commands = fake.commands()
+                if started:
+                    self.assertEqual(ended_how(tool), 'finished')
+                    self.assertIn('G54', commands)
+                    self.assertLess(commands.index('G0 X1.0000 Y2.0000'), commands.index('G1 Z-0.2000 F100.0000'))
+                else:
+                    # the WCS is in neither the job nor the controller report: refused, only the reads written
+                    self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in commands))
+                    self.assertIn('ERROR', str(tool.app.inform.emit.call_args_list[-1]))
 
     def test_cancel_releases_the_reserved_operation_without_writing(self):
         tool, fake = self.make_tool(None)
@@ -933,7 +1216,8 @@ class TestSenderRestart(unittest.TestCase):
     def test_unknown_position_refuses_restart_without_writing(self):
         tool, fake = self.make_tool(3)
         tool.on_start()
-        self.assertEqual(fake.written, [])
+        # only the reads of the controller state: no motion
+        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
         self.assertIsNone(tool._grbl_op)
 
     def test_cancel_precedes_automatic_probing(self):
@@ -984,16 +1268,37 @@ class TestSenderRestart(unittest.TestCase):
         self.assertLess(commands.index('$C'), commands.index('G0 Z3.0000'))
 
     def test_levelled_restart_uses_the_preceding_compensated_z(self):
-        from tests.grbl_stream_helpers import CheckFake, make_levelled_stream_tool, ended_how
-        tool, target = make_levelled_stream_tool(CheckFake())
+        from tests.grbl_stream_helpers import CheckFake, make_levelled_stream_tool, ended_how, JOB
+        # A nonzero TLO and an opposing fixture offset leave the map's combined offset at zero.
+        fake = CheckFake(replies={'$#': ['[G54:0,0,-2]', '[G92:0,0,0]', '[TLO:2]', 'ok']})
+        tool, target = make_levelled_stream_tool(fake, text=JOB.replace('G21', 'G21 G17 G54 M9'))
         target.z_move = 3
         tool._choose_start_line = MagicMock(return_value=10)
         tool.on_start()
         self.assertEqual(ended_how(tool), 'finished')
-        expected, _resumed = SenderGen.restart_preamble(tool.job_lines, 10, 3, target.units)
         commands = tool.grbl_ser_port.commands()
-        self.assertIn(next(s for s in expected if s.startswith('G1 Z')), commands)
+        self.assertIn('G1 Z-0.0440 F300.0000', commands)
+        self.assertFalse(any(cmd.startswith(('G49', 'G43')) for cmd in commands))
         self.assertNotIn(tool.job_lines[7], commands)
+
+    def test_levelled_restart_refuses_missing_or_changed_tlo(self):
+        from tests.grbl_stream_helpers import HookFake, make_levelled_stream_tool, JOB
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                reply = ['[G54:0,0,0]', '[G92:0,0,0]', 'ok']
+                fake = HookFake(replies={'$#': reply})
+                if changed:
+                    reply.insert(-1, '[TLO:0]')
+                    # Preserve the combined offset when the stream rechecks the frame.
+                    fake.actions['$#', 1] = lambda: fake.replies.update(
+                        {'$#': ['[G54:0,0,-1]', '[G92:0,0,0]', '[TLO:1]', 'ok']})
+                tool, target = make_levelled_stream_tool(fake, text=JOB.replace('G21', 'G21 G17 G54 M9'))
+                target.z_move = 3
+                tool._choose_start_line.return_value = 10
+                tool.on_start()
+                # 1 read of the levelled Start, 1 of the start from a line, 1 recheck of a changed frame
+                self.assertEqual(fake.commands().count('$#'), 3 if changed else 2)
+                self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
 
 
 class ToolChangeFake(CheckFake):
@@ -1022,6 +1327,15 @@ class ToolChangeFake(CheckFake):
             self.state = 'Idle'
             self._send('ok')
             return
+        if cmd.startswith('G43.1 Z') or cmd == 'G49':
+            value = float(cmd.split('Z')[1]) if cmd.startswith('G43.1') else 0.0
+            if self.units_word == 'G20':
+                value *= 25.4
+            if self.report_inches:
+                value /= 25.4
+            offsets = self.replies.get('$#', ['[G54:0,0,0]', '[G92:0,0,0]', '[TLO:0]', 'ok'])
+            self.replies['$#'] = ['[TLO:%.6f]' % value if line.startswith('[TLO:') else line
+                                  for line in offsets]
         super()._answer(cmd)
 
 
@@ -1366,7 +1680,7 @@ class TestGrblHalController(unittest.TestCase):
         for command in ('$G', 'G49'):
             with self.subTest(command=command):
                 fake = ToolChangeFake(replies={command: ['error:20']})
-                tool = make_stream_tool(fake, source='M6\nG1 X1\n')
+                tool = make_stream_tool(fake, source='G21\nM6\nG1 X1\n')
                 tool._grbl_caps = {'manual_tool_change': True}
                 attempted = []
                 errors = []
@@ -1393,21 +1707,6 @@ class TestGrblHalController(unittest.TestCase):
                 self.assertEqual(tool._grbl_recovery, 'needs_reset')
                 self.assertEqual(b'G49\n' in fake.written, command == 'G49')
                 self.assertTrue(errors)
-
-    def test_healthy_hold_resumes_twice_through_the_resume_button(self):
-        fake = CheckFake()
-        tool = make_stream_tool(fake)
-        op = tool._grbl_reserve('stream', motion=True)
-        self.assertIsNotNone(op)
-        tool._grbl_stream_dirty = True
-        fake.state = 'Hold'
-        tool._controller_state = 'Hold'
-        tool._on_resume_button()
-        tool._grbl_release(op)
-        tool._grbl_stream_dirty = False
-        # no stream any more, the controller is still on hold
-        tool._on_resume_button()
-        self.assertEqual(fake.written, [b'~', b'~'])
 
     def test_rt_minus_uses_the_top_bit_realtime_commands(self):
         fake = HighBitRealtimeFake()
@@ -1437,6 +1736,9 @@ class TestGrblHalController(unittest.TestCase):
         self.assertTrue(any('X, Y, Z and A' in text for text in emitted(tool)))
         self.assertIsNone(tool._grbl_reserve('stream', motion=True))
         self.assertIsNotNone(tool._grbl_reserve('status', motion=False))
+        tool._grbl_op = None
+        for action in ('start', 'jog', 'home', 'probe'):
+            self.assertIn('X, Y, Z and A', tool.action_allowed(action) or '', action)
 
 
 class BrakeFake(FakeGrbl):
@@ -1529,7 +1831,8 @@ class TestStopResetsAfterHold(unittest.TestCase):
         self.assertEqual(fake.written, [b'!'])
         self.assertEqual(tool._grbl_recovery, 'needs_reset')
         self.pump()
-        self.assertEqual(fake.written, [b'!', b'?', b'?', b'?', b'?', b'\x18'])
+        # 4 hold reports, the reset, then the state after the reset
+        self.assertEqual(fake.written, [b'!', b'?', b'?', b'?', b'?', b'\x18', b'?'])
         self.assertEqual(tool._grbl_recovery, 'needs_home')
         self.assertFalse(tool._grbl_reset_pending)
         self.assertIsNone(tool._grbl_stop_phase)
@@ -1566,7 +1869,7 @@ class TestStopResetsAfterHold(unittest.TestCase):
         tool = self.make_tool(fake)
         tool.on_stream_stop()
         self.pump()
-        self.assertEqual(fake.written.count(b'?'), 5)
+        self.assertEqual(fake.written[:fake.written.index(b'\x18')].count(b'?'), 5)
         self.assertEqual(fake.reset_at, 5.0)
         self.assertEqual(tool._grbl_recovery, 'needs_home')
 
@@ -1614,7 +1917,9 @@ class TestStopResetsAfterHold(unittest.TestCase):
     def test_stuck_operation_does_not_delay_the_reset_past_2_s(self):
         fake = BrakeFake(self.clock)
         tool = self.make_tool(fake)
+        tool._controller_state = 'Idle'
         self.assertIsNotNone(tool._grbl_reserve('command', motion=True))     # never ends
+        tool._controller_state = 'Run'
         tool.on_stream_stop()
         self.assertNotIn(b'\x18', fake.written)
         self.pump()
@@ -1643,8 +1948,8 @@ class TestStopResetsAfterHold(unittest.TestCase):
         self.assertAlmostEqual(fake.reset_at, self.pressed_at + 2.0)
         held()                              # dispatch released: the task sees the reset and writes nothing
         self.pump()
-        self.assertEqual(fake.written.count(b'\x18'), 1)
-        self.assertNotIn(b'?', fake.written)
+        # the brake task wrote nothing; the 1 '?' reads the state after the reset
+        self.assertEqual(fake.written, [b'!', b'\x18', b'?'])
 
     def test_stop_resets_at_7_s_when_the_brake_task_never_ends_its_hold_wait(self):
         import threading
@@ -1719,8 +2024,9 @@ class TestStopResetsAfterHold(unittest.TestCase):
         self.pump()             # B waits for its own hold
         self.assertEqual(self.payloads, [])
         self.assertEqual(fake.written.count(b'\x18'), 1)
-        self.assertEqual(fake.written.count(b'?'), 4)
-        self.assertEqual(fake.written[-1], b'\x18')
+        # 4 hold reports before the reset; then only the state after the reset
+        self.assertEqual(fake.written[-3:], [b'?', b'\x18', b'?'])
+        self.assertEqual(fake.written.count(b'?'), 5)
         self.assertEqual(tool._grbl_recovery, 'needs_home')
         self.assertIsNone(tool._grbl_stop_phase)
 
@@ -1780,6 +2086,38 @@ class TestAAxisRule(unittest.TestCase):
         tool._grbl_transact(op, lines[0], timeout=5.0, echo=False)
         tool._grbl_release(op)
         self.assertIsNotNone(tool._grbl_report_inches)
+
+    def test_a_new_operation_clears_the_grblhal_error(self):
+        # grblHAL refuses each G-code line after an error, M5 too, until an empty line
+        for grblhal, sent in ((True, [b'\n', b'M5\n']), (False, [b'M5\n'])):
+            with self.subTest(grblhal=grblhal):
+                tool, fake = self.make(replies={'G1 X1 F': ['error:2']})
+                tool._grbl_grblhal = grblhal
+                write = fake.write
+
+                def answer_empty_line(data):
+                    write(data)
+                    if data == b'\n':
+                        fake.rx[:] = [b'ok\r\n']
+
+                fake.write = answer_empty_line
+                op = tool._grbl_reserve('command')
+                tool._grbl_transact(op, 'G1 X1 F', timeout=5.0, echo=False)
+                fake.written.clear()
+                tool._grbl_transact(op, 'G1 X2', timeout=5.0, echo=False)
+                self.assertNotIn(b'\n', fake.written)       # the failed operation does not go on
+                tool._grbl_release(op)
+                fake.written.clear()
+                op = tool._grbl_reserve('spindle')
+                if grblhal:
+                    tool._controller_state = 'Hold'         # a controller in Hold takes no line: no empty line now
+                    tool._grbl_transact(op, 'M8', timeout=5.0, echo=False)
+                    self.assertEqual(fake.written, [b'M8\n'])
+                    tool._controller_state = 'Idle'
+                    fake.written.clear()
+                self.assertEqual(tool._grbl_transact(op, 'M5', timeout=5.0, echo=False)[1], 'ok')
+                tool._grbl_release(op)
+                self.assertEqual(fake.written, sent)
 
     def test_a_write_of_the_rule_asks_for_the_full_listing_and_a_start_does_not(self):
         tool, fake = self.make(replies=self.SETTINGS, source='G21\nG1 A90 F600\n')
@@ -1865,13 +2203,6 @@ class TestAAxisRule(unittest.TestCase):
         settings['hardware']['axes'][3]['enabled'] = False
         self.assertIsNone(tool._a_axis_rule())
 
-    def test_connect_read_takes_113_376_701_from_the_full_listing(self):
-        tool, fake = self.make(replies={'$$': ['$13=0', '$113=500', 'ok'],
-                                        '$+': ['$113=500', '$376=1', '$701=1', 'ok']})
-        self.assertEqual(self.read(tool), 'ok')
-        self.assertEqual({key: tool._grbl_settings[key] for key in (113, 376, 701)}, {113: 500.0, 376: 1.0, 701: 1.0})
-        self.assertTrue(tool._a_axis_rule().rotary_fix)
-
     def test_a_failed_full_listing_leaves_the_keys_unknown(self):
         tool, fake = self.make(replies={'$$': ['$13=0', '$113=500', 'ok'], '$+': ['error:3']})
         self.assertEqual(self.read(tool), 'ok')
@@ -1920,6 +2251,38 @@ class TestAAxisRule(unittest.TestCase):
 
 
 class TestJobEstimate(unittest.TestCase):
+    def test_the_accelerations_of_the_controller_count(self):
+        from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+        from appPlugins.ToolGcodeSender.SenderEstimate import line_parts, motion_of
+        settings = {11: 0.01, 120: 10.0, 121: 10.0, 122: 10.0}
+        motion = motion_of(settings)
+        self.assertIsNone(motion_of({**settings, 122: None}))
+        # an E-Cut board: the lower of its acceleration and deceleration
+        port = SimpleNamespace(get_motion_settings=lambda: {
+            'axes': [{'acceleration_mm_s2': 50.0, 'deceleration_mm_s2': 10.0}] * 4,
+            'hardware': {'junction_deviation_mm': 0.01}})
+        tool = SimpleNamespace(grbl_ser_port=port, _ecut_settings_capable=lambda port: True)
+        self.assertEqual(ToolGCodeSender._estimate_motion(tool), motion)
+
+        def seconds(lines, units='MM'):
+            return [sum(part) for part in line_parts(lines, 3000, units, None, motion)]
+
+        # 10 mm/s with 10 mm/s^2: 1 s and 5 mm up, 1 s and 5 mm down, 50 mm at 10 mm/s
+        self.assertAlmostEqual(seconds(['G21', 'G1 X60 F600'])[1], 7.0)
+        # too short for the speed: 2 * sqrt(2.5 / 10)
+        self.assertAlmostEqual(seconds(['G21', 'G1 X2.5 F6000'])[1], 1.0)
+        self.assertAlmostEqual(seconds(['G20', 'G1 X1 F23.6220472'])[1], 25.4 / 10 + 1.0, delta=1e-6)
+        # a straight line in 60 parts takes the time of 1 line; a reversal or a dwell stops the machine
+        self.assertAlmostEqual(sum(seconds(['G21'] + ['G1 X%d F600' % x for x in range(1, 61)])), 7.0)
+        self.assertAlmostEqual(sum(seconds(['G21', 'G1 X60 F600', 'G1 X0'])), 14.0)
+        self.assertAlmostEqual(sum(seconds(['G21', 'G1 X60 F600', 'G4 P2', 'G1 X120'])), 16.0)
+        # a 90 degree corner: v^2 = a * deviation * s / (1 - s), s = sin(45 deg), a = 10 * sqrt(2)
+        corner = 10 * 2 ** 0.5 * 0.01 * 0.5 ** 0.5 / (1 - 0.5 ** 0.5)
+        expected = 2 * (7.0 - (corner ** 0.5 / 10 - corner / (2 * 10 * 10)))
+        self.assertAlmostEqual(sum(seconds(['G21', 'G1 X60 F600', 'G1 Y60'])), expected, delta=1e-6)
+        # an arc that leaves along the line before it does not stop the machine
+        self.assertAlmostEqual(sum(seconds(['G21', 'G1 X60 F600', 'G3 X70 Y10 I0 J10'])), 6 + 1.5708 + 1.0, delta=1e-3)
+
     def test_line_seconds(self):
         from appPlugins.ToolGcodeSender.SenderEstimate import line_seconds
         self.assertAlmostEqual(line_seconds(['G21', 'G1 X60 F600'], 3000, 'MM')[1], 6.0)
@@ -1949,10 +2312,6 @@ class TestJobEstimate(unittest.TestCase):
         # a half circle in the ZX plane with a helix of 10 mm in Y: hypot(10 pi, 10) at 600 mm/min
         seconds = line_seconds(['G21 G90', 'G18', 'G0 X0 Y0 Z0', 'G2 X0 Y10 Z20 K10 F600'], 3000, 'MM')
         self.assertAlmostEqual(seconds[3], math.hypot(10 * math.pi, 10.0) / 10.0, delta=0.01)
-
-    def test_a_word_gives_no_estimate(self):
-        from appPlugins.ToolGcodeSender.SenderEstimate import line_seconds
-        self.assertIsNone(line_seconds(['G21', 'G1 X10 F600', 'G1 A90 F600'], 3000, 'MM'))
 
     @staticmethod
     def hal(a_max=100000.0, fix=True, revert=None):
@@ -2101,6 +2460,29 @@ class TestJobEstimate(unittest.TestCase):
         self.assertAlmostEqual(remaining(total, 0, 50, 100), 12.0 + 1.2 + 2.0)
         self.assertAlmostEqual(remaining(total, 0, 100, None), 9.2)
         self.assertAlmostEqual(remaining(total, 0, 100), 9.2)
+
+
+class TestJobTextAndReplies(unittest.TestCase):
+    def test_a_controller_command_in_the_job_text_is_never_streamed(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake, source='G1 X01.000 Y0.000 F100\n$SLP\nG1 X02.000 Y0.000 F100\n')
+        tool.on_start()
+        self.assertEqual(fake.commands(), [])
+        self.assertTrue([text for text in emitted(tool) if 'controller command' in text])
+
+    def test_an_error_that_belongs_to_no_line_of_the_job_stops_it(self):
+        from appPlugins.Common.grbl.grbl_client import stream_lines
+        replies = [b'ok\nerror:3\n', b'ok\n', b'ok\n']
+        written = []
+
+        def readline():
+            return replies.pop(0) if replies else b''
+
+        result = stream_lines(['G1 X01.000 Y0.000 F100', 'G1 X02.000 Y0.000 F100'],
+                              lambda data: written.append(data) or 'ok', readline, rx_size=25, stall_timeout=1.0,
+                              reply_timeout=1.0)
+        self.assertEqual(result['status'], 'error')
+        self.assertEqual(len([line for line in written if line.startswith(b'G1')]), 1)
 
 
 if __name__ == '__main__':

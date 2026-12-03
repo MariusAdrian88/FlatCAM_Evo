@@ -157,6 +157,14 @@ class ToolCopperThieving(AppTool):
     def _show_plated_area(self, plated_area):
         self.ui.plated_area_entry.set_value(plated_area)
 
+    def units_changed(self):
+        # The thieving and robber geometry between 2 clicks is in the old units.
+        self.units = self.app.app_units
+        self.thief_solid_geometry = []
+        self.robber_geo = None
+        self.robber_line = None
+        self.sel_rect = []
+
     def set_tool_ui(self):
         # an area selection still running belongs to the UI that is replaced
         self._end_area_selection()

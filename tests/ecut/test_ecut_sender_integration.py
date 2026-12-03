@@ -17,6 +17,12 @@ def make_sender():
     return tool
 
 
+@pytest.fixture(autouse=True)
+def confirm_bench_connection(monkeypatch):
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        lambda *args, **kwargs: QtWidgets.QMessageBox.StandardButton.Yes)
+
+
 
 def test_ecut_connection_uses_python_adapter_without_dtr_or_serial_port():
     tool = make_sender()
@@ -87,7 +93,8 @@ def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,ch
                            _grbl_stream_io=lambda op,req:(lambda data:'ok',lambda:b''),
                            _grbl_realtime_byte=lambda data:data,
                            _grbl_stream_control=lambda op,data:'ok',
-                           _grbl_stream_finish=MagicMock(return_value='finished'),
+                           _grbl_stream_finish=MagicMock(return_value='finished'), op_changed_sig=MagicMock(),
+                           _start_option_changed=lambda op: False,
                            stream_progress_sig=MagicMock(),console_line_sig=MagicMock(),
                            status_report_sig=MagicMock())
     lines = ['G21','G1 X1 F60','X0']
@@ -101,3 +108,115 @@ def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,ch
     elif ecut:
         port.prepare_program.assert_not_called()
     assert stream.call_args.args[0] == lines
+
+
+@pytest.mark.parametrize('command,check_mode', [('$C', False), ('$H', True), ('$13=1', False), ('\x18', False),
+                                                ('G1 X1!', True)])
+def test_job_control_in_source_is_refused_before_any_controller_write(command, check_mode):
+    tool = make_sender()
+    port = MagicMock(is_open=True)
+    tool.grbl_ser_port = port
+    op = SimpleNamespace(port=port, cancel=threading.Event(), failed=False)
+    tool._grbl_op = op
+    try:
+        with patch.object(tool, '_grbl_query_status', return_value='<Alarm|MPos:0,0,0>'), \
+                patch.object(tool, '_grbl_start_refused', return_value='controller_accessed'):
+            result = tool._grbl_stream_run(op, ['G21', command, 'G1 X1 F60'], [1, 2, 3], check_mode, .1)
+        assert result == 'rejected'
+        port.write.assert_not_called()
+        port.prepare_program.assert_not_called()
+    finally:
+        tool._grbl_op = None
+        tool.grbl_ser_port = None
+        tool._continuous_jog_timer.stop()
+        tool._ecut_motion_io_timer.stop()
+        tool.close()
+        tool.deleteLater()
+
+
+def test_ecut_discovery_reads_opted_in_probe_and_enabled_axes():
+    from test_ecut_sender_port import make_board_api
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    api = make_board_api()
+    api.config.axes[3].enabled = False
+    api.config.unverified.probing = True
+    api.configure_input('PROBE', pin=5)
+    port = EcutSenderPort(api=api, timeout=.02)
+    tool = make_sender()
+    tool.grbl_ser_port = port
+    tool._grbl_connected = True
+    tool._grbl_identity_pending = True
+    op = tool._grbl_reserve('discovery')
+    try:
+        port.reset_input_buffer()
+        assert tool._grbl_read_after_connect(op) == 'ok'
+        assert tool._grbl_caps['probe'] is True
+        assert tool._grbl_caps['axes'] == 'XYZ'
+        assert not tool._grbl_identity_pending
+        before = list(api._usb.positions)
+        tool._step_gate = None
+        tool._m6_policy = 'native'
+        assert tool._grbl_stream_run(op, ['G21', 'G91 G1 X1 F60'], [1, 2], True, .02) == 'check_passed'
+        assert api._usb.positions == before
+        assert tool._grbl_recovery is None and not tool._grbl_reset_pending
+        tool._grbl_release(op)
+        op = None
+        tool._on_ecut_motion_result((port, None, 'load', port.get_motion_settings(), None))
+        dialog = tool._ecut_motion_dialog
+        payload = dialog.values()
+        payload['hardware']['inputs']['PROBE']['enabled'] = False
+        dialog.apply_requested.emit(payload)
+        task = tool.app.worker_task.emit.call_args.args[0]
+        task['fcn'](*task['params'])
+        assert tool._grbl_caps['probe'] is False
+        assert not tool._grbl_identity_pending
+        assert dialog.values()['revision'] == port.get_motion_settings()['revision']
+    finally:
+        if op is not None:
+            tool._grbl_release(op)
+        tool.grbl_ser_port = None
+        port.close()
+        tool._continuous_jog_timer.stop()
+        tool._ecut_motion_io_timer.stop()
+        tool.close()
+        tool.deleteLater()
+
+
+def test_virtual_ecut_without_home_switches_leaves_needs_home_by_reference():
+    import time
+    from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+    port = create_virtual_port('virtual_ecut')
+    tool = make_sender()
+    try:
+        deadline = time.monotonic() + 2
+        while port.get_io_state()['busy'] and time.monotonic() < deadline:
+            time.sleep(.005)
+        # Home ($H) is refused and names the control to use
+        port.write(b'$H\n')
+        replies, deadline = b'', time.monotonic() + 2
+        while b'error:' not in replies and time.monotonic() < deadline:
+            replies += port.read(port.in_waiting)
+            time.sleep(.005)
+        assert b'Reference all' in replies
+        tool.grbl_ser_port = port
+        tool._grbl_connected = True
+        tool._grbl_recovery = 'needs_home'
+        assert tool.action_allowed('start') is not None
+        tool._on_ecut_motion_result((port, None, 'load', port.get_motion_settings(), None))
+        dialog = tool._ecut_motion_dialog
+        # the test move offers only the enabled axes (A is off)
+        assert not dialog.calibration_axis.model().item(3).isEnabled()
+        tool._refresh_ecut_motion_io()
+        QtWidgets.QApplication.processEvents()
+        dialog.home_buttons[4].click()   # Reference all
+        task = tool.app.worker_task.emit.call_args.args[0]
+        task['fcn'](*task['params'])
+        assert port.get_io_state()['homed_axes'] == [0, 1, 2]
+        assert tool.action_allowed('start') is None
+    finally:
+        tool.grbl_ser_port = None
+        port.close()
+        tool._continuous_jog_timer.stop()
+        tool._ecut_motion_io_timer.stop()
+        tool.close()
+        tool.deleteLater()

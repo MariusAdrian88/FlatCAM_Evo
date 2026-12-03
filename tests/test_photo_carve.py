@@ -771,8 +771,13 @@ def test_marked_cnc_unit_conversion_motion_and_certificate():
         from tests.helpers_objects import make_app_0b
         from copy import deepcopy
         _, built = _writer_job('GRBL_laser' if laser else 'default', laser=laser)
+        from preprocessors.GRBL_laser import GRBL_laser
+        from preprocessors.default import default
+        app = make_app_0b()
+        # the conversion asks the preprocessor that made the job for the rule of its text
+        app.preprocessors = {'default': default(), 'GRBL_laser': GRBL_laser()}
         with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
-            job = CNCJobObject('photo', make_app_0b())
+            job = CNCJobObject('photo', app)
         job.units = 'MM'
         job.gcode_parsed = []
         job.tools = deepcopy(built['tools'])

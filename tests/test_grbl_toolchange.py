@@ -597,6 +597,11 @@ class TestToolChangeSender(unittest.TestCase):
         self.assertEqual(tool.toolchange.state(), STATE_NEEDS_REMOVAL)
         tool.on_toolchange_acknowledge()
         self.assertEqual(tool.toolchange.state(), STATE_READY)
+        # a probe that fails leaves the plate on the board too: the next Start asks
+        self.assertFalse(tool._plate_on_board)
+        fake.replies = {'G38.2': ['ALARM:4']}
+        tool.on_toolchange_measure()
+        self.assertTrue(tool._plate_on_board)
 
     def measure_after_retract(self, ecut, live):
         """The measurement of a contact at Z-5 (start Z0) after the controller reported the live position `live`."""
@@ -894,6 +899,22 @@ class TestHostToolChangePreamble(unittest.TestCase):
         self.assertEqual(preamble[:2], ['M5', 'M9'])
         self.assertFalse([line for line in preamble if line.split()[0] in ('M3', 'M4', 'M7', 'M8', 'G4')])
 
+    def test_the_spindle_start_of_the_job_after_the_resume_waits_once_before_the_first_cut(self):
+        head = ['G0 X1 Y1 Z5', 'M5', 'T2 M6']
+        for tail, expected in (
+                (['M3 S9000', 'G0 X2', 'G1 Z-1 F100'], ['M3 S9000 G4 P3', 'G0 X2', 'G1 Z-1 F100']),
+                (['M3 S9000 X2', 'S9000', 'G1 Z-1 F100'], ['M3 S9000 X2', 'S9000 G4 P3', 'G1 Z-1 F100']),
+                (['M3 S9000', 'G0 X2', 'G4 P1', 'G1 Z-1 F100'], None),     # the dwell of the job
+                (['T3 M6', 'M3 S9000', 'G1 Z-1 F100'], None)):             # its own Resume starts the spindle
+            with self.subTest(tail):
+                self.assertEqual(self.resume(head + tail, 2, dwell=3.0)[1], tail if expected is None else expected)
+        # one dwell only: the preamble has it already
+        preamble, rest = self.resume(['G0 X1 Y1 Z5', 'M3 S9000', 'T2 M6', 'M3 S9000', 'G1 Z-1 F100'], 2, dwell=3.0)
+        self.assertEqual(sum('G4 ' in line for line in preamble + rest), 1)
+        # the re-entry never goes into the material before the M3 of the job
+        with self.assertRaisesRegex(ValueError, 'spindle off'):
+            self.resume(['G1 X1 Z-1 F100', 'M5', 'T2 M6', 'M3 S9000', 'G1 X2'], 2, dwell=3.0)
+
     def test_unknown_modes_refuse_with_the_mode_name(self):
         lines = ['G21 X1', 'T2 M6']    # G21 sets no group of these modes
         for field, value, word in (('feed_mode', None, 'feed mode'), ('feed_mode', 93, 'G93'),
@@ -993,7 +1014,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         fake.mpos = (100.0, 100.0, 0.0)
         written = self.resume(tool, fake)
         at = written.index('X30')
-        self.assertEqual(written[:2], ['$#', '$$'])
+        self.assertEqual(written[:3], ['$#', '$G', '$$'])
         steps = ['G21', 'G90', 'G0 Z5.0000', 'G0 X20.0000 Y10.0000', 'G1 Z-1.0000 F300.0000']
         positions = [written.index(step) for step in steps]
         self.assertEqual(positions, sorted(positions))
@@ -1002,6 +1023,29 @@ class TestHostToolChangePolicy(unittest.TestCase):
         self.assertEqual(tool._stream_result['done'], 7)
         self.assertIsNone(tool._tool_pause)
 
+    def test_resume_never_lowers_z_into_an_unknown_place(self):
+        # the operator left the tool above the clearance (travel Z 5) at a tool setter: XY first, then Z
+        tool, fake = self.start('pause')
+        fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        fake.mpos = (100.0, 100.0, 40.0)
+        written = self.resume(tool, fake)
+        self.assertLess(written.index('G0 X20.0000 Y10.0000'), written.index('G0 Z5.0000'))
+        # below the clearance: raise first, as before
+        tool, fake = self.start('pause')
+        fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        fake.mpos = (100.0, 100.0, 0.0)
+        written = self.resume(tool, fake)
+        self.assertLess(written.index('G0 Z5.0000'), written.index('G0 X20.0000 Y10.0000'))
+
+    def test_resume_refused_when_the_live_z_cannot_be_read(self):
+        tool, fake = self.start('pause')
+        fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        # the position is in the report, but its work offset is not known
+        with patch('appPlugins.ToolGcodeSender.Sender.parse_grbl_work_offset', side_effect=ValueError):
+            written = self.resume(tool, fake)
+        self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
+        self.assertIsNotNone(tool._tool_pause)
+
     def test_resume_rejected_by_the_profile_recheck_writes_nothing(self):
         tool, fake = self.start('pause')
         profile = object()
@@ -1009,7 +1053,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         tool._profile_present = MagicMock(return_value=False)
         with patch('appPlugins.ToolGcodeSender.Sender.active_profile_of', return_value=profile):
             written = self.resume(tool, fake)
-        self.assertEqual(written, ['$#'])
+        self.assertEqual(written, ['$#', '$G'])
         self.assertIs(tool._profile_compute.call_args.kwargs['correct'], False)
         tool._profile_present.assert_called_once()
         self.assertIsNotNone(tool._tool_pause)
@@ -1208,11 +1252,34 @@ class TestHostToolChangePolicy(unittest.TestCase):
         self.assertIsNone(tool._tool_pause)
         self.assertFalse([c for c in sent if c.startswith(('G0', 'G1', 'X'))], sent)
 
+    def test_object_change_before_the_pause_completion_tells_the_operator(self):
+        from tests.grbl_stream_helpers import make_stream_tool
+        fake = ToolPauseFake()
+        tool = make_stream_tool(fake, source=self.PROGRAM)
+        tool.app.collection.get_by_name.return_value.z_move = 5.0
+        tool.app.options['tools_grbl_m6_policy'] = 'pause'
+        delivered = []
+        tool.stream_ended_sig.emit.side_effect = delivered.append      # the GUI completion is queued
+        tool.on_start()
+        self.assertEqual(delivered, ['tool_change'])
+        tool._invalidate_start_requests()                               # another object selected, before the completion
+        before = tool.app.inform.emit.call_count
+        tool._on_stream_ended(delivered[0])
+        self.assertIsNone(tool._tool_pause)
+        # the job can not continue: the operator is told, with the line to start from (X30 is source line 7)
+        texts = [str(call.args[0]) for call in tool.app.inform.emit.call_args_list[before:]]
+        self.assertTrue([t for t in texts if 'WARNING' in t and '7' in t], texts)
+
     def test_resume_keeps_the_units_of_the_controller_at_the_start(self):
         # an MM object, the controller in G20: the program runs in inch; the Resume stays in inch
         fake = ToolPauseFake()
         fake.gc = '[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]'
-        tool, fake = self.start('pause', 'G90\nG1 X1 F10\nT2 M6\nX2\n', fake)
+        from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+        with patch.object(ToolGCodeSender, '_confirm_units', return_value=True) as confirm:
+            tool, fake = self.start('pause', 'G90\nG1 X1 F10\nT2 M6\nX2\n', fake)
+        # the user is asked with the units and the size of the program
+        prepared = confirm.call_args.args[0]
+        self.assertEqual((prepared.no_units, prepared.live_start.units), (True, 'IN'))
         self.assertIsNotNone(tool._tool_pause, [str(c) for c in tool.app.inform.emit.call_args_list])
         written = self.resume(tool, fake)
         self.assertIn('G20', written)

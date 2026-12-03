@@ -521,7 +521,7 @@ def iter_path_segments(blocks, *, junction_deviation_mm=0.01, checkpoint=None, s
     ``len(result)``. This bounds host interpolation, not the motors' response.
 
     A block's ``corner_deviation_mm`` (from ``LinearMove``) tightens the bound at its own end
-    corner only; 0 leaves that corner unbounded because the plan already stops there.
+    corner only; a stopped G61 corner starts a new sampling timebase at its exact count.
 
     Zero deviation uses each exact-stop block's individual timebase so every
     corner target is visited exactly. This requires a zero-speed corner plan.
@@ -549,8 +549,27 @@ def iter_path_segments(blocks, *, junction_deviation_mm=0.01, checkpoint=None, s
             raise EcutError('Zero deviation sampling requires exact-stop blocks')
         # A zero-width corner cannot be crossed by a chord on a fixed timebase.
         # Quantize stopped runs independently and retain all exact waypoints.
-        stopped = _StoppedPathSegments(blocks)
+        stopped = _StoppedPathSegments(blocks, tuple(block.segments for block in blocks))
         return stopped if scale_timebase else (stopped, [])
+    stops = [i + 1 for i, block in _with_checkpoint(enumerate(blocks[:-1]), checkpoint)
+             if block.corner_deviation_mm == 0 and block.exit_speed_mm_s == 0]
+    if stops:
+        # Round each run independently at stopped corners. Blended junctions inside
+        # a run still share a clock and retain their individual chord-error bounds.
+        runs, ratios = [], []
+        start = 0
+        for end in [*stops, len(blocks)]:
+            run = iter_path_segments(blocks[start:end], junction_deviation_mm=junction_deviation_mm,
+                                     checkpoint=checkpoint, scale_timebase=scale_timebase)
+            if not scale_timebase:
+                run, errors = run
+                if start:
+                    ratios.append(0.0)
+                ratios.extend(errors)
+            runs.append(run)
+            start = end
+        stopped = _StoppedPathSegments(blocks, tuple(runs))
+        return stopped if scale_timebase else (stopped, ratios)
     ends = []
     duration = 0.0
     correction = 0.0
@@ -610,9 +629,10 @@ def plan_path_segments(config: EcutBoardConfig, start_steps, moves, *, feed_over
 @dataclass(frozen=True)
 class _StoppedPathSegments(Sequence):
     blocks: tuple[PlannedBlock, ...]
+    runs: tuple[Sequence, ...]
 
     def __len__(self):
-        return sum(len(block.segments) for block in self.blocks)
+        return sum(map(len, self.runs))
 
     def __getitem__(self, index):
         count = len(self)
@@ -622,15 +642,15 @@ class _StoppedPathSegments(Sequence):
             index += count
         if not 0 <= index < count:
             raise IndexError(index)
-        for block in self.blocks:
-            if index < len(block.segments):
-                return block.segments[index]
-            index -= len(block.segments)
+        for run in self.runs:
+            if index < len(run):
+                return run[index]
+            index -= len(run)
         raise IndexError(index)
 
     def __iter__(self):
-        for block in self.blocks:
-            yield from block.segments
+        for run in self.runs:
+            yield from run
 
 
 def iter_jog_segments(config, start_steps, axis, direction, feed_mm_min, should_continue):

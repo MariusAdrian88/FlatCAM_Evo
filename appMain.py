@@ -80,7 +80,7 @@ from appHandlers.appCanvasEvents import AppCanvasEvents
 from appHandlers.appObjectOps import AppObjectOps
 from appHandlers.appSignalConnector import AppSignalConnector
 from appHandlers.appUIActions import AppUIActions
-from appHandlers.appLifecycle import AppLifecycle
+from appHandlers.appLifecycle import AppLifecycle, confirm_job_exit
 
 from services.updater.digi.release import prepare_releases, validate_release_roots
 from services.updater.github import GitHubUpdateChecker     # noqa
@@ -2094,33 +2094,40 @@ class App(QtCore.QObject):
             return AppTool.confirm_panel_change(self)
         return True
 
-    def decide_machine(self, reason='reset', ask=True):
+    def decide_machine(self, reason='reset', ask=True, final=False):
         """
         The one rule for a connected GCode sender when an action would close its panel or replace it: a reset
         (New Project, open, Close All), a project switch or a closed / replaced panel. A Sender that is not
         connected is replaced as always. A connected one is kept (the preference) or the user decides. No popup
-        without a GUI user (ask=False, headless): the preference decides.
+        without a GUI user (ask=False, headless): the preference decides. A running job refuses the action in every
+        non-headless run (also a Tcl command or a project switch without a question); final=True is for the code
+        that cannot cancel any more (init_tools after the reset began).
 
         :return: 'replace', 'keep', 'stop' or 'cancel' (the caller must not go on)
         """
         sender = self.grbl_sender_tool
         if sender is None or not sender.machine_connected():
             return 'replace'
+        if not final and not self.headless and sender.job_active():
+            # the panel holds Hold, Resume and Stop of the running job: it stays until the job ends
+            self.inform.emit('[WARNING_NOTCL] %s' % _("A job is running. Wait until it ends, or stop it first."))
+            return 'cancel'
         if self.options.get('tools_grbl_keep_on_reset', True):
             return 'keep'
         if ask and not self.headless:
             return self._ask_machine_on_reset(reason)
         return 'stop'
 
-    def decide_machine_on_reset(self, ask=True, reason='reset'):
+    def decide_machine_on_reset(self, ask=True, reason='reset', final=False):
         """
         New Project, project open, Close All and the project switch call it before the reset starts; init_tools()
         uses the answer.
 
         :return: 'replace', 'keep', 'stop' or 'cancel' (the caller must not reset)
         """
-        answer = self.decide_machine(reason, ask)
-        self.keep_sender_on_reset = answer == 'keep'
+        answer = self.decide_machine(reason, ask, final)
+        # a cancel is no answer: a later project switch must ask (or refuse) again, never stop the machine on a stale 'no'
+        self.keep_sender_on_reset = None if answer == 'cancel' else answer == 'keep'
         return answer
 
     def tools_database_path(self):
@@ -2291,7 +2298,7 @@ class App(QtCore.QObject):
             self.grbl_sender_tool.set_project_collection(self.grbl_sender_tool._bound_collection, self.collection)
         else:
             self.grbl_sender_tool = ToolGCodeSender(self)
-        self.grbl_sender_tool.install(icon=QtGui.QIcon(self.resource_location + '/level32.png'),
+        self.grbl_sender_tool.install(icon=QtGui.QIcon(self.resource_location + '/cnc32.png'),
                                       pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
 
         self.copper_thieving_tool = ToolCopperThieving(self)
@@ -2446,7 +2453,7 @@ class App(QtCore.QObject):
 
         # a connected machine stays connected when the user (or the preference) says so: the same Sender goes on
         if self.keep_sender_on_reset is None:
-            self.decide_machine_on_reset(ask=False)     # no caller asked (project switch)
+            self.decide_machine_on_reset(ask=False, final=True)     # no caller asked (project switch)
         self.kept_sender = self.grbl_sender_tool if self.keep_sender_on_reset else None
         if not self.reset_batch:
             self.keep_sender_on_reset = None
@@ -3340,7 +3347,7 @@ class App(QtCore.QObject):
                 continue
         return False
 
-    def _updater_shutdown_preflight(self):
+    def _updater_shutdown_preflight(self, ask_job=True):
         """Confirm data safety before an external updater is allowed to start."""
         if not self.preferencesUiManager.resolve_pending_edits():
             return False
@@ -3352,6 +3359,9 @@ class App(QtCore.QObject):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Geometry save is running. Wait until it ends."))
             return False
         lifecycle = getattr(self, "lifecycle", None)
+        # the updater quit stops a running machine; the plain quit (ask_job False) asks by itself
+        if ask_job and not confirm_job_exit(self, _("A job is running. Stop the machine and update?")):
+            return False
         confirm_database = getattr(lifecycle, "_confirm_tools_database", None)
         if callable(confirm_database) and not confirm_database():
             self.inform.emit('[WARNING_NOTCL] %s' % _("Update canceled while closing the tools database."))
@@ -3554,7 +3564,7 @@ class App(QtCore.QObject):
             if dialog.choice == "later":
                 return
             if dialog.choice == "exit":
-                if self._updater_shutdown_preflight():
+                if self._updater_shutdown_preflight(ask_job=False):
                     self.quit_application()
                 return
             if payload.get("manual"):
@@ -3936,7 +3946,7 @@ class App(QtCore.QObject):
     # there is a Selected tab in focus with a Geometry inside, if you hover over canvas it will delete an object.
     # Complicated, I know :)
     def on_delete(self, force_deletion=False):
-        self.object_ops.on_delete(force_deletion=force_deletion)
+        return self.object_ops.on_delete(force_deletion=force_deletion)
 
     def delete_first_selected(self, del_obj=None):
         self.object_ops.delete_first_selected(del_obj=del_obj)

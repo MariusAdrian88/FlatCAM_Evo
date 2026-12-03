@@ -39,16 +39,23 @@ def check_release(executable):
         env['QT_QPA_PLATFORM'] = 'offscreen'
         env['FLATCAM_DATA_PATH'] = str(Path(folder) / 'settings')
         env['FLATCAM_RELEASE_PDF_SMOKE'] = '1'
+        env['FLATCAM_RELEASE_VIRTUAL_SMOKE'] = '1'
         result = subprocess.run(
             [executable, '--headless', f'--command={command}'],
             cwd=folder, env=env, capture_output=True, text=True, timeout=180,
         )
         print(result.stdout)
         print(result.stderr, file=sys.stderr)
-        if result.returncode or any(marker not in result.stdout for marker in
-                                    ('FLATCAM_RELEASE_SMOKE_OK', 'FLATCAM_PDF_RUNTIME_SMOKE_OK',
-                                     'FLATCAM_FILM_PREVIEW_SMOKE_OK')):
-            raise RuntimeError(f'Frozen FlatCAM startup failed (exit code {result.returncode})')
+        # FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK: the 3 virtual ports answer a job in RAM;
+        # FLATCAM_SENDER_DRO_PANEL_SMOKE_OK: the DRO panel shows the final virtual machine position
+        markers = ('FLATCAM_RELEASE_SMOKE_OK', 'FLATCAM_PDF_RUNTIME_SMOKE_OK', 'FLATCAM_FILM_PREVIEW_SMOKE_OK',
+                   'FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK', 'FLATCAM_SENDER_DRO_PANEL_SMOKE_OK')
+        missing = [marker for marker in markers if marker not in result.stdout]
+        if result.returncode or missing:
+            raise RuntimeError(f'Frozen FlatCAM startup failed (exit code {result.returncode}); missing markers: '
+                               f'{", ".join(missing) or "none"}. A build made before the marker '
+                               f'FLATCAM_SENDER_DRO_PANEL_SMOKE_OK (old name FLATCAM_SENDER_JOB_UI_SMOKE_OK) '
+                               f'must be rebuilt.')
 
 
 if __name__ == '__main__':

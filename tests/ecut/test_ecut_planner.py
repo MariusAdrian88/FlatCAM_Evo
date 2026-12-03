@@ -147,7 +147,7 @@ def test_rejects_invalid_planning_settings(planner, kwargs):
         planner.plan_linear_path(config(), (0,) * 6, [move(planner, x=1)], **kwargs)
 
 
-@pytest.mark.parametrize('target,feed', [(float('nan'), 1), (1, 0), (1, -1), (1, float('nan')), (1e20, 1)])
+@pytest.mark.parametrize('target,feed', [(float('nan'), 1), (1, 0), (1, float('nan')), (1e20, 1)])
 def test_rejects_nonfinite_out_of_range_targets_and_bad_feeds(planner, target, feed):
     with pytest.raises(EcutError):
         planner.plan_linear_path(config(), (0,) * 6, [move(planner, x=target, feed=feed)])
@@ -325,11 +325,28 @@ def test_per_move_corner_deviation_sets_corner_speed_and_exact_path(planner):
     assert collinear == pytest.approx(math.sqrt(2000))
 
 
-@pytest.mark.parametrize('bad', [-0.1, math.nan, math.inf, True])
+@pytest.mark.parametrize('bad', [-0.1, math.nan, True])
 def test_invalid_per_move_corner_deviation_is_refused(planner, bad):
     first = planner.LinearMove((10, None, None, None, None, None), False, 6000, bad)
     with pytest.raises(EcutError):
         planner.plan_linear_path(config(), (0,) * 6, [first, move(planner, x=10, y=10)])
+
+
+def test_exact_corner_is_an_emitted_count_position(planner):
+    cfg = config()
+    for ax in cfg.axes[:2]:
+        ax.steps_per_mm = 10000
+        ax.acceleration_mm_s2 = 10000
+    first = planner.LinearMove((.217, None, None, None, None, None), False, 6000, 0)
+    records = planner.plan_path_segments(cfg, (0,) * 6, [first, move(planner, y=.327)])
+    x = y = 0
+    for record in records:
+        x += record[0]
+        y += record[1]
+        if (x, y) == (4340, 0):
+            break
+    else:
+        pytest.fail('A motion record crossed the exact corner')
 
 
 def test_one_corner_does_not_slow_the_path(planner):

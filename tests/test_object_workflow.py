@@ -104,7 +104,7 @@ class TestBatchPropertiesQt(unittest.TestCase):
             log=Mock(), inform=Mock(), regFK=Mock(), worker_task=Mock(),
             object_status_changed=self.signals.status, proj_selection_changed=self.signals.selection,
             on_plots_updated=Mock(), on_zoom_fit=Mock(), flush_recent_items=Mock(), history=Mock(),
-            call_source='app')
+            call_source='app', grbl_sender_tool=None, headless=False)
         self.window.app = self.app
         self.app.collection = ObjectCollection(self.app)
         self.app.app_obj = AppObject(self.app)

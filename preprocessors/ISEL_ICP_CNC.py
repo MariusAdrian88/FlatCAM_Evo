@@ -12,6 +12,11 @@ import math
 
 class ISEL_ICP_CNC(PreProc):
     include_header = False
+    device_units = True
+
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # the coordinates are integer micrometres (see um): the text does not depend on the units of the project
+        return text
 
     def start_code(self, p):
         units = ' ' + str(p['units']).lower()

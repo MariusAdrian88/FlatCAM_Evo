@@ -13,6 +13,11 @@ from appPreProcessor import PreProc
 class hpgl(PreProc):
     include_header = True
     coordinate_format = "%.*f"
+    device_units = True
+
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # the coordinates are integer plotter units (see position_code): the text does not depend on the project units
+        return text
 
     def start_code(self, p):
         gcode = 'IN;\n'

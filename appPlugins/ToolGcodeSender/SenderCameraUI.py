@@ -200,8 +200,9 @@ class SenderCameraUI(QtWidgets.QWidget):
     # True while the camera delivers current frames, False when the preview stops or fails
     preview_available_sig = QtCore.pyqtSignal(bool)
 
-    def __init__(self, app, parent=None, view=None):
+    def __init__(self, app, parent=None, view=None, hardware_allowed=None):
         super().__init__(parent)
+        self.hardware_allowed = hardware_allowed or (lambda: True)
         self.app = app
         self.decimals = app.decimals
         self.units = self._app_units()
@@ -283,6 +284,7 @@ class SenderCameraUI(QtWidgets.QWidget):
         camera_row = QtWidgets.QHBoxLayout()
         camera_row.addWidget(FCLabel('%s:' % _("Camera")))
         self.camera_combo = QtWidgets.QComboBox()
+        self.camera_combo.setToolTip(_("The camera that shows the work area."))
         self.camera_combo.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         camera_row.addWidget(self.camera_combo, stretch=1)
@@ -440,6 +442,8 @@ class SenderCameraUI(QtWidgets.QWidget):
             return ''
 
     def refresh_cameras(self, selected=None, announce=False):
+        if not self.hardware_allowed():
+            return
         previous = self.current_camera_id()
         prefer = str(selected or previous or '')
         try:
@@ -611,6 +615,9 @@ class SenderCameraUI(QtWidgets.QWidget):
             self._update_buttons()
 
     def start_preview(self):
+        if not self.hardware_allowed():
+            self.stop_preview()
+            return
         if MULTIMEDIA_ERROR:
             self.status_label.setText('%s: %s' % (_("Camera support is not available"), MULTIMEDIA_ERROR))
             self.stop_preview()

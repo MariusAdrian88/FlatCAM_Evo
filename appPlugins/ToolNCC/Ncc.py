@@ -388,6 +388,13 @@ class ToolNcc(Geometry, ClearingToolBase):
         self._preview_drawn = True
         self.app.inform.emit('[success] %s' % _("Preview of the area to clear."))
 
+    def units_changed(self):
+        # The tool table is in the old units, and the Tools Database can still add a tool to it while the panel is
+        # closed. The next run() builds the table again. The same for the defaults that a new tool starts from.
+        self.ncc_tools.clear()
+        self.units = self.app.app_units.upper()
+        self._load_default_data()
+
     def set_tool_ui(self):
         # a Reset or an app cleanup must not leave the canvas handlers of a selection connected; it drops the preview
         # and the zones from the canvas (they stay with their objects)
@@ -488,17 +495,9 @@ class ToolNcc(Geometry, ClearingToolBase):
         self.change_level(app_mode)
 
         # init the working variables
-        self.default_data.clear()
+        self._load_default_data()
         self.default_data['tools_ncc_final_cleanup'] = self.ui.final_cleanup_cb.get_value()
         self.default_data['tools_ncc_clear_milling'] = self.ui.clear_dir_radio.get_value()
-        kind = 'geometry'
-        for option in self.app.options:
-            if option.find(kind + "_") == 0:
-                oname = option[len(kind) + 1:]
-                self.default_data[oname] = app_option(self.app, option)
-
-            if option.find('tools_') == 0:
-                self.default_data[option] = app_option(self.app, option)
 
         tools_ncc_tools = app_option(self.app, 'tools_ncc_tools')
         try:

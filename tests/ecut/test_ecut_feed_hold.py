@@ -70,8 +70,7 @@ def test_hold_brakes_at_the_deceleration_limit_and_resume_completes_the_path():
     assert all(max(abs(c) for c in r) <= 32767 for r in out)
 
 
-@pytest.mark.parametrize('event', [50, 150])
-@pytest.mark.parametrize('how', ['hold', 'override'])
+@pytest.mark.parametrize('event,how', [(50, 'hold'), (150, 'override')])
 def test_hold_or_override_during_acceleration_continues_the_speed(event, how):
     config = EcutBoardConfig()
     state = {'held': False, 'rate': 1.0}

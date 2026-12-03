@@ -190,6 +190,11 @@ class SolderPaste(AppTool):
         else:
             self.ui.tools_table.selectAll()
 
+    def units_changed(self):
+        # The nozzle table is in the old units; the next run() builds it again.
+        self.tooltable_tools.clear()
+        self.units = self.app.app_units.upper()
+
     def set_tool_ui(self):
         self.clear_ui(self.layout)
         self.ui = SolderUI(layout=self.layout, app=self.app, solder_class=self)

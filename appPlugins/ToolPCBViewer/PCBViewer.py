@@ -186,6 +186,10 @@ class ToolPCBViewer(AppTool):
         self._sources.clear()
         self.on_selection_changed()
 
+    def units_changed(self):
+        # An open preview shows the meshes of the old units: build them again, like after a change of an object.
+        self.on_object_changed()
+
     def on_material_changed(self, *args):
         if not self._active or self.view is None or not self.view.alive:
             return

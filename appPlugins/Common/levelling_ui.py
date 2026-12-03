@@ -104,6 +104,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
     )
 
     ui.avoid_exc_holes_size_entry = FCDoubleSpinner()
+    ui.avoid_exc_holes_size_entry.setToolTip(ui.avoid_exc_holes_size_label.toolTip())
     ui.avoid_exc_holes_size_entry.set_precision(ui.decimals)
     ui.avoid_exc_holes_size_entry.set_range(0.0001, 99999.0000)
 
@@ -134,6 +135,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
         _("The probe tip diameter.")
     )
     ui.probe_tip_dia_entry = FCDoubleSpinner()
+    ui.probe_tip_dia_entry.setToolTip(ui.probe_tip_dia_label.toolTip())
     ui.probe_tip_dia_entry.set_precision(ui.decimals)
     ui.probe_tip_dia_entry.set_range(0.0000, 10.0000)
 
@@ -146,6 +148,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
         _("The safe Z for probe travelling between probe points.")
     )
     ui.ptravelz_entry = FCDoubleSpinner()
+    ui.ptravelz_entry.setToolTip(ui.ptravelz_label.toolTip())
     ui.ptravelz_entry.set_precision(ui.decimals)
     ui.ptravelz_entry.set_range(0.0000, 10000.0000)
 
@@ -159,6 +162,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
           "to probe. Negative value, in current units.")
     )
     ui.pdepth_entry = FCDoubleSpinner()
+    ui.pdepth_entry.setToolTip(ui.pdepth_label.toolTip())
     ui.pdepth_entry.set_precision(ui.decimals)
     ui.pdepth_entry.set_range(-910000.0000, 0.0000)
 
@@ -171,6 +175,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
        _("The feedrate used while the probe is probing.")
     )
     ui.feedrate_probe_entry = FCDoubleSpinner()
+    ui.feedrate_probe_entry.setToolTip(ui.feedrate_probe_label.toolTip())
     ui.feedrate_probe_entry.set_precision(ui.decimals)
     ui.feedrate_probe_entry.set_range(0, 910000.0000)
 
@@ -193,6 +198,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
             {'label': _('Manual'), 'value': 'manual'},
             {'label': _('Grid'), 'value': 'grid'}
         ])
+    ui.al_mode_radio.setToolTip(al_mode_lbl.toolTip())
     param_grid.addWidget(al_mode_lbl, 10, 0)
     param_grid.addWidget(ui.al_mode_radio, 10, 1)
 
@@ -209,6 +215,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
             {'label': _('Bilinear'), 'value': 'b'},
             {'label': _('Bicubic'), 'value': 'c'}
         ])
+    ui.al_method_radio.setToolTip(ui.al_method_lbl.toolTip())
     ui.al_method_lbl.setDisabled(True)
     ui.al_method_radio.setDisabled(True)
     ui.al_method_radio.set_value('v')
@@ -224,6 +231,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
     ui.al_columns_label.setToolTip(
         _("The number of grid columns.")
     )
+    ui.al_columns_entry.setToolTip(ui.al_columns_label.toolTip())
     param_grid.addWidget(ui.al_columns_label, 14, 0)
     param_grid.addWidget(ui.al_columns_entry, 14, 1)
 
@@ -235,10 +243,13 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
     ui.al_rows_label.setToolTip(
         _("The number of grid rows.")
     )
+    ui.al_rows_entry.setToolTip(ui.al_rows_label.toolTip())
     param_grid.addWidget(ui.al_rows_label, 16, 0)
     param_grid.addWidget(ui.al_rows_entry, 16, 1)
 
     ui.al_add_button = FCButton(_("Add Probe Points"))
+    ui.al_add_button.setToolTip(_("Add the probe points: a grid in Grid mode, or click points on the canvas in "
+                                  "Manual mode."))
     ui.al_box.addWidget(ui.al_add_button)
 
     ui.import_heights_button = FCButton(_("Import Height Map"))

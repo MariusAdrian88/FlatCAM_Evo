@@ -53,6 +53,27 @@ class GcodeSenderUI:
                        self.add_bd_button, self.del_bd_button, self.network_host_entry, self.network_port_entry):
             widget.setEnabled(not locked)
         self.com_connect_button.setEnabled(True)
+        if not self._hardware_allowed():
+            self.camera_widget.stop_preview()
+        from .Sender import sender_enabled
+        reason = ('' if self._hardware_allowed() else
+                  _("The camera is in development. It needs FLATCAM_SENDER_DEV=1.") if not sender_enabled() else
+                  _("The camera works only with a physical controller (GRBL, grblHAL or E-Cut)."))
+        # the device and preview row sits in the camera page, outside camera_widget
+        for widget in (self.camera_widget, self.camera_widget.preview_controls):
+            widget.setEnabled(not reason)
+            widget.setToolTip(reason)
+        # the pendant controls a real machine: Sender.py enables the box only for a physical controller
+        self.pendant_cb.setToolTip(self._pendant_tip if self._hardware_allowed() else '%s\n\n%s' % (
+            self._pendant_tip, _("The pendant needs a physical controller. Physical connections are disabled in "
+                                 "this build.") if not sender_enabled() else
+            _("The pendant needs a physical controller. Select GRBL, grblHAL or E-Cut.")))
+
+    def _hardware_allowed(self):
+        from .Sender import sender_enabled
+        combo = getattr(self, 'controller_combo', None)
+        controller = combo.currentData() if combo is not None else self.app.options.get('tools_grbl_controller')
+        return sender_enabled() and controller in ('grbl', 'grblhal', 'ecut')
 
     def __init__(self, layout, app):
         self.app = app
@@ -111,6 +132,7 @@ class GcodeSenderUI:
         self.object_combo.setModel(self.app.collection)
         self.object_combo.setRootModelIndex(self.app.collection.index(3, 0, QtCore.QModelIndex()))
         self.object_combo.is_last = True
+        self.object_combo.setToolTip(_("The CNCJob object to send to the controller."))
 
         self.al_toolbar = FCDetachableTab(protect=True)
         self.al_toolbar.setTabsClosable(False)
@@ -154,7 +176,8 @@ class GcodeSenderUI:
         # the camera view is never in the dock: it lives in the camera pane (SenderCameraPane); hidden until then
         self.camera_view = CameraView(self.camera_page)
         self.camera_view.hide()
-        self.camera_widget = SenderCameraUI(self.app, self.camera_tabs, view=self.camera_view)
+        self.camera_widget = SenderCameraUI(self.app, self.camera_tabs, view=self.camera_view,
+                                           hardware_allowed=self._hardware_allowed)
         self.camera_page_layout.addWidget(self.camera_widget.preview_controls)
         self.camera_page_layout.addWidget(self.camera_tabs, stretch=1)
         self.camera_tabs.addTab(self.camera_widget, _("Calibration"))
@@ -196,8 +219,26 @@ class GcodeSenderUI:
 
         self.controller_label = FCLabel('%s:' % _("Controller"))
         self.controller_combo = FCComboBox()
-        for label, value in (('GRBL', 'grbl'), ('grblHAL', 'grblhal'), ('E-Cut', 'ecut')):
+        for label, value in (('GRBL', 'grbl'), ('grblHAL', 'grblhal'), ('E-Cut', 'ecut'),
+                             (_('Virtual GRBL'), 'virtual_grbl'),
+                             (_('Virtual grblHAL'), 'virtual_grblhal'),
+                             (_('Virtual E-Cut'), 'virtual_ecut')):
             self.controller_combo.addItem(label, value)
+        from .Sender import sender_enabled
+        physical_allowed = sender_enabled()
+        if not physical_allowed:
+            # this build connects only the virtual controllers: the physical ones show, but cannot be selected
+            for value in ('grbl', 'grblhal', 'ecut'):
+                index = self.controller_combo.findData(value)
+                self.controller_combo.model().item(index).setEnabled(False)
+                self.controller_combo.setItemData(
+                    index, _("Physical connections are disabled in this build. Select a virtual controller."),
+                    QtCore.Qt.ItemDataRole.ToolTipRole)
+        self.controller_combo.setCurrentIndex(
+            self.controller_combo.findData('grblhal' if physical_allowed else 'virtual_grblhal'))
+        self.controller_combo.setToolTip(_(
+            'Virtual controllers run in memory only. They do not verify a machine, sensors or electrical timing. '
+            'Physical connections remain development-only.'))
         self.connection_label = FCLabel('%s:' % _("Connection"))
         self.connection_combo = FCComboBox()
         for label, value in ((_('USB Serial'), 'serial'), (_('Native USB'), 'native'), (_('Network'), 'network')):
@@ -230,6 +271,7 @@ class GcodeSenderUI:
         )
 
         self.com_list_combo = FCComboBox()
+        self.com_list_combo.setToolTip(_("The serial port of the controller."))
         self.com_search_button = FCButton(_("Search"))
         self.com_search_button.setToolTip(
             _("Search for the available serial ports.")
@@ -251,6 +293,7 @@ class GcodeSenderUI:
             ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '500000', '576000', '921600', '1000000',
              '1152000', '1500000', '2000000'])
         self.baudrates_list_combo.setCurrentText('115200')
+        self.baudrates_list_combo.setToolTip(_("The baud rate of the serial connection."))
 
         grbl_conn_grid.addWidget(self.baudrates_list_label, 4, 0)
         grbl_conn_grid.addWidget(self.baudrates_list_combo, 4, 1)
@@ -263,6 +306,7 @@ class GcodeSenderUI:
 
         self.new_baudrate_entry = FCSpinner()
         self.new_baudrate_entry.set_range(40, 9999999)
+        self.new_baudrate_entry.setToolTip(_("A custom baud rate. Click Add to put it in the list."))
 
         self.add_bd_button = FCButton(_("Add"))
         self.add_bd_button.setToolTip(
@@ -275,6 +319,17 @@ class GcodeSenderUI:
         self.del_bd_button = FCButton(_("Delete selected baudrate"))
         self.del_bd_button.setToolTip(_("Remove the selected baud rate from the list."))
         grbl_conn_grid.addWidget(self.del_bd_button, 8, 0, 1, 3)
+
+        for label, field, name in (
+                (self.controller_label, self.controller_combo, _("Controller")),
+                (self.connection_label, self.connection_combo, _("Connection")),
+                (self.com_list_label, self.com_list_combo, _("Serial port")),
+                (self.baudrates_list_label, self.baudrates_list_combo, _("Baud rate")),
+                (self.new_bd_label, self.new_baudrate_entry, _("Custom baud rate")),
+                (self.network_host_label, self.network_host_entry, _("Host/IP")),
+                (self.network_port_label, self.network_port_entry, _("Network port"))):
+            label.setBuddy(field)
+            field.setAccessibleName(name)
 
         ctrl_h_lay = QtWidgets.QHBoxLayout()
         self.controller_reset_button = FCButton(_("Reset"))
@@ -295,25 +350,37 @@ class GcodeSenderUI:
         # Web pendant: the switch, the address with the token and a Copy button
         self.pendant_cb = FCCheckBox(_("Web pendant"))
         self.pendant_cb.setToolTip(
-            _("Serve a web page that shows the state of the machine and gives Hold, Resume, Stop and E-Stop.\n"
-              "The address and the port are in the preferences. The token in the address is always needed."))
+            _("Share machine status. Unless Monitor only is selected in preferences, the link also allows Hold, "
+              "Resume (can restart motion), Stop, E-Stop and feed override. Jog, zero and home are optional."))
+        self._pendant_tip = self.pendant_cb.toolTip()
         self.pendant_url_entry = FCEntry()
         self.pendant_url_entry.setReadOnly(True)
+        self.pendant_url_entry.setToolTip(_("The address of the pendant, with its token. Do not share it."))
         self.pendant_copy_button = FCButton(_("Copy"))
+        self.pendant_replace_button = FCButton(_("Replace link"))
+        self.pendant_replace_button.setToolTip(_("Invalidate the old pendant link and generate a new one."))
         self.pendant_copy_button.setToolTip(_("Copy the address of the pendant."))
         self.pendant_note_label = FCLabel(_("Open the address of this computer on the network."))
         self.pendant_note_label.setWordWrap(True)
+        self.pendant_permission_timer = QtCore.QTimer(self.pendant_note_label)
+        self.pendant_permission_timer.setInterval(500)
         self.pendant_url_entry.setVisible(False)
         self.pendant_copy_button.setVisible(False)
         self.pendant_note_label.setVisible(False)
         grbl_conn_grid.addWidget(self.pendant_cb, 9, 0)
         grbl_conn_grid.addWidget(self.pendant_url_entry, 9, 1)
         grbl_conn_grid.addWidget(self.pendant_copy_button, 9, 2)
-        grbl_conn_grid.addWidget(self.pendant_note_label, 10, 0, 1, 3)
+        grbl_conn_grid.addWidget(self.pendant_note_label, 10, 0, 1, 2)
+        grbl_conn_grid.addWidget(self.pendant_replace_button, 10, 2)
 
         grbl_conn_grid.addWidget(FCLabel(""), 11, 0, 1, 3)
         grbl_conn_grid.setRowStretch(11, 1)
         grbl_conn_grid.addLayout(ctrl_h_lay, 12, 0, 1, 3)
+        self.virtual_only_label = FCLabel(_("This build connects only the virtual controllers. "
+                                            "Physical connections are in development."))
+        self.virtual_only_label.setWordWrap(True)
+        self.virtual_only_label.setVisible(not physical_allowed)
+        grbl_conn_grid.addWidget(self.virtual_only_label, 13, 0, 1, 3)
         self.controller_combo.currentIndexChanged.connect(lambda _index: self.update_connection_controls())
         self.connection_combo.currentIndexChanged.connect(lambda _index: self.update_connection_controls())
         self.update_connection_controls()
@@ -367,6 +434,7 @@ class GcodeSenderUI:
         )
 
         self.jog_step_entry = FCSliderWithDoubleSpinner()
+        self.jog_step_entry.setToolTip(_("The distance of one jog step."))
         self.jog_step_entry.set_precision(self.decimals)
         self.jog_step_entry.slider.set_precision(self.decimals)  # else the slider rounds the value to 3 decimals
         self.jog_step_entry.setSingleStep(0.1)
@@ -385,6 +453,7 @@ class GcodeSenderUI:
         )
 
         self.jog_fr_entry = FCSliderWithDoubleSpinner()
+        self.jog_fr_entry.setToolTip(_("The feedrate of the jog moves."))
         self.jog_fr_entry.set_precision(self.decimals)
         self.jog_fr_entry.slider.set_precision(self.decimals)
         self.jog_fr_entry.setSingleStep(10)
@@ -400,7 +469,12 @@ class GcodeSenderUI:
         )
         self.continuous_jog_cb.setChecked(False)
         self.continuous_jog_cb.setEnabled(False)
-        grbl_ctrl2_grid.addWidget(self.continuous_jog_cb, 3, 0, 1, 2)
+        grbl_ctrl2_grid.addWidget(self.continuous_jog_cb, 3, 0)
+
+        self.keyboard_jog_cb = FCCheckBox(_("Keyboard jog"))
+        self.keyboard_jog_cb.setToolTip(_("The jog keys (see the Shortcuts) move the machine."))
+        self.keyboard_jog_cb.setChecked(True)
+        grbl_ctrl2_grid.addWidget(self.keyboard_jog_cb, 3, 1)
 
         self.ecut_motion_button = FCButton(_("E-Cut settings"))
         self.ecut_motion_button.setToolTip(_("Motion, motor calibration, spindle and input/output settings."))
@@ -423,6 +497,7 @@ class GcodeSenderUI:
         self.jog_a_step_label = FCLabel('%s:' % _("A step"))
         self.jog_a_step_label.setToolTip(_("Each A jog action will turn the A axis by this value, in degrees."))
         self.jog_a_step_entry = FCSliderWithDoubleSpinner()
+        self.jog_a_step_entry.setToolTip(_("The angle of one jog step of the A axis, in degrees."))
         self.jog_a_step_entry.set_precision(self.decimals)
         self.jog_a_step_entry.slider.set_precision(self.decimals)
         self.jog_a_step_entry.setSingleStep(1)
@@ -433,6 +508,7 @@ class GcodeSenderUI:
         self.jog_a_fr_label = FCLabel('%s:' % _("A feedrate"))
         self.jog_a_fr_label.setToolTip(_("Feedrate when jogging the A axis, in degrees per minute."))
         self.jog_a_fr_entry = FCSliderWithDoubleSpinner()
+        self.jog_a_fr_entry.setToolTip(_("The feedrate of the jog moves of the A axis."))
         self.jog_a_fr_entry.set_precision(self.decimals)
         self.jog_a_fr_entry.slider.set_precision(self.decimals)
         self.jog_a_fr_entry.setSingleStep(10)
@@ -597,6 +673,7 @@ class GcodeSenderUI:
 
         self.grbl_parameter_entry = FCEntry()
         self.grbl_parameter_entry.setPlaceholderText(_("Type GRBL parameter ..."))
+        self.grbl_parameter_entry.setToolTip(_("The number of a controller setting, for example 110. Click Get to read it."))
 
         self.grbl_get_param_button = QtWidgets.QToolButton()
         self.grbl_get_param_button.setText(_("Get"))
@@ -666,7 +743,8 @@ class GcodeSenderUI:
             job_lay.addWidget(button, 1)
         self.check_badge = FCLabel(_("CHECK"))
         self.check_badge.setStyleSheet("QLabel { color: orange; font-weight: bold; }")
-        self.check_badge.setToolTip(_("Check mode: Start validates the G-code without motion."))
+        self.check_badge.setToolTip(_("Check mode: Start validates the G-code without motion.\n"
+                                      "Applies to the next Start. The running job is not checked."))
         self.check_badge.setVisible(False)
         job_lay.addWidget(self.check_badge)
         self.step_button = FCButton(_("Next block"))
@@ -730,6 +808,7 @@ class GcodeSenderUI:
         self.progress_bar = QtWidgets.QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
+        self.progress_bar.setToolTip(_("Lines acknowledged by the controller, not finished motion."))
         header_box.addWidget(self.progress_bar)
         self.time_label = FCLabel("")
         header_box.addWidget(self.time_label)

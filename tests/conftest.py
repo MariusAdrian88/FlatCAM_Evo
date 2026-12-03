@@ -372,6 +372,42 @@ def _no_real_hardware(request, monkeypatch):
     monkeypatch.setattr(serial.Serial, 'open', blocked_open)
 
 
+@pytest.fixture(autouse=True)
+def _no_visible_side_windows(monkeypatch):
+    """
+    No test opens the file explorer, a browser or a console window: the openers of the application do nothing, and
+    a child process of the tests on Windows starts without a console window (CREATE_NO_WINDOW; a call that passes
+    its own creationflags, like the detached updater, keeps them).
+    """
+    import subprocess
+    import webbrowser
+
+    monkeypatch.setattr(webbrowser, 'open', lambda *args, **kwargs: True)
+    monkeypatch.setattr(webbrowser, 'open_new', lambda *args, **kwargs: True)
+    monkeypatch.setattr(webbrowser, 'open_new_tab', lambda *args, **kwargs: True)
+    if sys.platform == 'win32':
+        monkeypatch.setattr(os, 'startfile', lambda *args, **kwargs: None, raising=False)
+    try:
+        from PyQt6 import QtGui
+        monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl', staticmethod(lambda url: True))
+    except ImportError:
+        pass
+
+    real_init = subprocess.Popen.__init__
+
+    def quiet_init(self, args, *rest, **kwargs):
+        first = args if isinstance(args, str) else (args[0] if args else '')
+        if os.path.basename(str(first).split(' ', 1)[0]).lower() in ('explorer', 'explorer.exe', 'xdg-open'):
+            # a file manager is never started by a test: a harmless process takes its place
+            args = [sys.executable, '-c', 'pass']
+            kwargs.pop('shell', None)
+        if sys.platform == 'win32' and not kwargs.get('creationflags') and len(rest) < 12:
+            kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
+        real_init(self, args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, '__init__', quiet_init)
+
+
 # MainGUI.__init__ sets FCLabel / FCButton.patching_text_color to its theme_safe_color for the whole process. A test
 # that makes a real App (headless) would leave the theme colors of that App to the label tests that come after it.
 # optional: skip the restore when the GUI package cannot be imported

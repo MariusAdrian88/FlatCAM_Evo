@@ -134,14 +134,14 @@ class ToolEtchCompensation(AppTool):
         self.pluginName = self.ui.pluginName
         self.connect_signals_at_init()
 
+        # the ratio radio first: the field changes below update the label, which reads the checked mode
+        self.ui.ratio_radio.set_value(self._opt("tools_etch_ratio"))
+        self.ui.on_ratio_change(self.ui.ratio_radio.get_value())
         self.ui.thick_entry.set_value(float(self._opt("tools_etch_thickness")))
         self.ui.factor_entry.set_value(self._opt("tools_etch_factor"))
         self.ui.offset_entry.set_value(float(self._opt("tools_etch_offset")))
         idx = self.ui.etchants_combo.findData(self._opt("tools_etch_etchant"))
         self.ui.etchants_combo.setCurrentIndex(max(0, idx))
-        ratio = self._opt("tools_etch_ratio")
-        self.ui.ratio_radio.set_value(ratio)
-        self.ui.on_ratio_change(self.ui.ratio_radio.get_value())
         self.ui.multi_cb.set_value(False)
 
         obj = self.app.collection.get_active()

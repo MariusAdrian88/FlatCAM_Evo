@@ -6,7 +6,8 @@
 - `FlatCAM_EVO-<tag>-linux-x86_64.AppImage.zsync` (for AppImageUpdate; the AppImage embeds
   `gh-releases-zsync|<owner>|<repo>|latest|FlatCAM_EVO-*-linux-x86_64.AppImage.zsync`)
 - `FlatCAM_EVO-<tag>-macos-arm64.dmg` (Apple Silicon)
-- `FlatCAM_EVO-<tag>-macos-x86_64.dmg` (Intel)
+
+There is no Intel Mac package: the workflow builds Linux x86-64 and macOS arm64 only.
 
 ## Publish a release
 
@@ -68,5 +69,38 @@ directory, then requires a success marker and a zero exit status. Linux checks t
 checks the signed app used in the DMG. This catches missing startup imports, basic Qt/Tcl failures, missing or corrupt
 resources and working-directory assumptions.
 
+The same flow requests `FLATCAM_RELEASE_VIRTUAL_SMOKE=1` and requires
+both `FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK` (virtual ports answer a job) and `FLATCAM_SENDER_DRO_PANEL_SMOKE_OK`
+(the DRO panel shows the result). They do not prove the Sender job UI. For each of
+`virtual_grbl`, `virtual_grblhal` and `virtual_ecut`, it opens a fresh RAM-only port, checks the virtual
+banner and `$I` response, then sends an absolute millimetre move. An acknowledgement alone doesn't pass:
+the production status parser must report Idle at machine X1 Y2 Z0, the offscreen Sender position panel
+must display those coordinates, and the port must close. No serial or USB device is needed.
+Source tests alone do not verify a frozen binary;
+run `python scripts/check_release.py <frozen-executable>` against the final package.
+
+### Sender dependencies and limits
+
+Virtual-controller checks do not validate physical E-Cut HID access or camera capture. Physical HID needs
+the Python HID binding (`hidapi` in `requirements.txt`; the E-Cut USB link is absent without it), its native hidapi library/backend, OS device permissions and a compatible device.
+Qt camera capture needs `PyQt6.QtMultimedia`, `PyQt6.QtMultimediaWidgets`, the platform multimedia plugins,
+OS codecs/drivers and camera permission. Build environments and freezer hooks must provide these if those
+features are shipped; an importable Python module alone is not proof that its native backend is bundled.
+Check the final package on each target OS with the intended device separately. No hardware support or
+packaged-binary verification follows from the RAM smoke check. See the
+[Sender operator brief](../docs/SENDER_SIMULATION.md) for simulation and pendant safety limits.
+
 The headless check doesn't exercise the VisPy/OpenGL GUI, all CAM operations or Gatekeeper on another machine.
 Test the first downloaded packages on clean Linux and macOS machines before treating them as validated releases.
+
+### Clean-installed Sender GUI checklist (manual, per package)
+
+- [ ] Record the package name/version, architecture and OS. Install or extract the distributed artifact on a clean
+  system and start it from its launcher, outside the source tree, with fresh settings and no controller attached.
+- [ ] Open G-code Sender. Confirm the initial choice is physical grblHAL; do not connect to it. Explicitly select
+  a virtual controller and confirm its virtual identity after connecting.
+- [ ] Load a two-line job (`G21 G90`, then `G1 X1 Y2 F600`) and run it using the Sender controls. Check the preview,
+  job completion, Idle state and machine coordinates X1 Y2 Z0 mm. Disconnect and repeat from a fresh connection
+  for the other two virtual controllers. Check that the readout clears or indicates disconnection.
+- [ ] Close and relaunch the installed app; confirm Sender opens again without a stale active job. Record pass/fail
+  for each backend. Track device-dependent HID and camera checks separately from these no-device results.

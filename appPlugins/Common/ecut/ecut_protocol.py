@@ -419,6 +419,22 @@ class EcutUsb:
             dev.close()
             raise EcutUsbError(str(exc)) from exc
         self._dev = dev
+        try:
+            # VID/PID is shared by other hardware. Reject a silent/foreign protocol before any write.
+            deadline = time.monotonic() + .5
+            frame = None
+            while time.monotonic() < deadline:
+                frame = self.recv(timeout_ms=20)
+                if frame is not None:
+                    break
+                time.sleep(.005)  # HID nonblocking mode may ignore the read timeout
+            if frame is None:
+                raise EcutUsbError('No valid E-Cut status report; board identity is unverified')
+        except Exception:
+            self.close()
+            raise
+        log.warning('Experimental bench-only SH-9001 firmware 2.4.8.288 backend: '
+                    'status framing checked, model and firmware must be verified independently')
         log.info('E-Cut opened: VID=%04X PID=%04X serial=%s',
                  self.vid, self.pid, matches[0].get('serial_number'))
 

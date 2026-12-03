@@ -24,6 +24,7 @@ from shapely import MultiLineString, LinearRing, MultiPolygon, Polygon, LineStri
 from shapely.ops import unary_union
 from appParsers.DXF.writer import build_dxf
 
+import re
 import numpy as np
 import shapely
 from copy import deepcopy
@@ -626,15 +627,28 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
         self.app.log.debug("FlatCAMObj.GerberObject.convert_units()")
 
         if exact:
+            from appCommon.units_registry import CONVERTED_KINDS, convert_dimension, object_option_kind, unit_factor
+
+            # The options (bboxmargin, noncoppermargin, the tools_* copies, ...) are lengths stored beside the
+            # geometry: an explicit conversion scales them with it. They are checked before the geometry moves.
+            scale = unit_factor(self.units, units)
+            converted = {}
+            if scale is not None:
+                try:
+                    for key, value in self.obj_options.items():
+                        kind = object_option_kind(key, self.obj_options, 'gerber')
+                        if kind in CONVERTED_KINDS:
+                            converted[key] = convert_dimension(key, kind, value, scale)
+                except ValueError as error:
+                    from appHandlers.appUnits import UnitConversionRefusal
+                    message = '%s: %s' % (self.obj_options['name'], error)
+                    self.app.log.error(message)
+                    return UnitConversionRefusal(message)
             factor = Gerber.convert_units(self, units, exact=True)
             if factor == 'fail':
                 return 'fail'
-            # The bounding box and non-copper margins are object-local lengths stored beside the
-            # geometry: an explicit conversion must scale them with it.
-            for key in ('bboxmargin', 'noncoppermargin'):
-                value = self.obj_options.get(key)
-                if value is not None and value != '':
-                    self.obj_options[key] = float(value) * factor
+            for key, value in converted.items():
+                self.obj_options[key] = value
             return factor
         Gerber.convert_units(self, units)
 
@@ -996,9 +1010,24 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
         draw_fmt = 'X%sY%sD01*\n' % (num_fmt, num_fmt)
         flash_fmt = 'X%sY%sD03*\n' % (num_fmt, num_fmt)
 
+        # A coordinate with more digits than whole + fract: with 'T' the reader would shift it, so the export is
+        # refused (checked after the body is built, the writers below catch their own errors).
+        too_wide = re.compile(r'[XY]-?\d{%d,}' % (whole + fract + 1)) if g_zeros == 'T' else None
+        overflow = []
+
         def clean(text):
             text = text.replace('.', '')
-            return text.replace('+', '') if g_zeros == 'T' else text
+            if too_wide is None:
+                return text
+            text = text.replace('+', '')
+            if not overflow and too_wide.search(text):
+                overflow.append(True)
+            return text
+
+        def checked(result):
+            if overflow:
+                raise ValueError(_("A coordinate does not fit the Gerber format %d:%d.") % (whole, fract))
+            return result
 
         def flash_code(point):
             return clean(flash_fmt % (point.x * factor, point.y * factor))
@@ -1148,8 +1177,8 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             if polarity == 'C':
                 gerber_parts.append('%LPD*%\n')
             if parts:
-                return ''.join(definitions), ''.join(gerber_parts)
-            return ''.join(definitions) + ''.join(gerber_parts)
+                return checked((''.join(definitions), ''.join(gerber_parts)))
+            return checked(''.join(definitions) + ''.join(gerber_parts))
 
         def native_records(records, aperture_type):
             # Bound coordinate/formatting temporaries; below 128 records batching costs more than it saves.
@@ -1246,7 +1275,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             self.app.log.debug("FlatCAMObj.GerberObject.export_gerber() --> Gerber Object is empty: no apertures.")
             return ('', 'fail') if parts else 'fail'
 
-        return ('', ''.join(gerber_parts)) if parts else ''.join(gerber_parts)
+        return checked(('', ''.join(gerber_parts)) if parts else ''.join(gerber_parts))
 
     def from_dict(self, d):
         FlatCAMObj.from_dict(self, d)

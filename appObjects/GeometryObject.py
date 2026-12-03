@@ -26,7 +26,7 @@ from appCommon.SafeEval import safe_eval
 from appCommon.ExclusionZones import copy_zones
 from appCommon.SourceProvenance import OBJECT_UID, SOURCE_KEYS, ensure_object_uid, resolve_source, source_options
 from defaults import is_project_key
-from appCommon.units_registry import convert_dimension, kind_of, CONVERTED_KINDS
+from appCommon.units_registry import convert_dimension, number_text, object_option_kind, CONVERTED_KINDS
 
 import shapely
 
@@ -996,44 +996,67 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                 suffix = key.removeprefix('tools_mill_')
                 legacy_xy = suffix in ('toolchangexy', 'endxy')
                 if exact_mode:
+                    # Unset values (blank text, 'None', an empty list) stay as they are.
+                    if isinstance(value, str) and (value.strip() in ('', 'None') or (
+                            legacy_xy and not re.sub(r'[()\[\]]', '', value).strip())):
+                        continue
+                    if isinstance(value, (list, tuple)) and not value:
+                        continue
                     # The unit registry knows the namespaced lengths and their containers: the copied
                     # settings (tools_cutout_z, ...) and the tools_mill_tooldia length list. Converting
                     # here and continuing keeps a value from being scaled again through the legacy names.
-                    kind = kind_of(key, storage)
+                    # The object also stores the keys of its kind without the prefix (seg_x).
+                    kind = object_option_kind(key, storage, 'geometry')
                     # Milling XY entries also accept arithmetic; keep their existing parser below.
                     if kind in CONVERTED_KINDS and not legacy_xy:
                         storage[key] = convert_dimension(key, kind, value, factor)
                         continue
                 if suffix in length_keys:
-                    storage[key] = convert_length(value)
+                    storage[key] = convert_dimension(key, 'length', value, factor) if exact_mode \
+                        else convert_length(value)
                 elif legacy_xy:
                     if isinstance(value, str):
+                        if exact_mode:
+                            # The text rule of the registry (a zero keeps its text); only an arithmetic text
+                            # such as '25.4 * 2, 0' needs the parser below.
+                            try:
+                                storage[key] = convert_dimension(key, 'point', value, factor)
+                                continue
+                            except ValueError:
+                                pass
                         coords = re.sub(r'[()\[\]]', '', value).split(',')
                         coords = [convert_length(safe_eval(coord)) for coord in coords]
                         if len(coords) != 2:
-                            raise ValueError('XY coordinates require two values')
-                        storage[key] = ', '.join(str(coord) for coord in coords)
+                            raise ValueError(f'Invalid point for {key}: {value!r}')
+                        storage[key] = ', '.join(number_text(coord) if exact_mode else str(coord)
+                                                 for coord in coords)
                     else:
                         if len(value) != 2:
-                            raise ValueError('XY coordinates require two values')
+                            raise ValueError(f'Invalid point for {key}: {value!r}')
                         storage[key] = type(value)(convert_length(coord) for coord in value)
 
         # An import of native records already has its project options in the target units: scale only the records.
         options = deepcopy(dict(self.obj_options)) if convert_options else {}
         tools = deepcopy_keep_geometry(self.tools)
+        # The defaults of the plugins are a copy of the options; an exact conversion keeps them in step.
+        defaults = deepcopy(self.default_data) if convert_options and exact else {}
         mark = options.get('photocarve')
         try:
             convert_values(options, exact)
+            convert_values(defaults, exact)
             for tool in tools.values():
                 convert_values(tool, exact)
                 convert_values(tool.get('data', {}), exact)
+                if exact and 'units' in tool.get('data', {}):
+                    tool['data']['units'] = target_units
                 if not exact and not mark and tool.get('tooldia') is not None:
                     tool['tooldia'] = float('%.*f' % (self.decimals, tool['tooldia']))
         except (TypeError, ValueError) as err:
-            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot convert geometry units"), str(err)))
+            message = '%s: %s' % (self.obj_options['name'], err)
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot convert geometry units"), message))
             if exact:
                 from appHandlers.appUnits import UnitConversionRefusal
-                return UnitConversionRefusal(err)
+                return UnitConversionRefusal(message)
             return 'fail'
 
         # Voronoi paths that are still the generated ones stay valid in the new units: the scaled paths are signed
@@ -1081,6 +1104,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                 cutter['diameter'] = convert_length(cutter['diameter'])
                 cutter['tip_diameter'] = convert_length(cutter['tip_diameter'])
         self.obj_options.update(options)
+        self.default_data.update(defaults)
         self.tools = tools
         return factor
 

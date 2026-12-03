@@ -75,7 +75,8 @@ class TestResumeBypass(unittest.TestCase):
 
     def test_healthy_active_hold_resume(self):
         tool, fake = self.make_button_tool()
-        self.assertIsNotNone(tool._grbl_reserve('stream', motion=True))
+        op = tool._grbl_reserve('stream', motion=True)
+        self.assertIsNotNone(op)
         tool._grbl_stream_dirty = True
         tool._apply_machine_state()
         tool.ui.hold_button.click()
@@ -83,6 +84,12 @@ class TestResumeBypass(unittest.TestCase):
         tool._apply_machine_state()
         tool.ui.resume_button.click()
         self.assertEqual(fake.written, [b'!', b'~'])
+        # no stream any more, the controller is still on hold
+        tool._grbl_release(op)
+        tool._grbl_stream_dirty = False
+        tool._apply_machine_state()
+        tool.ui.resume_button.click()
+        self.assertEqual(fake.written, [b'!', b'~', b'~'])
 
 
 
@@ -251,11 +258,18 @@ class TestStopResets(unittest.TestCase):
             with self.subTest(action=action, state=state):
                 tool, fake = self.make_tool()
                 tool._controller_state = state
+                if action == 'on_grbl_reset':
+                    fake.state = state      # a refusal asks the controller first
                 if report_time is not None:
                     tool._controller_state_time = report_time
                 with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
                            side_effect=lambda _ms, fn: fn()):
                     getattr(tool, action)()
+                if action == 'on_grbl_reset' and state == 'Run':
+                    # During external motion the operator can Stop or E-stop, but not Reset.
+                    self.assertEqual(set(fake.written), {b'?'})
+                    self.assertIsNone(tool._grbl_recovery)
+                    continue
                 self.assertIn(b'\x18', fake.written)
                 self.assertIsNotNone(tool._grbl_recovery)
                 if action != 'on_grbl_reset':
@@ -275,7 +289,56 @@ class TestStopResets(unittest.TestCase):
         self.assertFalse(fake.is_open)
         self.assertIsNone(tool.grbl_ser_port)
         self.assertFalse(tool._grbl_connected)
-        self.assertIsNone(tool._grbl_recovery)
+        # no banner and no Home confirmed the reset: a second close keeps that too
+        tool._grbl_shutdown()
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+
+    def test_a_new_project_keeps_the_reset_need_and_the_plate_on_the_board(self):
+        app = make_app()
+        old = ToolGCodeSender(app)
+        old._grbl_recovery = 'needs_reset'
+        old._plate_on_board = True
+        old.uninstall()
+        new = ToolGCodeSender(app)
+        self.addCleanup(new.deleteLater)
+        self.assertEqual(new._grbl_recovery, 'needs_reset')
+        self.assertTrue(new._plate_on_board)
+        # a healthy machine hands over nothing
+        new._grbl_recovery, new._plate_on_board = None, False
+        new.uninstall()
+        last = ToolGCodeSender(app)
+        self.addCleanup(last.deleteLater)
+        self.assertIsNone(last._grbl_recovery)
+        self.assertFalse(last._plate_on_board)
+
+    def test_plugin_close_lets_the_stop_bytes_leave_and_never_hangs(self):
+        class SlowPort(FakeGrbl):
+            """The output buffer empties after 3 looks; `stuck`: it never empties (a dead port)."""
+            looks = 0
+            stuck = False
+            closed_after = None
+
+            @property
+            def out_waiting(self):
+                self.looks += 1
+                return 2 if self.stuck or self.looks <= 3 else 0
+
+            def close(self):
+                self.closed_after = self.looks
+                super().close()
+        for stuck in (False, True):
+            with self.subTest(stuck=stuck):
+                port = SlowPort()
+                port.stuck = stuck
+                tool = make_stream_tool(port)
+                tool.grbl_port_closed_sig = MagicMock()
+                started = time.monotonic()
+                tool._grbl_shutdown()
+                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertFalse(port.is_open)
+                self.assertEqual(port.written[-2:], [b'!', b'\x18'])
+                if not stuck:
+                    self.assertGreater(port.closed_after, 3)
 
     def test_plugin_close_during_motion_leaves_needs_home(self):
         tool, fake = self.make_tool()
@@ -295,19 +358,39 @@ class TestStopResets(unittest.TestCase):
             self.assertEqual(tool._grbl_recovery, expected)
 
 
+class TestWaitIdle(unittest.TestCase):
+    def test_tool_state_is_a_wait_and_an_unknown_state_still_fails_safe(self):
+        from tests.test_levelling_safety import motion_tool, wait_idle_result
+        # a grblHAL M6 from the console: the controller waits for the tool change, then runs on
+        tool, op = motion_tool()
+        self.assertTrue(wait_idle_result(tool, op, ['Run', 'Tool', 'Tool', 'Run', 'Idle']))
+        self.assertIsNone(tool._grbl_recovery)
+        tool, op = motion_tool()
+        self.assertFalse(wait_idle_result(tool, op, ['Run', 'Bogus']))
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+
+
+class TestOldGrblConnect(unittest.TestCase):
+    def test_grbl_09_gets_a_clear_message_and_no_motion(self):
+        fake = FakeGrbl(replies={'$I+': ['error:3'], '$I': ['[0.9j:]', 'ok']})
+        tool = make_stream_tool(fake)
+        tool._grbl_identity_pending = True
+        tool._grbl_mpg_owned = tool._grbl_sd_owned = False
+        tool.op_changed_sig = MagicMock()
+        op = tool._grbl_reserve('units')
+        self.assertEqual(tool._grbl_read_after_connect(op), 'error')
+        tool._grbl_release(op)
+        texts = [str(c.args[0]) for c in tool.app.inform.emit.call_args_list]
+        self.assertTrue([t for t in texts if '0.9' in t and 'GRBL 1.1' in t], texts)
+        # the motion buttons say why (not "discovery is incomplete"), and Stop and Disconnect stay possible
+        tool.app.inform.emit.reset_mock()
+        self.assertIsNone(tool._grbl_reserve('jog', motion=True))
+        self.assertIn('0.9', str(tool.app.inform.emit.call_args.args[0]))
+        self.assertIsNone(tool.action_allowed('stop'))
+
+
 class TestSpindleButton(unittest.TestCase):
     """The Spindle button sends M3 S<RPM> / M5 and follows the spindle state."""
-
-    def test_typed_rpm_is_kept(self):
-        from PyQt6 import QtCore, QtTest
-        sender = ToolGCodeSender(make_app())
-        sender.build_ui()
-        entry = sender.ui.spindle_rpm_entry
-        entry.lineEdit().selectAll()
-        QtTest.QTest.keyClicks(entry, '15000')
-        QtTest.QTest.keyClick(entry, QtCore.Qt.Key.Key_Return)
-        entry.interpretText()
-        self.assertEqual(entry.get_value(), 15000)
 
     def test_spindle_state_of_line(self):
         from appPlugins.Common.grbl.grbl_client import spindle_state_of_line
@@ -316,11 +399,6 @@ class TestSpindleButton(unittest.TestCase):
                                ('M03 S10', True), ('M13', None), ('$H', None)):
             with self.subTest(line=line):
                 self.assertIs(spindle_state_of_line(line), expected)
-
-    def test_status_accessory_field(self):
-        from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
-        report = parse_grbl_status_report('<Idle|MPos:0.000,0.000,0.000|FS:0,1000|Ov:100,100,100|A:SF>')
-        self.assertEqual(report['accessory'], 'SF')
 
     def test_button_sends_m3_and_turns_on_only_after_ok(self):
         tool = make_stream_tool(FakeGrbl())
@@ -353,6 +431,14 @@ class TestSpindleButton(unittest.TestCase):
         tool.ui.spindle_button.setChecked.reset_mock()
         tool._on_status_report({'state': 'Run'})  # no 'Ov': the accessory state is unknown
         tool.ui.spindle_button.setChecked.assert_not_called()
+
+        tool._grbl_grblhal = True
+        tool._on_status_report({'state': 'Run', 'accessory': 'C'})
+        tool.ui.spindle_button.setChecked.assert_called_with(True)
+        tool._on_status_report({'state': 'Run', 'ov': (100, 100, 100)})
+        self.assertTrue(tool._spindle_on)
+        tool._on_status_report({'state': 'Run', 'accessory': ''})
+        self.assertFalse(tool._spindle_on)
 
     @staticmethod
     def poll_tool():

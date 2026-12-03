@@ -764,7 +764,9 @@ class AppCanvasEvents(QtCore.QObject):
 
         # it's a line without area
         if x_min == x_max or y_min == y_max:
-            sel_rect = unary_union(sel_obj.solid_geometry).buffer(0.100001)
+            # the same 0.1 mm of the highlight in both units
+            line_width = 0.100001 if self.app.app_units.upper() == 'MM' else 0.100001 / 25.4
+            sel_rect = unary_union(sel_obj.solid_geometry).buffer(line_width)
         # it's a geometry with area
         else:
             sel_rect = Polygon([

@@ -136,20 +136,22 @@ def test_calculation_only_changes_pending_values_on_explicit_use(dialog):
     assert not emitted
 
 
-def test_calibration_move_uses_applied_revision_and_refuses_dirty(dialog):
+@pytest.mark.parametrize('axis,unit', [(2, 'mm'), (3, 'deg')])
+def test_calibration_move_uses_applied_revision_and_refuses_dirty(dialog, axis, unit):
     moves = []
     saves = []
     dialog.calibration_requested.connect(lambda *args: moves.append(args))
     dialog.apply_requested.connect(saves.append)
-    dialog.calibration_axis.setCurrentIndex(2)
+    dialog.calibration_axis.setCurrentIndex(axis)
+    assert unit in dialog.calibration_distance.toolTip()
     dialog.calibration_measured.setValue(0.8)
     dialog.calibration_calculate_button.click()
     assert not moves and not saves
     dialog.calibration_move_button.click()
-    assert moves == [(2, 1.0, 60.0, 'saved-1')]
+    assert moves == [(axis, 1.0, 60.0, 'saved-1')]
     dialog.calibration_finished({'message': 'Test completed'})
     dialog.calibration_use_button.click()
-    assert dialog.values()['axes'][2]['steps_per_mm'] == 500
+    assert dialog.values()['axes'][axis]['steps_per_mm'] == 500
     assert dialog.calibration_current.text() == '400'
     assert not dialog.calibration_move_button.isEnabled()
     dialog._request_calibration()

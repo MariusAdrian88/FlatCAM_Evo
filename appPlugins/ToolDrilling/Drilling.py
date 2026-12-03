@@ -1305,6 +1305,11 @@ class ToolDrilling(Geometry, AppTool):
     # ------------------------------------------------------------------------------------------------------------
     # Holes inside areas: the areas are drawn like the exclusion areas but are kept apart from them
     # ------------------------------------------------------------------------------------------------------------
+    def units_changed(self):
+        # The hole areas select holes by position: they are in the old units, so they are dropped.
+        # The tool table and the default data are built again by the next run().
+        self._clear_hole_areas()
+
     def _clear_hole_areas(self):
         if self.hole_areas is None:
             return

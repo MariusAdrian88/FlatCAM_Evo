@@ -1,5 +1,5 @@
 # #################################################################################################
-# Needs Python 3.10 or newer
+# Needs Python 3.11 or newer
 # #################################################################################################
 
 
@@ -40,6 +40,8 @@ pypdfium2>=5.15.0
 # images: the Image import, tracing, QR codes and the DPI of the exported PNG files
 Pillow>=9.1
 pyserial>=3.4
+# USB HID of the E-Cut controller (Sender); the import is guarded: without it only the E-Cut USB link is missing
+hidapi==0.15.0
 # pikepdf>=2.0  # Optional - for enhanced PDF support. Set pdf_python_parser=false in defaults.py to enable.
 
 # PyOpenGL 3.x reads ctypes.__version__, deprecated in Python 3.15; fixed upstream in 4.x.

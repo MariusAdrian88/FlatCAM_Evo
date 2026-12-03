@@ -586,6 +586,12 @@ def _check_manual_library_cutter(tool, tmp_path, units, library, dia, depth):
     assert float(target.tools[99]['tooldia']) == diameter
     assert unary_union(flat(target.tools[99]['solid_geometry'])).length == pytest.approx(4 + diameter, abs=1e-12)
 
+    # the Tools Database can add a tool while the panel is closed: its defaults follow the units of the project
+    tool.default_data['tools_cutout_margin'] = 12345.0
+    tool.app.options['tools_cutout_margin'] = 0.5
+    tool.units_changed()
+    assert tool.default_data['tools_cutout_margin'] == 0.5
+
 
 def _manual_target(tool, geometry, name='manual'):
     app = tool.test_app

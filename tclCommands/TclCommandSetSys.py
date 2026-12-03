@@ -1,3 +1,4 @@
+from appCommon.units_registry import CONVERTED_KINDS, kind_of
 from appHandlers.appUnits import convert_project_units
 from defaults import is_project_key
 from tclCommands.TclCommand import TclCommand
@@ -69,7 +70,13 @@ class TclCommandSetSys(TclCommand):
                 if isinstance(current, bool):
                     value = TclCommand.parse_bool(value)
                 elif isinstance(current, int):
-                    value = int(value)
+                    # A length with an integer default (2) takes a decimal text.
+                    if kind_of(param, self.app.options) in CONVERTED_KINDS:
+                        value = float(value)
+                        if not math.isfinite(value):
+                            raise ValueError('Expected a finite number')
+                    else:
+                        value = int(value)
                 elif isinstance(current, float):
                     value = float(value)
                     if not math.isfinite(value):

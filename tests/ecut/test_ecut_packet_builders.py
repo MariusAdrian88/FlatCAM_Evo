@@ -73,7 +73,7 @@ def test_target_packets_use_low_word_first_for_both_axis_groups(opcode, axis_cod
     assert packet[64] == 0
 
 
-@pytest.mark.parametrize('builder,args', [
+MALFORMED_BUILDER_ARGS = [
     ('build_axis_config_packet', ([800] * 5, 100, 64, [0] * 6)),
     ('build_axis_config_packet', ([800] * 6, -1, 64, [0] * 6)),
     ('build_axis_config_packet', ([800] * 6, 100, 3, [0] * 6)),
@@ -93,7 +93,10 @@ def test_target_packets_use_low_word_first_for_both_axis_groups(opcode, axis_cod
     ('build_target_packet', (0xae, [9223372036854775808] * 6, 7, 0)),
     ('build_target_packet', (0xae, [0] * 6, -1, 0)),
     ('build_target_packet', (0xae, [0] * 6, 7, 4294967296)),
-])
-def test_builders_refuse_malformed_or_out_of_range_values(builder, args):
-    with pytest.raises(ValueError):
-        getattr(p, builder)(*args)
+]
+
+
+def test_builders_refuse_malformed_or_out_of_range_values(subtests):
+    for builder, args in MALFORMED_BUILDER_ARGS:
+        with subtests.test(builder=builder, args=args), pytest.raises(ValueError):
+            getattr(p, builder)(*args)

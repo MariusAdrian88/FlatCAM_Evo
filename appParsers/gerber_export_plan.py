@@ -174,6 +174,25 @@ def compose(images):
     return result
 
 
+def _records_are_target(images, target):
+    """
+    True if the records are dark only and their polygons are exactly the polygons of the target. The target is
+    disjoint (see ``Gerber.region_export_polygons``), so the records make the target and the compare of the image with
+    the target (2 slow boolean operations) can only find nothing. That is the case of a PDF layer.
+
+    :param images:  list of (geometry, True for a clear object)
+    :param target:  list of valid disjoint Polygons
+    """
+    if any(is_clear for _geometry, is_clear in images):
+        return False
+    parts = valid_polygons([geometry for geometry, _is_clear in images])
+    if len(parts) != len(target):
+        return False
+    # normalized: the same ring can start at another vertex in the records and in solid_geometry
+    return sorted(shapely.to_wkb(shapely.normalize(np.array(parts, dtype=object))).tolist()) == \
+        sorted(shapely.to_wkb(shapely.normalize(np.array(target, dtype=object))).tolist())
+
+
 def _not_noise(parts, width):
     """The parts that are wider than 2 x width (a thinner part is numeric noise)."""
     if not parts:
@@ -325,16 +344,17 @@ def build_export_plan(obj, first_block_code=None):
     # an object without solid_geometry (a stand-in that holds only the apertures) has no copper to compare with:
     # its records are the image
     if not trusted and getattr(obj, 'solid_geometry', None) is not None:
-        made = compose(images)
         target = Gerber.region_export_polygons(obj)
+        same = _records_are_target(images, target)
+        made = [] if same else compose(images)
         units = str(getattr(obj, 'units', 'MM') or 'MM').upper()
         width = NOISE_WIDTH_MM if units == 'MM' else NOISE_WIDTH_MM / 25.4
         # The written flashes and tracks are made again by the reader with its own circle steps: a patch the size of
         # the difference would leave slivers at its edges. A patch is grown, then cut with the target: a clear patch
         # minus the target never erases copper of solid_geometry, a dark patch inside the target never adds copper.
         grow = PATCH_GROW_MM if units == 'MM' else PATCH_GROW_MM / 25.4
-        extra = _not_noise(boolean(made, target, 'difference'), width)
-        missing = _not_noise(boolean(target, made, 'difference'), width)
+        extra = [] if same else _not_noise(boolean(made, target, 'difference'), width)
+        missing = [] if same else _not_noise(boolean(target, made, 'difference'), width)
         if extra:
             extra = _not_noise(clip_to(valid_polygons(shapely.buffer(np.array(extra, dtype=object), grow,
                                                                      join_style='mitre')), target, inside=False),

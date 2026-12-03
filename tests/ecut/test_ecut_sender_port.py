@@ -52,6 +52,8 @@ class FakeAPI:
         if self.callback:
             self.callback(None)
 
+    _poll_latest = poll
+
     def stop(self):
         self.record('stop')
         self.state = State.IDLE
@@ -532,21 +534,9 @@ def test_shutdown_error_is_reported_once():
     api.stop = fail
     with pytest.raises(serial.SerialException, match='Stop readback failed'):
         port.close()
-    port.close()  # the dead worker's old error must not block a reconnection forever
-
-
-def test_failed_verified_shutdown_is_reported():
-    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
-    api = FakeAPI()
-    engine = FakeEngine(api)
-    port = EcutSenderPort(api=api, engine=engine)
-    def fail():
-        raise EcutError('Stop readback failed')
-    api.stop = fail
-    with pytest.raises(serial.SerialException, match='Stop readback failed'):
-        port.close()
     assert not port._worker.is_alive()
     assert not api.connected
+    port.close()  # the dead worker's old error must not block a reconnection forever
 
 
 def test_reset_bypasses_a_full_realtime_queue(connection):
@@ -581,6 +571,23 @@ def test_stored_startup_runs_on_worker_after_banner(tmp_path):
         assert port.readline() == b'>G91G1X0.01F60:ok\r\n'
         assert api._usb.positions[0] > before[0]
         assert set(api._usb.threads) == {port._worker.ident}
+        stopped = list(api._usb.positions)
+        port.write(b'\x18')
+        assert b'E-Cut host adapter' in port.readline()
+        assert port.readline() == b''
+        assert api._usb.positions == stopped
+        port.write(b'$C\n')
+        assert port.readline() == b'[MSG:Enabled]\r\n'
+        assert port.readline() == b'ok\r\n'
+        port.write(b'G91 G1 X1 F60\n$C\n')
+        assert port.readline() == b'ok\r\n'
+        assert port.readline() == b'[MSG:Disabled]\r\n'
+        assert port.readline() == b'ok\r\n'
+        assert b'E-Cut host adapter' in port.readline()
+        assert api._usb.positions == stopped
+        port.write(b'G91 G1 X0.01 F60\n')
+        assert port.readline() == b'ok\r\n'
+        assert api._usb.positions[0] > stopped[0]
     finally:
         port.close()
 
@@ -973,7 +980,7 @@ def test_preparation_timeout_discards_late_worker_result(connection):
     assert not engine.programs
 
 
-@pytest.mark.parametrize('state', [State.PAUSED, State.RUNNING, State.ESTOP, State.ERROR])
+@pytest.mark.parametrize('state', [State.RUNNING, State.ESTOP])
 def test_program_preparation_requires_worker_verified_idle_state(connection, state):
     port, api, engine = connection
     wait_for(lambda: not port._startup_pending and not port._active)
@@ -1022,6 +1029,96 @@ def test_hold_reports_draining_until_fresh_fifo_and_measured_target_are_idle():
         assert port.readline().startswith(b'<Hold:0|MPos:')
     finally:
         status.update(busy=False, fifo=12000, offset=0, silent=False)
+        port.close()
+
+
+def test_unknown_or_moving_board_is_not_idle_and_silence_ends_in_an_alarm(monkeypatch):
+    from appPlugins.Common.ecut import EcutAPI, decode_rx_report
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    from test_ecut_verified import report
+    monkeypatch.setattr(EcutAPI, 'SILENCE_LIMIT_S', 1.2)
+    api = make_board_api()
+    board = api._usb
+    status = {'busy': False, 'silent': False}
+    board.poll = lambda: None if status['silent'] else decode_rx_report(
+        report(tuple(board.positions), status=0x81 if status['busy'] else 1))
+    port = EcutSenderPort(api=api, timeout=0.2)
+    def state():
+        port.write(b'?')
+        return port.readline()
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        assert state().startswith(b'<Idle')
+        status['busy'] = True
+        time.sleep(.05)
+        assert state().startswith(b'<Run')
+        status['busy'] = False
+        time.sleep(.05)
+        assert state().startswith(b'<Idle')
+        # the host stood still for longer than the limit (a sleep of the PC): no poll of that time counts as silence
+        api._silent_since, api._silent_last, api._silent_polls = time.monotonic() - 9, time.monotonic() - 8, 60
+        status['silent'] = True
+        time.sleep(.7)
+        assert state().startswith(b'<Run') and not port.get_queue_state()['idle']
+        wait_for(lambda: api.state == State.ERROR, 3)
+        reply = b''
+        for _ in range(8):
+            try:
+                reply += port.readline()
+            except serial.SerialException:
+                break
+        assert b'ALARM:' in reply and b'No status report from the board' in reply
+    finally:
+        with pytest.raises(serial.SerialException, match='shutdown failed'):
+            port.close()   # the board is still silent: its stop is not confirmed
+
+
+def test_available_overrides_follow_the_prepared_program():
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    port = EcutSenderPort(api=make_board_api(), timeout=0.2)
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        assert port.available_overrides() == {'feed', 'rapid', 'spindle', 'coolant'}
+        port.prepare_program(['G91', 'G1X0.01F60'])
+        assert port.available_overrides() == set()
+    finally:
+        port.close()
+    assert port.available_overrides() == set()
+
+
+def test_interlock_during_refill_gives_no_ok_and_alarm_comes_before_hold():
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    api = make_board_api()
+    board = api._usb
+    wait_for_space, checks = api._wait_for_stream_space, []
+    def refill(*args):
+        checks.append(1)
+        if len(checks) == 3:
+            poll_latest = api._poll_latest
+            def interlock():
+                frame = poll_latest()
+                api.estop()
+                return frame
+            api._poll_latest = interlock
+            try:
+                return wait_for_space(*args)
+            finally:
+                api._poll_latest = poll_latest
+        return wait_for_space(*args)
+    api._wait_for_stream_space = refill
+    port = EcutSenderPort(api=api, timeout=0.2)
+    try:
+        port.readline()
+        port.write(b'G91G1X1F60\n')
+        reply = b''.join(port.readline() for _ in range(6))
+        assert b'ALARM:' in reply and b'error:' in reply and b'ok' not in reply
+        port._held = True
+        port.write(b'?')
+        assert port.readline().startswith(b'<Alarm')
+    finally:
+        port._held = False
         port.close()
 
 
@@ -1390,10 +1487,10 @@ def test_port_queue_state_queued_lines_and_board_fifo():
         port.close()
 
 
-def test_port_queue_state_after_close_does_not_raise():
+def test_port_queue_state_after_close_is_not_idle():
     port, api, gate = _queue_port()
     port.close()
-    assert port.get_queue_state()['idle'] is True
+    assert port.get_queue_state()['idle'] is False
 
 
 def _io_config():

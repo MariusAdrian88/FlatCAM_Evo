@@ -44,6 +44,22 @@ def test_drawing_tolerance_preserves_physical_length(no_shape_collection, subtes
             app.app_units = plot_units
             assert obj.drawing_tolerance == pytest.approx(0.001 if plot_units == 'IN' else 0.0254)
 
+    # The form shows a stored number at 4 decimals: read_form() keeps the stored number, but writes a changed field.
+    from appGUI.GUIElements import FCDoubleSpinner
+    app = make_app_0b()
+    obj = ScriptObject('script', app)
+    obj.obj_options = {'bboxmargin': 0.5 / 25.4, 'bboxrounded': True}
+    spinner = FCDoubleSpinner()
+    spinner.set_precision(4)
+    spinner.setRange(-100, 100)
+    spinner.setValue(0.5 / 25.4)
+    obj.form_fields = {'bboxmargin': spinner}
+    obj.read_form()
+    assert obj.obj_options['bboxmargin'] == 0.5 / 25.4
+    spinner.setValue(0.0198)
+    obj.read_form()
+    assert obj.obj_options['bboxmargin'] == pytest.approx(0.0198)
+
 
 def test_blank_geometry_factory_accepts_a_diameter_list(no_shape_collection):
     from appObjects.AppObject import AppObject

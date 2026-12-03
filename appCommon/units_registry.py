@@ -238,6 +238,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_dist_text_size': 'none',
     'tools_drill_area_overz': 'length',
     'tools_drill_array_columns': 'none',
+    'tools_drill_array_pitch': 'point',
     'tools_drill_array_rows': 'none',
     'tools_drill_cutz': 'length',
     'tools_drill_depthperpass': 'length',
@@ -248,7 +249,9 @@ UNIT_KINDS: dict[str, str] = {
     'tools_drill_feedrate_probe': 'feedrate',
     'tools_drill_feedrate_rapid': 'feedrate',
     'tools_drill_feedrate_z': 'feedrate',
+    'tools_drill_job_offset_xy': 'point',
     'tools_drill_laser_on': 'none',
+    'tools_drill_mirror_point': 'point',
     'tools_drill_min_power': 'none',
     'tools_drill_offset': 'length',
     'tools_drill_peck_depth': 'length',
@@ -259,6 +262,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_drill_spot_cutz': 'length',
     'tools_drill_spot_dia': 'length',
     'tools_drill_spot_feedrate_z': 'feedrate',
+    'tools_drill_startz': 'length',
     'tools_drill_toolchangexy': 'point',
     'tools_drill_toolchangez': 'length',
     'tools_drill_travelz': 'length',
@@ -301,6 +305,13 @@ UNIT_KINDS: dict[str, str] = {
     'tools_grbl_baudrate': 'fixed',
     'tools_grbl_connection': 'fixed',
     'tools_grbl_console_history': 'fixed',
+    'tools_grbl_edge_distance': 'fixed',
+    'tools_grbl_edge_feed': 'fixed',
+    'tools_grbl_edge_pulloff': 'fixed',
+    'tools_grbl_edge_travelz': 'fixed',
+    'tools_grbl_edge_units': 'fixed',
+    'tools_grbl_keyboard_jog': 'fixed',
+    'tools_grbl_spindle_rpm': 'fixed',
     'tools_grbl_console_visible': 'fixed',
     'tools_grbl_controller': 'fixed',
     'tools_grbl_jog_fr': 'fixed',
@@ -375,6 +386,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_mill_probe_plate': 'length',
     'tools_mill_search_time': 'none',
     'tools_mill_spindlespeed': 'none',
+    'tools_mill_startz': 'length',
     'tools_mill_tool_shape': 'none',
     'tools_mill_toolchangexy': 'point',
     'tools_mill_toolchangez': 'length',
@@ -424,7 +436,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_panelize_spacing_rows': 'length',
     'tools_photocarve_allowance': 'length',
     'tools_photocarve_angle': 'none',
-    'tools_photocarve_blur': 'none',
+    'tools_photocarve_blur': 'length',
     'tools_photocarve_brightness': 'none',
     'tools_photocarve_contrast': 'none',
     'tools_photocarve_frame': 'length',
@@ -441,7 +453,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_photocarve_rough_angle': 'none',
     'tools_photocarve_rough_dia': 'length',
     'tools_photocarve_rough_tip': 'length',
-    'tools_photocarve_sharpen': 'none',
+    'tools_photocarve_sharpen': 'length',
     'tools_photocarve_sim_res': 'length',
     'tools_photocarve_sim_thickness': 'length',
     'tools_photocarve_spacing': 'length',
@@ -537,6 +549,17 @@ def kind_of(key: str, options: Mapping) -> str:
     return kind
 
 
+def object_option_kind(key: str, options: Mapping, object_kind: str) -> str:
+    """Kind of a key of an object option store.
+
+    The object stores the application options of its kind without the prefix ('gerber_bboxmargin' is
+    'bboxmargin'): the key as it is first, then the key with the prefix of the object kind."""
+    kind = kind_of(key, options)
+    if kind == 'none':
+        kind = kind_of(f'{object_kind}_{key}', options)
+    return kind
+
+
 def normalize_units(value):
     """Return 'MM' or 'IN' for a units value, or None if the value is not a valid unit."""
     if not isinstance(value, str):
@@ -557,23 +580,44 @@ def unit_factor(from_units, to_units) -> float | None:
 
 
 def _convert_string(kind, value, factor):
+    """The converted text, or None when the text is not a valid literal of the kind."""
     # Validate the whole literal before replacing any numbers. Keep all spacing and delimiters.
     body = value.strip()
     wrapped = body.startswith(('(', '['))
     if wrapped:
         if not body.endswith(')' if body[0] == '(' else ']'):
-            return value
+            return None
         body = body[1:-1]
     parts = body.split(',')
     if wrapped and len(parts) > 1 and not parts[-1].strip():
         parts.pop()  # a trailing comma is legal inside a tuple or list literal
     if (kind == 'point' and len(parts) != 2) or not all(_NUMBER.fullmatch(part.strip()) for part in parts):
-        return value
+        return None
     numbers = [float(part) * factor for part in parts]
     if not all(map(math.isfinite, numbers)):
-        return value
+        return None
     replacements = iter(numbers)
-    return _NUMBER.sub(lambda match: repr(next(replacements)), value)
+
+    def token(match):
+        old = match.group()
+        converted = next(replacements)  # every token takes its number, a zero too
+        # A zero keeps its own text ('0.0' stays '0.0').
+        if not float(old):
+            return old
+        text = number_text(converted)
+        # A token written with a point keeps one ('1.0' comes back as '1.0', not '1').
+        return text + '.0' if '.' in old and text.lstrip('+-').isdigit() else text
+
+    return _NUMBER.sub(token, value)
+
+
+def number_text(number):
+    """Text of a converted number, the same after a round trip MM -> IN -> MM.
+
+    12 significant digits when they hold the number to 1e-14 (0.49999999999999994 is written as 0.5),
+    else the exact text of the float, so the text is the exact product."""
+    short = format(number, '.12g')
+    return short if abs(float(short) - number) <= 1e-14 * abs(number) else repr(number)
 
 
 def _is_number(value) -> TypeGuard[int | float]:
@@ -586,7 +630,8 @@ def convert_value(kind: str, value, factor: float):
         return value * (factor ** 2 if kind == 'area' else factor)
     if kind in ('length_list', 'point'):
         if isinstance(value, str):
-            return _convert_string(kind, value, factor)
+            result = _convert_string(kind, value, factor)
+            return value if result is None else result
         if isinstance(value, (list, tuple)) and value and all(map(_is_number, value)):
             if kind == 'length_list' or len(value) == 2:
                 return type(value)(item * factor for item in value)
@@ -597,24 +642,30 @@ def convert_value(kind: str, value, factor: float):
 
 def convert_dimension(key, kind, value, factor):
     """Scale a recognized object dimension, rejecting malformed values instead of keeping them."""
-    if value is None or (kind == 'point' and isinstance(value, str) and value == ''):
+    # None, 'None', blank text and an empty list are "unset": the generators skip them, so they stay as they are.
+    if value is None or (isinstance(value, (list, tuple)) and not value):
         return value
-    if kind == 'length' and key in ('tools_mill_startz', 'tools_drill_startz') and value == '':
-        return value
-    if kind == 'point':
-        # The G-code generators treat these empty positions as unset.
-        if key in ('tools_mill_toolchangexy', 'tools_mill_endxy', 'tools_drill_toolchangexy', 'tools_drill_endxy'):
-            if isinstance(value, (list, tuple)) and not value:
-                return value
-            if isinstance(value, str) and not re.sub(r'[()\[\]]', '', value):
-                return value
-        # Match DrillingGen.parse_xy's blank check without normalizing the stored text.
-        if isinstance(value, str) and key in (
-            'tools_drill_toolchangexy', 'tools_drill_endxy', 'tools_drill_job_offset_xy',
-            'tools_drill_mirror_point', 'tools_drill_array_pitch',
-        ) and not re.sub(r'[()\[\]]', '', value).strip():
+    if isinstance(value, str):
+        text = value.strip()
+        if text in ('', 'None'):
             return value
+        if kind in ('point', 'length_list') and not re.sub(r'[()\[\]]', '', text).strip():
+            return value
+        if kind in ('length', 'feedrate', 'area'):
+            # A number stored as text converts and stays text; any other text is refused below.
+            result = _convert_string('length', value, factor ** 2 if kind == 'area' else factor) \
+                if _NUMBER.fullmatch(text) else None
+            if result is not None:
+                return result
+            raise ValueError(f'Invalid {kind} for {key}: {value!r}')
+        if kind in ('point', 'length_list'):
+            # Decide from the parse, not from object identity: a converted zero text can be the same object.
+            result = _convert_string(kind, value, factor)
+            if result is not None:
+                return result
+            raise ValueError(f'Invalid {kind} for {key}: {value!r}')
     result = convert_value(kind, value, factor)
+    # Numbers and sequences always come back as new objects when they were valid.
     if result is not value:
         parts = result if isinstance(result, (tuple, list)) else (result,)
         if all(isinstance(part, str) or math.isfinite(part) for part in parts):

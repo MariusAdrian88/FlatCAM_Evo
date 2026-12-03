@@ -125,15 +125,18 @@ def test_save_rejects_whole_candidate_before_usb_or_file(tmp_path, mutation):
     assert not engine.settings_path.exists()
 
 
-def test_calibration_preserves_parser_and_offsets_uses_applied_profile(tmp_path):
+@pytest.mark.parametrize('axis,unit', [(0, 'mm'), (3, 'deg')])
+def test_calibration_preserves_parser_and_offsets_uses_applied_profile(tmp_path, axis, unit):
     engine, api = motion_engine(tmp_path)
+    api.config.axes[axis].enabled = True
+    api.push_config()
     engine.execute_line('G20 G91 G93')
     engine.execute_line('G10 L2 P2 X4')
     parser = copy.deepcopy(engine._parser)
-    result = engine.calibration_move(0, 1, 60, engine.get_motion_settings()['revision'])
-    assert result['distance_mm'] == 1
+    result = engine.calibration_move(axis, distance=1, feed=60, revision=engine.get_motion_settings()['revision'])
+    assert result['distance'] == 1 and result['units'] == unit
     assert len(result['position_mm']) == 6
-    assert result['position_mm'][0] == pytest.approx(1, abs=.005)
+    assert result['position_mm'][axis] == pytest.approx(1, abs=.005)
     parser.position = engine._parser.position
     assert engine._parser == parser
     assert engine._wcs[1][0] == 101.6

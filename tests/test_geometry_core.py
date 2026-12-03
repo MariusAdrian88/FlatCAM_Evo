@@ -498,7 +498,7 @@ def _check_geometry_unit_conversion(exact):
                      'cutz': -1.0, 'extra': {'preserve': [1]}}, 'custom': {'uid': 1}},
         2: {'tooldia': 3.0, 'solid_geometry': [Point(50.8, 25.4)],
             'data': {'tools_mill_cutz': -2.54, 'tools_mill_vtipangle': 60,
-                     'tools_mill_endxy': None, 'tools_mill_toolchangexy': '(50.8, 25.4)'},
+                     'tools_mill_endxy': '0.0, 0.0', 'tools_mill_toolchangexy': '(50.8, 25.4)'},
             'custom': {'uid': 2}},
     }
     original = deepcopy(geo.tools)
@@ -519,8 +519,9 @@ def _check_geometry_unit_conversion(exact):
     assert first['tools_mill_startz'] is None and first['tools_mill_toolchangexy'] == ''
     assert [float(v) for v in first['tools_mill_endxy'].split(',')] == pytest.approx([1, 2])
     assert second['tools_mill_cutz'] == pytest.approx(-0.1)
-    assert second['tools_mill_vtipangle'] == 60 and second['tools_mill_endxy'] is None
-    assert [float(v) for v in second['tools_mill_toolchangexy'].split(',')] == pytest.approx([2, 1])
+    # a zero keeps its text, as in the registry
+    assert second['tools_mill_vtipangle'] == 60 and second['tools_mill_endxy'] == '0.0, 0.0'
+    assert [float(v) for v in second['tools_mill_toolchangexy'].strip('()').split(',')] == pytest.approx([2, 1])
     assert geo.tools[1]['custom'] == {'uid': 1} and geo.tools[2]['custom'] == {'uid': 2}
     first['extra']['preserve'].append(2)
     assert original[1]['data']['extra']['preserve'] == [1]
@@ -548,6 +549,39 @@ def test_geometry_exact_unit_conversion_scales_registry_lengths_and_lists():
     # The registry path and the legacy names must not both scale the same value.
     assert data['tools_mill_feedrate'] == pytest.approx(10.0)
 
+    # The 5 keys that were missing from the registry, the stored defaults and the units label follow too.
+    geo.units = 'MM'
+    data = geo.tools[1]['data']
+    geo.obj_options.update({'tools_drill_job_offset_xy': '10, 10', 'tools_mill_startz': 5.0, 'seg_x': 2.54,
+                            'tools_solderpaste_tools': '1.0, 0.3', 'tools_transform_ref_point': '0.0, 0.0'})
+    geo.default_data = {'tools_mill_cutz': -2.4, 'tools_drill_array_pitch': '2.54, 5.08'}
+    data.update({'tools_mill_startz': 5.0, 'tools_drill_startz': 4.0, 'tools_drill_mirror_point': (25.4, 50.8),
+                 'units': 'MM', 'tools_mill_cutz': '-1.7', 'tools_mill_depthperpass': ' ',
+                 'tools_mill_toolchangexy': [], 'tools_mill_endz': 'None'})
+    assert geo.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
+    assert geo.obj_options['tools_mill_startz'] == pytest.approx(5.0 / 25.4)
+    assert geo.obj_options['seg_x'] == pytest.approx(0.1)
+    assert geo.obj_options['tools_drill_job_offset_xy'] == repr(10 * (1 / 25.4)) + ', ' + repr(10 * (1 / 25.4))
+    assert geo.default_data['tools_mill_cutz'] == pytest.approx(-2.4 / 25.4)
+    data = geo.tools[1]['data']
+    assert data['tools_mill_startz'] == pytest.approx(5.0 / 25.4)
+    assert data['tools_drill_startz'] == pytest.approx(4.0 / 25.4)
+    assert data['tools_drill_mirror_point'] == pytest.approx((1.0, 2.0))
+    assert data['units'] == 'IN'
+    assert data['tools_mill_cutz'] == repr(-1.7 * (1 / 25.4))    # a number stored as text stays text
+    assert (data['tools_mill_depthperpass'], data['tools_mill_toolchangexy'], data['tools_mill_endz']) == \
+        (' ', [], 'None')
+    assert geo.convert_units('MM', exact=True) == pytest.approx(25.4)
+    assert geo.tools[1]['data']['tools_mill_cutz'] == '-1.7'
+    # A non-zero integer token gets '.0' after the round trip; a token with a point and a zero text are identical.
+    assert geo.obj_options['tools_drill_job_offset_xy'] == '10.0, 10.0'
+    assert geo.default_data['tools_drill_array_pitch'] == '2.54, 5.08'
+    assert geo.obj_options['tools_solderpaste_tools'] == '1.0, 0.3'
+    assert geo.obj_options['tools_transform_ref_point'] == '0.0, 0.0'
+    geo.tools[1]['data']['tools_mill_cutz'] = 'abc'
+    refusal = geo.convert_units('IN', exact=True)
+    assert refusal == 'fail' and 'board' in refusal.reason and 'tools_mill_cutz' in refusal.reason
+
 
 def test_geometry_exact_unit_conversion_scales_registered_points_once():
     from ast import literal_eval
@@ -568,7 +602,7 @@ def test_geometry_exact_unit_conversion_scales_registered_points_once():
     assert isinstance(point, tuple) and point == pytest.approx((2, 1))
     point = literal_eval(tool['data']['tools_solderpaste_xy_toolchange'])
     assert isinstance(point, list) and point == pytest.approx([1, -2])
-    assert tool['data']['tools_mill_endxy'] == '2.0, -1.0'
+    assert tool['data']['tools_mill_endxy'] == '2, -1'
 
 
 def test_gerber_exact_unit_conversion_scales_object_local_margins():
@@ -586,6 +620,20 @@ def test_gerber_exact_unit_conversion_scales_object_local_margins():
     assert gerber.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
     assert gerber.obj_options['bboxmargin'] == pytest.approx(0.1)
     assert gerber.obj_options['noncoppermargin'] == pytest.approx(0.05)
+
+    # The tools_* copies and the keys with a stripped prefix follow, once.
+    gerber.units = 'MM'
+    gerber.obj_options.update({'tools_mill_cutz': -2.4, 'tools_iso_tooldia': '0.1', 'editor_lin_pitch': 2.54,
+                               'tools_drill_job_offset_xy': '10, 10', 'tools_mill_endz': 'None',
+                               'tools_transform_ref_point': '0.0, 0.0'})
+    assert gerber.convert_units('IN', exact=True) == pytest.approx(1 / 25.4)
+    assert gerber.obj_options['tools_mill_cutz'] == pytest.approx(-2.4 / 25.4)
+    assert gerber.obj_options['editor_lin_pitch'] == pytest.approx(0.1)
+    assert gerber.obj_options['tools_mill_endz'] == 'None'
+    assert gerber.convert_units('MM', exact=True) == pytest.approx(25.4)
+    assert gerber.obj_options['tools_iso_tooldia'] == '0.1'
+    assert gerber.obj_options['tools_drill_job_offset_xy'] == '10.0, 10.0'
+    assert gerber.obj_options['tools_transform_ref_point'] == '0.0, 0.0'
 
 
 def test_geometry_object_shows_in_place_changes_of_tool_shapes():
@@ -771,9 +819,13 @@ def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mod
     obj.obj_options['tools_drill_endz'] = 2.54
     blanks = {'tools_drill_endxy': '', 'tools_drill_mirror_point': '  ', 'tools_drill_array_pitch': '[ ]'}
     obj.obj_options.update(blanks)
+    # The object options carry the application keys without their 'excellon_' prefix.
+    obj.obj_options.update({'drill_tooldia': 0.8, 'slot_tooldia': 1.8, 'tools_mill_startz': 5.0})
     obj.tools = {1: {'tooldia': 1.23456789, 'drills': [Point(25.4, 0)],
                      'slots': [(Point(0, 0), Point(50.8, 0))],
                      'data': {'tools_drill_cutz': -2.54, 'tools_drill_feedrate_z': 25.4,
+                              'tools_drill_travelz': '-1.7', 'tools_drill_toolchangez': 'None',
+                              'tools_drill_array_pitch': '10, 10', 'tools_drill_mirror_point': '0.0, 0.0',
                               'tools_drill_toolchangexy': (25.4, 50.8), 'tools_drill_dwelltime': 2,
                               'tools_drill_job_offset_xy': (50.8, 25.4), 'tools_drill_startz': 12.7}}}
     assert obj.convert_units('IN', exact=exact) != 'fail'
@@ -790,14 +842,25 @@ def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mod
     assert tool['data']['tools_drill_job_offset_xy'] == pytest.approx((50.8 * factor, 25.4 * factor))
     assert tool['data']['tools_drill_startz'] == pytest.approx(12.7 * factor)
     assert tool['data']['tools_drill_dwelltime'] == 2
+    assert obj.obj_options['drill_tooldia'] == pytest.approx(0.8 * factor)
+    assert obj.obj_options['slot_tooldia'] == pytest.approx(1.8 * factor)
+    assert obj.obj_options['tools_mill_startz'] == pytest.approx(5.0 * factor)
+    assert tool['data']['tools_drill_toolchangez'] == 'None'
     if exact:
+        # A number stored as text stays text; text lists do not drift.
+        assert tool['data']['tools_drill_travelz'] == repr(-1.7 * (1 / 25.4))
+        assert tool['data']['tools_drill_array_pitch'] == ', '.join([repr(10 * (1 / 25.4))] * 2)
         assert {key: obj.obj_options[key] for key in blanks} == blanks
         assert obj.convert_units('MM', exact=True) != 'fail'
         assert obj.units == 'MM'
         assert obj.obj_options['tools_drill_endz'] == pytest.approx(2.54)
+        assert tool['data']['tools_drill_travelz'] == '-1.7'
+        assert tool['data']['tools_drill_array_pitch'] == '10.0, 10.0'
+        assert tool['data']['tools_drill_mirror_point'] == '0.0, 0.0'
         assert {key: obj.obj_options[key] for key in blanks} == blanks
         tool['data']['tools_drill_toolchangexy'] = '1,2,3'
-        assert obj.convert_units('IN', exact=True) == 'fail'
+        refusal = obj.convert_units('IN', exact=True)
+        assert refusal == 'fail' and 'holes' in refusal.reason and 'tools_drill_toolchangexy' in refusal.reason
 
         for key, value in [('toolchangexy', '()'), ('endxy', []), ('startz', ''), ('tools_drill_startz', '')]:
             with subtests.test(key=key):
@@ -861,7 +924,7 @@ def test_cncjob_unit_conversion_rejects_malformed_dimensions_only_in_exact_mode(
             assert job.tools[1]['data']['tools_mill_startz'] == ''
             assert job.tools[1]['data']['tools_mill_cutz'] == pytest.approx(depth)
 
-    for key, value in [('tools_mill_cutz', ''), ('tools_mill_tooldia', ''),
+    for key, value in [('tools_mill_cutz', 'bad'), ('tools_mill_tooldia', 'bad'),
                        ('tools_mill_startz', 'bad'), ('tools_drill_endxy', 'bad')]:
         with subtests.test(key=key, value=value):
             job.tools[1]['data'] = {key: value}

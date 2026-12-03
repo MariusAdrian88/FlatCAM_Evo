@@ -15,6 +15,12 @@ class ISEL_CNC(PreProc):
     coordinate_format = "%.*f"
     feedrate_format = '%.*f'
 
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # G70/G71 select the units; the numbers follow the standard rule (the start code writes them as they are)
+        from appParsers.ParseGCode import convert_gcode_units
+        return convert_gcode_units(text, factor, to_units, decimals, feed_decimals, state, expressions=expressions,
+                                   unit_codes=(70, 71))
+
     def start_code(self, p):
         units = ' ' + str(p['units']).lower()
         coords_xy = p['xy_toolchange']

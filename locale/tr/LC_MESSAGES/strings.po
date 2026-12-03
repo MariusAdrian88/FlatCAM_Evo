@@ -42988,3 +42988,39 @@ msgstr "Bağımsız değişkenlerde Geometri adı yok. Bir ad girip tekrar deney
 
 #~ msgid "Alt+5"
 #~ msgstr "Alt+5"
+
+msgid ""
+"Physical connections are disabled in this build. Select a virtual "
+"controller."
+msgstr ""
+"Bu derlemede fiziksel bağlantılar devre dışıdır. Sanal bir denetleyici "
+"seçin."
+
+msgid "Open in G-code Sender"
+msgstr "G kodu göndericisinde aç"
+
+msgid "Virtual GRBL"
+msgstr "Sanal GRBL"
+
+msgid "Virtual grblHAL"
+msgstr "Sanal grblHAL"
+
+msgid "Virtual E-Cut"
+msgstr "Sanal E-Cut"
+
+msgid "Experimental E-Cut connection"
+msgstr "Deneysel E-Cut bağlantısı"
+
+msgid ""
+"Bench use only: this backend targets SH-9001 firmware 2.4.8.288. VID/PID "
+"and status reports do not establish the model or firmware version. Have you "
+"independently verified this board and firmware, isolated the machine, and "
+"provided a physical emergency stop? Connecting writes the board "
+"configuration."
+msgstr ""
+"Yalnızca test tezgâhında kullanım içindir: bu arka uç, 2.4.8.288 ürün "
+"yazılımına sahip SH-9001 için tasarlanmıştır. VID/PID ve durum raporları, "
+"modeli veya ürün yazılımı sürümünü doğrulamaz. Bu kartı ve ürün yazılımını "
+"bağımsız olarak doğruladınız mı, makineyi yalıttınız mı ve fiziksel bir "
+"acil durdurma sağladınız mı? Bağlantı kurulurken kart yapılandırması "
+"yazılır."

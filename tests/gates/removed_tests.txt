@@ -5875,3 +5875,184 @@ tests/test_gerber_export.py::test_native_writer_mixed_follows_keep_exact_command
 tests/test_gerber_export.py::test_native_writer_mixed_follows_keep_exact_commands[True-L-3]  # Zero suppression, fraction digits and attributes are independent branches; kept 4 cases cover each value of each.
 tests/test_gerber_export.py::test_native_writer_mixed_follows_keep_exact_commands[True-T-0]  # Zero suppression, fraction digits and attributes are independent branches; kept 4 cases cover each value of each.
 tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[deleted-True]  # Same panel reuse guard as the kept solid=False case (src.deleted).
+
+# 2026-12-03: parametrized cases folded into one test with subtests; each case is still checked.
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G0 X1 P4]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G1 X1 P2 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G2 I.05 P1000000000 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G2 X.1 Y0 R.05 P-1 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G2 X.1 Y0 R.05 P0 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[G2 X.1 Y0 R.05 P1.5 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G0 G1 X1 F100]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G0 X1 Q4]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G0 X1 X2]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G1 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G2 X1 R.1 F100]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G38.2 Z-1 F10]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects[M3 S6000 G90.1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_complete_block_has_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G1 X1 F60 P.01]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G61 G64]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G61 P.01]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G61.1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G64 P-.1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G64 P.01 G2 I.05 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G64 P.01 G2 I.05 P2 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G64 P.01 G4 P1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects[G64 P0]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_invalid_path_control_blocks_have_no_effects (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G0 X1 S-1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G1 X.1 F0]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G10 L2 P7 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G10 L3 P1 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G18 G2 X.1 I.1 J.2 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G2 X.1 Y.1 I0 J0 F60]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G43.1 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G49 G0 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G80 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[G93 G1 X1]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[M6]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[N10000001]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[T1.5]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged[T256]  # Case folded into tests/ecut/test_ecut_gcode_engine.py::test_rejected_blocks_leave_parser_and_usb_unchanged (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_axis_config_packet-args0]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_axis_config_packet-args1]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_axis_config_packet-args2]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_axis_config_packet-args3]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_axis_config_packet-args4]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_input_config_packet-args10]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_input_config_packet-args11]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_input_config_packet-args9]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_motion_limits_packet-args12]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_motion_limits_packet-args13]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_pin_config_packet-args5]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_pin_config_packet-args6]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_pin_config_packet-args7]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_pin_config_packet-args8]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_soft_limits_packet-args14]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_target_packet-args15]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_target_packet-args16]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_target_packet-args17]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values[build_target_packet-args18]  # Case folded into tests/ecut/test_ecut_packet_builders.py::test_builders_refuse_malformed_or_out_of_range_values (subtests).
+
+# 2026-12-03: owner-requested compaction of the G-code Sender and E-Cut tests.
+tests/test_camera_calibration.py::TestCameraPane::test_the_first_open_gives_the_pane_half_of_the_width_and_it_fills_it  # layout: splitter sizes; saved width persistence stays in test_the_resized_width_is_kept_for_the_next_open
+tests/test_camera_calibration.py::TestCameraPane::test_the_splitter_exists_only_while_the_pane_is_open  # widget parenting/layout; camera stop on close stays in test_closing_the_pane_while_detached_closes_its_window_and_stops_the_camera
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_sender_label_names_the_profile  # exact label text
+tests/test_gcode_sender_workflow.py::SenderPreviewWorkerTest::test_preparation_is_queued_and_worker_reads_no_widgets  # same queue/no-widget path as test_levelled_preview_uses_private_interpolation_state, which also checks the private state
+tests/test_grbl_console.py::TestDockedJogPage::test_a_normal_dock_height_has_no_scroll_bar_and_no_empty_space  # layout: scroll bar / empty space
+tests/test_grbl_console.py::TestDockedJogPage::test_a_second_set_tool_ui_leaves_one_camera_page  # page count after rebuild; rebuild is kept by test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock and test_unlock_result_is_handled_once_after_rebuilds
+tests/test_grbl_console.py::TestDockedJogPage::test_a_short_dock_scrolls_as_a_whole_and_a_tall_dock_grows_the_text  # layout: scrolling and growth
+tests/test_grbl_console.py::TestDockedJogPage::test_jog_buttons_have_distinct_spoken_directions  # accessible names (trivial getter)
+tests/test_grbl_console.py::TestDockedJogPage::test_jog_pad_is_visible_with_the_program_page_current  # layout: visibility of the jog block
+tests/test_grbl_console.py::TestDockedJogPage::test_normal_launch_shows_program_and_keeps_camera_usable  # layout/visibility; keyboard activation of a tab button moved into test_every_tab_button_selects_its_page
+tests/test_grbl_console.py::TestDockedJogPage::test_orientation_controls_show_only_while_the_camera_runs  # widget visibility only
+tests/test_grbl_console.py::TestDockedJogPage::test_overrides_page_is_in_the_dock_once  # tab order and parenting
+tests/test_grbl_console.py::TestDockedJogPage::test_plugin_cleanup_hides_the_dock  # 4-line dock visibility; cleanup runs in every tearDown and in test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock
+tests/test_grbl_console.py::TestDockedJogPage::test_plugin_tab_has_five_pages_and_the_configuration_table_is_not_in_the_dock  # page order and parenting; the enable of the Probing/Tool change/Config tabs without a connection is no longer asserted (open point, see md)
+tests/test_grbl_console.py::TestDockedJogPage::test_probing_page_holds_the_probing_controls  # parenting and frame visibility
+tests/test_grbl_console.py::TestDockedJogPage::test_rebuilt_sender_ui_replaces_the_dock_header  # parenting; covered by test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock
+tests/test_grbl_console.py::TestDockedJogPage::test_rebuilt_sender_ui_replaces_the_jog_block  # parenting; covered by test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock
+tests/test_grbl_console.py::TestDockedJogPage::test_the_command_entry_is_the_only_one_and_sits_in_the_console_page  # parenting; Send behavior kept as test_the_send_button_runs_the_typed_command_and_clears_the_entry (RENAMED)
+tests/test_grbl_console.py::TestDockedJogPage::test_zero_home_and_spindle_sit_in_the_dock_jog_block  # parenting/visibility
+tests/test_grbl_console.py::TestDockTabWrap::test_narrow_strip_elides_and_every_tab_stays_clickable  # layout (elide, RTL geometry); click selects page kept as test_every_tab_button_selects_its_page (RENAMED/reduced, adds Space key activation)
+tests/test_grbl_console.py::TestDockTabWrap::test_wrap_wide_narrow_wide_with_two_rows_at_most  # layout: tab strip rows
+tests/test_grbl_console.py::TestGrblConsole::test_click_selects_whole_line_and_progress_advances_selection  # click selection and progress selection are covered by test_ctrl_and_shift_selection_flash_all_selected_moves, test_progress_highlights_acknowledged_line_and_follow_can_be_disabled and test_errors_highlight_stream_rows_instead_of_source_line_numbers
+tests/test_grbl_console.py::TestGrblConsole::test_levelled_program_displays_transformed_lines  # display of job_lines is asserted by test_stream_loads_prepared_lines_before_worker_and_tracks_replies; levelled lines by test_edited_program_is_levelled
+tests/test_grbl_console.py::TestGrblConsole::test_program_and_console_tabs_keep_commands_and_log_separate  # tab titles and private gutter attribute
+tests/test_grbl_console.py::TestGrblConsole::test_show_console_selects_program_and_focuses_gcode  # focus/page selection only
+tests/test_grbl_frame.py::TestBoundFrameHook::test_probe_result_binds_the_frame  # weaker form of test_on_al_result_ready_passes_the_result (whole path, same hook)
+tests/test_grbl_job_control.py::TestAAxisRule::test_connect_read_takes_113_376_701_from_the_full_listing  # the same read is asserted by test_a_console_setting_of_the_rule_is_read_back and test_a_configuration_write_updates_the_rule_values
+tests/test_grbl_job_control.py::TestJobEstimate::test_a_word_gives_no_estimate  # line_seconds None for an A word is asserted in test_line_seconds
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_status_accessory_field  # parse of A:SF is exercised by the status tests of the spindle button and the protocol tests
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_typed_rpm_is_kept  # Qt spin box typing, not Sender behavior
+tests/test_grbl_sender_construct.py::TestBaudratePersists::test_added_rate_is_saved  # JOINED into test_selection_and_an_added_rate_are_saved (RENAMED, same setup)
+tests/test_grbl_sender_construct.py::TestBaudratePersists::test_selection_is_saved  # JOINED into test_selection_and_an_added_rate_are_saved (RENAMED, same setup)
+tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_reopen_after_cleanup_uses_new_canvas  # JOINED into test_cleanup_clears_visuals_and_closes_tab_once (same setup)
+tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_switching_notebook_pages_keeps_view_open  # JOINED into test_switching_notebook_pages_keeps_console_open_until_cleanup (same setup, adds the view/canvas assertions)
+tests/test_grbl_view3d.py::SenderView3dTest::test_set_toolpath  # color/dtype/shape asserted by test_chord_lines_are_grey and test_empty_toolpath_is_float32
+tests/test_grbl_view3d.py::SenderView3dTest::test_tool_position  # line moved into test_clear_twice (set_tool_position data)
+tests/test_grbl_console.py::TestDockTabWrap::test_every_tab_button_selects_its_page  # NEW name (reduced from test_narrow_strip_elides_and_every_tab_stays_clickable)
+tests/test_grbl_console.py::TestDockedJogPage::test_the_send_button_runs_the_typed_command_and_clears_the_entry  # NEW name (renamed from test_the_command_entry_is_the_only_one_and_sits_in_the_console_page)
+tests/test_grbl_sender_construct.py::TestBaudratePersists::test_selection_and_an_added_rate_are_saved  # NEW name (join of test_selection_is_saved + test_added_rate_is_saved)
+tests/ecut/test_ecut_capabilities.py::test_soft_limit_rejection_sends_no_motion_packets  # same run_gcode soft-limit refusal with no writes as test_later_soft_limit_failure_precedes_spindle_and_any_motion and test_soft_limit_failure_refuses_entire_path; mutation of check_soft_limit_move is caught there
+tests/ecut/test_ecut_controller.py::test_mpg_port_select_outside_the_wire_range_is_refused[1.5]  # 1.5 and None take the same type(port) is not int branch as '5' and True
+tests/ecut/test_ecut_controller.py::test_mpg_port_select_outside_the_wire_range_is_refused[None]  # 1.5 and None take the same type(port) is not int branch as '5' and True
+tests/ecut/test_ecut_controller.py::test_feed_changes_segment_count  # weaker form of test_record_travel_never_exceeds_feed_times_period (the per-record cap scales with the feed)
+tests/ecut/test_ecut_controller.py::test_packets_never_exceed_record_limit  # folded into test_long_move_is_not_clipped (same G1 X100 move, now also asserts the packet size); mutation per_packet=5 is caught there
+tests/ecut/test_ecut_dialog_home_labels.py::test_bed_size_zero_axis_is_skipped  # folded into test_bed_size_fills_limits_with_negative_z_and_checks_them (same dialog, second phase)
+tests/ecut/test_ecut_feed_hold.py::test_hold_or_override_during_acceleration_continues_the_speed[hold-50]  # grid 2x2 -> 2 (hold at 50, override at 150): the event sample is not a branch; ids renamed
+tests/ecut/test_ecut_feed_hold.py::test_hold_or_override_during_acceleration_continues_the_speed[hold-150]  # grid 2x2 -> 2 (hold at 50, override at 150): the event sample is not a branch; ids renamed
+tests/ecut/test_ecut_feed_hold.py::test_hold_or_override_during_acceleration_continues_the_speed[override-50]  # grid 2x2 -> 2 (hold at 50, override at 150): the event sample is not a branch; ids renamed
+tests/ecut/test_ecut_feed_hold.py::test_hold_or_override_during_acceleration_continues_the_speed[override-150]  # grid 2x2 -> 2 (hold at 50, override at 150): the event sample is not a branch; ids renamed
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program6-cannot parse]  # (open takes the same cannot-parse branch as the $ case
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[4.0]  # 4.0 and None take the same not-int branch as '3'; 10, -1, True, '3' kept
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[None]  # 4.0 and None take the same not-int branch as '3'; 10, -1, True, '3' kept
+tests/ecut/test_ecut_fixes.py::test_usb_send_checks_write_result[-1]  # -1 and 0 take the same written != len(report) branch as 10; 10 and None kept
+tests/ecut/test_ecut_fixes.py::test_usb_send_checks_write_result[0]  # -1 and 0 take the same written != len(report) branch as 10; 10 and None kept
+tests/ecut/test_ecut_gcode_engine.py::test_program_end_ignores_trailing_motion_and_outputs[M2]  # M2 and M30 share the table entry; M2 kept here (id renamed, no parameter), M30 kept in the program-end and reference tests
+tests/ecut/test_ecut_gcode_engine.py::test_program_end_ignores_trailing_motion_and_outputs[M30]  # M2 and M30 share the table entry; M2 kept here (id renamed, no parameter), M30 kept in the program-end and reference tests
+tests/ecut/test_ecut_gcode_engine.py::test_rapid_override_reports_and_applies_to_following_move[150-50]  # 0x96 (50 %) takes the same branch as 0x97 (25 %); 0x95 and 0x97 kept
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[center-1-G3-1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[center-1-G2--1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[center-3-G3-1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[center-3-G2--1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[radius-1-G3-1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[radius-1-G2--1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[radius-3-G3-1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[radius-3-G2--1]  # parameter grid 8 -> 4 (2x2x2 orthogonal: G2/G3, 1/3 turns, center/radius each still run); kept ids are the renamed 4
+tests/ecut/test_ecut_gcode_engine.py::test_only_an_end_on_the_start_count_is_a_full_circle[G17-XYIJ-0.0021]  # grid 3 planes x 2 radii -> 3 (each plane once, small radius once); the radius branch does not depend on the plane
+tests/ecut/test_ecut_gcode_engine.py::test_only_an_end_on_the_start_count_is_a_full_circle[G18-ZXKI-0.1]  # grid 3 planes x 2 radii -> 3 (each plane once, small radius once); the radius branch does not depend on the plane
+tests/ecut/test_ecut_gcode_engine.py::test_only_an_end_on_the_start_count_is_a_full_circle[G19-YZJK-0.0021]  # grid 3 planes x 2 radii -> 3 (each plane once, small radius once); the radius branch does not depend on the plane
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines0-None]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines1-0.0]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines2-None]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines3-0.005]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines5-0.00508]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines6-0.01]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines7-None]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines8-0.005]  # dropped bare G64 (covered by G61,G64 and the initial None assert) and G64 P.5 (clamp covered by G20 G64 P.001); other ids are renamed by index shift
+tests/ecut/test_ecut_gcode_engine.py::test_inch_feed_scales_only_moves_with_a_linear_part[G21 G1 A10 F60-60]  # same branch: G21 A-only, X-only scaling and zero XYZ words are covered by G20 A-only / X1 A10 / X0 A10 / tiny X
+tests/ecut/test_ecut_gcode_engine.py::test_inch_feed_scales_only_moves_with_a_linear_part[G20 G1 X1 F60-1524]  # same branch: G21 A-only, X-only scaling and zero XYZ words are covered by G20 A-only / X1 A10 / X0 A10 / tiny X
+tests/ecut/test_ecut_gcode_engine.py::test_inch_feed_scales_only_moves_with_a_linear_part[G20 G1 X0 Y0 Z0 A10 F60-60]  # same branch: G21 A-only, X-only scaling and zero XYZ words are covered by G20 A-only / X1 A10 / X0 A10 / tiny X
+tests/ecut/test_ecut_gcode_engine.py::test_build_info_describes_prepared_feed_override  # pins the exact $I text, no behavior
+tests/ecut/test_ecut_gcode_engine.py::test_rotary_feed_ignores_a_units_change_for_console_and_prepared_program[G21-G21]  # G21/G21 changes no unit: covered by the three kept unit combinations
+tests/ecut/test_ecut_gcode_engine.py::test_reduced_rapid_takes_the_selected_share_of_the_speed[G0 X10 A90-151-4]  # grid 2x2 -> 2 (0x96 with A, 0x97 without A); same planner branch; ids renamed
+tests/ecut/test_ecut_gcode_engine.py::test_reduced_rapid_takes_the_selected_share_of_the_speed[G0 X10-150-2]  # grid 2x2 -> 2 (0x96 with A, 0x97 without A); same planner branch; ids renamed
+tests/ecut/test_ecut_planner.py::test_rejects_nonfinite_out_of_range_targets_and_bad_feeds[1--1]  # feed -1 takes the same feed <= 0 branch as feed 0
+tests/ecut/test_ecut_planner.py::test_invalid_per_move_corner_deviation_is_refused[inf]  # inf takes the same _finite branch as nan
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[G95]  # G95 takes the same unsupported-G branch as G93
+tests/ecut/test_ecut_reference.py::test_a_program_that_ends_normally_keeps_the_reference[M30]  # M2/M30 share the compile entry; M30 kept (id renamed), M2 stays in test_m2_stops
+tests/ecut/test_ecut_reference.py::test_a_program_that_ends_normally_keeps_the_reference[M2]  # M2/M30 share the compile entry; M30 kept (id renamed), M2 stays in test_m2_stops
+tests/ecut/test_ecut_sender_port.py::test_failed_verified_shutdown_is_reported  # subset of test_shutdown_error_is_reported_once (same failing api.stop); its worker-dead and not-connected asserts moved there
+tests/ecut/test_ecut_sender_port.py::test_program_preparation_requires_worker_verified_idle_state[State.PAUSED]  # PAUSED and ERROR share the single state != IDLE comparison with RUNNING/ESTOP (kept); mutation of the check is caught
+tests/ecut/test_ecut_sender_port.py::test_program_preparation_requires_worker_verified_idle_state[State.ERROR]  # PAUSED and ERROR share the single state != IDLE comparison with RUNNING/ESTOP (kept); mutation of the check is caught
+tests/ecut/test_ecut_sensors.py::test_homing_without_switch_hit_does_not_mark_axis_homed  # folded into test_failed_rehome_invalidates_existing_reference (no-contact match and ERROR state asserted there); mutation of the discard is caught
+tests/ecut/test_ecut_settings_sender.py::test_calibration_move_only_happens_after_explicit_request  # folded into test_calibration_move_and_manual_output_only_happen_on_the_worker_after_an_explicit_request (same sender+panel setup)
+tests/ecut/test_ecut_settings_sender.py::test_manual_output_request_uses_worker_and_current_revision  # folded into test_calibration_move_and_manual_output_only_happen_on_the_worker_after_an_explicit_request
+tests/ecut/test_ecut_soft_limits.py::test_finite_jog_brakes_to_machine_soft_limit_without_crossing_it[0-True]  # X reverse is the same code as Z reverse (kept) and X forward (kept)
+tests/ecut/test_ecut_usb_recovery.py::test_ambiguous_write_failure_is_never_replayed[exception-motion]  # grid 2x2 -> 2: motion/stop and exception/short reach the same single _send check; ids renamed
+tests/ecut/test_ecut_usb_recovery.py::test_ambiguous_write_failure_is_never_replayed[exception-stop]  # grid 2x2 -> 2: motion/stop and exception/short reach the same single _send check; ids renamed
+tests/ecut/test_ecut_usb_recovery.py::test_ambiguous_write_failure_is_never_replayed[short-motion]  # grid 2x2 -> 2: motion/stop and exception/short reach the same single _send check; ids renamed
+tests/ecut/test_ecut_usb_recovery.py::test_ambiguous_write_failure_is_never_replayed[short-stop]  # grid 2x2 -> 2: motion/stop and exception/short reach the same single _send check; ids renamed
+
+# Sender / E-Cut / units work: renamed, parametrized or folded tests.
+tests/ecut/test_ecut_gcode_engine.py::test_full_circle_in_all_planes[G17-J]  # Full circle in all planes: test_only_an_end_on_the_start_count_is_a_full_circle.
+tests/ecut/test_ecut_gcode_engine.py::test_full_circle_in_all_planes[G18-I]  # Full circle in all planes: test_only_an_end_on_the_start_count_is_a_full_circle.
+tests/ecut/test_ecut_gcode_engine.py::test_full_circle_in_all_planes[G19-K]  # Full circle in all planes: test_only_an_end_on_the_start_count_is_a_full_circle.
+tests/ecut/test_ecut_machine_settings.py::test_calibration_preserves_parser_and_offsets_uses_applied_profile  # Same test, now parametrized by axis and unit.
+tests/ecut/test_ecut_motion_dialog.py::test_calibration_move_uses_applied_revision_and_refuses_dirty  # Same test, now parametrized by axis and unit.
+tests/ecut/test_ecut_program_control.py::test_feed_override_scales_the_time_of_a_slow_feed[0.5-2]  # Case folded: the rate 0.1 case stays in the same test.
+tests/ecut/test_ecut_sender_port.py::test_port_queue_state_after_close_does_not_raise  # Renamed: test_port_queue_state_after_close_is_not_idle.
+tests/test_cncjob_export_gcode.py::test_heidenhain_iso_complete_file_envelope_feeds_and_restarts[IN-G70-2500.00-600.00]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_heidenhain_iso_complete_file_envelope_feeds_and_restarts[MM-G71-250.00-60.00]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[bed]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[diameter]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[edit]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[extra-cut]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[legacy]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[segment]  # Same cases, now a loop inside the same test.
+tests/test_cncjob_export_gcode.py::test_voronoi_generation_data_cannot_authorize_changed_output[units]  # Same cases, now a loop inside the same test.
+tests/test_grbl_console.py::TestActionRules::test_pendant_page_marks_a_missing_status  # Source text check retired; the pendant status tests check recovery_text and last_refusal.
+tests/test_grbl_console.py::TestDockedJogPage::test_camera_page_is_current_with_the_jog_block_and_without_the_view  # Layout check retired; the camera pane and dock tests check the camera page.
+tests/test_grbl_job_control.py::TestCheckModeJob::test_check_passed  # Folded into test_check_job_on_the_virtual_controllers_passes_and_leaves_check_mode.
+tests/test_grbl_job_control.py::TestGrblHalController::test_healthy_hold_resumes_twice_through_the_resume_button  # Folded into tests/test_grbl_sender_audit_fixes.py test_healthy_active_hold_resume.
+tests/test_grbl_job_control.py::TestRestartPreamble::test_undeclared_work_frame_and_tool_offset_are_left_intact  # Behavior changed: the restart is refused, test_undeclared_work_frame_refuses_reentry.

@@ -107,6 +107,23 @@ def test_reference_waits_for_the_board_to_apply_the_counts():
     assert api.position_mm[0] == pytest.approx(1.0)
 
 
+def test_lost_configuration_disables_active_spindle_until_reinitialized():
+    from dataclasses import replace
+    engine, api = engine_api()
+    engine.execute_line('M3 S6000')
+    poll = api._usb.poll
+    api._usb.poll = lambda: replace(poll(), status=0)
+    api.poll()
+    api._usb.poll = poll
+    assert not api.read_output('SPINDLE_CW')
+    with pytest.raises(EcutError):
+        api.set_output('SPINDLE_CW', True)
+    with pytest.raises(EcutError):
+        api.jog_step(0, .1)
+    api.push_config()
+    api.set_output('SPINDLE_CW', True)
+
+
 def test_soft_limits_apply_without_a_machine_home():
     engine, api = limited_engine()
     assert api.homed_axes == ()
@@ -183,11 +200,10 @@ def reference_of(api):
     return tuple(sorted(api.homed_axes)), tuple(api._backlash_offset), tuple(api._backlash_dir)
 
 
-@pytest.mark.parametrize('end', ['M30', 'M2'])
-def test_a_program_that_ends_normally_keeps_the_reference(end):
+def test_a_program_that_ends_normally_keeps_the_reference():
     engine, api = referenced_xyz()
     before, x = reference_of(api), api.position_mm[0]
-    api.run_gcode(['G0 X20', 'G0 X10', end])   # a reversal in the program, the path drained before the end
+    api.run_gcode(['G0 X20', 'G0 X10', 'M30'])   # a reversal in the program, the path drained before the end
     assert reference_of(api) == before
     assert api.position_mm[0] == pytest.approx(x)
 

@@ -211,6 +211,13 @@ class AppTool(QtWidgets.QWidget):
         """The panel of this plugin is about to close or be replaced: False cancels the action."""
         return True
 
+    def units_changed(self):
+        """
+        The project units changed (a conversion, or a switch to a project with other units). A plugin that keeps
+        a tool table, default data, cached geometry or a result between two opens overrides this and drops it:
+        the values are in the old units. The model is already converted and app.app_units is the new unit.
+        """
+
     @staticmethod
     def confirm_panel_change(app, keep=None, reason='panel'):
         """Ask the plugin that owns the Plugin tab (a connected GCode sender) before another one replaces it."""

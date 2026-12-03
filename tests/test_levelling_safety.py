@@ -355,6 +355,12 @@ def test_outside_samples_need_a_confirmation(answer):
     tool.on_start()
     tool._confirm_outside_map.assert_called_once()
     assert tool._confirm_outside_map.call_args.args[0] > 0
+    # the saved file asks the same question
+    with patch('appPlugins.ToolGcodeSender.Sender.FCFileSaveDialog.get_saved_filename',
+               return_value=('', '')) as file_dialog:
+        tool._write_levelled_gcode()
+    assert tool._confirm_outside_map.call_count == 2
+    assert file_dialog.called is answer
     if answer:
         assert ended_how(tool) == 'finished'
         assert [c for c in fake.commands() if c.startswith('G01 X')]

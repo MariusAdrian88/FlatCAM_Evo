@@ -74,17 +74,20 @@ class TclCommandDelete(TclCommand):
             except KeyError:
                 is_forced = True
 
+        result = None
         if delete_all is False:
             try:
                 # deselect all  to avoid delete selected object when run  delete  from  shell
                 self.app.collection.set_all_inactive()
                 self.app.collection.set_active(str(obj_name))
-                self.app.on_delete(force_deletion=is_forced)
+                result = self.app.on_delete(force_deletion=is_forced)
             except Exception as e:
                 self.raise_tcl_error("Command failed: %s" % str(e))
         else:
             try:
                 self.app.collection.set_all_active()
-                self.app.on_delete(force_deletion=is_forced)
+                result = self.app.on_delete(force_deletion=is_forced)
             except Exception as e:
                 self.raise_tcl_error("Command failed: %s" % str(e))
+        if result == 'fail':
+            self.raise_tcl_error("Command failed: nothing was deleted (a running job uses an object, or a script runs).")

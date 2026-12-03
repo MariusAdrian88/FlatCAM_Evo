@@ -534,6 +534,7 @@ def test_editor_and_application_histories_are_independent():
     collection = SimpleNamespace(get_list=lambda: [obj],
                                  rename_object=lambda target, name: setattr(target, 'name', name))
     app.call_source, app.headless, app.projects = 'app', False, None
+    app.object_ops = SimpleNamespace(sender_job_uses=lambda objects: False)
     app.history_changed = SimpleNamespace(emit=Mock())
     app.history = HistoryManager(app, collection)
     app.history.record_rename(obj, 'Original', 'Renamed')

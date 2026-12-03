@@ -1,7 +1,7 @@
 # FlatCAM Evo
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![Qt](https://img.shields.io/badge/GUI-PyQt6-green)
 ![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
@@ -125,7 +125,7 @@ The Linux AppImage needs **glibc 2.34 or newer** (for example Ubuntu 22.04, Debi
 
 ### From the source code
 
-You need **Python 3.10 or newer** (64-bit) and a working **OpenGL** graphics driver.
+You need **Python 3.11 or newer** (64-bit) and a working **OpenGL** graphics driver.
 
 ```bash
 git clone https://github.com/MariusAdrian88/FlatCAM_Evo.git

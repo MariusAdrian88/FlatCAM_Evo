@@ -198,18 +198,23 @@ class ProjectManager(QtCore.QObject):
         self.app.history.notify()
         self._follow_units()
 
-    def _follow_units(self):
-        """The units of the active project are the units of the app: the app value and the status bar follow."""
-        from appHandlers.appUnits import refresh_unit_views, show_units
+    def _follow_units(self, converted=False):
+        """
+        The units of the active project are the units of the app: the app value and the status bar follow, and
+        every part that keeps state in the old units is told (units_changed). converted: the project was scaled.
+        """
+        from appHandlers.appUnits import refresh_unit_views, show_units, units_changed
 
         units = normalize_units(self.app.options.get('units'))
         if units is None:
             return
-        if units != getattr(self.app, 'app_units', None):
+        previous = self.app.app_units
+        if units != previous:
             self.app.app_units = units
             label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
             if label is not None:
                 show_units(label, units)
+            units_changed(self.app, previous, converted)
             refresh_unit_views(self.app)
 
     def switch(self, ctx, visuals=True, check_busy=True, *, interactive=True):

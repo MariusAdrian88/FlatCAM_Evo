@@ -14,7 +14,7 @@ from PyQt6 import QtCore
 
 from math import sqrt
 
-from shapely import Polygon, Point, LineString, MultiPoint, get_coordinates, prepare
+from shapely import Polygon, Point, LineString, MultiPoint, get_coordinates, prepare, affinity
 from shapely.ops import unary_union
 from appGUI.VisPyVisuals import ShapeCollection
 
@@ -660,15 +660,32 @@ class ExclusionAreas(QtCore.QObject):
         :return:        None
         """
 
-        # delete all plotted shapes
-        AppTool.delete_tool_selection_shape(self, shapes_storage=self.exclusion_shapes)
-
         # delete shapes
         for idx in sorted(idxs, reverse=True):
             del self.exclusion_areas_storage[idx]
         self.renumber()
 
-        # re-add what's left after deletion in first step
+        # re-add what's left after deletion
+        self.redraw_shapes()
+
+        # if there are still some exclusion areas in the storage
+        if self.exclusion_areas_storage:
+            self.app.inform.emit('[success] %s' % _("Selected exclusion zones deleted."))
+        else:
+            # restore the default StyleSheet
+            self.cnc_button.setStyleSheet("")
+            # update the StyleSheet
+            self.cnc_button.bold = True
+            self.cnc_button.setToolTip('%s' % _("Generate the CNC Job object."))
+
+            # there are no more exclusion areas in the storage, all have been selected and deleted
+            self.app.inform.emit('%s' % _("All exclusion zones deleted."))
+
+    def redraw_shapes(self):
+        """Draw the stored areas again. Nothing to draw on when there is no canvas (headless)."""
+        if self.exclusion_shapes is None:
+            return
+        AppTool.delete_tool_selection_shape(self, shapes_storage=self.exclusion_shapes)
         if self.obj_type == 'excellon':
             color = "#FF7400"
             face_color = "#FF7400BF"
@@ -685,18 +702,21 @@ class ExclusionAreas(QtCore.QObject):
                     geo_el['shape'], color=color, face_color=color_t, update=True, layer=0, tolerance=None)
         self.exclusion_shapes.redraw()
 
-        # if there are still some exclusion areas in the storage
-        if self.exclusion_areas_storage:
-            self.app.inform.emit('[success] %s' % _("Selected exclusion zones deleted."))
-        else:
-            # restore the default StyleSheet
-            self.cnc_button.setStyleSheet("")
-            # update the StyleSheet
-            self.cnc_button.bold = True
-            self.cnc_button.setToolTip('%s' % _("Generate the CNC Job object."))
+    def snapshot(self):
+        """The stored areas for a rollback; the shapes are never changed in place."""
+        return [dict(area) for area in self.exclusion_areas_storage]
 
-            # there are no more exclusion areas in the storage, all have been selected and deleted
-            self.app.inform.emit('%s' % _("All exclusion zones deleted."))
+    def restore(self, snapshot):
+        self.exclusion_areas_storage[:] = [dict(area) for area in snapshot]
+        self.redraw_shapes()
+
+    def convert_units(self, factor):
+        """A units conversion scales each area (shape about the origin, over Z) and draws them again."""
+        for area in self.exclusion_areas_storage:
+            area['shape'] = affinity.scale(area['shape'], factor, factor, origin=(0, 0))
+            if isinstance(area.get('overz'), (int, float)):
+                area['overz'] = area['overz'] * factor
+        self.redraw_shapes()
 
     def next_idx(self):
         """The idx for a new area: one more than the highest in use, so it is never a duplicate."""

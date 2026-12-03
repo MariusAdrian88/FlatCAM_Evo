@@ -642,6 +642,9 @@ class EcutAPI:
         4. Operate:         api.push_config()  # initialize RAM and preserve measured position, api.run_gcode(...), api.jog(...), etc.
         5. Disconnect:      api.disconnect()
     """
+    SILENCE_LIMIT_S = 3.0
+    MIN_RECORD_S = .00099   # the board runs one record per ms; 1 % for the tolerance of the two clocks
+    PROOF_WAIT_S = 0.5      # see _work_ran
 
     def __init__(self):
         self._config = EcutBoardConfig()
@@ -702,6 +705,11 @@ class EcutAPI:
         self._stop_requested = False
         self._stop_deadline = 0.0
         self.stop_completed = False
+        self._work: Optional[dict] = None   # the evidence that the board runs the present stream (_work_ran)
+        self._reports_path = False          # this board showed the number of a path in its reports
+        self._silent_since: Optional[float] = None
+        self._silent_last = 0.0
+        self._silent_polls = 0
         # host-side queue of the running program (see queue_state); written by the worker only
         self._queue_lock = threading.Lock()
         self._queue = self._empty_queue()
@@ -840,6 +848,7 @@ class EcutAPI:
             self._last_probe_result = None
             self._native_motion_active = False
             self._initialized = False
+            self._reports_path = False   # it can be another board
             self._set_state(State.IDLE)
             return True
         except EcutUsbError as e:
@@ -1126,7 +1135,42 @@ class EcutAPI:
     def is_stationary(self, frame: Optional[EcutRxFrame]) -> bool:
         """Hold complete: the board is configured, idle, its FIFO is empty and it is at the target counts."""
         return (frame is not None and frame.configured and not frame.motion_busy
-                and frame.fifo_free == 12000 and self._at_target_counts(frame))
+                and frame.fifo_free == 12000 and self._at_target_counts(frame) and self._work_ran())
+
+    def _work_ran(self) -> bool:
+        """The records of the running stream had the time to run, and the board shows that it ran them.
+
+        The end counts prove it when they differ from the start counts. On a closed path they do not: there a frame
+        read after the first record must show motion (busy, FIFO in use, other counts) or the number of this path.
+        Captures 01 to 03 and 06 report that number in every settled frame; it is there before the motion ends, so
+        it never counts alone. A board that never reported a path number gives no proof for a very short closed path:
+        there the board was idle and empty for PROOF_WAIT_S more, which is accepted, because a stop would leave the
+        cutter in the material. A board that does report the numbers and not this one did not get the path.
+        """
+        work = self._work
+        if work is None:
+            return True
+        if time.monotonic() < work['ready']:
+            return False  # the board runs one record per millisecond: the records cannot be done yet
+        if work['seen'] or any(end != begin for end, begin, axis
+                               in zip(self._acc.steps, work['start'], self._config.axes) if axis.enabled):
+            return True
+        if self._reports_path or time.monotonic() < work['ready'] + self.PROOF_WAIT_S:
+            return False
+        log.warning('E-Cut: no report showed the motion of this closed path; the board is idle and empty')
+        work['seen'] = True
+        return True
+
+    def _note_work(self, frame: EcutRxFrame) -> None:
+        work = self._work
+        if work is None:
+            return
+        if (frame.aux_u32 & 0xFFFFFF) == self._traj_id:
+            work['seen'] = self._reports_path = True
+        elif (frame.motion_busy or frame.fifo_free != 12000
+                or any(now != begin for now, begin, axis in zip(
+                    frame.axis_positions, work['start'], self._config.axes) if axis.enabled)):
+            work['seen'] = True
 
     def _at_target_counts(self, frame: EcutRxFrame) -> bool:
         """The measured counts of the enabled axes are the target; a disabled axis keeps any retained count."""
@@ -1265,7 +1309,7 @@ class EcutAPI:
         while self._state == State.PAUSED and self._running:
             if self._stop_requested:
                 # braking is over: finish the stop when the board is stationary, else at the deadline
-                if self.is_stationary(self.poll()):
+                if self.is_stationary(self._poll_latest()):
                     self._finish_requested_stop()
                     return
                 if time.monotonic() >= self._stop_deadline:
@@ -1275,7 +1319,7 @@ class EcutAPI:
                 if self._wait_for_rx(timeout=0.5) is None:
                     raise EcutError('No status during manual pause')
             else:
-                self.poll()
+                self._poll_latest()  # one report per 10 ms would fall behind the board (one per 7 ms)
             time.sleep(0.01)
 
     def _manual_pause(self, action: _ManualPauseAction) -> None:
@@ -1612,9 +1656,10 @@ class EcutAPI:
                 maximum.append(0x7fffffff)
         packet = build_soft_limits_packet(maximum, minimum)
         self._usb.cmd(packet[1], packet[2:])
-        accel = [int(ax.acceleration_mm_s2 * abs(self._axis_scale(i)) * 65536 / 1000000)
+        # the packet fields are unsigned 32-bit: a larger configured value is sent at the field maximum
+        accel = [min(0xffffffff, int(ax.acceleration_mm_s2 * abs(self._axis_scale(i)) * 65536 / 1000000))
                  for i, ax in enumerate(self._config.axes)]
-        velocity = [int(v * abs(self._axis_scale(i)) * 65536 / 1000) for i, v in enumerate(speeds)]
+        velocity = [min(0xffffffff, int(v * abs(self._axis_scale(i)) * 65536 / 1000)) for i, v in enumerate(speeds)]
         packet = build_motion_limits_packet(accel, velocity)
         self._usb.cmd(packet[1], packet[2:])
         self._drain_rx()
@@ -1937,6 +1982,9 @@ class EcutAPI:
                 finally:
                     self._queue_finish()
                 self._poll()
+            if self._state in (State.ESTOP, State.ERROR):
+                # an interlock in a hold or between two blocks: the line must not answer `ok`
+                raise EcutError(f'Motion stopped in state {self._state.name}')
         except Exception:
             self._running = False
             if self._state != State.ESTOP:
@@ -2327,6 +2375,11 @@ class EcutAPI:
                 self._input_values[name] = active
 
     @property
+    def logical_inputs(self) -> dict[str, bool]:
+        """The debounced input signals as the interlocks use them (no USB access)."""
+        return self._input_values.copy()
+
+    @property
     def telemetry(self) -> dict:
         return dict(self._telemetry)
 
@@ -2383,15 +2436,25 @@ class EcutAPI:
                 if not frame.crc_valid:
                     raise EcutUsbError('Invalid RX CRC')
                 if not frame.configured and self._initialized:
+                    self._initialized = False
+                    self._last_probe_result = None
                     self._homed_axes.clear()
                     self._clear_backlash()
+                    self._fault_reason = 'Board status is no longer configured; initialize again'
+                    if self._state != State.ESTOP:
+                        self._set_state(State.ERROR)
+                    self._shutdown(Cmd.STOP)
                 self._last_rx = frame
+                self._silent_since, self._silent_polls = None, 0
+                self._note_work(frame)
                 self._update_inputs(frame)
                 self._check_interlocks(frame)
                 if frame.estop_active and self._state != State.ESTOP:
                     self.estop()
                 if self._on_rx:
                     self._on_rx(frame)
+            elif self._initialized:
+                self._check_silence()
             return frame
         except Exception:
             if self._usb.is_open:
@@ -2403,6 +2466,23 @@ class EcutAPI:
                 except EcutError:
                     log.exception('Failed to clear spindle after status error')
             raise
+
+    def _check_silence(self) -> None:
+        """The board reports about 140 times a second, also when it stands. No report for 3 s is a lost link.
+
+        Only polls that find nothing count: the host can be busy for longer than 3 s (planning), and the reports of
+        that time wait in the USB queue. A pause of the host itself (a stall, a sleep of the PC) starts the time again.
+        """
+        now = time.monotonic()
+        if self._silent_since is None or now - self._silent_last > 0.5:
+            self._silent_since, self._silent_polls = now, 0
+        self._silent_last = now
+        self._silent_polls += 1
+        if self._silent_polls >= 50 and now - self._silent_since >= self.SILENCE_LIMIT_S:
+            self._silent_since, self._silent_polls = None, 0
+            self._fault_reason = ('No status report from the board for %g s. The machine state is not known: '
+                                  'check it, then connect again' % self.SILENCE_LIMIT_S)
+            raise EcutUsbError(self._fault_reason)
 
     def _check_interlocks(self, frame: EcutRxFrame) -> None:
         if self._state in (State.DISCONNECTED, State.ESTOP, State.ERROR):
@@ -2506,6 +2586,9 @@ class EcutAPI:
         per_packet = max(1, MAX_MOTION_RECORDS_PER_PACKET)
         in_run = self._running
         self._traj_id = (self._traj_id + 1) & 0xFFFFFF
+        if self._last_rx is not None and (self._last_rx.aux_u32 & 0xFFFFFF) == self._traj_id:
+            self._traj_id = (self._traj_id + 1) & 0xFFFFFF  # the number of a path of an earlier connection
+        self._work = None
         records = _HoldableRecords(segments, self._config, lambda: self._state == State.PAUSED,
                                     lambda: self._rate_limit)
         packet = 0
@@ -2543,6 +2626,9 @@ class EcutAPI:
                     continue  # held: nothing to send until resume
                 if first_record_time is None:
                     first_record_time = time.monotonic()
+                    self._work = {'start': tuple(self._acc.steps), 'ready': 0.0, 'seen': False}
+                self._work['ready'] = (max(self._work['ready'], time.monotonic())
+                                       + self.MIN_RECORD_S * len(chunk))
                 self._usb.send_motion([encode_motion_record(self._traj_id, tuple(deltas)) for deltas in chunk])
                 sent += len(chunk)
                 for deltas in chunk:
@@ -2562,6 +2648,7 @@ class EcutAPI:
         finally:
             self._streaming = False
             self._submitting = False
+            self._work = None
 
     def _poll_latest(self) -> Optional[EcutRxFrame]:
         """Read all queued status reports; the newest one tells the real FIFO space."""
@@ -2591,6 +2678,8 @@ class EcutAPI:
             if in_run and not self._running:
                 return False
             frame = self._poll_latest()
+            if self._state in (State.ESTOP, State.ERROR):
+                raise EcutError(f'Motion stopped in state {self._state.name}')  # an interlock, not a normal stop
             if in_run and not self._running:
                 return False
             if frame is not None:
@@ -2750,7 +2839,7 @@ class EcutAPI:
     def _wait_for_rx(self, timeout: float = 1.0) -> Optional[EcutRxFrame]:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            frame = self.poll()
+            frame = self._poll_latest()
             if frame:
                 return frame
             time.sleep(0.001)
@@ -2781,7 +2870,7 @@ class EcutAPI:
         while time.monotonic() < (max(end, self._stop_deadline) if self._stop_requested else end):
             if self._state in (State.ESTOP, State.ERROR):
                 raise EcutError('E-stop/error while waiting')
-            frame = self.poll()
+            frame = self._poll_latest()  # an old report in the USB queue can show an earlier stop of this path
             if self._state in (State.ESTOP, State.ERROR):
                 raise EcutError('E-stop/error while waiting')
             if frame and frame.estop_active:
@@ -2792,10 +2881,13 @@ class EcutAPI:
                     return
             elif (frame and frame.configured and not frame.motion_busy
                     and frame.outputs == self._expected_outputs and frame.fifo_free == 12000
-                    and self._at_target_counts(frame)):
+                    and self._at_target_counts(frame) and self._work_ran()):
                 return
             time.sleep(0.001)
         if self._stop_requested:
             self._abort_requested_stop()
             return
+        frame = self._last_rx
+        if self._work is not None and frame is not None and self._at_target_counts(frame) and not self._work_ran():
+            raise EcutError('The board did not show that it ran this path; check the machine position')
         raise EcutError(f'timeout after {timeout} s waiting for measured motion target')

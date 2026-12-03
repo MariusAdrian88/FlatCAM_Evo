@@ -90,7 +90,36 @@ def _messages(tool):
 
 
 @pytest.mark.parametrize('units, thickness, side_effect', [('MM', 30.0, 0.01)])
-def test_controller_grows_copper_by_thickness_over_factor(units, thickness, side_effect):
+def test_controller_grows_copper_by_thickness_over_factor(units, thickness, side_effect, monkeypatch):
+    # opening the panel: the ratio radio is checked before any field change reads it, and the fields match it
+    from PyQt6 import QtCore, QtGui, QtWidgets
+    from appGUI.GUIElements import RadioSet
+    qt_app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    model = QtGui.QStandardItemModel()
+    model.get_active = lambda: None
+    open_app = SimpleNamespace(decimals=4, collection=model, resource_location='', app_units='MM',
+                               inform=MagicMock(), tool_shapes=None)
+
+    class Opened:  # a plain class: Qt signals need bound methods that can be weakly referenced
+        pass
+
+    opened = Opened()
+    opened.__dict__.update(app=open_app, layout=QtWidgets.QVBoxLayout(), decimals=4, _busy=False, _preview_drawn=False,
+                           clear_ui=lambda layout: None, add_object_creation_controls=lambda: None,
+                           _opt={'tools_etch_thickness': 18.0, 'tools_etch_factor': 3.0, 'tools_etch_offset': 0.0,
+                                 'tools_etch_etchant': 'cucl2', 'tools_etch_ratio': 'factor'}.__getitem__)
+    for name in ('set_tool_ui', 'clear_preview', '_set_busy', 'connect_signals_at_init', 'update_lateral_label',
+                 'read_values', 'offset_of', 'on_ratio_change', 'on_compensate', 'on_preview', 'on_oz_conversion',
+                 'on_mils_conversion'):
+        setattr(opened, name, getattr(ToolEtchCompensation, name).__get__(opened))
+    read = []
+    get_value = RadioSet.get_value
+    monkeypatch.setattr(RadioSet, 'get_value', lambda self: read.append(get_value(self)) or read[-1])
+    opened.set_tool_ui()
+    assert read and None not in read
+    assert opened.ui.ratio_radio.get_value() == 'factor'
+    assert not opened.ui.factor_entry.isHidden() and opened.ui.offset_entry.isHidden()
+    assert opened.ui.etchants_combo.isHidden()
     # F = 1 for IN: 254 um = 0.01 in; F = 3 for MM: 30 um / 3 = 10 um = 0.01 mm
     src = _source('a')
     tool = _make_tool([src], units=units, thick_entry=thickness, factor_entry=3.0 if units == 'MM' else 1.0)

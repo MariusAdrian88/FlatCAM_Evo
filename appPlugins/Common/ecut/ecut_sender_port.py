@@ -196,8 +196,9 @@ class EcutSenderPort:
     def save_motion_settings(self, payload):
         return self._request_motion('save_motion_settings', copy.deepcopy(payload))
 
-    def calibration_move(self, axis, distance_mm, feed_mm_min, revision):
-        return self._request_motion('calibration_move', axis, distance_mm, feed_mm_min, revision)
+    def calibration_move(self, axis, distance, feed, revision):
+        """XYZ: mm and mm/min; A: degrees and degrees/min."""
+        return self._request_motion('calibration_move', axis, distance, feed, revision)
 
     def reference_axes(self, axes):
         """Manual machine home of the axes (0..3) at the current position."""
@@ -231,7 +232,24 @@ class EcutSenderPort:
                     'age_s': age, 'configured': bool(frame is not None and frame.configured),
                     'inputs': int(frame.inputs_0_15) & 0xffff if frame is not None else 0,
                     'outputs': int(frame.outputs) & 0xff if frame is not None else 0, 'busy': bool(busy),
-                    'homed_axes': list(self._api.homed_axes)}
+                    'homed_axes': list(self._api.homed_axes),
+                    'logical_inputs': self._api.logical_inputs}
+
+    def available_overrides(self):
+        """The overrides that the worker accepts now: a set of 'feed', 'rapid', 'spindle' and 'coolant' (for the UI).
+
+        A prepared program takes only the feed override, and only while it runs. A jog takes none.
+        """
+        with self._condition:
+            if not self._open or self._closing or self._motion_request is not None or self._jog_request is not None:
+                return set()
+            if self._prepare_request is not None or self._prepared_job is not None:
+                return {'feed'} if self._prepared_ready else set()
+            if self._engine.check_mode or self._api.state not in (State.IDLE, State.RUNNING, State.PAUSED):
+                return set()
+            if self._held or self._api.state == State.PAUSED or self._engine.pause_reason is not None:
+                return {'feed', 'rapid'}
+            return {'feed', 'rapid', 'spindle', 'coolant'}
 
     def get_queue_state(self):
         """Host-side queue for the Sender, readable from the GUI thread; O(1), no USB access.
@@ -254,7 +272,8 @@ class EcutSenderPort:
                      and time.monotonic() - self._status_frame_at <= self.HOLD_STATUS_MAX_AGE)
             board = bool(frame.motion_busy or frame.fifo_free != 12000) if fresh else None
             motion = self._api.queue_state()
-        return {'idle': not busy and board is not True, 'lines_waiting': lines, 'program': program,
+        # an unknown board is not idle
+        return {'idle': not busy and board is False, 'lines_waiting': lines, 'program': program,
                 'blocks_waiting': motion['blocks_waiting'], 'blocks_active': motion['blocks_active'],
                 'records_unsent': motion['records_unsent'], 'board_queued': board}
 
@@ -335,7 +354,10 @@ class EcutSenderPort:
             raise
         except Exception as error:
             request.error = error
-            if not hasattr(error, 'code') and not isinstance(error, ValueError):
+            # a refused request keeps the connection, as a refused G-code line does (_error_replies);
+            # a USB failure or a program defect still closes the adapter
+            if not hasattr(error, 'code') and not isinstance(error, ValueError) and (
+                    isinstance(error, EcutUsbError) or not isinstance(error, EcutError)):
                 raise
         finally:
             self._cache_motion_settings()
@@ -379,6 +401,11 @@ class EcutSenderPort:
                                     should_continue=lambda: self._jog_continue(request))
         except ValueError as error:
             self._emit(['error:3', '[MSG:%s]' % error])
+        except EcutError as error:
+            # refused before any motion (for example a disabled axis): the connection stays
+            if isinstance(error, EcutUsbError) or self._api.state != State.IDLE:
+                raise
+            self._emit(['error:3', '[MSG:E-Cut: %s]' % error])
         finally:
             with self._condition:
                 if self._jog_request is request:
@@ -390,6 +417,7 @@ class EcutSenderPort:
             raise serial.SerialException('E-Cut connection is closed')
 
     def _clear_commands(self):
+        self._startup_pending = False  # cancellation also cancels startup that has not run yet
         self._lines.clear()
         self._partial.clear()
         self._utf8_remaining = 0
@@ -710,15 +738,20 @@ class EcutSenderPort:
             busy = (self._active or bool(self._lines) or bool(self._partial)
                     or self._prepare_request is not None or self._prepared_job is not None
                     or self._motion_request is not None)
+            frame, age = self._status_frame, time.monotonic() - self._status_frame_at
         state = None
-        if self.jogging:
+        if self._api.state in (State.ESTOP, State.ERROR, State.DISCONNECTED):
+            pass  # a fault comes before a hold or a jog: the engine reports Alarm
+        elif self.jogging:
             state = 'Jog'
         elif self._held or self._api.state == State.PAUSED:
-            frame = self._status_frame
-            stationary = (time.monotonic() - self._status_frame_at <= self.HOLD_STATUS_MAX_AGE
-                          and self._api.is_stationary(frame))
+            stationary = age <= self.HOLD_STATUS_MAX_AGE and self._api.is_stationary(frame)
             state = 'Hold:0' if stationary else 'Hold:1'
-        elif busy and self._api.state in (State.IDLE, State.RUNNING):
+        elif busy or self._api.state == State.RUNNING:
+            state = 'Run'
+        elif frame is not None and (age > self.HOLD_STATUS_MAX_AGE or frame.motion_busy or frame.fifo_free != 12000):
+            # the board moves, or it is silent and its state is not known: not Idle. After 3 s of silence the API
+            # reports a lost link (EcutAPI._check_silence).
             state = 'Run'
         self._emit([self._engine.status_report(state=state)])
 
@@ -789,7 +822,8 @@ class EcutSenderPort:
                         self._engine.reset()
                         self._held = False
                         self._stop_wait = False
-                        self._startup_pending = True
+                        # Stop/reset must not replay persisted motion or output commands.
+                        self._startup_pending = False
                         self._snapshot()
                         self._emit([self.BANNER])
                         raise _Interrupted()
@@ -853,7 +887,7 @@ class EcutSenderPort:
             while not self._closing:
                 try:
                     self._service_controls()
-                    self._api.poll()
+                    self._api._poll_latest()  # one report per 10 ms would fall behind the board (one per 7 ms)
                     self._announce_alarm()
                     with self._condition:
                         if self._closing:
@@ -946,6 +980,10 @@ class EcutSenderPort:
                         continue
                     try:
                         replies = self._engine.execute_line(line)
+                        if line.strip().upper() == '$C' and '[MSG:Disabled]' in replies:
+                            # The shared Sender confirms check exit with an adapter banner.
+                            # The engine restored its check snapshot; do not run startup blocks.
+                            replies = [*replies, self.BANNER]
                     except Exception as error:
                         replies = self._error_replies(error)
                     self._cache_motion_settings()

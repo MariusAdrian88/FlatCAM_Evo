@@ -44328,3 +44328,38 @@ msgstr ""
 
 #~ msgid "The alignment tolerance changed. Preview again."
 #~ msgstr "La tolérance d'alignement a changé. Refaites l'aperçu."
+
+msgid ""
+"Physical connections are disabled in this build. Select a virtual "
+"controller."
+msgstr ""
+"Les connexions physiques sont désactivées dans cette version. Sélectionnez "
+"un contrôleur virtuel."
+
+msgid "Open in G-code Sender"
+msgstr "Ouvrir dans l’expéditeur de G-code"
+
+msgid "Virtual GRBL"
+msgstr "GRBL virtuel"
+
+msgid "Virtual grblHAL"
+msgstr "grblHAL virtuel"
+
+msgid "Virtual E-Cut"
+msgstr "E-Cut virtuel"
+
+msgid "Experimental E-Cut connection"
+msgstr "Connexion E-Cut expérimentale"
+
+msgid ""
+"Bench use only: this backend targets SH-9001 firmware 2.4.8.288. VID/PID "
+"and status reports do not establish the model or firmware version. Have you "
+"independently verified this board and firmware, isolated the machine, and "
+"provided a physical emergency stop? Connecting writes the board "
+"configuration."
+msgstr ""
+"Essais sur banc uniquement : ce backend cible le SH-9001 avec le firmware "
+"2.4.8.288. Les VID/PID et les rapports d’état ne permettent pas d’établir "
+"le modèle ni la version du firmware. Avez-vous vérifié indépendamment cette "
+"carte et son firmware, isolé la machine et prévu un arrêt d’urgence "
+"physique ? La connexion écrit la configuration de la carte."

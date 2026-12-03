@@ -885,6 +885,9 @@ def test_project_open_loads_only_project_options(stored_units, units):
     app.resource_location = 'assets/resources'
     app.app_units = 'MM'
     app.preferencesUiManager.has_pending_edits.return_value = False
+    app.ui.plugin_scroll_area.widget.return_value = None    # no open plugin panel
+    plugin = MagicMock()
+    app.app_plugins = [plugin]
     handler = appIO(app)
     handler.on_file_new_project = MagicMock()
     project = {'objs': [], 'options': {'global_graphic_engine': '2D', 'global_appearance': 'dark',
@@ -896,6 +899,8 @@ def test_project_open_loads_only_project_options(stored_units, units):
     assert app.options['units'] == app.app_units == units
     if units == 'MM':
         app.preferencesUiManager.defaults_write_form.assert_not_called()
+    else:
+        plugin.units_changed.assert_called_once_with()    # the units step ran
     assert defaults['global_appearance'] == 'light'
     assert app.options['global_appearance'] == 'light'
     assert app.options['gerber_bboxmargin'] == 0.75

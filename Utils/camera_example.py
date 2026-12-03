@@ -147,7 +147,7 @@ class MainWindow(QMainWindow):
         # if no camera found
         if not self.available_cameras:
             # exit the code
-            sys.exit()
+            sys.exit("No camera found.")
 
         self.status = QStatusBar()
         self.setStatusBar(self.status)
@@ -221,8 +221,11 @@ class MainWindow(QMainWindow):
 
     # method to select camera
     def select_camera(self, current_camera):
+        if self.camera is not None:
+            # the previous camera must not stay on
+            self.camera.stop()
         media_capture_session = QMediaCaptureSession(self)
-        self.camera = QCamera(self.available_cameras[current_camera])
+        self.camera =QCamera(self.available_cameras[current_camera])
         self.camera.start()
 
         media_capture_session.setCamera(self.camera)
@@ -263,10 +266,12 @@ class MainWindow(QMainWindow):
 
         file_path = os.path.join(
             self.save_path, "%s-%04d-%s.jpg" % (self.current_camera_name, self.save_seq, timestamp))
-        try:
-            self.captured_image.save(file_path, format='jpg', quality=-1)
-        except Exception as err:
-            print(err)
+        if self.captured_image is None:
+            self.status.showMessage("Get a photo first.")
+            return
+        if not self.captured_image.save(file_path, format='jpg', quality=-1):
+            self.status.showMessage("Could not save the image to: %s" % str(file_path))
+            return
 
         self.status.showMessage("Image saved to: %s" % str(file_path))
         # increment the sequence

@@ -1,6 +1,7 @@
 """E-Cut board presence check and the connect that does not block the GUI thread."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from PyQt6 import QtWidgets
 import sys
 import threading
 
@@ -13,8 +14,11 @@ PORT_NAME = 'SH-9001 E-Cut USB'
 
 
 @pytest.fixture
-def tool():
+def tool(monkeypatch):
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        lambda *args, **kwargs: QtWidgets.QMessageBox.StandardButton.Yes)
     tool = make_sender()
+    tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('ecut'))
     tool.ui.com_list_combo.clear()
     tool.ui.com_list_combo.addItem(PORT_NAME)
     yield tool
@@ -26,6 +30,16 @@ def tool():
 
 def worker_fcn(tool):
     return tool.app.worker_task.emit.call_args.args[0]['fcn']
+
+
+def test_unconfirmed_board_never_starts_usb_discovery_or_initialization(tool, monkeypatch):
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        lambda *args, **kwargs: QtWidgets.QMessageBox.StandardButton.No)
+    with patch('appPlugins.Common.ecut.ecut_protocol.find_boards') as discover:
+        tool.on_grbl_connect()
+    discover.assert_not_called()
+    tool.app.worker_task.emit.assert_not_called()
+    assert tool.grbl_ser_port is None and tool._grbl_connect_attempt is None
 
 
 def test_find_boards_lists_entries_of_the_given_vid_pid(monkeypatch):

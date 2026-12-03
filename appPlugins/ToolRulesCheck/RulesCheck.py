@@ -184,6 +184,11 @@ class RulesCheck(AppTool):
         for _stem, (_cb_name, entry_name) in RULE_WIDGETS.items():
             getattr(self.ui, entry_name).valueChanged.connect(self.on_value_edited)
 
+    def units_changed(self):
+        # The result locations and the markers are in the old units.
+        self.clear_markers()
+        self.last_results = []
+
     def set_tool_ui(self):
         self.clear_markers()
         self.last_results = []

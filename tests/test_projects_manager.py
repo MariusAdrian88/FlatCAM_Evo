@@ -32,7 +32,9 @@ def make_app(collection=None):
         collection=collection or FakeCollection(), defaults=defaults,
         options=AppOptions(version='test', baseline=defaults, defaults=defaults), project_filename=None,
         should_we_save=False, settings_changed=False, projects=None, all_objects_list=[], inform=Mock(), log=Mock(),
-        ui=SimpleNamespace(set_ui_title=Mock()), headless=False,
+        ui=SimpleNamespace(set_ui_title=Mock(), plugin_scroll_area=Mock(widget=Mock(return_value=None))),
+        headless=False, app_units='MM', app_plugins=[], delete_selection_shape=Mock(), tool_shapes=None, hover_shapes=None,
+        geo_editor=None, grb_editor=None, exc_editor=None, exc_areas=None,
         preferencesUiManager=SimpleNamespace(resolve_pending_edits=Mock(return_value=True), project_changed=Mock(),
                                              has_pending_edits=lambda: False, defaults_write_form=Mock()),
         proc_container=SimpleNamespace(get_procs_count=Mock(return_value=0)),
@@ -497,7 +499,8 @@ class TestProjectRendering(unittest.TestCase):
                 app.preferencesUiManager = SimpleNamespace(defaults_write_form=Mock(), has_pending_edits=lambda: False,
                     resolve_pending_edits=lambda **kwargs: True, project_changed=Mock())
                 app.init_tools = Mock()
-                app.plotcanvas = SimpleNamespace(redraw=Mock())
+                app.ui.notebook, app.ui.plugin_tab = Mock(indexOf=Mock(return_value=-1)), Mock()
+                app.plotcanvas = SimpleNamespace(redraw=Mock(), follow_units=Mock())
                 app.proc_container.new = lambda *args: nullcontext()
                 app.clear_pool = Mock()
                 app.inform = MagicMock()

@@ -118,6 +118,36 @@ class PreProc(object, metaclass=ABCPreProcRegister):
         """Optional final formatting of the assembled file, for a controller that needs a program envelope."""
         return gcode
 
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        """
+        The text of a job that this preprocessor made, written again for other units (a project units change). The
+        base rule is the standard one: every length word is scaled and G20/G21 follows. A dialect with other rules
+        (G70/G71, device units) overrides it.
+
+        :param text:            the G-code (a part of the program: start code, a tool body, a snippet)
+        :param factor:          the factor from the old units to the new ones
+        :param to_units:        'MM' or 'IN'
+        :param decimals:        decimals of the coordinates
+        :param feed_decimals:   decimals of the feed word
+        :param state:           the modal state shared by the parts of the program (see convert_gcode_units)
+        :param expressions:     'keep' or 'refuse' (see convert_gcode_units)
+        :return:                the new text
+        """
+        from appParsers.ParseGCode import convert_gcode_units
+        return convert_gcode_units(text, factor, to_units, decimals, feed_decimals, state, expressions=expressions)
+
+    # True: the text is in the units of the device (RML-1 steps, micrometres, plotter units), not of the project; a
+    # units change does not touch it, so it does not change the decimals of the job either
+    device_units = False
+
+    def convert_comment_units(self, text, factor, to_units, decimals):
+        """
+        The comment lines of the start code and of the tool bodies that state lengths, feeds and units, written again
+        for other units (see convert_comment_units in ParseGCode). A preprocessor with other comments overrides it.
+        """
+        from appParsers.ParseGCode import convert_comment_units
+        return convert_comment_units(text, factor, to_units, decimals)
+
     def position_code(self, p):
         x_pos, y_pos = self.bed_xy(p)
         return 'X' + self.coord(p, x_pos) + ' Y' + self.coord(p, y_pos)
@@ -262,6 +292,18 @@ class AppPreProcTools(object, metaclass=ABCPreProcRegister):
     @abstractmethod
     def dwell_rev_code(self, p):
         pass
+
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        """The same rule as PreProc.convert_text_units: the standard G20/G21 rewrite of the program text."""
+        from appParsers.ParseGCode import convert_gcode_units
+        return convert_gcode_units(text, factor, to_units, decimals, feed_decimals, state, expressions=expressions)
+
+    device_units = False
+
+    def convert_comment_units(self, text, factor, to_units, decimals):
+        """The same rule as PreProc.convert_comment_units."""
+        from appParsers.ParseGCode import convert_comment_units
+        return convert_comment_units(text, factor, to_units, decimals)
 
 
 def builtin_preprocessors_path():

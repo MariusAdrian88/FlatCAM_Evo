@@ -122,3 +122,26 @@ def test_record_trajectory_range(tid):
 def test_record_trajectory_bounds_ok():
     assert p.encode_motion_record(0, (0,) * 6)[1:4] == b'\0\0\0'
     assert p.encode_motion_record(0xFFFFFF, (0,) * 6)[1:4] == b'\xff\xff\xff'
+
+
+@pytest.mark.parametrize('valid_report', [False, True])
+def test_usb_open_requires_passive_protocol_report_without_writing(monkeypatch, valid_report):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    device = MagicMock()
+    device.read.return_value = list(_rx_report()) if valid_report else []
+    hid = SimpleNamespace(enumerate=MagicMock(return_value=[{'path': b'bench', 'interface_number': 0}]),
+                          device=lambda: device)
+    monkeypatch.setitem(sys.modules, 'hid', hid)
+    usb = p.EcutUsb()
+    if valid_report:
+        usb.open()
+        assert usb.is_open
+        usb.close()
+    else:
+        with pytest.raises(p.EcutUsbError, match='status|identity'):
+            usb.open()
+        assert not usb.is_open
+        device.close.assert_called_once()
+    device.write.assert_not_called()

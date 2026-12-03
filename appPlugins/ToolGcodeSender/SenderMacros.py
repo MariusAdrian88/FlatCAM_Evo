@@ -6,6 +6,7 @@
 # ##########################################################
 
 import json
+import re
 
 from PyQt6 import QtCore, QtWidgets
 
@@ -33,6 +34,8 @@ def clean_button(item):
     if not name or not isinstance(lines, (list, tuple)):
         return None
     lines = [str(line).strip() for line in lines if str(line).strip()]
+    if not lines:
+        return None
     return {'name': name, 'tip': str(item.get('tip') or ''), 'lines': lines}
 
 
@@ -55,6 +58,12 @@ class MacroDialog(QtWidgets.QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         layout.addRow(box)
+
+    def accept(self):
+        if self.get_button() is None:
+            QtWidgets.QMessageBox.warning(self, _("Button"), _("The button needs a name and at least one G-code line."))
+            return
+        super().accept()
 
     def get_button(self):
         """:return: the button of the entries, or None if the name or the lines are empty."""
@@ -113,7 +122,20 @@ class MacroPage(QtWidgets.QWidget):
         self.add_button.setEnabled(len(self.buttons()) < MAX_BUTTONS)
 
     def run(self, index):
-        self.tool.run_macro(self.buttons()[index]['lines'])
+        lines = self.buttons()[index]['lines']
+        if not lines:
+            QtWidgets.QMessageBox.information(self, _("Button"), _("This button has no G-code lines. Edit it to add some."))
+            return
+        # a settings write ($nnn=, $N0=, $I=) or a settings reset ($RST=) changes the controller: ask first
+        changes = [line for line in lines if re.match(r'\$(RST=|\d+\s*=|N\d*\s*=|I\s*=)', line, re.IGNORECASE)]
+        if changes and QtWidgets.QMessageBox.question(
+                self, _("Controller settings"),
+                '%s\n\n%s\n\n%s' % (_("This button changes the settings of the controller:"),
+                                    '\n'.join(changes[:10]), _("Run it?")),
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        self.tool.run_macro(lines)
 
     def add(self):
         dialog = MacroDialog(parent=self)
@@ -166,6 +188,12 @@ class MacroPage(QtWidgets.QWidget):
                                           '%s\n%s' % (_("The file could not be read."), str(err)))
             return False
         buttons = [button for button in map(clean_button, data) if button is not None][:MAX_BUTTONS]
+        if self.buttons() and QtWidgets.QMessageBox.question(
+                self, _("Import the buttons"),
+                _("Replace the %d buttons with the %d buttons of the file?") % (len(self.buttons()), len(buttons)),
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
+            return False
         self.buttons()[:] = buttons
         self.rebuild()
         return True

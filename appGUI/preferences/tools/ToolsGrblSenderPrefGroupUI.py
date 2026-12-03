@@ -1,4 +1,6 @@
 
+import math
+
 from PyQt6 import QtWidgets
 
 from appGUI.GUIElements import FCDoubleSpinner, FCSpinner, RadioSet, FCLabel, FCComboBox, GLay, FCFrame, FCCheckBox, FCEntry
@@ -11,6 +13,71 @@ import builtins
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
+
+
+def _host_problem(text):
+    """:return: why the text is not a host name or IP address, or None."""
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+    text = str(text).strip()
+    if not text:
+        return None
+    try:
+        ToolGCodeSender._network_endpoint(text, 23)
+    except ValueError as err:
+        return str(err)
+    return None
+
+
+def _presets_problem(text):
+    """:return: why the text is not 4 positive numbers separated by commas, or None."""
+    parts = str(text).split(',')
+    try:
+        values = [float(part) for part in parts]
+    except ValueError:
+        values = []
+    if len(parts) != 4 or len(values) != 4 or not all(math.isfinite(value) and value > 0 for value in values):
+        return _("Enter 4 positive numbers separated by commas.")
+    return None
+
+
+class CheckedEntry(FCEntry):
+    """
+    A text entry that checks its text when the form is read (Apply). A bad text is marked red with the reason and
+    the last good value is kept: it is the value that Apply stores.
+    """
+
+    def __init__(self, problem, parent=None):
+        super().__init__(parent=parent)
+        self._problem = problem
+        self._good = ''
+        self._plain_tip = ''
+        self.textEdited.connect(self._clear_mark)
+
+    def setToolTip(self, text):
+        self._plain_tip = text
+        super().setToolTip(text)
+
+    def set_value(self, val, decimals=None):
+        super().set_value(val, decimals)
+        self._good = self.text()
+        self._clear_mark()
+
+    def _clear_mark(self, *args):
+        self.setStyleSheet('')
+        super().setToolTip(self._plain_tip)
+
+    def get_value(self):
+        text = super().get_value()
+        reason = self._problem(text)
+        if reason is None:
+            self._good = text
+            return text
+        self.setStyleSheet('QLineEdit {border: 1px solid #c0392b;}')
+        message = '%s %s' % (reason, _("The previous value is kept."))
+        super().setToolTip(message)
+        if self.isVisible():
+            QtWidgets.QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), message, self)
+        return self._good
 
 
 class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
@@ -28,17 +95,20 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.controller_radio = RadioSet([
             {'label': 'GRBL', 'value': 'grbl'},
             {'label': 'grblHAL', 'value': 'grblhal'},
-            {'label': 'E-Cut', 'value': 'ecut'}])
+            {'label': 'E-Cut', 'value': 'ecut'},
+            {'label': _('Virtual GRBL'), 'value': 'virtual_grbl'},
+            {'label': _('Virtual grblHAL'), 'value': 'virtual_grblhal'},
+            {'label': _('Virtual E-Cut'), 'value': 'virtual_ecut'}], orientation='vertical')
         self.connection_radio = RadioSet([
             {'label': _('USB Serial'), 'value': 'serial'},
             {'label': _('Native USB'), 'value': 'native'},
             {'label': _('Network'), 'value': 'network'}])
         self.serial_port_entry = FCEntry()
-        self.network_host_entry = FCEntry()
+        self.network_host_entry = CheckedEntry(_host_problem)
         self.network_host_entry.setToolTip(_("grblHAL raw TCP host/IP on a trusted LAN."))
         self.network_port_entry = FCSpinner()
         self.network_port_entry.set_range(1, 65535)
-        self.controller_radio.set_value('grbl')
+        self.controller_radio.set_value('grblhal')
         self.connection_radio.set_value('serial')
         self.network_port_entry.set_value(23)
         for row, (label, widget) in enumerate((
@@ -94,7 +164,7 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
             _("Four jog steps in mm, separated by commas.\nThe buttons above the step of the jog block and the keys\n"
               "1 to 4 set them.")
         )
-        self.jog_presets_entry = FCEntry()
+        self.jog_presets_entry = CheckedEntry(_presets_problem)
         par_grid.addWidget(self.jog_presets_label, 1, 0)
         par_grid.addWidget(self.jog_presets_entry, 1, 1)
 
@@ -116,7 +186,7 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.jog_presets_a_label.setToolTip(
             _("Four jog steps of the A axis in degrees, separated by commas.")
         )
-        self.jog_presets_a_entry = FCEntry()
+        self.jog_presets_a_entry = CheckedEntry(_presets_problem)
         par_grid.addWidget(self.jog_presets_a_label, 3, 0)
         par_grid.addWidget(self.jog_presets_a_entry, 3, 1)
 
@@ -337,10 +407,11 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.layout.addWidget(pendant_frame)
         pendant_grid = GLay(v_spacing=5, h_spacing=3)
         pendant_frame.setLayout(pendant_grid)
-        self.pendant_host_entry = FCEntry()
+        self.pendant_host_entry = CheckedEntry(_host_problem)
         self.pendant_host_entry.setToolTip(
             _("The address that the pendant listens on. 127.0.0.1: only this computer.\n"
-              "0.0.0.0: every computer of the network (the token is always needed)."))
+              "0.0.0.0: every computer of the network (the token is always needed).\n"
+              "Plain HTTP: traffic and token are not encrypted. Use a trusted network only, never the internet."))
         self.pendant_port_entry = FCSpinner()
         self.pendant_port_entry.set_range(1024, 65535)
         pendant_grid.addWidget(FCLabel('%s:' % _("Host")), 0, 0)
@@ -350,8 +421,12 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.pendant_motion_cb = FCCheckBox(_("Allow jog, zero and home"))
         self.pendant_motion_cb.setToolTip(
             _("The pendant can jog by a step, set a zero and home the machine.\n"
-              "Off: the pendant shows the state and gives Hold, Resume, Stop, E-Stop and the feed override."))
+              "Off: the pendant shows the state and gives Hold, Resume, Stop, E-Stop and the feed override.\n"
+              "This is NOT read-only: Resume can restart machine motion."))
         pendant_grid.addWidget(self.pendant_motion_cb, 2, 0, 1, 2)
+        self.pendant_monitor_cb = FCCheckBox(_("Monitor only (block all pendant commands)"))
+        self.pendant_monitor_cb.toggled.connect(self.pendant_motion_cb.setDisabled)
+        pendant_grid.addWidget(self.pendant_monitor_cb, 3, 0, 1, 2)
 
         self.layout.addStretch(1)
 

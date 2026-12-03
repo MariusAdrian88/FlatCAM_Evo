@@ -49,6 +49,13 @@ class Heidenhain_ISO(GRBL_11):
         # keep a tiny dwell time exact instead of rounding it to zero, without an exponent the control may not read
         return format(Decimal(text), 'f') if 'e' in text.lower() else text
 
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # G70/G71 select the units (also in the %FLATCAM line), the feed of G70 is 1/10 inch/min (see _feed) and the F
+        # of G04 is seconds
+        from appParsers.ParseGCode import convert_gcode_units
+        return convert_gcode_units(text, factor, to_units, decimals, feed_decimals, state, expressions=expressions,
+                                   unit_codes=(70, 71), inch_feed_scale=10.0, dwell_feed_is_time=True)
+
     def start_code(self, p):
         units = ' ' + str(p['units']).lower()
         coords_xy = p['xy_toolchange']

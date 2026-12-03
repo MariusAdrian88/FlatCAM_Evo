@@ -22,6 +22,7 @@ from pathlib import Path
 from .ecut_controller import EcutError, MotionLine, State, _strip_comments, compile_program, encode_config
 from .ecut_config import EcutBoardConfig, OutputSignal
 from .ecut_planner import LinearMove, backlash_active, check_soft_limit_move, feed_path_length, plan_linear_path
+from .ecut_protocol import EcutUsbError
 
 
 class GcodeError(EcutError):
@@ -297,6 +298,31 @@ class EcutGcodeEngine:
         elif not isinstance(template, bool) and isinstance(template, (int, float)) and isinstance(values, bool):
             raise GcodeError(3, 'Hardware numeric fields cannot be boolean values')
 
+    def _push_or_restore(self, previous, homed):
+        """Send the new api._config to the board. A refusal puts the previous settings back on the host AND the board."""
+        lash = list(self.api._backlash_dir), list(self.api._backlash_offset)
+        try:
+            self.api.push_config()
+        except BaseException as error:
+            self.api._config = previous
+            self.api._acc.config = previous
+            if not isinstance(error, EcutError) or isinstance(error, EcutUsbError):
+                raise
+            # the refused push cleared the lash of the axes with a new scale, but the board kept their counts
+            self.api._backlash_dir[:], self.api._backlash_offset[:] = lash
+            # the board RAM has the refused settings: initialize it again with the previous ones
+            try:
+                self.api.push_config()
+            except EcutUsbError:
+                raise
+            except EcutError as again:
+                raise GcodeError(9, f'Settings refused: {error}. The previous settings could not be '
+                                    f'restored ({again}); reset the controller') from error
+            text = f'Settings refused: {error}. The previous settings are active again'
+            if homed - set(self.api.homed_axes):
+                text += '; set the machine home again'
+            raise GcodeError(3, text) from error
+
     def save_motion_settings(self, payload):
         if not isinstance(payload, dict):
             raise GcodeError(3, 'Motion settings must be a mapping')
@@ -349,18 +375,17 @@ class EcutGcodeEngine:
                            (31, candidate.spindle.speed_rpm_min)):
             if key in native:
                 native[key] = value
-        encode_config(candidate)
+        try:
+            encode_config(candidate)
+        except (EcutError, ValueError, OverflowError) as error:
+            raise GcodeError(3, str(error)) from error
         frame = self._require_outputs_off()
         plan_linear_path(candidate, frame.axis_positions, [], checkpoint=self.api._planning_checkpoint)
         previous = self.api._config
+        homed = set(self.api.homed_axes)
         self.api._config = candidate
         self.api._acc.config = candidate
-        try:
-            self.api.push_config()
-        except BaseException:
-            self.api._config = previous
-            self.api._acc.config = previous
-            raise
+        self._push_or_restore(previous, homed)
         self._native, self._motor_setup = native, motors
         self._parser.spindle, self._parser.coolant = 5, set()
         self._parser.position = self._measured_position()
@@ -374,42 +399,51 @@ class EcutGcodeEngine:
         """Manual machine home, without switches: the current position becomes each axis home position."""
         if self.check_mode or self.api.state != State.IDLE or self.pending_tool_change is not None:
             raise GcodeError(8, 'Machine home requires idle with check mode disabled')
-        if not isinstance(axes, (list, tuple)) or any(type(axis) is not int or not 0 <= axis < 4 for axis in axes):
+        if not isinstance(axes, (list, tuple)) or not axes or any(type(axis) is not int or not 0 <= axis < 4 for axis in axes):
             raise GcodeError(3, 'Machine home axes must be X, Y, Z or A')
+        if any(not self.api.config.axes[axis].enabled for axis in axes):
+            raise GcodeError(3, 'Cannot reference a disabled axis')
         self.api.reference_axes(list(axes))
         self._parser.position = self._measured_position()
         return {'homed_axes': list(self.api.homed_axes)}
 
-    def calibration_move(self, axis, distance_mm, feed_mm_min, revision):
+    def calibration_move(self, axis, distance, feed, revision):
+        """Move XYZ in mm at mm/min, or A in degrees at degrees/min (independent of G20)."""
         self._require_tuning_idle(revision)
         self._refuse_with_backlash()
         if type(axis) is not int or not 0 <= axis < 4:
             raise GcodeError(3, 'Calibration axis must be X, Y, Z or A')
-        if (isinstance(distance_mm, bool) or not isinstance(distance_mm, (int, float))
-                or not math.isfinite(distance_mm) or not 0 < abs(distance_mm) <= 10):
-            raise GcodeError(3, 'Calibration distance must be nonzero and at most 10 mm')
-        if (isinstance(feed_mm_min, bool) or not isinstance(feed_mm_min, (int, float))
-                or not math.isfinite(feed_mm_min) or not 0 < feed_mm_min <= self.api.config.axes[axis].max_velocity_mm_s * 60):
+        if not self.api.config.axes[axis].enabled:
+            raise GcodeError(3, 'Cannot calibrate a disabled axis')
+        unit ='deg' if axis == 3 else 'mm'
+        if (isinstance(distance, bool) or not isinstance(distance, (int, float))
+                or not math.isfinite(distance) or not 0 < abs(distance) <= 10):
+            raise GcodeError(3, f'Calibration distance must be nonzero and at most 10 {unit}')
+        if (isinstance(feed, bool) or not isinstance(feed, (int, float))
+                or not math.isfinite(feed) or not 0 < feed <= self.api.config.axes[axis].max_velocity_mm_s * 60):
             raise GcodeError(3, 'Calibration feed must be positive and within the configured axis rate')
         frame = self._require_outputs_off()
         target = [None] * 6
         ax = self.api.config.axes[axis]
-        target[axis] = frame.axis_positions[axis] / (ax.steps_per_mm * self.api.config.interpolation_factor * int(ax.direction)) + distance_mm
+        target[axis] = frame.axis_positions[axis] / (ax.steps_per_mm * self.api.config.interpolation_factor * int(ax.direction)) + distance
         blocks = plan_linear_path(self.api.config, frame.axis_positions,
-                                  [LinearMove(tuple(target), False, feed_mm_min)],
+                                  [LinearMove(tuple(target), False, feed)],
                                   feed_override=self.api.feed_override, checkpoint=self.api._planning_checkpoint)
         if not blocks or sum(block.duration_s for block in blocks) > 30:
             raise GcodeError(3, 'Calibration must produce a measurable move lasting at most 30 seconds')
         modal, epoch = copy.deepcopy(self.api._modal), self._program_epoch
         try:
-            self.api.run_gcode([f'G21 G91 G94 G1 {"XYZA"[axis]}{distance_mm:.12g} F{feed_mm_min:.12g}'])
+            self.api.run_gcode([f'G21 G91 G94 G1 {"XYZA"[axis]}{distance:.12g} F{feed:.12g}'])
         finally:
             if epoch == self._program_epoch:
                 self.api._modal = modal
                 self._parser.position = self._measured_position()
         if self.api.state != State.IDLE:
             raise GcodeError(8, 'Calibration did not complete; inspect board status')
-        return {'revision': revision, 'position_mm': list(self.api.position_mm), 'distance_mm': distance_mm}
+        result = {'revision': revision, 'position_mm': list(self.api.position_mm), 'distance': distance, 'units': unit}
+        if axis < 3:
+            result['distance_mm'] = distance  # compatibility for linear calibration callers
+        return result
 
     def execute_line(self, line: str) -> list[str]:
         text = line.strip()
@@ -516,6 +550,8 @@ class EcutGcodeEngine:
                 if semantic or not block:
                     flush()
                     batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended))
+                    if ended:
+                        break
                 else:
                     if pending and signature != pending_signature:
                         flush()
@@ -901,17 +937,22 @@ class EcutGcodeEngine:
                 raise GcodeError(33, 'Arc endpoint radius mismatch')
         begin = math.atan2(start[b] - center[1], start[a] - center[0])
         end = math.atan2(target[b] - center[1], target[a] - center[0])
-        # The live start comes from rounded counts: an end within one count of the start is a full circle.
-        resolution = max(1 / abs(self.api.config.axes[i].steps_per_mm * self.api.config.interpolation_factor)
-                         for i in (a, b))
-        if 'R' not in values and math.hypot(dx, dy) <= resolution:
+        # The live start is a measured count: it is at most half a count away from the programmed start. A full circle
+        # is an end on the start count; an end on another count, also the next one, is a short arc.
+        counts = [abs(self.api._axis_scale(i)) for i in (a, b)]
+        if 'R' not in values and abs(dx) * counts[0] <= .501 and abs(dy) * counts[1] <= .501:
             sweep = -2 * math.pi if clockwise else 2 * math.pi
         else:
             sweep = (end - begin) % (2 * math.pi)
             if clockwise:
                 sweep -= 2 * math.pi
+            # An end beside the start on the same radius line has no angle: the rounding of atan2 must not turn it
+            # into a full circle.
+            short = math.remainder(end - begin, 2 * math.pi)
+            if 'R' not in values and abs(short) * radius * max(counts) <= .501:
+                sweep = short
         # P = number of turns (LinuxCNC): P1 is the plain arc, each count above 1 adds one full circle.
-        turns = values.get('P', 1)
+        turns = float(values.get('P', 1))
         if not turns.is_integer() or turns < 1:
             raise GcodeError(23, 'Arc P must be a positive integer number of turns')
         if turns > 1:
@@ -981,22 +1022,27 @@ class EcutGcodeEngine:
         if text == '$':
             return ['[HLP:$$ $# $G $I $N $C $X $J= $RST=$/#/*]',
                     '[MSG:E-Cut host adapter; sensor cycles, laser and driver sleep unverified]',
-                    '[MSG:E-Cut axis settings X/Y/Z/A: $110..113 velocity mm/min; $120..123 acceleration mm/s2]',
-                    '[MSG:E-Cut host extension $140..143 deceleration mm/s2; 0 follows acceleration]', 'ok']
+                    '[MSG:E-Cut axis settings: XYZ mm, A degrees; $110..113 units/min; $120..123 units/s2]',
+                    '[MSG:E-Cut host extension $140..143 deceleration units/s2; 0 follows acceleration]', 'ok']
         if text == '$$':
             return [f'${key}={value:g}' for key, value in sorted(self.settings.items())] + ['ok']
         if text == '$I':
             return ['[VER:1.1h:E-Cut host compatibility]',
                     '[OPT:V,1,128]',
-                    '[NEWOPT:PROBE]' if self.api.config.unverified.probing else '[NEWOPT:NOPROBE]',
+                    '[NEWOPT:PROBE]' if self.api.config.unverified.probing and any(
+                        entry['name'] == 'PROBE' and entry['readable'] for entry in self.api.effective_inputs())
+                    else '[NEWOPT:NOPROBE]',
                     '[AXS:4:XYZA]' if self._axis_count() == 4 else '[AXS:3:XYZ]',
                     '[MSG:Host lookahead for prepared motion batches; live feed override up to 100 % during execution]',
+                    '[MSG:Experimental bench-only SH-9001 firmware 2.4.8.288 backend; firmware not auto-identified]',
+                    '[MSG:Opt-in probe uses unverified stationary controller counts, not a calibrated contact latch; no probes in jobs]',
                     'ok']
         if text == '$G':
             p = self._parser
+            feed = p.feed / 25.4 if p.units == 20 and p.feed_mode == 94 else p.feed
             coolant = ' '.join(f'M{m}' for m in sorted(p.coolant)) or 'M9'
             return [f'[GC:G{p.motion} G{54+p.wcs} G{p.plane} G{p.units} G{p.distance} '
-                    f'G{p.feed_mode} M{p.spindle} {coolant} T{p.tool} F{p.feed:g} S{p.speed:g}]', 'ok']
+                    f'G{p.feed_mode} M{p.spindle} {coolant} T{p.tool} F{feed:g} S{p.speed:g}]', 'ok']
         if text == '$#':
             rows = [f'[G{54+i}:{self._coordinates(v)}]' for i, v in enumerate(self._wcs)]
             rows += [f'[G{28+i*2}:{self._coordinates(v)}]' for i, v in enumerate(self._stored)]
@@ -1088,7 +1134,8 @@ class EcutGcodeEngine:
     def _home_cycle(self, letter):
         """Run a single-axis sensor cycle, or the existing configured Z/X/Y sequence."""
         if not self.api.config.unverified.homing:
-            raise GcodeError(20, 'Homing refused: physical input cycle capture is not verified')
+            raise GcodeError(20, 'Homing refused: physical input cycle capture is not verified. '
+                                 'Without home switches, open E-Cut settings and click Reference all')
         if self.check_mode or self.pending_tool_change is not None:
             raise GcodeError(8, 'Homing requires check mode disabled and no tool change pending')
         config = self.api.config
@@ -1145,12 +1192,7 @@ class EcutGcodeEngine:
             self._native[key] = value
             self._save()
             return
-        try:
-            self.api.push_config()
-        except Exception:
-            self.api._config = previous
-            self.api._acc.config = previous
-            raise
+        self._push_or_restore(previous, set(self.api.homed_axes))
         self._native[key] = value
         self._parser.spindle, self._parser.coolant = 5, set()
         self._parser.position = self._measured_position()
@@ -1205,7 +1247,7 @@ class EcutGcodeEngine:
                      State.ESTOP: 'Alarm', State.ERROR: 'Alarm', State.DISCONNECTED: 'Alarm'}[self.api.state]
         if self._homing and state == 'Run':
             state = 'Home'
-        if self.check_mode:
+        if self.check_mode and self.api.state not in (State.ERROR, State.ESTOP, State.DISCONNECTED):
             state = 'Check'
         position, offset = self._measured_position(), self._offset()
         kind = 'MPos' if self._host[10] else 'WPos'
@@ -1214,7 +1256,11 @@ class EcutGcodeEngine:
         override = round(self._effective_feed_override() * 100)
         speed = getattr(self.api, '_spindle_rpm', 0)
         # the accessory field of the sender protocol: S = spindle CW, C = spindle CCW
-        accessory = {'SPINDLE_CW': '|A:S', 'SPINDLE_CCW': '|A:C'}.get(getattr(self.api, '_spindle_direction', None), '')
+        accessory = {'SPINDLE_CW': 'S', 'SPINDLE_CCW': 'C'}.get(self.api._spindle_direction or '', '')
+        for name, letter in (('FLOOD', 'F'), ('MIST', 'M')):
+            if self.api._logical_outputs.get(name):
+                accessory += letter
+        accessory = f'|A:{accessory}' if accessory else ''
         pins = self.api.active_pins
         pins = f'|Pn:{pins}' if pins else ''
         # E-Cut status does not provide measured velocity or spindle RPM.

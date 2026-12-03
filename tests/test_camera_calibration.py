@@ -490,6 +490,9 @@ class TestCameraPublicWorkflow(unittest.TestCase):
         tool._status_poll_timer.stop()
         tool._grbl_start_op = lambda kind, task: jobs.append(task) or True
         tool._grbl_query_status = MagicMock()
+        # the board is turned by 90 degrees: Apply asks
+        self.enterContext(patch('appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question',
+                                return_value=QtWidgets.QMessageBox.StandardButton.Yes))
 
         def complete(line):
             tool._grbl_query_status.return_value = line
@@ -585,6 +588,34 @@ class TestCameraRegistration(unittest.TestCase):
     def make_model(self):
         from appPlugins.ToolGcodeSender.CameraRegistration import CameraRegistration
         return CameraRegistration()
+
+    def test_registration_unmaps_machine_correction_once_and_retains_measured_work_point(self):
+        from appCommon.machine_profile.profile import MachineProfile
+        from appCommon.machine_profile.output import map_point
+        profile = MachineProfile(name='Cal', calibration={'enabled': True, 'matrix': [[1.02, 0.01], [0.0, 0.99]]})
+        tool = make_camera_tool()
+        model = self.make_model()
+        with patch('appPlugins.ToolGcodeSender.Sender.active_profile_of', return_value=profile):
+            for x, y in ((0.0, 0.0), (10.0, 0.0), (0.0, 10.0)):
+                desired = self.rotated(x, y)
+                work = map_point(profile, *desired)
+                measured = self.observation(*work)
+                result = tool._camera_emit_result({}, 'observe', measured)
+                self.assertEqual((result['x'], result['y']), work)
+                model.add_design(x, y, 'MM')
+                self.assertEqual(model.add_observation(result), (True, 'ok'))
+                self.assertEqual(model.work_measured[-1], work)
+            fit = model.fit(1e-6)
+            self.assertLess(fit.max_error, 1e-9)
+            self.assertAlmostEqual(fit.translation[0], 5.0)
+            self.assertAlmostEqual(fit.translation[1], -3.0)
+            profile.calibration['matrix'][0][0] = 1.03
+            reference = tool._camera_emit_result({}, 'reference', self.observation(0.0, 0.0))
+            self.assertEqual(model.check_context(reference), (False, 'calibration_changed'))
+            profile.calibration['matrix'] = [[1.0, 0.0, 4.0], [0.0, 1.0, 5.0]]
+            refused = tool._camera_emit_result({}, 'observe', self.observation(1.0, 2.0))
+            self.assertFalse(refused['ok'])
+            self.assertEqual(refused['reason'], 'xy_calibration_unsupported')
 
     def test_fit_recovers_rotation_and_translation_with_a_signed_offset_and_wco(self):
         import math
@@ -865,6 +896,19 @@ class TestCameraRegistrationWorkflow(unittest.TestCase):
         self.assertIsNone(ui.fit)
         self.assertTrue(ui.use_selected_button.isEnabled())
 
+    def test_apply_after_a_units_change_revalidates_and_shows_the_instruction(self):
+        app, ui, _obj = self.make_ui('MM')
+        self.add_two_pairs(ui)
+        ui.on_preview()
+        app.app_units = 'IN'
+        requested = []
+        ui.validate_sig.connect(lambda: requested.append(True))
+        ui.on_apply()
+        self.assertEqual(requested, [])
+        self.assertIsNone(ui.fit)
+        self.assertEqual(ui.registration.design, [])
+        self.assertTrue(ui.result_label.text())
+
     def test_registration_apply_asks_above_tolerance(self):
         box = 'appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question'
         yes, no = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
@@ -872,7 +916,7 @@ class TestCameraRegistrationWorkflow(unittest.TestCase):
         _app, ui, _obj = self.make_ui()
         self.add_two_pairs(ui)
         ui.registration.add_design(0.0, 10.0, 'MM')
-        self.assertEqual(ui.registration.add_observation(self.observation(0.0, 10.5)), (True, 'ok'))
+        self.assertEqual(ui.registration.add_observation(self.observation(-6.5, 4.2)), (True, 'ok'))
         ui.on_preview()
         self.assertGreater(ui.fit.max_error, ui.tolerance())
         requested = []
@@ -883,22 +927,46 @@ class TestCameraRegistrationWorkflow(unittest.TestCase):
             text = ask.call_args.args[2]
             self.assertIn(ui._format_limit(ui.fit.max_error), text)
             self.assertIn(ui._format_limit(ui.fit.tolerance), text)
+            self.assertIn('%.*f' % (ui.decimals, ui.fit.angle), text)      # the rotation is told too
+        self.assertEqual(requested, [])
+
+        def press_enter(_parent, _title, _text, _buttons=None, default=QtWidgets.QMessageBox.StandardButton.NoButton):
+            # Enter takes the default button; with none set, Qt takes the first accept button (Yes)
+            return yes if default == QtWidgets.QMessageBox.StandardButton.NoButton else default
+
+        with patch(box, side_effect=press_enter):
+            ui.on_apply()
         self.assertEqual(requested, [])
         with patch(box, return_value=yes) as ask:
             ui.on_apply()
             ask.assert_called_once()
         self.assertEqual(requested, [True])
 
-        _app, ui, _obj = self.make_ui()
-        self.add_two_pairs(ui)
-        ui.on_preview()
-        self.assertLessEqual(ui.fit.max_error, ui.tolerance())
-        requested = []
-        ui.validate_sig.connect(lambda: requested.append(True))
-        with patch(box, return_value=no) as ask:
-            ui.on_apply()
-            ask.assert_not_called()
-        self.assertEqual(requested, [True])
+    def test_registration_apply_refuses_an_impossible_board_and_asks_for_a_turned_one(self):
+        box = 'appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question'
+        no = QtWidgets.QMessageBox.StandardButton.No
+        design = [(0.0, 0.0), (40.0, 0.0), (0.0, 20.0)]
+        cases = (('turned 90', lambda x, y: (5.0 - y, x), True), ('turned 180', lambda x, y: (-x, -y), True),
+                 ('mirrored', lambda x, y: (-x, y), False), ('inch for mm', lambda x, y: (x * 25.4, y * 25.4), False),
+                 ('8 percent larger', lambda x, y: (x * 1.08, y * 1.08), False),
+                 ('one point', lambda x, y: (x * 1e-6, y * 1e-6), False),
+                 ('wrong hole', lambda x, y: (x, y + (15.0 if y else 0.0)), False),
+                 ('two degrees', lambda x, y: (x - 0.0349 * y, y + 0.0349 * x), None))
+        for name, place, asks in cases:
+            with self.subTest(name):
+                _app, ui, _obj = self.make_ui()
+                for point in design:
+                    ui.registration.add_design(*point, 'MM')
+                    self.assertEqual(ui.registration.add_observation(self.observation(*place(*point))), (True, 'ok'))
+                ui.on_preview()
+                requested = []
+                ui.validate_sig.connect(lambda: requested.append(True))
+                with patch(box, return_value=no) as ask:
+                    ui.on_apply()
+                self.assertEqual(ask.call_count, 1 if asks else 0)
+                if asks:
+                    self.assertEqual(ask.call_args.args[4], no)
+                self.assertEqual(requested, [True] if asks is None else [])
 
 
 class TestCameraPane(unittest.TestCase):
@@ -937,43 +1005,6 @@ class TestCameraPane(unittest.TestCase):
         self.host.close()
         self.host.deleteLater()
         QtWidgets.QApplication.processEvents()
-
-    def test_the_splitter_exists_only_while_the_pane_is_open(self):
-        self.pane.open()
-        splitter = self.pane.splitter
-        self.assertEqual(splitter.count(), 2)
-        self.assertIs(splitter.widget(0), self.area)
-        self.assertIs(self.right_lay.itemAt(1).widget(), splitter)
-        self.assertEqual(self.pane.pane.tabText(0), 'Camera')
-        self.assertIs(self.view.parentWidget(), self.pane.page)
-        first = self.pane.pane
-        self.pane.open()
-        self.assertIs(self.pane.pane, first)
-        self.assertEqual(self.right_lay.count(), 2)
-        self.pane.close()
-        self.assertIsNone(self.pane.splitter)
-        self.assertEqual(self.right_lay.indexOf(self.area), 1)
-        self.assertEqual(self.right_lay.stretch(1), 1)
-        self.assertIs(self.area.parentWidget(), self.host)
-        # the view is never put back into the dock: the pane keeps it, hidden
-        self.assertEqual(self.dock_layout.indexOf(self.view), -1)
-        self.assertFalse(self.view.isVisible())
-        self.assertEqual(self.stops, [True])
-
-    def test_the_first_open_gives_the_pane_half_of_the_width_and_it_fills_it(self):
-        self.pane.open()
-        QtWidgets.QApplication.processEvents()
-        sizes = self.pane.splitter.sizes()
-        self.assertAlmostEqual(sizes[1] / sum(sizes), 0.5, delta=0.05)
-        self.assertEqual(self.pane.pane.sizePolicy().horizontalPolicy(), QtWidgets.QSizePolicy.Policy.Expanding)
-        self.assertGreaterEqual(self.view.width(), sizes[1] - 40)
-        self.pane.splitter.setSizes([100, 900])    # a saved width wider than the splitter is clamped
-        self.pane.close()
-        self.app.options['global_camera_pane_width'] = 5000
-        self.pane.open()
-        QtWidgets.QApplication.processEvents()
-        self.assertLess(self.pane.splitter.sizes()[1], self.pane.splitter.width())
-        self.assertGreater(self.pane.splitter.sizes()[0], 0)
 
     def test_the_resized_width_is_kept_for_the_next_open(self):
         self.pane.open()

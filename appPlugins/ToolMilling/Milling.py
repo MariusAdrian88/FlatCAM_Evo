@@ -657,6 +657,31 @@ class ToolMilling(Geometry, AppTool):
         self.ui = MillingUI(layout=self.layout, app=self.app, name=self.pluginName)
         self.add_object_creation_controls()
 
+    def _load_default_data(self):
+        self.default_data.clear()
+        kind = 'geometry'
+        for option in self.app.options:
+            if option.find(kind + "_") == 0:
+                oname = option[len(kind) + 1:]
+                self.default_data[oname] = app_option(self.app, option)
+
+            if option.find('tools_') == 0:
+                self.default_data[option] = app_option(self.app, option)
+
+        # fill in self.default_data values from self.options
+        for opt_key, opt_val in self.app.options.items():
+            if opt_key.find('geometry_') == 0:
+                oname = opt_key[len('geometry_'):]
+                self.default_data[oname] = deepcopy(opt_val)
+        for opt_key, opt_val in self.app.options.items():
+            if opt_key.find('tools_') == 0:
+                self.default_data[opt_key] = deepcopy(opt_val)
+
+    def units_changed(self):
+        # The Tools Database callback (on_tool_from_db_inserted) can add a tool while the panel is closed, and it
+        # starts from default_data: the defaults are in the old units until they are read again.
+        ToolMilling._load_default_data(self)
+
     def set_tool_ui(self):
         self.units = self.app.app_units.upper()
         self.old_tool_dia = app_option(self.app, 'tools_iso_newdia')
@@ -836,24 +861,7 @@ class ToolMilling(Geometry, AppTool):
         self.ui.milling_type_radio.set_value(app_option(self.app, 'tools_mill_milling_type'))
 
         # init the working variables
-        self.default_data.clear()
-        kind = 'geometry'
-        for option in self.app.options:
-            if option.find(kind + "_") == 0:
-                oname = option[len(kind) + 1:]
-                self.default_data[oname] = app_option(self.app, option)
-
-            if option.find('tools_') == 0:
-                self.default_data[option] = app_option(self.app, option)
-
-        # fill in self.default_data values from self.options
-        for opt_key, opt_val in self.app.options.items():
-            if opt_key.find('geometry_') == 0:
-                oname = opt_key[len('geometry_'):]
-                self.default_data[oname] = deepcopy(opt_val)
-        for opt_key, opt_val in self.app.options.items():
-            if opt_key.find('tools_') == 0:
-                self.default_data[opt_key] = deepcopy(opt_val)
+        ToolMilling._load_default_data(self)
 
         # ########################################
         # #######3 TEMP SETTINGS #################
@@ -2631,7 +2639,16 @@ class ToolMilling(Geometry, AppTool):
         self.app.tools_db_tab.ui.cancel_tool_from_db.show()
 
     def on_tool_from_db_inserted(self, tool):
-        if self.target_obj and self.target_obj.obj_options.get('photocarve'):
+        # The Tools Database can call this while the panel is closed: target_obj may be a deleted object or one of
+        # another project. Get it again by its name, as the other handlers of this plugin do.
+        try:
+            self.target_obj = self.app.collection.get_by_name(self.obj_name)
+        except Exception:
+            self.target_obj = None
+        if self.target_obj is None:
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), str(self.obj_name)))
+            return 'fail'
+        if self.target_obj.obj_options.get('photocarve'):
             return 'fail'
         with _history_step(self, _("Add tool from DB")):
             return ToolMilling._on_tool_from_db_inserted(self, tool)

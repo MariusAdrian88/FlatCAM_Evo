@@ -15,6 +15,7 @@ runs do not go through App.on_startup_args().
 
 import os
 import threading
+import time
 import types
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -188,7 +189,7 @@ class TestSingleInstance:
 
     @pytest.fixture
     def name(self, qapp, monkeypatch):
-        unique = 'FlatCAM_EVO-test-%d' % os.getpid()
+        unique = 'FlatCAM_EVO-test-%d-%d' % (os.getpid(), time.time_ns())
         monkeypatch.setattr(SingleInstance, 'server_name', lambda: unique)
         return unique
 

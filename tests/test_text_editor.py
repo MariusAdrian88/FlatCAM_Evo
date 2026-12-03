@@ -6,6 +6,7 @@ took 11 s.
     python tests/test_text_editor.py
 """
 
+import gc
 import os
 import sys
 import unittest
@@ -103,6 +104,17 @@ class TestHighlightFromEventLoop(unittest.TestCase):
         edit.clear()
         pump()
         self.assertEqual(edit.toPlainText(), '')
+        # A cursor freed by the garbage collector inside QTextDocument.clear() crashed the next change of the text:
+        # the selections that highlight() replaces must not wait for the collector.
+        edit.setPlainText('(a)')
+        gc.collect()
+        gc.disable()
+        try:
+            for __ in range(3):
+                edit.highlight()
+            self.assertEqual(gc.collect(), 0)
+        finally:
+            gc.enable()
         edit.close()
         edit.deleteLater()
         pump()

@@ -131,7 +131,12 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 raise CorrectionRefused(number, _word_text(m), 'word outside the supported set')
             if letter == 'G':
                 value = round(value, 2)
-                if value not in ALLOWED_G:
+                # Explicit declarations of the already checked frame change no coordinates.
+                # Other frame/TLO changes still need a rewrite that this corrector cannot do.
+                same_frame = (54 <= value <= 59 and value.is_integer() and
+                              setup.active_wcs == 'G%d' % value)
+                no_tlo = value == 49 and setup.tlo == 0.0
+                if value not in ALLOWED_G and not same_frame and not no_tlo:
                     raise CorrectionRefused(number, _label(value), 'G word that the correction does not rewrite')
                 gs.append((value, m))
             elif letter == 'M':

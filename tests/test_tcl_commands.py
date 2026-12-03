@@ -123,6 +123,10 @@ def test_set_sys_units_converts_like_convert_units_and_fails_with_a_tcl_error(un
     assert again[1:] == pytest.approx(via_set_sys[1:], rel=1e-12)
 
     assert convert_units.execute({'units': 'MM'}, []) == 'ok'
+    # A length option that holds an integer (the default 2) takes a decimal text; a plain integer option does not.
+    app.options['tools_mill_travelz'] = 2
+    set_sys.execute({'name': 'tools_mill_travelz', 'value': '1.5'}, [])
+    assert app.options['tools_mill_travelz'] == 1.5
     start = state()
     for command, args in ((set_sys, {'name': 'units', 'value': 'CM'}), (convert_units, {'units': 'CM'})):
         with pytest.raises(TclFailure, match='MM or IN'):
@@ -174,7 +178,7 @@ def test_export_gcode_returns_the_text_that_write_gcode_writes(tmp_path):
     options = {'cncjob_footer': False, 'cncjob_prepend': '', 'cncjob_append': '', 'cncjob_line_ending': False}
     job = SimpleNamespace(
         kind='cncjob', app=SimpleNamespace(preprocessors={'default': default()}),
-        obj_options={'type': 'Geometry', 'name': 'job'}, gc_header='', gc_start='START_CODE\n', gcode='BODY_TOOL_2\n',
+        obj_options={'type': 'Geometry', 'name': 'job'}, gc_header='', gc_start='START_CODE\n', gcode='BODY_TOOL_2\n', text_pp_name=None,
         tools={uid: {'data': {'tools_mill_ppname_g': 'default'}, 'gcode': 'BODY_TOOL_%d\n' % uid} for uid in (1, 2)},
         _app_option=lambda key, fallback=None: options.get(key, fallback), gcode_footer=lambda: '')
     job.get_gcode = MethodType(CNCJobObject.get_gcode, job)
@@ -197,7 +201,7 @@ def _write_gcode_job(options=None):
         kind='cncjob', app=SimpleNamespace(preprocessors={'default': default()}, data_path='', inform=Mock()),
         obj_options={'type': 'Geometry', 'name': 'job'}, gc_header='', gc_start='G21\nG90\n', gcode='',
         units='MM', tools={1: {'data': {'tools_mill_ppname_g': 'default'}, 'gcode': 'G0 Z2\nG0 X1 Y1\nG1 X10 Y1 F200\n'}},
-        edited_source_file='', gcode_imported=False, coords_decimals=4,
+        edited_source_file='', gcode_imported=False, coords_decimals=4, text_pp_name=None,
         _app_option=lambda key, fallback=None: options.get(key, fallback), gcode_footer=lambda: '')
     job.export_gcode = MethodType(CNCJobObject.export_gcode, job)
     return job
@@ -228,6 +232,15 @@ def test_write_gcode_corrects_a_job_with_provenance_and_the_flag_rules_an_unknow
     assert text.split('\n', 1)[1] == corrected
     # a job with a record ignores the flag
     assert run(known, 'known_no.nc', uncorrected_source='no')[1] == text
+
+    # the dialect is the preprocessor that wrote the code, not the first name in the tool data
+    from unittest.mock import patch
+    known.text_pp_name = 'default'
+    known.tools[1]['data']['tools_mill_ppname_g'] = 'Marlin'
+    with patch('appObjects.CNCJobObject.gate_file_text', wraps=__import__(
+            'appCommon.machine_profile.writer', fromlist=['gate_file_text']).gate_file_text) as spy:
+        run(known, 'dialect.nc')
+    assert spy.call_args.args[4] == 'default'
 
     result, text = run(_write_gcode_job(options), 'unknown.nc')
     assert text == original and result == 'not corrected: the source has unknown provenance'

@@ -20,7 +20,7 @@ PROGRAMMERS = (
     'Hans Boot', 'Dmitriy Klabukov', 'Robert Niemöller', 'Adam Coddington', 'Ali Khalil',
     'Maftei Albert-Alexandru', '@gargamel778', '@ErkanGench', '@michaelosthege',
     'Tuna Celik', 'Marco Marche', 'Dmitriy Zakharkin', 'Todd Stellanova', 'Itay Shem-tov',
-    '@FlyingSamson', '@ExordiumAndTerminus', '@Kestas',
+    '@FlyingSamson', '@ExordiumAndTerminus', '@Kestas', '@polipoki-ki',
 )
 
 TRANSLATORS = (

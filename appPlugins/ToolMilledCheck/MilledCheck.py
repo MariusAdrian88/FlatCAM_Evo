@@ -175,6 +175,10 @@ class ToolMilledCheck(AppTool):
             return False
         return self._fingerprints == jobs.source_fingerprints(self.app, *self._selection())
 
+    def units_changed(self):
+        # The result and its markers are in the old units.
+        self._invalidate()
+
     def _invalidate(self, *args):
         self._run_id += 1
         self._sources = ()

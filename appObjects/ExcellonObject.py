@@ -1152,7 +1152,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             Excellon.convert_units(self, units)
             return
 
-        from appCommon.units_registry import CONVERTED_KINDS, convert_dimension, kind_of
+        from appCommon.units_registry import CONVERTED_KINDS, convert_dimension, object_option_kind
 
         factor = Excellon.convert_units(self, units, exact=True)
         if factor in ('fail', 1.0):
@@ -1163,10 +1163,6 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                        **{key: 'tools_drill_' + key for key in (
                            'travelz', 'feedrate_z', 'feedrate_rapid', 'toolchangez', 'toolchangexy',
                            'endz', 'endxy', 'depthperpass', 'startz')}}
-        # Drilling stores these in job/tool data even though they are not registry entries.
-        stored_kinds = {'tools_drill_startz': 'length',
-                        'tools_drill_job_offset_xy': 'point', 'tools_drill_mirror_point': 'point',
-                        'tools_drill_array_pitch': 'point'}
         seen = set()
         try:
             for storage in (self.obj_options, self.default_data, *(tool['data'] for tool in self.tools.values())):
@@ -1175,13 +1171,15 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                 seen.add(id(storage))
                 for key, value in storage.items():
                     source_key = legacy_keys.get(key, key)
-                    kind = stored_kinds.get(source_key) or kind_of(source_key, storage)
+                    # 'drill_tooldia' and 'slot_tooldia' are the application keys without their prefix.
+                    kind = object_option_kind(source_key, storage, 'excellon')
                     if kind in CONVERTED_KINDS:
                         storage[key] = convert_dimension(source_key, kind, value, factor)
         except ValueError as error:
             from appHandlers.appUnits import UnitConversionRefusal
-            self.app.log.error(str(error))
-            return UnitConversionRefusal(error)
+            message = '%s: %s' % (self.obj_options['name'], error)
+            self.app.log.error(message)
+            return UnitConversionRefusal(message)
         return factor
 
     def on_solid_cb_click(self):

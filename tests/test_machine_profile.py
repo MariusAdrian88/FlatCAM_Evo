@@ -1079,6 +1079,15 @@ def test_sender_live_setup_reads_each_item_of_the_grbl_controller_separately():
     assert setup.wcs_offsets['G54'] == (-100.0, -50.0, -20.0) and setup.wcs_offsets['G55'] == (-10.0, -5.0, -2.0)
     assert setup.g92 == (1.0, 2.0, 3.0) and setup.tlo == 0.5 and setup.dialect == 'GRBL_11'
     assert fake.live_setup_key is not None
+    fake.answers['$G'] = fake.answers['$G'].replace('G21', 'G20')
+    setup = _live(fake, refresh=True)
+    assert setup.units == 'inch' and setup.start == (10.0, 20.0, 5.0)
+    assert setup.wcs_offsets['G54'] == (-100.0, -50.0, -20.0) and setup.tlo == 0.5
+    fake._grbl_report_inches = True
+    setup = _live(fake, refresh=True)
+    assert setup.start == pytest.approx((254.0, 508.0, 127.0))
+    assert setup.wcs_offsets['G54'] == pytest.approx((-2540.0, -1270.0, -508.0))
+    assert setup.g92 == pytest.approx((25.4, 50.8, 76.2)) and setup.tlo == pytest.approx(12.7)
 
 
 def test_sender_live_setup_requests_the_reports_once_and_a_missing_answer_is_unknown():
@@ -1110,6 +1119,12 @@ def test_sender_live_setup_key_changes_with_state_and_profile():
     _live(fake, profile)
     key = fake.live_setup_key
     assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is False
+    fake.answers['$G'] = fake.answers['$G'].replace('G90', 'G91')
+    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
+    key = fake.live_setup_key
+    fake.status = '<Idle|MPos:11,20,5>'
+    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
+    key = fake.live_setup_key
     fake.answers['$#'] = _GRBL_ANSWERS['$#'].replace('[G92:1.000,2.000,3.000]', '[G92:0.000,0.000,0.000]')
     assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
     assert ToolGCodeSender.live_setup_changed(fake, fake.live_setup_key, None, _bed_profile(bed_x=200.0),

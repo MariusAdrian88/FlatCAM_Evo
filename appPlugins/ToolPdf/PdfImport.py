@@ -92,6 +92,10 @@ class ToolPDF(AppTool):
     def set_tool_ui(self):
         pass
 
+    def units_changed(self):
+        # The parser was made once, with the units of the app at the start: it scales the parsed page to them.
+        self.parser.units = self.app.app_units
+
     def on_open_pdf_click(self):
         """
         File menu callback for opening an PDF file.

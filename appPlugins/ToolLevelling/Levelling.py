@@ -645,6 +645,12 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
                         new_obj.pp_geometry_name = getattr(target_obj, 'pp_geometry_name', 'default')
                         new_obj.pp_excellon_name = getattr(target_obj, 'pp_excellon_name', 'default')
                         new_obj.pp_solderpaste_name = getattr(target_obj, 'pp_solderpaste_name', None)
+                        # the text of the new job is made from the text of the source: the same preprocessor wrote
+                        # it and it has the same decimals, so a units change of the new job uses the right rule
+                        new_obj.text_pp_name = target_obj.text_pp_name
+                        new_obj.coords_decimals = target_obj.coords_decimals
+                        new_obj.fr_decimals = target_obj.fr_decimals
+                        new_obj.units_decimals = deepcopy(target_obj.units_decimals)
                         new_obj.exc_tools = deepcopy_keep_geometry(getattr(target_obj, 'exc_tools', {}))
                         # deepcopy(target_obj.tools) also carries over each tool's
                         # 'solid_geometry' unchanged, on purpose: levelling only ever

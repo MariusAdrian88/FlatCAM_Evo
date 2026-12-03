@@ -192,7 +192,7 @@ class TclCommandIsolate(TclCommandSignaled):
             self.raise_tcl_error(message)
         if any(dia == 0 or dia != dia or abs(dia) == float('inf') for dia in dias):
             self.raise_tcl_error("The tool diameter cannot be 0.")
-        if str(self.app.app_units).upper() == 'MM' and any(round(abs(dia), self.app.decimals) == 0 for dia in dias):
+        if any(round(abs(dia), self.app.decimals) == 0 for dia in dias):
             self.raise_tcl_error("The tool diameter rounds to 0 in the %d decimals of the application." %
                                  self.app.decimals)
         if len({dia < 0 for dia in dias}) > 1:

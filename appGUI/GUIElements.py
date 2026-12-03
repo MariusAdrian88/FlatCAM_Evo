@@ -5633,6 +5633,14 @@ class FCJog(QtWidgets.QFrame):
         self.jog_a_plus_button.hide()
         self.jog_a_minus_button.hide()
 
+        for button, direction in ((self.jog_left_button, _("Jog X-")), (self.jog_right_button, _("Jog X+")),
+                                  (self.jog_down_button, _("Jog Y-")), (self.jog_up_button, _("Jog Y+")),
+                                  (self.jog_z_down_button, _("Jog Z-")), (self.jog_z_up_button, _("Jog Z+")),
+                                  (self.jog_a_minus_button, _("Jog A-")), (self.jog_a_plus_button, _("Jog A+"))):
+            button.setAccessibleName(direction)
+            button.setToolTip(direction)
+        self.jog_origin_button.setAccessibleName(self.jog_origin_button.toolTip())
+
         # diagonal jogs in the corners of the pad
         for name, row, col, text, tip in (
                 ('jog_up_left_button', 2, 0, '↖', _("Jog X and Y: left and up.")),
@@ -5642,6 +5650,7 @@ class FCJog(QtWidgets.QFrame):
             diagonal_button = QtWidgets.QToolButton()
             diagonal_button.setText(text)
             diagonal_button.setToolTip(tip)
+            diagonal_button.setAccessibleName(tip)
             setattr(self, name, diagonal_button)
             grbl_jog_grid.addWidget(diagonal_button, row, col)
 

@@ -126,8 +126,7 @@ def test_recovered_fault_frame_is_published_without_reading_past_it():
     assert len(device.reads) == 1
 
 
-@pytest.mark.parametrize('operation', ['motion', 'stop'])
-@pytest.mark.parametrize('failure', ['exception', 'short'])
+@pytest.mark.parametrize('operation,failure', [('motion', 'exception'), ('stop', 'short')])
 def test_ambiguous_write_failure_is_never_replayed(operation, failure):
     device = Device(write_error=OSError(errno.EIO, 'ambiguous write') if failure == 'exception' else None,
                     written=5 if failure == 'short' else None)

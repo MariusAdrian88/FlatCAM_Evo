@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT))
 import ezdxf
 from shapely.ops import unary_union
 
-from appParsers.DXF import dxf_to_shapes
+from appParsers.DXF import dxf_to_shapes, scale_to_app_units
+from appParsers.DXF.context import MM_PER_UNIT, unit_tolerance
 from camlib import Geometry
 
 
@@ -149,6 +150,26 @@ class DxfImportTest(unittest.TestCase):
         geo = self._import_geo(self._save(doc), 'MM')
         self.assertAlmostEqual(geo.bounds[0], 0, places=9)
         self.assertAlmostEqual(geo.bounds[2], 25.4, places=9)
+
+        # every $INSUNITS code scales to the project units
+        # (code, square side, project units, expected side); 9 and 22 are refused by ezdxf, 0 is unitless, 99 unknown
+        cases = [(9, 1000, 'MM', 25.4), (9, 1000, 'IN', 1.0), (4, 1000, 'MM', 1000.0), (1, 1, 'MM', 25.4),
+                 (22, 10, 'MM', 10 * 25.4000508001), (21, 1, 'IN', 1200000 / 3937 / 25.4),
+                 (8, 1000000, 'MM', 25.4), (0, 10, 'IN', 10.0), (99, 10, 'MM', 10.0)]
+        for code, side, units, expected in cases:
+            with self.subTest(code=code, units=units):
+                doc, msp = self._units_doc(code)
+                msp.add_lwpolyline(self._square(0, 0, side), close=True)
+                app = SimpleNamespace(inform=Mock())
+                geos = scale_to_app_units(dxf_to_shapes(doc, app_units=units), doc, units, app)
+                bounds = unary_union(geos).bounds
+                self.assertAlmostEqual(bounds[2] - bounds[0], expected, delta=1e-6 * expected)
+                warned = any('99' in str(call) or 'unknown' in str(call).lower() for call in app.inform.emit.call_args_list)
+                self.assertEqual(warned, code == 99)
+                # the flattening tolerance is the same physical size (0.01 mm) in both project units
+                mm_per_app_unit = 1.0 if units == 'MM' else 25.4
+                tolerance_in_app_units = unit_tolerance(doc, units) * (MM_PER_UNIT.get(code) or mm_per_app_unit)
+                self.assertAlmostEqual(tolerance_in_app_units, 0.01, places=9)
 
 if __name__ == '__main__':
     unittest.main()

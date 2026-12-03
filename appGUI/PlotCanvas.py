@@ -541,6 +541,11 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
                         """)
         self.fcapp.options['global_workspace'] = True
 
+    def follow_units(self, old_units):
+        """The project units changed: a shown workspace rectangle is drawn again in the new units."""
+        if _database_option(self.fcapp, 'global_workspace') is True:
+            self.draw_workspace(workspace_size=_database_option(self.fcapp, "global_workspaceT"))
+
     def delete_workspace(self):
         try:
             self.workspace_line.parent = None

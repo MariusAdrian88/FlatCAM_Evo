@@ -31,6 +31,47 @@ SELECTED_COLOR = (0.90, 0.10, 0.10, 1.0)
 TOOL_COLOR = (0.90, 0.10, 0.10, 1.0)
 
 
+MAX_LINES = 1000000     # about 0.4 GB for the path: a longer program is not drawn (the job itself is not affected)
+
+
+def drawable(lines):
+    """:return: the display lines, or no line when the program is too long for the 3D view"""
+    return lines if len(lines) <= MAX_LINES else []
+
+
+def incomplete_note(lines, chord_lines=()):
+    """
+    The 3D path draws a move only when its start and its end are known (gcode_segment.parse_toolpath()).
+
+    :param lines:       the display lines that parse_toolpath() got.
+    :param chord_lines: the line indexes of the arcs that are drawn as 1 straight line.
+    :return: a note for the operator when the path is not complete, else None.
+    """
+    from appPlugins.Common.gcode_segment import _ModalState
+
+    if len(lines) > MAX_LINES:
+        return _("The program is too long for the 3D view. The path is not drawn. The job is not affected.")
+    state = _ModalState(None)
+    known = gaps = False
+    for line in lines:
+        info = state.advance(line)
+        if info is None or not info['axes'] or info['blocked'] or state.motion not in (0, 1, 2, 3):
+            continue
+        if known and None in [info['start'][axis] for axis in 'XYZ'] + [state.pos[axis] for axis in 'XYZ']:
+            # the position was known and got lost: the moves until X, Y and Z are known again are not drawn
+            gaps = True
+        known = known or None not in state.pos.values()
+    notes = []
+    if gaps:
+        notes.append(_("Some moves are not drawn: the position is not known after G53, G92, G10, G28/G30 "
+                       "or a change of the work offset or the tool length."))
+    if chord_lines:
+        notes.append(_("Some arcs are drawn as straight lines (arcs in G18/G19 or arcs that could not be split)."))
+    if not notes:
+        return None
+    return '%s %s' % (_("The 3D view is not complete for this job."), ' '.join(notes))
+
+
 class SenderView3d:
     def __init__(self, canvas):
         """:param canvas: the PlotCanvas3d of app.plotcanvas3d."""

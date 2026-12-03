@@ -325,15 +325,7 @@ class CutOut(AppTool):
                 self.on_type_obj_changed(val='geo')
 
         # init the working variables
-        self.default_data.clear()
-        kind = 'geometry'
-        for option in set(self.app.options).union(k for k in AppDefaults.factory_defaults if k.startswith('tools_cutout_')):
-            if option.find(kind + "_") == 0:
-                oname = option[len(kind) + 1:]
-                self.default_data[oname] = app_option(self.app, option)
-
-            if option.find('tools_') == 0:
-                self.default_data[option] = app_option(self.app, option)
+        self._load_default_data()
 
         self.ui.gaptype_combo.set_value(app_option(self.app, 'tools_cutout_gap_type'))
         self.ui.on_gap_type_radio(self.ui.gaptype_combo.get_value())
@@ -510,15 +502,7 @@ class CutOut(AppTool):
             return
 
         # Project options can be sparse: update_ui needs the complete CutOut defaults.
-        self.default_data.clear()
-        kind = 'geometry'
-        for option in set(self.app.options).union(k for k in AppDefaults.factory_defaults if k.startswith('tools_cutout_')):
-            if option.find(kind + "_") == 0:
-                oname = option[len(kind) + 1:]
-                self.default_data[oname] = app_option(self.app, option)
-
-            if option.find('tools_') == 0:
-                self.default_data[option] = app_option(self.app, option)
+        self._load_default_data()
 
         self.default_data['tools_cutout_tooldia'] = dia
         self.cut_tool_dict.update({
@@ -1807,6 +1791,30 @@ class CutOut(AppTool):
         """
 
         return CutOutGen.intersect_geo(target_geo, second_geo)
+
+    def _load_default_data(self):
+        self.default_data.clear()
+        kind = 'geometry'
+        for option in set(self.app.options).union(k for k in AppDefaults.factory_defaults if k.startswith('tools_cutout_')):
+            if option.find(kind + "_") == 0:
+                oname = option[len(kind) + 1:]
+                self.default_data[oname] = app_option(self.app, option)
+
+            if option.find('tools_') == 0:
+                self.default_data[option] = app_option(self.app, option)
+
+    def units_changed(self):
+        # The Tools Database callback (on_cutout_tool_add_from_db_executed) can add a tool while the panel is closed,
+        # and it starts from default_data: the defaults are in the old units until they are read again.
+        self._load_default_data()
+        # A manual gap session keeps copies of the object in the old units. The conversion already scaled the object,
+        # so the session is dropped here; finish_manual_session(cancel=True) would write the old values back.
+        self.manual_session = None
+        self.manual_solid_geo = None
+        self.manual_bridges = []
+        self.selected_manual_bridge = None
+        self.manual_grip_press = None
+        self.mb_manual_cuts[:] = []
 
     def reset_fields(self):
         self.ui.obj_combo.setRootModelIndex(self.app.collection.index(0, 0, QtCore.QModelIndex()))

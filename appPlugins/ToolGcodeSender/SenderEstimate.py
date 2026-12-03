@@ -146,6 +146,107 @@ def _a_move_seconds(motion, length_mm, d_a, feed_mm, a_feed, imperial, rule, rap
     return seconds
 
 
+@dataclasses.dataclass(frozen=True)
+class Motion:
+    """The acceleration settings of a GRBL / grblHAL controller: `$120`-`$122` (mm/s^2) and `$11` (mm)."""
+    accel: tuple
+    deviation: float
+
+    def limit(self, unit):
+        """:return: the highest acceleration along the unit vector that overloads no axis (mm/s^2)"""
+        return min(value / abs(part) for value, part in zip(self.accel, unit) if abs(part) > 1e-12)
+
+
+def motion_of(settings):
+    """:return: the Motion of the parsed `$$` values, or None when one of them is not known"""
+    values = [(settings or {}).get(number) for number in (120, 121, 122, 11)]
+    if any(value is None or not math.isfinite(value) for value in values):
+        return None
+    if min(values[:3]) <= 0.0 or values[3] < 0.0:
+        return None
+    return Motion(tuple(values[:3]), values[3])
+
+
+def _unit(vector):
+    length = math.sqrt(sum(part * part for part in vector))
+    return tuple(part / length for part in vector) if length > 0.0 else None
+
+
+def _tangents(start, end, words, motion, plane):
+    """:return: the directions (X, Y, Z unit vectors) at the start and at the end of a move; the chord when the
+        center of an arc is not given"""
+    chord = _unit([end[axis] - start[axis] for axis in 'XYZ'])
+    if motion not in (2, 3):
+        return chord, chord
+    first, second, first_word, second_word, helix = _PLANES[plane]
+    values = dict(words)
+    if first_word not in values and second_word not in values:
+        return chord, chord
+    center = (start[first] + values.get(first_word, 0.0), start[second] + values.get(second_word, 0.0))
+    sign = -1.0 if motion == 2 else 1.0
+    out = []
+    for point in (start, end):
+        vector = {first: -sign * (point[second] - center[1]), second: sign * (point[first] - center[0]), helix: 0.0}
+        out.append(_unit([vector[axis] for axis in 'XYZ']) or chord)
+    return tuple(out)
+
+
+def _junction_speed(before, after, motion):
+    """The highest speed (mm/s) through the corner of 2 moves: plan_buffer_line() of GRBL 1.1 planner.c."""
+    cosine = -sum(a * b for a, b in zip(before, after))
+    if cosine > 0.999999:
+        return 0.0
+    if cosine < -0.999999:
+        return math.inf
+    corner = _unit([b - a for a, b in zip(before, after)])
+    half = math.sqrt(0.5 * (1.0 - cosine))
+    return math.sqrt(motion.limit(corner) * motion.deviation * half / (1.0 - half))
+
+
+def _block_seconds(length, entry, leave, top, accel):
+    """The seconds of 1 move (mm, mm/s, mm/s^2): speed up to `top` if the length lets it, then slow down."""
+    peak = min(top, math.sqrt(max((2.0 * accel * length + entry * entry + leave * leave) / 2.0, 0.0)))
+    peak = max(peak, entry, leave)
+    cruise = length - (2.0 * peak * peak - entry * entry - leave * leave) / (2.0 * accel)
+    return (2.0 * peak - entry - leave) / accel + (max(cruise, 0.0) / peak if peak > 0.0 else 0.0)
+
+
+def _run_seconds(run, motion):
+    """
+    The seconds of the moves of a run that starts and ends with the machine at rest.
+
+    :param run: 1 (length mm, speed mm/s, direction at the start, direction at the end) per move
+    """
+    accels = [min(motion.limit(first), motion.limit(last)) for _length, _speed, first, last in run]
+    speeds = [0.0] * (len(run) + 1)         # the speed at the start of each move, and at the end of the last
+    for k in range(1, len(run)):
+        speeds[k] = min(run[k - 1][1], run[k][1], _junction_speed(run[k - 1][3], run[k][2], motion))
+    for k in range(len(run) - 1, -1, -1):   # there must be room to slow down
+        speeds[k] = min(speeds[k], math.sqrt(speeds[k + 1] ** 2 + 2.0 * accels[k] * run[k][0]))
+    for k in range(len(run)):               # and room to speed up
+        speeds[k + 1] = min(speeds[k + 1], math.sqrt(speeds[k] ** 2 + 2.0 * accels[k] * run[k][0]))
+    return [_block_seconds(run[k][0], speeds[k], speeds[k + 1], run[k][1], accels[k]) for k in range(len(run))]
+
+
+def _add_acceleration(out, moves, motion):
+    """Replace the times of the `moves` (line index, rapid, length, speed, directions) in `out`; a line between 2
+    moves that has a time of its own (a dwell, a move with A, G93) stops the machine."""
+    run = []
+
+    def flush():
+        for (index, rapid, *_block), seconds in zip(run, _run_seconds([move[2:] for move in run], motion)):
+            out[index] = (0.0, seconds, out[index][2]) if rapid else (seconds, 0.0, out[index][2])
+        run.clear()
+
+    for move in moves:
+        if run:
+            between = out[run[-1][0] + 1:move[0]]
+            if any(sum(part) > 0.0 for part in between) or out[move[0]][2] > 0.0 or out[run[-1][0]][2] > 0.0:
+                flush()
+        run.append(move)
+    flush()
+
+
 def line_seconds(lines, rapid_mm_min, units, a_rule=None):
     """
     The duration of each stream line, with no acceleration model: length / feed. An unknown move counts 0.
@@ -161,7 +262,7 @@ def line_seconds(lines, rapid_mm_min, units, a_rule=None):
     return None if parts is None else [feed_s + rapid_s + dwell_s for feed_s, rapid_s, dwell_s in parts]
 
 
-def line_parts(lines, rapid_mm_min, units, a_rule=None):
+def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
     """
     The duration of each stream line in 3 parts: the seconds that the feed override scales (G1/G2/G3, G93 blocks),
     the seconds that the rapid override scales (G0 rapids) and the seconds that no override scales (G4 dwell).
@@ -172,6 +273,7 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None):
     XYZ time and the A time.
 
     :param a_rule: the ARule of the controller, or None
+    :param motion: the Motion of the controller, or None: the time is length / speed
     :return: 1 (feed seconds, rapid seconds, dwell seconds) per line, or None when no estimate is possible
         (a job with an A word and no `a_rule`, a needed setting that is not known, a line that is not read)
     """
@@ -182,6 +284,7 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None):
     feed = 0.0
     plane = 17
     out = []
+    moves = []                          # the moves that the acceleration model times
     for raw in lines:
         # the controller reads lower case words: read them as the stream does
         line = _COMMENT_RE.sub(' ', raw).split(';')[0].upper()
@@ -266,7 +369,15 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None):
                         rapid_s += length / rate * 60.0     # the feed override does not change a rapid
                     else:
                         feed_s += length / rate * 60.0
+                    if motion is not None and len(delta) == 3:
+                        first, last = _tangents(start, end, info['words'], state.motion, plane)
+                        scale = 25.4 if state.units == 20 else 1.0
+                        if first is not None and last is not None:
+                            moves.append((len(out), state.motion == 0, length * scale, rate * scale / 60.0,
+                                          first, last))
         out.append((feed_s, rapid_s, dwell_s))
+    if moves:
+        _add_acceleration(out, moves, motion)
     return out
 
 

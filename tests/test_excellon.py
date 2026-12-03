@@ -358,6 +358,13 @@ def test_attributes_of_header_tools_and_drills():
     assert first != 0 and second == 0
     assert exc.to_attributes[first] == {'.C': ['R1']}
 
+    # no units line: the tool diameters decide, whatever the preference says
+    for body, units, dias in (("T1C0.8\nT2C1.0\n", 'MM', (0.8, 1.0)), ("T1C0.0315\nT2C0.04\n", 'IN', (0.0315, 0.04))):
+        for pref in ('INCH', 'METRIC'):
+            exc, _app = parse("M48\n" + body + "%\nT1\nX1.0Y1.0\nT2\nX2.0Y2.0\nM30\n", excellon_units=pref)
+            assert exc.units == units
+            assert (exc.tools[1]['tooldia'], exc.tools[2]['tooldia']) == pytest.approx(dias)
+
 
 """Stage 4 merge contract: ExcellonObject.merge fuses tools by diameter only if their data is equal.
 

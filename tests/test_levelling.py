@@ -198,7 +198,7 @@ class TestParseGrbl(unittest.TestCase):
                 # 4 values are X, Y, Z and the rotary A
                 payloads += ('0', '0,0', '0,0,0,', '0,0,0,0,0', '0,0,nan', '0,inf,0', '1e309,0,0')
             else:
-                payloads += ('0,0', '0,0,0,0', '0,nan')
+                payloads += ('0,0', '0,0,0,0,0', '0,nan')
             for payload in payloads:
                 with self.subTest(key=key, payload=payload):
                     prefix = '' if key == 'G54' else '[G54:0,0,0]\n'

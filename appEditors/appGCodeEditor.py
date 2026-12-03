@@ -10,6 +10,7 @@ from PyQt6 import QtWidgets, QtCore, QtGui
 from PyQt6.QtCore import Qt
 
 from appEditors.appTextEditor import AppTextEditor
+from appEditors.text_editor.code_edit import extra_selection
 from appObjects.CNCJobObject import CNCJobObject
 from appGUI.GUIElements import FCTextArea, FCEntry, FCButton, FCTable, GLay, FCLabel, checkbox_column_width
 
@@ -517,10 +518,9 @@ class AppGCodeEditor(QtCore.QObject):
                     my_text_cursor.setPosition(end_sel, QtGui.QTextCursor.MoveMode.KeepAnchor)
                     self.edit_area.setTextCursor(my_text_cursor)
 
-                    tool_selection = QtWidgets.QTextEdit.ExtraSelection()
-                    tool_selection.cursor = self.edit_area.textCursor()
-                    tool_selection.format.setFontUnderline(True)
-                    sel_list.append(tool_selection)
+                    fmt = QtGui.QTextCharFormat()
+                    fmt.setFontUnderline(True)
+                    sel_list.append(extra_selection(self.edit_area.textCursor(), fmt))
                 else:
                     # no Toolchange event
                     f = self.edit_area.find(str(text_list[0]), flags)
@@ -595,10 +595,9 @@ class AppGCodeEditor(QtCore.QObject):
                 cursor.setPosition(found)
                 cursor.setPosition(pos, QtGui.QTextCursor.MoveMode.KeepAnchor)
                 self.edit_area.setTextCursor(cursor)
-                selection = QtWidgets.QTextEdit.ExtraSelection()
-                selection.cursor = cursor
-                selection.format.setFontUnderline(True)
-                return selection
+                fmt = QtGui.QTextCharFormat()
+                fmt.setFontUnderline(True)
+                return extra_selection(cursor, fmt)
         return None
 
     def on_toggle_all_rows(self):

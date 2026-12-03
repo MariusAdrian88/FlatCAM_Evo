@@ -178,12 +178,65 @@ def test_convert_value_keeps_bad_strings():
     for value in ('', 'abc', '0.1,'):
         assert convert_value('length_list', value, factor) == value
     assert convert_value('length_list', '0.1, 0.2', factor) == f'{0.1 * factor!r}, {0.2 * factor!r}'
-    assert convert_value('length_list', ' [2,  4,] ', 0.5) == ' [1.0,  2.0,] '
+    assert convert_value('length_list', ' [2,  4,] ', 0.5) == ' [1,  2,] '
+    assert convert_value('length', 0.1, factor) == 0.1 * factor    # a number keeps its exact float result
     point = convert_value('point', '25.4, 50.8', factor)
     assert isinstance(point, str)
     assert [float(part) for part in point.split(', ')] == pytest.approx([1.0, 2.0], rel=1e-12)
     assert convert_value('area', 645.16, factor) == pytest.approx(1.0, rel=1e-12)
     assert convert_value('fixed', 5, factor) == 5
+
+    # the registry has the drilling and photo carve lengths, and converts text stably
+    from appCommon.units_registry import convert_dimension, convert_options
+
+    to_in, to_mm = 1 / 25.4, 25.4
+    lengths = {'tools_mill_startz': 5.0, 'tools_drill_startz': 4.0, 'tools_photocarve_blur': 2.54,
+               'tools_photocarve_sharpen': 25.4, 'tools_drill_job_offset_xy': '10, 10',
+               'tools_drill_mirror_point': (25.4, 50.8), 'tools_drill_array_pitch': [2.54, 5.08]}
+    converted = convert_options(lengths, 'MM', 'IN')
+    assert converted.keys() == lengths.keys()
+    assert converted['tools_mill_startz'] == 5.0 * to_in
+    assert converted['tools_drill_mirror_point'] == pytest.approx((1.0, 2.0))
+    assert convert_options(lengths, 'MM', 'MM') == {}
+    assert convert_options({'tools_drill_startz': None, 'tools_mill_startz': ''}, 'MM', 'IN') == {}
+
+    # Text lists and points are the same after MM -> IN -> MM.
+    texts = {'tools_iso_tooldia': '0.1', 'tools_ncc_tools': '0.5', 'tools_transform_ref_point': '0, 0',
+             'tools_drill_job_offset_xy': '10.0, 10.0', 'tools_mill_tooldia': '0.2, 0.4'}
+    for key, text in texts.items():
+        there = convert_options({key: text}, 'MM', 'IN')
+        assert convert_options(there, 'IN', 'MM') == {key: text}
+
+    # The exact conversion accepts a number stored as text and keeps the blanks.
+    assert convert_dimension('k', 'length', '-1.7', to_in) == repr(-1.7 * to_in)
+    assert convert_dimension('k', 'length', 0.1, to_in) == 0.1 * to_in
+    # The text of a converted number is the exact float product, not a 15-digit cut of it.
+    assert float(convert_dimension('k', 'length', '0.5', to_in)) == 0.5 * to_in
+    # Zero keeps its text in both directions; a token written with a point keeps the point, one without stays bare.
+    for kind, text in (('length', '0'), ('length', '0.0'), ('point', '0.0, 0.0'), ('point', '0, 0')):
+        for factor in (to_in, to_mm):
+            assert convert_dimension('k', kind, text, factor) == text
+    assert convert_options(convert_options({'tools_transform_ref_point': '1.0, 0.0'}, 'MM', 'IN'),
+                           'IN', 'MM') == {'tools_transform_ref_point': '1.0, 0.0'}
+    assert convert_options(convert_options({'tools_solderpaste_tools': '1.0, 0.3'}, 'MM', 'IN'),
+                           'IN', 'MM') == {'tools_solderpaste_tools': '1.0, 0.3'}
+    # A valid zero is converted, not refused: the result is a new value, so identity cannot tell.
+    for kind, zero in (('length', '0'), ('length', '0.0'), ('length', ' 0 '), ('length', 0), ('length', 0.0),
+                       ('feedrate', '0'), ('area', '0'), ('point', '0, 0'), ('point', (0, 0)),
+                       ('point', [0.0, 0.0]), ('length_list', '0'), ('length_list', 0), ('length_list', [0, 0])):
+        for factor in (to_in, to_mm):
+            result = convert_dimension('k', kind, zero, factor)
+            assert result == zero and isinstance(result, tuple if isinstance(zero, tuple) else
+                                                 list if isinstance(zero, list) else
+                                                 str if isinstance(zero, str) else float)
+    for kind in ('length', 'point', 'length_list'):
+        for blank in (None, 'None', '', ' ', [], ()):
+            assert convert_dimension('k', kind, blank, to_in) is blank
+    for kind in ('point', 'length_list'):
+        assert convert_dimension('k', kind, '( )', to_in) == '( )'
+    for kind, bad in (('length', 'abc'), ('length', '1, 2'), ('point', '1, 2, 3'), ('length_list', '0.1, x')):
+        with pytest.raises(ValueError, match='k'):
+            convert_dimension('k', kind, bad, to_mm)
 
 
 class FakeSignal:
@@ -637,6 +690,7 @@ class TestExportPreferences:
         defaults["global_gridx"] = 0.25
         defaults["tools_drill_cutz"] = -2.5
         target = tmp_path / "exported.FlatConfig"
+        defaults['tools_grbl_pendant_token'] = 'local-only-test-token'
         app = MagicMock(defaults=defaults, data_path=str(tmp_path))
         app.options = AppOptions(version="1.0", baseline=defaults, defaults=defaults)
         handler = SimpleNamespace(app=app, options=app.options, log=MagicMock(), inform=FakeSignal())
@@ -644,6 +698,10 @@ class TestExportPreferences:
                             lambda **kwargs: (str(target), ""))
 
         appIO.on_export_preferences(handler)
+
+        assert 'tools_grbl_pendant_token' not in json.loads(target.read_text())
+        defaults.write(tmp_path / 'local.json')
+        assert json.loads((tmp_path / 'local.json').read_text())['tools_grbl_pendant_token'] == 'local-only-test-token'
 
         assert handler.inform.emissions[-1][0].startswith("[success]")
         app.file_saved.emit.assert_called_once_with("preferences", str(target))
@@ -907,6 +965,15 @@ class TestAppOptionsMergedView(unittest.TestCase):
         assert defaults['global_gridx'] == pytest.approx(5.08, rel=1e-12)
         del options['tools_cutout_z']
         assert options.get('tools_cutout_z') == pytest.approx(defaults['tools_cutout_z'] / 25.4, rel=1e-12)
+        # A new inch project from metric Preferences: the drilling keys that had no kind convert once.
+        defaults.update({'tools_mill_startz': 5.0, 'tools_drill_startz': 4.0, 'tools_drill_job_offset_xy': '10, 10',
+                         'tools_drill_mirror_point': '25.4, 50.8', 'tools_drill_array_pitch': '2.54, 5.08'})
+        options.reset_from_defaults('IN')
+        assert options['tools_mill_startz'] == pytest.approx(5.0 / 25.4, rel=1e-12)
+        assert options['tools_drill_startz'] == pytest.approx(4.0 / 25.4, rel=1e-12)
+        for key, expected in (('tools_drill_job_offset_xy', (10 / 25.4,) * 2),
+                              ('tools_drill_mirror_point', (1.0, 2.0)), ('tools_drill_array_pitch', (0.1, 0.2))):
+            assert [float(part) for part in options[key].split(',')] == pytest.approx(expected, rel=1e-12)
 
     def test_project_key_stays_in_own_storage(self):
         defaults, options, calls = self.make()
@@ -1593,8 +1660,12 @@ def _check_same_unit_form_refresh(route):
     field = manager.defaults_form_fields[key] = Field()
     options['units'] = 'MM'
     manager.defaults_write_form()
-    app = SimpleNamespace(options=options, preferencesUiManager=manager, app_units='MM', headless=False, ui=SimpleNamespace(),
-                          inform=FakeSignal())
+    plugin = Mock()
+    app = SimpleNamespace(options=options, preferencesUiManager=manager, app_units='MM', headless=False,
+                          ui=SimpleNamespace(plugin_scroll_area=Mock(widget=Mock(return_value=None))),
+                          inform=FakeSignal(), app_plugins=[plugin], delete_selection_shape=Mock(), plotcanvas=None,
+                          tool_shapes=None, hover_shapes=None, geo_editor=None, grb_editor=None, exc_editor=None,
+                          exc_areas=None)
     handler = SimpleNamespace(app=app, inform=app.inform)
     refresh = ProjectManager._follow_units if route == 'switch' else appIO._apply_units
     entry = app.ui.grid_gap_x_entry = FCEntry2()
@@ -1608,9 +1679,12 @@ def _check_same_unit_form_refresh(route):
     refresh(handler)
     assert float(entry.text()) == pytest.approx(defaults['global_gridx'] / 25.4)
     assert field.get_value() == -3.0
+    # a project that opens with other units gets the same units step as a project switch
+    assert plugin.units_changed.call_count == 1
     field.set_value(-4.0)
     options.load_project({'units': 'MM', key: -5.0})
     refresh(handler)
+    assert plugin.units_changed.call_count == 2
     assert field.get_value() == -4.0
     assert manager.has_pending_edits()
 

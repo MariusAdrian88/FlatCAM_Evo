@@ -95,7 +95,8 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         layout.addLayout(object_row)
 
         self.objects_list = QtWidgets.QListWidget()
-        self.objects_list.setMaximumHeight(70)
+        row = self.fontMetrics().height()       # a large font keeps the number of visible rows
+        self.objects_list.setMaximumHeight(max(70, 4 * row))
         self.objects_list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
         self.objects_list.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.objects_list.customContextMenuRequested.connect(self._on_object_context_menu)
@@ -116,11 +117,13 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         self.design_x_entry = FCDoubleSpinner()
         self.design_x_entry.set_precision(self.decimals)
         self.design_x_entry.set_range(-1000000.0, 1000000.0)
+        self.design_x_entry.setToolTip(_("The X of a design point. Click Add X/Y to use it."))
         pick_grid.addWidget(self.design_x_entry, 1, 1)
         pick_grid.addWidget(FCLabel(_("Y:")), 1, 2)
         self.design_y_entry = FCDoubleSpinner()
         self.design_y_entry.set_precision(self.decimals)
         self.design_y_entry.set_range(-1000000.0, 1000000.0)
+        self.design_y_entry.setToolTip(_("The Y of a design point. Click Add X/Y to use it."))
         pick_grid.addWidget(self.design_y_entry, 1, 3)
         layout.addLayout(pick_grid)
 
@@ -146,7 +149,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             '#', _("Design X"), _("Design Y"), _("Camera X"), _("Camera Y"), _("Residual")])
         self.pairs_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.pairs_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-        self.pairs_table.setMaximumHeight(150)
+        self.pairs_table.setMaximumHeight(max(150, 9 * row))
         self.pairs_table.horizontalHeader().setSectionResizeMode(
             QtWidgets.QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.pairs_table)
@@ -172,6 +175,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         self.tolerance_entry.set_range(0.0001, 100.0 if self.units == 'MM' else 100.0 / 25.4)
         self.tolerance_entry.set_value(
             alignment_tolerance(self.units))
+        self.tolerance_entry.setToolTip(self.tolerance_label.toolTip())
         # FCDoubleSpinner ignores its size hint: without the stretch it gets no width
         tolerance_row.addWidget(self.tolerance_entry, stretch=1)
         layout.addLayout(tolerance_row)
@@ -538,7 +542,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         for row in range(rows):
             if row < len(model.design):
                 design = model.design[row]
-                measured = model.measured[row] if row < len(model.measured) else None
+                measured = model.work_measured[row] if row < len(model.work_measured) else None
                 error = errors[row] if row < len(errors) else None
             else:
                 design, measured, error = model.pending_design, None, None
@@ -804,6 +808,8 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         if self.fit is None or self._busy or self._awaiting is not None:
             return
         self._sync_units()
+        if self.fit is None:    # a units change cleared the fit and showed the instruction
+            return
         if not self._objects_live():
             self.fit = None
             self.registration.invalidate('apply_failed', clear_points=False)
@@ -812,11 +818,21 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             self._set_message(_("A chosen object was deleted or removed. Preview again."), error=True)
             self._update_buttons()
             return
-        if self.fit.max_error > self.fit.tolerance:
+        refusal = self.fit.refusal()
+        if refusal is not None:
+            self._set_message('%s %s' % (_("Not applied."), refusal), error=True)
+            return
+        if self.fit.needs_question():
             answer = QtWidgets.QMessageBox.question(
                 self, _("Registration"),
-                _("The maximum error %s is above the tolerance %s. Apply?") % (
-                    self._format_limit(self.fit.max_error), self._format_limit(self.fit.tolerance)))
+                (_("The fit rotates the board by %.*f degrees. The maximum error %s is above the tolerance %s. "
+                   "Apply?") if self.fit.max_error > self.fit.tolerance else
+                 _("The fit rotates the board by %.*f degrees. The maximum error is %s (tolerance %s). "
+                   "Apply?")) % (
+                    self.decimals, self.fit.angle,
+                    self._format_limit(self.fit.max_error), self._format_limit(self.fit.tolerance)),
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.No)    # Enter must not apply a bad fit to the board
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self._start_operation('validate')
@@ -987,7 +1003,10 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             'units_changed': _("The application units changed. Registration restarted."),
             'geometry_changed': _("A chosen object changed. Pick the design points again."),
             'camera_changed': _("The camera or its orientation changed. Registration restarted."),
-            'calibration_changed': _("The camera calibration changed. Registration restarted."),
+            'calibration_changed': _("The camera or machine XY calibration changed. Registration restarted."),
+            'xy_calibration_unsupported': _(
+                'The machine XY calibration cannot be inverted safely. Use a valid linear 2x2 calibration '
+                'and capture the registration points again. The project is unchanged.'),
             'work_offset_changed': _(
                 "The work offset changed between points. Registration restarted; observe the points again."),
             'selection_changed': _("The project selection changed. Preview the snapshot again."),

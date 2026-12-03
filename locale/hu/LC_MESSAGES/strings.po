@@ -41191,3 +41191,38 @@ msgstr ""
 #~ "folytatható.\n"
 #~ "Referenciapont-felvétel szükséges lehet. A Visszaállítás és a "
 #~ "Referenciapont a Csatlakozás és a Léptetés lapon található."
+
+msgid ""
+"Physical connections are disabled in this build. Select a virtual "
+"controller."
+msgstr ""
+"A fizikai kapcsolatok le vannak tiltva ebben a verzióban. Válasszon "
+"virtuális vezérlőt."
+
+msgid "Open in G-code Sender"
+msgstr "Megnyitás a G-kód-küldőben"
+
+msgid "Virtual GRBL"
+msgstr "Virtuális GRBL"
+
+msgid "Virtual grblHAL"
+msgstr "Virtuális grblHAL"
+
+msgid "Virtual E-Cut"
+msgstr "Virtuális E-Cut"
+
+msgid "Experimental E-Cut connection"
+msgstr "Kísérleti E-Cut-kapcsolat"
+
+msgid ""
+"Bench use only: this backend targets SH-9001 firmware 2.4.8.288. VID/PID "
+"and status reports do not establish the model or firmware version. Have you "
+"independently verified this board and firmware, isolated the machine, and "
+"provided a physical emergency stop? Connecting writes the board "
+"configuration."
+msgstr ""
+"Csak próbapadi használatra: ez a háttérmodul az SH-9001 2.4.8.288 "
+"firmware-éhez készült. A VID/PID és az állapotjelentések nem igazolják a "
+"modellt vagy a firmware verzióját. Függetlenül ellenőrizte ezt a kártyát és "
+"a firmware-ét, leválasztotta a gépet, és biztosított fizikai vészleállítót? "
+"A csatlakozás felülírja a kártya konfigurációját."

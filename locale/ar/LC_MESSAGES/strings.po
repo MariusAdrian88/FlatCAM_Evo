@@ -46362,3 +46362,35 @@ msgstr "لا يوجد اسم هندسة في الوسائط. أدخل اسمًا
 # auto-review 2026-11-04: new
 #~ msgid "Ctrl+Space"
 #~ msgstr "Ctrl+Space"
+
+msgid ""
+"Physical connections are disabled in this build. Select a virtual "
+"controller."
+msgstr "الاتصالات الفعلية معطلة في هذا الإصدار. اختر وحدة تحكم افتراضية."
+
+msgid "Open in G-code Sender"
+msgstr "فتح في مرسل G-code"
+
+msgid "Virtual GRBL"
+msgstr "GRBL افتراضي"
+
+msgid "Virtual grblHAL"
+msgstr "grblHAL افتراضي"
+
+msgid "Virtual E-Cut"
+msgstr "E-Cut افتراضي"
+
+msgid "Experimental E-Cut connection"
+msgstr "اتصال E-Cut تجريبي"
+
+msgid ""
+"Bench use only: this backend targets SH-9001 firmware 2.4.8.288. VID/PID "
+"and status reports do not establish the model or firmware version. Have you "
+"independently verified this board and firmware, isolated the machine, and "
+"provided a physical emergency stop? Connecting writes the board "
+"configuration."
+msgstr ""
+"للاختبار على المنضدة فقط: هذه الواجهة مخصصة للوحة SH-9001 ذات البرنامج "
+"الثابت 2.4.8.288. لا تؤكد معرفات VID/PID وتقارير الحالة الطراز أو إصدار "
+"البرنامج الثابت. هل تحققت بشكل مستقل من هذه اللوحة وبرنامجها الثابت، وعزلت "
+"الآلة، ووفرت وسيلة إيقاف طوارئ فعلية؟ يؤدي الاتصال إلى كتابة إعدادات اللوحة."

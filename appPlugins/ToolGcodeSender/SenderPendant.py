@@ -6,10 +6,12 @@
 # ##########################################################
 
 import hmac
+import ipaddress
 import json
 import math
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
@@ -18,7 +20,12 @@ from appPlugins.ToolGcodeSender.SenderPendantPage import PAGE_HTML
 MAX_BODY = 4096
 CLIENT_TIMEOUT = 10         # s; the read timeout of a client socket
 MAX_CONNECTIONS = 16        # open connections; more are closed at once
-REPORT_FRESH_S = 3.0        # a report older than this is stale (the stale look of the position readout)
+MAX_PER_ADDRESS = 8         # open connections of one address; one client cannot take every slot (Stop must connect)
+FAILURE_DELAY_S = 0.5       # s; a wrong token is answered this late
+FAILURE_LIMIT = 5           # wrong tokens of one address within FAILURE_WINDOW_S lock that address
+FAILURE_WINDOW_S = 60.0
+LOCKOUT_S = 30.0
+REPORT_FRESH_S = 3.0       # a report older than this is stale (the stale look of the position readout)
 
 JOG_DIRECTIONS = ('xplus', 'xminus', 'yplus', 'yminus', 'zplus', 'zminus', 'aplus', 'aminus',
                   'xminus_yplus', 'xplus_yplus', 'xminus_yminus', 'xplus_yminus')
@@ -29,7 +36,7 @@ MOTION_ACTIONS = ('jog', 'zero', 'home')
 
 
 def new_token():
-    return secrets.token_hex(8)
+    return secrets.token_hex(16)
 
 
 class _BadRequest(Exception):
@@ -42,22 +49,39 @@ class _LimitedServer(ThreadingHTTPServer):
     def __init__(self, address, handler, limit):
         super().__init__(address, handler)
         self._slots = threading.BoundedSemaphore(limit)
+        self._open = {}                 # client address -> open connections
+        self._open_lock = threading.Lock()
+
+    def _release(self, client_address):
+        with self._open_lock:
+            count = self._open.get(client_address[0], 1) - 1
+            if count > 0:
+                self._open[client_address[0]] = count
+            else:
+                self._open.pop(client_address[0], None)
+        self._slots.release()
 
     def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
+        with self._open_lock:
+            over = self._open.get(client_address[0], 0) >= MAX_PER_ADDRESS
+            if not over:
+                over = not self._slots.acquire(blocking=False)
+            if not over:
+                self._open[client_address[0]] = self._open.get(client_address[0], 0) + 1
+        if over:
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._slots.release()
+            self._release(client_address)
             raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._slots.release()
+            self._release(client_address)
 
 
 class PendantServer:
@@ -73,6 +97,9 @@ class PendantServer:
         self._port = port
         self._httpd = None
         self._thread = None
+        self._fail_lock = threading.Lock()
+        self._failures = {}         # client address -> times of the wrong tokens
+        self._locked_until = {}     # client address -> monotonic time
 
     @property
     def port(self):
@@ -99,6 +126,68 @@ class PendantServer:
             self._thread.join(2)
             self._thread = None
 
+    def locked_out(self, client):
+        """True while a client address is locked after too many wrong tokens."""
+        with self._fail_lock:
+            until = self._locked_until.get(client, 0.0)
+            if until > time.monotonic():
+                return True
+            if until:
+                del self._locked_until[client]
+            return False
+
+    def note_failure(self, client):
+        now = time.monotonic()
+        with self._fail_lock:
+            recent = [t for t in self._failures.get(client, []) if now - t < FAILURE_WINDOW_S]
+            recent.append(now)
+            if len(recent) >= FAILURE_LIMIT:
+                self._locked_until[client] = now + LOCKOUT_S
+                recent = []
+            if len(self._failures) > 256 and client not in self._failures:
+                self._failures.clear()      # a flood of addresses must not grow the table
+            self._failures[client] = recent
+
+    @staticmethod
+    def _host_of(value):
+        """The host name or address of a Host header or an Origin URL ('' if it has none)."""
+        value = (value or '').strip().lower()
+        if '://' in value:
+            value = value.split('://', 1)[1]
+        value = value.split('/', 1)[0]
+        if value.startswith('['):
+            return value[1:].split(']', 1)[0]
+        return (value.rsplit(':', 1)[0] if value.count(':') == 1 else value).rstrip('.')   # 'localhost.' too
+
+    def _loopback_bind(self):
+        """True for any loopback bind address (127.x, ::1, an IPv4-mapped one) and for 'localhost', in any case."""
+        host = (self.host or '').strip().lower().strip('[]')
+        if host == 'localhost':
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def origin_ok(self, host_header, origin):
+        """
+        On a loopback bind the Host must be an address or 'localhost' (a DNS name that a web page points to this
+        machine is refused: DNS rebinding); a bind to the network accepts any name, the operator chose it. An Origin,
+        when a browser sends one, must be the same host as Host (a page of another site cannot send a command).
+        """
+        if host_header is None:
+            return True     # no browser: a page of another site always sends a Host
+        host = self._host_of(host_header)
+        if not host:
+            return False
+        if self._loopback_bind():
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                if host != 'localhost':
+                    return False
+        return origin is None or self._host_of(origin) == host
+
     def checked_command(self, body):
         """Return (action, plain args) for a body that passes every rule; raise _BadRequest or PermissionError."""
         try:
@@ -110,6 +199,8 @@ class PendantServer:
         action = data.get('action')
         if action not in SAFE_ACTIONS and action not in MOTION_ACTIONS:
             raise _BadRequest('unknown action')
+        if self.snapshot().get('monitor_only'):
+            raise PermissionError('Monitor only: commands are disabled.')
         if action in MOTION_ACTIONS and not self.motion_allowed():
             raise PermissionError('motion not allowed')
         if action == 'feed_ov':
@@ -149,6 +240,7 @@ class PendantServer:
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')
+                self.send_header('Referrer-Policy', 'no-referrer')     # the link holds the token
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -156,12 +248,24 @@ class PendantServer:
                 self._send(code, json.dumps(payload, separators=(',', ':')).encode('utf-8'))
 
             def _authorized(self, query):
+                client = self.client_address[0]
                 given = self.headers.get('X-Token') or (query.get('t') or [''])[0]
                 token = server.token
-                return bool(token) and hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8'))
+                if bool(token) and hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8')):
+                    return True     # the right token is never delayed or locked out: Stop/hold must stay immediate
+                if server.locked_out(client):
+                    return False    # a locked address gets no delay either: no thread sleeps for it
+                server.note_failure(client)
+                time.sleep(FAILURE_DELAY_S)     # a guess costs time; only this client thread waits
+                return False
+
+            def _origin_ok(self):
+                return server.origin_ok(self.headers.get('Host'), self.headers.get('Origin'))
 
             def do_GET(self):
                 parts = urlsplit(self.path)
+                if not self._origin_ok():
+                    return self._json(403, {'error': 'forbidden'})
                 if not self._authorized(parse_qs(parts.query)):
                     return self._json(403, {'error': 'forbidden'})
                 if parts.path == '/':
@@ -172,6 +276,8 @@ class PendantServer:
 
             def do_POST(self):
                 parts = urlsplit(self.path)
+                if not self._origin_ok():
+                    return self._json(403, {'error': 'forbidden'})
                 if not self._authorized(parse_qs(parts.query)):
                     return self._json(403, {'error': 'forbidden'})
                 if parts.path != '/cmd':
@@ -188,7 +294,7 @@ class PendantServer:
                     return self._json(400, {'error': str(err)})
                 except PermissionError as err:
                     return self._json(403, {'error': str(err)})
-                server.post(action, args)
-                self._json(200, {'ok': True})
+                request_id = server.post(action, args)
+                self._json(200, {'status': 'queued', 'id': request_id})
 
         return Handler

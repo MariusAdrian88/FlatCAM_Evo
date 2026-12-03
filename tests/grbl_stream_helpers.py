@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 from shapely import Point
 
 from tests.test_levelling_audit import make_audit_tool, FakeGrbl, emitted
@@ -203,9 +203,14 @@ def drop_console_event_filters():
 
     A GrblConsole installs the filter in its constructor and a closed tool does not remove it. A dead filter makes
     every later Qt event of the process slower (about 0.3 s for each console after a few dozen), so a test that
-    builds many tools calls this in its tear-down.
+    builds many tools calls this in its tear-down. The timers of the closed tools stop too: processEvents() runs no
+    deleteLater(), so each closed tool stays alive and its timers fire in the later tests.
     """
     qapp = QtWidgets.QApplication.instance()
     for widget in qapp.allWidgets():
-        if type(widget).__name__ == 'GrblConsole':
+        name = type(widget).__name__
+        if name == 'GrblConsole':
             qapp.removeEventFilter(widget)
+        elif name in ('ToolGCodeSender', 'SenderCameraUI', 'GrblConfiguration'):
+            for timer in widget.findChildren(QtCore.QTimer):
+                timer.stop()

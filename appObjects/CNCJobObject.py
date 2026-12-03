@@ -16,7 +16,7 @@ from appEditors.appTextEditor import AppTextEditor
 from appObjects.AppObjectTemplate import FlatCAMObj, PropertiesPanelMixin, ObjectDeleted
 from appGUI.GUIElements import FCFileSaveDialog, FCCheckBox, FCMessageBox, checkbox_column_width, opposite_direction
 from appGUI.ObjectUI import CNCObjectUI
-from camlib import CNCjob, deepcopy_keep_geometry
+from camlib import CNCjob, deepcopy_keep_geometry, text_preprocessor_name
 from appParsers.DXF.writer import build_dxf
 
 import os
@@ -57,8 +57,7 @@ def _profile_gate(job, text, uncorrected_source=None):
     name = job._app_option('global_machine_profile')
     if not name or name == RESERVED_NAME:
         return FileGate()
-    key = 'tools_drill_ppname_e' if str(job.obj_options['type']).lower() == 'excellon' else 'tools_mill_ppname_g'
-    dialect = next((tool['data'].get(key) for tool in (job.tools or {}).values() if tool.get('data')), None)
+    dialect = text_preprocessor_name(job)
     folder = job._app_option('global_machine_profiles_folder') or ''
     unknown = job.edited_source_file or job.gcode_imported
     provenance = None if unknown else job.obj_options.get('machine_profile')
@@ -83,7 +82,7 @@ def _ask_uncorrected_source(job):
 
 def _warn_missing_preprocessor(job):
     """A saved job names a preprocessor that is not installed: tell which one, the default one is used."""
-    names = []
+    names = [job.text_pp_name]
     for tool in (job.tools or {}).values():
         data = tool.get('data', {}) if isinstance(tool, dict) else {}
         names += [data.get(key) for key in ('tools_mill_ppname_g', 'tools_drill_ppname_e', 'ppname_e')]
@@ -1099,7 +1098,16 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         # the name inside a '( ... )' comment: a ')' in it ('board (1).gbr') would end the comment early
         comment_name = safe_comment_text(self.obj_options['name'])
 
-        if self.obj_options['type'].lower() == 'geometry':
+        # the preprocessor that wrote the text gives the style of the header; a job made before the name was stored
+        # is read from its options and its tools
+        pp_name = self.text_pp_name
+        if pp_name:
+            marlin = 'marlin' in pp_name.lower() or 'repetier' in pp_name.lower()
+            hpgl = pp_name == 'hpgl'
+            probe_pp = 'toolchange_probe' in pp_name.lower()
+            nccad_pp = 'nccad' in pp_name.lower()
+
+        if not pp_name and self.obj_options['type'].lower() == 'geometry':
             try:
                 for key in self.tools:
                     try:
@@ -1123,7 +1131,8 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 self.app.log.debug("FlatCAMCNCJob.gcode_header() error: --> %s" % str(e))
                 pass
 
-        drill_pp = (self.obj_options.get('tools_drill_ppname_e') or self.obj_options.get('ppname_e') or 'default').lower()
+        drill_pp = '' if pp_name else (
+            self.obj_options.get('tools_drill_ppname_e') or self.obj_options.get('ppname_e') or 'default').lower()
 
         if 'marlin' in drill_pp or 'repetier' in drill_pp:
             marlin = True
@@ -1253,8 +1262,19 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         # except AttributeError:
         #     pass
 
+        # the preprocessor that wrote the text (the stored name, or the one saved with the tools of an older job); the
+        # picks below are for the jobs that name none
+        pp_name = text_preprocessor_name(self)
+        pp = None
+        if pp_name:
+            if pp_name in self.app.preprocessors:
+                pp = self.app.preprocessors[pp_name]
+            else:
+                _warn_missing_preprocessor(self)
+                pp = self.app.preprocessors['default']
+
         # if this dict is not empty then the object is a Geometry object
-        if self.obj_options['type'].lower() == 'geometry':
+        if pp is None and self.obj_options['type'].lower() == 'geometry':
             # for the case that self.tools is empty: old projects
             try:
                 first_key = list(self.tools.keys())[0]
@@ -1279,7 +1299,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 pp = self.app.preprocessors['default']
 
         # if this dict is not empty then the object is an Excellon object
-        if self.obj_options['type'].lower() == 'excellon':
+        if pp is None and self.obj_options['type'].lower() == 'excellon':
             # for the case that self.tools is empty: old projects
             try:
                 first_key = list(self.tools.keys())[0]
@@ -1335,7 +1355,9 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             hpgl = False
             # for the case that self.tools is empty: old projects
             try:
-                if self.obj_options['type'].lower() == 'geometry':
+                if pp_name:
+                    hpgl = 'hpgl' in pp_name
+                elif self.obj_options['type'].lower() == 'geometry':
                     for key in self.tools:
                         if 'tools_mill_ppname_g' in self.tools[key]['data']:
                             if 'hpgl' in self.tools[key]['data']['tools_mill_ppname_g']:
@@ -1779,6 +1801,20 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                     converted[key] = convert_dimension(source_key, kind, value, exact_factor)
             return converted
 
+        def exact_other_options(storage, done):
+            # the other lengths of the options of the job (the options of the tool that made it, as 'tools_iso_tooldia'):
+            # one conversion for each key by the registry kind, as the other kinds of object do
+            from appCommon.units_registry import CONVERTED_KINDS, convert_dimension, object_option_kind
+
+            converted = {}
+            for key, value in storage.items():
+                if key in done or key == 'tooldia' or key.startswith(('tools_mill_', 'tools_drill_')):
+                    continue
+                kind = object_option_kind(key, storage, 'cncjob')
+                if kind in CONVERTED_KINDS:
+                    converted[key] = convert_dimension(key, kind, value, exact_factor)
+            return converted
+
         exact_tools = {}
         exact_options = {}
         exact_positions = {}
@@ -1793,6 +1829,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             legacy_keys = {**position_keys, 'toolchangexy': position_keys['xy_toolchange'],
                            'endxy': position_keys['xy_end'], 'startz': 'tools_drill_startz'}
             exact_options = exact_dimensions(self.obj_options)
+            exact_options.update(exact_other_options(self.obj_options, exact_options))
             for key, source_key in position_keys.items():
                 exact_positions[key] = convert_dimension(source_key, 'point', getattr(self, key), exact_factor)
             for uid, tool in self.tools.items():
@@ -1805,6 +1842,9 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
 
         factor = CNCjob.convert_units(self, units, exact=True) if exact else CNCjob.convert_units(self, units)
         self.obj_options["tooldia"] = float(self.obj_options["tooldia"]) * factor
+        if factor != 1.0:
+            # the header of the app states the units of the job; its other lines (name, type, date) stay
+            self.gc_header = re.sub(r'(Units: )(?:MM|IN)\b', lambda m: m.group(1) + units.upper(), self.gc_header)
         if exact:
             self.obj_options.update(exact_options)
             for key, value in exact_positions.items():

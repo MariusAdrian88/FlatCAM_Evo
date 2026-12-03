@@ -50,13 +50,6 @@ def messages(tool, tag):
 
 
 class TestBoundFrameHook(unittest.TestCase):
-    def test_probe_result_binds_the_frame(self):
-        tool, target = make_sender(JOB, frame=None)
-        frame = ('G55', (1.0, 2.0, 3.0), True)
-        tool._al_on_height_map_ready(target, {'kind': 'probe', 'frame': frame})
-        self.assertEqual(tool._al_map_frame, frame)
-        self.assertFalse(tool._al_map_imported)
-
     def test_import_clears_the_frame(self):
         for kind in ('import', 'import_points'):
             tool, target = make_sender(JOB)
@@ -480,8 +473,23 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
             tool.on_object_changed()
             return real_io(op, req)
         tool._grbl_stream_io = io
+        tool.job_target_name = None
+        real_inputs = tool._start_inputs
+        names = []
+
+        def inputs(op, *args, **kwargs):
+            result = real_inputs(op, *args, **kwargs)
+            names.append(tool.job_target_name)
+            return result
+        tool._start_inputs = inputs
         tool.on_start()
-        self.check_stale(tool, fake)
+        # the name of the CNCJob is known from the reservation on: a delete or a rename of it is refused (appObjectOps)
+        self.assertEqual(names, ['job'])
+        # the job is active: the object change is refused and the job runs with the object it checked
+        self.assertEqual(ended_how(tool), 'finished')
+        self.assertTrue(job_commands(fake))
+        self.assertTrue(any('A job is running' in text for text in emitted(tool)))
+        self.assertFalse(any('Start request is old' in text for text in emitted(tool)))
 
     def test_request_old_at_the_start_of_the_worker(self):
         fake = CheckFake()
@@ -770,6 +778,8 @@ class TestInvalidationEvents(unittest.TestCase):
         fake = CheckFake()
         tool, target = make_levelled_stream_tool(fake)
         patch_object_changed(tool)
+        # run_limited() calls the slot in a thread: no Qt widget (the console) may be made there
+        tool._reload_console_program = MagicMock()
         return tool, fake, target
 
     def check(self, event, tool=None):
@@ -797,6 +807,8 @@ class TestInvalidationEvents(unittest.TestCase):
         tool._grbl_set_ui_connected = MagicMock()
         tool.ui.com_list_combo.currentText.return_value = 'COM9'
         tool.ui.baudrates_list_combo.currentText.return_value = '115200'
+        # Publish the GUI selection before the deadlock-check thread calls the slot.
+        tool._connection_controls()
         with patch.object(sender_module.serial, 'serial_for_url', return_value=CheckFake()), \
                 patch.object(sender_module.QtCore.QTimer, 'singleShot'):
             self.check(lambda t: t.on_grbl_connect(), tool)

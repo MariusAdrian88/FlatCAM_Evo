@@ -1681,6 +1681,12 @@ def _fmt(v, decimals):
     return s
 
 
+def _fmt_short(v, decimals):
+    """The decimals of the job, then the trailing zeros and the point removed: 0.03, not 0.0300; 1, not 1.0000."""
+    s = _fmt(v, decimals)
+    return s.rstrip('0').rstrip('.') if '.' in s else s
+
+
 def _case(letter, ref):
     return letter.lower() if ref.islower() else letter
 
@@ -2224,7 +2230,11 @@ def gcode_modal_state(text, units=None, inverse=False):
     return units, inverse
 
 
-def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, state=None, *, expressions='keep'):
+_MESSAGE_RE = re.compile(r'\bM\s*0*117\b.*', re.I)
+
+
+def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, state=None, *, expressions='keep',
+                        unit_codes=(20, 21), inch_feed_scale=1.0, dwell_feed_is_time=False):
     """
     Converts the G-code text to other units: every length word (X Y Z I J K R F and the Q of the canned cycles) is
     multiplied by the factor and G20/G21 is set to the new units. Comments and line endings are kept as they are.
@@ -2243,6 +2253,9 @@ def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, 
     :param state:           optional {'units': 'MM'/'IN' or None, 'inverse': bool}; read at the start, updated at the end
     :param expressions:     'keep' (default) rewrites the numeric words per word, as before; 'refuse' rejects
                             expressions outside comments (the exact project conversion passes it explicitly)
+    :param unit_codes:      the G words of the dialect that select (inch, metric): (20, 21) or (70, 71)
+    :param inch_feed_scale: the feed word of an inch program is the feed in inch/min times this (Heidenhain: 10)
+    :param dwell_feed_is_time: True when the F word of a G04 block is a time in seconds, not a feed
     :return:                the new text
     """
     if expressions not in ('keep', 'refuse'):
@@ -2250,7 +2263,9 @@ def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, 
     dec = max(int(decimals), 0)
     feed_dec = dec if feed_decimals is None else max(int(feed_decimals), 0)
     target = 'MM' if str(to_units).upper() == 'MM' else 'IN'
-    g_new = 21 if target == 'MM' else 20
+    g_inch, g_mm = float(unit_codes[0]), float(unit_codes[1])
+    g_new = int(g_mm if target == 'MM' else g_inch)
+    custom_codes = (g_inch, g_mm) != (20.0, 21.0)
     # The caller's factor converts the file units to the target; it names the units before the first G20/G21 (a tool
     # body may hold no unit word). A G20/G21 in the text overrides it.
     source = target if factor == 1 else ('IN' if target == 'MM' else 'MM')
@@ -2274,35 +2289,66 @@ def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, 
         if body.lstrip()[:1] == '%':
             # a program boundary: the next program starts again in the caller's units
             unit, inverse = source, False
+            if custom_codes:
+                # the program line of the dialect names its units (%FLATCAM G71 *): it follows the target
+                for m in sorted(WORD_ANY_RE.finditer(body), key=lambda m: -m.start()):
+                    if m.group(1).upper() == 'G' and float(m.group(2)) in (g_inch, g_mm):
+                        unit = 'IN' if float(m.group(2)) == g_inch else 'MM'
+                        body = body[:m.start()] + body[m.start()] + str(g_new) + body[m.end():]
+                raw = body + eol
             out.append(raw)
             continue
         masked = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+        # an M117 message is display text: none of its digits is a word
+        masked = _MESSAGE_RE.sub(lambda m: ' ' * len(m.group(0)), masked)
         # Read the modes first: a units or feed-mode selection applies to its own block too.
         if expressions == 'refuse' and ('[' in masked or ']' in masked or '#' in masked):
             raise ValueError('Cannot convert G-code expression: %s' % body.strip())
         block_unit, block_inverse = unit, inverse
+        dwell = False
+        g10 = l2 = path_tol = False
         for m in WORD_ANY_RE.finditer(masked):
             letter, val = m.group(1).upper(), float(m.group(2))
+            if letter == 'L' and val == 2.0:
+                l2 = True
             if letter == 'G':
-                if val == 20.0:
+                if val == 10.0:
+                    g10 = True
+                elif val in (61.0, 64.0):
+                    path_tol = True     # its P and Q words are path tolerances (lengths)
+                if val == g_inch:
                     block_unit = 'IN'
-                elif val == 21.0:
+                elif val == g_mm:
                     block_unit = 'MM'
                 elif val == 93.0:
                     block_inverse = True
                 elif val in (94.0, 95.0):
                     block_inverse = False
+                elif val == 4.0:
+                    dwell = dwell_feed_is_time
         unit, inverse = block_unit, block_inverse
         scale = conversion(block_unit)
         edits = []
         for m in WORD_ANY_RE.finditer(masked):
             letter, val = m.group(1).upper(), float(m.group(2))
-            if letter in LENGTH_WORDS:
-                if letter == 'F' and block_inverse:
-                    continue    # inverse time: F is 1/min, not a length
-                word_dec = feed_dec if letter == 'F' else dec
-                edits.append((m.start(), m.end(), body[m.start()] + _fmt(val * scale, word_dec)))
-            elif letter == 'G' and val in (20.0, 21.0):
+            if letter in LENGTH_WORDS or (path_tol and letter in 'PQ'):
+                if letter == 'R' and g10 and l2:
+                    continue    # G10 L2: R is the rotation angle (G10 L1 R is the tool radius)
+                if letter == 'F' and (block_inverse or dwell):
+                    continue    # inverse time: F is 1/min, a dwell F is seconds: not a length
+                if val == 0 and '.' not in m.group(0):
+                    continue    # a bare zero (Z0) is the same in both units: keep it, so a round trip is exact
+                if letter == 'F':
+                    # the feed of an inch program may carry a factor of the dialect
+                    new = (val / inch_feed_scale if block_unit == 'IN' else val) * scale
+                    if target == 'IN':
+                        new *= inch_feed_scale
+                    edits.append((m.start(), m.end(), body[m.start()] + _fmt(new, feed_dec)))
+                    continue
+                # the tolerance of G61/G64 is written in the shortest form (P0.03), as the preprocessors write it
+                fmt = _fmt_short if path_tol and letter in 'PQ' else _fmt
+                edits.append((m.start(), m.end(), body[m.start()] + fmt(val * scale, dec)))
+            elif letter == 'G' and val in (g_inch, g_mm):
                 edits.append((m.start(), m.end(), body[m.start()] + str(g_new)))
         for s, e, t in sorted(edits, reverse=True):
             body = body[:s] + t + body[e:]
@@ -2310,4 +2356,61 @@ def convert_gcode_units(text, factor, to_units, decimals=4, feed_decimals=None, 
     if state is not None:
         state['units'] = unit
         state['inverse'] = inverse
+    return ''.join(out)
+
+
+_C_NUM = r'-?\d+(?:\.\d+)?'
+_C_RANGE_RE = re.compile(r'([XY] range:)\s*(%s) \.\.\.\s*(%s)(\s+)(mm|in)\b' % (_C_NUM, _C_NUM))
+_C_DIA_RE = re.compile(r'(Dia = )(%s)(?:(\s*)(mm|in)\b)?' % _C_NUM)
+_C_TABLE_RE = re.compile(r'(Tool: \S+ -> (?:Dia|Feedrate Rapids|Feedrate Z|Feedrate|Z_Cut|Offset Z|DeptPerCut|'
+                         r'Z_Move): )(%s)' % _C_NUM)
+_C_UNITS_RE = re.compile(r'(%s(?:(?:, | \.\.\. +)%s)*)(\s+)(mm|in)\b' % (_C_NUM, _C_NUM))
+
+
+def convert_comment_units(text, factor, to_units, decimals=4):
+    """
+    The comment lines that the application or a preprocessor wrote with a length, a feed or the units, written again
+    for other units: 'Z_Cut: -0.07 mm', 'Feedrate_XY: 3.0 mm/min', 'X,Y End: 1.0000, 2.0000 mm',
+    'X range: 4.9500 ... 45.2497 mm', 'Dia = 0.1000' of a tool change, the tool table of the Drilling start code.
+    A value written free-form (the str of a number) is written free-form: the digits are kept (12 decimals in inch,
+    8 in mm, so the way back gives the first text). A value with a fixed number of decimals (a pair of coordinates,
+    the range, the tool diameter of the tool change) gets ``decimals``. Only comment lines are read; the lines of the
+    program are not touched (see convert_gcode_units).
+
+    :param text:        the start code or the body of a tool
+    :param factor:      the factor from the old units to the new ones
+    :param to_units:    'MM' or 'IN'
+    :param decimals:    decimals of the coordinates in the new units
+    """
+    target = 'MM' if str(to_units).upper() == 'MM' else 'IN'
+    unit_word = target.lower()
+    dec = max(int(decimals), 0)
+
+    def free(token):
+        return repr(round(float(token) * factor, 12 if target == 'IN' else 8) + 0.0)
+
+    def fixed(token):
+        return '%.*f' % (dec, float(token) * factor)
+
+    def units_group(m):
+        numbers = m.group(1)
+        convert = fixed if ', ' in numbers else free
+        return re.sub(_C_NUM, lambda n: convert(n.group(0)), numbers) + m.group(2) + unit_word
+
+    out = []
+    for raw in text.splitlines(True):
+        if raw.lstrip()[:1] not in ('(', ';'):
+            out.append(raw)
+            continue
+        line = _C_RANGE_RE.sub(lambda m: '%s %s ... %s%s%s' % (
+            m.group(1), '{: >9s}'.format(fixed(m.group(2))), '{: >9s}'.format(fixed(m.group(3))), m.group(4),
+            unit_word), raw)
+        if line == raw:
+            line = _C_DIA_RE.sub(lambda m: m.group(1) + fixed(m.group(2)) + (
+                (m.group(3) or '') + unit_word if m.group(4) else ''), raw)
+        if line == raw:
+            line = _C_TABLE_RE.sub(lambda m: m.group(1) + free(m.group(2)), raw)
+        if line == raw:
+            line = _C_UNITS_RE.sub(units_group, raw)
+        out.append(line)
     return ''.join(out)

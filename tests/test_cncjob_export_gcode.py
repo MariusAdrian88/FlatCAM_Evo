@@ -21,7 +21,7 @@ from hashlib import sha256
 from shapely import LinearRing, LineString
 from shapely.ops import substring
 from appCommon.ProjectFile import load_project_file, save_project_file
-from camlib import CNCjob
+from camlib import CNCjob, dict2obj, to_dict
 from defaults import AppDefaults
 from tests.helpers_objects import make_app_0b as make_app
 
@@ -75,7 +75,7 @@ def _job(kind, ppname):
         obj_options={'type': kind, 'name': 'job'},
         tools={uid: {'data': {PP_KEY[kind]: ppname}, 'gcode': code}
                for uid, code in enumerate(('BODY_TOOL_1\n', 'BODY_TOOL_2\n'), 1)},
-        gcode='', gc_start='START_CODE\n', gc_header='HEADER\n',
+        gcode='', gc_start='START_CODE\n', gc_header='HEADER\n', text_pp_name=None,
     )
     options = {'cncjob_footer': False, 'cncjob_prepend': '', 'cncjob_append': '', 'cncjob_line_ending': False}
     job._app_option = lambda key, fallback=None: options.get(key, fallback)
@@ -362,9 +362,15 @@ def test_buildbotics_complete_file_ends_with_m02_after_the_postamble():
     assert text.index('G21') < text.index('(PREAMBLE)') < text.index('G00 X1.0000') < text.index('M5') < \
         text.index('M9') < text.rindex('M02')
 
-@pytest.mark.parametrize('units,word,feed,plunge', [('MM', 'G71', '250.00', '60.00'),
-                                                    ('IN', 'G70', '2500.00', '600.00')])
-def test_heidenhain_iso_complete_file_envelope_feeds_and_restarts(units, word, feed, plunge):
+def test_heidenhain_iso_complete_file_envelope_feeds_and_restarts():
+    for case in (('MM', 'G71', '250.00', '60.00'), ('IN', 'G70', '2500.00', '600.00')):
+        try:
+            _check_heidenhain_envelope(*case)
+        except AssertionError as err:
+            raise AssertionError('case %s: %s' % (case[0], err)) from err
+
+
+def _check_heidenhain_envelope(units, word, feed, plunge):
     from tests.test_preprocessors import params
 
     pp = PREPROCESSORS['Heidenhain_ISO']
@@ -400,6 +406,12 @@ def test_heidenhain_iso_complete_file_envelope_feeds_and_restarts(units, word, f
     assert text.index('M00') < text.index('T1 G17 S10000') < text.index('M03') < text.index('G01 X')
     assert re.findall(r'(?<![A-Za-z])T\d+[^*]*', text) == ['T1 G17 S10000 ']
     assert not re.search(r'(?<![A-Za-z])M0?6\b', text)
+    # the job that the Milling plugin made from an Excellon: its tools name the drill preprocessor too, the program
+    # was made by the one that the generator stored, and the export gives it its envelope
+    job.obj_options['type'] = 'Excellon'
+    job.tools[1]['data'] = {'tools_mill_ppname_g': 'Heidenhain_ISO', 'tools_drill_ppname_e': 'default'}
+    job.text_pp_name = 'Heidenhain_ISO'
+    assert CNCJobObject.export_gcode(job, preamble='; PREAMBLE', postamble='; POSTAMBLE', to_file=True).getvalue() == text
 
 def test_heidenhain_iso_saved_file_matches_the_stringio_and_keeps_an_explicit_end(tmp_path):
     from tests.test_preprocessors import params
@@ -1227,8 +1239,15 @@ def validated_data(paths, diameter=0.1, units='IN'):
         shapely.GeometryCollection(paths).normalize().wkb).hexdigest(),
         tools_iso_voronoi_units=units, tools_iso_voronoi_tooldia=diameter)
 
-@pytest.mark.parametrize('change', ['edit', 'units', 'diameter', 'bed', 'legacy', 'segment', 'extra-cut'])
-def test_voronoi_generation_data_cannot_authorize_changed_output(change):
+def test_voronoi_generation_data_cannot_authorize_changed_output():
+    for change in ('edit', 'units', 'diameter', 'bed', 'legacy', 'segment', 'extra-cut'):
+        try:
+            _check_voronoi_change(change)
+        except AssertionError as err:
+            raise AssertionError('change %s: %s' % (change, err)) from err
+
+
+def _check_voronoi_change(change):
     paths = [LineString(NEAR_LINE)]
     data = dict(VALIDATED, tools_iso_voronoi_path_signature=sha256(
         shapely.GeometryCollection(paths).normalize().wkb).hexdigest(),
@@ -1355,7 +1374,8 @@ class TestImportedJobParse:
         assert max(x for x, __ in points_of(job)) == pytest.approx(10 / 25.4)
 
 def test_exact_native_unit_conversion_uses_the_feed_precision_and_keeps_a_zero_coordinate_precision():
-    body = 'G21\nG1 X25.4 Y0 F127.13\n'
+    # Y0.0 is written with a precision, a bare Y0 is a zero in both units and is kept as it is
+    body = 'G21\nG1 X25.4 Y0.0 F127.13\n'
 
     def converted(coords_decimals, fr_decimals, exact, tool_body=False):
         job = gcode_job('default')
@@ -1369,12 +1389,12 @@ def test_exact_native_unit_conversion_uses_the_feed_precision_and_keeps_a_zero_c
         job.convert_units('IN', exact=exact)
         return job.tools[1]['gcode'] if tool_body else job.gcode
 
-    # F is a feed, not a coordinate: an explicit project conversion keeps its own precision
+    # F is a feed, not a coordinate: an explicit project conversion gives it its own precision, 2 more than in mm
     assert 'G20' in converted(4, 2, True)
-    assert 'X1.0000 Y0.0000 F5.01' in converted(4, 2, True)
-    assert 'X1.0000 Y0.0000 F5.01' in converted(4, 2, True, tool_body=True)
+    assert 'X1.000000 Y0.000000 F5.0051' in converted(4, 2, True)
+    assert 'X1.000000 Y0.000000 F5.0051' in converted(4, 2, True, tool_body=True)
     # a configured zero is a precision, not a missing value
-    assert 'X1 Y0 F5.01' in converted(0, 2, True)
+    assert 'X1.00 Y0.00 F5.0051' in converted(0, 2, True)
     # the legacy (not exact) conversion keeps its single precision for every word
     assert 'X1.0000 Y0.0000 F5.0051' in converted(0, 2, False, tool_body=True)
 
@@ -1396,6 +1416,248 @@ def test_native_export_converts_snippets_in_program_order(tool_bodies):
                                      to_file=True).getvalue()
     moves = re.findall(r'G1 X([\d.]+) F([\d.]+)', text)
     assert [(float(x), float(f)) for x, f in moves] == [(1, 2), (1, 10), (4, 5), (2, 3)]
+
+
+def made_mm_job(pp_name, gc_start='', extra='', excellon=False):
+    """
+    A job of an MM project: the real text of the preprocessor, its tool path and the geometry of the tool.
+    excellon=True: the job of the Milling plugin from an Excellon (the options name the drill preprocessor too).
+    """
+    job = gcode_job(pp_name)
+    job.units = 'MM'
+    job, text = multi_geo_gcode(TWO_LINES, pp_name, job=job)
+    parsed = [{'geom': line, 'kind': ['C', 'F']} for line in TWO_LINES]
+    job.gcode_parsed = list(parsed)
+    data = {'tools_mill_ppname_g': pp_name}
+    if excellon:
+        job.obj_options['type'] = 'Excellon'
+        data['tools_drill_ppname_e'] = 'default'
+    job.tools = {1: {'gcode': text + extra, 'gcode_parsed': parsed, 'solid_geometry': list(TWO_LINES),
+                     'tooldia': 0.1, 'data': data}}
+    job.solid_geometry = list(TWO_LINES)
+    job.gcode, job.gc_start = '', gc_start
+    return job
+
+
+def test_device_unit_text_stays_and_the_geometry_scales(subtests):
+    # the text of these machines is in device units (RML-1, micrometres, plotter units): it does not change, and the
+    # decimals of the text do not change either (the text does not use them); a Roland job of the Milling plugin
+    # from an Excellon names the drill preprocessor too
+    for pp_name, excellon in [('Roland_MDX_20', False), ('Roland_MDX_540', False), ('ISEL_ICP_CNC', False),
+                              ('hpgl', False), ('Roland_MDX_20', True)]:
+        with subtests.test(pp_name=pp_name, excellon=excellon):
+            job = made_mm_job(pp_name, excellon=excellon)
+            text, bounds = job.tools[1]['gcode'], job.bounds()
+            job.convert_units('IN', exact=True)
+            assert job.tools[1]['gcode'] == text
+            assert (job.coords_decimals, job.fr_decimals) == (4, 2)
+            assert job.bounds() == pytest.approx(tuple(v / 25.4 for v in bounds), rel=1e-9, abs=1e-12)
+            assert job.tools[1]['gcode_parsed'][1]['geom'].bounds == pytest.approx(
+                (10 / 25.4, 1 / 25.4, 20 / 25.4, 1 / 25.4))
+            job.convert_units('MM', exact=True)
+            assert job.tools[1]['gcode'] == text
+            assert job.bounds() == pytest.approx(bounds, rel=0, abs=1e-9)
+
+
+# the words that Heidenhain_ISO takes from GRBL_11 (startz, lift, end moves, position) and the ones of ISEL_CNC:
+# G00 Z, G00 X Y, M05 (lengths, a code); the tool call with its drill count (T, a count) stays
+G70_DIALECTS = [
+    ('Heidenhain_ISO', '%FLATCAM G71 *\n; program\nG17\nG90\nG40\nM00\n', 'F118.1102',
+     'G04 F0.5\nT1 G17 S10000\nM03\n; Change to FlatCAM tool 1, Dia = 0.1000 mm; update\n'
+     'G00 Z0.5000\nG00 X3.0000 Y4.0000\nM05\n',
+     ('G04 F0.5\n', 'T1 G17 S10000\n', 'M05\n'), '; Change to FlatCAM tool 1, Dia = 0.003937 in; update\n'),
+    ('ISEL_CNC', 'G71\nG90\nG94\n', 'G01 F11.8110',
+     'G4 P1000\nT1\nM06\n(MSG, Change to Tool Dia = 0.8000 ||| Total drills for tool T1 = 3)\n'
+     'G00 Z0.5000\nG00 X3.0000 Y4.0000\nM05\n',
+     ('G4 P1000\n', 'T1\nM06\n', 'M05\n'), '(MSG, Change to Tool Dia = 0.031496 ||| Total drills for tool T1 = 3)\n'),
+]
+
+
+def test_g70_dialects_swap_the_units_word_and_scale_the_numbers(subtests):
+    for pp_name, start, feed, extra, kept, msg in G70_DIALECTS:
+        with subtests.test(pp_name=pp_name):
+            job = made_mm_job(pp_name, start, extra)
+            text = job.tools[1]['gcode']
+            job.convert_units('IN', exact=True)
+            out = job.tools[1]['gcode']
+            assert job.gc_start.replace('G70', 'G71') == start and 'G71' not in job.gc_start
+            assert 'G01 X0.393701 Y0.000000' in out and feed in out
+            # a dwell time (F seconds, P), a tool number and its count (T), a speed (S) are not lengths; the
+            # diameter of the tool change comment is; so are the Z, X and Y words that the parent class writes
+            assert all(word in out for word in kept) and msg in out
+            assert 'G00 Z0.019685\nG00 X0.118110 Y0.157480\n' in out
+            job.convert_units('MM', exact=True)
+            assert (job.gc_start, job.tools[1]['gcode']) == (start, text)
+
+
+def start_code_of(job, factor=1.0, kind='Geometry'):
+    """The start code of the job with every number of it scaled by factor (the way a job of the new units has it)."""
+    for name in ('z_cut', 'z_move', 'feedrate', 'z_feedrate', 'feedrate_rapid', 'z_toolchange', 'z_end'):
+        setattr(job, name, float(getattr(job, name)) * factor)
+    job.xy_toolchange = [1.5 * factor, 2.5 * factor]
+    job.xy_end = [3 * factor, 4 * factor]
+    job.startz, job.toolchange = 0.5 * factor, True
+    for key in ('xmin', 'ymin', 'xmax', 'ymax', 'tool_dia'):
+        job.obj_options[key] = job.obj_options[key] * factor
+    job.feedrate_rapid = 600.0 * factor
+    job.multidepth, job.z_depthpercut, job.use_ui = True, 0.2 * factor, True
+    job.obj_options['type'] = kind
+    data = {'tools_drill_feedrate_z': 300.0 * factor, 'tools_drill_feedrate_rapid': 1500.0 * factor,
+            'tools_drill_cutz': -2.0 * factor, 'tools_drill_offset': 0.1 * factor,
+            'tools_drill_depthperpass': 0.4 * factor, 'tools_drill_travelz': 2.0 * factor}
+    tools, job.tools = job.tools, {1: {'tooldia': 0.8 * factor, 'data': data, 'nr_drills': 3}}
+    job.tool = 1
+    try:
+        return job.doformat(job.pp_geometry.start_code)
+    finally:
+        job.tools = tools
+
+
+def made_drill_job(pp_name):
+    """The job of the Drilling plugin (the real generator) for two holes and a tool change."""
+    from tests.test_drilling import make_app as drilling_app, tool_dict
+    app = drilling_app(excellon_search_time=1)
+    app.preprocessors[pp_name] = PREPROCESSORS[pp_name]
+    job = CNCjob(app, pp_excellon_name=pp_name)
+    job.units = 'MM'
+    job.obj_options = {'name': 'job', 'type': 'Excellon', 'xmin': 0, 'xmax': 30, 'ymin': 0, 'ymax': 20,
+                       'tool_dia': 0.8}
+    job.coords_decimals, job.fr_decimals = 4, 2
+    holes = [shapely.Point(1.5, 2.25), shapely.Point(10.0, 6.0)]
+    tools = {1: tool_dict(0.8, [(p.x, p.y) for p in holes])}
+    job.tools = {1: {'nr_drills': 2}}
+    job.tool = 1
+    text = job.excellon_tool_gcode_gen(1, holes, tools, (0.0, 0.0), is_first=True, is_last=True, opt_type='R',
+                                       toolchange=True)[0]
+    job.tools[1].update(gcode=text, tooldia=0.8, data=dict(tools[1]['data']), solid_geometry=holes)
+    job.gcode, job.solid_geometry = '', holes
+    job.pp_geometry = job.pp_excellon
+    job.gc_start = start_code_of(job, 1.0, 'Excellon')
+    job.tools[1]['gcode'] = text
+    return job
+
+
+def made_paste_job(pp_name):
+    """The job of the Solder Paste plugin (the real generator, Legacy mode) for one dispensing line."""
+    from tests.test_solderpaste import make_job as paste_job, nozzle_data
+    path = LineString([(1, 1), (2, 1)])
+    job = paste_job()
+    job.app.preprocessors[pp_name] = PREPROCESSORS[pp_name]
+    data = nozzle_data(job, [path])
+    data['data']['tools_solderpaste_pp'] = pp_name
+    job.spindlespeed, job.dwelltime = None, 0
+    data['gcode'] = job.generate_gcode_from_solder_paste_geo(is_first=True, **data)
+    job.gcode, job.gc_start, job.solid_geometry = '', '', [path]
+    return job
+
+
+def test_gcode_text_of_a_job_is_exact_after_round_trips_of_the_units(subtests):
+    # every preprocessor of the application, a job of its generator: the start code, the tool program and the saved
+    # source are the same bytes after MM -> IN -> MM; a text in device units is the same in IN too
+    for old_project in (False, True):
+        with subtests.test(old_project=old_project):
+            # G01 Z0 is the drill up-to-zero move: a zero word is the same in both units
+            job = made_mm_job('default', 'G21\nG90\n', 'G01 Z0 F100.00\nG00 Z2.0000\n')
+            if old_project:
+                job.units_decimals = None
+            start, text = job.gc_start, job.tools[1]['gcode']
+            for _ in range(11):
+                job.convert_units('IN', exact=True)
+                assert (job.coords_decimals, job.fr_decimals) == (6, 4)
+                assert job.gc_start.startswith('G20')
+                job.convert_units('MM', exact=True)
+                assert (job.coords_decimals, job.fr_decimals) == (4, 2)
+                assert (job.gc_start, job.tools[1]['gcode']) == (start, text)
+            assert job.units_decimals == {'MM': [4, 2], 'IN': [6, 4]}
+    for pp_name in sorted(PREPROCESSORS):
+        paste = pp_name.startswith('Paste')
+        for kind, make in (('paste', made_paste_job),) if paste else (('mill', made_mm_job), ('drill', made_drill_job)):
+            # 'forgotten': the second change does not know the texts that the first one made: the rule of the
+            # preprocessor alone (not for the Paste texts: they write some feeds with 1 decimal, others with 2, and
+            # integer feeds without decimals). 'reloaded': the job is saved and opened as a project does, then changed
+            for how in ('remembered', 'reloaded') if paste else ('remembered', 'forgotten', 'reloaded'):
+                with subtests.test(pp_name=pp_name, kind=kind, how=how):
+                    job = make(pp_name)
+                    if kind == 'mill':
+                        job.gc_start = start_code_of(job)
+                    job.source_file = job.gc_start + job.tools[1]['gcode']
+                    before = (job.gc_start, job.tools[1]['gcode'], job.source_file)
+                    job.convert_units('IN', exact=True)
+                    if PREPROCESSORS[pp_name].device_units:
+                        assert (job.gc_start, job.tools[1]['gcode'], job.source_file) == before
+                    if how == 'forgotten':
+                        job.units_text = {}
+                    if how == 'reloaded':
+                        saved = json.loads(json.dumps(job.to_dict(), default=to_dict), object_hook=dict2obj)
+                        new_job = CNCjob(job.app, units='IN')
+                        new_job.from_dict(saved)
+                        new_job.tools = {int(uid): tool for uid, tool in new_job.tools.items()}
+                        # the texts and the decimals are saved by the object of the project, not by camlib.CNCjob
+                        for name in ('gc_start', 'source_file', 'coords_decimals', 'fr_decimals'):
+                            setattr(new_job, name, getattr(job, name))
+                        job = new_job
+                    job.convert_units('MM', exact=True)
+                    assert (job.gc_start, job.tools[1]['gcode'], job.source_file) == before
+
+
+def test_the_header_comments_of_a_converted_job_show_the_new_units(subtests):
+    # the comment lines that the preprocessor writes (units, Z_Cut, feeds, toolchange, range, the tool tables of a
+    # drill job, DepthPerCut) follow the units: the same text as the job of the new units writes
+    def skeleton(text):
+        return re.sub(r'-?\d+\.?\d*', '#', text), [float(v) for v in re.findall(r'-?\d+\.?\d*', text)]
+
+    for pp_name in ['default', 'GRBL_11', 'Marlin', 'Heidenhain_ISO', 'ISEL_CNC', 'NCCAD9', 'Roland_MDX_20', 'hpgl']:
+        for kind in ('Geometry', 'Excellon'):
+            with subtests.test(pp_name=pp_name, kind=kind):
+                job = made_mm_job(pp_name)
+                job.gc_start = start_code_of(job, 1.0, kind)
+                start = job.gc_start
+                native = made_mm_job(pp_name)
+                native.units, native.coords_decimals, native.fr_decimals = 'IN', 6, 4
+                native_start = start_code_of(native, 1 / 25.4, kind)
+                job.snippets_enabled, job.prepend_snippet = True, '(Z_Cut: -0.07 mm)\n'
+                job.convert_units('IN', exact=True)
+                shape, values = skeleton(job.gc_start)
+                native_shape, native_values = skeleton(native_start)
+                assert shape == native_shape
+                assert values == pytest.approx(native_values, rel=0, abs=1e-4)
+                assert (' mm' in job.gc_start) is False
+                assert job.prepend_snippet == '(Z_Cut: -0.07 mm)\n'
+                job.convert_units('MM', exact=True)
+                assert job.gc_start == start
+
+
+def test_a_tool_without_a_parsed_path_keeps_its_geometry_scaled_not_replaced():
+    # a drill tool has no parsed path; another tool has one that starts at (0, 0) as the travel of the machine
+    job = made_mm_job('default')
+    holes = [shapely.Point(4.365, 4.365), shapely.Point(11.635, 6.635)]
+    cut = LineString([(12, 5), (20, 5)])
+    travel = {'geom': LineString([(0, 0), (12, 5)]), 'kind': ['T', 'F']}
+    job.tools = {1: {'gcode': 'G01 X4.3650 Y4.3650 F100.00\n', 'solid_geometry': holes, 'tooldia': 0.8, 'data': {}},
+                 2: {'gcode': 'G01 X20.0000 Y5.0000 F100.00\n', 'tooldia': 0.1, 'data': {}, 'solid_geometry': [cut],
+                     'gcode_parsed': [travel, {'geom': cut, 'kind': ['C', 'F']}]}}
+    job.gcode_parsed = list(job.tools[2]['gcode_parsed'])
+    job.solid_geometry = holes + [cut]
+    bounds = job.bounds()
+    assert bounds == pytest.approx((4.365, 4.365, 20, 6.635))
+    job.convert_units('IN', exact=True)
+    assert job.bounds() == pytest.approx(tuple(v / 25.4 for v in bounds), rel=1e-9)
+    assert [type(g) for g in job.tools[1]['solid_geometry']] == [shapely.Point] * 2
+    assert job.tools[2]['solid_geometry'][0].bounds == pytest.approx((12 / 25.4, 5 / 25.4, 20 / 25.4, 5 / 25.4))
+    assert len(job.solid_geometry) == 3
+    assert job.gcode_parsed[0]['geom'].bounds == pytest.approx((0, 0, 12 / 25.4, 5 / 25.4))
+    job.convert_units('MM', exact=True)
+    assert job.bounds() == pytest.approx(bounds, rel=0, abs=1e-9)
+
+
+def test_a_job_whose_preprocessor_is_not_loaded_refuses_the_conversion():
+    job = made_mm_job('default')
+    job.text_pp_name = 'No_Such_PP'
+    text, bounds = job.tools[1]['gcode'], job.bounds()
+    with pytest.raises(ValueError, match='No_Such_PP'):
+        job.convert_units('IN', exact=True)
+    assert job.units == 'MM' and job.tools[1]['gcode'] == text and job.bounds() == bounds
+    assert (job.coords_decimals, job.fr_decimals) == (4, 2)
 
 
 def test_long_line_is_segmented_for_autolevelling():

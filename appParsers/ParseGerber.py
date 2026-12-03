@@ -3218,6 +3218,25 @@ def _scale_size(tool: Dict[str, Any], factor: float) -> None:
         tool['size'] = float(tool['size'] * factor)
 
 
+def _scale_hole(tool: Dict[str, Any], fx: float, fy: float) -> bool:
+    """
+    Scale the hole of a standard aperture: ('hole': (diameter,) or (width, height)). A round hole under a
+    non-uniform scale becomes an ellipse: it is scaled by ``fx`` and False is returned (the regions export is needed).
+    """
+    hole = tool.get('hole')
+    if not hole:
+        return True
+    if len(hole) == 1:
+        tool['hole'] = (float(hole[0] * fx),)
+        return bool(np.isclose(fx, fy, rtol=1e-12, atol=0.0))
+    if len(hole) == 2:
+        tool['hole'] = (float(hole[0] * fx), float(hole[1] * fy))
+        return True
+    # an unknown form (the parser makes 1 or 2 values): keep every value, scaled by fx; the export is by regions
+    tool['hole'] = tuple(float(value * fx) for value in hole)
+    return False
+
+
 def update_scale_metadata(gerber: Any, xfactor: float, yfactor: float) -> None:
     """
     Update the aperture metadata after ``Gerber.scale``. Sizes are always taken with ``abs()``.
@@ -3277,9 +3296,20 @@ def update_scale_metadata(gerber: Any, xfactor: float, yfactor: float) -> None:
                 _set_polygon_rotation(tool, rotation)
         elif kind == 'AM':
             representable = False
+            if uniform:
+                # the macro text can not be scaled; the flash shape is scaled by this factor instead
+                tool['macro_scale'] = float(tool.get('macro_scale', 1.0) * ax)
+        elif kind == 'AB':
+            # the shape of the block (used to flash it again) is in the units of the geometry
+            # BoardPrimitives.flash makes an AB aperture without a shape
+            if nonzero and tool.get('shape') is not None:
+                tool['shape'] = affinity.scale(tool['shape'], xfactor, yfactor, origin=(0.0, 0.0))
+            _scale_size(tool, ax)
         else:
             _scale_size(tool, ax)
 
+        if kind in ('C', 'R', 'O', 'P') and not _scale_hole(tool, ax, ay):
+            representable = False
         if not representable:
             _flag_regions(gerber, tool)
 
@@ -3457,6 +3487,7 @@ def _scale_metadata_by_factor(tool: Dict[str, Any], factor: float) -> bool:
         tool['size'] = tool['diam']
     else:
         _scale_size(tool, factor)
+    _scale_hole(tool, factor, factor)
     return True
 
 
@@ -3684,11 +3715,15 @@ def _build_origin_shape(owner: Any, aperture: Dict[str, Any], steps_override: Op
         # the first pass with the fewest segments gives the size of the macro
         provisional = steps_override if steps_override is not None else ADAPTIVE_MIN_STEPS
         shape = macro.make_geometry(modifiers, steps_per_circle=provisional)
+        # the macro text and modifiers stay in the units of the file; a units conversion or a scale sets this factor
+        scale = aperture.get('macro_scale', 1.0)
         if shape is not None and not shape.is_empty:
             minx, miny, maxx, maxy = shape.bounds
-            steps = _circle_steps_of(owner, max(maxx - minx, maxy - miny) / 2, steps_override)
+            steps = _circle_steps_of(owner, scale * max(maxx - minx, maxy - miny) / 2, steps_override)
             if steps != provisional:
                 shape = macro.make_geometry(modifiers, steps_per_circle=steps)
+            if scale != 1.0:
+                shape = affinity.scale(shape, scale, scale, origin=(0.0, 0.0))
         return shape
 
     return None
@@ -3732,7 +3767,7 @@ def _flash_shape(owner: Any, aperture: Dict[str, Any], steps_override: Optional[
         elif kind == 'P':
             key = (kind, aperture['diam'], aperture['nVertices'], aperture.get('rotation'), hole)
         elif kind == 'AM':
-            key = (kind, id(aperture['macro']), tuple(aperture['modifiers']), steps_key)
+            key = (kind, id(aperture['macro']), tuple(aperture['modifiers']), steps_key, aperture.get('macro_scale'))
         if key is not None and key in cache:
             return cache[key][0]
 

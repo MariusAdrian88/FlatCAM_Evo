@@ -39,7 +39,7 @@ import appTranslation as fcTranslate
 
 from appTool import AppTool
 from appGUI.GUIElements import VerticalScrollArea
-from camlib import deepcopy_keep_geometry
+from camlib import app_option, deepcopy_keep_geometry
 from appPlugins.Common.clearing.params import clearing_diameter, duplicate_row, project_tool_data
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.zones import ZonePanel
@@ -538,6 +538,16 @@ class ClearingToolBase(AppTool):
     # ------------------------------------------------------------------------------------------------------------
     # the Tools Database
     # ------------------------------------------------------------------------------------------------------------
+    def _load_default_data(self):
+        """The data of a new tool: the geometry options and the tools options, in the units of the project."""
+        self.default_data.clear()
+        for option in self.app.options:
+            if option.find("geometry_") == 0:
+                self.default_data[option[len("geometry_"):]] = app_option(self.app, option)
+
+            if option.find('tools_') == 0:
+                self.default_data[option] = app_option(self.app, option)
+
     def on_tool_add_from_db_executed(self, tool):
         """Here add the tool from DB in the selected geometry object."""
         tool_from_db = deepcopy(tool)

@@ -12,6 +12,7 @@
 
 from appPreProcessor import PreProc
 import math
+import re
 
 
 class NCCAD9(PreProc):
@@ -20,6 +21,20 @@ class NCCAD9(PreProc):
     coordinate_format = "%.*f"
     feedrate_format = '%.*f'
     feedrate_rapid_format = feedrate_format
+    feed_word = re.compile(r'(?<![A-Za-z])F(-?\d+\.\d+)')
+
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # every F word is written as str(float), the shortest text of the value (F1800.0, not F1800.00): the standard
+        # rule writes the decimals of the feed, so the feeds of the program (not of the ';' comments) are written again
+        # the way this preprocessor writes them
+        text = super().convert_text_units(text, factor, to_units, decimals, feed_decimals, state,
+                                          expressions=expressions)
+        lines = []
+        for line in text.splitlines(keepends=True):
+            code, semicolon, comment = line.partition(';')
+            code = self.feed_word.sub(lambda found: 'F' + str(float(found.group(1))), code)
+            lines.append(code + semicolon + comment)
+        return ''.join(lines)
 
     def start_code(self, p):
         units = ' ' + str(p['units']).lower()

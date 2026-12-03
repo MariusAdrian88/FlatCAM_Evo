@@ -211,15 +211,21 @@ On success the axes are added to `homed_axes`. `homed_axes` is a sorted tuple. A
 
 #### Sensor cycles (homing and probing)
 `home_all()`, `home_axis(axis)`, `home_axes(axes)`, `probe(axis=2, distance=None)`, `probe_grid(points, safe_z_mm)`, and G-code `G31`, `G38.2`, `G28` are implemented behind a gate.
-The gate is off because no physical sensor cycle is verified. These calls raise `EcutError('Probing/homing refused: a verified Mach3 physical-input cycle capture is required')` and send nothing.
+The separate `config.unverified.homing` and `config.unverified.probing` gates are off by default because physical
+sensor cycles are not verified. Opt in under E-Cut machine settings > Not verified for experimental bench use
+only. This does not establish sensor calibration, firmware contact latching or safe stopping distance.
+Without opt-in these calls raise `EcutError` and send nothing. Configured physical inputs are also required.
 Checks before the gate:
 
 - `home_axes`: `EcutError('No homing axes configured')` for an empty list; `ValueError` for an axis outside 0..5.
 - `probe`: `ValueError` for an axis outside 0..5; `EcutError` for axis 3 or higher ("Probing outside XYZ is not verified").
 - `probe_grid`: `EcutError` for a non-finite coordinate. An empty point list returns `[]`.
-- `run_gcode`: a `G28` word is refused at compile time. A program with `G31` or `G38.2` is refused when it starts.
+- `run_gcode`: a `G28` word is refused at compile time. Probing requires the experimental probe gate.
+  `EcutGcodeEngine.prepare_program` refuses probes in jobs; use an explicit probe operation instead.
 
-`last_probe_result` is a dict or `None`. `probe_grid` returns `(x, y, z)` samples.
+`last_probe_result` is a dict or `None`. Its `position_source` is `stationary_controller_report` and
+`firmware_latched` is False: stationary counts, not a calibrated contact measurement. `probe_grid` returns
+`(x, y, z)` samples. Simulated sensor results are not physical evidence.
 
 #### Jogging
 | Member | Behavior |
@@ -334,7 +340,9 @@ start counts that are not six int32; a target on a disabled axis; a non-finite t
 | 33, 34, 35, 36, 37 | Arc end radius, radius, offsets; unused value words (or `R` with `IJK`); `G43.1` |
 
 ### EcutGcodeEngine(api, settings_path=None)
-Persistent modal parser in front of an `EcutAPI`. Positions are in X, Y and Z. A line is fully planned before the board gets any command.
+Persistent modal parser in front of an `EcutAPI`. X/Y/Z positions are mm; enabled rotary A is degrees,
+independent of G20. Legacy `_mm` settings/position keys use degrees for their A entry. A line is fully planned
+before the board gets any command.
 With `settings_path` it loads and saves the host settings, work offsets, startup blocks and machine profile as JSON (`GcodeError` 7 if the file is invalid).
 
 | Member | Behavior |
@@ -350,7 +358,7 @@ With `settings_path` it loads and saves the host settings, work offsets, startup
 | `get_motion_settings()` | Snapshot with a `revision` hash, axes X-A, motors, hardware config |
 | `save_motion_settings(payload)` | Needs the current `revision`, idle, check mode off, and all outputs and the spindle off. Applies it with `push_config()` and saves the file. Code 3 for bad fields, 8 for wrong state, 7 for a storage failure |
 | `reference_axes(axes)` | Axes 0..3 (code 3 otherwise). Code 8 if not idle or in check mode. Calls `EcutAPI.reference_axes`. Returns `{'homed_axes': [...]}` |
-| `calibration_move(axis, distance_mm, feed_mm_min, revision)` | One relative move on axis 0..3. Distance 0 < abs <= 10 mm. Feed within the axis rate. Duration at most 30 s. Code 3 for bad values or an old revision, 8 for wrong state |
+| `calibration_move(axis, distance, feed, revision)` | One relative move on axis 0..3. XYZ: mm and mm/min; A: degrees and degrees/min. Distance 0 < abs <= 10, duration at most 30 s, feed within the axis rate. Result includes `distance` and `units` (`mm`/`deg`); compatibility `distance_mm` exists only for XYZ. Code 3 for bad values or an old revision, 8 for wrong state |
 | `pending_tool_change`, `pause_reason`, `confirm_tool_change(tool)` | Pass through to the API |
 | `check_mode` | True after `$C`. Parses and validates only. Sends nothing to the board |
 
@@ -358,9 +366,10 @@ With `settings_path` it loads and saves the host settings, work offsets, startup
 - Motion: `G0 G1 G2 G3 G80`. Arcs use `I J K` or `R`, in planes `G17 G18 G19`. Arcs become short linear moves; `$12` sets the tolerance.
 - Modes: `G20 G21 G90 G91 G91.1 G93 G94 G40 G43.1 G49 G61 G54-G59`.
 - Non-modal: `G4 G10 G28 G30 G28.1 G30.1 G53 G92 G92.1`. Here `G28` and `G30` move to a stored position. They do not home.
-- Not supported (code 20): `G38.2`-`G38.5`, and any other G word.
+- Explicit `G31`/`G38.2` toward-workpiece probing requires opt-in and one X/Y/Z axis. Prepared jobs and jogs
+  reject probes. Other `G38` variants and unknown G words are unsupported (code 20).
 - M words: `M0 M1 M2 M3 M4 M5 M6 M7 M8 M9 M30`.
-- Other words: `F I J K L N P R S T X Y Z`. `A`, `B` and `C` are not G-code words here.
+- Other words: `F I J K L N P R S T X Y Z`, plus `A` when enabled. B/C are not supported here.
 - Spindle speed is scaled by the spindle override and clamped to `$31`..`$30`.
 
 ### System commands (`execute_line`)
@@ -368,12 +377,13 @@ With `settings_path` it loads and saves the host settings, work offsets, startup
 |---------|----------|
 | `$` | Help lines |
 | `$$` | All settings |
-| `$I` | Version line |
+| `$I` | Host compatibility version, enabled axes and probe availability (opt-in plus a readable PROBE input); not hardware firmware identification |
 | `$G` | Parser state |
 | `$#` | Work offsets, stored positions, G92, TLO |
-| `$C` | Toggle check mode |
+| `$C` | Toggle check mode. On exit restore the saved parser/offset snapshot; the Sender port also emits its adapter banner without startup replay. Job source cannot contain this or any other system/realtime command |
 | `$X` | Unlock. Code 9 without fresh status or with an alarm, E-stop or limit |
-| `$H`, `$SLP` | Refused (code 20) |
+| `$H`, `$HX`, `$HY`, `$HZ` | Sensor homing requires experimental opt-in and configured home inputs; not the manual `reference_axes` operation |
+| `$SLP` | Refused (code 20) |
 | `$J=<block>` | Jog block. Needs `F`, axes, and only `G20 G21 G90 G91 G53`. Code 16 otherwise |
 | `$N`, `$N0=`, `$N1=` | Read or store startup blocks. M0 and M6 are refused (code 20) |
 | `$RST=$`, `$RST=#`, `$RST=*` | Restore PC settings. Not allowed when native settings were stored (code 20) |
@@ -389,10 +399,10 @@ Settings need an idle controller, check mode off, and no pending tool change (co
 | `$13` | 1 = report inches |
 | `$30`, `$31` | Spindle maximum and minimum RPM |
 | `$32` | Must be 0 |
-| `$100`-`$103` | Steps per mm (positive integer), axes X-A |
-| `$110`-`$113` | Maximum rate, mm/min |
-| `$120`-`$123` | Acceleration, mm/s2 |
-| `$140`-`$143` | Deceleration, mm/s2. 0 follows acceleration |
+| `$100`-`$103` | Steps per axis unit (positive integer), XYZ mm / A degrees |
+| `$110`-`$113` | Maximum rate, mm/min for XYZ / degrees/min for A |
+| `$120`-`$123` | Acceleration, mm/s2 for XYZ / degrees/s2 for A |
+| `$140`-`$143` | Deceleration in the same units. 0 follows acceleration |
 | `$150`-`$153`, `$160`-`$163`, `$170`-`$173` | Soft limit negative, positive, enable |
 
 Any other number raises code 20. A change of `$30`, `$31`, `$100`-`$123`, `$150`-`$173` runs `push_config()` and resets the spindle and coolant modal state. `$11` and `$140`-`$143` do not.
@@ -417,7 +427,9 @@ Format: `<State|MPos:x,y,z|FS:0,<rpm>|WCO:x,y,z|Ov:<feed>,<rapid>,<spindle>[|A:S
 | 0x99-0x9D | Spindle override: 100%, +10%, -10%, +1%, -1% (limits 10%-200%) |
 | 0xA0, 0xA1 | Toggle flood, toggle mist |
 
-Overrides are refused during a prepared program (code 20). Physical actions are refused in check mode (code 8). Any other code raises code 20.
+During a prepared program, live feed override is available up to 100%; a previously requested value above 100%
+runs at 100% with a message. Other overrides are refused. Physical actions are refused in check mode (code 8).
+Any other code raises code 20.
 
 ## ecut_sender_port
 `EcutSenderPort(api=None, settings_path=None, timeout=0.1, write_timeout=1.0, *, engine=None)` is a serial-port-like adapter for the G-code Sender.
@@ -425,8 +437,11 @@ It needs `pyserial` (`serial.SerialException` is its error type).
 
 Caution: the constructor starts a worker thread. The thread connects to the board, runs `push_config()`, and queues the banner.
 `serial.SerialException` if the board does not answer or the start fails.
-With `api=None` it builds an `EcutAPI` with axes X-A enabled, B and C disabled, a `PWM` spindle (24000 RPM maximum, period 1000), and `SPINDLE_CW` and `SPINDLE_CCW` disabled.
+With `api=None` it builds an `EcutAPI` with XYZ enabled, A/B/C disabled, a `PWM` spindle (24000 RPM maximum, period 1000), and `SPINDLE_CW` and `SPINDLE_CCW` disabled.
 One worker thread owns all board access.
+Physical transport requires a passive CRC-valid status report before initialization writes. This is not a
+firmware identity check: independently verify SH-9001 firmware 2.4.8.288. The Sender asks for explicit bench-only
+confirmation. Stop/reset does not re-arm startup blocks; a new connection still runs stored startup blocks.
 
 Banner: `E-Cut host adapter 1.0 ['$' for help]`. The first empty line after the sender clears its buffer also gets the banner.
 
@@ -451,10 +466,12 @@ During a jog, `!` and 0x85 stop the jog, and `~` does not restart it. During a m
 - Another `EcutError` gives `error:9` if the API state is `ESTOP` or `ERROR` (clear it with reset), else `error:20`.
 - A line that is not UTF-8 gives `error:1`.
 - An `EcutUsbError` or an unexpected exception is fatal. The adapter sends `ALARM:1` and `[MSG:E-Cut error: ...]`, then stops the board and closes.
-- After 0x18 the adapter resets the engine, sends the banner, and runs the startup blocks again.
+- After 0x18 the adapter resets the engine and sends the banner. It does not run the startup blocks again.
 
 ### Status line
 `?` returns the engine report with a state override. `Jog` while a jog lease is active. `Hold:0` when held and the board is stationary with a status younger than 0.5 s, else `Hold:1`. `Run` while it processes work.
+ESTOP and ERROR always give `Alarm`. `Run` also while the board shows motion, or when its last report is older than 0.5 s (state not known). After 3 s with no report the link counts as lost: `ALARM:1` with a message, state `ERROR`.
+A path is complete when its records had the time to run, the board is idle at the end counts, and the counts changed or (closed path) a report showed motion or the number of this path. If a closed path shows none of them, the line fails.
 
 ### Tool change
 When a program reaches M6, the adapter emits `[ECUT:TOOL:<n>]` and calls `tool_change_callback(tool)` if set.
@@ -464,6 +481,7 @@ It uses `tool_change_token` by default. A wrong token or tool gives `error:3`. P
 ### Jog
 `start_jog(axis, direction=0, feed_mm_min=...)` leases a continuous jog to the worker. `feed_mm_min` is required.
 `ValueError` for a bad axis (0..5), direction (0 or 1), or feed. `serial.SerialException` when busy, in check mode, or not idle.
+A jog that the worker refuses before any motion (for example a disabled axis) gives `error:3` and a message; the connection stays.
 The caller must call `refresh_jog()` before `JOG_LEASE_SECONDS` (0.25 s) ends. `refresh_jog()` returns False when the jog ended.
 `stop_jog()` releases the jog. `jogging` is True while the lease exists.
 
@@ -477,13 +495,18 @@ The caller must call `refresh_jog()` before `JOG_LEASE_SECONDS` (0.25 s) ends. `
 
 ### Motion settings, reference, manual output
 These calls run on the worker. They raise `serial.SerialException` when the adapter is busy, in check mode, not idle, closed, or the request times out (40 s; 35 s for a calibration).
-An engine error returns as `serial.SerialException` with the same text.
+An engine error returns as `serial.SerialException` with the same text. A refused request (a `GcodeError`, a `ValueError` or
+another `EcutError`) keeps the connection. An `EcutUsbError` or an unexpected exception is fatal, as for a line.
 
 | Member | Behavior |
 |--------|----------|
 | `get_motion_settings()` | Cached snapshot (deep copy). `serial.SerialException` if not ready |
-| `save_motion_settings(payload)` | `EcutGcodeEngine.save_motion_settings` |
-| `calibration_move(axis, distance_mm, feed_mm_min, revision)` | `EcutGcodeEngine.calibration_move` |
+| `save_motion_settings(payload)` | `EcutGcodeEngine.save_motion_settings`. If the board refuses the new settings (for example an active input interlock), the engine initializes the board again with the previous settings and raises `GcodeError` 3 with the reason (9 if the previous settings fail too; reset then) |
+| `calibration_move(axis, distance, feed, revision)` | `EcutGcodeEngine.calibration_move`: XYZ mm/mm/min, A degrees/degrees/min. A disabled axis gives `GcodeError` 3 |
 | `reference_axes(axes)` | `EcutGcodeEngine.reference_axes`. Axes 0..3 |
 | `set_manual_output(pin, active, revision)` | Sets output `O<pin>` (0..7) directly. `ValueError` for a bad pin or a non-boolean level. It needs the current revision, a fresh configured idle status, and an initialized board. It refuses activation with FEED_HOLD or door active. It checks the readback for 1 s |
 | `get_io_state()` | Dict: `connected`, `fresh`, `age_s`, `configured`, `inputs` (16 bits), `outputs` (8 bits), `busy`, `homed_axes`. Reads cached data only |
+| `available_overrides()` | Set of `feed`, `rapid`, `spindle`, `coolant`: what the worker accepts now. No USB access |
+| `get_queue_state()` | `idle` is False when the board state is not known. Dict: `idle`, `lines_waiting`, `program`, `blocks_waiting`, `blocks_active`, `records_unsent`, `board_queued` (True/False from a status younger than `HOLD_STATUS_MAX_AGE`, else None). No USB access; safe from the GUI thread |
+| `effective_inputs()` / `effective_outputs()` | The input and output map of the present configuration (`EcutAPI.effective_inputs/outputs`). No USB access |
+| `single_axis_homing_axes()` | String of the axes (`XYZA` order) that can run a single-axis sensor home: needs `unverified.homing`, an enabled axis with homing on and no index pulse, and in homing modes 1-3 an enabled home input on port 1. Empty if none |

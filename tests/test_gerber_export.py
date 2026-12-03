@@ -19,7 +19,7 @@ from appHandlers.appHistory import apply_matrix_to_object, HistoryManager, state
 from appHandlers.appIO import appIO
 from appObjects.GerberObject import GerberObject
 from appParsers.feature_access import iter_features
-from appParsers.ParseGerber import Gerber
+from appParsers.ParseGerber import _flash_shape, _scale_metadata_by_factor, Gerber
 from camlib import affine_rotate_matrix, affine_scale_matrix, affine_skew_matrix, dict2obj, gerber_quad_segs
 from tests.helpers_objects import (
     _headless_qt,
@@ -450,6 +450,23 @@ class TestRegionExportKeepsHolesAndIslands:
         assert_poly_equiv(again.solid_geometry, geometry, rel=1e-6, abs_tol=1e-4, msg='polygon with hole')
         assert not polygon_union(again.solid_geometry).contains(Point(5, 5))
         assert polygon_union(again.solid_geometry).contains(Point(1, 1))
+
+        # a metric object exported in inches uses the exact factor
+        app.options.update(gerber_exp_units='IN', gerber_exp_integer=4, gerber_exp_decimals=7, gerber_exp_zeros='L')
+        text = export_gerber_text(app, region_gerber(app, [box(0, 0, 300, 10)]))
+        assert 'X118110236Y' in text.replace('D02*', '').replace('D01*', '')   # 300 / 25.4 = 11.8110236 in
+
+        # trailing zeros kept: a coordinate wider than whole + decimals would be shifted by a reader, so the export
+        # is refused; a coordinate that fits is padded
+        app.options.update(gerber_exp_units='MM', gerber_exp_integer=2, gerber_exp_decimals=4, gerber_exp_zeros='T')
+        app.inform.emit.reset_mock()
+        wide = appIO(app).export_gerber('reg', None, local_use=region_gerber(app, [box(0, 0, 100, 10)]),
+                                        use_thread=False)
+        assert wide == 'fail'
+        assert any('A coordinate does not fit the Gerber format 2:4.' in c.args[0] for c in app.inform.emit.call_args_list)   # the reason
+        fits = appIO(app).export_gerber('reg', None, local_use=region_gerber(app, [box(0, 0, 30, 10)]),
+                                        use_thread=False)
+        assert 'X300000Y' in fits.replace('D02*', '').replace('D01*', '')
 
     def test_island_inside_a_hole(self, app, tmp_path):
         geometry = MultiPolygon([square_with_hole(), box(4, 4, 6, 6)])
@@ -966,6 +983,67 @@ class TestFlashes:
         assert_composed_equal(again.solid_geometry, obj.solid_geometry, 'round trip')
 
 
+UNITS_GBR = """%FSLAX46Y46*%
+%MOMM*%
+%AMSQ*
+21,1,2.0,1.0,0,0,0*%
+%ADD10C,2.0X0.8*%
+%ADD11SQ*%
+%ADD13C,1.0*%
+%ABD12*%
+D13*
+X0Y0D03*
+%AB*%
+D10*
+X5000000Y5000000D03*
+D11*
+X15000000Y5000000D03*
+D12*
+X25000000Y5000000D03*
+M02*
+"""
+
+
+def test_units_conversion_scales_hole_macro_and_block_apertures(app, tmp_path):
+    path = tmp_path / 'units.gbr'
+    path.write_text(UNITS_GBR)
+    obj = make_gerber(app, str(path))
+    # the forms of other makers: an AB tool without 'shape' (BoardPrimitives.flash), a hole stored as a list (JSON)
+    obj.tools[20] = {'type': 'AB', 'size': 0.0, 'geometry': []}
+    obj.tools[21] = {'type': 'C', 'size': 1.0, 'hole': [0.4], 'geometry': []}
+    start = copy.deepcopy({k: {a: b for a, b in t.items() if a not in ('geometry', 'macro', 'records', 'shape')}
+                           for k, t in obj.tools.items()})
+    assert 'macro_scale' not in obj.tools[11]
+    mm_pad = _flash_shape(obj, obj.tools[10], 64).area
+    mm_macro = _flash_shape(obj, obj.tools[11], 64).area
+    mm_block = obj.tools[12]['shape'].bounds
+    k = 25.4
+
+    assert obj.convert_units('IN', exact=True) == 1 / k
+    hole = obj.tools[10]['hole']
+    assert hole == pytest.approx((0.8 / k,), rel=1e-12) and obj.tools[10]['size'] == pytest.approx(2.0 / k)
+    # the pad that the editor flashes from the converted aperture keeps its hole
+    assert _flash_shape(obj, obj.tools[10], 64).area == pytest.approx(mm_pad / k ** 2, rel=1e-9)
+    assert _flash_shape(obj, obj.tools[11], 64).area == pytest.approx(mm_macro / k ** 2, rel=1e-9)
+    assert obj.tools[12]['shape'].bounds == pytest.approx([b / k for b in mm_block], rel=1e-9)
+    buffered = copy.deepcopy(obj.tools[10])    # the multiplicative buffer scales the hole of a flash too
+    assert _scale_metadata_by_factor(buffered, 2.0) and buffered['hole'] == pytest.approx((1.6 / k,), rel=1e-12)
+    assert 'shape' not in obj.tools[20] and obj.tools[21]['hole'] == pytest.approx((0.4 / k,), rel=1e-12)
+    # the export + import gives the converted geometry
+    again = reparse_gerber(app, export_gerber_text(app, obj), tmp_path)
+    got, want = polygon_union(again.solid_geometry), polygon_union(obj.solid_geometry)
+    # the circles are cut with other segment counts after the import, so not 1e-9
+    assert got.area == pytest.approx(want.area, rel=2e-3)
+    assert got.symmetric_difference(want).area < 2e-3 * want.area
+
+    assert obj.convert_units('MM', exact=True) == k
+    for apid, tool in start.items():
+        for key, value in tool.items():
+            expected = value if isinstance(value, str) else pytest.approx(value, rel=1e-12)
+            assert obj.tools[apid][key] == expected, (apid, key)
+    assert obj.tools[11]['macro_scale'] == pytest.approx(1.0, rel=1e-12)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # tracks and regions
 # ---------------------------------------------------------------------------------------------------------------
@@ -1168,6 +1246,15 @@ def test_native_writer_mixed_follows_keep_exact_commands(zeros, fract, attribute
         body += track + ring
     expected = 'D10*\n' + body * 300 + 'D11*\n' + command(1, 1, '03')
     assert GerberObject.export_gerber(obj, 4, fract, zeros, factor=2, use_plan=False) == expected
+
+    # a coordinate that does not fit the whole digits: with trailing zeros kept the reader would shift it (x10),
+    # so the export is refused; with leading zeros kept the reader takes the last decimals and the value is right
+    big = SimpleNamespace(app=make_app(), tools={10: {'type': 'C', 'geometry': [{'follow': Point(100, 1)}]}})
+    if zeros == 'T':
+        with pytest.raises(ValueError):
+            GerberObject.export_gerber(big, 2, fract, zeros, use_plan=False)
+    else:
+        assert 'X1' + '0' * (2 + fract) + 'Y' in GerberObject.export_gerber(big, 2, fract, zeros, use_plan=False)
 
 
 @pytest.mark.parametrize('special,commands', [

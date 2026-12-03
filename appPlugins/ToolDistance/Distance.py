@@ -160,6 +160,11 @@ class Distance(AppTool):
         self.original_call_source = copy(self.app.call_source)
         self.units = self.app.app_units.lower()
 
+    def units_changed(self):
+        # The measured points, the distance and the snap cache are in the old units.
+        self.units = self.app.app_units.lower()
+        self.reset_measurement()
+
     def reset_measurement(self):
         # The Tool tab is not touched: its values survive a tool restart. Only the start of a new
         # measurement (begin_measurement) clears them.

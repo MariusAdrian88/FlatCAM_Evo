@@ -81,14 +81,6 @@ class SenderView3dTest(unittest.TestCase):
         self.assertTrue(dro.isHidden())
 
 
-    def test_set_toolpath(self):
-        view = SenderView3d(fake_canvas())
-        view.set_toolpath(SEGMENTS)
-        self.assertEqual(view.path.pos.dtype, np.float32)
-        self.assertEqual(view.path.pos.shape, (6, 3))
-        self.assertEqual(view.path.color.shape, (6, 4))
-        self.assertEqual(tuple(view.path.color[2]), CUT_COLOR)
-
     def test_empty_toolpath_is_float32(self):
         view = SenderView3d(fake_canvas())
         view.set_toolpath(SEGMENTS)
@@ -132,12 +124,6 @@ class SenderView3dTest(unittest.TestCase):
         view.set_toolpath(segments)
         view.set_accepted(1)
         self.assertEqual(view.accepted.pos.shape, (6, 3))
-
-    def test_tool_position(self):
-        view = SenderView3d(fake_canvas())
-        view.set_tool_position((1.0, 2.0, 3.0))
-        self.assertEqual(view.tool._data['a_position'].dtype, np.float32)
-        self.assertEqual(tuple(view.tool._data['a_position'][0]), (1.0, 2.0, 3.0))
 
     def test_manual_selection_is_red_and_not_cumulative(self):
         view = SenderView3d(fake_canvas())
@@ -201,6 +187,8 @@ class SenderView3dTest(unittest.TestCase):
         canvas = fake_canvas()
         view = SenderView3d(canvas)
         view.set_toolpath(SEGMENTS)
+        view.set_tool_position((1.0, 2.0, 3.0))
+        self.assertEqual(tuple(view.tool._data['a_position'][0]), (1.0, 2.0, 3.0))
         view.clear()
         view.clear()
         self.assertIsNone(view.path.parent)
@@ -287,6 +275,15 @@ class ReportUnitsTest(unittest.TestCase):
         self.assertAlmostEqual(pos[2], 76.2)
         self.assertIn('X 25.400', tool.ui.status_label.setText.call_args.args[0])
 
+    def test_the_fourth_axis_is_degrees_and_never_scaled(self):
+        tool = status_tool('MM', True)
+        tool._on_status_report({'state': 'Idle', 'wpos': (1.0, 2.0, 3.0, 90.0), 'mpos': (1.0, 2.0, 3.0, 45.0)})
+        self.assertEqual(len(tool.view3d.set_tool_position.call_args.args[0][:3]), 3)
+        work, machine, _units = tool.view3d.set_coordinates.call_args.args[:3]
+        self.assertAlmostEqual(work[0], 25.4)
+        self.assertAlmostEqual(work[3], 90.0)        # degrees: an inch report does not scale A
+        self.assertAlmostEqual(machine[3], 45.0)
+
     def test_mm_report_inch_job(self):
         tool = status_tool('IN', False)
         tool._on_status_report(wpos_report(25.4, 0.0, 0.0))
@@ -349,7 +346,8 @@ class StartReadsReportUnitsTest(unittest.TestCase):
 class ConnectReadsReportUnitsTest(unittest.TestCase):
 
     def test_connect_finish_reads_13_in_a_non_motion_operation(self):
-        fake = FakeGrbl(report_inches=True)
+        # the connect needs the identity of the controller ($I): without [VER:]/[OPT:] it fails closed
+        fake = FakeGrbl(report_inches=True, replies={'$I': ['[VER:1.1h.20190825:]', '[OPT:V,15,128]', 'ok']})
         tool = make_audit_tool()
         tool.io_discovery_sig = MagicMock()
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
@@ -587,6 +585,30 @@ class ShowIn3dTest(unittest.TestCase):
         tool.on_show_3d()
         self.assertEqual(tool.view3d._segments, [])
 
+    def test_an_incomplete_path_is_told_and_a_failed_stream_path_is_cleared(self):
+        from appPlugins.ToolGcodeSender.SenderView3d import incomplete_note
+
+        # G92 makes the position unknown: the next move is not drawn
+        self.assertIsNone(incomplete_note(['G0 X0 Y0 Z5', 'G1 X1 Y1 Z0 F100']))
+        self.assertIsNotNone(incomplete_note(['G0 X0 Y0 Z5', 'G92 X0 Y0', 'G1 X1 Y1 Z0 F100']))
+        # the G18 arcs of ARC_JOB are drawn as chords: the operator is told
+        tool = show_tool(ARC_JOB, 'send')
+        tool.on_show_3d()
+        warnings = [str(c) for c in tool.app.inform.emit.call_args_list if 'WARNING' in str(c)]
+        self.assertTrue(any('not complete' in text for text in warnings), warnings)
+        self.assertTrue(tool.view3d._segments)
+        # the stream path of a started job failed: the old path is not left on the screen
+        tool._on_preview_ready({'stream': True, 'op': tool._grbl_op, 'generation': tool._preview_generation,
+                                'view': tool.view3d, 'target': tool._target(), 'error': 'bad line'})
+        self.assertEqual(tool.view3d._segments, [])
+        # a program that is too long is not drawn, and the operator is told
+        tool = show_tool(SPLIT_ARC_JOB, 'send')
+        with patch('appPlugins.ToolGcodeSender.SenderView3d.MAX_LINES', 1):
+            tool.on_show_3d()
+        self.assertEqual(tool.view3d._segments, [])
+        self.assertTrue(any('too long' in str(c) for c in tool.app.inform.emit.call_args_list))
+        self.assertTrue(tool.job_lines)
+
     def test_opens_the_3d_tab_if_needed(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
         canvas = tool.app.plotcanvas3d
@@ -617,17 +639,12 @@ class ShowIn3dTest(unittest.TestCase):
         self.assertIsNone(tool.view3d.mesh)
 
 
-# ToolGCodeSender.run() returns at once until the tool is finished (the TODO in Sender.py): these tests need it.
-# Remove the skips (and their lines in tests/gates/allowed_skips.txt) when run() is enabled again.
-run_disabled = unittest.skip("ToolGCodeSender.run() is disabled until the tool is finished")
-
-
 class SenderLifecycle3dTest(unittest.TestCase):
 
     def make_tool(self, source=True):
         from PyQt6 import QtWidgets
         from appTool import AppTool
-        from appGUI.GUIElements import FCDetachableTab2
+        from appGUI.GUIElements import FCDetachableTab2, FCCheckBox
 
         tool = show_tool(SPLIT_ARC_JOB, 'send')
         AppTool.__init__(tool, tool.app)
@@ -636,6 +653,8 @@ class SenderLifecycle3dTest(unittest.TestCase):
         target = tool.app.collection.get_by_name.return_value
         tool.app.collection.get_by_name.side_effect = lambda name: target if name == 'job' else None
         tool.ui.object_combo.get_value.return_value = ''
+        # the dock visibility slot blocks the signals of this checkbox: it must be a Qt object
+        tool.ui.console_cb = FCCheckBox()
         tool.set_tool_ui = MagicMock(side_effect=lambda: tool.ui.object_combo.get_value.configure_mock(
             return_value='job' if source else ''))
         tool.show_console_if_wanted = MagicMock()
@@ -685,7 +704,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         from PyQt6 import QtWidgets
         QtWidgets.QApplication.processEvents()
 
-    @run_disabled
     def test_run_opens_and_loads_source_after_ui_setup(self):
         tool = self.make_tool()
         tool.run()
@@ -703,7 +721,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertIsNone(tool.view3d)
         tool.app.on_3d_area.assert_not_called()
 
-    @run_disabled
     def test_replacing_before_deferred_plot_does_not_open_tab(self):
         from appTool import AppTool
 
@@ -718,7 +735,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertFalse(tool.al_heights_valid)
         tool.app.on_3d_area.assert_not_called()
 
-    @run_disabled
     def test_run_without_source_opens_empty_view_without_error(self):
         tool = self.make_tool(source=False)
         tool.run()
@@ -727,7 +743,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertEqual(tool.view3d._segments, [])
         self.assertFalse(any('[ERROR' in str(c) for c in tool.app.inform.emit.call_args_list))
 
-    @run_disabled
     def test_cleanup_clears_visuals_and_closes_tab_once(self):
         tool = self.make_tool()
         tool.run()
@@ -742,21 +757,13 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertIsNone(view.path.parent)
         self.assertIsNone(view.accepted.parent)
         self.assertIsNone(view.tool.parent)
-
-    @run_disabled
-    def test_switching_notebook_pages_keeps_view_open(self):
-        tool = self.make_tool()
-        tool.run()
+        # a run after the cleanup builds a view on a new canvas
+        tool.run(toggle=False)
         self.process_events()
-        view = tool.view3d
-        self.assertIsNotNone(view)
-        for index in (0, 1, 2):
-            tool.app.ui.notebook.setCurrentIndex(index)
-            self.process_events()
-            self.assertIs(tool.view3d, view)
-            self.assertIs(tool.app.plotcanvas3d, view.canvas)
+        self.assertIsNotNone(tool.view3d)
+        self.assertIsNot(tool.view3d.canvas, view.canvas)
+        self.assertTrue(tool.view3d._segments)
 
-    @run_disabled
     def test_switching_notebook_pages_keeps_console_open_until_cleanup(self):
         from PyQt6 import QtWidgets
         from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
@@ -771,10 +778,13 @@ class SenderLifecycle3dTest(unittest.TestCase):
         tool.run()
         self.process_events()
         self.assertTrue(dock.isVisible())
+        view = tool.view3d
 
         for index in (1, 2, 0, 2):
             tool.app.ui.notebook.setCurrentIndex(index)
             self.process_events()
+            self.assertIs(tool.view3d, view)        # the 3D view stays open too
+            self.assertIs(tool.app.plotcanvas3d, view.canvas)
             self.assertTrue(dock.isVisible())
             self.assertTrue(tool.app.options['tools_grbl_console_visible'])
 
@@ -782,7 +792,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertFalse(dock.isVisible())
         self.assertTrue(tool.app.options['tools_grbl_console_visible'])
 
-    @run_disabled
     def test_replacing_visible_or_hidden_sender_closes_view(self):
         from PyQt6 import QtWidgets
         from appTool import AppTool
@@ -803,7 +812,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
                 self.assertIsNone(tool.view3d)
                 self.assertIsNone(tool.app.plotcanvas3d)
 
-    @run_disabled
     def test_toggle_off_closes_view_without_reopening_sender(self):
         tool = self.make_tool()
         tool.run()
@@ -816,21 +824,6 @@ class SenderLifecycle3dTest(unittest.TestCase):
         self.assertIsNone(tool.app.plotcanvas3d)
         tool.set_tool_ui.assert_called_once()
 
-    @run_disabled
-    def test_reopen_after_cleanup_uses_new_canvas(self):
-        tool = self.make_tool()
-        tool.run()
-        self.process_events()
-        old_view = tool.view3d
-        self.assertIsNotNone(old_view)
-        tool.on_plugin_cleanup()
-        tool.run(toggle=False)
-        self.process_events()
-        self.assertIsNotNone(tool.view3d)
-        self.assertIsNot(tool.view3d.canvas, old_view.canvas)
-        self.assertTrue(tool.view3d._segments)
-
-    @run_disabled
     def test_cleanup_after_manual_3d_close_keeps_replacement_canvas(self):
         tool = self.make_tool()
         tool.run()

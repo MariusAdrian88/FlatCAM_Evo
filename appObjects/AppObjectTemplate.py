@@ -1243,7 +1243,18 @@ class FlatCAMObj(QtCore.QObject):
         :return: None
         """
         try:
-            self.obj_options[option] = self.form_fields[option].get_value()
+            widget = self.form_fields[option]
+            value = widget.get_value()
+            stored = self.obj_options.get(option)
+            # A spin box shows a number at its decimals: the shown number is not a change, keep the stored one.
+            if (isinstance(stored, (int, float)) and isinstance(value, (int, float)) and
+                    not isinstance(stored, bool) and not isinstance(value, bool)):
+                decimals = getattr(widget, 'decimals', None)    # an int on the entries, a method on the spin boxes
+                if callable(decimals):
+                    decimals = decimals()
+                if isinstance(decimals, int) and round(stored, decimals) == round(value, decimals):
+                    return
+            self.obj_options[option] = value
         except KeyError:
             pass
             # self.app.log.warning("Failed to read option from field: %s" % option)

@@ -3,16 +3,6 @@
 tests/test_start_dir.py::TestPosixLaunchers::test_a_launcher_that_starts_in_the_root_folder_gives_home  # POSIX paths only
 tests/test_start_dir.py::TestPosixLaunchers::test_an_appimage_mount_is_the_application_folder  # POSIX paths only
 tests/updater/test_updater_permissions.py::test_apply_and_rollback_preserve_execute_bits  # needs UNIX permission bits
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_run_opens_and_loads_source_after_ui_setup  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_replacing_before_deferred_plot_does_not_open_tab  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_run_without_source_opens_empty_view_without_error  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_cleanup_clears_visuals_and_closes_tab_once  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_switching_notebook_pages_keeps_view_open  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_switching_notebook_pages_keeps_console_open_until_cleanup  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_replacing_visible_or_hidden_sender_closes_view  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_toggle_off_closes_view_without_reopening_sender  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_reopen_after_cleanup_uses_new_canvas  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
-tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_cleanup_after_manual_3d_close_keeps_replacement_canvas  # ToolGCodeSender.run() is disabled until the tool is finished (TODO in Sender.py run())
 tests/test_pcbdoc_parser.py::TestDipTraceBoard  # opt-in DipTrace tests (FLATCAM_TEST_DIPTRACE=1)
 tests/test_pcbdoc_import.py::TestPcbDocImport::test_diptrace_chooser_imports_selected_native_layers_and_holes_in_project_units  # opt-in DipTrace test (FLATCAM_TEST_DIPTRACE=1)
 tests/test_pcbdoc_import.py::TestPcbDocImport::test_legacy_diptrace_source_export_values_create_missing_mask_and_paste  # opt-in DipTrace test (FLATCAM_TEST_DIPTRACE=1)
@@ -27,3 +17,4 @@ tests/updater/test_updater.py::test_apply_and_rollback_preserve_execute_bits  # 
 tests/test_pcbdoc.py::TestDipTraceBoard  # opt-in DipTrace tests (FLATCAM_TEST_DIPTRACE=1) (moved in the prune 2026-11-12)
 tests/test_pcbdoc.py::test_diptrace_source_primitives_preserve_geometry_and_gerber_roundtrip[MM]  # opt-in DipTrace test (FLATCAM_TEST_DIPTRACE=1) (moved in the prune 2026-11-12)
 tests/test_pcbdoc.py::test_diptrace_source_primitives_preserve_geometry_and_gerber_roundtrip[IN]  # opt-in DipTrace test (FLATCAM_TEST_DIPTRACE=1) (moved in the prune 2026-11-12)
+tests/ecut/test_ecut_program_control.py::test_unmodified_supplied_file_executes_with_explicit_test_operator  # needs the local file docs/mach3/gcode/cutout.txt

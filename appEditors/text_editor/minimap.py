@@ -9,6 +9,7 @@ shows the code under the mouse pointer.
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from appEditors.text_editor.code_edit import extra_selection
 from appEditors.text_editor.highlighter import LazyHighlighter
 
 Qt = QtCore.Qt
@@ -162,11 +163,11 @@ class MinimapLens(QtWidgets.QFrame):
         """The line under the pointer gets the current line color."""
         selections = []
         if row >= 0:
-            selection = QtWidgets.QTextEdit.ExtraSelection()
-            selection.format.setBackground(QtGui.QColor(self.edit.colors.current_line_bg))
-            selection.format.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
-            selection.cursor = QtGui.QTextCursor(self.view.document().findBlockByNumber(row))
-            selections.append(selection)
+            fmt = QtGui.QTextCharFormat()
+            fmt.setBackground(QtGui.QColor(self.edit.colors.current_line_bg))
+            fmt.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
+            cursor = QtGui.QTextCursor(self.view.document().findBlockByNumber(row))
+            selections.append(extra_selection(cursor, fmt))
         self.view.setExtraSelections(selections)
 
 

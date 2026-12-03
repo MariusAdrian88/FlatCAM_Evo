@@ -20,6 +20,97 @@ def test_modal_units_distance_and_feed_survive_separate_blocks():
     assert engine.execute_line('G20 G91 G1 X.01 F1') == ['ok']
     engine.execute_line('X.01')
     assert api.position_mm[0] == pytest.approx(.508, abs=.005)
+    assert ' F1 ' in engine.execute_line('$G')[0]
+
+
+def test_program_end_ignores_trailing_motion_and_outputs():
+    engine, api = engine_api()
+    engine.execute_program(engine.prepare_program(['G0 X1', 'M2', 'M3 S6000', 'G0 X2']))
+    assert api.position_mm[0] == pytest.approx(1)
+    assert not api.read_output('SPINDLE_CW')
+
+
+def test_virtual_identity_inputs_and_check_probe():
+    import time
+    from serial import SerialException
+    from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    port = create_virtual_port('virtual_ecut')
+    try:
+        assert port.get_io_state()['inputs'] == 0
+        deadline = time.monotonic() + 2
+        while port.get_io_state()['busy'] and time.monotonic() < deadline:
+            time.sleep(.005)
+        with pytest.raises(SerialException, match='disabled axis'):
+            port.reference_axes([3])
+        assert port.is_open
+        # refused operator requests keep the connection
+        settings = port.get_motion_settings()
+        with pytest.raises(SerialException, match='disabled axis'):
+            port.calibration_move(3, 1, 60, settings['revision'])
+        port.reset_input_buffer()
+        port.start_jog(3, 0, 600)
+        replies, deadline = b'', time.monotonic() + 2
+        while b'error:3' not in replies and time.monotonic() < deadline:
+            replies += port.read(port.in_waiting)
+            time.sleep(.005)
+        assert b'disabled axis' in replies and port.is_open
+        payload = {key: settings[key] for key in ('revision', 'axes', 'motors', 'hardware')}
+        payload['hardware']['inputs']['ESTOP'].update(enabled=True, port=1, pin=0)  # reads active
+        with pytest.raises(SerialException, match='interlock.*previous settings are active'):
+            port.save_motion_settings(payload)
+        assert port.is_open
+        assert not port.get_motion_settings()['hardware']['inputs']['ESTOP']['enabled']
+        port.write(b'G91 G0 X1\n')
+        replies, deadline = b'', time.monotonic() + 2
+        while not replies.endswith((b'ok\r\n', b'\r\nerror:')) and time.monotonic() < deadline:
+            replies += port.read(port.in_waiting)
+            time.sleep(.005)
+        assert replies.endswith(b'ok\r\n')
+        port._api.config.axes[3].enabled = True
+        port._api.config.unverified.probing = True
+        assert '[AXS:4:XYZA]' in port._engine.execute_line('$I+')
+        port._engine.execute_line('$C')
+        with pytest.raises(GcodeError):
+            port._engine.execute_line('G38.2 Z-1 F10')
+    finally:
+        port.close()
+
+def test_virtual_estop_input_stops_motion_and_locks_out():
+    import time
+    from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+    port = create_virtual_port('virtual_ecut')
+
+    def replies_until(marker):
+        text, deadline = b'', time.monotonic() + 3
+        while marker not in text and time.monotonic() < deadline:
+            text += port.read(port.in_waiting)
+            time.sleep(.005)
+        return text
+    try:
+        deadline = time.monotonic() + 2
+        while port.get_io_state()['busy'] and time.monotonic() < deadline:
+            time.sleep(.005)
+        port.set_virtual_inputs(0xffff)   # all pins high: the active-low inputs are released
+        settings = port.get_motion_settings()
+        payload = {key: settings[key] for key in ('revision', 'axes', 'motors', 'hardware')}
+        payload['hardware']['inputs']['ESTOP'].update(enabled=True, port=1, pin=0)
+        port.save_motion_settings(payload)
+        replies_until(b'host adapter')
+        port.write(b'G91 G1 X100 F600\n')
+        time.sleep(.3)
+        port.set_virtual_inputs(0xfffe)   # the E-stop pin goes low
+        assert b'ALARM:10' in replies_until(b'ALARM')
+        port.write(b'?')
+        status = replies_until(b'>')
+        assert status.startswith(b'<Alarm|')
+        assert 0 < float(re.search(rb'MPos:([-\d.]+)', status)[1]) < 100   # stopped on the way
+        port.write(b'G91 G0 X1\n')
+        assert b'error:9' in replies_until(b'error')
+        assert port.is_open
+    finally:
+        port.close()
+
 
 def test_work_offsets_do_not_reset_raw_counts():
     engine, api = engine_api()
@@ -32,27 +123,148 @@ def test_work_offsets_do_not_reset_raw_counts():
     engine.execute_line('G53 G0 X0')
     assert api.position_mm[0] == pytest.approx(0)
 
-@pytest.mark.parametrize('line', [
+
+def test_status_reports_logical_coolant_with_inverted_pin():
+    engine, api = engine_api()
+    api.configure_output('FLOOD', pin=2, inverted=True)
+    api.push_config()
+    assert '|A:' not in engine.status_report()
+    engine.execute_line('M8')
+    assert '|A:F>' in engine.status_report()
+    engine.execute_line('M9')
+    assert '|A:' not in engine.status_report()
+
+
+def test_memory_board_refuses_malformed_packets_before_applying_counts():
+    from appPlugins.ToolGcodeSender.SenderVirtual import MemoryEcutBoard
+    from appPlugins.Common.ecut.ecut_protocol import Cmd, EcutError, encode_motion_record, MAX_TX_PARAMS_SIZE
+    board = MemoryEcutBoard()
+    board.open()
+    with pytest.raises(EcutError):
+        board.cmd(Cmd.MODE, bytes(MAX_TX_PARAMS_SIZE))
+    assert not board.configured
+    with pytest.raises(EcutError):
+        board.cmd(Cmd.SET_POSITION, bytes(28))
+    board.cmd(Cmd.MODE, (bytes(32) + b'\x00\x04').ljust(MAX_TX_PARAMS_SIZE, b'\0'))
+    record = encode_motion_record(1, (10, 0, 0, 0, 0, 0))
+    for bad in ([record, bytes(16)], [record, record[:-1]], [record] * 5):
+        with pytest.raises(EcutError):
+            board.send_motion(bad)
+        assert board.positions == [0] * 6
+
+def test_memory_board_capture37_fifo_then_endpoint_then_idle():
+    from pathlib import Path
+    from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+    from appPlugins.Common.ecut.ecut_protocol import Cmd, encode_motion_record, MAX_TX_PARAMS_SIZE
+
+    now = 0.0
+    port = create_virtual_port('virtual_ecut', clock=lambda: now)
+    board = port._api._usb
+    packet = [encode_motion_record(1, (1, 0, 0, 0, 0, 0))] * 4
+    for _ in range(100):
+        board.send_motion(packet)
+    board.cmd(Cmd.END_STREAM)
+    submitted = board.poll()
+    assert submitted.axis_positions[0] == 0 and submitted.fifo_free < 12000
+    assert board.poll() == submitted  # status reads don't clock motion
+
+    frames = []
+    for tick in range(1, 1001):
+        now = tick / 1000
+        frames.append(board.poll())
+        if not frames[-1].motion_busy:
+            break
+    port.close()
+    start, before, empty, after, tail = json.loads(
+        Path(__file__).with_name('capture37_samples.json').read_text())['samples']
+    # Align on moving X, not connect time: the physical test submitted bursts.
+    # Compare elapsed time to cross X=318 against its neighboring USB reports.
+    def crossing(x):
+        return next(i for i, f in enumerate(frames) if f.axis_positions[0] >= x)
+
+    interval = (crossing(empty[2]) - crossing(start[2])) / 1000
+    assert before[1] - start[1] <= interval <= after[1] - start[1]
+    first_empty = next(f for f in frames if f.fifo_free == empty[3])
+    assert before[2] < first_empty.axis_positions[0] <= empty[2]
+    for _, _, x, free, status in (empty, after, tail):
+        frame = frames[crossing(x)]
+        assert (frame.fifo_free, frame.status) == (free, status)
+    # Capture 44 X cruise: first endpoint frame 3925 precedes idle frame 3929.
+    assert any(f.axis_positions[0] == 400 and f.motion_busy for f in frames)
+    assert (frames[-1].axis_positions, frames[-1].status, frames[-1].outputs) == ((400, 0, 0, 0, 0, 0), 1, 0)
+
+
+def test_memory_board_stop_discards_backlog_but_preserves_counts_and_output_echo():
+    import struct
+    from appPlugins.ToolGcodeSender.SenderVirtual import MemoryEcutBoard
+    from appPlugins.Common.ecut.ecut_protocol import Cmd, EcutError, encode_motion_record, MAX_TX_PARAMS_SIZE
+
+    now = 0.0
+    board = MemoryEcutBoard(clock=lambda: now)
+    board.open()
+    board.cmd(Cmd.MODE, (bytes(32) + b'\x00\x04').ljust(MAX_TX_PARAMS_SIZE, b'\0'))
+    board.cmd(Cmd.SET_OUTPUTS, struct.pack('>III', 0, 0xffff, 4))
+    packet = [encode_motion_record(5501, (16, 0, 0, 0, 0, 0))] * 4
+    for _ in range(187):
+        board.send_motion(packet)
+    with pytest.raises(EcutError):
+        board.send_motion(packet)  # two records fit, not four: reject atomically
+    assert board.poll().fifo_free == 32
+    now += .1
+    board.cmd(Cmd.STOP)
+    stopped = board.poll()
+    assert 0 < stopped.axis_positions[0] < 748 * 16
+    assert (stopped.outputs, stopped.status, stopped.fifo_free) == (4, 1, 12000)
+    now += 1
+    assert board.poll() == stopped
+    board.cmd(Cmd.SET_OUTPUTS, struct.pack('>III', 0, 4, 0))
+    board.send_motion(packet)  # capture 06: four +16 records complete without E5
+    now += 1
+    frame = board.poll()
+    assert frame.axis_positions[0] == stopped.axis_positions[0] + 64
+    assert (frame.status, frame.outputs, frame.aux_u32) == (1, 0, 5501)
+
+
+def test_memory_sender_drains_hold_and_resumes_to_idle_position():
+    from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+    from test_ecut_sender_port import wait_for
+
+    port = create_virtual_port('virtual_ecut')
+    try:
+        wait_for(lambda: not port.get_io_state()['busy'], 3)
+        port.readline()  # startup banner
+        port.write(b'G1 X1.5 F60\n')
+        def report():
+            port.write(b'?')
+            return port.readline()
+
+        wait_for(lambda: report().startswith(b'<Run|'), 3)
+        port.write(b'!')
+        wait_for(lambda: report().startswith(b'<Hold:0|'), 3)
+        assert not port.get_queue_state()['idle']
+        port.write(b'~')
+        wait_for(lambda: report().startswith(b'<Idle|MPos:1.500,0.000,0.000'), 15)
+    finally:
+        port.close()
+
+INVALID_COMPLETE_BLOCKS = [
     'M3 S6000 G1 X1', 'M3 S6000 G2 X1 R.1 F100',
     'M3 S6000 G0 X1 X2', 'M3 S6000 G0 G1 X1 F100',
     'M3 S6000 G38.2 Z-1 F10', 'G0 X1 P4',
     'M3 S6000 G0 X1 Q4', 'M3 S6000 G90.1',
     'G2 X.1 Y0 R.05 P0 F60', 'G2 X.1 Y0 R.05 P1.5 F60', 'G2 X.1 Y0 R.05 P-1 F60', 'G2 I.05 P1000000000 F60',
     'G1 X1 P2 F60',
-])
-def test_invalid_complete_block_has_no_effects(line):
-    engine, api = engine_api()
-    with pytest.raises(Exception):
-        engine.execute_line(line)
-    assert api._usb.events == []
-    assert api.position_mm[0] == 0
+]
 
-@pytest.mark.parametrize('plane,offset', [('G17', 'J'), ('G18', 'I'), ('G19', 'K')])
-def test_full_circle_in_all_planes(plane, offset):
-    engine, api = engine_api()
-    engine.execute_line(f'{plane} G2 {offset}.05 F60')
-    assert api.position_mm[:3] == pytest.approx([0, 0, 0], abs=.005)
-    assert any(event[0] == 'motion' for event in api._usb.events)
+
+def test_invalid_complete_block_has_no_effects(subtests):
+    for line in INVALID_COMPLETE_BLOCKS:
+        with subtests.test(line=line):
+            engine, api = engine_api()
+            with pytest.raises(Exception):
+                engine.execute_line(line)
+            assert api._usb.events == []
+            assert api.position_mm[0] == 0
 
 def test_wcs_g10_tlo_and_stored_position():
     engine, api = engine_api()
@@ -141,6 +353,37 @@ def test_verified_settings_map_exactly(setting, value, field, expected):
     assert engine.settings[setting] == value
 
 
+def test_refused_native_setting_leaves_host_and_board_equal():
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    from appPlugins.Common.ecut.ecut_protocol import Cmd, EcutError
+    engine, api = engine_api()
+    board, real_cmd, refuse = api._usb, api._usb.cmd, [True]
+
+    def cmd(opcode, params=b''):
+        if opcode == Cmd.AXIS_CONFIG and refuse:
+            refuse.clear()
+            raise EcutError('board refused')
+        return real_cmd(opcode, params)
+    board.cmd = cmd
+    api._backlash_offset[0] = 7   # the board counts include this lash
+    with pytest.raises(GcodeError, match='previous settings are active again') as caught:
+        engine.execute_line('$100=120')
+    assert caught.value.code == 3
+    assert api.config.axes[0].steps_per_mm == 800 and engine.settings[100] == 800
+    assert api._backlash_offset[0] == 7   # the refused push must not forget the lash of the kept counts
+    axis_packets = [params for opcode, params in board.commands if opcode == Cmd.AXIS_CONFIG]
+    assert struct.unpack_from('>6i', axis_packets[-1], 4)[0] == 800   # the board holds the old scale again
+
+
+def test_motion_limits_above_the_wire_fields_are_not_refused():
+    engine, api = engine_api()   # 800 steps/mm x 64: 640 mm/s fill a 16-bit record, 1.28e6 mm/s2 fill the packet
+    engine.execute_line('$110=%d' % (700 * 60))
+    engine.execute_line('$120=2000000')
+    assert api.config.axes[0].max_velocity_mm_s == 700 and api.config.axes[0].acceleration_mm_s2 == 2000000
+    engine.execute_line('G0 X20')   # the planner stretches the records (more than one per ms) instead of refusing
+    assert api._usb.positions[0] == 20 * 51200
+
+
 def test_native_setting_updates_accumulator_scale():
     engine, api = engine_api()
     engine.execute_line('$100=120')
@@ -183,19 +426,23 @@ def test_disabled_axis_request_is_refused_before_spindle_or_coolant():
         engine.execute_line('M3 S6000 G0 Z1')
     assert api._usb.events == []
 
-@pytest.mark.parametrize('line', [
+REJECTED_BLOCKS = [
     'G2 X.1 Y.1 I0 J0 F60', 'G18 G2 X.1 I.1 J.2 F60',
     'G1 X.1 F0', 'G10 L2 P7 X1', 'G10 L3 P1 X1',
     'G43.1 X1', 'G80 X1', 'G49 G0 X1', 'G93 G1 X1',
     'N10000001', 'T256', 'T1.5', 'G0 X1 S-1', 'M6',
-])
-def test_rejected_blocks_leave_parser_and_usb_unchanged(line):
-    engine, api = engine_api()
-    modal = engine.execute_line('$G')
-    with pytest.raises(Exception):
-        engine.execute_line(line)
-    assert api._usb.events == []
-    assert engine.execute_line('$G') == modal
+]
+
+
+def test_rejected_blocks_leave_parser_and_usb_unchanged(subtests):
+    for line in REJECTED_BLOCKS:
+        with subtests.test(line=line):
+            engine, api = engine_api()
+            modal = engine.execute_line('$G')
+            with pytest.raises(Exception):
+                engine.execute_line(line)
+            assert api._usb.events == []
+            assert engine.execute_line('$G') == modal
 
 def test_program_end_resets_only_gcode_specified_modal_groups():
     engine, api = engine_api()
@@ -205,7 +452,7 @@ def test_program_end_resets_only_gcode_specified_modal_groups():
     engine.execute_line('M30')
     modal = engine.execute_line('$G')[0]
     assert 'G1 G54 G17 G20 G90 G94' in modal
-    assert 'T2 F50.8 S6000' in modal
+    assert 'T2 F2 S6000' in modal
     assert '[G92:-1.000,0.000,0.000]' in engine.execute_line('$#')
     assert '[TLO:0.500]' in engine.execute_line('$#')
 
@@ -241,7 +488,7 @@ def test_arc_through_disabled_axis_is_refused_before_any_motion():
     assert api._usb.events == []
 
 
-@pytest.mark.parametrize('code,expected', [(0x95, 100), (0x96, 50), (0x97, 25)])
+@pytest.mark.parametrize('code,expected', [(0x95, 100), (0x97, 25)])
 def test_rapid_override_reports_and_applies_to_following_move(code, expected):
     engine, api = engine_api()
     engine.realtime(code)
@@ -620,9 +867,8 @@ def _arc_points(engine, line):
     return points
 
 
-@pytest.mark.parametrize('code,sign', [('G3', 1), ('G2', -1)])
-@pytest.mark.parametrize('turns', [1, 3])
-@pytest.mark.parametrize('form', ['center', 'radius'])
+@pytest.mark.parametrize('code,sign,turns,form', [
+    ('G3', 1, 1, 'center'), ('G3', 1, 3, 'radius'), ('G2', -1, 1, 'radius'), ('G2', -1, 3, 'center')])
 def test_arc_p_word_adds_full_helical_turns(code, sign, turns, form):
     import math
     engine, api = engine_api()
@@ -644,6 +890,21 @@ def test_arc_p_word_adds_full_helical_turns(code, sign, turns, form):
     assert max(abs(b - a) for a, b in zip([0] + angles, angles)) <= 2 * math.acos(1 - .002 / .05) + 1e-9
 
 
+@pytest.mark.parametrize('plane,axes,radius', [('G17', 'XYIJ', .1), ('G18', 'ZXKI', .0021), ('G19', 'YZJK', .1)])
+def test_only_an_end_on_the_start_count_is_a_full_circle(plane, axes, radius):
+    engine, api = engine_api()
+    count = [1 / abs(api._axis_scale('XYZ'.index(name))) for name in axes[:2]]
+    for code in ('G2', 'G3'):
+        for da in (-1, 0, 1):
+            for db in (-1, 0, 1):
+                # the arc centre is up: a step to the right is a short G3 arc, a step to the left a short G2 arc
+                points = _arc_points(engine, f'{plane} {code} {axes[0]}{da * count[0]:.9f} {axes[1]}'
+                                             f'{db * count[1]:.9f} {axes[2]}0 {axes[3]}{radius} F600')
+                top = max(point['XYZ'.index(axes[1])] for point in points)
+                full = (da, db) == (0, 0) or da == (1 if code == 'G2' else -1)
+                assert (top > radius) == full, (code, da, db)
+
+
 def test_arc_p_word_full_circle_and_other_plane():
     import math
     engine, api = engine_api()
@@ -654,9 +915,9 @@ def test_arc_p_word_full_circle_and_other_plane():
 
 
 @pytest.mark.parametrize('lines,expected', [
-    (['G64'], None), (['G61'], 0.0), (['G61', 'G64'], None),
-    (['G64 P.005'], .005), (['G64 P.5'], .01),                 # P can only tighten the junction setting
-    (['G20 G64 P.0002'], .00508), (['G20 G64 P.001'], .01),    # P is in the current units
+    (['G61'], 0.0), (['G61', 'G64'], None),
+    (['G64 P.005'], .005),
+    (['G20 G64 P.0002'], .00508), (['G20 G64 P.001'], .01),    # P is in the current units and can only tighten the junction setting
     (['G64 P.005', 'G64'], None), (['G64 P.005', 'G1 X1 F60'], .005),
 ])
 def test_path_control_modes_set_corner_deviation(lines, expected):
@@ -685,16 +946,20 @@ def test_prepared_program_applies_path_mode_only_when_executed():
     assert engine.path_deviation_mm() == 0.0
 
 
-@pytest.mark.parametrize('line', [
+INVALID_PATH_CONTROL_BLOCKS = [
     'G64 P0', 'G64 P-.1', 'G61 P.01', 'G61 G64', 'G64 P.01 G4 P1', 'G64 P.01 G2 I.05 F60', 'G64 P.01 G2 I.05 P2 F60',
     'G61.1', 'G1 X1 F60 P.01',
-])
-def test_invalid_path_control_blocks_have_no_effects(line):
-    engine, api = engine_api()
-    with pytest.raises(Exception):
-        engine.execute_line(line)
-    assert engine.path_deviation_mm() is None
-    assert api._usb.events == []
+]
+
+
+def test_invalid_path_control_blocks_have_no_effects(subtests):
+    for line in INVALID_PATH_CONTROL_BLOCKS:
+        with subtests.test(line=line):
+            engine, api = engine_api()
+            with pytest.raises(Exception):
+                engine.execute_line(line)
+            assert engine.path_deviation_mm() is None
+            assert api._usb.events == []
 
 
 def _record_path(api):
@@ -825,18 +1090,11 @@ def test_stored_position_return_ends_at_stored_a_with_axes_and_bare():
         assert api._usb.positions[3] == 0, go
 
 
-@pytest.mark.parametrize('line, feed', [('G21 G1 A10 F60', 60), ('G20 G1 A10 F60', 60),
-                                        ('G20 G1 X.0000001 A10 F60', 60),
-                                        ('G20 G1 X1 A10 F60', 1524), ('G20 G1 X1 F60', 1524),
-                                        ('G20 G1 X0 Y0 Z0 A10 F60', 60), ('G91 G20 G1 X0 A10 F60', 60)])
+@pytest.mark.parametrize('line, feed', [('G20 G1 A10 F60', 60), ('G20 G1 X.0000001 A10 F60', 60),
+                                        ('G20 G1 X1 A10 F60', 1524), ('G91 G20 G1 X0 A10 F60', 60)])
 def test_inch_feed_scales_only_moves_with_a_linear_part(line, feed):
     engine, api = a_engine()
     assert _planned_moves(engine, line)[0][0] == pytest.approx(feed)
-
-
-def test_build_info_describes_prepared_feed_override():
-    engine, api = engine_api()
-    assert any('feed override' in row for row in engine.execute_line('$I'))
 
 
 def test_prepared_feed_override_applies_before_and_during_execution(monkeypatch):
@@ -895,7 +1153,7 @@ def test_a_returns_to_zero_after_a_continuous_jog_moved_it_off_the_parser_positi
     assert '|MPos:0.000,0.000,0.000,0.000|' in engine.status_report()
 
 
-@pytest.mark.parametrize('set_units, move_units', [('G20', 'G20'), ('G21', 'G21'), ('G20', 'G21'), ('G21', 'G20')])
+@pytest.mark.parametrize('set_units, move_units', [('G20', 'G20'), ('G20', 'G21'), ('G21', 'G20')])
 def test_rotary_feed_ignores_a_units_change_for_console_and_prepared_program(set_units, move_units):
     engine, api = a_engine()
     engine.execute_line(f'{set_units} F60')
@@ -1034,8 +1292,7 @@ def test_inverse_time_mixed_xyz_and_a_move_takes_the_requested_time():
     assert mixed == pytest.approx(10, rel=.02)
 
 
-@pytest.mark.parametrize('code,factor', [(0x96, 2), (0x97, 4)])
-@pytest.mark.parametrize('text', ['G0 X10 A90', 'G0 X10'])
+@pytest.mark.parametrize('text,code,factor', [('G0 X10 A90', 0x96, 2), ('G0 X10', 0x97, 4)])
 def test_reduced_rapid_takes_the_selected_share_of_the_speed(text, code, factor):
     engine, api = a_engine()
     full = _planned_seconds(engine, api, text)

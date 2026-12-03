@@ -23,6 +23,12 @@ class Roland_MDX_20(PreProc):
     # valid feedrate for MDX-20 is between 0.1mm/sec and 15mm/sec (6mm/min to 900mm/min)
     feed_min = 0.1
     feed_max = 15.0
+    device_units = True
+
+    def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
+        # the coordinates are integer RML-1 units and the feed is mm/s (see to_rml, feed_code): the text does not
+        # depend on the units of the project
+        return text
 
     def to_rml(self, p, value):
         """

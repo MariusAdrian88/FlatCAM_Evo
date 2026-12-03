@@ -706,7 +706,7 @@ class AppDefaults:
         "tools_al_controller": 'MACH3',
 
         # GRBL Sender Plugin
-        "tools_grbl_controller": 'grbl',
+        "tools_grbl_controller": 'grblhal',
         "tools_grbl_connection": 'serial',
         "tools_grbl_serial_port": '',
         "tools_grbl_network_host": '',
@@ -721,6 +721,7 @@ class AppDefaults:
         "tools_grbl_pendant_port": 8080,
         "tools_grbl_pendant_token": '',
         "tools_grbl_pendant_motion": False,
+        "tools_grbl_pendant_monitor_only": False,
         "tools_grbl_console_history": [],
         "tools_grbl_user_buttons": [],
         "tools_grbl_travelz": 15.0,
@@ -735,6 +736,14 @@ class AppDefaults:
         "tools_grbl_m6_policy": 'pause',
         "tools_grbl_auto_reconnect": False,
         "tools_grbl_keep_on_reset": True,
+        # the last values of the Spindle button and of the edge probe (lengths in tools_grbl_edge_units)
+        "tools_grbl_spindle_rpm": 10000,
+        "tools_grbl_edge_distance": 5.0,
+        "tools_grbl_edge_feed": 100.0,
+        "tools_grbl_edge_pulloff": 1.0,
+        "tools_grbl_edge_travelz": 2.0,
+        "tools_grbl_edge_units": 'MM',
+        "tools_grbl_keyboard_jog": True,
         "tools_grbl_toolchange_plate": 'disabled',
         # Distances and feed are stored in these units, independently of project/application units.
         "tools_grbl_toolchange_units": 'MM',
@@ -1320,11 +1329,13 @@ class AppDefaults:
         if self.defaults.get('units') != 'MM':
             self.defaults['units'] = 'MM'
 
-    def write(self, filename: str, *, overwrite=True):
+    def write(self, filename: str, *, overwrite=True, preference_backup=False):
         """Saves the defaults to a file on disk"""
         # ponytail: strip obsolete 'version' field before saving
         data = dict(self.defaults)
         data.pop('version', None)
+        if preference_backup:
+            data.pop('tools_grbl_pendant_token', None)
         if normalize_units(data.get('units')) == 'IN':
             data.update(convert_length_options(data, 'IN', 'MM'))
             data.setdefault('global_default_units', 'IN')

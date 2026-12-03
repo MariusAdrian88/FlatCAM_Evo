@@ -100,6 +100,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
     tool._al_apply_running = False
     tool._grbl_op_lock = threading.Lock()
+    tool._grbl_receive_lock = threading.RLock()
     tool._al_lock = threading.RLock()
     tool._grbl_op = None
     tool._grbl_unclosed_ports = []
@@ -1236,6 +1237,23 @@ def run_home(tool):
 
 class TestFragmentedHandshake:
     BANNER = b"Grbl 1.1h ['$' for help]\r\n"
+
+    def test_banner_retires_dirty_stream_for_home(self):
+        tool = make_audit_tool()
+        tool._grbl_recovery = 'needs_reset'
+        tool._grbl_stream_dirty = True
+        port = ConnectionPort([self.BANNER])
+        port.replies['$I'] = ['[VER:1.1h]', '[OPT:V,15,128]', 'ok']
+        connect(tool, port, [])
+        run_home(tool)
+        assert '$H' in port.commands()
+        assert not tool._grbl_stream_dirty
+        assert tool._grbl_recovery is None
+
+    def test_clean_handshake_alarm_offers_home(self):
+        tool = make_audit_tool()
+        connect(tool, ConnectionPort([b'<Alarm|MPos:0,0,0>\r\n']), [])
+        assert tool._grbl_recovery == 'needs_home'
 
     def test_fragmented_alarm_after_banner_blocks_home(self):
         tool = make_audit_tool()

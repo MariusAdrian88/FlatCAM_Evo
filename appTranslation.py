@@ -138,13 +138,16 @@ def on_language_apply_click(app, restart=False):
         if response == bt_no:
             return
         else:
+            # the job question comes before the setting is stored: No leaves the language as it was
+            if not confirm_job_restart(app):
+                return
             settings = QSettings("Open Source", "FlatCAM_EVO")
             saved_language = name
             settings.setValue('language', saved_language)
             # This will write the setting to the platform specific storage.
             del settings
 
-            restart_program(app=app)
+            restart_program(app=app, confirmed=True)
 
 
 def apply_language(domain, lang=None):
@@ -272,7 +275,13 @@ def save_before_restart(app):
     return True
 
 
-def restart_program(app):
+def confirm_job_restart(app):
+    """Ask once whether a restart may stop a running job (default No; never asked headless or without a job)."""
+    from appHandlers.appLifecycle import confirm_job_exit
+    return confirm_job_exit(app, _("A job is running. Stop the machine and restart?"))
+
+
+def restart_program(app, confirmed=False):
     """Restarts the current program.
     Note: after a restart this function does not return. The projects with unsaved changes are saved first
     (save_before_restart()); while a project save runs, or when a save is cancelled or fails, there is no restart.
@@ -281,6 +290,9 @@ def restart_program(app):
     """
     log.debug("FlatCAMTranslation.restart_program()")
 
+    # a caller that stores a setting first asks before it (confirmed=True): No must leave nothing half applied
+    if not confirmed and not confirm_job_restart(app):
+        return False
     _restart_steps(app)
     # only a restart that did not happen gets here: on_app_restart() hid the tray icon
     tray = getattr(app, 'trayIcon', None)

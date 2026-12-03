@@ -20,6 +20,27 @@ from appGUI.VisPyVisuals import stop_deferred_updates
 from appCommon.Headless import HeadlessExit
 
 
+def confirm_job_exit(app, question):
+    """
+    An exit or a restart stops a running machine (MachineSafety.stop_all() at aboutToQuit). Ask first; the default
+    answer is No. Headless runs and a closed Sender panel never ask.
+
+    :return: True if there is no job or the operator answered Yes
+    """
+    from PyQt6 import QtWidgets
+
+    if getattr(app, 'headless', False):
+        return True
+    sender = getattr(app, 'grbl_sender_tool', None)
+    if sender is None or sender.job_active() is not True:
+        return True
+    answer = QtWidgets.QMessageBox.question(
+        app.ui, _("Job running"), question,
+        QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+        QtWidgets.QMessageBox.StandardButton.No)
+    return answer == QtWidgets.QMessageBox.StandardButton.Yes
+
+
 class AppLifecycle(QtCore.QObject):
     """Handler for app lifecycle methods: startup, shutdown, version check."""
 
@@ -69,6 +90,8 @@ class AppLifecycle(QtCore.QObject):
         if getattr(self.app, 'script_state', '') == 'running':
             self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before restarting."))
             return False
+        if not confirm_job_exit(self.app, _("A job is running. Stop the machine and restart?")):
+            return False
         # make sure that the Sys Tray icon is hidden before restart otherwise it will
         # be left in the SySTray
         try:
@@ -77,7 +100,7 @@ class AppLifecycle(QtCore.QObject):
             pass
 
         import appTranslation as fcTranslate
-        fcTranslate.restart_program(app=self.app)
+        fcTranslate.restart_program(app=self.app, confirmed=True)
 
     # --------------------------------------------------------------------------
     # Method 3: on_layout
@@ -412,6 +435,11 @@ class AppLifecycle(QtCore.QObject):
             # headless mode: quit_app ends the run; the preferences and the window state of the user stay as they are
             self.app.headless_exit_code = 0
             raise HeadlessExit(0)
+
+        # the quit stops a running machine (MachineSafety.stop_all() at aboutToQuit): the operator decides first
+        # the updater path asked before it started the updater (App._updater_shutdown_preflight)
+        if mode != "updater" and not confirm_job_exit(self.app, _("A job is running. Stop the machine and quit?")):
+            return False
 
         if not self._confirm_tools_database():
             return False

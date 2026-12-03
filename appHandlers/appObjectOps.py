@@ -930,6 +930,18 @@ class AppObjectOps(QtCore.QObject):
                 return "Operation failed: %s" % str(er)
             self._schedule_copy_source(stale_source, new_obj)
 
+    def sender_job_uses(self, objects):
+        """
+        :return: True if a G-code Sender job is running and one of the objects is the CNCJob that the job streams;
+                 a delete or a rename of it is refused (the panel, Hold, Resume and Stop belong to this object)
+        """
+        sender = self.app.grbl_sender_tool
+        if sender is None or self.app.headless or sender.job_active() is not True:
+            return False
+        name = sender.job_target_name
+        return name is not None and any(
+            ob.kind == 'cncjob' and ob.obj_options['name'] == name for ob in objects)
+
     def on_rename_object(self, text):
         """
         Will rename an object.
@@ -940,6 +952,10 @@ class AppObjectOps(QtCore.QObject):
         self.defaults.report_usage("on_rename_object()")
 
         named_obj = self.app.collection.get_active()
+        if named_obj is not None and self.sender_job_uses([named_obj]):
+            self.inform.emit('[WARNING_NOTCL] %s' % _("A job of this object is running. "
+                                                      "Wait until it ends, or stop it first."))
+            return
         if named_obj is not None:
             try:
                 old_name = named_obj.obj_options['name']
@@ -1028,6 +1044,10 @@ class AppObjectOps(QtCore.QObject):
                     self.log.debug("App.on_delete()")
 
                     selected = list(self.app.collection.get_selected())
+                    if self.sender_job_uses(selected):
+                        # no history step for a delete that is refused
+                        self.delete_objects_now(selected)
+                        return 'fail'
                     history_of(self.app).record_delete(
                         '%s: %s' % (_("Delete"), ", ".join(o.obj_options['name'] for o in selected)), selected)
                     self.delete_objects_now(selected)
@@ -1045,6 +1065,10 @@ class AppObjectOps(QtCore.QObject):
             self.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before deleting objects."))
             return 'fail'
         selected = list(objects)
+        if self.sender_job_uses(selected):
+            self.inform.emit('[WARNING_NOTCL] %s' % _("A job of this object is running. "
+                                                      "Wait until it ends, or stop it first."))
+            return 'fail'
         bulk = len(selected) > 1
         clear_tool_shapes = False
         for obj_active in selected:

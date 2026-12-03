@@ -17,27 +17,41 @@ log = logging.getLogger('base')
 TEXT_MODES = ('stroke', 'outline', 'none')
 # Maximum distance between a curve and its flattened version, in millimetres.
 TOLERANCE_MM = 0.01
-# Drawing unit code of millimetres in $INSUNITS.
-UNIT_MM = 4
-# Drawing unit code of inches in $INSUNITS.
-UNIT_INCH = 1
 
 
-def unit_tolerance(doc):
+# Millimetres in one drawing unit, by $INSUNITS code. One own table: ezdxf refuses 8, 9 and 21-24 and its factors
+# are not exact (inch to mm gives 25.4000000001). US survey foot = 1200/3937 m.
+MM_PER_UNIT = {
+    1: 25.4, 2: 304.8, 3: 1609344.0, 4: 1.0, 5: 10.0, 6: 1e3, 7: 1e6, 8: 25.4e-6, 9: 0.0254, 10: 914.4,
+    11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100.0, 15: 1e4, 16: 1e5, 17: 1e12, 18: 149597870700e3,
+    19: 9460730472580800e3, 20: 648000 / 3.141592653589793 * 149597870700e3,
+    21: 1200e3 / 3937, 22: 1200e3 / 3937 / 12, 23: 1200e3 / 3937 * 3, 24: 1200e3 / 3937 * 5280,
+}
+
+
+def insunits_code(doc):
     """
     :param doc:     ezdxf Document (or None)
-    :return:        0.01 mm expressed in the drawing units of the document ($INSUNITS);
-                    unitless or unknown units are taken as millimetres
+    :return:        the $INSUNITS code as int; 0 (unitless) when absent or unreadable
     """
     try:
-        code = int(doc.header.get('$INSUNITS', 0))
-        if code in (0, UNIT_MM):
-            return TOLERANCE_MM
-        factor = ezunits.conversion_factor(UNIT_MM, code)
-        return TOLERANCE_MM * factor if factor and factor > 0 else TOLERANCE_MM
+        return int(doc.header.get('$INSUNITS', 0))
     except Exception as err:
-        log.debug("DXF $INSUNITS not usable, assuming mm: %s" % str(err))
-        return TOLERANCE_MM
+        log.debug("DXF $INSUNITS not usable: %s" % str(err))
+        return 0
+
+
+def unit_tolerance(doc, app_units='MM'):
+    """
+    :param doc:         ezdxf Document (or None)
+    :param app_units:   application units, 'MM' or 'IN'
+    :return:            0.01 mm expressed in the drawing units of the document ($INSUNITS); unitless or unknown
+                        units are imported as application units, so the tolerance is 0.01 mm in those
+    """
+    factor = MM_PER_UNIT.get(insunits_code(doc))
+    if factor is None:
+        return TOLERANCE_MM if str(app_units).upper() == 'MM' else TOLERANCE_MM / 25.4
+    return TOLERANCE_MM / factor
 
 
 def unit_scale(doc, app_units):
@@ -46,21 +60,21 @@ def unit_scale(doc, app_units):
     :param app_units:   application units, 'MM' or 'IN'
     :return:            (factor, name): the factor that converts the drawing units of the document ($INSUNITS)
                         to the application units, and the name of the drawing units; unitless, absent or unknown
-                        units give factor 1 and a warning in the log
+                        units give factor 1 and an empty name
     """
-    mm_app = str(app_units).upper() == 'MM'
-    try:
-        code = int(doc.header.get('$INSUNITS', 0))
-        name = ezunits.unit_name(code) if code else ''
-        factor = ezunits.conversion_factor(code, UNIT_MM if mm_app else UNIT_INCH) if name else None
-    except Exception as err:
-        log.debug("DXF $INSUNITS not usable: %s" % str(err))
-        name, factor = '', None
-    if not factor or factor <= 0:
-        log.warning("DXF file declares no units, taken as application units.")
+    code = insunits_code(doc)
+    factor = MM_PER_UNIT.get(code)
+    if factor is None:
+        if code:
+            log.warning("DXF $INSUNITS code %s is unknown, taken as application units." % code)
+        else:
+            log.warning("DXF file declares no units, taken as application units.")
         return 1.0, ''
-    # the ezdxf table is not exact (inch to mm gives 25.4000000001): 10 significant digits remove the noise
-    return float('%.10g' % factor), name
+    try:
+        name = ezunits.unit_name(code)
+    except Exception:
+        name = 'code %d' % code
+    return (factor if str(app_units).upper() == 'MM' else factor / 25.4), name
 
 
 def scale_to_app_units(geos, doc, app_units, app=None):
@@ -74,14 +88,19 @@ def scale_to_app_units(geos, doc, app_units, app=None):
     :return:            the list scaled about (0, 0); the same list when the factor is 1
     """
     factor, name = unit_scale(doc, app_units)
-    if factor == 1.0 or not geos:
-        return geos
 
     def report(text):
         if app is not None and hasattr(app, 'inform'):
             app.inform.emit('[WARNING_NOTCL] %s' % text)
         else:
             log.warning(text)
+
+    code = insunits_code(doc)
+    if code and code not in MM_PER_UNIT:
+        report(_("DXF drawing units code {code} is unknown: the file is imported unscaled, as {app}.").format(
+            code=code, app=str(app_units).lower()))
+    if factor == 1.0 or not geos:
+        return geos
 
     # a scaled drawing over 1 m while the unscaled one fits in 1 m: the declared units are most likely wrong
     limit = 1000.0 if str(app_units).upper() == 'MM' else 1000.0 / 25.4
@@ -115,7 +134,7 @@ class ImportContext:
     Settings of one dxf_to_shapes() call; passed down to every converter (no global state).
     """
 
-    def __init__(self, doc=None, text_mode='stroke', tolerance=None, options=None, kind='geometry'):
+    def __init__(self, doc=None, text_mode='stroke', tolerance=None, options=None, kind='geometry', app_units=None):
         """
         :param doc:         ezdxf Document, used for the layer table and the units
         :param text_mode:   'stroke', 'outline' or 'none'; anything else falls back to 'stroke'
@@ -123,13 +142,20 @@ class ImportContext:
         :param options:     the application options for the circle steps; the caller passes the live options; without them
                         the factory value is the last fallback of the option chain
         :param kind:        'gerber' or 'geometry': whose circle preferences set the steps of the circles
+        :param app_units:   'MM' or 'IN', sets the tolerance of a unitless drawing; None = units of the options
         """
         if text_mode not in TEXT_MODES:
             log.warning("DXF import: unknown text mode %r, using 'stroke'." % (text_mode,))
             text_mode = 'stroke'
         self.doc = doc
         self.text_mode = text_mode
-        self.tolerance = unit_tolerance(doc) if tolerance is None else tolerance
+        if app_units is None:
+            # the live options of the project know the units; no options: the metric default
+            try:
+                app_units = options['units']
+            except Exception:
+                app_units = 'MM'
+        self.tolerance = unit_tolerance(doc, app_units) if tolerance is None else tolerance
         self.options = options
         self.kind = kind
 

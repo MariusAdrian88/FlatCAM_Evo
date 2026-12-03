@@ -10,7 +10,7 @@ import re
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 
-from appEditors.text_editor.code_edit import CodeEdit
+from appEditors.text_editor.code_edit import CodeEdit, extra_selection
 from appPlugins.ToolGcodeSender import SenderKeys
 from appPlugins.Common.grbl.grbl_messages import setting_text
 from appPlugins.ToolGcodeSender.SenderCameraUI import CurrentPageTabWidget
@@ -333,6 +333,8 @@ class _TabStrip(QtWidgets.QWidget):
         super().changeEvent(event)
         if event.type() == QtCore.QEvent.Type.PaletteChange:
             self._apply_style()
+        elif event.type() == QtCore.QEvent.Type.LayoutDirectionChange:
+            self._reflow()
 
     def _reflow(self):
         row_height = self._row_height()
@@ -344,7 +346,8 @@ class _TabStrip(QtWidgets.QWidget):
                 text = fm.elidedText(text, QtCore.Qt.TextElideMode.ElideRight, max(w - self.PADDING, 0))
             button.setText(text.replace('&', '&&'))
             button.setToolTip(button.fullText if text != button.fullText else '')
-            button.setGeometry(x, row * (row_height + self.SPACING), w, row_height)
+            rect = QtCore.QRect(x, row * (row_height + self.SPACING), w, row_height)
+            button.setGeometry(QtWidgets.QStyle.visualRect(self.layoutDirection(), self.rect(), rect))
             button.show()
 
     def _apply_style(self):
@@ -372,8 +375,9 @@ class _TabStrip(QtWidgets.QWidget):
         for i in range(self.tabs.count()):
             button = QtWidgets.QToolButton(self)
             button.fullText = self.tabs.tabText(i)
+            button.setAccessibleName(button.fullText)
             button.setCheckable(True)
-            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
             button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly)
             self._group.addButton(button)
             button.clicked.connect(lambda _checked=False, index=i: self.tabs.setCurrentIndex(index))
@@ -402,11 +406,13 @@ class GrblConsole(QtWidgets.QWidget):
     page_changed = QtCore.pyqtSignal(str)
     program_applied = QtCore.pyqtSignal(str)
     program_reverted = QtCore.pyqtSignal()
+    _next_program_block = QtCore.pyqtSignal(int)
     TEXT_MIN_HEIGHT = 150   # a short dock scrolls instead of squashing the Program and Console text
     _program_source = None  # the list of the last set_program(): the same list is not set twice
     PROGRAM_BLOCK = 20000   # lines per GUI call when the program text loads
     _program_loaded = 0     # lines already in the document
     _program_generation = 0  # a new set_program stops the running load chain
+    _writing_program = False
     _edit_pending = False   # Edit was clicked while the program still loads: it starts after the last block
 
     def __init__(self, tool, parent=None):
@@ -415,6 +421,8 @@ class GrblConsole(QtWidgets.QWidget):
         self._selected_lines = set()
         self._selection_anchor = None
         self._progress_selections = []
+        # Qt discards pending blocks when their console is destroyed.
+        self._next_program_block.connect(self._load_next_block, QtCore.Qt.ConnectionType.QueuedConnection)
         # the header, jog block and pages scroll together; the emergency-stop footer stays visible
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -472,6 +480,7 @@ class GrblConsole(QtWidgets.QWidget):
             "GRBL acknowledged this line. Buffered moves may still be executing."))
         self.follow_cb = QtWidgets.QCheckBox(_("Follow"))
         self.follow_cb.setChecked(True)
+        self.follow_cb.setToolTip(_("Scroll the program to the line that the controller acknowledged last."))
         program_header.addWidget(self.program_status, 1)
         program_header.addWidget(self.follow_cb)
         program_lay.addLayout(program_header)
@@ -765,6 +774,10 @@ class GrblConsole(QtWidgets.QWidget):
             return False
         if self._is_editing(QtWidgets.QApplication.focusWidget()) or self._is_editing(obj):
             return False
+        focus = QtWidgets.QApplication.focusWidget()
+        if event.key() in (QtCore.Qt.Key.Key_Tab, QtCore.Qt.Key.Key_Backtab) and focus is not None \
+                and focus.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus:
+            return False    # Tab moves the focus of a control that is in the Tab order
         tool = self.tool
         if not tool.__dict__.get('_plugin_active', False):
             return False
@@ -794,14 +807,33 @@ class GrblConsole(QtWidgets.QWidget):
         view = self.__dict__.get('program_view')
         if view is None:
             return False
+        if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
+                and event.key() == QtCore.Qt.Key.Key_Space:
+            ui = getattr(self.tool, 'ui', None)
+            if obj in (getattr(ui, 'stop_button', None), getattr(ui, 'stop_probing_button', None),
+                       getattr(ui, 'estop_button', None), getattr(ui, 'estop_dock_button', None),
+                       getattr(self.tool.app.ui, 'sender_estop_button', None)):
+                # Let the focused safety button handle Space, never the Hold / Resume shortcut.
+                return False
+        if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
+                and isinstance(obj, QtWidgets.QToolButton) and obj.parent() is self._tab_strip \
+                and event.key() != QtCore.Qt.Key.Key_Tab:
+            return False     # page navigation and activation, keeping the machine-panel Tab shortcut
         if event.type() == QtCore.QEvent.Type.KeyPress and self._jog_shortcut(obj, event) \
                 and SenderKeys.dispatch(self.tool, event):
             return True
         # a release ends the action of its press wherever the focus is now
         if event.type() == QtCore.QEvent.Type.KeyRelease and SenderKeys.dispatch(self.tool, event):
             return True
-        if event.type() == QtCore.QEvent.Type.WindowDeactivate:
+        if event.type() == QtCore.QEvent.Type.ApplicationDeactivate:
             SenderKeys.release_all(self.tool)
+        elif event.type() == QtCore.QEvent.Type.WindowDeactivate and self.tool.__dict__.get('_sender_keys_down'):
+            # This application filter also sees the old window deactivate after the Sender took focus.
+            windows = (self.window(), self.tool.app.ui.notebook.window())
+            if (not isinstance(obj, QtWidgets.QWidget) or obj.window() in windows
+                    or QtWidgets.QApplication.activeWindow() not in windows
+                    or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationState.ApplicationActive):
+                SenderKeys.release_all(self.tool)
         if event.type() == QtCore.QEvent.Type.MouseButtonPress and self.isVisible() \
                 and isinstance(obj, QtWidgets.QWidget) \
                 and obj is not self.program_area and not self.program_area.isAncestorOf(obj):
@@ -862,18 +894,25 @@ class GrblConsole(QtWidgets.QWidget):
         for index in sorted(self._selected_lines):
             if index >= self._program_loaded:
                 continue
-            selection = QtWidgets.QTextEdit.ExtraSelection()
-            selection.cursor = QtGui.QTextCursor(self.program_view.document().findBlockByNumber(index))
-            selection.format.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
-            selection.format.setBackground(self.program_view.palette().highlight())
-            selection.format.setForeground(self.program_view.palette().highlightedText())
-            selections.append(selection)
+            fmt = QtGui.QTextCharFormat()
+            fmt.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
+            fmt.setBackground(self.program_view.palette().highlight())
+            fmt.setForeground(self.program_view.palette().highlightedText())
+            cursor = QtGui.QTextCursor(self.program_view.document().findBlockByNumber(index))
+            selections.append(extra_selection(cursor, fmt))
         self.program_view.setExtraSelections(selections + self._progress_selections)
 
     def set_program(self, lines):
         if lines is self._program_source:
             return
         self._program_source = lines
+        self._program_count = len(lines)
+        self._program_generation += 1
+        self._program_loaded = 0
+        if not self._writing_program:
+            self._load_next_block(self._program_generation)
+
+    def _reset_program_selection(self):
         if self._edit_pending:
             # a new program replaces the one that Edit waited for
             self._edit_pending = False
@@ -882,18 +921,29 @@ class GrblConsole(QtWidgets.QWidget):
             self.edit_button.blockSignals(False)
             self._restore_edit_status()
             self.update_edit_controls()
+        self._progress_selections = []
         self.clear_program_selection()
-        self._program_count = len(lines)
-        self._program_generation += 1
-        self._program_loaded = 0
-        self.program_view.clear()
-        self._load_next_block(self._program_generation)
-        self.update_progress(0)
 
+    @QtCore.pyqtSlot(int)
     def _load_next_block(self, generation):
-        if generation != self._program_generation:
+        if generation != self._program_generation or self._writing_program:
             return
+        self._writing_program = True
+        try:
+            self._write_program_block(generation)
+        finally:
+            self._writing_program = False
+        # A document signal requested another program inside this Qt write. Start
+        # only the latest replacement, after the old cursor has left the stack.
+        if generation != self._program_generation:
+            self._next_program_block.emit(self._program_generation)
+
+    def _write_program_block(self, generation):
         start = self._program_loaded
+        if start == 0:
+            self._reset_program_selection()
+            if generation != self._program_generation:
+                return
         end = min(start + self.PROGRAM_BLOCK, self._program_count)
         text = '\n'.join(self._program_source[start:end])
         if start == 0:
@@ -902,13 +952,19 @@ class GrblConsole(QtWidgets.QWidget):
             cursor = QtGui.QTextCursor(self.program_view.document())
             cursor.movePosition(QtGui.QTextCursor.MoveOperation.End)
             cursor.insertText('\n' + text)
+        if generation != self._program_generation:
+            return
         self._program_loaded = end
-        if start > 0:
+        if start == 0:
+            self.update_progress(0)
+        else:
             wanted = [self._program_line] + list(self._program_errors) + sorted(self._selected_lines)
             if any(start <= index < end for index in wanted):
                 self.update_progress(self._acknowledged, self._program_errors)
+        if generation != self._program_generation:
+            return
         if end < self._program_count:
-            QtCore.QTimer.singleShot(0, lambda: self._load_next_block(generation))
+            self._next_program_block.emit(generation)
         elif self._edit_pending:
             self._enter_edit_mode()
 
@@ -927,16 +983,16 @@ class GrblConsole(QtWidgets.QWidget):
         for index in indexes + self._program_errors:
             if index >= self._program_loaded:
                 continue
-            selection = QtWidgets.QTextEdit.ExtraSelection()
-            selection.cursor = QtGui.QTextCursor(self.program_view.document().findBlockByNumber(index))
-            selection.format.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
+            fmt = QtGui.QTextCharFormat()
+            fmt.setProperty(QtGui.QTextFormat.Property.FullWidthSelection, True)
             if index in self._program_errors:
-                selection.format.setBackground(QtGui.QColor('#c62828'))
-                selection.format.setForeground(QtGui.QColor('white'))
+                fmt.setBackground(QtGui.QColor('#c62828'))
+                fmt.setForeground(QtGui.QColor('white'))
             else:
-                selection.format.setBackground(self.program_view.palette().highlight())
-                selection.format.setForeground(self.program_view.palette().highlightedText())
-            selections.append(selection)
+                fmt.setBackground(self.program_view.palette().highlight())
+                fmt.setForeground(self.program_view.palette().highlightedText())
+            cursor = QtGui.QTextCursor(self.program_view.document().findBlockByNumber(index))
+            selections.append(extra_selection(cursor, fmt))
         self._progress_selections = selections
         self._highlight_program_selection()
         self._program_line = self._program_errors[-1] if self._program_errors else acknowledged
@@ -962,6 +1018,7 @@ class GrblConsole(QtWidgets.QWidget):
 
     def _enter_edit_mode(self):
         self._edit_pending = False
+        self._edit_initial_display = self.program_view.toPlainText()
         self._restore_edit_status()
         self.program_view.setReadOnly(False)
         self.program_view.setUndoRedoEnabled(True)
@@ -971,6 +1028,13 @@ class GrblConsole(QtWidgets.QWidget):
 
     def _edit_toggled(self, checked):
         if checked:
+            target = self.tool._target()
+            self._edit_preview_source = self._program_source
+            text = self.tool._job_text(target) if target is not None else ''
+            self._edit_raw_text = text
+            # Editing is always of the raw source, never the cleaned/corrected status display.
+            # split('\n') retains the final empty block (and hence the trailing newline).
+            self.set_program(text.split('\n'))
             if self._program_loaded < self._program_count:
                 # the whole program must be in the view before it is edited: the edit mode starts when the load
                 # chain (one block per event loop turn) has loaded the last block
@@ -987,13 +1051,15 @@ class GrblConsole(QtWidgets.QWidget):
             self.program_view.setReadOnly(True)
             self.program_view.setUndoRedoEnabled(False)
             # an edit that is not applied is dropped: show the program again
-            lines = self._program_source
+            lines = getattr(self, '_edit_preview_source', self._program_source)
             self._program_source = None
             self.set_program(lines if lines is not None else [])
         self.update_edit_controls()
 
     def _apply_clicked(self):
         text = self.program_view.toPlainText()
+        if text == getattr(self, '_edit_initial_display', None):
+            text = self._edit_raw_text
         self.edit_button.setChecked(False)
         self.program_applied.emit(text)
 

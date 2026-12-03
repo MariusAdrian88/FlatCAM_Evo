@@ -37,6 +37,8 @@ def ecut_queue_text(state):
         parts.append(_("Program running"))
     if state['board_queued']:
         parts.append(_("Board busy"))
+    elif state['board_queued'] is None:
+        parts.append(_("board state not known"))
     return _("Queue: %s") % (', '.join(parts) if parts else _("busy"))
 
 
@@ -162,7 +164,9 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             'SH9001 inputs I0–I15: raw 1 means closed to Vo12V. Active Low treats raw 0 as active; '
             'use it for a normally closed switch that opens on a limit or broken wire. '
             'Home and limits may share an input. Logical states use applied settings. '
-            'Homing and probing cycles remain unavailable.'))
+            'Sensor homing and probing require separate opt-in under Not verified and correctly configured inputs. '
+            'Probe results are unverified stationary controller counts, not a calibrated contact latch. '
+            'Probing is available as an explicit operation, not inside a prepared job.'))
         self.legacy_estop_note = FCLabel()
         self.legacy_estop_note.setWordWrap(True)
         layout.addWidget(self.legacy_estop_note)
@@ -459,7 +463,10 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         inputs = self._io.get('inputs', 0) if fresh else 0
         outputs = self._io.get('outputs', 0) if fresh else 0
         idle = fresh and not self._busy and not self._io.get('busy', False)
-        self.io_status.setText(_('Connected — readback current') if fresh else _('Disconnected or stale — I/O unknown'))
+        self.io_status.setText(
+            _('Disconnected or stale — I/O unknown') if not fresh else
+            _('Connected — readback current') if self._io.get('configured', True) else
+            _('Connected — the board is not configured, the outputs can change'))
         for pin, widget in enumerate(self.input_leds):
             active = bool(inputs & (1 << pin))
             name = self._label('input_labels', pin)
@@ -472,9 +479,15 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             pin = signal.get('pin', 0)
             enabled = signal.get('enabled', False) and type(pin) is int and 0 <= pin < 16
             raw = bool(inputs & (1 << pin)) if enabled else False
-            active = enabled and raw == bool(signal.get('polarity', 0))
+            level = enabled and raw == bool(signal.get('polarity', 0))
+            active = enabled and bool(self._io.get('logical_inputs', {}).get(name, level))  # after the debounce time
             self._light(widget, active, fresh and enabled)
-            widget.setText(_('Active') if active and fresh else (_('Inactive') if fresh and enabled else '—'))
+            text = _('Active') if active and fresh else (_('Inactive') if fresh and enabled else '—')
+            if fresh and enabled and active != level:
+                text += ' (%s)' % (_('pin active') if level else _('pin inactive'))
+            widget.setText(text)
+            widget.setToolTip(_('The state that the controller uses, after the debounce time. '
+                                'A pin that differs is added in brackets.'))
         for pin, button in enumerate(self.output_buttons):
             roles = [name for name, signal in config.get('outputs', {}).items()
                      if signal.get('enabled') and signal.get('pin') == pin

@@ -31,6 +31,13 @@ class _ValueLabel(QtWidgets.QLabel):
     """A Work value that takes a click."""
     clicked = QtCore.pyqtSignal()
 
+    def keyPressEvent(self, event):
+        # Enter activates it like a click; Space stays the Hold / Resume key of the Sender
+        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self.clicked.emit()
@@ -72,6 +79,8 @@ class DroPanel(QtWidgets.QFrame):
         for row, letter in enumerate(self.LETTERS, start=1):
             self.letters[letter] = QtWidgets.QLabel(letter)
             self.work[letter] = _ValueLabel()
+            self.work[letter].setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+            self.work[letter].setAccessibleName(_("Work %s") % letter)
             self.work[letter].setFont(font)
             self.work[letter].clicked.connect(lambda axis=letter: self.dro_clicked.emit(axis))
             self.machine[letter] = QtWidgets.QLabel()

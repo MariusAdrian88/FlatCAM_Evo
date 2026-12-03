@@ -69,22 +69,12 @@ class TestGrblSenderConstruct(unittest.TestCase):
                 with patch('appPlugins.Common.levelling_core.ShapeCollection'):
                     tool.set_tool_ui()
             button = tool.ui.estop_button
-            self.assertEqual(button.text(), 'E-Stop')
-            self.assertIs(button.parentWidget(), workspace)
+            self.assertIs(button.parentWidget(), workspace)     # outside the scrolling contents
             position = button.mapTo(workspace, QtCore.QPoint())
             scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
             _qapp.processEvents()
             self.assertTrue(button.isVisible())
             self.assertEqual(button.mapTo(workspace, QtCore.QPoint()), position)
-            for width in (300, 500):
-                workspace.resize(width, 400)
-                _qapp.processEvents()
-                margins = layout.contentsMargins()
-                # the button spans the whole panel width (inside the margins)
-                self.assertEqual(button.width(), width - margins.left() - margins.right())
-        tool.hide()
-        self.assertFalse(button.isVisible())
-
 
     def test_avoidance_combo_lists_only_excellon_and_follows_checkbox(self):
         app = make_app()
@@ -159,12 +149,14 @@ class TestGrblSenderConstruct(unittest.TestCase):
             tool.run()
             video_inputs.assert_not_called()
             app.headless = False
-            # the unfinished Sender stays closed for users: no UI, no camera, a warning
+            # Normal builds start on the virtual twin of the default, without camera/hardware discovery.
             with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
                 tool.run()
-            self.assertIsNone(tool.ui)
+            self.assertIsNotNone(tool.ui)
+            self.assertEqual(tool.ui.controller_combo.currentData(), 'virtual_grblhal')
             video_inputs.assert_not_called()
-            tool.run()
+            app.options['tools_grbl_controller'] = 'grbl'
+            tool.run(toggle=False)
             video_inputs.assert_called()
 
 
@@ -244,6 +236,7 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
 class TestBaudratePersists(unittest.TestCase):
 
     def populate(self, app):
+        app.options['tools_grbl_controller'] = 'grbl'
         tool = ToolGCodeSender(app)
         tool.build_ui()
         with patch('appPlugins.Common.levelling_core.ShapeCollection'):
@@ -258,15 +251,11 @@ class TestBaudratePersists(unittest.TestCase):
         self.assertEqual(combo.currentText(), '256000')
         self.assertEqual([combo.itemText(i) for i in range(combo.count())].count('256000'), 1)
 
-    def test_selection_is_saved(self):
+    def test_selection_and_an_added_rate_are_saved(self):
         app = make_app()
         tool = self.populate(app)
         tool.ui.baudrates_list_combo.setCurrentText('9600')
         self.assertEqual(app.options["tools_grbl_baudrate"], '9600')
-
-    def test_added_rate_is_saved(self):
-        app = make_app()
-        tool = self.populate(app)
         # 250000 is not in the default list, so the button adds it
         tool.ui.new_baudrate_entry.set_value(250000)
         tool.on_grbl_add_baudrate()

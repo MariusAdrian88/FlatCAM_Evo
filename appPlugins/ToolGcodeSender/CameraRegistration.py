@@ -32,6 +32,9 @@ log = logging.getLogger('base')
 
 ELIGIBLE_KINDS = ('gerber', 'excellon', 'geometry')
 ALIGNMENT_TOLERANCE_MM = 0.1
+MAX_SCALE_ERROR = 0.05      # a real board keeps its size: a larger difference is a wrong point or unit
+MAX_RMS_PART = 0.1          # the largest rms error, as a part of the size of the point set
+ASK_ANGLE_DEG = 15.0        # a board at 90 or 180 degrees can be wanted: ask
 ALIGNMENT_TOLERANCE_KEY = 'tools_camera_alignment_tolerance'
 ALIGNMENT_TOLERANCE_UNITS_KEY = 'tools_camera_alignment_tolerance_units'
 
@@ -55,6 +58,35 @@ class RegistrationFit:
         self.tolerance = float(tolerance)
         self.angle = math.degrees(math.atan2(self.matrix[2], self.matrix[0]))
         self.translation = (self.matrix[4], self.matrix[5])
+
+    def refusal(self):
+        """:return: None, or why this fit can not be the placement of a real board (Apply is refused)."""
+        def spread(points):
+            cx = sum(x for x, _y in points) / len(points)
+            cy = sum(y for _x, y in points) / len(points)
+            return math.sqrt(sum((x - cx) ** 2 + (y - cy) ** 2 for x, y in points) / len(points))
+
+        if not all(math.isfinite(value) for value in (*self.matrix, *self.errors)):
+            return _("The points can not give a valid rigid registration.")
+        size = spread(self.design)
+        scale = spread(self.measured) / size if size > 0.0 else 0.0
+        if abs(scale - 1.0) > MAX_SCALE_ERROR:
+            return _("The measured points are %.1f %% of the design size. Check the points and the units.") % (
+                scale * 100.0)
+        if self.max_error <= self.tolerance:
+            return None
+        # a rigid fit has no mirror: if the mirrored design fits much better, the board is upside down
+        mirrored = [(x, -y) for x, y in self.design]
+        _errors, mirror_rms = residuals(solve_rigid(mirrored, self.measured), mirrored, self.measured)
+        if mirror_rms < self.rms / 2.0:
+            return _("The measured points are a mirror image of the design. Mirror the objects first.")
+        if self.rms > size * MAX_RMS_PART:
+            return _("The points do not belong together: the error is too large for a real board.")
+        return None
+
+    def needs_question(self):
+        """:return: True if the operator must confirm: the error is above the limit, or the board is turned."""
+        return self.max_error > self.tolerance or abs(self.angle) > ASK_ANGLE_DEG
 
 
 def _positive(value):
@@ -96,6 +128,7 @@ def _identity(observation):
         'offset': _finite_xy(observation.get('offset') or ()),
         'view_z': observation.get('view_z'),
         'wco': _finite_xy(observation.get('wco') or ()),
+        'xy_calibration': observation.get('xy_calibration'),
     }
 
 
@@ -110,6 +143,7 @@ class CameraRegistration:
         self.objects = []
         self.design = []
         self.measured = []
+        self.work_measured = []
         self.pending_design = None
         self.design_units = None
         self.identity = None
@@ -168,7 +202,15 @@ class CameraRegistration:
             return False, str((observation or {}).get('reason', 'observation_failed'))
         if observation.get('frame') != 'work':
             return False, 'work_frame_required'
-        measured = _finite_xy((observation.get('x'), observation.get('y')))
+        work_point = _finite_xy((observation.get('x'), observation.get('y')))
+        if work_point is None:
+            return False, 'invalid_position'
+        # The Sender retains x/y as the actionable measured work point. Only the
+        # project registration uses the inverse-mapped design-frame point.
+        if observation.get('xy_calibration') is not None:
+            measured = _finite_xy((observation.get('design_x'), observation.get('design_y')))
+        else:
+            measured = _finite_xy((observation.get('x'), observation.get('y')))
         if measured is None:
             return False, 'invalid_position'
         if self.pending_design is None:
@@ -190,6 +232,7 @@ class CameraRegistration:
         self.identity = identity
         self.design.append(self.pending_design)
         self.measured.append(measured)
+        self.work_measured.append(work_point)
         self.pending_design = None
         self.preview = None
         self.applied = False
@@ -203,6 +246,8 @@ class CameraRegistration:
             return 'session_changed'
         if identity['units'] != self.identity['units']:
             return 'units_changed'
+        if identity['xy_calibration'] != self.identity['xy_calibration']:
+            return 'calibration_changed'
         if (identity['camera_id'] != self.identity['camera_id'] or
                 identity['rotation'] != self.identity['rotation'] or
                 identity['mirror'] != self.identity['mirror']):
@@ -225,6 +270,7 @@ class CameraRegistration:
         if clear_points:
             self.design = []
             self.measured = []
+            self.work_measured = []
             self.pending_design = None
             self.design_units = None
             self.identity = None
@@ -236,6 +282,7 @@ class CameraRegistration:
         if 0 <= row < len(self.design):
             del self.design[row]
             del self.measured[row]
+            del self.work_measured[row]
         elif row == len(self.design) and self.pending_design is not None:
             self.pending_design = None
         else:
@@ -298,6 +345,7 @@ class CameraRegistration:
         self.preview = None
         self.design = []
         self.measured = []
+        self.work_measured = []
         self.pending_design = None
         self.design_units = None
         self.identity = None

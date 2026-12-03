@@ -1755,6 +1755,7 @@ class MainGUI(QtWidgets.QMainWindow):
         )
         self.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, self.grbl_console_dock)
         self.grbl_console_dock.hide()
+        self.grbl_console_dock.toggleViewAction().setVisible(False)    # no empty sender panel in the dock menu
 
         # ########################################################################
         # ########################## Notebook # ##################################

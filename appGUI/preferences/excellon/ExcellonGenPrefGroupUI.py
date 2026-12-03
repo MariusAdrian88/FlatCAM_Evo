@@ -185,19 +185,19 @@ class ExcellonGenPrefGroupUI(OptionsGroupUI):
         self.excellon_units_label = FCLabel('%s:' % _('Units'))
         self.excellon_units_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
         self.excellon_units_label.setToolTip(
-            _("This sets the default units of Excellon files.\n"
-              "If it is not detected in the parsed file the value here\n"
-              "will be used."
-              "Some Excellon files don't have an header\n"
-              "therefore this parameter will be used.")
+            _("Units for an Excellon file that has no units line\n"
+              "and no tool diameters.\n"
+              "If the file has tool diameters, the units come from them:\n"
+              "Inch if most diameters are 0.1 or less, mm if not.")
         )
 
         self.excellon_units_radio = RadioSet([{'label': _('Inch'), 'value': 'INCH'},
                                               {'label': _('mm'), 'value': 'METRIC'}])
         self.excellon_units_radio.setToolTip(
-            _("This sets the units of Excellon files.\n"
-              "Some Excellon files don't have an header\n"
-              "therefore this parameter will be used.")
+            _("Units for an Excellon file that has no units line\n"
+              "and no tool diameters.\n"
+              "If the file has tool diameters, the units come from them:\n"
+              "Inch if most diameters are 0.1 or less, mm if not.")
         )
 
         format_grid.addWidget(self.excellon_units_label, 4, 0)

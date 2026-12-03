@@ -133,6 +133,10 @@ def test_saved_project_has_only_project_options(tmp_path):
     destination.ui.grid_gap_x_entry = destination.ui.grid_gap_y_entry = None
     destination.preferencesUiManager = Mock(resolve_pending_edits=Mock(return_value=True))
     destination.headless = True
+    plugin = Mock()
+    destination.app_plugins = [plugin]
+    destination.geo_editor = SimpleNamespace(editor_options={'global_gridx': 0.0, 'global_gridy': 0.0,
+                                                             'global_snap_max': 0.0})
     assert destination.app_units == destination.options['units'] == 'MM'
     reader = appIO(destination)
     restored_objects = []
@@ -165,6 +169,10 @@ def test_saved_project_has_only_project_options(tmp_path):
     assert proj['options'] == expected
     assert project_options(destination.options) == expected
     assert destination.app_units == destination.options['units'] == 'IN'
+    # opening a project with other units runs the units step: plugins told, snap grid of the editor follows
+    plugin.units_changed.assert_called_once_with()
+    assert all(destination.geo_editor.editor_options[key] == destination.options[key]
+               for key in ('global_gridx', 'global_gridy', 'global_snap_max'))
     assert restored.units == geo.units == 'IN'
     assert restored.bounds() == geo.bounds()
     assert restored.tools == geo.tools
@@ -431,6 +439,12 @@ def make_unit_conversion_project(app):
     app.options['units'] = 'MM'
     app.options['tools_cutout_z'] = -1.234567890123
     app.headless = True
+    app.delete_selection_shape = Mock()
+    # what the real App always has when the units step runs
+    app.geo_editor = app.grb_editor = app.exc_editor = app.exc_areas = None
+    app.app_plugins = []
+    app.rel_point1, app.rel_point2, app.pos_jump = (0, 0), (0, 0), (0, 0)
+    app._mouse_click_pos, app._mouse_pos = [0, 0], [0, 0]
     app.proc_container.get_procs_count.return_value = 0
     app.app_obj.load_batches = {}
     app.ui = SimpleNamespace(units_label=QtWidgets.QLabel('[mm]'),
@@ -465,14 +479,29 @@ def test_convert_project_units_round_trip(unit_conversion_project, monkeypatch, 
     from appHandlers.appPlotManager import AppPlotManager
     from appHandlers.appUnits import convert_project_units
 
+    from shapely.geometry import box
+    from appCommon.Common import ExclusionAreas
+
     app, objects, other_history = unit_conversion_project
     _, exc, geo, job = objects
+    grid_keys = ('global_gridx', 'global_gridy', 'global_snap_max')
+    bounds_keys = ('xmin', 'ymin', 'xmax', 'ymax')
+    app.geo_editor = SimpleNamespace(editor_options={key: app.options[key] for key in grid_keys}, ui=SimpleNamespace())
+    app.exc_areas = ExclusionAreas(app)
+    app.exc_areas.exclusion_areas_storage.append(
+        {'idx': 1, 'obj_type': 'geometry', 'shape': box(1, 2, 11, 7), 'strategy': 'over', 'overz': 2.5, 'owner': None})
+    for obj in objects:
+        obj.obj_options.update(zip(bounds_keys, obj.bounds()))
+    grid_original = [app.options[key] for key in grid_keys]
 
     def dimensions():
         tool = geo.tools[1]
         data = tool['data']
+        area = app.exc_areas.exclusion_areas_storage[0]
         return (
             *[coord for obj in objects for coord in obj.bounds()],
+            *[obj.obj_options[key] for obj in objects for key in bounds_keys],
+            *area['shape'].bounds, area['overz'], *app.geo_editor.editor_options.values(),
             tool['tooldia'], data['tools_mill_cutz'], data['tools_mill_feedrate'],
             *data['tools_mill_toolchangexy'],
             *[t['tooldia'] for t in exc.tools.values()],
@@ -491,9 +520,16 @@ def test_convert_project_units_round_trip(unit_conversion_project, monkeypatch, 
         assert app.should_we_save and not app.history.undo_stack and not app.history.redo_stack
         assert other_history.undo_stack == [{'label': 'Other project'}]
         assert app.defaults.defaults == defaults
+        # R3: snap() reads the project grid; R5: the stored bounds are the real bounds
+        assert [app.geo_editor.editor_options[key] for key in grid_keys] == [app.options[key] for key in grid_keys]
+        assert [app.options[key] for key in grid_keys] == pytest.approx([value * factor for value in grid_original])
+        for obj in objects:
+            assert [obj.obj_options[key] for key in bounds_keys] == list(obj.bounds())
     app.plot_all.assert_not_called()
 
     app.headless = False
+    app.ui.plugin_scroll_area = Mock(widget=Mock(return_value=None))
+    app.tool_shapes = app.hover_shapes = None
     app.clear_pool = Mock()
     app.inform = MagicMock()
     app.plot_manager = AppPlotManager(app)
@@ -529,6 +565,55 @@ def test_convert_project_units_round_trip(unit_conversion_project, monkeypatch, 
             assert warned == (outcome != 'success')
 
 
+def test_units_change_tells_every_plugin_and_closes_the_open_panel(unit_conversion_project, monkeypatch):
+    from appHandlers.appUnits import convert_project_units
+    from appTool import AppTool
+
+    class Plugin(AppTool):
+        refuse = False
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.cached = [1.0]
+            self.told = 0
+
+        def units_changed(self):
+            self.cached = []
+            self.told += 1
+
+        def confirm_panel_release(self, reason):
+            return not self.refuse
+
+    app, _, _ = unit_conversion_project
+    app.headless = False
+    area, notebook, tab = QtWidgets.QScrollArea(), QtWidgets.QTabWidget(), QtWidgets.QWidget()
+    notebook.addTab(tab, 'Plugin')
+    app.ui.plugin_scroll_area, app.ui.notebook, app.ui.plugin_tab = area, notebook, tab
+    shown, closed, sender = Plugin(app), Plugin(app), Plugin(app)
+    app.app_plugins = [shown, closed, sender]
+    app.tool_shapes = app.hover_shapes = None
+
+    area.setWidget(shown)
+    assert convert_project_units(app, 'IN', interactive=False) == 'ok'
+    assert area.widget() is None and notebook.indexOf(tab) < 0
+    assert [p.told for p in app.app_plugins] == [1, 1, 1] and not any(p.cached for p in app.app_plugins)
+
+    # a panel that refuses the release (a connected Sender) stays open
+    sender.refuse = True
+    notebook.addTab(tab, 'Plugin')
+    area.setWidget(sender)
+    assert convert_project_units(app, 'MM', interactive=False) == 'ok'
+    assert area.widget() is sender and notebook.indexOf(tab) >= 0
+    assert [p.told for p in app.app_plugins] == [2, 2, 2]
+
+    # a conversion that fails and rolls back does not close the panel
+    area.setWidget(shown)
+    monkeypatch.setattr('appHandlers.appUnits.refresh_unit_views', Mock(side_effect=RuntimeError('view failed')))
+    assert convert_project_units(app, 'IN', interactive=False) == 'fail'
+    assert app.options['units'] == 'MM'
+    assert area.widget() is shown and notebook.indexOf(tab) >= 0
+
+
 def test_convert_project_units_failure_changes_nothing(unit_conversion_project, monkeypatch, subtests):
     from copy import deepcopy
     from appHandlers import appUnits
@@ -557,6 +642,16 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
         widget.set_range(-100, 100)
         widget.set_precision(4)
     app.preferencesUiManager = manager
+    # R4/R7: the app-level exclusion areas and the editor grid are part of the rollback
+    from shapely.geometry import box
+    from appCommon.Common import ExclusionAreas
+    app.exc_areas = ExclusionAreas(app)
+    app.exc_areas.exclusion_areas_storage.append(
+        {'idx': 1, 'obj_type': 'geometry', 'shape': box(1, 2, 11, 7), 'strategy': 'over', 'overz': 2.5, 'owner': None})
+    app.geo_editor = SimpleNamespace(editor_options={key: app.options[key] for key in
+                                                     ('global_gridx', 'global_gridy', 'global_snap_max')},
+                                    ui=SimpleNamespace())
+    app.rel_point1 = (3.0, 4.0)
     manager.defaults_write_form()
     z_field, grid_field = manager.defaults_form_fields.values()
 
@@ -569,7 +664,7 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
             ('default_data',), ('_photocarve_unit_change',),
             ('gcode', 'gcode_parsed', 'gc_start', 'source_file', 'edited_source_file', 'prepend_snippet',
              'append_snippet', 'xy_toolchange', 'xy_end', 'z_cut', 'z_move', 'feedrate', 'z_feedrate',
-             'feedrate_rapid', 'tooldia', 'z_toolchange', 'z_end', 'z_depthpercut'),
+             'feedrate_rapid', 'tooldia', 'z_toolchange', 'z_end', 'z_depthpercut', 'units_text'),
         )
         stores = [{k: getattr(obj, k) for k in (*obj.ser_attrs, *extra, 'file_units_factor',
                    '_drawing_tolerance', '_drawing_tolerance_units') if hasattr(obj, k)}
@@ -581,22 +676,27 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
             for uid, record in gerber.tools.items()
         }
         stores[0]['aperture_macros'] = {name: macro.to_dict() for name, macro in gerber.aperture_macros.items()}
+        stores[0]['exc_areas'] = [dict(area) for area in app.exc_areas.exclusion_areas_storage]
+        stores[0]['editor_grid'] = dict(app.geo_editor.editor_options)
+        stores[0]['rel_point1'] = app.rel_point1
         return (stores, app.options.copy(), dict(app.defaults.defaults), app.app_units, app.should_we_save,
                 app.history.undo_stack, app.history.redo_stack, (app.ui.units_label.text(),
                 app.ui.units_label.toolTip(), app.ui.grid_gap_x_entry.text(), app.ui.grid_gap_y_entry.text(),
                 app.ui.snap_max_dist_entry.text()))
 
-    def partial_follow():
+    def partial_follow(**kwargs):
         assert all(obj.units == 'IN' for obj in objects)
         app.projects._follow_units = follow_units
-        follow_units()
+        follow_units(**kwargs)
+        assert app.exc_areas.exclusion_areas_storage[0]['shape'].bounds != (1, 2, 11, 7)  # scaled before the failure
         raise RuntimeError('unit view refresh failed')
 
     def bad_options(*args, **kwargs):
         raise ValueError('option conversion failed')
 
-    for case in ('bad second object', 'partial view', 'editor', 'busy', 'cancel', 'invalid units', 'bad options',
-                 'partial preferences', 'pending preferences', 'broken recovery widget'):
+    for case in ('bad second object', 'partial view', 'editor', 'measurement', 'markers_tool', 'busy', 'cancel',
+                 'invalid units', 'bad options', 'partial preferences', 'pending preferences',
+                 'broken recovery widget'):
         with subtests.test(case=case), monkeypatch.context() as patch_case:
             manager.defaults_write_form()
             job.ui.tooldia_entry.set_value(0.975)
@@ -608,6 +708,8 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
                 patch_case.setattr(app.projects, '_follow_units', partial_follow)
             elif case == 'editor':
                 patch_case.setattr(app, 'call_source', 'geo_editor')
+            elif case in ('measurement', 'markers_tool'):
+                patch_case.setattr(app, 'call_source', case)
             elif case == 'busy':
                 patch_case.setattr(app.proc_container.get_procs_count, 'return_value', 1)
             elif case == 'cancel':
@@ -638,8 +740,13 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
                 patch_case.setattr(app.projects, '_follow_units', partial_follow)
             before_prefs = prefs_state()
             baseline = deepcopy(state())
-            assert convert_project_units(app, 'invalid' if case == 'invalid units' else 'IN',
-                                         interactive=case == 'cancel') == ('cancelled' if case == 'cancel' else 'fail')
+            errors = []
+            assert convert_project_units(app, 'invalid' if case == 'invalid units' else 'IN', interactive=case == 'cancel',
+                                         on_error=errors.append) == ('cancelled' if case == 'cancel' else 'fail')
+            if case in ('editor', 'measurement', 'markers_tool'):
+                shown = ' '.join(errors + [call.args[0] for call in app.inform.emit.call_args_list]).lower()
+                assert 'editor' in shown if case == 'editor' else (
+                    'tool is active' in shown and 'editor' not in shown)
             current = state()
             for obj, actual, expected in zip(objects, current[0], baseline[0]):
                 assert actual.keys() == expected.keys()
@@ -2137,6 +2244,8 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
     original = [obj.bounds() for obj in objects]
     defaults = dict(app.defaults.defaults)
     app.headless = False
+    app.ui.plugin_scroll_area = Mock(widget=Mock(return_value=None))
+    app.tool_shapes = app.hover_shapes = None
     app.plot_manager = Mock()
     monkeypatch.setattr(app.projects.contexts[-1], 'collection', FakeCollection(), raising=False)
     app.shell = make_tcl_app().shell
@@ -2374,12 +2483,15 @@ def test_import_preferences_reads_a_legacy_inch_file_as_inches(tmp_path, pref_ap
     assert app.defaults['global_default_units'] == 'IN'
 
 
-@pytest.mark.parametrize('project_units, tooldia_option, expected_span, expected_tool', [
-    ('IN', 0.1, 1.0, 0.1),
-    ('MM', 2.54, 25.4, 2.54),
-])
-def test_hpgl2_import_converts_the_native_mm_records_once(tmp_path, project_units, tooldia_option,
-                                                          expected_span, expected_tool):
+def test_hpgl2_import_converts_the_native_mm_records_once(tmp_path):
+    for case in (('IN', 0.1, 1.0, 0.1), ('MM', 2.54, 25.4, 2.54)):
+        try:
+            _check_hpgl2_import(tmp_path, *case)
+        except AssertionError as err:
+            raise AssertionError('project units %s: %s' % (case[0], err)) from err
+
+
+def _check_hpgl2_import(tmp_path, project_units, tooldia_option, expected_span, expected_tool):
     from PyQt6 import QtCore
     from appObjects.AppObject import AppObject
     from defaults import AppOptions

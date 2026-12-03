@@ -89,6 +89,43 @@ def test_uninitialized_motion_is_refused_without_writes():
     assert api._usb.commands == []
 
 
+def test_closed_path_is_complete_only_with_run_time_and_proof_of_motion(monkeypatch):
+    monkeypatch.setattr(EcutAPI, 'MIN_RECORD_S', .00099)
+    path = ['G91', 'G1 X0.1 Y0.1 F60', 'G1 X-0.1 Y-0.1']
+
+    def board_api(seen):
+        api = EcutAPI()
+        api._usb = board = Board()
+        api.push_config()
+        rest, sent = tuple(board.positions), []
+        board.send_motion = sent.extend
+        def poll():
+            data = bytearray(report(rest))
+            if sent and seen:   # the settled frame has the number of this path, as in the captures of firmware 2.4.8
+                data[25:29] = b'\0' + sent[-1][1:4]
+                struct.pack_into('>I', data, 61, ecut_crc60(data[1:61]))
+            return decode_rx_report(bytes(data))
+        board.poll = poll
+        return api, sent
+
+    import time
+    api, sent = board_api(True)
+    start = time.monotonic()
+    api.run_gcode(path)
+    assert time.monotonic() - start >= .00099 * len(sent)
+    # the board that reported the first path does not report the second one: it did not get it
+    api._usb.poll = lambda frame=api._usb.poll(): frame
+    monkeypatch.setattr(api, '_wait_for_motion', lambda timeout, real=api._wait_for_motion: real(.3))
+    monkeypatch.setattr(EcutAPI, 'MIN_RECORD_S', 0.0)
+    monkeypatch.setattr(EcutAPI, 'PROOF_WAIT_S', 0.05)
+    with pytest.raises(EcutError, match='did not show that it ran'):
+        api.run_gcode(path)
+    assert api.state == State.ERROR
+    api, sent = board_api(False)   # no path numbers, and every frame with motion was lost: a healthy job goes on
+    api.run_gcode(path)
+    assert api.state == State.IDLE and sent
+
+
 def test_short_move_and_return_end_with_empty_e5():
     api = EcutAPI()
     api._usb = Board()

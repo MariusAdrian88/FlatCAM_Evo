@@ -2316,7 +2316,7 @@ class appIO(QtCore.QObject):
         if uom in "mm":
             boundary = 1.0
         else:
-            boundary = 0.0393701
+            boundary = 1 / 25.4
 
         # Convert everything to strings for use in the xml doc
         svgwidth = str(size[0] + (2 * boundary))
@@ -2639,7 +2639,7 @@ class appIO(QtCore.QObject):
         # Export the preferences in effect to the selected file. The options have only the project keys and no
         # write(). The form is not read: an export does not apply edits that were not saved.
         try:
-            self.app.defaults.write(filename=filename)
+            self.app.defaults.write(filename=filename, preference_backup=True)
         except Exception:
             self.inform.emit('[ERROR_NOTCL] %s %s' % (_("Failed to write defaults to file."), str(filename)))
             return
@@ -2833,7 +2833,7 @@ class appIO(QtCore.QObject):
 
         fc_units = (obj.units if obj.obj_options.get('pcbdoc_import', False) else self.app_units).upper()
         if fc_units == 'MM':
-            factor = 1 if g_units == 'MM' else 0.03937
+            factor = 1 if g_units == 'MM' else 1 / 25.4
         else:
             factor = 25.4 if g_units == 'MM' else 1
 
@@ -2929,6 +2929,10 @@ class appIO(QtCore.QObject):
                         obj.tools = Gerber.region_export_tools(obj)
                         gerber_code = obj.export_gerber(g_whole, g_fract, g_zeros='L', factor=factor, use_plan=False)
                         if g_zeros == 'T':
+                            # A coordinate wider than the format would be shifted by a reader: refuse the export.
+                            if re.search(r'[XY]-?\d{%d,}' % (g_whole + g_fract + 1), gerber_code):
+                                raise ValueError(_("A coordinate does not fit the Gerber format %d:%d.") %
+                                                 (g_whole, g_fract))
                             # Pad the magnitude, not the sign, for valid negative region coordinates.
                             gerber_code = re.sub(
                                 r'([XY])(-?)(\d+)',
@@ -2973,6 +2977,10 @@ class appIO(QtCore.QObject):
                     return exported_gerber
             except Exception as e:
                 self.log.error("App.export_gerber.make_gerber() --> %s" % str(e))
+                # Other ValueErrors are internal texts: only this refusal has a text for the user.
+                if isinstance(e, ValueError) and str(e) == _("A coordinate does not fit the Gerber format %d:%d.") % (
+                        g_whole, g_fract):
+                    self.inform.emit('[ERROR_NOTCL] %s' % str(e))
                 return 'fail'
 
         if use_thread is True:
@@ -4126,16 +4134,19 @@ class appIO(QtCore.QObject):
 
     def _apply_units(self):
         """The units of the loaded project are the units of the app: the app value and the status bar follow."""
-        from appHandlers.appUnits import refresh_unit_views, show_units
+        from appHandlers.appUnits import refresh_unit_views, show_units, units_changed
 
         units = normalize_units(self.app.options.get('units'))
         if units is None:
             return
-        if units != self.app.app_units:
+        previous = self.app.app_units
+        if units != previous:
             self.app.app_units = units
             label = getattr(getattr(self.app, 'ui', None), 'units_label', None)
             if label is not None:
                 show_units(label, units)
+            # the same step as a project switch: plugins, snap grid and views leave the old units
+            units_changed(self.app, previous)
             self.inform.emit('[WARNING_NOTCL] %s: %s' % (_("The units of the project are now used"), units))
             refresh_unit_views(self.app)
         self.app.preferencesUiManager.project_changed()

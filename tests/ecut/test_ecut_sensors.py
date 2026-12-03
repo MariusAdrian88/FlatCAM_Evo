@@ -118,14 +118,6 @@ def test_homing_shared_limit_sensor_stops_backoffs_and_sets_offset():
     assert 0xa6 in commands and 0xb4 in commands and 0xc9 in commands
 
 
-def test_homing_without_switch_hit_does_not_mark_axis_homed():
-    api = sensor_api(contact=False)
-    with pytest.raises(EcutError, match='[Nn]o contact|not reached'):
-        api.home_axis(2)
-    assert api.homed_axes == ()
-    assert api.state == State.ERROR
-
-
 @pytest.mark.parametrize('code', ['G38.2', 'G31'])
 def test_gcode_probe_uses_feed_and_returns_to_program_after_retract(code):
     api = sensor_api()
@@ -204,9 +196,10 @@ def test_failed_rehome_invalidates_existing_reference():
     api.home_axis(2)
     assert api.homed_axes == (2,)
     api._usb.contact = False
-    with pytest.raises(EcutError):
+    with pytest.raises(EcutError, match='[Nn]o contact|not reached'):
         api.home_axis(2)
     assert api.homed_axes == ()
+    assert api.state == State.ERROR
 
 
 def test_pause_stops_native_motion_and_invalidates_sensor_cycle():

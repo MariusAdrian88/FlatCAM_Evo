@@ -6,6 +6,150 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+03.12.2026
+
+Units (Convert Project Units, MM <-> IN):
+- fixed: a CNCJob made with the Roland MDX-20 / MDX-540, hpgl or ISEL ICP preprocessor keeps its text on a units change (the text is in the units of the device); the conversion no longer corrupts it
+- fixed: a CNCJob made with Heidenhain_ISO or ISEL_CNC switches G71 / G70 on a units change (the Heidenhain inch feed is in 1/10 inch/min, as its manual says)
+- changed: each preprocessor converts the text of its own jobs. A job stores the name of the preprocessor that made it; the units change, the export and the machine profile check use that name. A job whose preprocessor is not loaded refuses the conversion with a message
+- fixed: the G-code text of a job is the same, byte for byte, after MM -> IN -> MM, also when the project was saved and opened in between. The inch text gets 2 more decimals, so no digit is lost; the header of a converted job no longer shows values in the old units
+- fixed: the geometry of a CNCJob is scaled on a units change (it was made again from the text), so a drill job keeps its holes and its bounds
+- fixed: after a units change, the bounds of all objects, the snap grid of the editors, the exclusion areas, the workspace, the selection shape and the mouse reference points follow the new units
+- fixed: the open plugin tab is closed on a units change, and the plugins drop what they kept in the old units (tool tables, results, manual sessions): Isolation, NCC, Paint, Milling, Drilling, Cutout, Solder Paste, Copper Thieving, Rules Check, Milled Check, Distance, Compare, PCB Viewer, PDF import. The same step runs when you switch to, or open, a project in other units
+- fixed: a tool added from the Tools Database while the plugin panel is closed gets its defaults in the units of the project (Isolation, NCC, Paint, Milling, Cutout)
+- fixed: Excellon drill / slot tool diameters, 5 more project settings, the Gerber aperture holes and the aperture macros are converted
+- fixed: a text setting (tool list, position) keeps its full precision and its form after MM -> IN -> MM ("0.1", "1.0, 0.3", "0.0, 0.0")
+- fixed: the form of an object no longer writes the shown (rounded) number back over the stored one: a value that you did not change is the same after MM -> IN -> MM (0.5 mm stays 0.5 mm)
+- fixed: a failed conversion restores every object and setting
+- fixed: in the conversion of G-code text, the R word of G10 L2 (an angle) stays, the P / Q words of G61 / G64 (path tolerance) are scaled and the text of an M117 message stays
+- fixed: Tcl set_sys accepts a decimal value for a length whose default is a whole number (set_sys tools_mill_travelz 1.5)
+- fixed: the selection highlight has the same thickness in an inch project
+- fixed: when a tool uses the canvas (Distance, Markers, Fiducials, Copper Thieving, 2-Sided, QRCode, exclusion areas), the refused units change says "a tool is active on the canvas" and no longer "an editor is open"
+
+PDF import:
+- changed: the import of a layer is faster. The source text of the new Gerber object no longer compares the image with itself (2 boolean operations): for layer 4 of the test file 4.pdf the import went from 15.4 s to 5.8 s, with the same Gerber text
+
+Etch Compensation:
+- fixed: the plugin no longer logs "No button was toggled in RadioSet." each time it opens (the ratio choice is set before the fields that read it)
+
+Excellon import:
+- fixed: the tooltip of the Units preference (Preferences -> Excellon -> General) says what the parser does: a file with no units line gets its units from its tool diameters (inch if most diameters are 0.1 or less, mm if not); the preference is used only when the file has no tool diameters
+
+DXF import:
+- fixed: drawings in microinches, mils and the US survey units ($INSUNITS 8, 9, 21-24) are scaled; an unknown units code gives a warning
+
+Gerber export:
+- fixed: the export uses the exact units factor
+- fixed: with trailing zeros, a coordinate with more digits than the format made a wrong file; the export is now refused with a message
+
+Milling:
+- fixed: a tool added from the Tools Database while the panel is closed no longer goes to an object that was deleted
+
+Tcl:
+- fixed: isolate refuses a tool diameter that rounds to 0 at the decimals of the application in an inch project too (it did so only in a metric project)
+
+Text editors:
+- fixed: a crash of the application that could occur when a code editor was cleared and filled again (Script, G-code editor, program list of the Sender)
+
+G-code Sender (in development):
+- changed: the G-code Sender opens without the development switch. The physical connections (serial port, network, E-Cut USB), the camera and the web pendant still need FLATCAM_SENDER_DEV=1; without it, Connect says "Physical connections are disabled in this build. Select a virtual controller."
+- added: virtual controllers (Virtual GRBL, Virtual grblHAL, Virtual E-Cut) in the Connect tab and in Preferences. They run in memory only: no port, no machine. The status shows "Virtual (memory only)". A fresh profile defaults to physical grblHAL; select a virtual controller to practise
+- changed: the simulation runs on the virtual controller of the selected family. It holds at M0 / M1 until Resume, asks to confirm a tool change (grblHAL), runs the check mode and stops when the controller gives no answer for 30 s. Virtual E-Cut runs at the speed of the host (no speed slider) and has no probe / levelling simulation
+- changed: the button of a CNCJob is "Open in G-code Sender"; the Sender panel is in the dock menu only after the Sender was opened
+- fixed: a job that holds a system command ($...) or a real-time character (! ? ~, control bytes) is refused before anything is sent to the controller
+- fixed: a job in a dialect that the Sender does not run (HPGL, Roland, ISEL, NCCAD9) is refused with a message, also in the simulation
+- fixed: a restart from a line no longer assumes the state at the job start (units, feed mode, plane, work coordinate system, spindle, tool length offset, coolant): when the lines before the selected line do not set an item, the restart is refused and the message names the item
+- fixed: the check of a job on a connected controller uses the modal state that the controller reports; G90, G91.1, G17 and G0 are no longer assumed. A changed position or modal group makes the stored state old
+- fixed: Resume after a tool change reads the modal state, the offsets and the position of the controller again and is refused when they cannot be confirmed. The positions and offsets of a controller that reports in inches are read correctly
+- fixed: the XY correction of the machine profile is not applied 2 times: a job that has the "XY corrected" header of the active profile is sent as it is. A corrected export of another profile or calibration, an imported file of unknown origin (when the profile corrects XY) and a job with legacy bed compensation are refused
+- changed: Save levelled G-code prepares the job as Start does. When connected, it reads the work frame and refuses when the WCS or the work offset changed after the height map was made; offline, it warns that the frame cannot be checked
+- changed: the 3D preview shows the job as Start prepares it (machine profile, levelling, Optional stop, Block delete), in the units of the project, with the messages of the preparation; offline, it says that the state of the controller is not checked
+- fixed: Edit in the console edits the source of the job and not the cleaned display; an edit with no change keeps the source as it was
+- fixed: a motion command while the controller runs, jogs, homes or changes a tool is refused with "The controller is busy. Wait, or press Stop."
+- fixed: a controller that starts in Alarm is recognized at Connect as "needs homing"; when the identity, the active work coordinate system or the report units cannot be read, motion stays blocked
+- fixed: in check mode with the tool change done by the Sender, M6 is taken out of the checked lines; the controller checks the other words
+- fixed: Stop during a simulation ends the simulation and does not delay the reset of the controller
+- fixed: camera registration with a machine profile that corrects XY: the fit uses the points in the design frame, the table shows the measured work points, a changed XY calibration starts the registration again, and a calibration that cannot be inverted is refused
+- changed: the web pendant is off with a virtual controller; its tooltips in Preferences say that it uses plain HTTP and that Resume can start motion
+- changed: keyboard and screen reader use: the tab strip of the Sender takes the focus, follows a right-to-left layout and has accessible names, as the connection fields do; Space on a focused E-Stop button presses that button and not Hold / Resume
+- added: docs/SENDER_SIMULATION.md, the operator brief for the virtual controllers and the safety of the web pendant
+- changed: without the development switch the Connect tab starts on Virtual grblHAL and shows the physical controllers as not available. A saved physical controller stays saved
+- changed: the Sender panel, the job object, the project and its units cannot be closed, deleted, renamed or changed while a job runs (window, Tcl, undo). Quit, Restart, an update and a new language or font size ask first; No is the default
+- changed: a start from a line reads the modal state from the controller (it was refused for a job with the default header)
+- changed: a restart is refused when the tool is below Z0 and the spindle is off, if the rest of the job starts the spindle
+- fixed: Resume after a tool change reads the live Z. If the tool is above the clearance, it moves X / Y first; if Z cannot be read, Resume is refused
+- fixed: after a Resume the job waits for the spindle, and it waits only 1 time
+- fixed: Home and Start were refused as "busy" because of an old status; the Sender now asks the controller first
+- fixed: Home works again after a job error and a Reset; the homing time limit is 10 minutes
+- fixed: the check mode start works on the virtual controllers; a refused check mode tells the reason
+- fixed: 1 bad field in a status report no longer drops the full report; a report with 5 or 6 axes is read
+- fixed: an "error:" reply that belongs to no line of the job stops the job
+- fixed: closing the program lets the stop bytes leave before the port is closed, and stops the timers, the simulation and the camera of the Sender
+- fixed: after an error on grblHAL, commands (also spindle off) work again
+- fixed: GRBL 0.9 is refused with the real reason; some grblHAL error texts were missing or wrong
+- added: Resume for a tool change (M6) that was sent from the console on grblHAL
+- fixed: a work position typed for an inch job in a mm project was written in the wrong units
+- fixed: a job with tabs, no-break spaces, nested comments or a program number (%O1234) is cleaned; a broken comment is refused with a message
+- fixed: the simulation follows the tool change rules and line limits of the simulated controller, gives the same result each time and restores the progress, the console and the 3D path when it closes; Hold and Stop work with no controller connected
+- changed: the virtual GRBL and grblHAL follow the firmware: travel limits, homing, door, sleep, hold and jog states, probing with a touch plate, tool change states, laser mode, drill cycles, more coordinate systems, receive buffer sizes and error / alarm codes
+- changed: the time estimate uses the acceleration of the machine when it is known
+- changed: camera registration refuses a fit with a size error over 5 % or an rms error over 10 % of the point set size, and asks (default No) over the tolerance or when the board is turned more than 15 degrees. A units change before Apply asks for new points
+- changed: macros: an import asks before it replaces the list, a macro that changes controller settings asks first, a macro with no lines is refused
+- changed: the web pendant checks the host and origin of a request, blocks a client after 5 wrong tokens (the right token always works) and limits the connections of 1 address
+- changed: the 3D view tells when a path is not complete, hides an old tool position and does not draw a job of more than 1,000,000 lines
+- added: option to switch off the keyboard jog; a new menu icon; more tooltips
+- changed: Tab moves the focus in the Sender fields and buttons; the work position can be used with the keyboard
+- changed: Preferences mark a wrong host or jog preset in red and keep the last good value
+- fixed: the split of arcs, levelling and the machine profile start from the modes that the controller reports (an arc in G91 went to a wrong place); a saved file gets the missing mode words
+- fixed: an option changed while the job is prepared, or just before the first line, stops the start: nothing is sent
+- fixed: an unconfirmed reset is remembered after a disconnect, a reconnect and a new project
+- fixed: Start, Resume, macros, levelling and edge probing wait until the probe plate is confirmed as removed
+- added: for a program with no G20 / G21, Start asks (default No) when the units of the controller and of the preview differ, and shows both sizes
+- fixed: the job stops when the controller leaves the check mode, when a pendant or an SD job takes control and when Hold cannot be sent
+- fixed: a newer status beats an older Idle, and the late end of a job does not change the next job
+- changed: the last check of a machine profile does not block the window; after 5 s with no report the position shows as unknown
+- fixed: an arc after a G20 / G21 switch is split correctly; a 4-value tool length offset is read; a linear A axis is scaled by $376; a rotated work coordinate system is refused
+- fixed: simulation: the real work position, the line that failed, its own clock, a question before an edited program is lost, a message for an expression. It has a Start line; the controller list is locked while it is open
+- fixed: a virtual controller no longer erases the saved network address; a close of the panel by the program is not saved as your choice; the progress starts again when the object changes
+- fixed: save of a levelled file asks about points outside the height map
+
+E-Cut (experimental):
+- changed: Connect asks for a confirmation (bench use only, SH-9001 with firmware 2.4.8.288). The driver needs a valid status report from the board before it writes the configuration: a silent or foreign device is refused
+- fixed: Stop / reset no longer runs the stored startup blocks again
+- changed: the rotary A axis is in degrees (steps/degree, degrees/min) in the machine settings, the motor calculator and the calibration move. "Home" is now "Reference": it sets the machine coordinates at the current position and does not seek a switch
+- changed: the probe capability is reported only with the probing opt-in and a readable PROBE input; probing is an explicit operation, not a part of a prepared job
+- fixed: the exit from the check mode gives the banner that the Sender waits for
+- fixed: a refused move (an axis that is off), or a refused setting, no longer ends the connection; the old settings are active again on the host and on the board, with the backlash
+- changed: the calibration does not offer an axis that is off; the Home error says to use Reference all
+- changed: Virtual E-Cut runs in real time; an error is shown if it cannot start
+- fixed: a very short arc is no longer a full circle
+- fixed: a limit or E-Stop during a line gives error and ALARM, never ok
+- fixed: the status shows a fault first and never Idle for a moving or silent board; 3 s with no report give an alarm with a message
+- fixed: a closed path counts as complete only after its time, with an idle board and no sign against it
+- fixed: an arc with no P word on Python 3.11; an override that the controller cannot take now has a disabled button
+- changed: an E-Cut reference ends the camera session, the plate measurement and the height map
+
+Machine profile:
+- fixed: the G-code correction accepts a G54 .. G59 word that names the active work coordinate system, and G49 when the tool length offset is 0 (it refused them)
+
+Release check:
+- added: scripts/check_release.py also opens the 3 virtual controllers in the frozen build (FLATCAM_RELEASE_VIRTUAL_SMOKE=1); scripts/RELEASE_PACKAGES.md describes the check and the dependencies of the Sender
+- changed: the marker of the Sender panel check is FLATCAM_SENDER_DRO_PANEL_SMOKE_OK
+- changed: hidapi (E-Cut USB) is in requirements.txt and environment.yml; Python 3.11 is the minimum
+
+Packaging:
+- fixed: the Python cache files are removed from the packages before the final signing (issue #97)
+- added: Makefile: DESTDIR, BIN_PATH and the optional SLIM_INSTALL=1 cleanup (merged PR #94 from polipoki-ki)
+- changed: Makefile: SLIM_INSTALL also works for the local install; safer quoting and locale cleanup
+
+Tests:
+- changed: the tests of the G-code Sender and of E-Cut are more compact (76 tests fewer)
+- fixed: tests that could fail on a busy PC (simulation, start-up), and an E-Cut test that needs a local file is skipped when the file is missing
+
+Translations:
+- updated the es, pt_BR, it, de and ro translations
+- added the translations of the virtual controller and E-Cut connection texts in ar, fr, hu, ru, tr and zh
+
 02.12.2026
 
 Preferences and project settings (issue #96):

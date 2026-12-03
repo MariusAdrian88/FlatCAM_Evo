@@ -853,6 +853,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         :return:    the name of the object after the call
         """
         old_name = obj.obj_options['name']
+        if old_name != new_name and self._refuse_job_object([obj]):
+            return old_name
         if old_name != new_name and new_name != '':
             new_name = unique_name(new_name, {other.obj_options['name'] for other in self.get_list()
                                               if other is not obj})
@@ -1168,6 +1170,17 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             if tabs.widget(idx).objectName() in (name, name + '_editor_tab'):
                 tabs.removeTab(idx)
 
+    def _refuse_job_object(self, objects):
+        """
+        :return: True (and the user is told) if a Sender job runs on one of the objects: its CNCJob is not deleted
+                 or renamed by any path (project tree, Tcl, a script, a plugin); the panel belongs to it
+        """
+        if self.app.object_ops.sender_job_uses(objects) is not True:
+            return False
+        self.app.inform.emit('[ERROR_NOTCL] %s' % _("A job of this object is running. "
+                                                    "Wait until it ends, or stop it first."))
+        return True
+
     def delete_active(self, select_project=True):
         if getattr(self.app, '_script_event_pump', False) is True:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before deleting objects."))
@@ -1177,6 +1190,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             return
 
         active = selections[0].internalPointer()
+        if self._refuse_job_object([active.obj]):
+            return 'fail'
         group = active.parent_item
 
         # send signal with the object that is deleted
@@ -1310,6 +1325,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before deleting objects."))
             return 'fail'
         obj = self.get_by_name(name=name)
+        if self._refuse_job_object([obj]):
+            return 'fail'
         item = obj.item
         group = self.group_items[obj.kind]
 
@@ -1366,6 +1383,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
     def delete_all(self):
         if getattr(self.app, '_script_event_pump', False) is True:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Stop the running script before deleting objects."))
+            return 'fail'
+        if self._refuse_job_object(self.get_list()):
             return 'fail'
         self.app.log.debug(sys._getframe(1).f_code.co_name + "--> OC.delete_all()")
 

@@ -103,10 +103,11 @@ def test_command_line_options_headless_and_command(tmp_path):
     import sys
     import textwrap
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    arguments = ['--headless', '--command=new_geometry g; puts ok', '--shellvar=1,2']
     code = textwrap.dedent(f'''
         import sys
         sys.path.insert(0, {repo!r})
-        sys.argv = ['flatcam.py'] + {['--headless', '--command=new_geometry g; puts ok', '--shellvar=1,2']!r}
+        sys.argv = ['flatcam.py'] + {arguments!r}
         import appMain
         A = appMain.App
         print(repr((A.cmd_line_headless, A.cmd_line_command, A.cmd_line_shellvar)))

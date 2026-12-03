@@ -7,7 +7,7 @@ import unittest
 
 from appPlugins.Common.grbl.grbl_protocol import (
     decode_grbl_accessory, decode_grbl_pins, grbl_capabilities, grbl_io_signals, parse_grbl_active_wcs, parse_grbl_identity, parse_grbl_offsets,
-    parse_grbl_status_report, parse_grbl_work_offset, single_axis_homing_axes, work_position)
+    parse_grbl_status_report, parse_grbl_work_offset, scale_position, single_axis_homing_axes, work_position)
 
 
 class TestSingleAxisHoming(unittest.TestCase):
@@ -112,7 +112,19 @@ class TestStatusReport(unittest.TestCase):
         self.assertEqual((rep['spindle'], rep['spindle_actual']), (10000.0, 9800.0))
         rep = parse_grbl_status_report('<Alarm:4|MPos:0,0,0>')
         self.assertEqual((rep['state'], rep['substate']), ('Alarm', '4'))
-        self.assertIsNone(parse_grbl_status_report('<Idle|MPos:0,0,0,0,0>'))
+        # a grblHAL with 5 or 6 axes: the state and X, Y, Z, A stay; the other axes are ignored
+        rep = parse_grbl_status_report('<Run|MPos:1,2,3,4,5,6|WCO:0,0,0,0,0>')
+        self.assertEqual((rep['state'], rep['mpos'], rep['wco']), ('Run', (1, 2, 3, 4), (0, 0, 0, 0)))
+        # 1 odd optional field is dropped, the rest of the report stays
+        for odd in ('FS:500', 'FS:1,2,3,4', 'Ov:100,100', 'Bf:15', 'Ln:1.5', 'T:x', 'FS:nan,0'):
+            with self.subTest(field=odd):
+                rep = parse_grbl_status_report('<Hold:0|MPos:1,2,3|%s|Pn:P>' % odd)
+                self.assertEqual((rep['state'], rep['mpos'], rep['pins']), ('Hold', (1, 2, 3), 'P'))
+        # a bad position is still no report
+        for bad in ('<Idle|MPos:1,2|FS:0,0>', '<Idle|MPos:nan,0,0>', '<Idle|WPos:1,x,3>', '<Idle|MPos:0,0,0|WCO:0,0>',
+                    '<|MPos:0,0,0>'):
+            with self.subTest(report=bad):
+                self.assertIsNone(parse_grbl_status_report(bad))
 
     def test_four_axis_status(self):
         rep = parse_grbl_status_report('<Idle|MPos:1,2,3,4|WCO:0,0,0,1>')
@@ -281,8 +293,17 @@ class TestGrblHalOffsets(unittest.TestCase):
                 self.assertIs(type(parsed), type(tlo))
                 self.assertEqual(parse_grbl_work_offset(base + record), combined)
 
+    def test_a_axis_tlo_rotated_wcs_and_linear_a(self):
+        text = '[G54:1,2,3,4:%s]\n[G92:0,0,0,0]\n[TLO:0,0,10,5]\n'
+        self.assertEqual(tuple(parse_grbl_work_offset(text % '0.000'))[:3], (1.0, 2.0, 13.0))
+        with self.assertRaises(ValueError):     # a turned WCS would put the job at another place
+            parse_grbl_work_offset(text % '5.000')
+        self.assertEqual(scale_position((1.0, 2.0, 3.0, 4.0), 2.0), (2.0, 4.0, 6.0, 4.0))
+        self.assertEqual(scale_position((1.0, 2.0, 3.0, 4.0), 2.0, True), (2.0, 4.0, 6.0, 8.0))
+        self.assertEqual(scale_position((1.0, 2.0, 3.0, 4.0), 2.0, None), (2.0, 4.0, 6.0))
+
     def test_invalid_vector_tlo_and_combined_overflow_are_rejected(self):
-        for record in ('[TLO:1,2]', '[TLO:1,2,3,4]', '[TLO:1,,3]', '[TLO:1,no,3]',
+        for record in ('[TLO:1,2]', '[TLO:1,2,3,4,5]', '[TLO:1,,3]', '[TLO:1,no,3]',
                        '[TLO:nan,0,0]', '[TLO:0,inf,0]', '[TLO:0,0,-inf]',
                        '[TLO:0,0,0', '[TLO:0,0,0]\n[TLO:0]', '[TLO:0]\n[TLO:0,0,0]'):
             with self.subTest(record=record), self.assertRaises(ValueError):
@@ -736,6 +757,16 @@ def run(port, lines, **kwargs):
 
 
 class TestStream(unittest.TestCase):
+    def test_check_host_m6_validates_remaining_words_but_native_m6_is_unchanged(self):
+        for host in (True, False):
+            with self.subTest(host=host):
+                port = FakeStreamPort(errors={1: 'error:20'})
+                result = run(port, ['M6', 'T2M06G1X2', 'G1 X3'], check_mode=True, host_tool_change=host)
+                self.assertEqual(port.written, [b'G4 P0\n', b'T2 G1X2\n', b'G1 X3\n'] if host else
+                                 [b'M6\n', b'T2M06G1X2\n', b'G1 X3\n'])
+                self.assertEqual(result['errors'], [(1, 'error:20')])
+                self.assertEqual(result['done'], 3)
+
     def test_m6_delayed_reply_is_separated_by_temporary_stream_fence(self):
         for reply in (b'ok\n', b'error:20\n'):
             with self.subTest(reply=reply):
@@ -1093,6 +1124,24 @@ class TestStream(unittest.TestCase):
                 self.assertEqual(progress, [(1, 2), (2, 2)])
                 self.assertEqual(res['done'], 2)
                 self.assertFalse(pending)       # every acknowledgement was read before the end
+
+    def test_a_lost_ok_never_moves_the_reported_line_after_the_real_one(self):
+        # the ok of line 0 is lost: the ok of line 1 retires line 0, and the error of line 2 is reported at line 1.
+        # The reply order is the only evidence: the reported index is never above the real one.
+        written = []
+        replies = [b'ok\r\n', b'error:20\r\n']
+
+        def write(data):
+            written.append(data)
+            return 'ok'
+
+        def readline():
+            return replies.pop(0) if replies and len(written) >= 3 else b''
+        res = stream_lines(['G1 X1', 'G1 X2', 'G1 X3'], write, readline)
+        self.assertEqual(res['status'], 'error')
+        self.assertEqual(res['errors'], [(1, 'error:20')])
+        self.assertLessEqual(res['done'], 2)
+        self.assertLessEqual(res['errors'][-1][0], 2)
 
     def test_lost_ok_times_out_while_a_host_m6_waits(self):
         for lines in (['G0 X1', 'G0 X2'], ['G0 X1', 'M6', 'G0 X2']):

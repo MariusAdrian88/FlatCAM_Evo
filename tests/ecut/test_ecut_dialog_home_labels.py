@@ -123,9 +123,7 @@ def test_bed_size_fills_limits_with_negative_z_and_checks_them(make):
             for a in axes[:3]] == [(0, 300, True), (0, 200, True), (-50, 0, True)]
     assert axes[3]['soft_limit_negative_mm'] == -100 and not axes[3]['soft_limits_enabled']
     assert dialog.is_dirty()
-
-
-def test_bed_size_zero_axis_is_skipped(make):
+    # a bed size of 0 leaves that axis alone
     dialog = make()
     dialog.bed_size['x'].setValue(100)
     dialog.bed_size_button.click()
@@ -174,7 +172,8 @@ def test_home_buttons_disabled_when_busy_stale_or_disconnected(make):
     dialog = make()
     assert not any(b.isEnabled() for b in dialog.home_buttons)
     dialog.update_io(fresh())
-    assert all(b.isEnabled() for b in dialog.home_buttons)
+    assert all(b.isEnabled() for b in dialog.home_buttons[:-1])
+    assert not dialog.home_buttons[-1].isEnabled()  # Sensor cycle is not enabled.
     dialog.update_io(fresh(age_s=5))
     assert not any(b.isEnabled() for b in dialog.home_buttons)
     dialog.update_io(fresh(connected=False))
@@ -186,15 +185,16 @@ def test_home_buttons_disabled_when_busy_stale_or_disconnected(make):
     assert not any(b.isEnabled() for b in dialog.home_buttons)
     dialog.set_busy(False)
     dialog.update_io(fresh())
-    assert all(b.isEnabled() for b in dialog.home_buttons)
+    assert all(b.isEnabled() for b in dialog.home_buttons[:-1])
+    assert not dialog.home_buttons[-1].isEnabled()
 
 
 def test_homed_label_follows_io_state(make):
     dialog = make()
-    assert dialog.home_label.text() == 'Machine home: X — Y — Z — A —'
+    assert dialog.home_label.text().endswith('X — Y — Z — A —')
     dialog.update_io(fresh(homed_axes=[0, 1]))
-    assert dialog.home_label.text() == 'Machine home: X ✓ Y ✓ Z — A —'
+    assert dialog.home_label.text().endswith('X ✓ Y ✓ Z — A —')
     dialog.update_io(fresh(homed_axes=[2, 9]))
-    assert dialog.home_label.text() == 'Machine home: X — Y — Z ✓ A —'
+    assert dialog.home_label.text().endswith('X — Y — Z ✓ A —')
     dialog.update_io({'connected': False})
-    assert dialog.home_label.text() == 'Machine home: X — Y — Z — A —'
+    assert dialog.home_label.text().endswith('X — Y — Z — A —')

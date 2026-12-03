@@ -38,28 +38,28 @@ def _whole(value, name):
 
 def steps_candidate(exact):
     """Return the nearest native whole calibration and its relative error."""
-    exact = _positive(exact, _('Steps/mm'))
+    exact = _positive(exact, _('Steps/unit'))
     if not 1 <= exact <= MAX_STEPS_PER_MM:
-        raise ValueError(_('Steps/mm must be between 1 and 2147483647.'))
+        raise ValueError(_('Steps/unit must be between 1 and 2147483647.'))
     supported = int(math.floor(exact + 0.5))
     return dict(exact=exact, supported=supported,
                 error_percent=(supported / exact - 1) * 100)
 
 
 def motor_steps_per_mm(steps_per_revolution, microsteps, gear_ratio, travel_per_revolution_mm):
-    """Physical driver pulses per mm; board interpolation is unrelated."""
+    """Physical pulses per axis unit (XYZ mm, A degrees); legacy field names are retained."""
     steps = _positive(steps_per_revolution, _('Full steps per motor revolution'))
     microsteps = _positive(microsteps, _('Microsteps'))
     if not steps.is_integer() or not microsteps.is_integer():
         raise ValueError(_('Motor steps and microsteps must be whole numbers.'))
     result = steps * microsteps * _positive(gear_ratio, _('Gear ratio')) / _positive(
-        travel_per_revolution_mm, _('Travel per screw revolution'))
+        travel_per_revolution_mm, _('Travel per output revolution'))
     steps_candidate(result)
     return result
 
 
 def calibrated_steps_per_mm(old_steps, commanded_mm, measured_mm):
-    result = (_positive(old_steps, _('Applied steps/mm')) *
+    result = (_positive(old_steps, _('Applied steps/unit')) *
               _positive(commanded_mm, _('Requested travel')) /
               _positive(measured_mm, _('Measured travel')))
     steps_candidate(result)
@@ -166,7 +166,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
 
     def _build_motion(self):
         layout = self._page(_('Motion'))
-        self._note(_('Axis values use the sender\'s linear mm convention, including A. '
+        self._note(_('X/Y/Z use mm; rotary A uses degrees, steps/degree and degrees/min. '
                      'Soft limits use machine coordinates, not the work zero.'), layout)
         labels = [('steps_per_mm', _('Steps/mm (whole number)')),
                   ('max_velocity_mm_s', _('Maximum speed (mm/min)')),
@@ -189,7 +189,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
                                         '(machine coordinates, not the work zero).'),
             'backlash_mm': _('Play of this axis when its direction reverses, 0 to 1 mm. '
                              'Used when \\"Compensate backlash\\" is checked.')}
-        for form in self._axis_pages(layout):
+        for axis, form in enumerate(self._axis_pages(layout)):
             fields = {}
             for key, label in labels:
                 if key == 'steps_per_mm':
@@ -201,9 +201,9 @@ class EcutMotionDialog(QtWidgets.QDialog):
                     widget.setSingleStep(0.01)
                 else:
                     widget = self._spin()
-                widget.setToolTip(tips[key])
+                widget.setToolTip(tips[key].replace('mm', 'deg') if axis == 3 else tips[key])
                 fields[key] = widget
-                form.addRow(label, widget)
+                form.addRow(label.replace('mm', 'deg') if axis == 3 else label, widget)
                 if key == 'acceleration_mm_s2':
                     checkbox = FCCheckBox(_('Use acceleration for deceleration'))
                     checkbox.setToolTip(_('The axis slows down at the acceleration rate; '
@@ -272,14 +272,14 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.profile_button.setEnabled(False)
         self.profile_button.clicked.connect(self._apply_machine_profile)
         layout.addWidget(self.profile_button)
-        home_group = QtWidgets.QGroupBox(_('Machine home'))
+        home_group = QtWidgets.QGroupBox(_('Machine reference and sensor homing'))
         home_layout = QtWidgets.QVBoxLayout(home_group)
         row = QtWidgets.QHBoxLayout()
         home_layout.addLayout(row)
         tip = _('No switch: the current position becomes the machine home of the axis '
                 '(its home position, normally 0). Jog to the home corner first; Z homes at the top.')
         for index, name in enumerate(list('XYZA') + [None]):
-            button = FCButton(_('Home all') if name is None else _('Home %s') % name)
+            button = FCButton(_('Reference all') if name is None else _('Reference %s') % name)
             button.setToolTip(tip)
             button.clicked.connect(lambda checked=False, axis=index: self._request_reference(axis))
             row.addWidget(button)
@@ -376,8 +376,8 @@ class EcutMotionDialog(QtWidgets.QDialog):
             return
         names = ', '.join('XYZA'[index] for index in axes)
         answer = QtWidgets.QMessageBox.question(
-            self, _('Set machine home'),
-            _('Set the current position as machine home of %s? The machine coordinates change.') % names)
+            self, _('Set machine reference'),
+            _('Reference %s at the current position? This changes machine coordinates; it does not seek a switch.') % names)
         if answer != QtWidgets.QMessageBox.StandardButton.Yes or not self._home_allowed():
             return
         self.set_busy(True)
@@ -388,14 +388,17 @@ class EcutMotionDialog(QtWidgets.QDialog):
         allowed = self._home_allowed()
         for button in self.home_buttons:
             button.setEnabled(allowed)
-        self.home_label.setText(_('Machine home: ') + ' '.join(
+        if self.home_buttons:
+            self.home_buttons[-1].setEnabled(
+                allowed and self._snapshot.get('hardware', {}).get('unverified', {}).get('homing', False))
+        self.home_label.setText(_('Referenced axes (manual or sensor): ') + ' '.join(
             '%s %s' % (name, '✓' if index in self._homed_axes else '—') for index, name in enumerate('XYZA')))
 
     def _build_motors(self):
         layout = self._page(_('Motor setup'))
         self.motor_note = self._note(
             _('Microsteps are set manually on the driver DIP switches. Enter their actual setting here. '
-              'Default values (200 steps, 1 microstep, ratio 1, travel 1 mm) are editable assumptions, '
+              'Default values (200 steps, 1 microstep, ratio 1, travel 1 axis unit: XYZ mm, A degrees) are assumptions, '
               'not verified hardware settings. Applying saves this information; it does not change the driver.'), layout)
         self.interpolation_label = self._note('', layout)
         for axis, form in enumerate(self._axis_pages(layout)):
@@ -405,21 +408,21 @@ class EcutMotionDialog(QtWidgets.QDialog):
                      _('Full steps of the motor for one revolution, without microstepping.')),
                     ('microsteps', _('Microsteps (driver DIP setting)'),
                      _('Microstep setting of the driver, as set on its DIP switches. It is not changed by this dialog.')),
-                    ('gear_ratio', _('Motor revolutions per screw revolution'),
-                     _('Motor revolutions needed for one revolution of the screw (1 = direct drive).')),
-                    ('travel_per_revolution_mm', _('Travel per screw revolution (mm)'),
-                     _('Axis travel for one screw revolution (the screw lead), in mm.'))]:
+                    ('gear_ratio', _('Motor revolutions per output revolution'),
+                     _('Motor revolutions per screw or rotary output revolution (1 = direct drive).')),
+                    ('travel_per_revolution_mm', _('Travel per output revolution (mm; A: degrees)'),
+                     _('Screw lead in mm for XYZ; degrees per rotary output revolution for A (normally 360).'))]:
                 widget = self._spin(True, 1, MAX_STEPS_PER_MM) if key in (
                     'steps_per_revolution', 'microsteps') else self._spin()
                 widget.setToolTip(tip)
                 widget.valueChanged.connect(lambda value, index=axis: self._invalidate_motor(index))
                 fields[key] = widget
                 form.addRow(label, widget)
-            formula = FCLabel(_('Steps/mm = full steps × microsteps × motor/screw ratio ÷ travel'))
+            formula = FCLabel(_('Steps/unit = full steps × microsteps × gear ratio ÷ travel; XYZ: mm, A: degrees'))
             formula.setWordWrap(True)
             form.addRow(formula)
-            calculate = FCButton(_('Calculate steps/mm'))
-            calculate.setToolTip(_('Calculates steps/mm from the motor values above. '
+            calculate = FCButton(_('Calculate steps/unit'))
+            calculate.setToolTip(_('Calculates steps/mm for XYZ or steps/degree for A from the motor values above. '
                                    'It does not move the machine and saves nothing.'))
             calculate.clicked.connect(lambda checked=False, index=axis: self._calculate_motor(index))
             form.addRow(calculate)
@@ -427,7 +430,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
             result.setWordWrap(True)
             form.addRow(result)
             use = FCButton(_('Use calculated value'))
-            use.setToolTip(_('Copies the calculated whole steps/mm into the Motion tab. '
+            use.setToolTip(_('Copies the calculated whole steps/unit into the Motion tab. '
                              'Nothing is saved until you click Apply.'))
             use.clicked.connect(lambda checked=False, index=axis: self._use_motor(index))
             form.addRow(use)
@@ -438,13 +441,14 @@ class EcutMotionDialog(QtWidgets.QDialog):
 
     def _build_calibration(self):
         layout = self._page(_('Calibration'))
-        self._note(_('Measure a short test move, then calculate a corrected steps/mm value. '
+        self._note(_('Measure a short test move, then calculate corrected steps/mm (XYZ) or steps/degree (A). '
                      'A test move uses the applied settings. Apply pending edits before moving. '
                      'Calculating and using a value do not move or save anything.'), layout)
         form = QtWidgets.QFormLayout()
+        self.calibration_form = form
         layout.addLayout(form)
         self.calibration_axis = FCComboBox(policy=False)
-        self.calibration_axis.setToolTip(_('Axis for the test move and the steps/mm calculation.'))
+        self.calibration_axis.setToolTip(_('Axis for the test move and calibration; XYZ: mm, A: degrees.'))
         self.calibration_axis.addItems(list('XYZA'))
         self.calibration_axis.currentIndexChanged.connect(self._calibration_axis_changed)
         form.addRow(_('Axis'), self.calibration_axis)
@@ -479,11 +483,11 @@ class EcutMotionDialog(QtWidgets.QDialog):
         form.addRow(_('Measured travel (mm)'), self.calibration_measured)
         for widget in (self.calibration_distance, self.calibration_measured):
             widget.valueChanged.connect(self._invalidate_calibration)
-        formula = FCLabel(_('Corrected steps/mm = applied steps/mm × requested travel ÷ measured travel'))
+        formula = FCLabel(_('Corrected steps/unit = applied steps/unit × requested travel ÷ measured travel'))
         formula.setWordWrap(True)
         form.addRow(formula)
-        self.calibration_calculate_button = FCButton(_('Calculate steps/mm'))
-        self.calibration_calculate_button.setToolTip(_('Calculates the corrected steps/mm from the requested and '
+        self.calibration_calculate_button = FCButton(_('Calculate steps/unit'))
+        self.calibration_calculate_button.setToolTip(_('Calculates the corrected steps/unit from the requested and '
                                                        'measured travel. It does not move the machine and '
                                                        'saves nothing.'))
         self.calibration_calculate_button.clicked.connect(self._calculate_calibration)
@@ -492,7 +496,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.calibration_result.setWordWrap(True)
         form.addRow(self.calibration_result)
         self.calibration_use_button = FCButton(_('Use calculated value'))
-        self.calibration_use_button.setToolTip(_('Copies the calculated whole steps/mm into the Motion tab. '
+        self.calibration_use_button.setToolTip(_('Copies the calculated whole steps/unit into the Motion tab. '
                                                  'Nothing is saved until you click Apply.'))
         self.calibration_use_button.clicked.connect(self._use_calibration)
         form.addRow(self.calibration_use_button)
@@ -555,6 +559,13 @@ class EcutMotionDialog(QtWidgets.QDialog):
             self._baseline = self.values()
             self.status_label.setText(
                 _('Axis A is now off. Turn it on if the machine has an A axis.') if snapshot.get('migrated_a_off') else '')
+            # the test move is offered only for the enabled axes (the item index stays the axis number)
+            enabled = self._home_axes(4)
+            for axis in range(4):
+                self.calibration_axis.model().item(axis).setEnabled(axis in enabled)
+                self.calibration_axis.view.setRowHidden(axis, axis not in enabled)
+            if enabled and self.calibration_axis.currentIndex() not in enabled:
+                self.calibration_axis.setCurrentIndex(enabled[0])
             self._calibration_axis_changed()
         finally:
             self._loading = False
@@ -595,7 +606,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.calibration_move_button.setEnabled(not dirty and not self._busy)
 
     def _candidate_text(self, candidate):
-        return _('Calculated: %.12g steps/mm\nSupported whole value: %d steps/mm\nRounding error: %+.8g%%') % (
+        return _('Calculated: %.12g steps/unit\nSupported whole value: %d steps/unit\nRounding error: %+.8g%%') % (
             candidate['exact'], candidate['supported'], candidate['error_percent'])
 
     def _invalidate_motor(self, axis):
@@ -629,6 +640,16 @@ class EcutMotionDialog(QtWidgets.QDialog):
 
     def _calibration_axis_changed(self, *args):
         self._invalidate_calibration()
+        unit = 'deg' if self.calibration_axis.currentIndex() == 3 else 'mm'
+        for widget, text in (
+                (self.calibration_current, _('Applied steps/%s') % unit),
+                (self.calibration_distance, _('Requested travel (%s, maximum 10)') % unit),
+                (self.calibration_feed, _('Test speed (%s/min)') % unit),
+                (self.calibration_measured, _('Measured travel (%s)') % unit)):
+            self.calibration_form.labelForField(widget).setText(text)
+        self.calibration_distance.setToolTip(_('Requested test travel, at most 10 %s.') % unit)
+        self.calibration_feed.setToolTip(_('Test feed in %s/min.') % unit)
+        self.calibration_measured.setToolTip(_('Actual travel measured independently in %s.') % unit)
         if self._snapshot:
             axis = self.calibration_axis.currentIndex()
             self.calibration_current.setText(str(self._snapshot['axes'][axis]['steps_per_mm']))
@@ -676,11 +697,14 @@ class EcutMotionDialog(QtWidgets.QDialog):
         if self.is_dirty():
             self.show_error(_('Apply pending changes before a test move.'))
             return
+        if self.calibration_axis.currentIndex() not in self._home_axes(4):
+            self.show_error(_('The selected axis is off. Turn it on and apply first.'))
+            return
         try:
-            distance = _positive(self.calibration_distance.value(), _('Requested travel'))
+            distance =_positive(self.calibration_distance.value(), _('Requested travel'))
             feed = _positive(self.calibration_feed.value(), _('Test speed'))
             if distance > 10:
-                raise ValueError(_('Test travel cannot exceed 10 mm.'))
+                raise ValueError(_('Test travel cannot exceed 10 mm (XYZ) or 10 degrees (A).'))
         except ValueError as error:
             self.show_error(str(error))
             return

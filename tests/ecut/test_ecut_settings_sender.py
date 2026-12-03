@@ -87,7 +87,7 @@ def test_apply_is_explicit_and_releases_the_reservation_after_worker_reply(sende
     assert tool._grbl_op is None
 
 
-def test_calibration_move_only_happens_after_explicit_request(sender):
+def test_calibration_move_and_manual_output_only_happen_on_the_worker_after_an_explicit_request(sender):
     tool, port = sender
     dialog = open_panel(tool)
     dialog.calibration_requested.emit(0,1,60,'r1')
@@ -95,11 +95,6 @@ def test_calibration_move_only_happens_after_explicit_request(sender):
     dispatch(tool)
     port.calibration_move.assert_called_once_with(0,1,60,'r1')
     assert tool._grbl_op is None
-
-
-def test_manual_output_request_uses_worker_and_current_revision(sender):
-    tool, port = sender
-    dialog = open_panel(tool)
     dialog.output_requested.emit(0,True)
     port.set_manual_output.assert_not_called()
     dispatch(tool)

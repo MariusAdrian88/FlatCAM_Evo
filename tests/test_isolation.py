@@ -312,6 +312,13 @@ def test_tcl_milling_direction_pad_passes_and_simplify_change_the_paths(app):
 
     assert vertices('0.3') < vertices('0')
 
+    # a diameter that rounds to 0 in the application decimals is refused in both units
+    app.decimals = 4
+    for units, dia in (('MM', '0.00001'), ('IN', '0.00001')):
+        app.app_units = units
+        with pytest.raises(Exception, match='rounds to 0'):
+            tcl_isolate(app, 'g', '-dia', dia)
+
 def test_tcl_several_diameters_are_several_tools_or_rest_machining(app):
     separate = tcl_isolate(app, 'g', '-dia', '0.4,0.2', '-passes', '1', '-combine', '0')
     assert sorted(separate) == ['g_0.2000_iso', 'g_0.4000_iso']
@@ -1574,6 +1581,12 @@ def test_inch_derived_v_diameter_survives_add(tool_isolation_vbit_dia):
     tool.app.app_units = 'IN'
     tool.on_tool_add(custom_dia=0)
     assert tool.iso_tools[1]['tooldia'] == tool.v_effective_diameter(tool.default_data)
+
+    # the Tools Database can add a tool while the panel is closed: its defaults follow the units of the project
+    tool.default_data['tools_mill_cutz'] = 12345.0
+    tool.app.options = dict(v_data(), tools_iso_cutz=-0.75)
+    tool.units_changed()
+    assert tool.default_data['tools_mill_cutz'] == -0.75
 
 
 def test_inch_db_command_preserves_explicit_diameter(app):

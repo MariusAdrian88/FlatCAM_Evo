@@ -484,6 +484,9 @@ def make_apply_target(tools_gcode_by_key):
         append_snippet='',
         is_segmented_gcode=True,
         coords_decimals=4,
+        fr_decimals=2,
+        text_pp_name=None,
+        units_decimals={'MM': None, 'IN': None},
         tools={
             key: {'gcode': text, 'gcode_parsed': [], 'data': {}, 'tooldia': 1.0}
             for key, text in tools_gcode_by_key.items()
@@ -1546,6 +1549,8 @@ def make_source_job(gerber_path, name):
     job.pp_geometry_name = 'default'
     job.pp_excellon_name = 'default'
     job.pp_solderpaste_name = None
+    job.text_pp_name = 'default'
+    job.units_decimals = {'MM': [4, 2], 'IN': [6, 4]}
     job.exc_tools = {}
     job.used_tools = [1]
     job.gcode = gcode
@@ -1680,6 +1685,12 @@ class Env:
         assert cut_points, 'no cut moves verified'
         assert max_dz > 1e-3, 'the levelled G-code is not changed'
         assert new.gcode == new.tools[1]['gcode']
+        # the text of the new job was made from the text of the source: a units change of the new job uses the rule of
+        # the same preprocessor and the decimals that the text has
+        assert (new.text_pp_name, new.units_decimals, new.coords_decimals, new.fr_decimals) == (
+            src.text_pp_name, src.units_decimals, src.coords_decimals, src.fr_decimals) == (
+            'default', {'MM': [4, 2], 'IN': [6, 4]}, 4, 2)
+        assert new.units_decimals is not src.units_decimals
 
         # parsed geometry exists
         parsed = new.tools[1]['gcode_parsed']

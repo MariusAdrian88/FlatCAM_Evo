@@ -1074,6 +1074,12 @@ def test_tool_from_db_keeps_the_full_precision_of_a_small_inch_tool(plugin, tool
             xmin = min(g.bounds[0] for g in board.solid_geometry)
             assert paths.bounds[0] == pytest.approx(xmin - (margin if kind == 'ncc' else 0) + small / 2,
                                                      abs=1e-8, rel=0)
+
+            # the Tools Database can add a tool while the panel is closed: its defaults follow the project units
+            tool.default_data['travelz'] = 12345.0
+            tool.app.options['geometry_travelz'] = -0.777
+            tool.units_changed()
+            assert tool.default_data['travelz'] == pytest.approx(-0.777)
         finally:
             panel.close()
         return

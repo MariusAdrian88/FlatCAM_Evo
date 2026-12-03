@@ -43815,3 +43815,38 @@ msgstr "Нет имени геометрии в аргументах. Укажи
 
 #~ msgid "Alt+5"
 #~ msgstr "Alt+5"
+
+msgid ""
+"Physical connections are disabled in this build. Select a virtual "
+"controller."
+msgstr ""
+"Физические подключения отключены в этой сборке. Выберите виртуальный "
+"контроллер."
+
+msgid "Open in G-code Sender"
+msgstr "Открыть в отправителе G-кода"
+
+msgid "Virtual GRBL"
+msgstr "Виртуальный GRBL"
+
+msgid "Virtual grblHAL"
+msgstr "Виртуальный grblHAL"
+
+msgid "Virtual E-Cut"
+msgstr "Виртуальный E-Cut"
+
+msgid "Experimental E-Cut connection"
+msgstr "Экспериментальное подключение E-Cut"
+
+msgid ""
+"Bench use only: this backend targets SH-9001 firmware 2.4.8.288. VID/PID "
+"and status reports do not establish the model or firmware version. Have you "
+"independently verified this board and firmware, isolated the machine, and "
+"provided a physical emergency stop? Connecting writes the board "
+"configuration."
+msgstr ""
+"Только для стендовых испытаний: этот модуль предназначен для SH-9001 с "
+"прошивкой 2.4.8.288. VID/PID и отчёты о состоянии не подтверждают модель "
+"или версию прошивки. Вы независимо проверили эту плату и её прошивку, "
+"изолировали станок и предусмотрели физическую аварийную остановку? При "
+"подключении записывается конфигурация платы."

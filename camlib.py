@@ -3043,6 +3043,26 @@ def get_preprocessor(app, name):
     return preprocessors['default']
 
 
+def text_preprocessor_name(job):
+    """
+    The name of the preprocessor that made the G-code of a native job: the name that the generator stored when it took
+    its preprocessor (text_pp_name). A job saved before that name existed is found by the name saved with its tools:
+    the mill or drill name of the first tool that holds one, by the type of the job (an old job of the Milling plugin
+    from an Excellon can be found wrong this way: its tool data names both). None when the job names none. The units
+    change and the export both ask here.
+    """
+    name = job.text_pp_name
+    if not name:
+        kind = str(job.obj_options.get('type', '')).lower()
+        keys = ('tools_drill_ppname_e', 'ppname_e') if kind == 'excellon' else ('tools_mill_ppname_g', 'ppname_g')
+        for tool in (job.tools or {}).values():
+            data = tool.get('data') or {}
+            name = next((data[key] for key in keys if data.get(key)), None)
+            if name:
+                break
+    return name or None
+
+
 class CNCjob(Geometry):
     """
     Represents work to be done by a CNC machine.
@@ -3134,6 +3154,9 @@ class CNCjob(Geometry):
 
         self.gcode = ""
         self.gcode_parsed = None
+        # the decimals [coordinates, feed] of the G-code text in each units the job had: a project units change writes
+        # more decimals than the text had, and the job gets its own back when it returns to those units
+        self.units_decimals = {'MM': None, 'IN': None}
 
         self.pp_geometry_name = pp_geometry_name
         self.pp_geometry = get_preprocessor(self.app, self.pp_geometry_name)
@@ -3142,6 +3165,13 @@ class CNCjob(Geometry):
         self.pp_excellon = get_preprocessor(self.app, self.pp_excellon_name)
 
         self.pp_solderpaste_name = None
+        # the name of the preprocessor that wrote the text of the job: each generator sets it when it takes its
+        # preprocessor, and it is saved (the three names above are not)
+        self.text_pp_name = None
+        # the texts of the job before and after a units change: {part: {'MM': text, 'IN': text}}. A part whose text is
+        # still the one that the change made goes back to the text that it had, byte for byte (a preprocessor writes
+        # some numbers with a fixed count of decimals, some without, and the new text does not tell which). Saved with the project.
+        self.units_text = {}
 
         # Controls if the move from Z_Toolchange to Z_Move is done fast with G0 or normally with G1
         self.f_plunge = None
@@ -3239,7 +3269,8 @@ class CNCjob(Geometry):
         # from Geometry.
         self.ser_attrs += ['kind', 'z_cut', 'z_move', 'z_toolchange', 'feedrate', 'z_feedrate', 'feedrate_rapid',
                            'tooldia', 'gcode', 'input_geometry_bounds', 'gcode_parsed', 'steps_per_circle',
-                           'z_depthpercut', 'spindlespeed', 'dwell', 'dwelltime', 'travel_distance', 'routing_time']
+                           'z_depthpercut', 'spindlespeed', 'dwell', 'dwelltime', 'travel_distance', 'routing_time',
+                           'units_decimals', 'text_pp_name', 'units_text']
 
         self._CNCjob_inited = True
 
@@ -3339,7 +3370,7 @@ class CNCjob(Geometry):
         :param exact:   Also convert the fallback job body on explicit project conversion.
         :return:        the scaling factor
         """
-        from appParsers.ParseGCode import convert_gcode_units, gcode_modal_state
+        from appParsers.ParseGCode import convert_comment_units, convert_gcode_units, gcode_modal_state
 
         if units.upper() == self.units.upper():
             return 1.0
@@ -3348,11 +3379,22 @@ class CNCjob(Geometry):
             self.app.log.error("Unsupported units: %s" % str(units))
             return 1.0
 
+        # the preprocessor of the job owns the rule of its text; one that is not loaded refuses the conversion
+        preprocessor = self._text_preprocessor()
+        convert_with = preprocessor.convert_text_units if preprocessor is not None else convert_gcode_units
+        convert_comments = preprocessor.convert_comment_units if preprocessor is not None else convert_comment_units
         coords_decimals, feed_decimals = self._gcode_text_precisions(exact)
+        new_decimals = None
+        # a text in device units does not use the decimals of the project: they stay as they are
+        device = preprocessor is not None and preprocessor.device_units
+        if exact and not device:
+            # no digit is lost: the target units get more decimals (or the ones the job had there before)
+            new_decimals, memory = self._units_decimals_for(units, coords_decimals, feed_decimals)
+            coords_decimals, feed_decimals = new_decimals
         # Stage every rewritten part: a later tool, snippet or saved edit can refuse the change.
         def convert_text(text, state=None):
-            return convert_gcode_units(text, factor, units, coords_decimals, feed_decimals, state=state,
-                                       expressions='refuse' if exact else 'keep')
+            return convert_with(text, factor, units, coords_decimals, feed_decimals, state=state,
+                                expressions='refuse' if exact else 'keep')
 
         attributes = {}
         tool_bodies = []
@@ -3360,28 +3402,49 @@ class CNCjob(Geometry):
         state = {}
         snippets_enabled = getattr(self, 'snippets_enabled', False)
 
+        old_units, target_units = str(self.units).upper(), units.upper()
+        text_memory = {}
+
+        def remember(key, text, new):
+            # a part that is still the text that the last change made goes back to the text it had, byte for byte
+            if exact:
+                known = self.units_text.get(key) or {}
+                if known.get(old_units) == text and target_units in known:
+                    new = known[target_units]
+                if new != text:
+                    text_memory[key] = {old_units: text, target_units: new}
+            return new
+
+        def convert_own_text(key, text, state):
+            # the text of the application and of the preprocessor: its program lines and its comment lines (a
+            # snippet or a saved source is the text of the user: its comments stay as they are)
+            new = convert_text(text, state)
+            if exact and not device:
+                new = convert_comments(new, factor, units, coords_decimals)
+            return remember(key, text, new)
+
         def convert_snippet(key, option):
             text = getattr(self, key, '')
             if not text and snippets_enabled:
                 text = self._app_option(option, '')
             if text:
                 # Disabled snippets are stored, but do not set any mode for the exported body.
-                attributes[key] = convert_text(text, state if snippets_enabled else None)
+                attributes[key] = remember(key, text, convert_text(text, state if snippets_enabled else None))
 
         start_code = getattr(self, 'gc_start', '')
         if isinstance(start_code, str) and start_code:
             if exact:
-                attributes['gc_start'] = convert_text(start_code, state)
+                attributes['gc_start'] = convert_own_text('gc_start', start_code, state)
             else:
                 state['units'], state['inverse'] = gcode_modal_state(start_code)
         if exact:
             convert_snippet('prepend_snippet', 'cncjob_prepend')
-        for v in self.tools.values():
+        for uid, v in self.tools.items():
             if isinstance(v.get('gcode'), str) and v['gcode']:
-                tool_bodies.append((v, convert_text(v['gcode'], state)))
+                tool_bodies.append((v, convert_own_text('tool:%s' % uid, v['gcode'], state)))
         # program_text() falls back to the job body when no tool supplies code.
         if exact and self.gcode and not any(tool.get('gcode') for tool in self.tools.values()):
-            attributes['gcode'] = convert_text(self.gcode, state)
+            attributes['gcode'] = convert_own_text('gcode', self.gcode, state)
         if exact:
             convert_snippet('append_snippet', 'cncjob_append')
 
@@ -3393,32 +3456,72 @@ class CNCjob(Geometry):
             for key in keys:
                 text = getattr(self, key, '')
                 if text:
-                    attributes[key] = convert_text(text)
+                    attributes[key] = remember(key, text, convert_text(text))
 
         self.units = units
         for key, text in attributes.items():
             setattr(self, key, text)
         for tool, text in tool_bodies:
             tool['gcode'] = text
+        self.units_text.update(text_memory)
+        if new_decimals is not None:
+            self.coords_decimals, self.fr_decimals = new_decimals
+            self.units_decimals = memory
 
         # the same dict can be in the list of the job and in the list of a tool: scale it once
+        matrix = affine_scale_matrix(factor, factor, (0, 0))
         unique = {}
         for parsed in [self.gcode_parsed] + [v.get('gcode_parsed') or [] for v in (self.tools or {}).values()]:
             for item in parsed or ():
                 unique[id(item)] = item
-        self._affine_gcode_parsed(list(unique.values()), affine_scale_matrix(factor, factor, (0, 0)))
+        self._affine_gcode_parsed(list(unique.values()), matrix)
+        # the geometry of the job is the same geometry scaled, not the tool path made again (a tool without a parsed
+        # path, as a drill tool, keeps its holes)
         for v in (self.tools or {}).values():
-            if v.get('gcode_parsed'):
-                v['solid_geometry'] = unary_union([geo['geom'] for geo in v['gcode_parsed']])
+            if v.get('solid_geometry') is not None:
+                v['solid_geometry'] = affine_geometry(v['solid_geometry'], matrix)
+        if self.solid_geometry is not None:
+            self.solid_geometry = affine_geometry(self.solid_geometry, matrix)
 
         for name in ('xy_toolchange', 'xy_end'):
             pos = _xy_pair(getattr(self, name, None))
             if pos:
                 setattr(self, name, [pos[0] * factor, pos[1] * factor])
 
-        self.create_geometry()
         self.file_units_factor = factor
         return factor
+
+    def _text_preprocessor(self):
+        """
+        The preprocessor of text_preprocessor_name(). None when the job names none (the standard rule of the text
+        applies). A name that is not loaded raises ValueError: the rule of its text is not known.
+        """
+        name = text_preprocessor_name(self)
+        if not name:
+            return None
+        if name not in self.app.preprocessors:
+            raise ValueError(_("The preprocessor '%s' of the job is not loaded: its G-code cannot be converted to "
+                               "other units.") % str(name))
+        return self.app.preprocessors[name]
+
+    def _units_decimals_for(self, units, coords, feed):
+        """
+        The decimals (coordinates, feed) of the text of the job in the new units, and the memory of them. Going to
+        inch needs 2 more digits than the metric text, going to metric 1 less; a job that returns to units that it had
+        before gets the decimals that it had there, so a round trip does not change the text.
+        """
+        # a copy: the memory is stored only when the conversion is done
+        memory = {key: list(value) for key, value in self.units_decimals.items() if value} \
+            if isinstance(self.units_decimals, dict) else {}
+        old = str(self.units).upper()
+        target = str(units).upper()
+        memory.setdefault(old, [coords, feed])
+        if target not in memory:
+            if target == 'IN':
+                memory[target] = [coords + 2, feed + 2]
+            else:
+                memory[target] = [max(coords - 1, 0), max(feed - 1, 0)]
+        return tuple(memory[target]), {'MM': memory.get('MM'), 'IN': memory.get('IN')}
 
     def convert_units_imported(self, units):
         """
@@ -4241,6 +4344,7 @@ class CNCjob(Geometry):
         # #########################################################################################################
         # Preprocessor
         p = self.pp_excellon
+        self.text_pp_name = self.pp_excellon_name
 
         # Depth parameters
         old_zcut = self.check_drill_cutz(tool_dict['tools_drill_cutz'])      # multidepth use this
@@ -4732,6 +4836,7 @@ class CNCjob(Geometry):
                 return 'fail'
         self.pp_geometry_name = tool_dict['tools_mill_ppname_g']
         self.pp_geometry = get_preprocessor(self.app, self.pp_geometry_name)
+        self.text_pp_name = self.pp_geometry_name
         # Depth parameters for the current tool must be loaded before validation.
         self.z_cut = float(tool_dict['tools_mill_cutz']) if tool_dict['tools_mill_cutz'] is not None else None
         # a laser cuts at one height: multi-depth does not apply (old data can still have it on)
@@ -5175,6 +5280,7 @@ class CNCjob(Geometry):
 
         # Pre-processor
         self.pp_excellon = get_preprocessor(self.app, self.pp_excellon_name)
+        self.text_pp_name = self.pp_excellon_name
         p = self.pp_excellon
 
         self.app.log.debug("Creating CNC Job from Excellon...")
@@ -5792,6 +5898,7 @@ class CNCjob(Geometry):
             from appCommon.solderpaste import generate_program
             self.gcode = ''
             self.gcode = generate_program(self, kwargs, is_first=is_first)
+            self.text_pp_name = self.pp_solderpaste_name
             return self.gcode
 
         # ## Index first and last points in paths
@@ -5831,6 +5938,7 @@ class CNCjob(Geometry):
         self.pp_solderpaste_name = kwargs['data']['tools_solderpaste_pp'] if kwargs['data']['tools_solderpaste_pp'] \
             else self._app_option('tools_solderpaste_pp')
         p = get_preprocessor(self.app, self.pp_solderpaste_name)
+        self.text_pp_name = self.pp_solderpaste_name
 
         # ## Flatten the geometry. Only linear elements (no polygons) remain.
         flat_geometry = self.flatten(kwargs['solid_geometry'], pathonly=True)

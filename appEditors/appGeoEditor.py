@@ -566,27 +566,11 @@ class AppGeoEditor(QtCore.QObject):
         blocked, so this editor's copy of the values is stale when it reopens. The entries hold the
         live values; the app options are the fallback when a headless editor has no widgets.
         """
-        from appHandlers.appUnits import snap_entry_text
+        from appHandlers.appUnits import sync_snap_grid
 
-        ui = self.app.ui
-        entries = {'global_gridx': getattr(ui, 'grid_gap_x_entry', None),
-                   'global_gridy': getattr(ui, 'grid_gap_y_entry', None),
-                   'global_snap_max': getattr(ui, 'snap_max_dist_entry', None)}
-        for key, entry in entries.items():
-            value = self.app.options.get(key)
-            try:
-                text_value = entry.text()
-                # A refreshed toolbar displays rounded inch values. Use the exact project
-                # value unless the user has entered a different spacing or snap distance.
-                if value is not None and text_value == snap_entry_text(value, self.app.options.get('units')):
-                    self.editor_options[key] = value
-                    continue
-                if ',' in text_value:
-                    text_value = text_value.replace(',', '.')
-                self.editor_options[key] = float(text_value)
-            except (AttributeError, TypeError, ValueError):
-                if value is not None:
-                    self.editor_options[key] = value
+        # A refreshed toolbar displays rounded inch values: the exact project value is used unless the user
+        # has entered a different spacing or snap distance.
+        sync_snap_grid(self.app, self.editor_options, from_entries=True)
 
     def grid_changed(self, goption, gentry):
         """

@@ -123,12 +123,13 @@ def parse_grbl_offsets(text):
     """
     Parse every offset record of the raw ``$#`` command answer.
 
-    :return: dict with the G54-G59 and G59.1-G59.3 offsets (tuples of 3 floats), plus 'G92'
-        (tuple of 3 floats, zero when absent) and 'TLO' (float or XYZ tuple of 3 floats,
-        scalar zero when absent).
+    :return: dict with the G54-G59 and G59.1-G59.3 offsets (tuples of 3 floats, or 4 with A), plus 'G92'
+        (tuple of 3 or 4 floats, zero when absent) and 'TLO' (float, or tuple of 3 or 4 floats,
+        scalar zero when absent). 'rotated' ({wcs: degrees}) only when a work coordinate system is turned.
     :raises ValueError: if an offset record is malformed, duplicated or nonfinite.
     """
     records = {}
+    rotated = {}
     for line in text.splitlines():
         # Recognize the record key even if its payload or closing bracket is
         # truncated. A malformed optional G92/TLO is not an absent zero offset.
@@ -139,8 +140,20 @@ def parse_grbl_offsets(text):
         key, val = m.group(1), m.group(2)
         if key in records or not val.startswith(':') or not val.endswith(']'):
             raise ValueError("Malformed or duplicate %s offset in $# output" % key)
-        parts = [p.strip() for p in val[1:-1].split(',')]
-        if len(parts) not in ((1, 3) if key == 'TLO' else (3, 4)):
+        val, _sep, angle = val[1:-1].partition(':')
+        if _sep:
+            # a grblHAL build with rotation adds ':<degrees>' after the values of a work coordinate system
+            # (grblHAL core report.c, ROTATION_ENABLE)
+            try:
+                angle = float(angle)
+            except ValueError as err:
+                raise ValueError("Invalid %s rotation in $# output" % key) from err
+            if key in ('G92', 'TLO') or not math.isfinite(angle):
+                raise ValueError("Invalid %s rotation in $# output" % key)
+            if angle != 0.0:
+                rotated[key] = angle
+        parts = [p.strip() for p in val.split(',')]
+        if len(parts) not in ((1, 3, 4) if key == 'TLO' else (3, 4)):
             raise ValueError("Invalid %s offset field count in $# output" % key)
         try:
             values = tuple(float(p) for p in parts)
@@ -152,7 +165,22 @@ def parse_grbl_offsets(text):
 
     records.setdefault('G92', (0.0, 0.0, 0.0))
     records.setdefault('TLO', 0.0)
+    if rotated:
+        records['rotated'] = rotated
     return records
+
+
+def check_wcs_not_rotated(records, wcs):
+    """
+    The position reports and the host calculations know no rotation of a work coordinate system.
+
+    :param records: the dict of parse_grbl_offsets()
+    :raises ValueError: if the controller turned the work coordinate system `wcs`
+    """
+    angle = records.get('rotated', {}).get(wcs)
+    if angle is not None:
+        raise ValueError("The controller turned %s by %g degrees. A turned work coordinate system is not "
+                         "supported here: set its rotation to 0" % (wcs, angle))
 
 
 def parse_grbl_work_offset(text, active_wcs='G54'):
@@ -185,6 +213,7 @@ def parse_grbl_work_offset(text, active_wcs='G54'):
     records = parse_grbl_offsets(text)
     if active_wcs not in records:
         raise ValueError("%s work offset not found in $# output" % active_wcs)
+    check_wcs_not_rotated(records, active_wcs)
     work_offset = records[active_wcs]
     g92 = records['G92']
     tlo = records['TLO']
@@ -298,7 +327,7 @@ def parse_grbl_status_report(line):
 
     :param line: 1 line of text.
     :return: dict with 'state' (str), and if they are in the report: 'substate' (str, for example the alarm
-        code), 'mpos' and 'wpos' (tuples of 3 floats, or 4 with the rotary A; a report with more axes is not accepted), 'wco'
+        code), 'mpos' and 'wpos' (tuples of 3 floats, or 4 with the rotary A; more axes are ignored), 'wco'
         (tuple of 3 or 4 floats), 'feed' and 'spindle' (floats), 'spindle_actual' (float, the measured RPM that
         grblHAL adds to FS), 'ov' (tuple of 3 ints: feed, rapid, spindle), 'buffer' (tuple of 2 ints: planner
         blocks, RX bytes available), 'line' (int), 'accessory' (str, for example 'SF': S = spindle CW,
@@ -319,17 +348,17 @@ def parse_grbl_status_report(line):
 
     def floats(value, count, rotary=False):
         parts = value.split(',')
-        # a position has 3 values, or 4 with the rotary A
-        if len(parts) != count and not (rotary and len(parts) == count + 1):
+        # a position has X, Y, Z and maybe A; a grblHAL with more axes sends more values: they are ignored
+        if len(parts) != count and not (rotary and len(parts) > count):
             raise ValueError(value)
         result = tuple(float(p) for p in parts)
         if not all(math.isfinite(v) for v in result):
             raise ValueError(value)
-        return result
+        return result[:count + 1] if rotary else result
 
-    try:
-        for field in fields[1:]:
-            key, _sep, value = field.partition(':')
+    for field in fields[1:]:
+        key, _sep, value = field.partition(':')
+        try:
             if key == 'MPos':
                 report['mpos'] = floats(value, 3, True)
             elif key == 'WPos':
@@ -368,16 +397,27 @@ def parse_grbl_status_report(line):
                 report['sd'] = value
             elif key == 'T':
                 report['tool'] = int(value)
-    except ValueError:
-        return None
+        except ValueError:
+            if key in ('MPos', 'WPos', 'WCO'):
+                return None     # a position is safety information: no guess
+            # 1 odd optional field (FS, F, Ov, Bf, Ln, T) is dropped; the state and the position stay
     return report
 
 
-def scale_position(position, scale):
+def scale_position(position, scale, a_linear=False):
     """
     Change a reported position into the job units: X, Y and Z are scaled, the rotary A (degrees) never.
+
+    :param a_linear: True: the A axis is linear ($376 bit 0 is off) and is scaled; None: not known, so an A value
+        that a scale would change is left out of the result.
     """
-    return tuple(value * scale for value in position[:3]) + tuple(position[3:])
+    rest = tuple(position[3:])
+    if rest and scale != 1.0:
+        if a_linear is None:
+            rest = ()
+        elif a_linear:
+            rest = tuple(value * scale for value in rest)
+    return tuple(value * scale for value in position[:3]) + rest
 
 
 def work_position(report, last_wco=None):

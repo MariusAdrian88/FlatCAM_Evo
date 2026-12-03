@@ -28,6 +28,7 @@ import builtins
 from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_probe_output,
     parse_grbl_active_wcs,
+    parse_grbl_offsets,
     parse_grbl_work_offset,
     grbl_reply_error,
     probe_timeout_s,
@@ -35,6 +36,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_setting,
     parse_grbl_status_state,
     parse_grbl_status_report,
+    parse_grbl_modal,
     work_position,
     grbl_modes_confirmed,
     parse_grbl_identity,
@@ -218,6 +220,17 @@ def _is_m0_only(line):
     return re.fullmatch(r'\s*(?:N\d+\s*)?M0{1,2}\s*', _code_of(line), re.IGNORECASE) is not None
 
 
+def write_all(port, data):
+    """
+    Write `data` to the port. A port that took only a part of it is an error: the controller holds half a command.
+
+    :raises serial.SerialException: on a partial write (and what the write of the port raises)
+    """
+    count = port.write(data)
+    if isinstance(count, int) and count < len(data):
+        raise serial.SerialException("Partial write: %d of %d bytes" % (count, len(data)))
+
+
 def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_MAX_LINE, check_mode=False,
                  on_progress=None, on_line=None, poll_status=False, poll_interval=0.2,
                  on_status=None, clock=time.monotonic, stall_timeout=30.0,
@@ -374,7 +387,12 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
             changing_tool = tool_change_ack and not check_mode and is_tool_change_line(lines[sent])
             if changing_tool and (in_flight or poll_pending or buf):
                 break  # retire every earlier acknowledgement before sending M6
-            data = (lines[sent] + '\n').encode('utf-8')
+            line = lines[sent]
+            if host_tool_change and check_mode:
+                # The host owns M6, not the controller parser. Validate every other word
+                # and keep one reply per source row, including a bare M6.
+                line = ' '.join(M6_WORD_RE.sub(' ', line).split()) or 'G4 P0'
+            data = (line + '\n').encode('utf-8')
             if used + len(data) > rx_size:
                 break
             # in Check mode the controller does not move and reports Check, never Idle: no gate
@@ -474,7 +492,13 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 position = report.get('mpos', report.get('wpos'))
                 state = report['state']
                 if state == 'Alarm':
+                    # no ALARM line came: the last reply line (an `ok`) is not the cause
+                    substate = report.get('substate')
+                    last_text = 'ALARM:%s' % substate if substate else 'Alarm'
                     return result('alarm')
+                if check_mode and state != 'Check':
+                    # the controller left the check mode: the next line would move the machine
+                    return result('error', last_text='The controller is not in check mode: %s.' % state)
                 if report.get('mpg') or ',' in report.get('sd', '') or report.get('sd') == 'Pending':
                     return result('error', last_text='External SD/MPG execution owns the controller.')
                 if state in ('Run', 'Jog', 'Home', 'Hold', 'Door', 'Tool'):
@@ -568,6 +592,10 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                         return result('error')
                     continue
                 if not in_flight:
+                    if lowered.startswith('error:') and not check_mode:
+                        # an error that belongs to no line of the job: the reply stream is out of step, the job stops
+                        errors.append((done, text))
+                        return result('error')
                     continue
                 index, size = in_flight.pop(0)
                 used -= size
@@ -641,6 +669,10 @@ class _GrblOperation:
         self.failed = False
         self.safety_generation = 0
         self.port = None
+        # the controller state that the prepared job depends on (a JobStart of the Sender), read again before the
+        # first job line; None: the job sets its modes itself
+        self.live_start = None
+        self.job_inputs = None
 
 
 class GrblClientMixin:
@@ -664,6 +696,8 @@ class GrblClientMixin:
         # serial session: 1 operation that reads GRBL replies at a time
         # not reentrant: _grbl_read_more_locked frees it for the read; GUI code runs after the lock is released
         self._grbl_op_lock = threading.Lock()
+        # A reset receive boundary must not overlap a blocking read from an old operation.
+        self._grbl_receive_lock = threading.RLock()
         self._grbl_op = None
         # None, 'needs_reset' or 'needs_home'; motion is blocked until it is None again
         self._grbl_recovery = None
@@ -831,15 +865,37 @@ class GrblClientMixin:
                 dialog.close()
             except RuntimeError:
                 pass  # the dialog was already deleted
+        port = None
+        sent = True
         with self._grbl_op_lock:
             op = self._grbl_op
+            recovery = self._grbl_recovery
             moving = (op is not None and op.motion) or self._grbl_stream_dirty
             if self._grbl_port_ready():
-                self._grbl_write_realtime_locked(b'!')
-                self._grbl_write_realtime_locked(b'\x18')
+                held = self._grbl_write_realtime_locked(b'!')
+                sent = self._grbl_write_realtime_locked(b'\x18') and held
+                port = self.grbl_ser_port
+            elif moving:
+                sent = False        # no port took the stop of this motion
+        # the 2 bytes must leave the output buffer before the close; a dead port must not hang the quit (0.5 s)
+        deadline = time.monotonic() + 0.5
+        try:
+            while port is not None and getattr(port, 'out_waiting', 0) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            left = getattr(port, 'out_waiting', 0)
+            if isinstance(left, int) and left:
+                sent = False        # the reset did not leave the output buffer
+        except (serial.SerialException, OSError) as err:
+            sent = False
+            self.app.log.error("ToolGcodeSender._grbl_shutdown() -> %s" % str(err))
         self._grbl_force_close()
         with self._grbl_op_lock:
-            self._grbl_recovery = 'needs_home' if moving else None
+            # a stop that nothing confirmed stays known through a second shutdown and a reconnect: only the
+            # startup banner and Home (or the reset that keeps the position) end it
+            if recovery == 'needs_reset' or not sent:
+                self._grbl_recovery = 'needs_reset'
+            else:
+                self._grbl_recovery = 'needs_home' if moving or recovery is not None else None
             self._grbl_stream_dirty = False
             self._grbl_reset_pending = False
             self._grbl_reply_pending = False
@@ -885,6 +941,10 @@ class GrblClientMixin:
             while self._grbl_op is busy and time.monotonic() < deadline:
                 time.sleep(0.005)
 
+        if motion and self._grbl_op is None and self._grbl_reported_busy(name):
+            # the report can be up to 1.5 s old: ask the controller before a refusal
+            self._grbl_refresh_state()
+
         with self._grbl_op_lock:
             if self._grbl_op is not None:
                 if not read_only:
@@ -910,12 +970,12 @@ class GrblClientMixin:
                 return None
             # an unsupported controller configuration (for example more than the X, Y and Z axes) takes no motion
             blocked = self.__dict__.get('_grbl_motion_blocked')
-            if motion and self._grbl_identity_pending:
-                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                    "Controller discovery is incomplete. Wait, or reconnect after the external job finishes."))
-                return None
             if motion and blocked:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % blocked)
+                return None
+            if motion and self._grbl_identity_pending and not (name == 'home' and allow_in_recovery):
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "Controller discovery is incomplete. Wait, or reconnect after the external job finishes."))
                 return None
             # a pendant that has taken the input stream would run our motion under its own control
             if motion and self.__dict__.get('_grbl_mpg_owned'):
@@ -925,6 +985,12 @@ class GrblClientMixin:
             if motion and self.__dict__.get('_grbl_sd_owned'):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "An SD job owns the controller. Finish or stop it at its source before sending motion."))
+                return None
+            # a report from before a reset, a stop or a failure (an older safety generation) is not the present state
+            # (GRBL queues a step jog in the Jog state: the state of the last report of a jog that ended is old for a
+            # moment. A continuous jog needs Idle: it ends with a cancel that would also cut the step jog in flight)
+            if motion and self._grbl_reported_busy(name):
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller is busy. Wait, or press Stop."))
                 return None
             if name == 'probe' and (self.__dict__.get('_grbl_caps') or {}).get('probe') is False:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller has no probe input. Probing is unavailable."))
@@ -936,6 +1002,38 @@ class GrblClientMixin:
         if name not in MONITOR_OPS:
             self.op_changed_sig.emit()
         return op
+
+    def _grbl_reported_busy(self, name):
+        """:return: True if the last report (of this safety generation) says that the machine is busy for `name`."""
+        busy_states = ('Run', 'Home', 'Tool') if name == 'jog' else ('Run', 'Jog', 'Home', 'Tool')
+        return self.__dict__.get('_controller_state') in busy_states and self.__dict__.get(
+            '_controller_state_generation', self._grbl_safety_generation) == self._grbl_safety_generation
+
+    def _grbl_refresh_state(self):
+        """
+        Ask the controller for its state now and wait for the answer (GUI thread, 0.7 s maximum; no operation holds
+        the port and the lock is free). The query runs in its own thread: a report that is read on this thread would
+        run the GUI slots under the lock. Without a valid answer the state of the last report stays.
+        """
+        answer = []
+
+        def task(op):
+            answer.append(parse_grbl_status_state(self._grbl_query_status(op, timeout=0.5, observe=True)))
+
+        def wait_monitor():
+            deadline = time.monotonic() + 0.7
+            while (op := self._grbl_op) is not None and op.name in MONITOR_OPS and time.monotonic() < deadline:
+                time.sleep(0.005)
+
+        wait_monitor()
+        generation = self._grbl_safety_generation
+        if self._grbl_op is not None or not self._grbl_start_op(STATUS_POLL, task, own_thread=True, read_only=True):
+            return
+        wait_monitor()
+        if answer and answer[0] is not None and generation == self._grbl_safety_generation:
+            self._controller_state = answer[0].split(':')[0]
+            self._controller_state_time = time.monotonic()
+            self._controller_state_generation = generation
 
     def _grbl_release(self, op):
         """Free the serial port after the operation `op` ended; close it if a disconnect waits."""
@@ -1010,15 +1108,22 @@ class GrblClientMixin:
             generation. An `ALARM:n` line, a new Alarm without a recovery, a reset banner and a port
             failure are handled as always.
         """
-        known_alarm_state = observe and self._grbl_recovery is not None
+        if op is not None and (self._grbl_op is not op or op.cancel.is_set() or op.failed):
+            return
+        discovering = ((status == 'handshake' or
+                        (op is not None and op.name in ('units', 'home') and self._grbl_identity_pending)) and
+                       not self._grbl_stream_dirty and not self._grbl_reset_pending)
+        if discovering and self._grbl_recovery is None and any(
+                parse_grbl_status_state(line) == 'Alarm' for line in (text or '').splitlines()):
+            # A stationary startup Alarm is discoverable, not proof of an interrupted move.
+            self._grbl_recovery = 'needs_home'
+        known_alarm_state = (observe and self._grbl_recovery is not None) or discovering
         alarm = any(line.lower().startswith('alarm:')
                     or (not known_alarm_state and parse_grbl_status_state(line) == 'Alarm')
                     for line in (text or '').splitlines())
         unexpected_reset = status != 'handshake' and any(
             is_controller_banner(line) for line in (text or '').splitlines())
         uncertain = status in ('timeout', 'port_error', 'probe_invalid')
-        if op is not None and (self._grbl_op is not op or op.cancel.is_set() or op.failed):
-            return
         if status == 'port_error':
             self._grbl_port_lost = True
         if alarm or unexpected_reset or status == 'probe_failed' or (uncertain and (op is None or op.motion)):
@@ -1037,6 +1142,14 @@ class GrblClientMixin:
                     except (serial.SerialException, OSError) as err:
                         self.app.log.error("ToolLevelling._grbl_failure_locked() -> %s" % str(err))
 
+    def _grbl_readline(self, op, port):
+        """One reader across the reset boundary; never acquire the operation lock here."""
+        with self._grbl_receive_lock:
+            if (op.cancel.is_set() or op.safety_generation != self._grbl_safety_generation or
+                    op.port is not port or self.grbl_ser_port is not port):
+                return b''
+            return port.readline()
+
     def _grbl_read_more_locked(self, op, port):
         """
         Buffer 1 more readline() of `port`; the operation lock is free during the read.
@@ -1049,7 +1162,7 @@ class GrblClientMixin:
         self._grbl_op_lock.release()
         try:
             try:
-                chunk = port.readline()
+                chunk = self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
                 error = err
             if not chunk:
@@ -1080,23 +1193,36 @@ class GrblClientMixin:
             self._grbl_rx_port = port
             self._grbl_rx_buffer = b''
             self._grbl_reply_pending = False
-        try:
-            waiting = port.in_waiting
-            if waiting:
-                self._grbl_rx_buffer += port.read(waiting)
-        except (serial.SerialException, OSError) as err:
-            self.app.log.error("ToolLevelling._grbl_prepare_locked() -> %s" % str(err))
-            self._grbl_failure_locked(op, 'port_error')
-            return '', 'port_error'
         partial_until = pending_until = None
+        reads_left = 1024
+        bytes_left = 65536
         while True:
+            try:
+                # socket:// reports readability (0/1), not the number of queued bytes.
+                # Refuse the write if the peer never goes quiet or makes no progress.
+                while (waiting := port.in_waiting):
+                    if not reads_left or waiting > bytes_left:
+                        self._grbl_failure_locked(op, 'timeout')
+                        return '', 'timeout'
+                    chunk = port.read(waiting)
+                    if not chunk:
+                        self._grbl_failure_locked(op, 'timeout')
+                        return '', 'timeout'
+                    self._grbl_rx_buffer += chunk
+                    reads_left -= 1
+                    bytes_left -= len(chunk)
+            except (serial.SerialException, OSError) as err:
+                self.app.log.error("ToolLevelling._grbl_prepare_locked() -> %s" % str(err))
+                self._grbl_failure_locked(op, 'port_error')
+                return '', 'port_error'
             lines = self._grbl_rx_buffer.split(b'\n')
             self._grbl_rx_buffer = lines.pop()
             text = '\n'.join(line.decode('utf-8', errors='replace').strip() for line in lines)
             # a drained status report is a report: ownership and the GUI know it before any write guard runs
             for line in text.splitlines():
                 if line.startswith('<'):
-                    self._grbl_publish_status(line, op)
+                    if self._grbl_publish_status(line, op) is not None:
+                        self._grbl_drained_status = line
             self._grbl_failure_locked(op, 'error', text, observe=observe)
             if op.failed:
                 return text, 'error'
@@ -1148,7 +1274,8 @@ class GrblClientMixin:
                     return False
                 if state == 'Idle':
                     return True
-                if state not in ('Run', 'Jog', 'Hold', 'Door', 'Home'):
+                # Tool (grblHAL M6) waits for the operator's cycle start, as Hold and Door do; Stop ends any wait
+                if state not in ('Run', 'Jog', 'Hold', 'Door', 'Home', 'Tool'):
                     self._grbl_failure_locked(op, 'probe_invalid')
                     return False
             time.sleep(0.05)
@@ -1175,7 +1302,7 @@ class GrblClientMixin:
         if self.__dict__.get('_simulation') is not None or not self._grbl_port_ready():
             return False
         try:
-            self.grbl_ser_port.write(self._grbl_realtime_byte(data))
+            write_all(self.grbl_ser_port, self._grbl_realtime_byte(data))
         except (serial.SerialException, OSError) as err:
             self.app.log.error("ToolLevelling._grbl_write_realtime_locked() -> %s" % str(err))
             return False
@@ -1219,6 +1346,18 @@ class GrblClientMixin:
         if (self.__dict__.get('_grbl_caps') or {}).get('probe') is False and re.search(
                 r'G\s*38\.[2345](?!\d)', cmd, re.IGNORECASE):
             return _("The controller has no probe input. Probing is unavailable."), 'error'
+        # grblHAL protocol.c "Block if error is active": after an error it refuses each G-code line until an empty line
+        # or a $ line. A new operation starts clean; the lines that follow in the failed operation stay refused.
+        failed_op = self.__dict__.get('_grbl_error_op')
+        if cmd and failed_op is not None and failed_op is not op:
+            # a controller in Hold takes no line: the mark stays for the next line
+            held = self.__dict__.get('_controller_state') in ('Hold', 'Door', 'Tool')
+            if cmd and not cmd.startswith('$') and self.__dict__.get('_grbl_grblhal') and not held:
+                text, status = self._grbl_transact(op, '', timeout=min(timeout, 5.0), echo=False)
+                if status != 'ok':
+                    return text, status
+            if not held or cmd.startswith('$'):
+                self._grbl_error_op = None
         with self._grbl_op_lock:
             if not self._grbl_active_locked(op) or self._grbl_reset_pending:
                 return '', 'cancelled'
@@ -1234,7 +1373,7 @@ class GrblClientMixin:
             try:
                 self._grbl_reply_pending = True
                 self._grbl_stale_notified = False
-                port.write((cmd + '\n').encode('utf-8'))
+                write_all(port, (cmd + '\n').encode('utf-8'))
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolLevelling._grbl_transact() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
@@ -1257,7 +1396,7 @@ class GrblClientMixin:
                         self._grbl_failure_locked(op, 'port_error')
                         return '\n'.join(decoded_lines), 'port_error'
             try:
-                chunk = b'' if b'\n' in self._grbl_rx_buffer else port.readline()
+                chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolLevelling._grbl_transact() -> %s" % str(err))
                 with self._grbl_op_lock:
@@ -1295,6 +1434,7 @@ class GrblClientMixin:
                         return '\n'.join(decoded_lines), 'ok'
                     if lowered.startswith('error:'):
                         self._grbl_reply_pending = False
+                        self._grbl_error_op = op
                         return '\n'.join(decoded_lines), 'error'
 
         with self._grbl_op_lock:
@@ -1328,9 +1468,9 @@ class GrblClientMixin:
             if status is not None:
                 return None
             try:
-                port.write(self._grbl_realtime_byte(b'?'))
-                if self._grbl_identity_pending:
-                    port.write(b'\x80')
+                write_all(port, self._grbl_realtime_byte(b'?'))
+                if self._grbl_identity_pending and not callable(getattr(port, 'prepare_program', None)):
+                    write_all(port, b'\x80')
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolLevelling._grbl_query_status() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
@@ -1342,7 +1482,7 @@ class GrblClientMixin:
                 if not self._grbl_active_locked(op, port):
                     return None
             try:
-                chunk = b'' if b'\n' in self._grbl_rx_buffer else port.readline()
+                chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError):
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
@@ -1354,6 +1494,7 @@ class GrblClientMixin:
                 complete = self._grbl_rx_buffer.rsplit(b'\n', 1)[0] if b'\n' in self._grbl_rx_buffer else b''
                 text = complete.decode('utf-8', errors='replace')
                 self._grbl_failure_locked(op, 'error', text, observe=observe)
+                answer = None
                 while b'\n' in self._grbl_rx_buffer:
                     raw_line, self._grbl_rx_buffer = self._grbl_rx_buffer.split(b'\n', 1)
                     line = raw_line.decode('utf-8', errors='replace').strip()
@@ -1375,10 +1516,17 @@ class GrblClientMixin:
                         if state is None:
                             self._grbl_failure_locked(op, 'probe_invalid')
                             return None
-                        text, status = self._grbl_prepare_locked(op, port, observe=observe)
-                        if status is not None and state != 'Alarm':
-                            return None
-                        return line
+                        answer = line
+                        break
+                if answer is not None:
+                    # the newest report is the state: reports that came with the first one, or after it, replace it
+                    self._grbl_drained_status = None
+                    text, status = self._grbl_prepare_locked(op, port, observe=observe)
+                    if status is not None and parse_grbl_status_state(answer) != 'Alarm':
+                        return None
+                    if op.motion and (self.__dict__.get('_grbl_mpg_owned') or self._grbl_sd_owned):
+                        return None
+                    return self._grbl_drained_status or answer
                 if op.failed:
                     return None
         with self._grbl_op_lock:
@@ -1403,7 +1551,7 @@ class GrblClientMixin:
                         or op.safety_generation != self._grbl_safety_generation):
                     return False
             try:
-                chunk = b'' if b'\n' in self._grbl_rx_buffer else port.readline()
+                chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolLevelling._grbl_confirm_reset() -> %s" % str(err))
                 with self._grbl_op_lock:
@@ -1423,7 +1571,7 @@ class GrblClientMixin:
                         self._grbl_reset_pending = False
                         self._grbl_stream_dirty = False
                         self._grbl_recovery = 'needs_home'
-                        text, status = self._grbl_prepare_locked(op, port)
+                        text, status = self._grbl_prepare_locked(op, port, observe=True)
                         return status is None
                     # Pre-banner ok/error/ALARM/MSG lines belong to the previous controller epoch
                     # (GRBL 1.1 prints ALARM:3 before the banner when the reset hits a moving machine).
@@ -1452,7 +1600,7 @@ class GrblClientMixin:
         if op.failed:
             return True
         try:
-            op.port.write(self._grbl_realtime_byte(b'!'))
+            write_all(op.port, self._grbl_realtime_byte(b'!'))
         except (serial.SerialException, OSError) as err:
             self.app.log.error("ToolGcodeSender._grbl_abort_stream_locked() -> %s" % str(err))
         self._grbl_recovery = 'needs_reset'
@@ -1504,7 +1652,7 @@ class GrblClientMixin:
                 return None
             port = self.grbl_ser_port
             try:
-                port.write(self._grbl_realtime_byte(b'?'))
+                write_all(port, self._grbl_realtime_byte(b'?'))
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolGcodeSender._grbl_post_reset_state() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
@@ -1516,7 +1664,7 @@ class GrblClientMixin:
                 if not self._grbl_active_locked(op, port):
                     return None
             try:
-                chunk = b'' if b'\n' in self._grbl_rx_buffer else port.readline()
+                chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolGcodeSender._grbl_post_reset_state() -> %s" % str(err))
                 with self._grbl_op_lock:
@@ -1533,6 +1681,8 @@ class GrblClientMixin:
                         self._grbl_failure_locked(op, 'error', line)
                         return None
                     if line.startswith('<'):
+                        # the GUI learns the state after the reset (not a failure check: Alarm is expected)
+                        self._grbl_publish_status(line, op)
                         return parse_grbl_status_state(line)
                     # '[MSG:...]' and 'ok' lines are ignored
 
@@ -1562,7 +1712,7 @@ class GrblClientMixin:
             self._grbl_recovery = 'needs_reset'
             self._grbl_reply_pending = False
             try:
-                port.write(b'$C\n')
+                write_all(port, b'$C\n')
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolGcodeSender._grbl_exit_check_mode() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
@@ -2089,7 +2239,11 @@ class GrblClientMixin:
                     "GRBL is not in the units of the height map, or not in G90/G94. "
                     "The levelled job was not started.")}
             active_wcs = parse_grbl_active_wcs(gc_text)
-            offset = parse_grbl_work_offset(step('$#'), active_wcs)
+            offset_text = step('$#')
+            offset = parse_grbl_work_offset(offset_text, active_wcs)
+            # The combined work offset permits an absent TLO; restart needs an actual record.
+            tlo = (parse_grbl_offsets(offset_text)['TLO']
+                   if any(line.strip().startswith('[TLO:') for line in offset_text.splitlines()) else None)
             state = parse_grbl_status_state(self._grbl_query_status(op))
         except _GrblProbeAbort as abort:
             if abort.status == 'cancelled' or op.cancel.is_set():
@@ -2102,7 +2256,9 @@ class GrblClientMixin:
             return {'error': _("The Start was stopped."), 'cancelled': True}
         if state != 'Idle':
             return {'error': '%s: %s.' % (_("GRBL must be Idle to start the job. State"), state or _("no answer"))}
-        return {'frame': (active_wcs, offset, report_setting == 1.0)}
+        modal = parse_grbl_modal(gc_text)
+        return {'frame': (active_wcs, offset, report_setting == 1.0), 'tlo': tlo,
+                'modes': (modal['plane'], modal['motion_mode'])}
 
     def _al_check_probe_reply(self, command, text, expected_key, points, tol, offset, scale):
         """

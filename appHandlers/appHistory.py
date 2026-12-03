@@ -1008,6 +1008,8 @@ class HistoryManager:
             raise HistoryError(_("The object could not be made again."))
 
     def rename(self, obj, name):
+        if self.app.object_ops.sender_job_uses([obj]):
+            raise HistoryError(_("A job of this object is running. Wait until it ends, or stop it first."))
         for other in self.collection.get_list():
             if other is not obj and other.obj_options.get('name') == name:
                 raise HistoryError(_("Another object has this name") + ": " + name)

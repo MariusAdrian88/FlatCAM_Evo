@@ -134,8 +134,9 @@ def test_alternating_colors_make_one_layer_per_color():
     assert area(blue) == pytest.approx(400 - 15 * 10, abs=1e-6)
 
 
-def test_gerber_export_roundtrip_keeps_holes_and_islands():
+def test_gerber_export_roundtrip_keeps_holes_and_islands(monkeypatch):
     from appObjects.GerberObject import GerberObject
+    from appParsers import gerber_export_plan
     from appParsers.ParseGerber import Gerber
     from test_gerber_parser import MockApp
 
@@ -149,7 +150,16 @@ def test_gerber_export_roundtrip_keeps_holes_and_islands():
     tool.layer_rendering_as_gerber('test.pdf', data[1], 1)
     expected = unary_union(rendered[-1].solid_geometry)
 
+    # the records of a PDF layer are its solid_geometry: the export does not compose and compare them (slow on a
+    # real board), and writes the same text as the compare would
+    composed = []
+    real_compose = gerber_export_plan.compose
+    monkeypatch.setattr(gerber_export_plan, 'compose', lambda images: composed.append(1) or real_compose(images))
     body = GerberObject.export_gerber(rendered[-1], 4, 6)
+    assert not composed
+    monkeypatch.setattr(gerber_export_plan, '_records_are_target', lambda images, target: False)
+    assert GerberObject.export_gerber(rendered[-1], 4, 6) == body
+    assert composed
     text = '%FSLAX46Y46*%\n%MOMM*%\nG01*\n%LPD*%\n' + body + 'M02*\n'
     parser = Gerber(MockApp())
     parser.parse_lines(text.splitlines())

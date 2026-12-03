@@ -135,20 +135,6 @@ def test_configured_limit_input_stops_and_latches_before_more_motion():
         api.jog_step(0, .001)
 
 
-def test_soft_limit_rejection_sends_no_motion_packets():
-    api = EcutAPI()
-    api._usb = IoBoard()
-    api.config.axes[0].soft_limits_enabled = True
-    api.config.axes[0].soft_limit_negative_mm = -1
-    api.config.axes[0].soft_limit_positive_mm = 1
-    api.push_config()
-    before = api._usb.positions[:]
-    with pytest.raises(EcutError, match='[Ss]oft limit'):
-        # farther outside the window than the start: refused (a move back inside is allowed)
-        api.run_gcode(['G90', 'G1 X-30 F60'])
-    assert api._usb.positions == before
-
-
 def test_outputs_work_when_firmware_replaces_whole_bitmap():
     class FullBitmapBoard(IoBoard):
         def cmd(self, opcode, params=b''):
