@@ -35,7 +35,7 @@ def union(parsed, layer):
 
 
 @lru_cache(maxsize=None)
-def gerber(member):
+def gerber(member, film=GERBERS):
     """The geometry (mm) of one Gerber file of EasyEDA Pro, read with the Gerber parser of the application."""
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     from appParsers.ParseGerber import Gerber
@@ -47,17 +47,17 @@ def gerber(member):
     app.defaults = app.options
     import tempfile
     with tempfile.TemporaryDirectory() as folder:
-        with zipfile.ZipFile(GERBERS) as archive:
+        with zipfile.ZipFile(film) as archive:
             archive.extract(member, folder)
-        film = Gerber(app, steps_per_circle=64)
-        assert film.parse_file(os.path.join(folder, member)) != 'fail'
-        geometry = film.solid_geometry
+        parsed = Gerber(app, steps_per_circle=64)
+        assert parsed.parse_file(os.path.join(folder, member)) != 'fail'
+        geometry = parsed.solid_geometry
         return unary_union(geometry) if isinstance(geometry, list) else geometry
 
 
-def drill_file(member):
+def drill_file(member, film=GERBERS):
     """{tool diameter: [drills, slots]} of an Excellon file of EasyEDA Pro."""
-    with zipfile.ZipFile(GERBERS) as archive:
+    with zipfile.ZipFile(film) as archive:
         text = archive.read(member).decode('ascii', 'ignore')
     sizes = dict((int(number), round(float(size), 3)) for number, size in re.findall(r'^T(\d+)C([\d.]+)', text, re.M))
     result, tool = {}, None
@@ -99,13 +99,28 @@ def test_v3_layers_match_the_gerbers(layer, member, limit):
 
 
 @pytest.mark.boards
-def test_v3_drills_match_the_gerbers():
+def test_v3_drills_match_the_gerbers(tmp_path):
     parsed = real()
     assert drills(parsed, 'PTH_Through', 'PTH_Through_Via') == drill_file('Drill_PTH_Through.DRL')
     assert drills(parsed, 'PTH_Through_Via') == drill_file('Drill_PTH_Through_Via.DRL')
     assert drills(parsed, 'NPTH_Through') == drill_file('Drill_NPTH_Through.DRL')     # fills on the multi-layer
     assert real().drill_groups['PTH_Through']
     assert any(tool['slots'] for tool in parsed.drill_groups['PTH_Through'].values())
+    # a V2 project (OpenEMG AFE-30P, MIT): 38 of its 118 footprints are stored inside the .epcb, the others in FOOTPRINT/
+    from appParsers.ParseEasyEDAPro import EasyEDAProParseError
+    film = FIXTURES / 'OpenEMG-AFE-30P-Gerber.zip'
+    v2 = parser().parse_file(FIXTURES / 'OpenEMG-AFE-30P.epro')
+    assert v2.version == 'V2'
+    assert drills(v2, 'PTH_Through', 'PTH_Through_Via') == drill_file('Drill_PTH_Through.DRL', film)
+    for layer, member in (('Top Layer', 'Gerber_TopLayer.GTL'), ('Bottom Layer', 'Gerber_BottomLayer.GBL')):
+        reference = gerber(member, film)
+        assert union(v2, layer).symmetric_difference(reference).area < 0.002 * reference.area
+    # the bare PCB document keeps the 80 library footprints out of reach: refused by name, not guessed
+    with zipfile.ZipFile(FIXTURES / 'OpenEMG-AFE-30P.epro') as archive:
+        member = next(name for name in archive.namelist() if name.startswith('PCB/') and name.endswith('.epcb'))
+        (tmp_path / 'AFE-30P.epcb').write_bytes(archive.read(member))
+    with pytest.raises(EasyEDAProParseError, match='no footprint in the file'):
+        parser().parse_file(tmp_path / 'AFE-30P.epcb')
 
 
 @pytest.mark.boards

@@ -243,6 +243,7 @@ class _Doc:
         self.recs = {}             # type -> [dict]
         self.title = ''
         self.version = ''
+        self.embedded = []         # footprint documents stored inside this PCB document
 
     def add(self, kind, record):
         self.recs.setdefault(kind, []).append(record)
@@ -345,7 +346,11 @@ def _v2_record(name, a):
 
 
 def _read_v2(text, label, wanted=KEPT):
-    """A V2 document (``["TYPE", ...]`` per line) -> _Doc."""
+    """A V2 document (``["TYPE", ...]`` per line) -> _Doc.
+
+    A file may hold several documents, each starting at a DOCTYPE line (a PCB with its footprints inside): the PCB is
+    returned, the other documents are in its ``embedded`` list, found by their HEAD uuid."""
+    docs = []
     doc = _Doc()
     count = 0
     first = True
@@ -362,16 +367,28 @@ def _read_v2(text, label, wanted=KEPT):
             raise EasyEDAProParseError('EasyEDA Pro: line %d of the %s is too long' % (number, label))
         match = re.match(r'\[\s*"([A-Z_0-9]{1,24})"', line)
         name = match.group(1) if match else ''
-        if first:
-            first = False
-            if name != 'DOCTYPE':
+        if first or name == 'DOCTYPE':
+            if first and name != 'DOCTYPE':
                 raise EasyEDAProParseError('EasyEDA Pro: the %s does not start with DOCTYPE' % label)
             try:
                 head = json.loads(line)
             except (ValueError, RecursionError):
                 raise EasyEDAProParseError('EasyEDA Pro: the %s header is not valid JSON' % label) from None
+            if not first:
+                docs.append(doc)
+                doc = _Doc()
+            first = False
             doc.doc_type = _text(_at(head, 1))
             doc.version = _text(_at(head, 2))
+            continue
+        if name == 'HEAD' and 'uuid' in line:
+            try:
+                head = json.loads(line)
+            except (ValueError, RecursionError):
+                raise EasyEDAProParseError('EasyEDA Pro: line %d of the %s is not valid JSON' % (number, label)) from None
+            if isinstance(_at(head, 1), dict):
+                doc.uuid = _text(head[1].get('uuid'))
+                doc.title = _text(head[1].get('title'))
             continue
         if name not in wanted:
             if name and name not in HARMLESS:
@@ -388,11 +405,15 @@ def _read_v2(text, label, wanted=KEPT):
             doc.add(name, record)
     if first:
         raise EasyEDAProParseError('EasyEDA Pro: the %s is empty' % label)
-    if doc.doc_type not in ('PCB', 'FOOTPRINT', 'POURED'):
-        raise EasyEDAProParseError('EasyEDA Pro: the %s is a %s document, not a PCB' % (label, doc.doc_type[:20] or 'unknown'))
-    if doc.version and not re.match(r'^1(\.|$)', doc.version):
-        raise EasyEDAProParseError('EasyEDA Pro: PCB format version %s is not supported' % doc.version[:12])
-    return doc
+    docs.append(doc)
+    for item in docs:
+        if item.doc_type not in ('PCB', 'FOOTPRINT', 'POURED'):
+            raise EasyEDAProParseError('EasyEDA Pro: the %s is a %s document, not a PCB' % (label, item.doc_type[:20] or 'unknown'))
+        if item.version and not re.match(r'^1(\.|$)', item.version):
+            raise EasyEDAProParseError('EasyEDA Pro: PCB format version %s is not supported' % item.version[:12])
+    main = next((item for item in docs if item.doc_type == 'PCB'), docs[0])
+    main.embedded = [item for item in docs if item is not main and item.doc_type == 'FOOTPRINT' and item.uuid]
+    return main
 
 
 def _read_v3(text, label):
@@ -514,11 +535,12 @@ class _Project:
             if head.startswith('{') and '"DOCHEAD"' in head[:200]:
                 self.v3 = True
                 self._add_v3(_read_v3(text, 'document'))
-            elif re.match(r'\[\s*"DOCTYPE"\s*,\s*"PCB"', head):
-                doc = _read_v2(text, 'PCB document')
-                self.pcbs['pcb'] = ('', doc)
             elif re.match(r'\[\s*"DOCTYPE"', head):
-                raise EasyEDAProParseError('EasyEDA Pro: the document is not a PCB')
+                doc = _read_v2(text, 'PCB document')
+                if doc.doc_type != 'PCB':
+                    raise EasyEDAProParseError('EasyEDA Pro: the document is not a PCB')
+                self._embed(doc)
+                self.pcbs['pcb'] = ('', doc)
             else:
                 raise EasyEDAProParseError('EasyEDA Pro: the file is not an EasyEDA Pro document')
             return
@@ -584,6 +606,7 @@ class _Project:
             doc = _read_v2(data.decode('utf-8-sig'), 'PCB document %s' % uuid[:12])
             if doc.doc_type != 'PCB':
                 continue
+            self._embed(doc)
             self._attach_pours(doc, uuid)
             if doc.content():
                 self.pcbs[uuid] = (titles.get(uuid.lower(), ''), doc)
@@ -592,6 +615,11 @@ class _Project:
         for key in [k for k in self.pcbs if k.startswith('~')]:
             if any(not k.startswith('~') for k in self.pcbs):
                 del self.pcbs[key]
+
+    def _embed(self, doc):
+        """The footprints that a V2 PCB document carries inside itself."""
+        for foot in doc.embedded:
+            self.footprints.setdefault(foot.uuid, foot)
 
     @staticmethod
     def _base(name):
