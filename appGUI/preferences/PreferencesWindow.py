@@ -23,6 +23,19 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
+PLUGIN_FORMS = ('plugin_pref_form', 'plugin_eng_pref_form', 'plugin2_pref_form')
+OBJECT_FORMS = {'gerber': 'gerber_pref_form', 'excellon': 'excellon_pref_form', 'geometry': 'geo_pref_form',
+                'cncjob': 'cncjob_pref_form'}
+# plugins whose name differs from the name of their page
+PLUGIN_PAGE_ALIASES = {
+    _("Panelize PCB"): _("Panelize"),
+    _("Panelization"): _("Panelize"),
+    _("Transformation"): _("Transform"),
+    _("Find Optimal"): _("Optimal"),
+    _("Extract"): _("Extract Drills"),
+}
+
+
 def _sections():
     """
     The tree of the window: (section name, [(section form attribute of MainGUI, group attribute, page name)]).
@@ -275,6 +288,7 @@ class PreferencesPage:
         self.name = name
         self.group = group
         self.item = item
+        self.form_name = None   # the section form of MainGUI that holds the group (set by the window)
         self.widget = None      # the scroll area, built by build()
         self.content = None     # the _PageContent in the scroll area
         self._rows = None
@@ -452,6 +466,7 @@ class PreferencesWindow(QtWidgets.QWidget):
                 if group is None:
                     continue
                 page = PreferencesPage(self, section, name or group.title(), group, None)
+                page.form_name = form_name
                 page.item = QtWidgets.QTreeWidgetItem([page.name, ''])
                 page.item.setData(0, Qt.ItemDataRole.UserRole, len(self.pages))
                 section_item.addChild(page.item)
@@ -620,6 +635,24 @@ class PreferencesWindow(QtWidgets.QWidget):
         if self.tree.currentItem() is not page.item:
             self.tree.setCurrentItem(page.item)
         page.item.parent().setExpanded(True)
+
+    def show_plugin_page(self, plugin_name):
+        """Show the page of the Plugins section that belongs to the plugin; False if the plugin has no page."""
+        name = PLUGIN_PAGE_ALIASES.get(plugin_name, plugin_name).casefold()
+        for page in self.pages:
+            if page.form_name in PLUGIN_FORMS and page.name.casefold() == name:
+                self.show_page(page)
+                return True
+        return False
+
+    def show_object_section(self, kind):
+        """Show the first page of the section of an object kind ('gerber', 'excellon', 'geometry', 'cncjob')."""
+        form_name = OBJECT_FORMS.get(kind)
+        for page in self.pages:
+            if page.form_name == form_name:
+                self.show_page(page)
+                return True
+        return False
 
     def _on_current_item_changed(self, item, _previous):
         if item is None:

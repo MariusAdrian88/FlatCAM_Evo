@@ -60,6 +60,8 @@ def connected_sender(continuous=True):
     console = GrblConsole(tool)
     dock.setWidget(console)
     console.set_jog_block(tool.ui.jog_page)
+    tool.view3d = MagicMock()
+    tool.view3d.jog_pad_visible.return_value = True     # the pad is a Plot 3D section: shown
     dock.isActiveWindow = lambda: tool.isActiveWindow()
     dock.show()
     return tool, port

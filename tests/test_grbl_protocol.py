@@ -757,6 +757,26 @@ def run(port, lines, **kwargs):
 
 
 class TestStream(unittest.TestCase):
+    def test_running_spindle_request_keeps_reply_order_and_source_progress(self):
+        port = FakeStreamPort(rx_size=24)
+        pending = []
+        progress = []
+        original_read = port.readline
+
+        def read():
+            if not pending and port.count == 0:
+                pending.append('M3 S9000')
+            return original_read()
+
+        lines = ['G1 X1 F100', 'G1 X2 F100', 'S12000', 'M5']
+        result = stream_lines(lines, port.write, read, rx_size=24,
+                              spindle_command=lambda: pending.pop(0) if pending else None,
+                              on_progress=lambda done, total: progress.append((done, total)))
+        self.assertEqual(result['status'], 'finished')
+        self.assertEqual(result['done'], len(lines))
+        self.assertEqual(progress, [(i, len(lines)) for i in range(1, len(lines) + 1)])
+        self.assertEqual(port.written, [b'G1 X1 F100\n', b'G1 X2 F100\n', b'M3 S9000\n', b'S12000\n', b'M5\n'])
+
     def test_check_host_m6_validates_remaining_words_but_native_m6_is_unchanged(self):
         for host in (True, False):
             with self.subTest(host=host):

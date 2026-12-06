@@ -181,6 +181,8 @@ class ToolChangeMeasurement:
             'offset_x': float(offset_xy[0]),
             'offset_y': float(offset_xy[1]),
             'wcs': str(wcs),
+            'session': session,
+            'units': str(units),
         }
         self.measurement = None
         self.session = session
@@ -213,8 +215,9 @@ class ToolChangeMeasurement:
         return True
 
     def _stale_reason(self, session, units, settings):
-        if session != self.session or units != self.units:
-            return 'stale_reference'
+        for record in (self.reference, self.measurement):
+            if record is not None and (session != record['session'] or str(units) != record['units']):
+                return 'stale_reference'
         if settings is None or settings.signature() != self._settings_key:
             return 'settings_changed'
         return None

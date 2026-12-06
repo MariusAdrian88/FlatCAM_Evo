@@ -1160,7 +1160,7 @@ def test_start_profile_outcomes(outcome):
         tool._on_job_prepared(prepared[0])
     assert [c for c in fake.commands() if c.startswith('G')] == []
     assert tool._grbl_op is None
-    assert tool.ui.start_button.setDisabled.call_args_list[-1].args[0] is False
+    assert tool.action_allowed('start') is None
     messages = ' '.join(str(call) for call in tool.app.inform.emit.call_args_list)
     if outcome == 'warning_declined':
         tool._confirm_profile_stream.assert_called_once()

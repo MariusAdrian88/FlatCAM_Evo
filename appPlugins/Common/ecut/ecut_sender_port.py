@@ -235,6 +235,15 @@ class EcutSenderPort:
                     'homed_axes': list(self._api.homed_axes),
                     'logical_inputs': self._api.logical_inputs}
 
+    def request_spindle(self, command):
+        """Queue a spindle-only operator command; only the board worker may apply it."""
+        with self._condition:
+            self._require_open()
+            if len(self._controls) >= self.MAX_CONTROLS:
+                raise serial.SerialTimeoutException('E-Cut control queue is full')
+            self._controls.append(('spindle', (self._epoch, command)))
+            self._condition.notify_all()
+
     def available_overrides(self):
         """The overrides that the worker accepts now: a set of 'feed', 'rapid', 'spindle' and 'coolant' (for the UI).
 
@@ -769,6 +778,7 @@ class EcutSenderPort:
         if self._servicing:
             return
         self._servicing = True
+        deferred = []
         try:
             while True:
                 if self._stop_wait and self._api.stop_completed:
@@ -795,6 +805,17 @@ class EcutSenderPort:
                 try:
                     if kind == 'wake':
                         self._emit([self.BANNER])
+                    elif kind == 'spindle':
+                        epoch, command = value
+                        if epoch != self._epoch:
+                            continue
+                        if (getattr(self._api, '_spindle_action_active', False) or
+                                ((self._prepare_request is not None or self._prepared_job is not None)
+                                 and not self._engine._program_running)):
+                            # Do not change the prepared start snapshot before execute_program validates it.
+                            deferred.append((kind, value))
+                            continue
+                        self._engine.manual_spindle(command)
                     elif kind == 'tool':
                         tool, token = value
                         with self._condition:
@@ -854,6 +875,10 @@ class EcutSenderPort:
                     self._emit(['[MSG:E-Cut real-time command refused (error %d): %s]' % (error.code, error)])
                 self._snapshot()
         finally:
+            with self._condition:
+                for kind, value in reversed(deferred):
+                    if value[0] == self._epoch and not self._closing:
+                        self._controls.appendleft((kind, value))
             self._servicing = False
 
     def _initialize(self):

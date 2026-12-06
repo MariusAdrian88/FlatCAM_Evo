@@ -951,6 +951,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         try:
             self._overlay.clear(update=True)
             self._overlay.redraw()
+            self._overlay.enabled = False   # detaches the collection from the canvas scene
         except Exception as exc:
             log.debug("SenderRegistrationUI.clear_preview() --> %s" % str(exc))
         finally:

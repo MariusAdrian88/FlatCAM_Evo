@@ -493,11 +493,11 @@ class TestProgressCoalescing(unittest.TestCase):
         tool._progress_latest = (1, 2)
         tool._progress_shown = None
         tool._flush_stream_ui()
-        self.assertEqual(tool.ui.time_label.setText.call_args.args[0], '00:00:01  /  ≈ 00:01:30 left')
+        self.assertEqual(tool.ui.time_label.setText.call_args.args[0], 'Elapsed: 00:00:01\nEstimated remaining: ≈ 00:01:30')
         now[0] = 11000          # 10 s later, the feed override at 50 %: no new line was acknowledged
         tool._feed_override_pct = 50
         tool._flush_stream_ui()
-        self.assertEqual(tool.ui.time_label.setText.call_args.args[0], '00:00:11  /  ≈ 00:03:00 left')
+        self.assertEqual(tool.ui.time_label.setText.call_args.args[0], 'Elapsed: 00:00:11\nEstimated remaining: ≈ 00:03:00')
 
     def test_time_label_follows_the_rapid_override_of_a_status_report(self):
         tool = make_stream_tool(CheckFake(), source=gcode(5))
@@ -508,7 +508,8 @@ class TestProgressCoalescing(unittest.TestCase):
         tool._progress_latest = (1, 2)
         tool._progress_shown = None
         tool._flush_stream_ui()
-        self.assertEqual(tool.ui.time_label.setText.call_args.args[0], '00:00:01  /  ≈ 00:06:00 left')
+        self.assertEqual(tool.ui.time_label.setText.call_args.args[0],
+                         'Elapsed: 00:00:01\nEstimated remaining: ≈ 00:06:00')
 
     def pending_console_lines_are_all_shown_at_the_end(self):
         tool = make_stream_tool(CheckFake())
@@ -1199,7 +1200,7 @@ class TestSenderRestart(unittest.TestCase):
         tool.on_start()
         self.assertEqual(fake.written, [])
         self.assertIsNone(tool._grbl_op)
-        self.assertTrue(tool.ui.start_button.setDisabled.call_args_list[-1].args[0] is False)
+        self.assertIsNone(tool.action_allowed('start'))
 
     def test_source_edit_while_dialog_is_open_drops_the_request(self):
         tool, fake = self.make_tool()
@@ -2392,7 +2393,7 @@ class TestJobEstimate(unittest.TestCase):
         tool.on_start()
         self.assertEqual(ended_how(tool), 'finished')
         texts = [call.args[0] for call in tool.ui.time_label.setText.call_args_list]
-        self.assertTrue(any('left' in text and '≈' in text for text in texts))
+        self.assertTrue(any('Estimated remaining:' in text and '≈' in text for text in texts))
         self.assertTrue(any('Time elapsed' in text for text in emitted(tool)))
 
     def test_remaining_and_clock(self):

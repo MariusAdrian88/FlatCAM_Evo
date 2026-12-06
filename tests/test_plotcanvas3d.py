@@ -340,6 +340,43 @@ class TestPlotCanvas3d(unittest.TestCase):
                 canvas.set_grid_size(250)
                 np.testing.assert_allclose(canvas.get_grid_size(), (250, 250))
 
+    def test_3d_pan_tracks_pointer_across_viewport_shapes(self):
+        for size in ((800, 600), (600, 800), (600, 600)):
+            with self.subTest(size=size):
+                canvas = self.make_canvas()
+                canvas.size = size
+                canvas.central_widget.size = size
+                canvas.view.size = size
+                camera = canvas.view.camera
+                camera.set_view('iso')
+                canvas.fit_view()
+                point = (150, 150, 0, 1)
+                for start in ((100, 100), (250, 200)):
+                    before = camera._scene_transform.map(point)
+                    before = before[:2] / before[3]
+                    camera.viewbox_mouse_event(self.mouse_event('mouse_press', start))
+                    for dx, dy in ((30, 15), (60, 30)):
+                        end = (start[0] + dx, start[1] + dy)
+                        camera.viewbox_mouse_event(self.mouse_event('mouse_move', end, start, (2,)))
+                        after = camera._scene_transform.map(point)
+                        np.testing.assert_allclose(after[:2] / after[3] - before, (dx, dy), atol=1e-4)
+                    camera.viewbox_mouse_event(self.mouse_event('mouse_release', end))
+
+    def test_3d_context_menu_opens_only_for_a_press_that_did_not_pan(self):
+        canvas = self.make_canvas()
+        camera = canvas.view.camera
+        for move, menu in ((5, False), (2, True), (0, True)):
+            with self.subTest(move=move), patch.object(canvas, 'show_context_menu') as popup:
+                start = (100, 100)
+                end = (100 + move, 100)
+                camera.viewbox_mouse_event(self.mouse_event('mouse_press', start))
+                if move:
+                    camera.viewbox_mouse_event(self.mouse_event('mouse_move', end, start, (2,)))
+                release = self.mouse_event_2d('mouse_release', pos=end, start=start)
+                release.drag_events = lambda: []
+                canvas.on_mouse_release(release)
+                self.assertEqual(popup.called, menu)
+
     def test_wheel_matches_2d_and_keeps_the_cursor_anchor(self):
         canvas = self.make_canvas()
         camera = canvas.view.camera

@@ -540,6 +540,7 @@ class PreferencesUIManager(QtCore.QObject):
             "tools_grbl_jog_step":       self.ui.plugin_eng_pref_form.tools_grbl_group.jog_step_entry,
             "tools_grbl_jog_fr":         self.ui.plugin_eng_pref_form.tools_grbl_group.jog_fr_entry,
             "tools_grbl_jog_presets":    self.ui.plugin_eng_pref_form.tools_grbl_group.jog_presets_entry,
+            "tools_grbl_keyboard_jog":   self.ui.plugin_eng_pref_form.tools_grbl_group.keyboard_jog_cb,
             "tools_grbl_jog_presets_a":  self.ui.plugin_eng_pref_form.tools_grbl_group.jog_presets_a_entry,
             "tools_grbl_jog_fr_a":       self.ui.plugin_eng_pref_form.tools_grbl_group.jog_fr_a_entry,
             "tools_grbl_travelz":        self.ui.plugin_eng_pref_form.tools_grbl_group.jog_travelz_entry,

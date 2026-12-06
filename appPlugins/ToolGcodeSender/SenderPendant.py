@@ -10,6 +10,7 @@ import ipaddress
 import json
 import math
 import secrets
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +48,8 @@ class _LimitedServer(ThreadingHTTPServer):
     """A connection over the limit is closed at once, with no handler thread."""
 
     def __init__(self, address, handler, limit):
+        if ':' in address[0]:
+            self.address_family = socket.AF_INET6
         super().__init__(address, handler)
         self._slots = threading.BoundedSemaphore(limit)
         self._open = {}                 # client address -> open connections
@@ -93,7 +96,7 @@ class PendantServer:
         self.token = token
         self.motion_allowed = motion_allowed
         self.max_jog_step = max_jog_step
-        self.host = host
+        self.host = (host or '').strip().strip('[]') or '127.0.0.1'     # an empty host would bind every interface
         self._port = port
         self._httpd = None
         self._thread = None
@@ -106,7 +109,8 @@ class PendantServer:
         return self._httpd.server_address[1] if self._httpd else self._port
 
     def url(self):
-        return 'http://%s:%d/?t=%s' % (self.host, self.port, self.token)
+        host = '[%s]' % self.host if ':' in self.host else self.host
+        return 'http://%s:%d/?t=%s' % (host, self.port, self.token)
 
     def start(self):
         if self._httpd:
@@ -217,7 +221,8 @@ class PendantServer:
                 step = float(step)      # an integer of 400 digits is no float: OverflowError
             except (OverflowError, ValueError, TypeError):
                 raise _BadRequest('bad step')
-            if not math.isfinite(step) or step <= 0 or step > self.max_jog_step():
+            cap = 360.0 if data['direction'] in ('aplus', 'aminus') else self.max_jog_step()    # degrees, not mm/in
+            if not math.isfinite(step) or step <= 0 or step > cap:
                 raise _BadRequest('bad step')
             return action, {'direction': data['direction'], 'step': step}
         if action == 'zero':

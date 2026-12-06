@@ -15,6 +15,25 @@ def engine_api():
     return module.EcutGcodeEngine(api), api
 
 
+def test_prepared_spindle_manual_rpm_lasts_until_source_speed_and_stop(monkeypatch):
+    engine, api = engine_api()
+    seen = []
+    execute = engine._execute
+
+    def run(lines, coolant):
+        if any(line.startswith('M4 ') for line in lines):
+            engine.manual_spindle('S11000')    # an edit after normalization, before the next source action
+        execute(lines, coolant)
+        if any('G1 ' in line for line in lines) and api.position_mm[0] == pytest.approx(.01):
+            engine.manual_spindle('S9000')
+        seen.append((api._spindle_direction, api._spindle_rpm))
+
+    monkeypatch.setattr(engine, '_execute', run)
+    engine.execute_program(engine.prepare_program(['M3 S6000', 'G1 X.01 F60', 'M4', 'G1 X.02', 'S12000', 'M5']))
+    assert seen == [('SPINDLE_CW', 6000), ('SPINDLE_CW', 9000), ('SPINDLE_CCW', 11000),
+                    ('SPINDLE_CCW', 11000), ('SPINDLE_CCW', 12000), (None, 0)]
+
+
 def test_modal_units_distance_and_feed_survive_separate_blocks():
     engine, api = engine_api()
     assert engine.execute_line('G20 G91 G1 X.01 F1') == ['ok']

@@ -6,6 +6,47 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+06.12.2026
+
+gEDA PCB import:
+- added: import of native gEDA PCB boards (.pcb) from File > Import, the Import dialog, the Welcome screen and recent files, with the shared layer and drill group chooser and Gerber / Excellon object creation
+- added: copper stacks from the saved layer groups, including inner layers, merged logical groups, through-hole copper and buried-via spans; named fabrication, assembly, documentation, mechanical, dimension, keepout and other drawing layers stay separate
+- added: tracks, arcs, footprint artwork, round / square / octagonal pads and pins, vias, plated and unplated drills, board outlines with cutouts, solder mask and paste
+- added: filled copper polygons with holes, clearances, layer-specific thermal relief and islands; small filled polygons are kept as in the native gEDA export
+- added: native text from the embedded gEDA stroke font, with the default gEDA font when none is embedded, including rotated and mirrored text and component names / values
+- added: generated fabrication drawing with drill symbols, hole counts, diameters, plating, outline, dimensions and board title; an explicit saved fabrication layer is kept too. Export-time Date / Author text is omitted because it is not stored in the board
+- added: modern square-bracket and legacy parenthesis records, their centimil / mil units and explicit unit suffixes; malformed board records are refused
+- fixed: the shared .pcb extension is recognized by file contents for gEDA and PADS, also with a long comment header, a BOM or an uppercase extension
+- checked: both supplied projects, including the four-layer board (Top, In1, In2, Bottom), against their manufacturing exports; layers, fabrication and drill groups also export and reimport in MM and IN
+
+G-code Sender (in development):
+- changed: the job controls, position display, E-Stop, spindle controls, progress and time are on Plot 3D; the jog pad is a collapsible section on the plot, with its collapsed state kept for the session. The controls are detached when the view or project is closed and mounted again when it opens
+- changed: Start becomes Stop while an operation runs and shows Stopping while a stop is pending; Hold becomes Resume when paused and waits for the feed hold to finish. The same controls work for a simulation
+- changed: the position display switches between Work and Machine coordinates. Clicking an axis letter zeros its work position; clicking a work value opens Set work position. Machine coordinates cannot be edited or zeroed; zeroing requires a fresh stationary report and no active job or recovery
+- changed: the active work coordinate system is selected from a menu on its label; the homing status button opens a panel with Home all and the supported single-axis home commands, without starting motion just by opening it
+- added: homing progress and failure details in that panel; a successful home closes it after Idle, and a late result from an old connection, operation or rebuilt UI is ignored
+- changed: the Job tab includes the connection and web pendant sections. Tabs wrap at their text widths, fields fit a narrow panel, the camera page comes last, and the Machine panel switch is an icon button
+- changed: Beginner mode hides the web pendant, Optional stop, Block delete, the baud-rate list menu and Configuration; custom baud rates are managed from the Advanced menu. The controller choice in Preferences is a drop-down
+- changed: the plot controls use rounded, theme-aware panels; the elapsed / remaining time keeps its labels and placeholder, also when the progress bar has no room
+- added: spindle on / off and live RPM edits during a running job. GRBL commands stay in the stream's reply and receive-buffer order and do not count as job progress; E-Cut applies them on its board worker. A later source spindle / speed command takes priority
+- fixed: pending spindle edits do not replay after a connection or safety-state change; the spindle override is applied to the live E-Cut speed without losing the source speed
+- changed: holding a jog arrow begins continuous jogging after 200 ms; a short click keeps the fixed-step move. A tool-change pause keeps fixed-step jogging
+- fixed: a held jog ends on release even after focus or Shift changes; repeated key events do not trigger focused buttons. Hiding or collapsing the pad, replacing the plugin or removing its event filter also ends the held jog
+- changed: Keyboard jog is set in Preferences instead of the jog panel
+- fixed: a refused console or macro settings operation restores the previously known report units; a console M6 keeps Resume available until the controller finishes the tool change
+- fixed: settings macros are checked after comments and the BOM are removed, and multiline macro entries are split into the lines that will actually be sent
+- fixed: camera verification / view tolerances use the current units when no valid stored value exists; clearing the registration preview detaches its drawing collection from the scene
+- fixed: a restart refuses G43.1 before the units are known; arc-splitting errors refer to the original source line; time estimates handle the first units word and ignore the words of skipped block-delete / system lines
+- fixed: the simulation rejects axis words after G80 and tolerates rounding at a semicircle's radius; tool-change measurements keep the session and units of each record, so an old reference cannot become valid again after the units change
+- fixed: the web pendant accepts IPv6 hosts and formats their links correctly; an empty host falls back to localhost and is rejected in Preferences. Its token is kept in session storage and removed from the address bar; rotary A jog limits are in degrees
+- fixed: E-Cut reconnect cannot open a second connection confirmation while the first is open; a connection that finishes after the plugin is deleted is closed, and an old output-write result cannot clear a newer request
+
+Preferences:
+- changed: opening Preferences from the active Plugin tab selects that plugin's page; from Properties it selects the section of the selected object. Other tabs keep the current Preferences page
+
+Plot 3D:
+- fixed: panning follows the pointer in wide and tall viewports. A right-button move starts panning after 4 pixels and no longer opens the context menu on release, even when the pointer returns to the press position
+
 03.12.2026
 
 Units (Convert Project Units, MM <-> IN):

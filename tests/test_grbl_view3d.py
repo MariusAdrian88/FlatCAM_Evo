@@ -255,6 +255,11 @@ class ReportUnitsTest(unittest.TestCase):
         np.testing.assert_allclose(machine, (2, 3, 4))
         self.assertEqual(units, 'IN')
         tool._on_status_report({'state': 'Idle', 'mpos': (50.8, 76.2, 101.6)})
+        np.testing.assert_allclose(tool.view3d.set_coordinates.call_args.args[0], (1, 2, 3))
+        tool._on_status_report({'state': 'Idle', 'wpos': (25.4, 50.8, 76.2)})
+        np.testing.assert_allclose(tool.view3d.set_coordinates.call_args.args[1], (2, 3, 4))
+        tool._invalidate_coordinates()
+        tool._on_status_report({'state': 'Idle', 'mpos': (50.8, 76.2, 101.6)})
         self.assertIsNone(tool.view3d.set_coordinates.call_args.args[0])
         tool._on_status_report({'state': 'Idle', 'wpos': (25.4, 50.8, 76.2)})
         self.assertIsNone(tool.view3d.set_coordinates.call_args.args[1])
@@ -273,7 +278,10 @@ class ReportUnitsTest(unittest.TestCase):
         self.assertAlmostEqual(pos[0], 25.4)
         self.assertAlmostEqual(pos[1], 50.8)
         self.assertAlmostEqual(pos[2], 76.2)
-        self.assertIn('X 25.400', tool.ui.status_label.setText.call_args.args[0])
+        work, _, units = tool.view3d.set_coordinates.call_args.args
+        np.testing.assert_allclose(work, (25.4, 50.8, 76.2))
+        self.assertEqual(units, 'MM')
+        self.assertNotIn('X 25.400', tool.ui.status_label.setText.call_args.args[0])
 
     def test_the_fourth_axis_is_degrees_and_never_scaled(self):
         tool = status_tool('MM', True)

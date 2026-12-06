@@ -49,6 +49,8 @@ def make_app():
 
 class TestGrblSenderConstruct(unittest.TestCase):
     def test_emergency_stop_is_outside_scroll_and_survives_ui_rebuild(self):
+        from tests.test_grbl_view3d import fake_canvas
+
         app = make_app()
         workspace = QtWidgets.QWidget()
         self.addCleanup(workspace.deleteLater)
@@ -57,7 +59,14 @@ class TestGrblSenderConstruct(unittest.TestCase):
         app.ui.plugin_tab_layout = layout
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
+        app.ui.plugin_scroll_area = scroll
+        app.ui.notebook.indexOf.return_value = 0
         layout.addWidget(scroll)
+        canvas = fake_canvas()
+        canvas.native = QtWidgets.QWidget(workspace)
+        canvas.native.setMinimumSize(600, 400)
+        layout.addWidget(canvas.native)
+        app.plotcanvas3d = canvas
         tool = ToolGCodeSender(app)
         tool.build_ui()
         scroll.setWidget(tool)
@@ -69,12 +78,16 @@ class TestGrblSenderConstruct(unittest.TestCase):
                 with patch('appPlugins.Common.levelling_core.ShapeCollection'):
                     tool.set_tool_ui()
             button = tool.ui.estop_button
-            self.assertIs(button.parentWidget(), workspace)     # outside the scrolling contents
-            position = button.mapTo(workspace, QtCore.QPoint())
+            self.assertTrue(canvas.native.isAncestorOf(button))
+            self.assertTrue(canvas.native.isAncestorOf(tool.ui.operate_header))
+            position = button.mapTo(canvas.native, QtCore.QPoint())
             scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            scroll.hide()
             _qapp.processEvents()
-            self.assertTrue(button.isVisible())
-            self.assertEqual(button.mapTo(workspace, QtCore.QPoint()), position)
+            self.assertTrue(button.isVisible(), 'rebuild=%s hidden=%s native=%s' %
+                            (rebuild, button.isHidden(), canvas.native.isVisible()))
+            self.assertTrue(tool.ui.hold_button.isVisible())
+            self.assertEqual(button.mapTo(canvas.native, QtCore.QPoint()), position)
 
     def test_avoidance_combo_lists_only_excellon_and_follows_checkbox(self):
         app = make_app()
@@ -256,9 +269,8 @@ class TestBaudratePersists(unittest.TestCase):
         tool = self.populate(app)
         tool.ui.baudrates_list_combo.setCurrentText('9600')
         self.assertEqual(app.options["tools_grbl_baudrate"], '9600')
-        # 250000 is not in the default list, so the button adds it
-        tool.ui.new_baudrate_entry.set_value(250000)
-        tool.on_grbl_add_baudrate()
+        # 250000 is not in the default list, so the menu action adds it
+        tool.on_grbl_add_baudrate(250000)
         self.assertEqual(app.options["tools_grbl_baudrate"], '250000')
 
 

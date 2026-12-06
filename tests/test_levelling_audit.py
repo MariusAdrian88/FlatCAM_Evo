@@ -78,6 +78,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.grbl_ser_port = None
     tool._grbl_grblhal = False
     tool._grbl_identity = None      # set by _grbl_init_state() in __init__
+    tool._grbl_caps = {}
     tool.probing_shapes = None
     tool.solid_geo = None
     tool.mouse_events_connected = False
@@ -93,6 +94,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.ecut_connect_result_sig = MagicMock()
     tool.connect_result_sig = MagicMock()
     tool.capabilities_applied_sig = MagicMock()
+    tool.homing_failure_sig = MagicMock()
     if isinstance(tool, ToolGCodeSender):
         tool.connect_result_sig.emit.side_effect = tool._on_connect_result
     # publish results at once (in tests the worker runs inline, in the main thread)

@@ -347,6 +347,10 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Target3001 PCB (.T3001)'), self)
         self.menufileimport.addAction(self.menufileimporttarget3001)
+        self.menufileimportgeda = QtGui.QAction(
+            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            '%s...' % _('gEDA PCB (.pcb)'), self)
+        self.menufileimport.addAction(self.menufileimportgeda)
         self.menufileimportpads = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('PADS Layout PCB (.asc, .pcb)'), self)
@@ -2120,14 +2124,6 @@ class MainGUI(QtWidgets.QMainWindow):
         )
         self.infobar.addWidget(self.activity_view)
 
-        # the G-code Sender shows it while a port is ready (Sender._set_estop_enabled)
-        self.sender_estop_button = QtWidgets.QPushButton(_("E-Stop"))
-        self.sender_estop_button.setStyleSheet(
-            'QPushButton {background-color: #800020; color: white; font-weight: bold; padding: 0px 10px;}')
-        self.sender_estop_button.setToolTip(_("SOFTWARE emergency-stop request of the G-code Sender."))
-        self.sender_estop_button.setVisible(False)
-        self.sender_estop_button.clicked.connect(lambda: shortcut_actions.sender_estop(self))
-        self.infobar.addPermanentWidget(self.sender_estop_button)
         self.compact_infobar()
 
         # disabled

@@ -414,10 +414,13 @@ class SenderCameraUI(QtWidgets.QWidget):
         if saved_units not in ('MM', 'IN'):
             saved_units = 'MM'
         scale = 1.0 if saved_units == self.units else (25.4 if self.units == 'MM' else 1.0 / 25.4)
-        verify_tolerance = _stored_tolerance(
-            options, 'tools_camera_verify_tolerance', VERIFY_TOLERANCE_MM) * scale
-        view_tolerance = _stored_tolerance(
-            options, 'tools_camera_view_tolerance', VIEW_Z_TOLERANCE_MM) * scale
+        # only a valid stored value is scaled; a missing one gets the default of the current units
+        verify_default = VERIFY_TOLERANCE_MM if self.units == 'MM' else VERIFY_TOLERANCE_MM / 25.4
+        view_default = VIEW_Z_TOLERANCE_MM if self.units == 'MM' else VIEW_Z_TOLERANCE_MM / 25.4
+        verify_tolerance = _stored_tolerance(options, 'tools_camera_verify_tolerance', None)
+        verify_tolerance = verify_default if verify_tolerance is None else verify_tolerance * scale
+        view_tolerance = _stored_tolerance(options, 'tools_camera_view_tolerance', None)
+        view_tolerance = view_default if view_tolerance is None else view_tolerance * scale
         for widget in (self.orientation_combo, self.mirror_cb,
                        self.verify_tolerance_entry, self.view_tolerance_entry):
             widget.blockSignals(True)

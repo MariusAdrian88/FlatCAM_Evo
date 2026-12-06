@@ -89,6 +89,11 @@ input { width:100%; font-size:18px; padding:8px; border-radius:6px; border:0; }
 </fieldset>
 <script>
 var token = new URLSearchParams(location.search).get('t') || '';
+try {
+  if (token) { sessionStorage.setItem('pendantToken', token); }
+  else { token = sessionStorage.getItem('pendantToken') || ''; }
+} catch (e) { }
+if (location.search) { history.replaceState(null, '', location.pathname); }
 var $ = function (id) { return document.getElementById(id); };
 function api(path, body, signal) {
   var opt = { headers: { 'X-Token': token } };

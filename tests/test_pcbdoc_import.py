@@ -542,3 +542,258 @@ class TestPcbDocImport(unittest.TestCase):
         self.assertNotEqual(parser.parse_lines(updated.splitlines()), 'fail')
         self.assertAlmostEqual(parser.tools[1]['drills'][0].x, -2.54)
         self.assertEqual(obj.source_file, updated)
+
+    def _real_geda_exports(self):
+        from appObjects.GerberObject import GerberObject
+        from appObjects.ExcellonObject import ExcellonObject
+        from appParsers.ParseExcellon import Excellon
+        from defaults import AppDefaults
+        import appHandlers.appIO as io_module
+
+        self.app.defaults = AppDefaults()
+        self.app.options = dict(self.app.defaults.defaults)
+        self.app.options['gerber_exp_units'] = 'MM'
+        self.app.options['excellon_exp_units'] = 'METRIC'
+        self.app.options['excellon_exp_format'] = 'dec'
+        self.app.decimals = 4
+        self.app.plotcanvas = Mock()
+        self.app.version = self.app.version_date = 'test'
+        self.app.proc_container = Mock()
+        self.app.proc_container.view = Mock()
+
+        class DrillObject(SimpleNamespace):
+            def create_geometry(obj):
+                return Excellon.create_geometry(obj)
+
+            def circle_steps(obj, radius):
+                return obj.excellon_circle_steps
+
+            def export_excellon(obj, *args, **kwargs):
+                return ExcellonObject.export_excellon(obj, *args, **kwargs)
+
+        def create(kind, name, initialize, **kwargs):
+            if kind == 'gerber':
+                obj = SimpleNamespace(app=self.app, obj_options={'name': name})
+                obj.export_gerber = lambda *a, **k: GerberObject.export_gerber(obj, *a, **k)
+            else:
+                obj = DrillObject(app=self.app, obj_options={'name': name},
+                                  excellon_circle_steps=64, default_data={})
+            if initialize(obj, self.app) == 'fail':
+                return 'fail'
+            self.objects.append((kind, obj))
+            return obj
+
+        self.app.app_obj.new_object.side_effect = create
+        self.io.export_gerber.side_effect = lambda *args, **kwargs: appIO.export_gerber(
+            self.io, *args, **kwargs)
+        self.io.export_excellon.side_effect = lambda *args, **kwargs: appIO.export_excellon(
+            self.io, *args, **kwargs)
+        return io_module, DrillObject
+
+    def _assert_geda_drills_match(self, expected_tools, actual_tools):
+        def holes(tools):
+            return [(tool['tooldia'], point.x, point.y)
+                    for tool in tools.values() for point in tool.get('drills', ())]
+
+        def slots(tools):
+            return [(tool['tooldia'], slot[0].x, slot[0].y, slot[1].x, slot[1].y)
+                    for tool in tools.values() for slot in tool.get('slots', ())]
+
+        for shape in (holes, slots):
+            expected = shape(expected_tools)
+            actual = shape(actual_tools)
+            self.assertEqual(len(actual), len(expected))
+            used = set()
+            for diameter, *coordinates in expected:
+                candidates = [(max(abs(a - b) for a, b in zip(actual_coordinates, coordinates)), index)
+                              for index, (actual_diameter, *actual_coordinates) in enumerate(actual)
+                              if index not in used and abs(actual_diameter - diameter) <= 0.01]
+                self.assertTrue(candidates)
+                distance, index = min(candidates)
+                used.add(index)
+                self.assertLessEqual(distance, 0.01)
+
+    @pytest.mark.boards
+    def test_geda_board_import_roundtrips_layers_and_drills_in_mm_and_in(self):
+        from pathlib import Path
+        from appParsers.ParseGedaPcb import GedaPcbParser
+        from appParsers.ParseGerber import Gerber
+        from appParsers.ParseExcellon import Excellon
+
+        io_module, DrillObject = self._real_geda_exports()
+        fixtures = Path(__file__).parent / 'fixtures' / 'boards' / 'geda'
+        for base, path in (('ayab_rs', fixtures / 'ayab_rs.pcb'), ('v2', fixtures / '2nd' / 'v2.pcb')):
+            filename = str(path)
+            parsed = GedaPcbParser(circle_steps=64).parse_file(filename)
+            self.assertIn('Fabrication', parsed.layers)
+            layer_keys = list(parsed.layers)
+            group_keys = list(parsed.drill_groups)
+
+            for units in ('MM', 'IN'):
+                self.objects.clear()
+                self.app.app_units = units
+                with patch.object(io_module, 'ExcellonObject', DrillObject):
+                    self.io.import_pcbdoc_objects(filename, parsed, layer_keys, group_keys)
+                factor = 1 if units == 'MM' else 1 / 25.4
+                self.assertEqual([kind for kind, obj in self.objects],
+                                 ['gerber'] * len(layer_keys) + ['excellon'] * len(group_keys))
+                by_name = {obj.obj_options['name']: (kind, obj) for kind, obj in self.objects}
+                for key in layer_keys:
+                    name = '%s_%s' % (base, str(key).replace('.', '_'))
+                    self.assertIn(name, by_name)
+                    kind, obj = by_name[name]
+                    self.assertEqual(kind, 'gerber')
+                    self.assertEqual(obj.units, units)
+                    expected = unary_union(parsed.layers[key]['solid_geometry'])
+                    self.assertAlmostEqual(unary_union(obj.solid_geometry).area, expected.area * factor ** 2,
+                                           places=5)
+                    parser = Gerber(self.app)
+                    self.assertNotEqual(parser.parse_lines(obj.source_file.splitlines()), 'fail')
+                    actual = unary_union(parser.solid_geometry)
+                    self.assertLess(expected.symmetric_difference(actual).area,
+                                    max(1e-6, expected.area * 1e-3))
+                for group in group_keys:
+                    name = '%s_%s' % (base, str(group).replace('.', '_'))
+                    self.assertIn(name, by_name)
+                    kind, obj = by_name[name]
+                    self.assertEqual(kind, 'excellon')
+                    self.assertEqual(obj.units, units)
+                    expected_tools = parsed.drill_groups[group]
+                    for tool in obj.tools.values():
+                        self.assertTrue(any(abs(tool['tooldia'] - item['tooldia'] * factor) < 1e-6
+                                            for item in expected_tools.values()))
+                    parser = Excellon(self.app)
+                    self.assertNotEqual(parser.parse_lines(obj.source_file.splitlines()), 'fail')
+                    self._assert_geda_drills_match(expected_tools, parser.tools)
+
+    @pytest.mark.boards
+    def test_geda_menu_import_runs_parser_then_layer_dialog_then_shared_objects(self):
+        from pathlib import Path
+
+        filename = str(Path(__file__).parent / 'fixtures' / 'boards' / 'geda' / 'ayab_rs.pcb')
+        self.app.ui = QtWidgets.QWidget()
+        self.app.app_units = 'MM'
+        self.io.on_file_import_geda_pcb(filename)
+        parse_job = self.app.worker_task.emit.call_args.args[0]
+        with patch.object(self.io, 'pcbdoc_parsed') as signal:
+            parse_job['fcn'](*parse_job['params'])
+        source, parsed, request = signal.emit.call_args.args
+        self.assertEqual(source, filename)
+        self.assertEqual(parsed.source_kind, 'geda_pcb')
+        self.assertTrue(parsed.layers)
+        self.assertTrue(parsed.drill_groups)
+        with patch.object(QtWidgets.QDialog, 'exec',
+                          return_value=QtWidgets.QDialog.DialogCode.Accepted):
+            self.io.on_pcbdoc_parsed(source, parsed, request)
+        import_job = self.app.worker_task.emit.call_args.args[0]
+        import_job['fcn'](*import_job['params'])
+        self.assertEqual(len(self.objects), len(parsed.layers) + len(parsed.drill_groups))
+        names = {obj.obj_options['name'] for kind, obj in self.objects}
+        for key in parsed.layers:
+            self.assertIn('ayab_rs_%s' % str(key).replace('.', '_'), names)
+        for group in parsed.drill_groups:
+            self.assertIn('ayab_rs_%s' % str(group).replace('.', '_'), names)
+
+    @pytest.mark.boards
+    def test_geda_layer_dialog_offers_fabrication_and_named_layers(self):
+        from pathlib import Path
+        from appParsers.ParseGedaPcb import GedaPcbParser
+
+        filename = str(Path(__file__).parent / 'fixtures' / 'boards' / 'geda' / 'ayab_rs.pcb')
+        parsed = GedaPcbParser(circle_steps=64).parse_file(filename)
+        self.app.ui = QtWidgets.QWidget()
+        self.app.app_units = 'MM'
+        seen = {}
+
+        def choose(dialog):
+            seen['boxes'] = [(box.text(), box.isChecked()) for box in dialog.findChildren(QtWidgets.QCheckBox)]
+            seen['warnings'] = [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(QtWidgets.QDialog, 'exec', choose):
+            self.io.on_pcbdoc_parsed(filename, parsed)
+        expected = []
+        default_layers = getattr(parsed, 'default_layers', None)
+        for key, layer in parsed.layers.items():
+            if not any(not geo.is_empty for geo in layer['solid_geometry']):
+                continue
+            text = str(key) if layer['name'] in (None, '', key) else '%s (%s)' % (key, layer['name'])
+            expected.append((text, default_layers is None or key in default_layers))
+        default_drills = getattr(parsed, 'default_drill_groups', None)
+        for group, tools in parsed.drill_groups.items():
+            if not any(tool.get('drills') or tool.get('slots') for tool in tools.values()):
+                continue
+            expected.append((group, default_drills is None or group in default_drills))
+        self.assertEqual(seen['boxes'], expected)
+        self.assertTrue(any('Board Outline' in text for text, _checked in seen['boxes']))
+        self.assertTrue(any('Top Mask' in text for text, _checked in seen['boxes']))
+        self.assertTrue(any('solder mask' in text.lower() for text in seen['warnings']))
+
+    def test_pcb_content_detection_reads_long_geda_headers_and_keeps_pads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            long_geda = os.path.join(folder, 'long.pcb')
+            with open(long_geda, 'w', encoding='utf-8') as handle:
+                handle.write('\ufeff# release: pcb 20140316\n')
+                handle.write('# a long licence header\n' * 400)
+                handle.write('FileVersion[20140316]\nPCB["long" 100.00mil 100.00mil]\n')
+            legacy = os.path.join(folder, 'legacy.pcb')
+            with open(legacy, 'w', encoding='utf-8') as handle:
+                handle.write('# legacy gEDA board\nPCB("legacy" 4000 2000)\n')
+            spaced = os.path.join(folder, 'spaced.pcb')
+            with open(spaced, 'w', encoding='utf-8') as handle:
+                handle.write('PCB ["spaced" 100.00mil 100.00mil]\n')
+            self.assertEqual(appIO._pcb_source_kind(spaced), 'geda_pcb')
+            pads = os.path.join(folder, 'pads.pcb')
+            with open(pads, 'w', encoding='utf-8') as handle:
+                handle.write('!PADS-POWERPCB-V9.4-BASIC!\n')
+            self.assertEqual(appIO._pcb_source_kind(long_geda), 'geda_pcb')
+            self.assertEqual(appIO._pcb_source_kind(legacy), 'geda_pcb')
+            self.assertEqual(appIO._pcb_source_kind(pads), 'pads')
+            parsed = SimpleNamespace(
+                layers={'Top': dict(name='Top',
+                                    solid_geometry=[Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])],
+                                    follow_geometry=[], tools={})},
+                drill_groups={}, warnings=[])
+            self.io.import_pcbdoc_objects(long_geda, parsed, ['Top'], [])
+            self.assertEqual(self.objects[0][1].obj_options['name'], 'long_Top')
+
+    @pytest.mark.boards
+    def test_welcome_and_import_dialog_offer_native_geda_import(self):
+        from pathlib import Path
+        from appGUI.ImportDialog import ImportDialog
+        from appGUI.WelcomeDialog import welcome_entries
+
+        filename = str(Path(__file__).parent / 'fixtures' / 'boards' / 'geda' / 'ayab_rs.pcb')
+        self.app.ui = QtWidgets.QWidget()
+        self.app.get_last_folder = Mock(return_value='')
+        self.app.resource_location = 'assets/resources'
+        self.app.f_handlers = self.io
+        self.app.pdf_tool = self.app.image_tool = None
+
+        dialog = ImportDialog(self.app)
+        dialog.select('geda_pcb')
+        details = dialog.details_label.text().lower()
+        self.assertIn('fabrication', details)
+        self.assertNotIn('approximate', details)
+        with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(filename, '')):
+            dialog.run_selected()
+        job = self.app.worker_task.emit.call_args.args[0]
+        self.assertEqual(job['params'], [filename])
+        with patch.object(self.io, 'pcbdoc_parsed') as signal:
+            job['fcn'](*job['params'])
+        self.assertEqual(signal.emit.call_args.args[1].source_kind, 'geda_pcb')
+        for opened in self.app.ui.findChildren(QtWidgets.QDialog):
+            opened.reject()
+        self.qapp.processEvents()
+
+        entries = {entry['key']: entry for title, items in welcome_entries(self.app) for entry in items}
+        self.assertIn('geda_pcb', entries)
+        self.assertIn('fabrication', entries['geda_pcb']['text'].lower())
+        self.app.worker_task.emit.reset_mock()
+        with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(filename, '')):
+            entries['geda_pcb']['run']()
+        job = self.app.worker_task.emit.call_args.args[0]
+        self.assertEqual(job['params'], [filename])
+        with patch.object(self.io, 'pcbdoc_parsed') as signal:
+            job['fcn'](*job['params'])
+        self.assertEqual(signal.emit.call_args.args[1].source_kind, 'geda_pcb')

@@ -16,7 +16,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .ecut_controller import EcutError, MotionLine, State, _strip_comments, compile_program, encode_config
@@ -79,6 +79,7 @@ class _ProgramBatch:
     stage: str
     final: str
     ended: bool
+    spindle_words: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -549,7 +550,9 @@ class EcutGcodeEngine:
                 source_indices.extend([index] * len(block))
                 if semantic or not block:
                     flush()
-                    batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended))
+                    spindle_words = tuple((letter, value) for letter, value in words
+                                          if letter == 'S' or (letter == 'M' and value in (3, 4, 5)))
+                    batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended, spindle_words))
                     if ended:
                         break
                 else:
@@ -590,11 +593,35 @@ class EcutGcodeEngine:
             self.api.feed_override = 1
             self.api.rate_limit = self._program_rate(requested_feed)
         self._program_running = True
+        self._live_spindle = (self._parser.spindle, self._parser.speed)
+        previous_spindle_callback = getattr(self.api, '_spindle_action_callback', None)
+
+        def spindle_action(action):
+            spindle, speed = self._live_spindle
+            for letter, value in batch.spindle_words:
+                if letter == 'S':
+                    speed = value
+            if action.command is not None:
+                spindle = action.command
+            self._live_spindle = (spindle, speed)
+            self._parser.spindle, self._parser.speed = spindle, speed
+            return replace(action, rpm=self._effective_speed(speed))
+
+        self.api._spindle_action_callback = spindle_action
         try:
             for batch in prepared.batches:
                 if self._program_epoch != epoch:
                     raise GcodeError(8, 'Prepared program was interrupted')
                 self._restore_program_state(batch.stage)
+                spindle, speed = self._live_spindle
+                if self.check_mode:
+                    for letter, value in batch.spindle_words:
+                        if letter == 'S':
+                            speed = value
+                        else:
+                            spindle = int(value)
+                self._live_spindle = (spindle, speed)
+                self._parser.spindle, self._parser.speed = spindle, speed
                 self._save()
                 if not self.check_mode:
                     self._active_parser = self._parser
@@ -602,6 +629,9 @@ class EcutGcodeEngine:
                 if self._program_epoch != epoch:
                     raise GcodeError(8, 'Prepared program was interrupted')
                 self._restore_program_state(batch.final)
+                if batch.ended:
+                    self._live_spindle = (5, self._live_spindle[1])
+                self._parser.spindle, self._parser.speed = self._live_spindle
                 if batch.ended and not self.check_mode:
                     self._rapid_override = self._spindle_override = 100
                     self._program_feed_request = None
@@ -609,6 +639,7 @@ class EcutGcodeEngine:
                     self.api.rate_limit = 1
                 self._save()
         finally:
+            self.api._spindle_action_callback = previous_spindle_callback
             self._active_parser = None
             if not self.check_mode:
                 kept = self._program_feed_request
@@ -618,6 +649,29 @@ class EcutGcodeEngine:
             self.api.rate_limit = 1
             if not self.check_mode:
                 self._parser.position = self._measured_position()
+
+    def manual_spindle(self, command):
+        """Apply a spindle-only request on the board worker, not through the motion parser."""
+        match = re.fullmatch(r'(?:M([345])(?: S(\d+))?|S(\d+))', command)
+        if match is None or self.check_mode or self.api.state not in (State.IDLE, State.RUNNING):
+            raise GcodeError(8, 'Spindle request is not available now')
+        parser = self._active_parser or self._parser
+        spindle = (int(match[1]) if match[1] else
+                   {'SPINDLE_CW': 3, 'SPINDLE_CCW': 4}.get(self.api._spindle_direction, 5))
+        speed = float(match[2] or match[3]) if match[2] or match[3] else parser.speed
+        effective = self._effective_speed(speed)
+        if match[1] is None:
+            self.api.spindle_speed(effective)    # an S word never starts or reverses a stopped spindle
+        elif spindle == 3:
+            self.api.spindle_on_cw(effective)
+        elif spindle == 4:
+            self.api.spindle_on_ccw(effective)
+        elif match[1] == '5':
+            self.api.spindle_off()
+        else:
+            self.api.spindle_speed(effective)
+        parser.spindle, parser.speed = spindle, speed
+        self._live_spindle = (spindle, speed)
 
     def _words(self, text):
         text = text.split(';', 1)[0].upper()

@@ -320,6 +320,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     z = dict(words).get('Z')
                     if z is None:
                         raise ValueError(_("The tool length offset has no Z value at line %d.") % number)
+                    if state.units is None:
+                        raise ValueError(_("The %s at the job start is not known.") % _("units"))
                     offset = 'G43.1'
                     offset_z = z * (25.4 if state.units == 20 else 1.0)
             elif k == 'F':
@@ -798,10 +800,11 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
             if prepared.no_units and initial.units != str(inputs.units).upper():
                 prepared.size = program_size(lines)
     if inputs.arc_mode == 'split':
+        original = lines        # `unsplit` holds indexes of these lines, not of the split ones
         lines, count, source_index, unsplit = split_arcs(lines, inputs.units, inputs.arc_segment,
                                                          decimals=inputs.decimals, initial=initial)
         if unsplit:
-            if any(letter == 'A' for letter, _value in _words(lines[unsplit[0]])):
+            if any(letter == 'A' for letter, _value in _words(original[unsplit[0]])):
                 message = _("An arc with an A axis move can not be split. Line %d.")
             else:
                 message = _("This arc can not be split (plane, frame or position not known). Line %d.")

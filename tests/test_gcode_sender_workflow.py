@@ -578,7 +578,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         fake.read_hook = operator
         tool.on_start()
 
-    RESUME_ROUTES = (('Resume button', lambda tool: SenderMachineProfileBlockTest.gui_thread(tool._on_resume_button)),)
+    RESUME_ROUTES = (('Hold/Resume button',
+                      lambda tool: SenderMachineProfileBlockTest.gui_thread(tool._on_hold_resume_button)),)
 
     def test_native_tool_change_rechecks_fresh_jog_position_and_units(self):
         import tempfile
@@ -625,7 +626,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 self.assertNotIn(b'G0 Z-10\n', fake.written)
                 texts = [str(m) for m in tool.app.inform.emit.call_args_list]
                 self.assertTrue([t for t in texts if 'resume refused' in t and 'Line 6' in t and 'z_travel' in t], texts)
-                tool.ui.resume_button.setDisabled.assert_called_with(True)
+                tool.ui.hold_button.setDisabled.assert_called_with(True)
                 tool._confirm_profile_resume.assert_not_called()
 
     def test_tool_change_with_a_safe_tlo_resumes_through_every_route(self):
@@ -890,6 +891,323 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
 
 
 class SenderSmallUiFixesTest(unittest.TestCase):
+    def test_badges_and_coordinate_text_are_rendered_with_requested_shape(self):
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, SenderStatusStrip
+
+        strip = SenderStatusStrip()
+        panel = DroPanel()
+        self.addCleanup(strip.deleteLater)
+        self.addCleanup(panel.deleteLater)
+        strip.show()
+        panel.show()
+        QtWidgets.QApplication.processEvents()
+        for state in (None, 'Idle', 'Run', 'Hold', 'Alarm'):
+            strip.set_state(state)
+            QtWidgets.QApplication.processEvents()
+            image = strip.grab().toImage()
+            ratio = image.devicePixelRatio()
+            label = strip.state_label
+            x, y = int(label.x() * ratio), int(label.y() * ratio)
+            self.assertNotEqual(image.pixelColor(x, y),
+                                image.pixelColor(x + int(label.width() * ratio / 2), y + 1))
+
+        toggle = panel.coordinate_mode_button
+        toggle.setFixedSize(toggle.size())
+        toggle.clearFocus()
+        text_image = toggle.grab().toImage()
+        toggle.setText('')
+        empty_image = toggle.grab().toImage()
+        points = [(x, y) for x in range(text_image.width()) for y in range(text_image.height())
+                  if text_image.pixel(x, y) != empty_image.pixel(x, y)]
+        self.assertTrue(points)
+        self.assertGreater(max(y for x, y in points) - min(y for x, y in points),
+                           max(x for x, y in points) - min(x for x, y in points))
+
+    def test_sender_hud_buttons_have_rounded_corners(self):
+        from PyQt6 import QtCore
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel
+
+        tool = ToolGCodeSender(make_app())
+        tool.build_ui()
+        header = tool.ui.operate_header
+        panel = DroPanel()
+        self.addCleanup(header.deleteLater)
+        self.addCleanup(panel.deleteLater)
+        header.show()
+        panel.show()
+        QtWidgets.QApplication.processEvents()
+        for parent, button in ((header, tool.ui.start_button), (header, tool.ui.hold_button),
+                               (panel, panel.coordinate_mode_button)):
+            for checked in ((False, True) if button.isCheckable() else (False,)):
+                if button.isCheckable():
+                    button.setChecked(checked)
+                QtWidgets.QApplication.processEvents()
+                image = parent.grab().toImage()
+                ratio = image.devicePixelRatio()
+                pos = button.mapTo(parent, QtCore.QPoint(0, 0))
+                x, y = round(pos.x() * ratio), round(pos.y() * ratio)
+                self.assertNotEqual(image.pixelColor(x, y),
+                                    image.pixelColor(x + round(button.width() * ratio / 2), y + 1),
+                                    (button.text(), checked))
+
+    def test_jog_dock_hides_zero_controls_but_keeps_homing_and_wcs(self):
+        tool = ToolGCodeSender(make_app())
+        tool.build_ui()
+        ui = tool.ui
+        ui.jog_page.setParent(None)
+        ui.jog_page.show()
+        QtWidgets.QApplication.processEvents()
+        tool._grbl_caps = {'axes': 'XYZA'}
+        tool._apply_a_axis_ui(True)
+        for button in (ui.zero_axs_wdg.grbl_zerox_button, ui.zero_axs_wdg.grbl_zeroy_button,
+                       ui.zero_axs_wdg.grbl_zeroz_button, ui.zero_axs_wdg.grbl_zero_all_button):
+            self.assertFalse(button.isVisible())
+        ui.homing_popup.show()
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(ui.zero_axs_wdg.grbl_homing_button.isVisible())
+        self.addCleanup(ui.homing_popup.hide)
+        self.addCleanup(ui.jog_page.hide)
+
+    def test_progress_overlay_uses_transparent_row_and_readable_time_in_both_themes(self):
+        from PyQt6 import QtCore, QtTest
+        import libs.qdarktheme as qdarktheme
+        from libs.qdarktheme.themes.light import stylesheet as light_sheet
+        from libs.qdarktheme.themes.dark import stylesheet as dark_sheet
+        from appGUI.themes import light_style_sheet, dark_style_sheet
+        from appPlugins.ToolGcodeSender.SenderUI import GcodeSenderUI
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, set_overlay_theme, overlay_panel_css
+
+        app = QtWidgets.QApplication.instance()
+        original_style = app.styleSheet()
+        self.addCleanup(set_overlay_theme, 'light')
+        self.addCleanup(app.setStyleSheet, original_style)
+        self.addCleanup(setattr, light_sheet, 'STYLE_SHEET', light_sheet.STYLE_SHEET)
+        self.addCleanup(setattr, dark_sheet, 'STYLE_SHEET', dark_sheet.STYLE_SHEET)
+        light_sheet.STYLE_SHEET = light_style_sheet.L_STYLE_SHEET
+        dark_sheet.STYLE_SHEET = dark_style_sheet.D_STYLE_SHEET
+        holder = QtWidgets.QWidget()
+        ui = GcodeSenderUI(QtWidgets.QVBoxLayout(holder), make_app())
+        viewport = QtWidgets.QWidget()
+        viewport.setObjectName('senderTestViewport')
+        # the plot behind the translucent overlay panel: a light plot in the light theme, a dark one in the dark theme
+        plot_colors = {'light': '#d8e8ee', 'dark': '#0f1d22'}
+        viewport.resize(800, 100)
+        ui.progress_row.setParent(viewport)
+        ui.progress_row.setGeometry(12, 12, 700, 42)
+        ui.time_label.setFixedHeight(42)
+        viewport.show()
+        ui.progress_row.show()
+        self.addCleanup(viewport.deleteLater)
+        self.addCleanup(holder.deleteLater)
+        dro = DroPanel()
+        dro.show()
+        self.addCleanup(dro.deleteLater)
+
+        def luminance(color):
+            channels = [v / 255 for v in (color.red(), color.green(), color.blue())]
+            linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        for theme in ('light', 'dark'):
+            # the theme goes to the widgets of this test: an app-wide sheet restyles every widget that earlier
+            # tests left alive (20000+ in a long run) and takes minutes
+            sheet = qdarktheme.load_stylesheet(theme)
+            for themed in (holder, viewport, dro):
+                themed.setStyleSheet(sheet)
+            QtWidgets.QApplication.processEvents()
+            for checked in (False, True):
+                dro.coordinate_mode_button.setChecked(checked)
+                QtWidgets.QApplication.processEvents()
+                button = dro.coordinate_mode_button
+                self.assertLessEqual(button.width(), button.fontMetrics().height() + 20, theme)
+            self.assertEqual(ui.spindle_box.height(), 42)
+            for control in (ui.spindle_button, ui.spindle_rpm_entry):
+                self.assertGreaterEqual(control.height(), control.minimumSizeHint().height(),
+                                        (theme, control.geometry(), control.minimumSizeHint()))
+                self.assertTrue(ui.spindle_box.rect().contains(control.geometry()))
+            spin = ui.spindle_rpm_entry
+            option = QtWidgets.QStyleOptionSpinBox()
+            spin.initStyleOption(option)
+            picture = spin.grab().toImage()
+            ratio = picture.devicePixelRatio()
+            spin.setValue(10000)
+            for sub in (QtWidgets.QStyle.SubControl.SC_SpinBoxUp, QtWidgets.QStyle.SubControl.SC_SpinBoxDown):
+                rect = spin.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_SpinBox, option, sub, spin)
+                center = rect.center()
+                color = picture.pixelColor(round(center.x() * ratio), round(center.y() * ratio))
+                self.assertGreater(min(color.red(), color.green(), color.blue()), 225, (theme, sub, color.name()))
+                QtTest.QTest.mouseClick(spin, QtCore.Qt.MouseButton.LeftButton, pos=center)
+                self.assertEqual(spin.value(), 10500 if sub == QtWidgets.QStyle.SubControl.SC_SpinBoxUp else 10000)
+            viewport.setStyleSheet(sheet + '#senderTestViewport { background: %s; }' % plot_colors[theme])
+            set_overlay_theme(theme)
+            label = ui.time_label
+            label.setStyleSheet('QLabel { %s }' % overlay_panel_css())
+            QtWidgets.QApplication.processEvents()
+            image = viewport.grab().toImage()
+            ratio = image.devicePixelRatio()
+            gap = ui.spindle_box.geometry().right() + 2
+            row_pixel = image.pixelColor(round((ui.progress_row.x() + gap) * ratio), round(14 * ratio))
+            # the label is a translucent panel: read it over the plot, as the operator sees it
+            region = QtCore.QRect(label.mapTo(viewport, QtCore.QPoint()), label.size())
+            rendered = viewport.grab(region).toImage()
+            label.setText('')
+            blank = viewport.grab(region).toImage()
+            label.setText(ui.time_placeholder)
+            background = blank.pixelColor(round(10 * ratio), blank.height() // 2)
+            bg_lum = luminance(background)
+            contrasts = []
+            for y in range(rendered.height()):
+                for x in range(rendered.width()):
+                    if rendered.pixel(x, y) != blank.pixel(x, y):
+                        fg_lum = luminance(rendered.pixelColor(x, y))
+                        contrasts.append((max(bg_lum, fg_lum) + 0.05) / (min(bg_lum, fg_lum) + 0.05))
+            self.assertTrue(contrasts, theme)
+            self.assertGreaterEqual(max(contrasts), 4.5, (theme, background.name()))
+            self.assertEqual(row_pixel.name(), plot_colors[theme], theme)
+
+    def test_time_box_stays_next_to_stop_when_progress_has_no_room(self):
+        from PyQt6 import QtCore
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, SenderOverlay
+
+        tool = ToolGCodeSender(make_app())
+        tool.build_ui()
+        ui = tool.ui
+        viewport = QtWidgets.QWidget()
+        self.addCleanup(viewport.deleteLater)
+        viewport.resize(800, 400)
+        dro = DroPanel(viewport)
+        header = ui.operate_header
+        stop = ui.estop_button
+        stop.setFixedHeight(42)
+        overlay = SenderOverlay(viewport, dro)
+        self.addCleanup(overlay.clear)
+        overlay.mount_controls(header, stop, ui.progress_row)
+        viewport.show()
+        QtWidgets.QApplication.processEvents()
+        self.assertLess(header.mapTo(viewport, header.rect().center()).x(),
+                        dro.mapTo(viewport, dro.rect().center()).x())
+        self.assertLess(dro.coordinate_mode_button.x(), dro.letters['X'].x())
+        self.assertGreaterEqual(stop.width(), stop.fontMetrics().horizontalAdvance(stop.text()) + 24)
+        self.assertTrue(ui.spindle_button.isVisible())
+        self.assertEqual(ui.spindle_button.window(), viewport.window())
+        self.assertTrue(ui.time_label.isVisible())
+        self.assertEqual(stop.height(), 42)
+        self.assertEqual(ui.time_label.text(), ui.time_placeholder)
+        self.assertEqual(ui.time_label.text().count('\n'), 1)
+        self.assertEqual(ui.progress_bar.alignment(), QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.assertLessEqual(abs(ui.progress_bar.geometry().center().y() - ui.progress_row.rect().center().y()), 1)
+        label = ui.time_label
+        label.setFixedWidth(label.width())
+        rendered = label.grab().toImage()
+        label.setText('')
+        background = label.grab().toImage()
+        rows = [y for y in range(rendered.height()) if any(
+            rendered.pixel(x, y) != background.pixel(x, y) for x in range(rendered.width()))]
+        label.setText(ui.time_placeholder)
+        label.setMaximumWidth(16777215)
+        self.assertTrue(rows)
+        self.assertLessEqual(abs((rows[0] + rows[-1]) / 2 - (rendered.height() - 1) / 2),
+                             3 * rendered.devicePixelRatio())
+        for width in (800, ui.time_label.minimumWidth() + stop.width() + 40, stop.width() + 80):
+            viewport.resize(width, 400)
+            QtWidgets.QApplication.processEvents()
+            time = ui.time_label
+            pos = time.mapTo(viewport, time.rect().topLeft())
+            self.assertTrue(time.isVisible())
+            self.assertEqual(pos.y(), stop.y())
+            self.assertEqual(time.height(), stop.height())
+            self.assertEqual(pos.x() + time.width() + 12, stop.x(),
+                             (ui.progress_row.geometry(), time.geometry(), ui.progress_bar.geometry()))
+        self.assertTrue(ui.progress_bar.isHidden())
+
+    def test_overlay_controls_receive_clicks_and_follow_viewport(self):
+        from PyQt6 import QtCore, QtTest
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, SenderOverlay
+
+        viewport = QtWidgets.QWidget()
+        self.addCleanup(viewport.deleteLater)
+        viewport.resize(800, 500)
+        dro = DroPanel(viewport)
+        dro.move(12, 12)
+        header = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(header)
+        button = QtWidgets.QPushButton('Run')
+        layout.addWidget(button)
+        estop = QtWidgets.QPushButton('Emergency Stop')
+        estop.setMinimumHeight(56)
+        clicked = []
+        button.clicked.connect(lambda: clicked.append('run'))
+        estop.clicked.connect(lambda: clicked.append('stop'))
+        overlay = SenderOverlay(viewport, dro)
+        self.addCleanup(overlay.clear)
+        progress = QtWidgets.QProgressBar()
+        overlay.mount_controls(header, estop, progress)
+        dro.show()
+        viewport.show()
+        QtWidgets.QApplication.processEvents()
+        card = header.parentWidget()
+        self.assertIs(dro.parentWidget(), card)
+        self.assertEqual(card.x(), 12)
+        self.assertLessEqual(progress.geometry().right(), estop.x() - 13)
+        QtTest.QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+        QtTest.QTest.mouseClick(estop, QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(clicked, ['run', 'stop'])
+        dro.hide()
+        viewport.resize(600, 400)
+        QtWidgets.QApplication.processEvents()
+        self.assertEqual(card.x(), 12)
+        self.assertEqual(estop.geometry().right(), viewport.width() - 13)
+        self.assertEqual(estop.geometry().bottom(), viewport.height() - 13)
+        self.assertGreaterEqual(estop.width(), estop.sizeHint().width())
+        viewport.resize(100, 400)
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(progress.isHidden())
+        viewport.resize(800, 500)
+        QtWidgets.QApplication.processEvents()
+        self.assertFalse(progress.isHidden())
+        overlay.detach_controls()
+        overlay.mount_controls(header, estop, progress)
+        overlay.clear()
+        self.assertTrue(header.isHidden())
+        self.assertIsNone(header.parentWidget())
+        self.assertTrue(estop.isHidden())
+        self.assertIsNone(estop.parentWidget())
+        self.assertIsNone(progress.parentWidget())
+        self.assertIs(dro.parentWidget(), viewport)
+
+    def test_coordinate_mode_switches_display_and_guards_axis_actions(self):
+        from PyQt6 import QtCore, QtTest
+        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel
+
+        panel = DroPanel()
+        self.addCleanup(panel.deleteLater)
+        panel.set_values([1, 2, 3, 4], [11, 12, 13, 14], 'MM')
+        panel.show()
+        QtWidgets.QApplication.processEvents()
+        toggle = panel.coordinate_mode_button
+        self.assertLess(toggle.geometry().right(), panel.letters['X'].x())
+        self.assertGreater(toggle.height(), toggle.width())
+        self.assertLessEqual(toggle.y(), panel.work['X'].y())
+        self.assertGreaterEqual(toggle.geometry().bottom(), panel.work['A'].geometry().bottom())
+        zeroed, edited = [], []
+        panel.zero_requested.connect(zeroed.append)
+        panel.dro_clicked.connect(edited.append)
+        QtTest.QTest.keyClick(panel.letters['X'], QtCore.Qt.Key.Key_Return)
+        QtTest.QTest.keyClick(panel.work['X'], QtCore.Qt.Key.Key_Return)
+        self.assertEqual((zeroed, edited), (['X'], ['X']))
+        panel.coordinate_mode_button.setChecked(True)
+        self.assertTrue(panel.machine_mode)
+        self.assertFalse(panel.machine['X'].isHidden())
+        self.assertTrue(panel.work['X'].isHidden())
+        QtTest.QTest.keyClick(panel.letters['X'], QtCore.Qt.Key.Key_Return)
+        QtTest.QTest.keyClick(panel.work['X'], QtCore.Qt.Key.Key_Return)
+        self.assertEqual((zeroed, edited), (['X'], ['X']))
+        panel.set_values([5, 6, 7], [15, 16, 17], 'MM')
+        self.assertTrue(panel.machine_mode)
+        self.assertEqual(panel.machine['X'].text(), '15.000')
+        panel.coordinate_mode_button.setChecked(False)
+        self.assertEqual(panel.work['X'].text(), '5.000')
+
     def test_a_macro_without_lines_is_refused_at_save_and_explained_at_run(self):
         from appPlugins.ToolGcodeSender.SenderMacros import MacroDialog, MacroPage
 
@@ -956,6 +1274,36 @@ class SenderSmallUiFixesTest(unittest.TestCase):
             self.assertTrue(entry.toolTip())
             entry.setText(good)
             self.assertEqual(entry.get_value(), good)
+
+    def test_restart_refuses_a_tool_offset_set_before_the_units(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        lines = ['G43.1 Z1', 'G20 G90 G94 G17 G54 M5 M9', 'G0 X0 Y0 Z2', 'G1 X1 F100', 'G1 X2']
+        with self.assertRaises(ValueError):
+            SenderGen.restart_preamble(lines, 5, 2, 'MM')
+
+    def test_a_macro_setting_behind_a_comment_asks_for_the_confirmation(self):
+        from appPlugins.ToolGcodeSender.SenderMacros import MacroPage, clean_button
+
+        self.assertEqual(clean_button({'name': 'N', 'lines': ['G0 X0\n$RST=*']})['lines'], ['G0 X0', '$RST=*'])
+        ran = []
+        options = {'tools_grbl_user_buttons': [{'name': 'Set', 'tip': '', 'lines': ['(note)$110=99999']}]}
+        page = MacroPage(SimpleNamespace(app=SimpleNamespace(options=options), run_macro=ran.append))
+        self.addCleanup(page.deleteLater)
+        no = QtWidgets.QMessageBox.StandardButton.No
+        with patch('appPlugins.ToolGcodeSender.SenderMacros.QtWidgets.QMessageBox.question', return_value=no) as asked:
+            page.run(0)
+        asked.assert_called_once()
+        self.assertEqual(ran, [])
+
+    def test_the_pendant_with_an_empty_host_binds_the_loopback(self):
+        from appPlugins.ToolGcodeSender.SenderPendant import PendantServer
+
+        server = PendantServer(lambda: {}, lambda action, args: None, 'tok', lambda: False, lambda: 10.0,
+                               host='  ', port=0)
+        self.addCleanup(server.stop)
+        server.start()
+        self.assertEqual(server._httpd.server_address[0], '127.0.0.1')
+        self.assertIn('127.0.0.1', server.url())
 
 
 if __name__ == '__main__':

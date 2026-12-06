@@ -236,7 +236,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                  on_status=None, clock=time.monotonic, stall_timeout=30.0,
                  status_request=b'?', write_control=None, tool_change_ack=False,
                  on_tool_change=None, tool_command=None, on_tool_command_done=None, reply_timeout=5.0,
-                 step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None):
+                 step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None,
+                 spindle_command=None):
     """
     Send `lines` to GRBL with the character-counting protocol: a new line
     is written only while the bytes of the lines in flight (each line + '\\n')
@@ -291,6 +292,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         `ok` of the internal sync line G4 P0 came (it is no job line: no progress, no on_line; after an
         M6 line it goes out when the tool change flow has ended). The wait is no stall.
     :param on_step_wait: callable(line index), 1 time per line, when the stream waits for a token.
+    :param spindle_command: callable() -> a queued spindle-only command or None. Sent in order by this
+        reader, with normal receive-buffer accounting, but never counted as source progress.
     :param host_tool_change: True (not in check mode): an M6 line is not written. The stream waits until nothing
         is in flight and an Idle report came after the last acknowledgement (no stall), counts the M6 line and an
         M0-only line that follows it as done, and returns 'tool_change' with 'index' (the next line).
@@ -330,6 +333,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     poll_sent_at = None     # a lost status reply must not stop polling forever
     manual_command = None
     manual_deadline = None
+    pending_spindle = None
     control = write if write_control is None else write_control
 
     def result(status, **extra):
@@ -341,7 +345,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     def arm_dwell():
         # the extension of a G4 line: 1 time for that line
         nonlocal dwell_index, dwell_until
-        if in_flight and in_flight[0][0] != dwell_index:
+        if in_flight and in_flight[0][0] >= 0 and in_flight[0][0] != dwell_index:
             seconds = dwell_seconds(lines[in_flight[0][0]])
             if seconds > 0.0:
                 dwell_index = in_flight[0][0]
@@ -351,9 +355,32 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     if bad_index is not None:
         return result('line_too_long', line_index=bad_index)
 
-    while done < total or tool_index is not None or tool_wait or manual_command is not None:
+    while True:
+        if (spindle_command is not None and not check_mode and not tool_wait and tool_index is None
+                and manual_command is None and not sync_inflight and pending_spindle is None):
+            pending_spindle = spindle_command()
+        if pending_spindle is not None:
+            if validate_stream_lines([pending_spindle], rx_size, max_line) is not None:
+                return result('error', last_text='Spindle command is too long.')
+            data = (pending_spindle + '\n').encode('utf-8')
+            if used + len(data) <= rx_size:
+                try:
+                    status = write(data)
+                except (serial.SerialException, OSError):
+                    return result('port_error')
+                if status != 'ok':
+                    return result(status)
+                in_flight.append((-1, len(data)))
+                used += len(data)
+                if on_line is not None:
+                    on_line(pending_spindle)
+                pending_spindle = None
+        if (done == total and not in_flight and tool_index is None and not tool_wait
+                and manual_command is None and pending_spindle is None):
+            break
         # write while the next line fits; the Tool state of a manual M6 takes no motion
-        while not tool_wait and tool_index is None and manual_command is None and sent < total:
+        while (not tool_wait and tool_index is None and manual_command is None and sent < total
+               and pending_spindle is None):
             if sync_inflight:
                 break   # the `ok` of G4 P0 comes first: no line before it (also when single block is switched off)
             if sync_needed:
@@ -599,6 +626,11 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     continue
                 index, size = in_flight.pop(0)
                 used -= size
+                if index == -1:
+                    last_progress = clock()
+                    if lowered.startswith('error:'):
+                        return result('error')
+                    continue
                 done += 1
                 idle_since_ack = False
                 if step_gate is not None and step_gate.enabled and poll_status and not check_mode:
@@ -1268,6 +1300,11 @@ class GrblClientMixin:
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):
                     return False
+            service_spindle = getattr(self, '_service_stream_spindle', None)
+            if op.name == 'stream' and callable(service_spindle) and not service_spindle(op):
+                with self._grbl_op_lock:
+                    self._grbl_failure_locked(op, 'error')
+                return False
             state = parse_grbl_status_state(self._grbl_query_status(op))
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):

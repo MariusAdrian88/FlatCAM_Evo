@@ -7626,7 +7626,7 @@ class CNCjob(Geometry):
         :rtype:             tuple
         """
 
-        self.app.log.debug("camlib.CNCJob.bounds()")
+        # self.app.log.debug("camlib.CNCJob.bounds()")
 
         def bounds_rec(obj):
             if type(obj) is list:

@@ -63,6 +63,7 @@ class AppSignalConnector(QtCore.QObject):
         self.ui.menufileimportallegro.triggered.connect(lambda: self.app.f_handlers.on_file_import_allegro_brd())
         self.ui.menufileimportdiptrace.triggered.connect(lambda: self.app.f_handlers.on_file_import_diptrace())
         self.ui.menufileimporttarget3001.triggered.connect(lambda: self.app.f_handlers.on_file_import_target3001())
+        self.ui.menufileimportgeda.triggered.connect(lambda: self.app.f_handlers.on_file_import_geda_pcb())
         self.ui.menufileimportpads.triggered.connect(lambda: self.app.f_handlers.on_file_import_pads())
         self.ui.menufileimporteasyedapro.triggered.connect(lambda: self.app.f_handlers.on_file_import_easyeda_pro())
         self.ui.menufileimportodb.triggered.connect(lambda: self.app.f_handlers.on_file_import_odb())

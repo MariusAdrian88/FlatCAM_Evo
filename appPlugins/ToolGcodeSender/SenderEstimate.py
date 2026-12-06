@@ -292,12 +292,15 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
             return None
         masked = line
         new_units = None
-        for letter, value in _words(masked):
+        # a block-delete or a system line is skipped by the state: its words change nothing
+        for letter, value in ([] if line.lstrip().startswith(('$', '/')) else _words(masked)):
             if letter == 'G' and value in (20.0, 21.0):
                 new_units = int(value)
             elif letter == 'G' and value in (17.0, 18.0, 19.0):
                 plane = int(value)
-        if new_units is not None and new_units != state.units:
+        if new_units is not None and state.units is None:
+            state.units = new_units
+        elif new_units is not None and new_units != state.units:
             # the known position changes its unit with the units
             factor = 25.4 if state.units == 20 else 1.0 / 25.4
             for axis, value in state.pos.items():

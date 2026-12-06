@@ -99,17 +99,22 @@ def dispatch(tool, event):
     (also when the modifiers changed), so that a held jog always ends.
     """
     kind = event.type()
-    if kind not in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) or event.isAutoRepeat():
+    if kind not in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
         return False
     down = tool.__dict__.setdefault('_sender_keys_down', {})
-    key = event.key()
+    # The physical key: event.key() changes when Shift toggles (Key_Period <-> Key_Greater) while it is held.
+    key = event.nativeScanCode() or event.key()
+    if event.isAutoRepeat():
+        # the repeats of a held Sender key are consumed, they must not reach the focused widget
+        # (X11 sends KeyRelease + KeyPress pairs); a repeat release neither pops the held key nor ends the jog
+        return key in down
     if kind == QtCore.QEvent.Type.KeyRelease:
         action = down.pop(key, None)
         if action is None:
             return False
         action.run(tool, False)
         return True
-    combination = shortcuts.combination_text(key, event.modifiers(), True)
+    combination = shortcuts.combination_text(event.key(), event.modifiers(), True)
     if combination is None:
         return False
     found = shortcuts.registry().match(CONTEXT, combination, shortcuts.SOURCE_ANY)

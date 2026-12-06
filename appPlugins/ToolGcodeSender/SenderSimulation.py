@@ -118,6 +118,8 @@ class VirtualGrbl:
             self.feed = values['F'] * (1 if self.inverse_time else self.scale)
             if self.feed < 0 or not math.isfinite(self.feed):
                 raise ValueError('Invalid feed')
+        if self.motion == 80 and not dwell and any(axis in values for axis in 'XYZ'):
+            raise BlockError(31)  # gnea: axis words without a motion mode, STATUS_GCODE_AXIS_COMMAND_CONFLICT
         start = self.position
         end = tuple((values[axis] * self.scale + (0 if self.absolute else start[i]))
                     if axis in values else start[i] for i, axis in enumerate('XYZ'))
@@ -146,7 +148,7 @@ class VirtualGrbl:
                     chord = math.hypot(dx, dy)
                     if not chord:
                         raise BlockError(33)
-                    if radius < chord / 2:
+                    if radius < chord / 2 - 1e-9 * max(1.0, chord):
                         raise BlockError(34)
                     height = math.sqrt(max(0.0, radius * radius - chord * chord / 4))
                     sign = (-1 if clockwise else 1) * (-1 if values['R'] < 0 else 1)

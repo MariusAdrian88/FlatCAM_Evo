@@ -2707,14 +2707,21 @@ class EcutAPI:
         elif isinstance(action, _DwellAction):
             self._dwell(action.seconds)
         elif isinstance(action, _SpindleAction):
-            if action.command == 3:
-                self.spindle_on_cw(action.rpm)
-            elif action.command == 4:
-                self.spindle_on_ccw(action.rpm)
-            elif action.command == 5:
-                self.spindle_off()
-            else:
-                self.spindle_speed(action.rpm)
+            self._spindle_action_active = True
+            try:
+                callback = getattr(self, '_spindle_action_callback', None)
+                if callback is not None:
+                    action = callback(action)
+                if action.command == 3:
+                    self.spindle_on_cw(action.rpm)
+                elif action.command == 4:
+                    self.spindle_on_ccw(action.rpm)
+                elif action.command == 5:
+                    self.spindle_off()
+                else:
+                    self.spindle_speed(action.rpm)
+            finally:
+                self._spindle_action_active = False
         elif isinstance(action, _PlannedPathAction):
             self._require_motion_allowed()
             if (tuple(self._acc.steps) != action.start_steps

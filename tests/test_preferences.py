@@ -1716,6 +1716,39 @@ def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
     pref_app.options = mm
 
 
+def _reopen_in_context(app, tab, panel=None, kind=None):
+    """Close the Preferences window and open it again with the notebook on the tab (the Plugin tab holds the panel)."""
+    from appTool import AppTool
+    ui = app.ui
+    ui.preferences_window.close_quietly()
+    app.collection.get_active.return_value = SimpleNamespace(kind=kind) if kind else None
+    if panel is not None:
+        class FakeTool(AppTool):
+            pluginName = panel
+        ui.plugin_scroll_area.setWidget(FakeTool(app))
+    ui.notebook.addTab(tab, 'tab') if ui.notebook.indexOf(tab) < 0 else None
+    ui.notebook.setCurrentWidget(tab)
+    app.on_preferences()
+    return ui.preferences_window.current_page()
+
+
+def test_open_with_a_plugin_shows_its_page(pref_app):
+    page = _reopen_in_context(pref_app, pref_app.ui.plugin_tab, panel='NCC', kind='gerber')
+    assert page.group is pref_app.ui.plugin_eng_pref_form.tools_ncc_group
+
+
+def test_open_on_properties_shows_the_section_of_the_object(pref_app):
+    page = _reopen_in_context(pref_app, pref_app.ui.properties_tab, kind='excellon')
+    assert page.form_name == 'excellon_pref_form'
+
+
+def test_open_in_another_tab_keeps_the_page(pref_app):
+    window = pref_app.ui.preferences_window
+    before = window.current_page()
+    page = _reopen_in_context(pref_app, pref_app.ui.project_tab, kind='gerber')
+    assert page is before
+
+
 def make_manager():
     defaults = AppDefaults(beta=False)
     options = AppOptions(version='test', baseline=defaults, defaults=defaults)

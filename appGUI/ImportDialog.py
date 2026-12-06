@@ -107,6 +107,11 @@ def import_entries(app):
                    'Text labels use reconstructed stroke lettering. '
                    'Unreadable or unsupported records and a missing closed outline stop the import.'),
          'run': lambda: handlers.on_file_import_target3001()},
+        {'key': 'geda_pcb', 'title': _('gEDA PCB'), 'ext': '.pcb',
+         'text': _('Reads a native gEDA pcb text board. Imports the copper on all copper layers, '
+                   'the solder mask and paste, the silkscreen and the outline, with the saved pad and via sizes '
+                   'and drills. Additional named layers are saved, and a fabrication drawing is generated.'),
+         'run': lambda: handlers.on_file_import_geda_pcb()},
         {'key': 'pads', 'title': _('PADS Layout PCB'), 'ext': '.asc .pcb',
          'text': _('Reads PADS Layout ASCII 9.4 to 10.0 and V2005.0, and native binary 0x2026/0x2027. '
                    'Imports tracks, pads, vias, drilling, outlines and explicit mask/paste shapes. '

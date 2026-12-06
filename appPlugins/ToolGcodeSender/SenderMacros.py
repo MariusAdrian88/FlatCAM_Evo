@@ -10,6 +10,8 @@ import re
 
 from PyQt6 import QtCore, QtWidgets
 
+from appPlugins.ToolGcodeSender import SenderGen
+
 import gettext
 import appTranslation as fcTranslate
 import builtins
@@ -33,7 +35,7 @@ def clean_button(item):
         lines = lines.splitlines()
     if not name or not isinstance(lines, (list, tuple)):
         return None
-    lines = [str(line).strip() for line in lines if str(line).strip()]
+    lines = [part.strip() for line in lines for part in str(line).splitlines() if part.strip()]
     if not lines:
         return None
     return {'name': name, 'tip': str(item.get('tip') or ''), 'lines': lines}
@@ -127,7 +129,8 @@ class MacroPage(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, _("Button"), _("This button has no G-code lines. Edit it to add some."))
             return
         # a settings write ($nnn=, $N0=, $I=) or a settings reset ($RST=) changes the controller: ask first
-        changes = [line for line in lines if re.match(r'\$(RST=|\d+\s*=|N\d*\s*=|I\s*=)', line, re.IGNORECASE)]
+        # (on the lines that run_macro sends: with no comments and no BOM)
+        changes = [line for line in SenderGen.clean_lines('\n'.join(lines)) if re.match(r'\$(RST=|\d+\s*=|N\d*\s*=|I\s*=)', line, re.IGNORECASE)]
         if changes and QtWidgets.QMessageBox.question(
                 self, _("Controller settings"),
                 '%s\n\n%s\n\n%s' % (_("This button changes the settings of the controller:"),

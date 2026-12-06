@@ -262,9 +262,7 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
     def on_mouse_release(self, event):
         if event.button != 2 or event.handled:
             return
-        if event.press_event is not None and any(
-                np.linalg.norm(item.pos - event.press_event.pos) >= QtWidgets.QApplication.startDragDistance()
-                for item in event.drag_events()):
+        if self.view.camera.pan_dragged:
             return
         self.show_context_menu(QtCore.QPoint(int(event.pos[0]), int(event.pos[1])))
 
@@ -581,6 +579,8 @@ class PlotCanvas3d(QtCore.QObject, scene.SceneCanvas):
 
 
 class Camera_3D(scene.ArcballCamera):
+    # screen pixels the pan button must move from the press before the view pans (and the context menu is dropped)
+    PAN_THRESHOLD = 4
 
     def __init__(self, **kwargs):
         super(Camera_3D, self).__init__(**kwargs)
@@ -595,6 +595,8 @@ class Camera_3D(scene.ArcballCamera):
         self._rotation_anchor = None
         self.rotation_center = None
         self._trackball_rotation = False
+        # True once the pan button moved PAN_THRESHOLD pixels from the press; the context menu reads it on release
+        self.pan_dragged = False
 
         # Default mouse button for panning is RMB
         self.pan_button_setting = "2"
@@ -866,6 +868,7 @@ class Camera_3D(scene.ArcballCamera):
         elif event.type == 'mouse_press':
             self._event_value = None
             self._rotation_anchor = None
+            self.pan_dragged = False
             event.handled = True
         elif event.type == 'mouse_move':
             if event.press_event is None:
@@ -875,6 +878,11 @@ class Camera_3D(scene.ArcballCamera):
             p1 = event.mouse_event.press_event.pos
             p2 = event.mouse_event.pos
             d = p2 - p1
+
+            # once past the threshold the press stays a drag, even if the pointer comes back
+            if not self.pan_dragged and int(self.pan_button_setting) in event.buttons \
+                    and np.linalg.norm(d) >= self.PAN_THRESHOLD:
+                self.pan_dragged = True
 
             if 1 in event.buttons and not modifiers:
                 # Rotate
@@ -888,9 +896,9 @@ class Camera_3D(scene.ArcballCamera):
 
                 self.zoom(self._event_value[0] * zoomy / self.scale_factor)
 
-            elif int(self.pan_button_setting) in event.buttons and not modifiers:
-                # Translate
-                norm = np.mean(self._viewbox.size)
+            elif int(self.pan_button_setting) in event.buttons and not modifiers and self.pan_dragged:
+                # Translate (measured from the press, so the view moves by the threshold at the first step)
+                norm = min(self._viewbox.size)
                 if self._event_value is None or len(self._event_value) == 2:
                     self._event_value = self.center
                 dist = (p1 - p2) / norm * self._scale_factor

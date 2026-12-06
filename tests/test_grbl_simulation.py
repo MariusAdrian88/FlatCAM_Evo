@@ -111,6 +111,29 @@ class TestVirtualGrbl(unittest.TestCase):
         self.assertEqual(controller.readline(), b'[PRB:0.000000,0.000000,0.250000:1]\n')
         self.assertEqual(controller.readline(), b'ok\n')
 
+    def test_axis_words_after_g80_are_error_31(self):
+        controller = VirtualGrbl(clock=lambda: 0.0)
+        controller.write(b'G80\n')
+        controller.advance()
+        controller.write(b'X10\n')
+        controller.advance()
+        replies = [controller.readline(), controller.readline()]
+        self.assertIn(b'error:31\n', replies)
+        self.assertEqual(controller.position, (0, 0, 0))
+
+    def test_fixed_reference_in_other_units_is_stale(self):
+        from appPlugins.ToolGcodeSender.ToolChange import (PLATE_FIXED, ToolChangeMeasurement,
+                                                           ToolChangeSettings)
+        settings = ToolChangeSettings(10.0, 5.0, 25.0, 1.0, 1.0)
+        measurement = ToolChangeMeasurement()
+        measurement.configure(PLATE_FIXED, settings)
+        measurement.start_session(1)
+        measurement.record_reference(-40.0, (10.0, 20.0), -50.0, 'G54', 'MM', 1, settings)
+        measurement.record_measurement(-38.0, (10.0, 20.0), -50.0, 'G54', 'IN', 1)
+        ok, reason, delta = measurement.fixed_delta(settings, 1, 'IN')
+        self.assertFalse(ok)
+        self.assertIsNone(delta)
+
 
 class TestVirtualBackends(unittest.TestCase):
     def test_predefined_machine_positions_and_intermediate_rapid(self):

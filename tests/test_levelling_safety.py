@@ -367,6 +367,5 @@ def test_outside_samples_need_a_confirmation(answer):
     else:
         assert [c for c in fake.commands() if c.startswith('G0')] == []
         assert tool._grbl_op is None
-        assert tool.ui.start_button.setDisabled.call_args_list[-1].args[0] is False
-
+        assert tool.action_allowed('start') is None
 

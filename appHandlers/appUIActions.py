@@ -729,6 +729,24 @@ class AppUIActions(QtCore.QObject):
         else:
             self.on_preferences()
 
+    def show_context_preferences(self, window):
+        """
+        A just opened Preferences window shows the page of the plugin that is open in the Plugin tab; else, with the
+        Properties tab open, the section of the selected object. Otherwise the selection stays as it is.
+        """
+        from appTool import AppTool
+
+        notebook = self.ui.notebook
+        current = notebook.currentWidget()
+        if current is self.ui.plugin_tab:
+            panel = self.ui.plugin_scroll_area.widget()
+            if isinstance(panel, AppTool) and window.show_plugin_page(panel.pluginName):
+                return
+        if current is self.ui.properties_tab:
+            obj = self.app.collection.get_active()
+            if obj is not None:
+                window.show_object_section(obj.kind)
+
     def on_preferences(self):
         """
         Opens the Preferences window over the main window (builds it the first time).
@@ -746,6 +764,7 @@ class AppUIActions(QtCore.QObject):
 
         self.app.preferencesUiManager.show_preferences_gui()
         window.open_window()
+        self.show_context_preferences(window)
 
         self.ui.pref_status_label.setStyleSheet("""
                                                 QLabel

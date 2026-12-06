@@ -3,7 +3,8 @@ import math
 
 from PyQt6 import QtWidgets
 
-from appGUI.GUIElements import FCDoubleSpinner, FCSpinner, RadioSet, FCLabel, FCComboBox, GLay, FCFrame, FCCheckBox, FCEntry
+from appGUI.GUIElements import FCDoubleSpinner, FCSpinner, RadioSet, FCLabel, FCComboBox, GLay, FCFrame, FCCheckBox, FCEntry, \
+    FCChoiceComboBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 
 import gettext
@@ -26,6 +27,13 @@ def _host_problem(text):
     except ValueError as err:
         return str(err)
     return None
+
+
+def _pendant_host_problem(text):
+    """An empty pendant host would listen on every interface: refused."""
+    if not str(text).strip():
+        return _("The host is empty.")
+    return _host_problem(text)
 
 
 def _presets_problem(text):
@@ -92,13 +100,13 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.layout.addWidget(connection_frame)
         connection_grid = GLay(v_spacing=5, h_spacing=3)
         connection_frame.setLayout(connection_grid)
-        self.controller_radio = RadioSet([
+        self.controller_radio = FCChoiceComboBox([
             {'label': 'GRBL', 'value': 'grbl'},
             {'label': 'grblHAL', 'value': 'grblhal'},
             {'label': 'E-Cut', 'value': 'ecut'},
             {'label': _('Virtual GRBL'), 'value': 'virtual_grbl'},
             {'label': _('Virtual grblHAL'), 'value': 'virtual_grblhal'},
-            {'label': _('Virtual E-Cut'), 'value': 'virtual_ecut'}], orientation='vertical')
+            {'label': _('Virtual E-Cut'), 'value': 'virtual_ecut'}])
         self.connection_radio = RadioSet([
             {'label': _('USB Serial'), 'value': 'serial'},
             {'label': _('Native USB'), 'value': 'native'},
@@ -157,6 +165,11 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
 
         par_grid.addWidget(self.jog_step_label, 0, 0)
         par_grid.addWidget(self.jog_step_entry, 0, 1)
+
+        # Keyboard jog
+        self.keyboard_jog_cb = FCCheckBox(_("Keyboard jog"))
+        self.keyboard_jog_cb.setToolTip(_("The jog keys (see the Shortcuts) move the machine."))
+        par_grid.addWidget(self.keyboard_jog_cb, 7, 0, 1, 2)
 
         # JOG step presets
         self.jog_presets_label = FCLabel('%s:' % _("Step presets"))
@@ -407,7 +420,7 @@ class ToolsGrblSenderPrefGroupUI(OptionsGroupUI):
         self.layout.addWidget(pendant_frame)
         pendant_grid = GLay(v_spacing=5, h_spacing=3)
         pendant_frame.setLayout(pendant_grid)
-        self.pendant_host_entry = CheckedEntry(_host_problem)
+        self.pendant_host_entry = CheckedEntry(_pendant_host_problem)
         self.pendant_host_entry.setToolTip(
             _("The address that the pendant listens on. 127.0.0.1: only this computer.\n"
               "0.0.0.0: every computer of the network (the token is always needed).\n"

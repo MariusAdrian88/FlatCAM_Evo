@@ -343,6 +343,34 @@ def test_invalid_recent_history_does_not_prevent_startup(qapp, tmp_path, history
     assert app.ui.recent_projects.actions()[0].text() == 'board.FlatPrj'
 
 
+def test_recent_geda_pcb_file_gets_a_menu_item_and_reopens_with_its_handler(qapp, tmp_path):
+    import json
+
+    class RecentApp(QtCore.QObject):
+        pass
+
+    app = RecentApp()
+    app.data_path = str(tmp_path)
+    app.resource_location = 'assets/resources'
+    opened = []
+    app.f_handlers = Mock()
+    app.f_handlers.on_file_import_geda_pcb.side_effect = lambda filename: opened.append(('geda_pcb', filename))
+    app.image_tool = Mock()
+    app.inform = Mock()
+    app.log = Mock()
+    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
+    board = tmp_path / 'board.pcb'
+    board.write_text('PCB["x" 100.00mil 100.00mil]\n', encoding='utf-8')
+    (tmp_path / 'recent.json').write_text(
+        json.dumps([{'kind': 'geda_pcb', 'filename': str(board)}]), encoding='utf-8')
+    (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
+    appMain.App.setup_recent_items(app)
+    action = app.ui.recent.actions()[0]
+    assert action.text() == 'board.pcb'
+    action.trigger()
+    assert opened == [('geda_pcb', str(board))]
+
+
 def test_a_file_opened_with_other_slashes_is_one_history_record(tmp_path):
     """The Welcome screen listed 'D:\\gerb\\a.gbr' and 'D:/gerb/a.gbr' as 2 files."""
     from appGUI.WelcomeDialog import recent_files

@@ -186,6 +186,10 @@ class appIO(QtCore.QObject):
             'ext': ('.epro', '.epro2', '.epcb', '.epru'),
             'filter': 'EasyEDA Pro Project (*.epro *.epro2 *.epcb *.epru *.zip);;All Files (*.*)',
             'log': 'EasyEDA Pro PCB', 'name_first': False},
+        # gEDA pcb saves as '.pcb', like PADS: the content of a .pcb file decides which parser reads it.
+        'geda_pcb': {
+            'ext': '.pcb', 'filter': 'gEDA PCB (*.pcb *.PCB)',
+            'log': 'gEDA PCB', 'name_first': False},
         'pads': {
             'ext': ('.asc', '.pcb'), 'filter': 'PADS Layout PCB (*.asc *.ASC *.pcb *.PCB)',
             'log': 'PADS PCB', 'name_first': False},
@@ -217,6 +221,8 @@ class appIO(QtCore.QObject):
             return _('Import DipTrace PCB')
         if kind == 'target3001':
             return _('Import Target3001 PCB')
+        if kind == 'geda_pcb':
+            return _('Import gEDA PCB')
         if kind == 'pads':
             return _('Import PADS PCB')
         if kind == 'odb':
@@ -242,12 +248,40 @@ class appIO(QtCore.QObject):
         if isinstance(source_kind, str) and source_kind in appIO.PCB_FORMATS:
             return source_kind
         name = str(filename).lower()
+        if name.endswith('.pcb'):
+            return appIO._pcb_pcb_source_kind(filename)
         for kind, pcb_format in appIO.PCB_FORMATS.items():
             if pcb_format['ext'] and name.endswith(pcb_format['ext']):
                 if kind in ('eagle_brd', 'allegro_brd'):
                     return appIO._brd_source_kind(filename)
                 return kind
         return 'pcbdoc'
+
+    @staticmethod
+    def _pcb_pcb_source_kind(filename):
+        """A .pcb file is a gEDA pcb text board or a PADS Layout board: the content decides."""
+        try:
+            with open(str(filename), 'rb') as handle:
+                if handle.read(2).startswith(b'\x00\xff'):
+                    return 'pads'
+                handle.seek(0)
+                # gEDA writes a release line and often a long comment header first: read past the comments to
+                # the first record. A legacy board starts with PCB(...), a modern one with FileVersion[...] or PCB[...].
+                for _ in range(4096):
+                    line = handle.readline(1 << 20)
+                    if not line:
+                        break
+                    line = line.lstrip(b'\xef\xbb\xbf \t\r\n')
+                    if not line or line.startswith(b'#'):
+                        continue
+                    if line.startswith(b'!PADS'):
+                        return 'pads'
+                    if re.match(rb'(FileVersion|PCB)\s*[\[(]', line):
+                        return 'geda_pcb'
+                    break
+        except (OSError, ValueError):
+            return 'pads'
+        return 'pads'
 
     @staticmethod
     def _brd_source_kind(filename):
@@ -443,6 +477,9 @@ class appIO(QtCore.QObject):
     def on_file_import_target3001(self, name=None):
         self._import_pcb_file('target3001', name, self.parse_target3001)
 
+    def on_file_import_geda_pcb(self, name=None):
+        self._import_pcb_file('geda_pcb', name, self.parse_geda_pcb)
+
     def on_file_import_pads(self, name=None):
         self._import_pcb_file('pads', name, self.parse_pads)
 
@@ -504,6 +541,12 @@ class appIO(QtCore.QObject):
             from appParsers.ParseEagleBrd import EagleBrdParser
             return EagleBrdParser(app=self.app)
         return self._parse_pcb_file('eagle_brd', filename, make_parser, request)
+
+    def parse_geda_pcb(self, filename, *, request=None):
+        def make_parser():
+            from appParsers.ParseGedaPcb import GedaPcbParser
+            return GedaPcbParser(app=self.app)
+        return self._parse_pcb_file('geda_pcb', filename, make_parser, request)
 
     def parse_allegro_brd(self, filename, *, request=None):
         def make_parser():

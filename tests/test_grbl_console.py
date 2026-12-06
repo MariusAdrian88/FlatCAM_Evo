@@ -946,6 +946,38 @@ class TestDockedJogPage(unittest.TestCase):
         self.dock.show()
         self.dock.raise_()
         self.console().expand_jog()
+        if self.tool.view3d is None:
+            self.show_plot()    # the jog pad is a section of the Plot 3D overlay
+
+    def test_visible_jog_frames_end_next_to_page_tabs_after_resizing(self):
+        import libs.qdarktheme as qdarktheme
+        from libs.qdarktheme.themes.dark import stylesheet as dark_stylesheet
+        from libs.qdarktheme.themes.light import stylesheet as light_stylesheet
+        from appGUI.themes.dark_style_sheet import D_STYLE_SHEET
+        from appGUI.themes.light_style_sheet import L_STYLE_SHEET
+
+        self.addCleanup(_qapp.setStyleSheet, _qapp.styleSheet())
+        self.addCleanup(_qapp.setFont, _qapp.font())
+        self.enterContext(patch.object(dark_stylesheet, 'STYLE_SHEET', D_STYLE_SHEET))
+        self.enterContext(patch.object(light_stylesheet, 'STYLE_SHEET', L_STYLE_SHEET))
+        _qapp.setFont(QtGui.QFont('Arial', 12))
+        console = self.console()
+        ui = self.tool.ui
+        for theme in ('light', 'dark'):
+            _qapp.setStyleSheet(qdarktheme.load_stylesheet(theme))
+            for width, height in ((420, 600), (600, 850)):
+                self.window.resize(1200, height)
+                self.window.resizeDocks([self.dock], [width], QtCore.Qt.Orientation.Horizontal)
+                for index in range(console.tabs.count()):
+                    with self.subTest(theme=theme, size=(width, height), page=console.tabs.tabText(index)):
+                        console.tabs.setCurrentIndex(index)
+                        QtTest.QTest.qWait(20)
+                        frames_bottom = max(
+                            frame.mapTo(console, QtCore.QPoint(0, frame.height())).y()
+                            for frame in (ui.ctrl_grbl_frame2,))
+                        tabs_top = console._tab_strip.mapTo(console, QtCore.QPoint()).y()
+                        self.assertGreaterEqual(tabs_top - frames_bottom, 0)
+                        self.assertLessEqual(tabs_top - frames_bottom, 6)
 
     def test_dock_is_visible_after_run_and_follows_the_machine_panel_checkbox(self):
         cb = self.tool.ui.console_cb
@@ -1130,15 +1162,34 @@ class TestDockedJogPage(unittest.TestCase):
 
     def test_simulation_shows_the_work_position_and_the_line_that_failed(self):
         tool = self.tool
+        self.show_plot()
+        dro = tool.view3d.dro
         dialog = SimpleNamespace(controller=SimpleNamespace(paused=False, position=(0, 0, 0)), wco=None, units='IN',
                                  pause_button=MagicMock(), start_button=MagicMock(), stop_button=MagicMock(),
                                  numbers=[7], backend='virtual_grbl', running=True, closing=False)
         tool._simulation = dialog
         try:
             tool._on_simulation_event(dialog, 'status', {'state': 'Run', 'wpos': (25.4, 0.0, 0.0)})
-            self.assertIn('X 1.000', tool.ui.status_label.text())
+            self.assertFalse(dro.isHidden())
+            self.assertEqual(dro.work['X'].text(), '1.0000')
+            self.assertEqual(dro.machine['X'].text(), '---')
+            self.assertEqual(tool.ui.status_label.text(), 'Simulation')
+            dro.coordinate_mode_button.setChecked(True)
             tool._on_simulation_event(dialog, 'status', {'state': 'Run', 'mpos': (25.4, 0.0, 0.0)})
+            self.assertTrue(dro.machine_mode)
+            self.assertEqual(dro.machine['X'].text(), '1.0000')
+            self.assertEqual(dro.work['X'].text(), '---')
             self.assertIn('unknown', tool.ui.status_label.text())
+            tool._on_simulation_event(dialog, 'status', {'state': 'Hold', 'mpos': (50.8, 0.0, 0.0, 45.0),
+                                                        'wco': (25.4, 0.0, 0.0, 5.0)})
+            self.assertEqual(dro.machine['X'].text(), '2.0000')
+            self.assertEqual(dro.work['X'].text(), '1.0000')
+            self.assertEqual(dro.machine['A'].text(), '45.000°')
+            self.assertEqual(dro.work['A'].text(), '40.000°')
+            self.assertEqual(tool.ui.status_label.text(), 'Simulation')
+            tool._on_simulation_event(dialog, 'position', (76.2, 0.0, 0.0, 50.0))
+            self.assertEqual(dro.machine['X'].text(), '3.0000')
+            self.assertEqual(dro.work['X'].text(), '2.0000')
             tool._on_simulation_event(dialog, 'finished', {'status': 'error', 'last_text': 'ok', 'done': 1,
                                                            'error': (0, 'error:20')})
             self.assertIn('Line 7: error:20', tool.ui.status_label.text())
@@ -1197,10 +1248,10 @@ class TestDockedJogPage(unittest.TestCase):
         console.jog_collapse_button.click()
         self.assertEqual(port.stopped, 1)
         self.assertIsNone(self.tool._continuous_jog)
-        self.assertFalse(self.tool.ui.jog_wdg.isVisible())
+        self.assertFalse(self.tool.ui.jog_step_entry.isVisible())     # the settings column of the dock block
         self.assertTrue(self.tool.app.options['global_grbl_jog_collapsed'])
         console.jog_collapse_button.click()
-        self.assertTrue(self.tool.ui.jog_wdg.isVisible())
+        self.assertTrue(self.tool.ui.jog_step_entry.isVisible())
         self.assertFalse(self.tool.app.options['global_grbl_jog_collapsed'])
 
     def full_mode(self):
@@ -1209,16 +1260,286 @@ class TestDockedJogPage(unittest.TestCase):
         _qapp.processEvents()
         return self.console()
 
+    def show_plot(self):
+        from tests.test_grbl_view3d import fake_canvas
+        canvas = fake_canvas()
+        canvas.native = QtWidgets.QWidget(self.window)
+        canvas.native.resize(800, 600)
+        canvas.native.show()
+        self.app.plotcanvas3d = canvas
+        self.tool._mount_emergency_stop()
+        return canvas
+
+    def test_homing_panel_opens_without_motion_and_hides_with_view(self):
+        canvas = self.show_plot()
+        port = DockJogFake()
+        self.connect(port)
+        before = list(port.written)
+        self.tool.ui.home_status_button.click()
+        _qapp.processEvents()
+        popup = self.tool.ui.homing_popup
+        self.assertTrue(popup.isVisible())
+        self.assertFalse(popup.isModal())
+        self.assertEqual(port.written, before)
+        canvas.native.hide()
+        _qapp.processEvents()
+        self.assertFalse(popup.isVisible())
+
+    def test_homing_panel_shows_notification_only_failure(self):
+        self.show_plot()
+        self.connect(DockJogFake())
+        tool = self.tool
+        tool._on_status_report({'state': 'Idle'})
+        tasks = []
+        results = []
+        tool.homing_failure_sig.connect(results.append)
+        tool.app.worker_task.emit.side_effect = tasks.append
+        tool.ui.home_status_button.click()
+        with patch.object(tool, '_grbl_transact', return_value=('error:9', 'error')):
+            tool.ui.zero_axs_wdg.grbl_homing_button.click()
+            tasks.pop()['fcn']()
+        _qapp.processEvents()
+        self.assertIn('Home cycle failed: error:9', tool.ui.homing_status_label.text())
+        self.assertTrue(tool.ui.homing_popup.isVisible())
+        tool.ui.homing_popup.hide()
+        tool.ui.home_status_button.click()
+        self.assertIn('Home cycle failed: error:9', tool.ui.homing_status_label.text())
+        tool.ui.status_strip.set_alarm('Alarm detail')
+        tool._apply_machine_state()
+        self.assertIn('Alarm detail', tool.ui.homing_status_label.text())
+        tool.ui.status_strip.set_alarm(None)
+        tool.ui.zero_axs_wdg.grbl_homing_button.click()
+        self.assertNotIn('error:9', tool.ui.homing_status_label.text())
+        tool.homing_failure_sig.emit(results[0])
+        self.assertNotIn('error:9', tool.ui.homing_status_label.text())
+
+    def test_homing_panel_uses_supported_controls_and_tracks_state(self):
+        self.show_plot()
+        self.connect(DockJogFake())
+        tool = self.tool
+        tool._grbl_settings = {22: 1}
+        tool._on_status_report({'state': 'Idle'})
+        self.assertEqual(tool.ui.home_status_button.text(), 'Home needed')
+        with patch.object(tool, '_single_axis_homing_axes', return_value='X'), \
+                patch.object(tool, '_start_homing') as home:
+            tool._apply_machine_state()
+            tool.ui.home_status_button.click()
+            tool.ui.zero_axs_wdg.grbl_homing_button.click()
+            tool.ui.axis_home_buttons['X'].click()
+            self.assertEqual([entry.args for entry in home.call_args_list], [(), ('X',)])
+            self.assertFalse(tool.ui.axis_home_buttons['Y'].isHidden())
+            self.assertFalse(tool.ui.axis_home_buttons['Y'].isEnabled())
+            self.assertTrue(tool.ui.axis_home_buttons['Y'].toolTip())
+            tool.ui.axis_home_buttons['Y'].click()
+            self.assertEqual([entry.args for entry in home.call_args_list], [(), ('X',)])
+            self.assertTrue(tool.ui.homing_popup.isVisible())
+            self.assertEqual(tool.ui.home_status_button.text(), 'Home needed')
+        tool._homed_this_session = True
+        tool._apply_machine_state()
+        self.assertEqual(tool.ui.home_status_button.text(), 'Homed')
+        op = tool._grbl_reserve('probe', motion=True)
+        tool._apply_machine_state()
+        self.assertFalse(tool.ui.home_status_button.isEnabled())
+        self.assertFalse(tool.ui.zero_axs_wdg.grbl_homing_button.isEnabled())
+        tool._grbl_release(op)
+        tool._grbl_recovery = 'needs_home'
+        tool._apply_machine_state()
+        self.assertEqual(tool.ui.home_status_button.text(), 'Home needed')
+        tool._grbl_recovery = None
+        tool._apply_machine_state()
+        self.assertNotEqual(tool.ui.home_status_button.text(), 'Homed')
+        tool._homed_this_session = True
+        tool._controller_state_time = 0
+        tool._apply_machine_state()
+        self.assertEqual(tool.ui.home_status_button.text(), 'Home status unknown')
+
+    def test_homing_popup_closes_for_jobs_and_cannot_reopen(self):
+        self.show_plot()
+        self.connect(DockJogFake())
+        tool = self.tool
+        tool._on_status_report({'state': 'Idle'})
+        tool.ui.home_status_button.click()
+        self.assertTrue(tool.ui.homing_popup.isVisible())
+        tool._on_status_report({'state': 'Run'})
+        self.assertFalse(tool.ui.home_status_button.isEnabled())
+        self.assertFalse(tool.ui.homing_popup.isVisible())
+        tool._show_homing_popup()
+        self.assertFalse(tool.ui.homing_popup.isVisible())
+        tool._on_status_report({'state': 'Hold:0'})
+        self.assertFalse(tool.ui.home_status_button.isEnabled())
+        tool._show_homing_popup()
+        self.assertFalse(tool.ui.homing_popup.isVisible())
+
+    def test_homing_success_closes_popup_after_idle(self):
+        self.show_plot()
+        self.connect(DockJogFake())
+        tool = self.tool
+        tool._on_status_report({'state': 'Idle'})
+        tasks = []
+        results = []
+        tool.homing_failure_sig.connect(results.append)
+        tool.app.worker_task.emit.side_effect = tasks.append
+        with patch.object(tool, '_single_axis_homing_axes', return_value='X'), \
+                patch.object(tool, '_grbl_transact', return_value=('ok', 'ok')) as transact, \
+                patch.object(tool, '_grbl_wait_idle', return_value=True):
+            for axis, button in ((None, tool.ui.zero_axs_wdg.grbl_homing_button),
+                                 ('X', tool.ui.axis_home_buttons['X'])):
+                tool._apply_machine_state()
+                tool.ui.home_status_button.click()
+                if results:
+                    tool.homing_failure_sig.emit(results[-1])
+                    self.assertTrue(tool.ui.homing_popup.isVisible())
+                button.click()
+                self.assertTrue(tool.ui.homing_popup.isVisible())
+                tasks.pop()['fcn']()
+                _qapp.processEvents()
+                self.assertFalse(tool.ui.homing_popup.isVisible())
+                self.assertEqual(transact.call_args.args[1], '$H' + (axis or ''))
+
+    def test_overlay_keeps_reported_offsets_until_coordinates_are_invalidated(self):
+        from unittest.mock import MagicMock
+        tool = self.tool
+        tool.view3d = MagicMock()
+        tool._grbl_report_inches = False
+        tool.units = 'MM'
+        for report in (
+                {'mpos': (10, 20, 30), 'wco': (1, 2, 3)},
+                {'mpos': (10, 20, 30)},
+                {'wpos': (9, 18, 27)}):
+            tool._on_status_report(dict(state='Idle', **report))
+            work, machine, _ = tool.view3d.set_coordinates.call_args.args
+            self.assertEqual(tuple(work), (9, 18, 27))
+            self.assertEqual(tuple(machine), (10, 20, 30))
+        tool._invalidate_coordinates()
+        tool._on_status_report({'state': 'Idle', 'mpos': (10, 20, 30)})
+        self.assertIsNone(tool.view3d.set_coordinates.call_args.args[0])
+        tool.view3d = None
+
+    def test_time_display_keeps_labels_and_placeholder(self):
+        tool = self.tool
+        tool._show_job_time(0, 0)
+        self.assertIn('Elapsed:', tool.ui.time_label.text())
+        self.assertIn('Estimated remaining:', tool.ui.time_label.text())
+        tool.on_object_changed()
+        self.assertIn('Elapsed:', tool.ui.time_label.text())
+        self.assertIn('Estimated remaining:', tool.ui.time_label.text())
+
     def test_job_buttons_stay_visible_when_another_notebook_tab_is_current(self):
+        canvas = self.show_plot()
         self.app.ui.notebook.setCurrentIndex(1)     # not the Plugin tab
+        self.dock.hide()
         _qapp.processEvents()
         ui = self.tool.ui
         self.assertFalse(self.app.ui.plugin_tab.isVisible())
-        for widget in (ui.hold_button, ui.stop_button, ui.estop_dock_button):
+        for widget in (ui.hold_button, ui.start_button, ui.estop_button):
             self.assertTrue(widget.isVisible(), widget)
+            self.assertTrue(canvas.native.isAncestorOf(widget))
+        self.assertEqual(ui.estop_button.height(), 42)
+        self.assertIn('border-radius: 6px', ui.estop_button.styleSheet())
+        canvas.native.hide()
+        self.assertFalse(ui.estop_button.isVisible())
+        canvas.native.show()
+        self.tool._on_overlay_tab_closed('3D_area_tab', 0)
+        self.assertIs(ui.estop_button.parentWidget(), self.tool)
+        canvas = self.show_plot()
+        _qapp.processEvents()
+        self.assertTrue(canvas.native.isAncestorOf(ui.operate_header))
+        self.assertTrue(ui.estop_button.isVisible())
+        port = FakeGrbl()
+        self.connect(port)
+        op = self.tool._grbl_reserve('stream', motion=True)
+        self.tool._grbl_stream_dirty = True
+        self.tool._apply_machine_state()
+        self.assertIn('border-radius: 6px', ui.start_button.styleSheet())
+        self.assertEqual(ui.start_button.text(), 'Stop')
+        ui.hold_button.click()
+        ui.hold_button.click()  # a second click before the status must not resume
+        self.assertEqual(port.written, [b'!'])
+        self.tool._on_status_report({'state': 'Hold', 'substate': '1'})
+        self.assertEqual(ui.hold_button.text(), 'Holding...')
+        self.assertFalse(ui.hold_button.isEnabled())
+        self.tool._on_status_report({'state': 'Hold', 'substate': '0'})
+        self.assertTrue(ui.hold_button.isChecked())
+        ui.hold_button.click()
+        self.assertEqual(port.written, [b'!', b'~'])
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot'):
+            ui.start_button.click()
+            self.assertTrue(op.cancel.is_set())
+            ui.estop_button.click()
+        self.assertEqual(port.written, [b'!', b'~', b'!', b'!'])
+
+    def test_resume_sources_wait_for_hold_to_settle(self):
+        from appPlugins.ToolGcodeSender import SenderKeys
+
+        port = FakeGrbl()
+        self.connect(port)
+        self.tool._grbl_reserve('stream', motion=True)
+        self.tool._grbl_stream_dirty = True
+        self.tool._on_status_report({'state': 'Run'})
+        before_hold = time.monotonic()
+        self.tool._on_hold_resume_button()
+        self.assertFalse(self.tool._on_resume_button())
+        self.assertEqual(port.written, [b'!'])
+        self.tool._on_status_report({'state': 'Hold', 'substate': '0', '_sender_port': port,
+                                     '_sender_generation': self.tool._grbl_safety_generation,
+                                     '_sender_time': before_hold})
+        self.assertFalse(self.tool._on_resume_button())
+        self.assertEqual(port.written, [b'!'])
+        self.tool._on_status_report({'state': 'Hold', 'substate': '1'})
+        SenderKeys._hold_resume(self.tool)
+        self.assertFalse(self.tool._on_resume_button())
+        self.assertEqual(port.written, [b'!'])
+        self.tool._on_status_report({'state': 'Hold', 'substate': '0', '_sender_port': port,
+                                     '_sender_generation': self.tool._grbl_safety_generation,
+                                     '_sender_time': time.monotonic() - 10})
+        self.assertFalse(self.tool._on_resume_button())
+        self.assertEqual(port.written, [b'!'])
+        self.tool._on_status_report({'state': 'Hold', 'substate': '0'})
+        SenderKeys._hold_resume(self.tool)
+        self.assertEqual(port.written, [b'!', b'~'])
+        self.tool._on_status_report({'state': 'Run'})
+        before_hold = time.monotonic()
+        SenderKeys._hold_resume(self.tool)
+        self.tool._on_status_report({'state': 'Hold', 'substate': '0', '_sender_port': port,
+                                     '_sender_generation': self.tool._grbl_safety_generation,
+                                     '_sender_time': before_hold})
+        self.assertFalse(self.tool._on_resume_button())
+        self.assertEqual(port.written, [b'!', b'~', b'!'])
+
+    def test_running_simulation_controls_ignore_live_recovery(self):
+        for connected, recovery in ((True, 'needs_home'), (True, None), (False, None)):
+            with self.subTest(connected=connected, recovery=recovery):
+                port = FakeGrbl()
+                if connected:
+                    self.connect(port)
+                else:
+                    self.tool.grbl_ser_port = None
+                    self.tool._grbl_connected = False
+                self.tool._grbl_recovery = recovery
+                controller = SimpleNamespace(paused=False)
+                dialog = SimpleNamespace(running=True, controller=controller, stop=MagicMock())
+                dialog.pause_resume = lambda: setattr(controller, 'paused', not controller.paused)
+                self.tool._simulation = dialog
+                self.tool._simulation_stop_requested = False
+                self.tool._apply_machine_state()
+                self.assertEqual(self.tool.ui.start_button.text(), 'Stop')
+                self.assertTrue(self.tool.ui.start_button.isEnabled())
+                self.tool.ui.hold_button.click()
+                self.assertTrue(controller.paused)
+                self.tool.ui.hold_button.click()
+                self.assertFalse(controller.paused)
+                self.tool.ui.start_button.click()
+                dialog.stop.assert_called_once_with()
+                self.assertEqual(self.tool.ui.start_button.text(), 'Stopping...')
+                self.tool.ui.start_button.click()
+                dialog.stop.assert_called_once_with()
+                self.assertEqual(port.written, [])
+                self.tool._simulation = None
+        self.tool._grbl_recovery = None
 
     def test_check_mode_is_shown_in_the_header(self):
         self.full_mode()
+        self.show_plot()
         ui = self.tool.ui
         ui.job_row.show()
         ui.check_mode_cb.setChecked(True)
@@ -1230,14 +1551,54 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertFalse(ui.check_badge.isVisible())
         self.assertEqual(ui.start_button.text(), "Start")
 
+    def test_dro_zero_requires_fresh_idle_work_position_and_no_job(self):
+        self.show_plot()
+        self.connect(FakeGrbl())
+        self.tool._on_status_report({'state': 'Idle', 'wpos': (1.0, 2.0, 3.0)})
+        dro = self.tool.view3d.dro
+        with patch.object(self.tool, 'set_work_position') as zero:
+            dro.zero_requested.emit('X')
+            zero.assert_called_once_with({'X': 0.0})
+            zero.reset_mock()
+            dro.coordinate_mode_button.setChecked(True)
+            dro.zero_requested.emit('X')
+            zero.assert_not_called()
+            dro.coordinate_mode_button.setChecked(False)
+            op = self.tool._grbl_reserve('stream', motion=True)
+            dro.zero_requested.emit('X')
+            zero.assert_not_called()
+            self.tool._grbl_release(op)
+            self.tool._controller_state_time = float('-inf')
+            dro.zero_requested.emit('X')
+            zero.assert_not_called()
+
+    def test_stop_can_abort_home_during_recovery(self):
+        self.show_plot()
+        port = FakeGrbl()
+        self.connect(port)
+        self.tool._grbl_recovery = 'needs_home'
+        op = self.tool._grbl_reserve('home', motion=True, allow_in_recovery=True)
+        self.tool._apply_machine_state()
+        self.assertEqual(self.tool.ui.start_button.text(), 'Stop')
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot'):
+            self.tool.ui.start_button.click()
+        self.assertTrue(op.cancel.is_set())
+        self.assertIn(b'!', port.written)
+
     def test_new_project_leaves_no_widget_of_the_old_ui_in_the_dock(self):
         console = self.full_mode()
+        canvas = self.show_plot()
         old_ui = self.tool.ui
-        old_parts = [old_ui.operate_header, old_ui.jog_page, old_ui.command_row, old_ui.camera_page,
-                     old_ui.overrides_page, old_ui.estop_dock_button, old_ui.start_button, old_ui.jog_wdg]
+        old_parts = [old_ui.jog_page, old_ui.command_row, old_ui.camera_page,
+                     old_ui.overrides_page]
+        self.assertTrue(canvas.native.isAncestorOf(old_ui.jog_wdg))     # the pad is on Plot 3D, not in the dock
         self.assertTrue(all(console.isAncestorOf(part) for part in old_parts))
         self.tool.detach_for_reset()
         _qapp.processEvents()
+        self.assertFalse(canvas.native.isAncestorOf(old_ui.operate_header))
+        self.assertFalse(canvas.native.isAncestorOf(old_ui.estop_button))
+        self.assertFalse(canvas.native.isAncestorOf(old_ui.progress_row))
+        self.assertFalse(canvas.native.isAncestorOf(old_ui.jog_wdg))
         self.assertFalse(self.app.ui.grbl_console_dock.isVisible())
         for part in old_parts:
             try:
@@ -1249,7 +1610,11 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._kept_across_reset = False
         self.tool.set_tool_ui()
         _qapp.processEvents()
-        self.assertTrue(console.isAncestorOf(self.tool.ui.operate_header))
+        self.assertFalse(console.isAncestorOf(self.tool.ui.operate_header))
+        self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.operate_header))
+        self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.estop_button))
+        self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.progress_row))
+        self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.jog_wdg))
         self.assertTrue(console.isAncestorOf(self.tool.ui.camera_page))
 
     def test_the_send_button_runs_the_typed_command_and_clears_the_entry(self):
@@ -1267,7 +1632,7 @@ class TestDockedJogPage(unittest.TestCase):
     def test_disconnected_job_keeps_offline_actions_available(self):
         self.tool._grbl_set_ui_connected(False)
         for button in (self.tool.ui.start_button, self.tool.ui.hold_button,
-                       self.tool.ui.resume_button, self.tool.ui.spindle_button,
+                       self.tool.ui.spindle_button,
                        self.tool.ui.unlock_button):
             self.assertFalse(button.isEnabled())
         for button in (self.tool.ui.sim_button, self.tool.ui.save_levelled_button,
@@ -1281,32 +1646,14 @@ class TestDockedJogPage(unittest.TestCase):
         for page in pages:
             self.assertTrue(bar.isTabEnabled(bar.indexOf(page)))
 
-    def test_estop_button_in_status_bar_follows_connection(self):
-        button = QtWidgets.QPushButton('E-Stop')
-        self.window.statusBar().addPermanentWidget(button)
-        button.hide()
-        self.app.ui.sender_estop_button = button
-        self.dock.hide()
-        self.app.ui.notebook.setCurrentIndex(1)     # another plugin tab
-        self.connect(DockJogFake())
-        _qapp.processEvents()
-        self.assertTrue(button.isVisible())
-        self.tool._grbl_set_ui_connected(False)
-        _qapp.processEvents()
-        self.assertFalse(button.isVisible())
-
     def test_focused_stop_space_never_resumes(self):
         from PyQt6 import QtTest
 
         self.connect(DockJogFake())
         self.tool._on_resume_button = MagicMock()
         self.tool.action_allowed = lambda action: None if action == 'resume' else 'held'
-        status_stop = QtWidgets.QPushButton('E-Stop', self.window)
-        self.window.statusBar().addPermanentWidget(status_stop)
-        self.app.ui.sender_estop_button = status_stop
-        status_stop.clicked.connect(lambda: None)
-        for button in (self.tool.ui.estop_button, self.tool.ui.estop_dock_button, status_stop,
-                       self.tool.ui.stop_button, self.tool.ui.stop_probing_button):
+        for button in (self.tool.ui.estop_button,
+                       self.tool.ui.start_button, self.tool.ui.stop_probing_button):
             with self.subTest(button=button):
                 activated = MagicMock()
                 button.clicked.disconnect()
@@ -1337,7 +1684,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(port)
         self.tool.on_simulation()
         self.assertIsNotNone(self.tool._simulation)
-        self.tool.ui.stop_button.click()
+        self.tool.on_stream_stop()
         self.assertIn(b'!', port.written)
 
     def test_controller_without_probe_disables_edge_finding(self):
@@ -1356,7 +1703,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._grbl_connect_attempt = object()
         self.tool.on_grbl_connect()
         self.assertIsNone(self.tool._grbl_connect_attempt)
-        self.assertEqual(self.tool.ui.status_label.text(), _('Disconnected'))
+        self.assertEqual(self.tool.ui.status_strip.state_label.text(), _('Disconnected'))
 
     def test_prepared_port_clears_step_controls(self):
         port = DockJogFake()
@@ -1427,12 +1774,15 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(DockJogFake())
         self.tool._target = lambda: MagicMock(units='IN')
         self.tool._on_status_report({'state': 'Idle', 'wpos': (25.4, 50.8, 76.2),
-                                    'ov': (100, 100, 100), 'accessory': 'S'})
+                                    'ov': (100, 100, 100), 'accessory': 'S',
+                                    'spindle': 12000, 'spindle_actual': 11950})
         text = self.tool.ui.status_label.text()
         self.assertIn('Work position (in)', text)
         self.assertIn('X 1.000', text)
         self.assertEqual(self.tool.ui.spindle_button.text(), 'Spindle ON')
         self.assertTrue(self.tool.ui.spindle_button.isChecked())
+        self.assertEqual(self.tool.ui.spindle_rpm_entry.get_value(), 11950)
+        self.assertIn('Measured RPM: 11950', self.tool.ui.spindle_rpm_entry.toolTip())
         self.tool._on_status_report({'state': 'Idle', 'ov': (100, 100, 100)})
         self.assertEqual(self.tool.ui.spindle_button.text(), 'Spindle OFF')
 
@@ -1637,7 +1987,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._on_status_report({'state': 'Idle', 'wpos': (1.0, 2.5, -0.25)})
         self.assertEqual([strip.dro.work[a].text() for a in 'XYZ'], ['---'] * 3)
         self.tool._grbl_set_ui_connected(False)
-        self.assertEqual(strip.state_label.text(), 'Not connected')
+        self.assertEqual(strip.state_label.text(), 'Disconnected')
         self.assertEqual(strip.dro.work['X'].text(), '---')
 
     def test_ecut_queue_is_shown_only_for_an_ecut_port_and_ends_idle(self):
@@ -1769,6 +2119,155 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertIn('resolution', tool.app.inform.emit.call_args.args[0])
         self.assertFalse(any('e-' in c.lower() for c in port.commands() if c.startswith('$J')))
 
+    def test_connected_memory_jog_moves_while_held_and_brakes_on_release(self):
+        from PyQt6 import QtTest
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+
+        port = create_virtual_port('virtual_grbl')
+        self.addCleanup(port.close)
+        port.written = []
+        self.native_ready(port)
+        del self.tool.CONTINUOUS_JOG_LEASE_S    # exercise the production lease with real Qt timer refreshes
+        self.tool._grbl_report_inches = False
+        self.tool.ui.continuous_jog_cb.setChecked(False)
+        writes = []
+        original_write = port.write
+
+        def write(data):
+            writes.append(data)
+            return original_write(data)
+
+        port.write = write
+        button = self.tool.ui.jog_wdg.jog_right_button
+        QtTest.QTest.mousePress(button, QtCore.Qt.MouseButton.LeftButton)
+        QtTest.QTest.qWait(500)
+        self.assertIsNotNone(self.tool._last_work, (writes, self.tool._native_jog_port,
+                                                  self.tool.app.inform.emit.call_args_list))
+        self.assertGreater(self.tool._last_work[0], 0)
+        QtTest.QTest.mouseRelease(button, QtCore.Qt.MouseButton.LeftButton)
+        count = sum(data.startswith(b'$J') for data in writes)
+        self.wait_native(lambda: self.tool._grbl_op is None)
+        QtTest.QTest.qWait(200)
+        self.assertEqual(sum(data.startswith(b'$J') for data in writes), count)
+        self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        self.tool._poll_idle_status()
+        stopped = self.tool._last_work[0]
+        QtTest.QTest.qWait(250)
+        self.tool._poll_idle_status()
+        self.assertEqual(self.tool._last_work[0], stopped)
+        self.assertIn(b'\x85', writes)
+        self.tool.ui.jog_step_entry.set_value(.25)
+        QtTest.QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+        self.tool._poll_idle_status()
+        self.assertAlmostEqual(self.tool._last_work[0] - stopped, .25, places=3)
+        self.assertEqual(sum(data.startswith(b'$J') for data in writes), count + 1)
+
+    def test_running_memory_spindle_edits_follow_source_priority(self):
+        import threading
+        from PyQt6 import QtTest
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+
+        self.show_plot()
+        field = self.tool.ui.spindle_rpm_entry
+        parent = field.parentWidget()
+        field.setParent(None)
+        self.addCleanup(field.setParent, parent)
+        field.show()
+        field.activateWindow()
+        QtTest.QTest.qWait(20)
+        commands = self.enterContext(patch.object(self.tool, '_send_spindle_command',
+                                                  wraps=self.tool._send_spindle_command))
+        for backend in ('virtual_grbl', 'virtual_grblhal', 'virtual_ecut'):
+            with self.subTest(backend=backend):
+                port = create_virtual_port(backend)
+                try:
+                    self.tool._controller_state = 'Idle'
+                    self.tool._grbl_recovery = None
+                    self.tool._grbl_grblhal = backend == 'virtual_grblhal'
+                    self.connect(port)
+                    self.tool._grbl_rx_port = port
+                    self.tool._grbl_rx_buffer = b''
+                    self.tool._grbl_reply_pending = False
+                    self.tool._grbl_identity_pending = False
+                    port.reset_input_buffer()
+                    self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+                    self.tool._poll_idle_status()
+                    self.tool.ui.spindle_rpm_entry.set_value(6000)
+                    self.tool.ui.spindle_button.click()
+                    def spindle_started():
+                        self.tool._poll_idle_status()
+                        return self.tool._spindle_on
+
+                    self.wait_native(spindle_started)
+                    self.tool.ui.spindle_rpm_entry.set_value(7000)
+                    def edited_rpm_reported():
+                        self.tool._poll_idle_status()
+                        return '7000' in self.tool.ui.spindle_rpm_entry.toolTip()
+
+                    self.wait_native(edited_rpm_reported)
+                    self.tool.ui.spindle_button.click()
+                    self.assertFalse(self.tool._spindle_on)
+                    self.tool.ui.spindle_rpm_entry.set_value(6000)
+                    lines = ['M3 S6000', 'G1 X0 F60'] + ['G1 X%.3f' % (.03 * i) for i in range(1, 121)]
+                    lines += ['S12000'] + ['G1 X%.3f' % (3.9 + .03 * i) for i in range(120)] + ['M5']
+                    op = self.tool._grbl_reserve('stream', motion=True)
+                    self.assertIsNotNone(op)
+                    result = []
+
+                    def stream():
+                        try:
+                            result.append(self.tool._grbl_stream_run(op, lines, list(range(1, len(lines) + 1)),
+                                                                    False, .01))
+                        finally:
+                            self.tool._grbl_release(op)
+
+                    worker = threading.Thread(target=stream)
+                    worker.start()
+                    self.wait_native(lambda: self.tool.__dict__.get('_spindle_on') is True)
+                    self.assertTrue(self.tool.ui.spindle_button.isEnabled())
+                    self.tool.ui.spindle_button.click()
+                    self.wait_native(lambda: not self.tool._spindle_on)
+                    self.tool.ui.spindle_button.click()
+                    self.wait_native(lambda: self.tool._spindle_on)
+                    field = self.tool.ui.spindle_rpm_entry
+                    count = len(commands.call_args_list)
+                    field.setFocus()
+                    field.clearFocus()
+                    field.editingFinished.emit()
+                    self.assertEqual(len(commands.call_args_list), count)
+                    self.tool.ui.spindle_rpm_entry.setFocus()
+                    self.assertTrue(field.hasFocus() or field.lineEdit().hasFocus())
+                    self.tool.ui.spindle_rpm_entry.set_value(9000)
+                    self.wait_native(lambda: '9000' in self.tool.ui.spindle_rpm_entry.toolTip())
+                    self.assertEqual(self.tool.ui.spindle_rpm_entry.get_value(), 9000)
+                    self.wait_native(lambda: '12000' in self.tool.ui.spindle_rpm_entry.toolTip())
+                    self.assertEqual(field.get_value(), 9000)
+                    count = len(commands.call_args_list)
+                    field.clearFocus()
+                    field.editingFinished.emit()
+                    self.assertEqual(len(commands.call_args_list), count)
+                    field.setFocus()
+                    field.lineEdit().selectAll()
+                    QtTest.QTest.keyClicks(field.lineEdit(), '9000')
+                    QtTest.QTest.keyClick(field.lineEdit(), QtCore.Qt.Key.Key_Return)
+                    self.assertEqual(len(commands.call_args_list), count + 1)
+                    self.assertEqual(commands.call_args_list[-1].args[0], 'S9000')
+                    self.wait_native(lambda: not worker.is_alive())
+                    worker.join()
+                    _qapp.processEvents()
+                    self.assertEqual(result, ['finished'])
+                    self.assertFalse(self.tool._spindle_on)
+                    self.assertEqual(self.tool._progress_latest, (len(lines), len(lines)))
+                    self.assertNotIn('S12000', [call.args[0] for call in commands.call_args_list])
+                finally:
+                    if self.tool._grbl_op is not None:
+                        self.tool._grbl_op.cancel.set()
+                    port.close()
+                    if 'worker' in locals():
+                        worker.join(3)
+                    self.tool._grbl_op = None
+                    QtTest.QTest.qWait(20)
+
     def native_hold(self, port=None):
         from PyQt6 import QtTest
 
@@ -1810,8 +2309,12 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertEqual(port.written, [])
         return port
 
-    def send_key(self, target, key, kind=QtCore.QEvent.Type.KeyPress, modifiers=QtCore.Qt.KeyboardModifier.NoModifier):
-        event = QtGui.QKeyEvent(kind, key, modifiers, '', False, 1)
+    def send_key(self, target, key, kind=QtCore.QEvent.Type.KeyPress, modifiers=QtCore.Qt.KeyboardModifier.NoModifier,
+                 scan=0):
+        if scan:
+            event = QtGui.QKeyEvent(kind, key, modifiers, scan, 0, 0, '', False, 1)
+        else:
+            event = QtGui.QKeyEvent(kind, key, modifiers, '', False, 1)
         with patch.object(QtWidgets.QApplication, 'focusWidget', return_value=target):
             consumed = self.console().eventFilter(target, event)
         return consumed, event
@@ -1839,8 +2342,7 @@ class TestDockedJogPage(unittest.TestCase):
             jog.assert_not_called()
             # the Keyboard jog box off: the key moves nothing, and the choice is kept
             self.assertTrue(self.send_key(self.dock, Key.Key_D, QtCore.QEvent.Type.KeyRelease)[0])
-            self.tool.ui.keyboard_jog_cb.setChecked(False)
-            self.assertIs(self.app.options['tools_grbl_keyboard_jog'], False)
+            self.app.options['tools_grbl_keyboard_jog'] = False
             self.send_key(self.dock, Key.Key_D)
             jog.assert_not_called()
 
@@ -1874,6 +2376,40 @@ class TestDockedJogPage(unittest.TestCase):
         self.console().eventFilter(self.dock, QtCore.QEvent(QtCore.QEvent.Type.WindowDeactivate))
         self.wait_native(lambda: self.tool._grbl_op is None)
         self.assertIn(b'\x85', port.written)
+
+    def test_held_jog_key_ends_on_release_on_a_tab_button_and_on_tool_change(self):
+        Key = QtCore.Qt.Key
+        Release = QtCore.QEvent.Type.KeyRelease
+        self.connect(DockJogFake())
+        self.tool._plugin_active = True
+        self.app.ui.notebook.setCurrentWidget(self.app.ui.plugin_tab)
+        self.show_jog_page()
+        strip = self.console()._tab_strip
+        button = next(b for b in strip.findChildren(QtWidgets.QToolButton) if b.parent() is strip)
+        with patch.object(self.tool, 'key_jog') as jog:
+            self.assertTrue(self.send_key(self.dock, Key.Key_Right)[0])
+            self.send_key(button, Key.Key_Right, Release)       # the focus moved to a dock tab button
+            self.assertEqual(jog.call_args_list[-1].args, ('xplus', False))
+            jog.reset_mock()
+            # replacing the tool while a key is down ends the jog of the old tool
+            self.assertTrue(self.send_key(self.dock, Key.Key_Left)[0])
+            self.addCleanup(self.console().set_tool, self.tool)
+            self.console().set_tool(MagicMock())
+            self.assertEqual(jog.call_args_list[-1].args, ('xminus', False))
+
+    def test_shifted_key_release_ends_the_jog_of_its_press(self):
+        Key = QtCore.Qt.Key
+        self.connect(DockJogFake())
+        self.tool._plugin_active = True
+        self.app.ui.notebook.setCurrentWidget(self.app.ui.plugin_tab)
+        self.show_jog_page()
+        with patch.object(self.tool, 'key_jog') as jog:
+            self.assertTrue(self.send_key(self.dock, Key.Key_Period, scan=52)[0])
+            self.assertEqual(jog.call_args_list[-1].args, ('aplus', True))
+            # Shift went down while the key was held: Qt reports another key code, the same physical key
+            self.send_key(self.dock, Key.Key_Greater, QtCore.QEvent.Type.KeyRelease,
+                          QtCore.Qt.KeyboardModifier.ShiftModifier, scan=52)
+            self.assertEqual(jog.call_args_list[-1].args, ('aplus', False))
 
     def wait_native(self, predicate, timeout=10000):
         # the jog thread runs in the background; under the parallel load of the gate 2 s was too short
@@ -2155,10 +2691,62 @@ class TestDockedJogPage(unittest.TestCase):
         self.connect(port)
         self.tool.ui.continuous_jog_cb.setChecked(True)
         press()
-        self.tool.ui.estop_dock_button.click()
+        self.tool.ui.estop_button.click()
         _qapp.processEvents()
         self.assertEqual(port.stopped, 6)
         self.assertIn(b'!', port.written)
+
+
+def test_dock_tabs_follow_real_theme_changes():
+    import libs.qdarktheme as qdarktheme
+    from libs.qdarktheme.themes.light import stylesheet as light_stylesheet
+    from appGUI.themes.light_style_sheet import L_STYLE_SHEET
+    from appPlugins.ToolGcodeSender.SenderDock import _TabStrip
+
+    previous_style = _qapp.styleSheet()
+    previous_light = light_stylesheet.STYLE_SHEET
+    previous_hook = sys.excepthook
+    errors = []
+    sys.excepthook = lambda kind, value, traceback: errors.append(value)
+    window = QtWidgets.QMainWindow()
+    try:
+        light_stylesheet.STYLE_SHEET = L_STYLE_SHEET
+        _qapp.setStyleSheet(qdarktheme.load_stylesheet('light'))
+        dock = QtWidgets.QDockWidget(window)
+        widget = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(widget)
+        tabs = QtWidgets.QTabWidget(widget)
+        tabs.addTab(QtWidgets.QWidget(), 'First')
+        tabs.addTab(QtWidgets.QWidget(), 'Second')
+        strip = _TabStrip(tabs, widget)
+        layout.addWidget(strip)
+        layout.addWidget(tabs)
+        strip.rebuild()
+        dock.setWidget(widget)
+        window.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+        window.show()
+        _qapp.processEvents()
+        light_style = strip.styleSheet()
+        assert not strip.grab().isNull()
+        _qapp.setStyleSheet(qdarktheme.load_stylesheet('dark'))
+        _qapp.processEvents()
+        dark_style = strip.styleSheet()
+        assert light_style != dark_style
+        assert not strip.grab().isNull()
+        QtTest.QTest.mouseClick(strip._buttons[1], QtCore.Qt.MouseButton.LeftButton)
+        assert tabs.currentIndex() == 1
+        assert strip._buttons[1].isChecked()
+        _qapp.setStyleSheet(qdarktheme.load_stylesheet('light'))
+        _qapp.processEvents()
+        assert strip.styleSheet() == light_style
+        assert not errors, errors
+    finally:
+        window.close()
+        window.deleteLater()
+        _qapp.processEvents()
+        _qapp.setStyleSheet(previous_style)
+        light_stylesheet.STYLE_SHEET = previous_light
+        sys.excepthook = previous_hook
 
 
 class TestDockTabWrap(unittest.TestCase):
@@ -2212,6 +2800,15 @@ class TestDockTabWrap(unittest.TestCase):
         before = self.console.tabs.currentIndex()
         QtTest.QTest.mouseClick(self.buttons[index], QtCore.Qt.MouseButton.LeftButton)
         self.assertEqual(self.console.tabs.currentIndex(), before)
+
+    def test_camera_is_last_and_current_page_survives_insertion(self):
+        camera = self.console.page('camera')
+        self.console.show_page('camera')
+        macros = QtWidgets.QWidget()
+        self.console.set_page('macros', 'Buttons', macros)
+        self.assertIs(self.console.tabs.currentWidget(), camera)
+        self.assertEqual([self.console.tabs.widget(i) for i in range(self.console.tabs.count())],
+                         [self.console.page(key) for key in ('program', 'console', 'macros', 'io', 'overrides', 'camera')])
 
     def test_every_tab_button_selects_its_page(self):
         selector = self.buttons[-1]
@@ -2321,8 +2918,8 @@ class TestActionRules(unittest.TestCase):
         ('stream_hold', ('resume', 'stop', 'estop', 'override', 'rapid_override')),
         ('stream_door', ('resume', 'stop', 'estop', 'override', 'rapid_override')),
         ('stream_tool', ('jog', 'console', 'resume', 'stop', 'estop')),
-        ('stream_step', ('next_block', 'hold', 'stop', 'estop', 'override', 'rapid_override')),
-        ('stream_run', ('hold', 'stop', 'estop', 'override', 'rapid_override')),
+        ('stream_step', ('next_block', 'hold', 'stop', 'estop', 'override', 'rapid_override', 'spindle', 'spindle_off')),
+        ('stream_run', ('hold', 'stop', 'estop', 'override', 'rapid_override', 'spindle', 'spindle_off')),
         ('idle', tuple(name for name in ALL_ACTIONS if name not in IDLE_NO)),
     )
 
@@ -2407,32 +3004,27 @@ class TestActionRules(unittest.TestCase):
         self.assertNotIn(b'\x9a', b''.join(fake.written))
 
     def test_wcs_selector(self):
-        from appGUI.GUIElements import FCComboBox
         from appPlugins.ToolGcodeSender.SenderStatusUI import SenderStatusStrip
         tool, fake = self.make()
-        combo = tool.ui.wcs_combo = FCComboBox()
-        combo.addItems(['G54', 'G55', 'G56', 'G57', 'G58', 'G59'])
-        self.addCleanup(combo.deleteLater)
         strip = tool.ui.status_strip = SenderStatusStrip()
         self.addCleanup(strip.deleteLater)
         fake.replies['$G'] = ['[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]', 'ok']
-        combo.setCurrentText('G55')
-        tool.on_wcs_selected()
+        tool.on_wcs_selected('G55')
         self.assertEqual(fake.commands()[:2], ['G55', '$G'])
         tool._on_status_report({'state': 'Idle'})
         self.assertEqual(strip.wcs_label.text(), 'G55')
         # the active WCS changed on the controller: the next report shows it
         tool._active_wcs = 'G57'
         tool._on_status_report({'state': 'Idle'})
-        self.assertEqual(combo.currentText(), 'G57')
         self.assertEqual(strip.wcs_label.text(), 'G57')
-        # in a job the combo is disabled and a selection writes nothing
+        # in a job the menu does not open and a selection writes nothing
         self.situation(tool, 'stream_run')
         tool._apply_machine_state()
-        self.assertFalse(combo.isEnabled())
         fake.written.clear()
-        combo.setCurrentText('G58')
-        tool.on_wcs_selected()
+        with patch('PyQt6.QtWidgets.QMenu.exec') as menu_exec:
+            tool._on_wcs_label_clicked()
+        menu_exec.assert_not_called()
+        tool.on_wcs_selected('G58')
         self.assertEqual(fake.written, [])
 
     def test_overlay_not_homed_and_wcs_after_console_command(self):
@@ -2753,7 +3345,8 @@ class TestActionRules(unittest.TestCase):
         tool._plugin_active = True
         self.assertIsNotNone(tool._grbl_reserve('stream', motion=True))
         tool.build_ui()
-        self.assertFalse(tool.ui.start_button.isEnabled())
+        self.assertTrue(tool.ui.start_button.isEnabled())
+        self.assertEqual(tool.ui.start_button.text(), 'Stop')
         self.assertFalse(tool.ui.jog_wdg.isEnabled())
         self.assertTrue(tool.ui.estop_button.isEnabled())
         self.assertFalse(tool.ui.reset_button.isEnabled())
@@ -3192,6 +3785,7 @@ class TestIOTab(unittest.TestCase):
                 if discovery_error:
                     fake.replies['$$'] = ['error:1']
                 tool = make_stream_tool(fake)
+                tool.io_discovery_sig = MagicMock()     # the stub has no Qt base: the home task emits it
                 tool._grbl_identity_pending = True
                 tool._grbl_mpg_owned = tool._grbl_sd_owned = False
                 if interrupted:

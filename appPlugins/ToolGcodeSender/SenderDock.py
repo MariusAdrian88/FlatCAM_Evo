@@ -76,15 +76,20 @@ class GrblConfiguration(QtWidgets.QWidget):
                                              _('Pending'), _('Result')])
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.table)
-        buttons = QtWidgets.QHBoxLayout()
+        # 2 buttons per row: the panel stays thin
+        buttons = QtWidgets.QGridLayout()
         self.refresh_button = QtWidgets.QPushButton(_('Refresh'))
         self.apply_button = QtWidgets.QPushButton(_('Apply changes'))
-        buttons.addWidget(self.refresh_button)
-        buttons.addWidget(self.apply_button)
-        self.save_button = QtWidgets.QPushButton(_('Save to file'))
-        self.load_button = QtWidgets.QPushButton(_('Load from file'))
-        buttons.addWidget(self.save_button)
-        buttons.addWidget(self.load_button)
+        buttons.addWidget(self.refresh_button, 0, 0)
+        buttons.addWidget(self.apply_button, 0, 1)
+        self.save_button = QtWidgets.QPushButton(_('Save'))
+        self.save_button.setToolTip(_('Save to file'))
+        self.save_button.setAccessibleName(_('Save to file'))
+        self.load_button = QtWidgets.QPushButton(_('Load'))
+        self.load_button.setToolTip(_('Load from file'))
+        self.load_button.setAccessibleName(_('Load from file'))
+        buttons.addWidget(self.save_button, 1, 0)
+        buttons.addWidget(self.load_button, 1, 1)
         layout.addLayout(buttons)
         note = QtWidgets.QLabel(_(
             'Firmware validates supported values and read-only settings. Some settings require reset; '
@@ -230,11 +235,13 @@ class GrblConfiguration(QtWidgets.QWidget):
 
 
 class _TabStrip(QtWidgets.QWidget):
-    """The tab buttons of a QTabWidget (its own tab bar is hidden), on 1 row, or on 2 rows when they do not fit.
-    Wide: natural widths. Narrow: the best split into 2 rows. Narrower: both rows elide and shrink down to a minimum
-    (3 characters); minimumSizeHint() is that minimum, so the dock cannot get narrower and nothing clips."""
+    """The tab buttons of a QTabWidget (its own tab bar is hidden). Every tab has the width of its text (font metrics
+    + the button padding and border). They are on 1 row when the sum fits the width, else on the fewest rows, with
+    the tabs spread evenly. Only a tab wider than the strip is elided. minimumSizeHint() is the widest single tab."""
     SPACING = 2
-    PADDING = 16
+    PAD_X = 7
+    BORDER = 1
+    PADDING = 2 * (PAD_X + BORDER)
 
     def __init__(self, tabs, parent=None):
         super().__init__(parent)
@@ -243,6 +250,7 @@ class _TabStrip(QtWidgets.QWidget):
         self._group = QtWidgets.QButtonGroup(self)
         self._group.setExclusive(True)
         self._style = ''
+        self._applying_style = False
         policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Minimum)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
@@ -261,50 +269,36 @@ class _TabStrip(QtWidgets.QWidget):
     def _natural(self, text):
         return self.fontMetrics().horizontalAdvance(text) + self.PADDING
 
-    def _minimum(self, text):
-        fm = self.fontMetrics()
-        short = text if len(text) <= 3 else text[:3] + '…'
-        return min(self._natural(text), fm.horizontalAdvance(short) + self.PADDING)
+    def _rows(self, widths, limit):
+        """The tab indexes of each row: the tabs in order, a new row when the next one does not fit in `limit`."""
+        rows, current, used = [], [], 0
+        for index, w in enumerate(widths):
+            extra = w + (self.SPACING if current else 0)
+            if current and used + extra > limit:
+                rows.append(current)
+                current, used, extra = [], 0, w
+            current.append(index)
+            used += extra
+        if current:
+            rows.append(current)
+        return rows
 
-    def _best_split(self, widths):
-        """(widest row, k) for the split with the first k buttons on row 1 that makes the widest row smallest."""
-        return min((max(self._row_width(widths[:k]), self._row_width(widths[k:])), k)
-                   for k in range(1, len(widths)))
-
-    def _fit(self, nat, mn, width):
-        """The widths of 1 row inside `width`: natural, or shrunk equally (never below the minimum)."""
-        if self._row_width(nat) <= width:
-            return list(nat)
-        low, high = 0, max(nat)
-        while low < high:
-            mid = (low + high + 1) // 2
-            if self._row_width([max(m, min(n, mid)) for n, m in zip(nat, mn)]) <= width:
-                low = mid
-            else:
-                high = mid - 1
-        return [max(m, min(n, low)) for n, m in zip(nat, mn)]
+    def _split(self, widths, width):
+        """The rows for the width: greedy fill, each row takes as many tabs in order as fit, the rest go on."""
+        return self._rows(widths, width)
 
     def _plan(self, width):
-        """[(button, x, row, width)] for the shown buttons."""
+        """[(button, x, row, width)] for the shown buttons; a tab wider than the strip is elided."""
         shown = self._shown()
         if not shown:
             return []
         nat = [self._natural(b.fullText) for _i, b in shown]
-        mn = [self._minimum(b.fullText) for _i, b in shown]
-        n = len(shown)
-        if n == 1 or self._row_width(nat) <= width:
-            split = n
-        else:
-            wide, k = self._best_split(nat)
-            split = k if wide <= width else self._best_split(mn)[1]
         out = []
-        for row, (lo, hi) in enumerate(((0, split), (split, n))):
-            if lo >= hi:
-                continue
-            widths = self._fit(nat[lo:hi], mn[lo:hi], width)
+        for row, members in enumerate(self._split(nat, width)):
             x = 0
-            for (_i, button), w in zip(shown[lo:hi], widths):
-                out.append((button, x, row, w))
+            for index in members:
+                w = min(nat[index], max(width, 1))
+                out.append((shown[index][1], x, row, w))
                 x += w + self.SPACING
         return out
 
@@ -321,9 +315,9 @@ class _TabStrip(QtWidgets.QWidget):
         return QtCore.QSize(self._row_width([self._natural(b.fullText) for _i, b in shown]), self._row_height())
 
     def minimumSizeHint(self):
-        mn = [self._minimum(b.fullText) for _i, b in self._shown()]
-        width = self._best_split(mn)[0] if len(mn) > 1 else self._row_width(mn)
-        return QtCore.QSize(width, self._row_height())
+        """The widest single tab: the strip never forces its dock wider than that."""
+        return QtCore.QSize(max((self._natural(b.fullText) for _i, b in self._shown()), default=0),
+                            self._row_height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -331,8 +325,12 @@ class _TabStrip(QtWidgets.QWidget):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QtCore.QEvent.Type.PaletteChange:
+        if event.type() == QtCore.QEvent.Type.PaletteChange and not self._applying_style:
             self._apply_style()
+        elif event.type() == QtCore.QEvent.Type.LanguageChange:
+            self.sync()
+        elif event.type() == QtCore.QEvent.Type.FontChange:
+            self.updateGeometry()
         elif event.type() == QtCore.QEvent.Type.LayoutDirectionChange:
             self._reflow()
 
@@ -351,16 +349,20 @@ class _TabStrip(QtWidgets.QWidget):
             button.show()
 
     def _apply_style(self):
-        pal = self.palette()
+        pal = self.parentWidget().palette() if self.parentWidget() else self.palette()
         Role = QtGui.QPalette.ColorRole
-        style = ('QToolButton {border: 1px solid %s; border-radius: 0px; padding: 3px 7px; background: transparent;}'
+        style = ('QToolButton {border: %dpx solid %s; border-radius: 0px; padding: 3px %dpx; background: transparent;}'
                  'QToolButton:checked {background: %s; border-bottom: 2px solid %s;}'
                  'QToolButton:hover:!checked {background: %s;}'
-                 % (pal.color(Role.Mid).name(), pal.color(Role.Window).name(), pal.color(Role.Highlight).name(),
-                    pal.color(Role.Midlight).name()))
+                 % (self.BORDER, pal.color(Role.Mid).name(), self.PAD_X, pal.color(Role.Window).name(),
+                    pal.color(Role.Highlight).name(), pal.color(Role.Midlight).name()))
         if style != self._style:
             self._style = style
-            self.setStyleSheet(style)
+            self._applying_style = True
+            try:
+                self.setStyleSheet(style)
+            finally:
+                self._applying_style = False
 
     # ---- the sync with the tab widget
     def rebuild(self):
@@ -385,8 +387,10 @@ class _TabStrip(QtWidgets.QWidget):
         self.sync()
 
     def sync(self):
-        """After a tab was shown, hidden, enabled or disabled."""
+        """After a tab was shown, hidden, enabled or disabled, or its label changed."""
         for i, button in enumerate(self._buttons):
+            button.fullText = self.tabs.tabText(i)
+            button.setAccessibleName(button.fullText)
             button.setVisible(self.tabs.isTabVisible(i))
             button.setEnabled(self.tabs.isTabEnabled(i))
         self._sync_current()
@@ -547,6 +551,8 @@ class GrblConsole(QtWidgets.QWidget):
 
     def set_tool(self, tool):
         """A new project makes a new Sender plugin; the dock keeps this console: it then works for the new plugin."""
+        if tool is not self.tool:
+            SenderKeys.release_all(self.tool)       # no release of a held key will reach the old tool
         self.tool = tool
         self.sync_event_filter()
 
@@ -562,6 +568,7 @@ class GrblConsole(QtWidgets.QWidget):
             qt_app.installEventFilter(self)
             self._app_filter_on = True
         elif not wanted and self._app_filter_on:
+            SenderKeys.release_all(self.tool)       # without the filter no key release is seen
             qt_app.removeEventFilter(self)
             self._app_filter_on = False
 
@@ -673,7 +680,7 @@ class GrblConsole(QtWidgets.QWidget):
         """True if the page widget is on the current tab."""
         return widget is not None and self.tabs.currentWidget() is widget and self._page_key(widget) != ''
 
-    PAGE_ORDER = ['camera', 'program', 'console', 'macros', 'io', 'overrides']
+    PAGE_ORDER = ['program', 'console', 'macros', 'io', 'overrides', 'camera']
 
     def _insert_index(self, key):
         """The tab position of a new page: before the first mounted page that comes later in the fixed order."""
@@ -767,8 +774,6 @@ class GrblConsole(QtWidgets.QWidget):
     def _jog_shortcut(self, obj, event):
         """True when a key press may run a Sender key: the Sender is the Plugin tab, the focus is in the notebook or
         the dock window and in no field that edits text."""
-        if event.isAutoRepeat():
-            return False
         if (QtWidgets.QApplication.activeModalWidget() is not None
                 or QtWidgets.QApplication.activePopupWidget() is not None):
             return False
@@ -807,12 +812,14 @@ class GrblConsole(QtWidgets.QWidget):
         view = self.__dict__.get('program_view')
         if view is None:
             return False
+        # a release ends the action of its press wherever the focus is now (a tab button, a safety button, ...)
+        if event.type() == QtCore.QEvent.Type.KeyRelease and SenderKeys.dispatch(self.tool, event):
+            return True
         if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
                 and event.key() == QtCore.Qt.Key.Key_Space:
             ui = getattr(self.tool, 'ui', None)
-            if obj in (getattr(ui, 'stop_button', None), getattr(ui, 'stop_probing_button', None),
-                       getattr(ui, 'estop_button', None), getattr(ui, 'estop_dock_button', None),
-                       getattr(self.tool.app.ui, 'sender_estop_button', None)):
+            if obj in (getattr(ui, 'start_button', None), getattr(ui, 'hold_button', None),
+                       getattr(ui, 'stop_probing_button', None), getattr(ui, 'estop_button', None)):
                 # Let the focused safety button handle Space, never the Hold / Resume shortcut.
                 return False
         if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
@@ -821,9 +828,6 @@ class GrblConsole(QtWidgets.QWidget):
             return False     # page navigation and activation, keeping the machine-panel Tab shortcut
         if event.type() == QtCore.QEvent.Type.KeyPress and self._jog_shortcut(obj, event) \
                 and SenderKeys.dispatch(self.tool, event):
-            return True
-        # a release ends the action of its press wherever the focus is now
-        if event.type() == QtCore.QEvent.Type.KeyRelease and SenderKeys.dispatch(self.tool, event):
             return True
         if event.type() == QtCore.QEvent.Type.ApplicationDeactivate:
             SenderKeys.release_all(self.tool)

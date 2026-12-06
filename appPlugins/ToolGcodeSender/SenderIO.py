@@ -589,11 +589,13 @@ class SenderIOController:
             return None if self._current(pending) else _("The request is old")
 
         tool._ecut_settings_task(op, None, 'output', (entry['pin'], wanted != entry['inverted'], self.revision),
-                                 guard)
+                                 guard, token=pending)
 
-    def on_ecut_output_result(self, port, result, error):
-        """The result of the output write (dialog None, action 'output')."""
+    def on_ecut_output_result(self, port, result, error, pending=None):
+        """The result of the output write (dialog None, action 'output'); `pending` is the request that it answers."""
         if port is not self.port or self.pending is None or self.pending['kind'] != 'ecut':
+            return
+        if not self._current(pending if pending is not None else self.pending):
             return
         self._clear_pending()
         if error is None:

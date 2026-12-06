@@ -14,10 +14,12 @@ from appGUI.GUIElements import (
     VerticalScrollArea)
 from appCommon.machine_profile.facts import active_profile_of
 from appPlugins.Common.levelling_ui import build_probe_points_ui
+from appPlugins.ToolGcodeSender.SenderDock import _TabStrip
 from appPlugins.ToolGcodeSender.SenderCameraUI import SenderCameraUI, CameraView, CurrentPageTabWidget
 from appPlugins.ToolGcodeSender.SenderRegistrationUI import SenderRegistrationUI
 from appPlugins.ToolGcodeSender.SenderToolChangeUI import SenderToolChangeUI
-from appPlugins.ToolGcodeSender.SenderStatusUI import SenderStatusStrip
+from appPlugins.ToolGcodeSender.SenderStatusUI import (
+    SenderStatusStrip, HUD_BUTTON_STYLE, _HudCard, set_overlay_theme, overlay_panel_css)
 
 import gettext
 import appTranslation as fcTranslate
@@ -26,6 +28,61 @@ import builtins
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
+
+
+class _SpindleSpinner(FCSpinner):
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setHeight(0)
+        return hint
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QtWidgets.QStyleOptionSpinBox()
+        self.initStyleOption(option)
+        painter = QtGui.QPainter(self)
+        painter.setPen(QtGui.QPen(QtGui.QColor('white'), 1))
+        for control in (QtWidgets.QStyle.SubControl.SC_SpinBoxUp, QtWidgets.QStyle.SubControl.SC_SpinBoxDown):
+            rect = self.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_SpinBox, option, control, self)
+            center = rect.center()
+            painter.drawLine(center.x() - 3, center.y(), center.x() + 3, center.y())
+            if control == QtWidgets.QStyle.SubControl.SC_SpinBoxUp:
+                painter.drawLine(center.x(), center.y() - 2, center.x(), center.y() + 2)
+
+
+def _label_above(grid, label, field):
+    """Move a label | field row of a grid to 2 full-width rows: the label above its field."""
+    row = grid.getItemPosition(grid.indexOf(label))[0]
+    grid.removeWidget(label)
+    grid.removeWidget(field)
+    grid.addWidget(label, row, 0, 1, 2)
+    grid.addWidget(field, row + 1, 0, 1, 2)
+
+
+def _flat_scroll_area(area):
+    """A scroll area without frame and own background: the page looks like the Job tab (the panel background)."""
+    area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    area.setStyleSheet('QScrollArea {background: transparent; border: none;}')
+    area.viewport().setAutoFillBackground(False)
+    area.widget().setAutoFillBackground(False)
+
+
+class _PanelToggle(QtWidgets.QToolButton):
+    """A checkable icon button with the set_value/get_value API of the check boxes it replaces."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        # the theme fills a checked tool button with the accent colour and hides the icon: mark the state with
+        # a border of the accent colour on the unfilled button
+        self.setStyleSheet('QToolButton:checked {background: transparent; border: 2px solid palette(highlight); '
+                           'border-radius: 3px;}')
+
+    def set_value(self, value):
+        self.setChecked(bool(value))
+
+    def get_value(self):
+        return self.isChecked()
 
 
 class GcodeSenderUI:
@@ -41,16 +98,17 @@ class GcodeSenderUI:
         for visible, widgets in (
                 (grblhal, (self.connection_label, self.connection_combo)),
                 (com, (self.com_list_label, self.com_list_combo, self.com_search_button)),
-                (serial, (self.baudrates_list_label, self.baudrates_list_combo, self.new_bd_label,
-                          self.new_baudrate_entry, self.add_bd_button, self.del_bd_button)),
+                (serial, (self.baudrates_list_label, self.baudrates_list_combo)),
+                # the baud list menu is an Advanced control
+                (serial and self.level.isChecked(), (self.baud_menu_button,)),
                 (network, (self.network_host_label, self.network_host_entry,
                            self.network_port_label, self.network_port_entry)),
                 (controller == 'ecut', (self.ecut_usb_label,))):
             for widget in widgets:
                 widget.setVisible(visible)
         for widget in (self.controller_combo, self.connection_combo, self.com_list_combo,
-                       self.com_search_button, self.baudrates_list_combo, self.new_baudrate_entry,
-                       self.add_bd_button, self.del_bd_button, self.network_host_entry, self.network_port_entry):
+                       self.com_search_button, self.baudrates_list_combo, self.baud_menu_button,
+                       self.network_host_entry, self.network_port_entry):
             widget.setEnabled(not locked)
         self.com_connect_button.setEnabled(True)
         if not self._hardware_allowed():
@@ -68,6 +126,22 @@ class GcodeSenderUI:
             self._pendant_tip, _("The pendant needs a physical controller. Physical connections are disabled in "
                                  "this build.") if not sender_enabled() else
             _("The pendant needs a physical controller. Select GRBL, grblHAL or E-Cut.")))
+
+    def set_connected_tabs(self, connected, color):
+        """The tabs that need a connection are enabled with it; the Job tab text shows the connection state."""
+        for tab in (self.probing_tab, self.toolchange_tab, self.config_tab):
+            self.al_toolbar.tabBar.setTabEnabled(self.al_toolbar.indexOf(tab), connected)
+        job_index = self.al_toolbar.indexOf(self.job_tab)
+        self.al_toolbar.tabBar.setTabTextColor(job_index, QtGui.QColor(color))
+        self.al_tab_strip.sync()
+        self.al_tab_strip._buttons[job_index].setStyleSheet('QToolButton {color: %s;}' % color)
+
+    def set_advanced(self, advanced):
+        """Beginner hides the web pendant, Optional stop, Block delete, the baud list menu and the Configuration tab."""
+        for widget in (self.pendant_section, self.optional_stop_cb, self.block_delete_cb):
+            widget.setVisible(advanced)
+        self.al_toolbar.setTabVisible(self.al_toolbar.indexOf(self.config_tab), advanced)
+        self.al_tab_strip.sync()
 
     def _hardware_allowed(self):
         from .Sender import sender_enabled
@@ -96,6 +170,7 @@ class GcodeSenderUI:
             _("Send G-code to a controller (GRBL, grblHAL or E-Cut).")
         )
 
+        title_label.setWordWrap(True)
         self.title_box.addWidget(title_label)
         self.title_box.addStretch()
 
@@ -113,12 +188,17 @@ class GcodeSenderUI:
 
         # Machine Profiles: shown only while a profile is active
         self.machine_profile_label = FCLabel(_("Machine profile: not checked"))
+        self.machine_profile_label.setWordWrap(True)
         self.machine_profile_label.setVisible(active_profile_of(self.app) is not None)
         self.tools_box.addWidget(self.machine_profile_label)
 
-        self.console_cb = FCCheckBox(_("Machine panel"))
+        # an icon button in the title row (the text would widen the row): the Machine panel switch
+        self.console_cb = _PanelToggle()
+        self.console_cb.setIcon(QtGui.QIcon(self.app.resource_location + '/panel16.png'))
+        self.console_cb.setAccessibleName(_("Machine panel"))
         self.console_cb.setToolTip(
-            _("Show the panel of the machine at the right: state, job buttons, jog, program and console."))
+            _("Machine panel: show the panel of the machine at the right: state, job buttons, jog, program and "
+              "console."))
         self.title_box.addWidget(self.console_cb)
 
         self.fit_view_cb = FCCheckBox(_("Fit View"))
@@ -138,16 +218,15 @@ class GcodeSenderUI:
         self.al_toolbar.setTabsClosable(False)
         self.al_toolbar.useOldIndex(True)
         self.al_toolbar.set_detachable(val=False)
-        self.tools_box.addWidget(self.al_toolbar)
+        # the tab buttons wrap into rows (the strip of the machine panel): the tab bar never sets the panel width
+        self.al_toolbar.tabBar.hide()
+        self.al_tab_strip = _TabStrip(self.al_toolbar)
+        self.tools_box.addWidget(self.al_tab_strip)
+        # the tab pages take all the free height down to the Reset Tool button
+        self.tools_box.addWidget(self.al_toolbar, 1)
 
-        # GRBL Connect TAB
-        self.gr_conn_tab = QtWidgets.QWidget()
-        self.gr_conn_tab.setObjectName("connect_tab")
-        self.gr_conn_tab_layout = QtWidgets.QVBoxLayout(self.gr_conn_tab)
-        self.gr_conn_tab_layout.setContentsMargins(2, 2, 2, 2)
-        self.al_toolbar.addTab(self.gr_conn_tab, _("Connect"))
-
-        # JOB TAB: the source object and the job controls; usable before the connection
+        # JOB TAB: the source object and the job controls (usable before the connection), then the connection
+        # and the web pendant; its text colour shows the connection state
         self.job_tab = QtWidgets.QWidget()
         self.job_tab.setObjectName("job_tab")
         self.job_tab_layout = QtWidgets.QVBoxLayout(self.job_tab)
@@ -165,6 +244,7 @@ class GcodeSenderUI:
         self.probing_box = QtWidgets.QVBoxLayout(self.probing_content)
         self.probing_box.setContentsMargins(0, 0, 0, 0)
         self.probing_scroll_area.setWidget(self.probing_content)
+        _flat_scroll_area(self.probing_scroll_area)
         self.probing_tab_layout.addWidget(self.probing_scroll_area)
 
         # CAMERA PAGE: mounted in the dock by the Sender (no parent here, like jog_page)
@@ -194,6 +274,7 @@ class GcodeSenderUI:
         self.toolchange_scroll_area = VerticalScrollArea()
         self.toolchange_widget = SenderToolChangeUI(self.app, self.toolchange_tab)
         self.toolchange_scroll_area.setWidget(self.toolchange_widget)
+        _flat_scroll_area(self.toolchange_scroll_area)
         self.toolchange_tab_layout.addWidget(self.toolchange_scroll_area)
 
         # CONFIGURATION TAB: the parameter row, the report and the $$ table (the controller adds `configuration`)
@@ -203,18 +284,16 @@ class GcodeSenderUI:
         self.config_tab_layout.setContentsMargins(2, 2, 2, 2)
         self.al_toolbar.addTab(self.config_tab, _("Configuration"))
 
-        self.al_toolbar.tabBar.setTabTextColor(self.al_toolbar.indexOf(self.gr_conn_tab), QtGui.QColor('red'))
-        for tab in (self.probing_tab, self.toolchange_tab, self.config_tab):
-            self.al_toolbar.tabBar.setTabEnabled(self.al_toolbar.indexOf(tab), False)
+        self.al_tab_strip.rebuild()
+        self.set_connected_tabs(False, 'red')
         # #############################################################################################################
 
         # #############################################################################################################
         # GRBL CONNECT
         # #############################################################################################################
+        # a section of the Job tab, at most 2 parts per row
         self.connect_frame = FCFrame()
-        self.gr_conn_tab_layout.addWidget(self.connect_frame)
-
-        grbl_conn_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[0, 1, 0])
+        grbl_conn_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[0, 1])
         self.connect_frame.setLayout(grbl_conn_grid)
 
         self.controller_label = FCLabel('%s:' % _("Controller"))
@@ -245,43 +324,45 @@ class GcodeSenderUI:
             self.connection_combo.addItem(label, value)
         self.connection_combo.setToolTip(_("Native USB uses the operating system's serial CDC port."))
         grbl_conn_grid.addWidget(self.controller_label, 0, 0)
-        grbl_conn_grid.addWidget(self.controller_combo, 0, 1, 1, 2)
+        grbl_conn_grid.addWidget(self.controller_combo, 0, 1)
         grbl_conn_grid.addWidget(self.connection_label, 1, 0)
-        grbl_conn_grid.addWidget(self.connection_combo, 1, 1, 1, 2)
+        grbl_conn_grid.addWidget(self.connection_combo, 1, 1)
         self.network_host_label = FCLabel('%s:' % _("Host/IP"))
         self.network_host_entry = FCEntry()
         self.network_host_entry.setToolTip(_("grblHAL raw TCP host/IP on a trusted LAN."))
-        self.network_port_label = FCLabel('%s:' % _("Network port"))
+        self.network_port_label = FCLabel('%s:' % _("TCP port"))
         self.network_port_entry = FCSpinner()
         self.network_port_entry.set_range(1, 65535)
         self.network_port_entry.set_value(23)
         self.network_port_entry.setToolTip(_("The TCP port of the grblHAL network connection."))
-        grbl_conn_grid.addWidget(self.network_host_label, 3, 0)
-        grbl_conn_grid.addWidget(self.network_host_entry, 3, 1, 1, 2)
-        grbl_conn_grid.addWidget(self.network_port_label, 5, 0)
-        grbl_conn_grid.addWidget(self.network_port_entry, 5, 1)
+        grbl_conn_grid.addWidget(self.network_host_label, 6, 0)
+        grbl_conn_grid.addWidget(self.network_host_entry, 6, 1)
+        grbl_conn_grid.addWidget(self.network_port_label, 7, 0)
+        grbl_conn_grid.addWidget(self.network_port_entry, 7, 1)
         self.ecut_usb_label = FCLabel(_("Connect the E-Cut USB board directly by USB."))
         self.ecut_usb_label.setWordWrap(True)
-        grbl_conn_grid.addWidget(self.ecut_usb_label, 7, 0, 1, 3)
+        grbl_conn_grid.addWidget(self.ecut_usb_label, 8, 0, 1, 2)
 
-        # COM list
-        self.com_list_label = FCLabel('%s:' % _("COM list"))
+        # COM list: the label and the Search icon on one row, the list on its own full-width row
+        self.com_list_label = FCLabel('%s:' % _("Port"))
         self.com_list_label.setToolTip(
             _("Lists the available serial ports.")
         )
 
         self.com_list_combo = FCComboBox()
         self.com_list_combo.setToolTip(_("The serial port of the controller."))
-        self.com_search_button = FCButton(_("Search"))
+        self.com_search_button = QtWidgets.QToolButton()
+        self.com_search_button.setIcon(QtGui.QIcon(self.app.resource_location + '/find32.png'))
+        self.com_search_button.setAccessibleName(_("Search"))
         self.com_search_button.setToolTip(
             _("Search for the available serial ports.")
         )
         grbl_conn_grid.addWidget(self.com_list_label, 2, 0)
-        grbl_conn_grid.addWidget(self.com_list_combo, 2, 1)
-        grbl_conn_grid.addWidget(self.com_search_button, 2, 2)
+        grbl_conn_grid.addWidget(self.com_search_button, 2, 1, alignment=Qt.AlignmentFlag.AlignRight)
+        grbl_conn_grid.addWidget(self.com_list_combo, 3, 0, 1, 2)
 
         # BAUDRATES list
-        self.baudrates_list_label = FCLabel('%s:' % _("Baud rates"))
+        self.baudrates_list_label = FCLabel('%s:' % _("Baud"))
         self.baudrates_list_label.setToolTip(
             _("Lists the baud rates of the serial connection.")
         )
@@ -295,37 +376,33 @@ class GcodeSenderUI:
         self.baudrates_list_combo.setCurrentText('115200')
         self.baudrates_list_combo.setToolTip(_("The baud rate of the serial connection."))
 
+        # the baud list menu (Advanced): a custom rate is asked for, a rate is deleted
+        self.baud_menu_button = QtWidgets.QToolButton()
+        self.baud_menu_button.setText('⋯')
+        self.baud_menu_button.setAccessibleName(_("Baud rate list"))
+        self.baud_menu_button.setToolTip(_("Manage the list of baud rates."))
+        self.baud_menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        baud_menu = QtWidgets.QMenu(self.baud_menu_button)
+        self.add_bd_action = baud_menu.addAction(_("Add custom baud rate") + '…')
+        self.add_bd_action.setToolTip(_("Add a custom baud rate to the list."))
+        self.del_bd_action = baud_menu.addAction(_("Delete selected baud rate"))
+        self.del_bd_action.setToolTip(_("Remove the selected baud rate from the list."))
+        self.baud_menu_button.setMenu(baud_menu)
+
         grbl_conn_grid.addWidget(self.baudrates_list_label, 4, 0)
-        grbl_conn_grid.addWidget(self.baudrates_list_combo, 4, 1)
+        grbl_conn_grid.addWidget(self.baud_menu_button, 4, 1, alignment=Qt.AlignmentFlag.AlignRight)
+        grbl_conn_grid.addWidget(self.baudrates_list_combo, 5, 0, 1, 2)
 
-        # New baudrate
-        self.new_bd_label = FCLabel('%s:' % _("New"))
-        self.new_bd_label.setToolTip(
-            _("New, custom baudrate.")
-        )
-
-        self.new_baudrate_entry = FCSpinner()
-        self.new_baudrate_entry.set_range(40, 9999999)
-        self.new_baudrate_entry.setToolTip(_("A custom baud rate. Click Add to put it in the list."))
-
-        self.add_bd_button = FCButton(_("Add"))
-        self.add_bd_button.setToolTip(
-            _("Add the specified custom baudrate to the list.")
-        )
-        grbl_conn_grid.addWidget(self.new_bd_label, 6, 0)
-        grbl_conn_grid.addWidget(self.new_baudrate_entry, 6, 1)
-        grbl_conn_grid.addWidget(self.add_bd_button, 6, 2)
-
-        self.del_bd_button = FCButton(_("Delete selected baudrate"))
-        self.del_bd_button.setToolTip(_("Remove the selected baud rate from the list."))
-        grbl_conn_grid.addWidget(self.del_bd_button, 8, 0, 1, 3)
+        # the combos shrink with the panel: their width does not depend on the longest entry
+        for combo in (self.controller_combo, self.connection_combo, self.com_list_combo, self.baudrates_list_combo):
+            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
 
         for label, field, name in (
                 (self.controller_label, self.controller_combo, _("Controller")),
                 (self.connection_label, self.connection_combo, _("Connection")),
                 (self.com_list_label, self.com_list_combo, _("Serial port")),
                 (self.baudrates_list_label, self.baudrates_list_combo, _("Baud rate")),
-                (self.new_bd_label, self.new_baudrate_entry, _("Custom baud rate")),
                 (self.network_host_label, self.network_host_entry, _("Host/IP")),
                 (self.network_port_label, self.network_port_entry, _("Network port"))):
             label.setBuddy(field)
@@ -348,7 +425,7 @@ class GcodeSenderUI:
         ctrl_h_lay.addWidget(self.com_connect_button)
 
         # Web pendant: the switch, the address with the token and a Copy button
-        self.pendant_cb = FCCheckBox(_("Web pendant"))
+        self.pendant_cb = FCCheckBox(_("Enable"))
         self.pendant_cb.setToolTip(
             _("Share machine status. Unless Monitor only is selected in preferences, the link also allows Hold, "
               "Resume (can restart motion), Stop, E-Stop and feed override. Jog, zero and home are optional."))
@@ -356,7 +433,9 @@ class GcodeSenderUI:
         self.pendant_url_entry = FCEntry()
         self.pendant_url_entry.setReadOnly(True)
         self.pendant_url_entry.setToolTip(_("The address of the pendant, with its token. Do not share it."))
-        self.pendant_copy_button = FCButton(_("Copy"))
+        self.pendant_copy_button = QtWidgets.QToolButton()
+        self.pendant_copy_button.setIcon(QtGui.QIcon(self.app.resource_location + '/copy16.png'))
+        self.pendant_copy_button.setAccessibleName(_("Copy"))
         self.pendant_replace_button = FCButton(_("Replace link"))
         self.pendant_replace_button.setToolTip(_("Invalidate the old pendant link and generate a new one."))
         self.pendant_copy_button.setToolTip(_("Copy the address of the pendant."))
@@ -367,20 +446,26 @@ class GcodeSenderUI:
         self.pendant_url_entry.setVisible(False)
         self.pendant_copy_button.setVisible(False)
         self.pendant_note_label.setVisible(False)
-        grbl_conn_grid.addWidget(self.pendant_cb, 9, 0)
-        grbl_conn_grid.addWidget(self.pendant_url_entry, 9, 1)
-        grbl_conn_grid.addWidget(self.pendant_copy_button, 9, 2)
-        grbl_conn_grid.addWidget(self.pendant_note_label, 10, 0, 1, 2)
-        grbl_conn_grid.addWidget(self.pendant_replace_button, 10, 2)
+        # the Web pendant section: an Advanced control; the address has its own full-width row
+        self.pendant_section = QtWidgets.QWidget()
+        pendant_box = QtWidgets.QVBoxLayout(self.pendant_section)
+        pendant_box.setContentsMargins(0, 0, 0, 0)
+        pendant_box.addWidget(FCLabel(_("Web pendant"), bold=True))
+        self.pendant_frame = FCFrame()
+        pendant_box.addWidget(self.pendant_frame)
+        pendant_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[1, 0])
+        self.pendant_frame.setLayout(pendant_grid)
+        pendant_grid.addWidget(self.pendant_cb, 0, 0)
+        pendant_grid.addWidget(self.pendant_copy_button, 0, 1)
+        pendant_grid.addWidget(self.pendant_url_entry, 1, 0, 1, 2)
+        pendant_grid.addWidget(self.pendant_note_label, 2, 0, 1, 2)
+        pendant_grid.addWidget(self.pendant_replace_button, 3, 0, 1, 2)
 
-        grbl_conn_grid.addWidget(FCLabel(""), 11, 0, 1, 3)
-        grbl_conn_grid.setRowStretch(11, 1)
-        grbl_conn_grid.addLayout(ctrl_h_lay, 12, 0, 1, 3)
         self.virtual_only_label = FCLabel(_("This build connects only the virtual controllers. "
                                             "Physical connections are in development."))
         self.virtual_only_label.setWordWrap(True)
         self.virtual_only_label.setVisible(not physical_allowed)
-        grbl_conn_grid.addWidget(self.virtual_only_label, 13, 0, 1, 3)
+        grbl_conn_grid.addWidget(self.virtual_only_label, 9, 0, 1, 2)
         self.controller_combo.currentIndexChanged.connect(lambda _index: self.update_connection_controls())
         self.connection_combo.currentIndexChanged.connect(lambda _index: self.update_connection_controls())
         self.update_connection_controls()
@@ -389,20 +474,25 @@ class GcodeSenderUI:
         # GRBL JOG
         # #############################################################################################################
         # The only jog controls; the Sender mounts it in the fixed jog block of the dock.
+        set_overlay_theme(self.app.options.get('global_theme', 'default'))     # the panels of the Plot 3D overlay
         self.jog_page = QtWidgets.QWidget()
+        self.jog_page.setStyleSheet(HUD_BUTTON_STYLE)
         # fixed block of the dock: the pad at the left, the settings column at the right, only the height it needs
         self.jog_page.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Maximum)
         self.jog_page_layout = QtWidgets.QVBoxLayout(self.jog_page)
         self.jog_page_layout.setContentsMargins(0, 0, 0, 0)
-        # top: the pad and the settings column; bottom: the zero / home / spindle row
+        # The pad and settings share one row, with no unused control row below their frames.
         jog_top_layout = QtWidgets.QHBoxLayout()
         jog_top_layout.setContentsMargins(0, 0, 0, 0)
         self.jog_page_layout.addLayout(jog_top_layout)
 
+        # the jog pad: made without a parent, the Sender mounts it as a collapsible section on Plot 3D (like
+        # progress_row); the settings column below stays in the dock. The section draws the border.
         self.ctrl_grbl_frame = FCFrame()
-        jog_top_layout.addWidget(self.ctrl_grbl_frame)
+        self.ctrl_grbl_frame.setStyleSheet('FCFrame {border: none;}')
         grbl_ctrl_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[0, 1, 0])
         self.ctrl_grbl_frame.setLayout(grbl_ctrl_grid)
+        grbl_ctrl_grid.setContentsMargins(0, 0, 0, 0)
 
         self.ctrl_grbl_frame2 = FCFrame()
         jog_top_layout.addWidget(self.ctrl_grbl_frame2)
@@ -471,11 +561,6 @@ class GcodeSenderUI:
         self.continuous_jog_cb.setEnabled(False)
         grbl_ctrl2_grid.addWidget(self.continuous_jog_cb, 3, 0)
 
-        self.keyboard_jog_cb = FCCheckBox(_("Keyboard jog"))
-        self.keyboard_jog_cb.setToolTip(_("The jog keys (see the Shortcuts) move the machine."))
-        self.keyboard_jog_cb.setChecked(True)
-        grbl_ctrl2_grid.addWidget(self.keyboard_jog_cb, 3, 1)
-
         self.ecut_motion_button = FCButton(_("E-Cut settings"))
         self.ecut_motion_button.setToolTip(_("Motion, motor calibration, spindle and input/output settings."))
         self.ecut_motion_button.hide()
@@ -523,22 +608,19 @@ class GcodeSenderUI:
         # #############################################################################################################
         # GRBL CONTROL
         # #############################################################################################################
-        # the zero buttons and spindle controls form the bottom row; Home sits below the jog pad
+        # Keep the zero controls for their existing nonvisual connections.
         self.zero_axs_wdg = FCZeroAxes(self.app)
-        home_row = QtWidgets.QHBoxLayout()
+        self.zero_axs_wdg.setParent(self.jog_page)
+        self.zero_axs_wdg.hide()
         home_all = self.zero_axs_wdg.grbl_homing_button
-        home_all.setText(_("All"))
+        home_all.setText(_("Home all"))
         self.axis_home_buttons = {}
         for axis in 'XYZA':
             button = QtWidgets.QToolButton()
-            button.setText(axis)
+            button.setText(_("Home %s") % axis)
             button.setToolTip(_("Home only the %s axis") % axis)
             button.hide()
             self.axis_home_buttons[axis] = button
-        for button in (home_all, *self.axis_home_buttons.values()):
-            button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-            home_row.addWidget(button, 1)
-        grbl_ctrl_grid.addLayout(home_row, 1, 0)
         self.zero_axs_wdg.setStyleSheet("""
                             FCZeroAxes
                             {
@@ -551,10 +633,10 @@ class GcodeSenderUI:
         self.probing_box.addWidget(FCLabel(_("Edge probe"), bold=True))
         self.edge_probe_frame = FCFrame()
         self.probing_box.addWidget(self.edge_probe_frame)
-        edge_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[0, 1])
+        edge_grid = GLay(v_spacing=5, h_spacing=3, c_stretch=[1])
         self.edge_probe_frame.setLayout(edge_grid)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Direction")), 1, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Direction")), 2, 0)
         self.edge_probe_axis_radio = RadioSet([
             {'label': 'X+', 'value': 'xplus'},
             {'label': 'X-', 'value': 'xminus'},
@@ -563,44 +645,44 @@ class GcodeSenderUI:
         ])
         self.edge_probe_axis_radio.setToolTip(_("The direction of the edge probe."))
         self.edge_probe_axis_radio.set_value('xplus')
-        edge_grid.addWidget(self.edge_probe_axis_radio, 1, 1)
+        edge_grid.addWidget(self.edge_probe_axis_radio, 3, 0)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Probe distance")), 2, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Probe distance")), 4, 0)
         self.edge_probe_distance_entry = FCDoubleSpinner()
         self.edge_probe_distance_entry.set_precision(self.decimals)
         self.edge_probe_distance_entry.set_range(0.0001, 10000.0)
         self.edge_probe_distance_entry.set_value(5.0 if self.app.app_units.upper() == 'MM' else 0.2)
         self.edge_probe_distance_entry.setToolTip(_(
             "The maximum travel of a directional probe, in current units."))
-        edge_grid.addWidget(self.edge_probe_distance_entry, 2, 1)
+        edge_grid.addWidget(self.edge_probe_distance_entry, 5, 0)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Probe feedrate")), 3, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Probe feedrate")), 6, 0)
         self.edge_probe_feed_entry = FCDoubleSpinner()
         self.edge_probe_feed_entry.set_precision(self.decimals)
         self.edge_probe_feed_entry.set_range(0.0001, 910000.0)
         self.edge_probe_feed_entry.set_value(100.0 if self.app.app_units.upper() == 'MM' else 4.0)
         self.edge_probe_feed_entry.setToolTip(_("The feedrate of the probe move, in current units per minute."))
-        edge_grid.addWidget(self.edge_probe_feed_entry, 3, 1)
+        edge_grid.addWidget(self.edge_probe_feed_entry, 7, 0)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Pull-off")), 4, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Pull-off")), 8, 0)
         self.edge_probe_pulloff_entry = FCDoubleSpinner()
         self.edge_probe_pulloff_entry.set_precision(self.decimals)
         self.edge_probe_pulloff_entry.set_range(0.0001, 10000.0)
         self.edge_probe_pulloff_entry.set_value(1.0 if self.app.app_units.upper() == 'MM' else 0.04)
         self.edge_probe_pulloff_entry.setToolTip(_(
             "The distance to move away from a contact, in current units."))
-        edge_grid.addWidget(self.edge_probe_pulloff_entry, 4, 1)
+        edge_grid.addWidget(self.edge_probe_pulloff_entry, 9, 0)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Probe Z travel")), 5, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Probe Z travel")), 10, 0)
         self.edge_probe_travelz_entry = FCDoubleSpinner()
         self.edge_probe_travelz_entry.set_precision(self.decimals)
         self.edge_probe_travelz_entry.set_range(0.0001, 10000.0)
         self.edge_probe_travelz_entry.set_value(2.0 if self.app.app_units.upper() == 'MM' else 0.08)
         self.edge_probe_travelz_entry.setToolTip(_(
             "The safe Z used while moving between centre contacts, in current units."))
-        edge_grid.addWidget(self.edge_probe_travelz_entry, 5, 1)
+        edge_grid.addWidget(self.edge_probe_travelz_entry, 11, 0)
 
-        edge_buttons = QtWidgets.QHBoxLayout()
+        edge_buttons = QtWidgets.QVBoxLayout()
         self.edge_probe_button = FCButton(_("Probe edge"))
         self.edge_probe_button.setToolTip(_(
             "Probe one bounded contact in the selected direction.\n"
@@ -611,26 +693,26 @@ class GcodeSenderUI:
             "Probe the 2 opposed X contacts and the 2 opposed Y contacts,\n"
             "then report their midpoint as the hole or ring centre."))
         edge_buttons.addWidget(self.edge_center_button)
-        edge_grid.addLayout(edge_buttons, 6, 0, 1, 2)
+        edge_grid.addLayout(edge_buttons, 12, 0, 1, 1)
 
         self.edge_probe_result_label = FCLabel('')
         self.edge_probe_result_label.setWordWrap(True)
-        edge_grid.addWidget(self.edge_probe_result_label, 7, 0, 1, 2)
+        edge_grid.addWidget(self.edge_probe_result_label, 14, 0, 1, 1)
 
-        edge_grid.addWidget(FCLabel('%s:' % _("Tool diameter")), 8, 0)
+        edge_grid.addWidget(FCLabel('%s:' % _("Tool diameter")), 16, 0)
         self.edge_tool_dia_entry = FCDoubleSpinner()
         self.edge_tool_dia_entry.set_precision(self.decimals)
         self.edge_tool_dia_entry.set_range(0.0, 50.0)
         self.edge_tool_dia_entry.set_value(0.0)
         self.edge_tool_dia_entry.setToolTip(_(
             "The diameter of the probing tool. An edge contact is moved by half of it."))
-        edge_grid.addWidget(self.edge_tool_dia_entry, 8, 1)
+        edge_grid.addWidget(self.edge_tool_dia_entry, 17, 0)
 
         self.edge_set_zero_button = FCButton(_("Set zero from result"))
         self.edge_set_zero_button.setToolTip(_(
             "Make the probed edge, or the centre, the work zero of its axes."))
         self.edge_set_zero_button.setDisabled(True)
-        edge_grid.addWidget(self.edge_set_zero_button, 9, 0, 1, 2)
+        edge_grid.addWidget(self.edge_set_zero_button, 18, 0, 1, 1)
 
         # the height map group: its title and the buttons hide together in the camera mode
         self.heightmap_frame = QtWidgets.QWidget()
@@ -669,6 +751,7 @@ class GcodeSenderUI:
         self.grbl_get_param_label.setToolTip(
             _("A GRBL configuration parameter.")
         )
+        self.grbl_get_param_label.setWordWrap(True)
         grbl_send_grid.addWidget(self.grbl_get_param_label, 0, 0, 1, 2)
 
         self.grbl_parameter_entry = FCEntry()
@@ -716,46 +799,61 @@ class GcodeSenderUI:
         hm_lay.addWidget(self.grbl_save_height_map_button, stretch=0, alignment=Qt.AlignmentFlag.AlignRight)
 
         self.start_button = FCButton(_("Start"), bold=True)
+        self.start_button.setFixedWidth(120)
         self.start_button.setToolTip(_("Stream the G-code of the selected CNCJob to the controller."))
         self.hold_button = FCButton(_("Hold"))
+        self.hold_button.setCheckable(True)
         self.hold_button.setToolTip(_("Feed hold. Resume continues the job."))
-        self.resume_button = FCButton(_("Resume"))
-        self.resume_button.setToolTip(_("Resume the job after a feed hold."))
-        self.stop_button = FCButton(_("Stop"))
-        self.stop_button.setStyleSheet("QPushButton {background-color: red; color: white;}")
-        self.stop_button.setToolTip(_("Feed hold, then controller reset. The spindle stops."))
 
-        # the header of the dock: made without a parent, the Sender mounts it in the dock (like jog_page)
+        # the Sender owns this header until it mounts it on Plot 3D
         self.operate_header = QtWidgets.QWidget()
+        self.operate_header.setStyleSheet(HUD_BUTTON_STYLE)
         self.operate_header.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
                                           QtWidgets.QSizePolicy.Policy.Maximum)
         header_box = QtWidgets.QVBoxLayout(self.operate_header)
         header_box.setContentsMargins(0, 0, 0, 0)
         self.status_strip = SenderStatusStrip()
         header_box.addWidget(self.status_strip)
+        self.home_status_button = FCButton(_("Home status unknown"))
+        self.status_strip.layout().itemAt(0).layout().insertWidget(1, self.home_status_button)
+        self.homing_popup = QtWidgets.QDialog(self.operate_header, QtCore.Qt.WindowType.Tool)
+        self.homing_popup.setWindowTitle(_("Homing"))
+        popup_layout = QtWidgets.QVBoxLayout(self.homing_popup)
+        self.homing_status_label = QtWidgets.QLabel(_("Home status unknown"))
+        self.homing_status_label.setWordWrap(True)
+        popup_layout.addWidget(self.homing_status_label)
+        popup_layout.addWidget(home_all)
+        home_row = QtWidgets.QHBoxLayout()
+        for button in self.axis_home_buttons.values():
+            home_row.addWidget(button)
+        popup_layout.addLayout(home_row)
+        close_button = FCButton(_("Close"))
+        close_button.clicked.connect(self.homing_popup.hide)
+        popup_layout.addWidget(close_button)
         self.recovery_button = self.status_strip.recovery_button
 
         self.job_row = QtWidgets.QWidget()
-        job_lay = QtWidgets.QHBoxLayout(self.job_row)
+        job_lay = QtWidgets.QGridLayout(self.job_row)
         job_lay.setContentsMargins(0, 0, 0, 0)
-        for button in (self.start_button, self.hold_button, self.resume_button, self.stop_button):
-            button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-            job_lay.addWidget(button, 1)
+        job_lay.addWidget(self.start_button, 0, 0)
+        job_lay.addWidget(self.hold_button, 0, 1, 1, 2)
         self.check_badge = FCLabel(_("CHECK"))
-        self.check_badge.setStyleSheet("QLabel { color: orange; font-weight: bold; }")
+        self.check_badge.setStyleSheet("QLabel { color: orange; font-weight: bold; background: palette(button); "
+                                       "border-radius: 6px; padding: 2px 6px; }")
         self.check_badge.setToolTip(_("Check mode: Start validates the G-code without motion.\n"
                                       "Applies to the next Start. The running job is not checked."))
         self.check_badge.setVisible(False)
-        job_lay.addWidget(self.check_badge)
+        job_lay.addWidget(self.check_badge, 0, 3)
         self.step_button = FCButton(_("Next block"))
         self.step_button.setToolTip(_("Single block: write the next line of the G-code."))
         self.step_button.setVisible(False)
-        job_lay.addWidget(self.step_button)
+        job_lay.addWidget(self.step_button, 0, 4)
         self.step_badge = FCLabel(_("STEP"))
-        self.step_badge.setStyleSheet("QLabel { color: orange; font-weight: bold; }")
+        self.step_badge.setStyleSheet("QLabel { color: orange; font-weight: bold; background: palette(button); "
+                                      "border-radius: 6px; padding: 2px 6px; }")
         self.step_badge.setToolTip(_("Single block: each line waits for Next block."))
         self.step_badge.setVisible(False)
-        job_lay.addWidget(self.step_badge)
+        job_lay.addWidget(self.step_badge, 0, 5)
         header_box.addWidget(self.job_row)
 
         self.unlock_button = FCButton(_("Unlock"))
@@ -783,35 +881,54 @@ class GcodeSenderUI:
         self.spindle_button.setCheckable(True)
         self.spindle_button.setToolTip(_("Start the spindle clockwise (M3) with the RPM value, or stop it (M5).\n"
                                          "ON/OFF follows the controller-reported state, not measured rotation."))
-        self.spindle_button.setStyleSheet("QPushButton:checked {background-color: green; color: white;}")
-        self.spindle_rpm_entry = FCSpinner()
+        self.spindle_rpm_entry = _SpindleSpinner()
         self.spindle_rpm_entry.set_range(0, 100000)
-        self.spindle_rpm_entry.set_step(1000)
+        self.spindle_rpm_entry.set_step(500)
         self.spindle_rpm_entry.set_value(10000)
         # no suffix: FCSpinner reads only the number from the text, so a ' RPM' suffix gives 0
         self.spindle_rpm_entry.setToolTip(_("The spindle speed for the Spindle button."))
-        # bottom row of the jog block: zero X/Y/Z/All + Home, then the spindle button with its RPM
-        zero_spindle_row = QtWidgets.QHBoxLayout()
-        zero_spindle_row.setContentsMargins(0, 0, 0, 0)
-        zero_spindle_row.addWidget(self.zero_axs_wdg)
-        self.wcs_combo = FCComboBox()
-        self.wcs_combo.addItems(['G54', 'G55', 'G56', 'G57', 'G58', 'G59'])
-        self.wcs_combo.setToolTip(_("The active work coordinate system."))
-        zero_spindle_row.addWidget(self.wcs_combo)
-        zero_spindle_row.addStretch(1)
-        zero_spindle_row.addWidget(self.spindle_button)
-        zero_spindle_row.addWidget(self.spindle_rpm_entry)
-        self.spindle_rpm_label = FCLabel(_("RPM"))
-        zero_spindle_row.addWidget(self.spindle_rpm_label)
-        self.jog_page_layout.addLayout(zero_spindle_row)
-
+        self.progress_row = QtWidgets.QWidget()
+        self.progress_row.setObjectName('senderProgressRow')
+        self.progress_row.setStyleSheet('QWidget#senderProgressRow { background: transparent; border: none; }')
+        progress_layout = QtWidgets.QHBoxLayout(self.progress_row)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        self.spindle_box = _HudCard()
+        self.spindle_box.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.spindle_box.setFixedWidth(160)
+        self.spindle_box.setFixedHeight(42)
+        spindle_box_layout = QtWidgets.QVBoxLayout(self.spindle_box)
+        spindle_box_layout.setContentsMargins(4, 0, 4, 0)
+        spindle_box_layout.setSpacing(0)
+        self.spindle_button.setFixedHeight(21)
+        self.spindle_rpm_entry.setFixedHeight(21)
+        self.spindle_button.setStyleSheet(
+            'QPushButton { font-size: 12px; padding: 0px 4px; min-height: 0px; border: none; '
+            'border-bottom: 1px solid #808080; background: transparent; } '
+            'QPushButton:checked { background-color: green; color: white; }')
+        self.spindle_rpm_entry.setStyleSheet(
+            'QSpinBox { font-size: 12px; border: none; background: transparent; '
+            'padding: 0px 4px; min-height: 0px; } '
+            'QLineEdit { font-size: 12px; padding: 0px; min-height: 0px; border: none; '
+            'background: transparent; } '
+            'QSpinBox::up-button, QSpinBox::down-button { width: 16px; margin: 0px; padding: 0px; '
+            'height: 10px; border: none; border-radius: 0px; background: #666666; } '
+            'QSpinBox::up-arrow, QSpinBox::down-arrow { image: none; }')
+        self.spindle_rpm_entry.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        spindle_box_layout.addWidget(self.spindle_button, 1)
+        spindle_box_layout.addWidget(self.spindle_rpm_entry, 1)
+        progress_layout.addWidget(self.spindle_box)
         self.progress_bar = QtWidgets.QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
+        self.progress_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.progress_bar.setToolTip(_("Lines acknowledged by the controller, not finished motion."))
-        header_box.addWidget(self.progress_bar)
-        self.time_label = FCLabel("")
-        header_box.addWidget(self.time_label)
+        progress_layout.addWidget(self.progress_bar, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.time_placeholder = _("Elapsed: --:--") + '\n' + _("Estimated remaining: --:--")
+        self.time_label = FCLabel(self.time_placeholder)
+        self.time_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.time_label.setStyleSheet("QLabel { %s }" % overlay_panel_css())
+        self.time_label.setMinimumWidth(self.time_label.sizeHint().width())
+        progress_layout.addWidget(self.time_label)
         self.status_label = FCLabel(_("Idle"))
         self.status_label.setWordWrap(True)
         header_box.addWidget(self.status_label)
@@ -870,7 +987,9 @@ class GcodeSenderUI:
             "This also applies to simulated height maps.\n"
             "Hiding the surface doesn't affect levelling."))
         self.plot_height_map_cb.setChecked(True)
-        self.tool_grid.addWidget(self.plot_height_map_cb, 2, 1)
+        self.tool_grid.removeWidget(self.plot_probing_pts_cb)
+        self.tool_grid.addWidget(self.plot_probing_pts_cb, 2, 0, 1, 2)
+        self.tool_grid.addWidget(self.plot_height_map_cb, 3, 0, 1, 2)
         self.avoid_exc_label = FCLabel('%s:' % _("Excellon Object"))
         self.avoid_exc_label.setToolTip(_("Avoid holes from this Excellon object when adding probe points."))
         self.avoid_exc_combo = FCComboBox()
@@ -884,28 +1003,52 @@ class GcodeSenderUI:
         self.tool_grid.addWidget(self.avoid_exc_combo, 6, 0, 1, 2)
         self.avoid_exc_label.hide()
         self.avoid_exc_combo.hide()
+        # the label above its field in every row (a thin panel): the shared builder lays them side by side
+        for grid, pairs in (
+                (self.tool_grid, ((self.avoid_exc_holes_size_label, self.avoid_exc_holes_size_entry),)),
+                (self.param_grid, ((self.probe_tip_dia_label, self.probe_tip_dia_entry),
+                                   (self.ptravelz_label, self.ptravelz_entry),
+                                   (self.pdepth_label, self.pdepth_entry),
+                                   (self.feedrate_probe_label, self.feedrate_probe_entry),
+                                   (self.al_method_lbl, self.al_method_radio),
+                                   (self.al_columns_label, self.al_columns_entry),
+                                   (self.al_rows_label, self.al_rows_entry)))):
+            for label, field in pairs:
+                _label_above(grid, label, field)
+        mode_label = self.param_grid.itemAtPosition(10, 0).widget()
+        _label_above(self.param_grid, mode_label, self.al_mode_radio)
+        # the 3 methods in a column: in a row they set the width of the panel
+        old_radio = self.al_method_radio
+        self.param_grid.removeWidget(old_radio)
+        self.al_method_radio = RadioSet([{'label': choice['label'], 'value': choice['value']}
+                                         for choice in old_radio.choices], orientation='vertical')
+        self.al_method_radio.setToolTip(self.al_method_lbl.toolTip())
+        self.al_method_radio.setEnabled(old_radio.isEnabled())
+        self.al_method_radio.set_value(old_radio.get_value())
+        old_radio.deleteLater()
+        self.param_grid.addWidget(self.al_method_radio, 13, 0, 1, 2)
         self.al_frame.setVisible(self.autolevel_cb.isChecked())
         self.autolevel_cb.toggled.connect(self.al_frame.setVisible)
         self.al_hint_label.setVisible(not self.autolevel_cb.isChecked())
         self.autolevel_cb.toggled.connect(lambda checked: self.al_hint_label.setVisible(not checked))
 
-        self.precision_probe_cb = FCCheckBox(_("Precision probing (two touches)"))
+        self.precision_probe_cb = FCCheckBox(_("Precision probing"))
         self.precision_probe_cb.setToolTip(_(
-            "GRBL only: retract after the coarse touch and probe again at the fine feed. "
+            "Two touches. GRBL only: retract after the coarse touch and probe again at the fine feed. "
             "Only the second measurement is used."))
         self.precision_probe_cb.set_value(False)
         self.al_box.addWidget(self.precision_probe_cb)
         precision_grid = GLay(v_spacing=5, h_spacing=3)
         self.al_box.addLayout(precision_grid)
-        precision_grid.addWidget(FCLabel('%s:' % _("Fine probe feedrate")), 0, 0)
+        precision_grid.addWidget(FCLabel('%s:' % _("Fine probe feedrate")), 0, 0, 1, 2)
         self.precision_feed_entry = FCDoubleSpinner()
         self.precision_feed_entry.set_precision(max(self.decimals, 4))
         self.precision_feed_entry.set_range(0.0001, 910000.0)
         self.precision_feed_entry.set_value(10.0 if app.app_units.upper() == 'MM' else 10.0 / 25.4)
         self.precision_feed_entry.setToolTip(_("The feedrate of the second, fine touch, in current units per minute."))
         self.precision_feed_entry.setEnabled(False)
-        precision_grid.addWidget(self.precision_feed_entry, 0, 1)
-        precision_grid.addWidget(FCLabel('%s:' % _("Precision retract")), 1, 0)
+        precision_grid.addWidget(self.precision_feed_entry, 1, 0, 1, 2)
+        precision_grid.addWidget(FCLabel('%s:' % _("Precision retract")), 2, 0, 1, 2)
         self.precision_retract_entry = FCDoubleSpinner()
         self.precision_retract_entry.set_precision(max(self.decimals, 4))
         self.precision_retract_entry.set_range(0.0001, 910000.0)
@@ -914,7 +1057,7 @@ class GcodeSenderUI:
             "Must release the probe without exceeding Probe Z travel."))
         self.precision_retract_entry.set_value(0.5 if app.app_units.upper() == 'MM' else 0.5 / 25.4)
         self.precision_retract_entry.setEnabled(False)
-        precision_grid.addWidget(self.precision_retract_entry, 1, 1)
+        precision_grid.addWidget(self.precision_retract_entry, 3, 0, 1, 2)
 
         # the Job page, top to bottom
         self.obj_combo_title = FCLabel('%s' % _("Source Object"), color='darkorange', bold=True)
@@ -932,9 +1075,12 @@ class GcodeSenderUI:
         sim_row.addWidget(self.view3d_button)
         self.job_tab_layout.addLayout(sim_row)
         self.job_tab_layout.addWidget(self.save_levelled_button)
+        # the connection section, then the web pendant; the Reset | Connect row stays at the bottom of the tab
+        self.job_tab_layout.addWidget(FCLabel(_("Connection"), bold=True))
+        self.job_tab_layout.addWidget(self.connect_frame)
+        self.job_tab_layout.addWidget(self.pendant_section)
         self.job_tab_layout.addStretch(1)
-
-        self.tools_box.addStretch(1)
+        self.job_tab_layout.addLayout(ctrl_h_lay)
 
         # ## Reset Tool
         self.reset_button = FCButton(_("Reset Tool"), bold=True)
@@ -943,8 +1089,6 @@ class GcodeSenderUI:
             _("Will reset the tool parameters.")
         )
         self.tools_box.addWidget(self.reset_button)
-
-        GLay.set_common_column_size([self.tool_grid, self.param_grid], 0)
 
     def confirmation_message(self, accepted, minval, maxval):
         if accepted is False:

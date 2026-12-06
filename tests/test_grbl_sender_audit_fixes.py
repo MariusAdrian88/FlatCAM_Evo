@@ -20,23 +20,20 @@ from appPlugins.Common.grbl.grbl_client import stream_lines
 
 class TestResumeBypass(unittest.TestCase):
     def test_emergency_stop_cancels_motion_before_guarded_reset(self):
-        for button_name in ('estop_button', 'estop_dock_button'):
-            with self.subTest(button=button_name):
-                self.check_emergency_stop(button_name)
-
-    def check_emergency_stop(self, button_name):
         tool, fake = self.make_button_tool()
         tool._grbl_set_ui_connected(True)
         self.assertTrue(tool.ui.estop_button.isEnabled())
-        self.assertTrue(tool.ui.estop_dock_button.isEnabled())
         op = tool._grbl_reserve('probe', motion=True)
         callbacks = []
         with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
                    side_effect=lambda delay, callback: callbacks.append((delay, callback))):
-            getattr(tool.ui, button_name).click()
+            tool.ui.estop_button.click()
         self.assertTrue(op.cancel.is_set())
         self.assertEqual(fake.written, [b'!'])
-        tool.ui.resume_button.click()
+        tool._apply_machine_state()
+        self.assertFalse(tool.ui.hold_button.isEnabled())
+        tool.ui.hold_button.click()
+        self.assertFalse(tool._on_resume_button())
         self.assertEqual(fake.written, [b'!'])
         # the probe never ends: the reset byte follows after the 2 s of retries (40 x 50 ms)
         self.assertEqual(callbacks[0][0], 50)
@@ -49,7 +46,6 @@ class TestResumeBypass(unittest.TestCase):
         tool._grbl_set_ui_connected(False)
         # E-Stop stays enabled when not connected (it stops a simulation); the status bar button hides
         self.assertTrue(tool.ui.estop_button.isEnabled())
-        self.assertTrue(tool.ui.estop_dock_button.isEnabled())
 
     @staticmethod
     def make_button_tool():
@@ -64,13 +60,19 @@ class TestResumeBypass(unittest.TestCase):
         tool, fake = self.make_button_tool()
         tool._grbl_stream_dirty = True
         tool.on_grbl_stop()
-        tool.ui.resume_button.click()
+        tool._apply_machine_state()
+        self.assertFalse(tool.ui.hold_button.isEnabled())
+        tool.ui.hold_button.click()
+        self.assertFalse(tool._on_resume_button())
         self.assertEqual(fake.written, [b'!'])
 
     def test_resume_blocked_pending_reset(self):
         tool, fake = self.make_button_tool()
         tool._grbl_reset_pending = True
-        tool.ui.resume_button.click()
+        tool._apply_machine_state()
+        self.assertFalse(tool.ui.hold_button.isEnabled())
+        tool.ui.hold_button.click()
+        self.assertFalse(tool._on_resume_button())
         self.assertEqual(fake.written, [])
 
     def test_healthy_active_hold_resume(self):
@@ -80,15 +82,15 @@ class TestResumeBypass(unittest.TestCase):
         tool._grbl_stream_dirty = True
         tool._apply_machine_state()
         tool.ui.hold_button.click()
-        tool._controller_state = 'Hold'
-        tool._apply_machine_state()
-        tool.ui.resume_button.click()
+        tool._on_status_report({'state': 'Hold', 'substate': '0'})
+        self.assertTrue(tool.ui.hold_button.isChecked())
+        tool.ui.hold_button.click()
         self.assertEqual(fake.written, [b'!', b'~'])
         # no stream any more, the controller is still on hold
         tool._grbl_release(op)
         tool._grbl_stream_dirty = False
         tool._apply_machine_state()
-        tool.ui.resume_button.click()
+        tool.ui.hold_button.click()
         self.assertEqual(fake.written, [b'!', b'~', b'~'])
 
 
@@ -592,6 +594,85 @@ class TestDeletedQtObjects(unittest.TestCase):
         MachineSafety.stop_all()  # the port of a deleted plugin can be open: its stop still runs
         self.assertEqual(Owner.stops, 1)
         self.assertNotIn(stop, MachineSafety._stoppers)
+
+
+class TestSenderAuditFixes(unittest.TestCase):
+    def test_continuous_jog_click_in_the_tool_state_still_jogs_by_the_step(self):
+        tool = make_stream_tool(FakeGrbl())
+        tool.ui.continuous_jog_cb.isChecked.return_value = True
+        tool._grbl_tool_change_pending = True
+        tool._action_ok = MagicMock(return_value=True)
+        tool.on_grbl_jog = MagicMock()
+        button = MagicMock()
+        tool._on_jog_pressed(button, 'xplus')
+        tool._on_jog_clicked(button, 'xplus')
+        tool.on_grbl_jog.assert_called_once_with(direction='xplus')
+
+    def test_zero_of_a_linear_a_axis_is_scaled_like_xyz(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake)
+        tool.units = 'MM'
+        tool._gc_inches = True      # the controller reads inches: A of 25.4 mm is 1 in
+        tool._a_axis_linear = MagicMock(return_value=True)
+        tool._action_ok = MagicMock(return_value=True)
+        tool._grbl_read_active_wcs = MagicMock(return_value='G54')
+        tool._active_wcs = 'G54'
+        tool.set_work_position({'A': 25.4, 'X': 0.0})
+        self.assertIn('G10 L20 P1 A1 X0', fake.commands())
+
+    def test_a_simulation_error_is_reported_with_its_line(self):
+        from appPlugins.ToolGcodeSender import Sender as sender_module
+        tool = make_stream_tool(FakeGrbl())
+        controller = MagicMock()
+        controller.cancel = threading.Event()
+        controller.port = SimpleNamespace()
+        controller.wait_idle.return_value = True
+        controller.position = (0, 0, 0)
+        tool.simulation_event_sig = MagicMock()
+        target = SimpleNamespace(units='mm', coords_decimals=4)
+        failed = {'status': 'error', 'done': 0, 'errors': [(1, 'error:20')], 'last_text': 'error:20'}
+        with patch.object(sender_module, 'stream_lines', return_value=failed), \
+                patch.object(tool, '_console', MagicMock()):
+            tool._run_simulation(MagicMock(), controller, target, ['G0 X1', 'G1 X2'], [], [], [], False,
+                                 'ignore', {}, 128, 80)
+        results = [call.args[2] for call in tool.simulation_event_sig.emit.call_args_list
+                   if call.args[1] == 'finished']
+        self.assertEqual(results[0]['status'], 'error')
+        self.assertEqual(results[0]['error'][1], 'error:20')
+        self.assertNotIn('NameError', str(results[0].get('last_text', '')))
+
+    def test_a_refused_resume_stays_refused_after_a_status_report(self):
+        from appPlugins.ToolGcodeSender import Sender as sender_module
+        tool = make_stream_tool(FakeGrbl())
+        tool._grbl_tool_change_pending = True
+        tool._grbl_recovery = None
+        tool._tool_resume = {'version': 1, 'text': '', 'numbers': [], 'setup': SimpleNamespace(dialect=None, axes=None)}
+        tool._grbl_report_inches = False
+
+        def read(_cmd):
+            tool._tool_resume['version'] += 1       # a tool command that was only a read
+            return '[GC:G0 G54 G21]\n[G54:0,0,0]\n<Idle|MPos:0,0,0>'
+
+        tool._read_tool_report = read
+        profile = SimpleNamespace(name='p')
+        violation = SimpleNamespace(severity='reject', line=1, kind=SimpleNamespace(value='k'), message='m')
+        result = SimpleNamespace(violations=[violation], status=None)
+        with patch.object(sender_module, 'active_profile_of', return_value=profile), \
+                patch.object(sender_module, 'parse_grbl_status_report', return_value={'state': 'Idle'}), \
+                patch.object(sender_module, 'parse_grbl_modal', return_value={
+                    'units': 'mm', 'wcs': 'G54', 'distance_mode': 'G90', 'motion_mode': 'G0', 'plane': 'G17',
+                    'arc_mode': 'G91.1'}), \
+                patch.object(sender_module, 'parse_grbl_offsets', return_value={}), \
+                patch.object(sender_module, 'setup_from_controller', return_value=SimpleNamespace()), \
+                patch.object(sender_module.dataclasses, 'replace', return_value=SimpleNamespace()), \
+                patch.object(sender_module, 'prepare_output', return_value=('', result)), \
+                patch.object(sender_module, 'has_reject', return_value=True), \
+                patch.object(sender_module, 'report_gate'), \
+                patch.object(tool, '_report_machine_position', return_value=(0, 0, 0)):
+            self.assertFalse(tool._tool_change_recheck())
+        tool.ui.hold_button.setDisabled.reset_mock()
+        tool._on_status_report({'state': 'Tool'})
+        tool.ui.hold_button.setDisabled.assert_not_called()
 
 
 if __name__ == '__main__':

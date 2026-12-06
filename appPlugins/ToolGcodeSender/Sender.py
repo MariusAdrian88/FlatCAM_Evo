@@ -111,8 +111,8 @@ ACTION_RULES = (
     ('stream_check', ('stop', 'estop')),
     ('stream_hold', ('resume', 'stop', 'estop', 'override', 'rapid_override')),
     ('stream_tool', ('jog', 'console', 'resume', 'stop', 'estop')),
-    ('stream_step', ('next_block', 'hold', 'stop', 'estop', 'override', 'rapid_override')),
-    ('stream', ('hold', 'stop', 'estop', 'override', 'rapid_override')),
+    ('stream_step', ('next_block', 'hold', 'stop', 'estop', 'override', 'rapid_override', 'spindle', 'spindle_off')),
+    ('stream', ('hold', 'stop', 'estop', 'override', 'rapid_override', 'spindle', 'spindle_off')),
     ('held', ('resume', 'stop', 'estop', 'reset', 'spindle_off', 'console')),
     ('idle', tuple(name for name in SENDER_ACTIONS if name not in ('resume', 'next_block', 'hold'))),
 )
@@ -126,9 +126,8 @@ RAPID_OVERRIDE_BYTES = (b'\x95', b'\x96', b'\x97')
 
 # The override buttons (ui.ov_buttons) take the action 'override'; ui.jog_wdg takes 'jog' (see _apply_machine_state).
 WIDGET_ACTIONS = {
-    'start_button': 'start', 'hold_button': 'hold', 'resume_button': 'resume', 'step_button': 'next_block',
-    'stop_button': 'stop', 'stop_probing_button': 'stop',
-    'estop_button': 'estop', 'estop_dock_button': 'estop',
+    'step_button': 'next_block', 'stop_probing_button': 'stop',
+    'estop_button': 'estop',
     'controller_reset_button': 'reset', 'unlock_button': 'unlock',
     'zero_axs_wdg.grbl_homing_button': 'home',
     'jog_step_entry': 'jog', 'jog_fr_entry': 'jog', 'jog_presets_wdg': 'jog',
@@ -142,7 +141,7 @@ WIDGET_ACTIONS = {
     'spindle_button': 'spindle',
     'grbl_command_entry': 'console', 'grbl_send_button': 'console',
     'edge_probe_button': 'probe', 'edge_center_button': 'probe',
-    'config_tab': 'config', 'wcs_combo': 'wcs',
+    'config_tab': 'config',
 }
 
 
@@ -255,6 +254,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     _pendant_lock = threading.Lock()
     # a port operation (not a monitor operation) was reserved or released, from any thread
     op_changed_sig = QtCore.pyqtSignal()
+    homing_failure_sig = QtCore.pyqtSignal(object)
     # the spindle runs (True) or stopped (False): an accepted M3/M4/M5 line, from a worker
     spindle_state_sig = QtCore.pyqtSignal(bool)
     # how the stream worker ended: 'finished', 'stopped', 'check_passed', ... (see _on_stream_ended)
@@ -342,6 +342,18 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         registry and the application-quit signal, which hold it otherwise.
         """
         AppTool.uninstall(self)
+        self._detach_overlay_controls()
+        view = self.view3d
+        if view is not None:
+            view.clear()
+            self.view3d = None
+        if self.__dict__.pop('_overlay_tab_hooked', False):
+            try:
+                tabs = self.app.ui.plot_tab_area
+                tabs.tab_closed_signal.disconnect(self._on_overlay_tab_closed)
+                tabs.currentChanged.disconnect(self._on_overlay_tab_changed)
+            except (TypeError, RuntimeError):
+                pass
         self._clear_dock()
         try:
             self._grbl_shutdown()
@@ -410,16 +422,12 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._kept_across_reset = True
         # no status poll and no status delivery to the deleted dock widgets until run() builds the UI again
         self._plugin_active = False
+        self._detach_overlay_controls()
         self._clear_dock()
         scroll = self.app.ui.plugin_scroll_area
         if scroll.widget() is self:
             scroll.takeWidget()
             self.hide()
-        button = getattr(self.ui, 'estop_button', None)
-        if button is not None:
-            button.hide()
-            button.setParent(self)      # the footer layout of the deleted tab owned it
-        self._estop_layout = None
 
     def _clear_dock(self):
         """The UI of this plugin goes away (new project): hide the dock and remove the widgets of that UI from it,
@@ -498,6 +506,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._continuous_jog_timer = QtCore.QTimer(self)
         self._continuous_jog_timer.setInterval(50)
         self._continuous_jog_timer.timeout.connect(self._refresh_continuous_jog)
+        self._spindle_edit_timer = QtCore.QTimer(self)
+        self._spindle_edit_timer.setSingleShot(True)
+        self._spindle_edit_timer.timeout.connect(self.on_spindle_rpm_edited)
         self._ecut_motion_dialog = None
         self._ecut_motion_port = None
         self._ecut_motion_revision = None
@@ -665,6 +676,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.pendant_request_sig.connect(self._on_pendant_request)
             self.op_changed_sig.connect(self._apply_machine_state)
             self.op_changed_sig.connect(self._schedule_busy_poll)
+            self.homing_failure_sig.connect(self._on_homing_failure)
             self.unlock_result_sig.connect(self._on_unlock_result)
             self.capabilities_applied_sig.connect(self._on_capabilities_applied)
             self.io_discovery_sig.connect(lambda port: self.sender_io.discover(port))
@@ -716,8 +728,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.plot_height_map_cb.toggled.connect(self._update_3d_height_map)
         # GRBL
         self.ui.com_search_button.clicked.connect(self.on_grbl_search_ports)
-        self.ui.add_bd_button.clicked.connect(self.on_grbl_add_baudrate)
-        self.ui.del_bd_button.clicked.connect(self.on_grbl_delete_baudrate_grbl)
+        self.ui.add_bd_action.triggered.connect(lambda _checked=False: self.on_grbl_add_baudrate())
+        self.ui.del_bd_action.triggered.connect(lambda _checked=False: self.on_grbl_delete_baudrate_grbl())
         self.ui.baudrates_list_combo.currentTextChanged.connect(self.on_baudrate_changed)
         self.ui.controller_reset_button.clicked.connect(lambda: self.on_grbl_reset())
         self.ui.recovery_button.clicked.connect(lambda: self.on_grbl_reset())
@@ -730,7 +742,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         for widget in (self.ui.spindle_rpm_entry, self.ui.edge_probe_distance_entry, self.ui.edge_probe_feed_entry,
                        self.ui.edge_probe_pulloff_entry, self.ui.edge_probe_travelz_entry):
             widget.valueChanged.connect(self._save_run_settings)
-        self.ui.keyboard_jog_cb.toggled.connect(self._save_run_settings)
+        self.ui.spindle_rpm_entry.editingFinished.connect(self.on_spindle_rpm_edited)
+        self.ui.spindle_rpm_entry.valueChanged.connect(self._spindle_rpm_changed)
+        self.ui.spindle_rpm_entry.lineEdit().textEdited.connect(self._spindle_rpm_text_edited)
         self.ui.grbl_send_button.clicked.connect(self.on_grbl_send_command)
         for widget in (self.ui.optional_stop_cb, self.ui.block_delete_cb, self.ui.autolevel_cb):
             widget.stateChanged.connect(self._job_preview_options_changed)
@@ -783,8 +797,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.zero_axs_wdg.grbl_homing_button.clicked.connect(self.on_grbl_homing)
         for axis, button in self.ui.axis_home_buttons.items():
             button.clicked.connect(lambda checked=False, letter=axis: self._start_homing(letter))
-        self.ui.wcs_combo.activated.connect(self.on_wcs_selected)
+        self.ui.status_strip.wcs_label.clicked.connect(self._on_wcs_label_clicked)
         self.ui.status_strip.dro.dro_clicked.connect(self.on_dro_clicked)
+        self.ui.home_status_button.clicked.connect(self._show_homing_popup)
 
         # Sender
         self.ui.grbl_report_button.clicked.connect(self.on_grbl_report)
@@ -838,9 +853,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.single_block_cb.toggled.connect(self._on_single_block)
         self._on_single_block(self.ui.single_block_cb.isChecked())
         self.ui.step_button.clicked.connect(self.on_next_block)
-        self.ui.start_button.clicked.connect(self.on_start)
-        self.ui.hold_button.clicked.connect(self._on_hold_button)
-        self.ui.resume_button.clicked.connect(self._on_resume_button)
+        self.ui.start_button.clicked.connect(self._on_start_stop_button)
+        self.ui.hold_button.clicked.connect(self._on_hold_resume_button)
         self.ui.pendant_cb.toggled.connect(self._on_pendant_toggled)
         self.ui.pendant_copy_button.clicked.connect(self._on_pendant_copy)
         self.ui.pendant_replace_button.clicked.connect(self._on_pendant_replace)
@@ -848,9 +862,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if self._pendant is None and self.app.options.get('tools_grbl_pendant_enabled', False):
             self._pendant_start()
         self._pendant_show()
-        self.ui.stop_button.clicked.connect(self.on_stream_stop)
         self.ui.estop_button.clicked.connect(self.on_emergency_stop)
-        self.ui.estop_dock_button.clicked.connect(self.on_emergency_stop)
         self.ui.spindle_button.clicked.connect(self.on_spindle_button)
         self.ui.unlock_button.clicked.connect(self.on_unlock)
         self.ui.sim_button.clicked.connect(self.on_simulation)
@@ -869,6 +881,10 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.set_tool_ui()
 
     def set_tool_ui(self):
+        spindle_timer = self.__dict__.get('_spindle_edit_timer')
+        if spindle_timer is not None:
+            spindle_timer.stop()
+        self._spindle_requested_rpm = None
         if self.__dict__.get('_toolchange_busy', False):
             self._hold_now()
         self._toolchange_new_session('ui')
@@ -917,26 +933,30 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def build_ui(self):
         """Make a new GcodeSenderUI (with its dock parts) and connect its signals."""
-        old_stop = getattr(getattr(self, 'ui', None), 'estop_button', None)
-        if old_stop is not None:
-            old_stop.hide()
-            old_stop.deleteLater()
+        self._detach_overlay_controls()
+        old_ui = getattr(self, 'ui', None)
+        for name in ('operate_header', 'estop_button', 'progress_row', 'ctrl_grbl_frame'):
+            widget = getattr(old_ui, name, None)
+            if isinstance(widget, QtWidgets.QWidget) and not _qt_deleted(widget):
+                widget.hide()
+                widget.deleteLater()
         self.ui = GcodeSenderUI(layout=self.layout, app=self.app)
-        self.ui.estop_button = QtWidgets.QPushButton(_('E-Stop'), self)
-        self.ui.estop_button.setMinimumHeight(56)
-        self.ui.estop_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.ui.operate_header.setParent(self)
+        self.ui.operate_header.hide()
+        self.ui.progress_row.setParent(self)
+        self.ui.progress_row.hide()
+        self.ui.ctrl_grbl_frame.setParent(self)     # the jog pad: shown only as the Plot 3D jog section
+        self.ui.ctrl_grbl_frame.hide()
+        self.ui.estop_button =QtWidgets.QPushButton(_('E-Stop'), self)
+        self.ui.estop_button.hide()
+        self.ui.estop_button.setFixedHeight(42)
+        self.ui.estop_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
         self.ui.estop_button.setStyleSheet(
-            'QPushButton {background-color: #800020; color: white; font-size: 20px; font-weight: bold;}')
+            'QPushButton {background-color: #800020; color: white; font-size: 16px; font-weight: bold; '
+            'border-radius: 6px; text-align: center; padding: 0px 16px; margin: 0px;}')
         self.ui.estop_button.setToolTip(_(
             'SOFTWARE emergency-stop request: abort motion, then reset to stop spindle and outputs.\n'
             'Not a replacement for a physical E-stop circuit. Communication failure can prevent hardware response.'))
-        self.layout.addWidget(self.ui.estop_button)
-        # the same E-Stop in the fixed dock footer, outside the scrolling content
-        self.ui.estop_dock_button = QtWidgets.QPushButton(self.ui.estop_button.text())
-        self.ui.estop_dock_button.setMinimumHeight(self.ui.estop_button.minimumHeight())
-        self.ui.estop_dock_button.setSizePolicy(self.ui.estop_button.sizePolicy())
-        self.ui.estop_dock_button.setStyleSheet(self.ui.estop_button.styleSheet())
-        self.ui.estop_dock_button.setToolTip(self.ui.estop_button.toolTip())
         # the $$ table fills the free height of the Configuration page
         self.ui.configuration = GrblConfiguration(self)
         self.ui.config_tab_layout.addWidget(self.ui.configuration, 1)
@@ -948,43 +968,95 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.camera_pane = CameraPane(
             self.app, self.ui.camera_view, self.ui.camera_widget.stop_preview)
         self.ui.camera_widget.preview_button.toggled.connect(self._on_camera_preview_toggled)
-        # the job buttons live in the dock header: mount it now, so the widgets always have a parent
         self._console()
-        if self.isVisible():
-            self._mount_emergency_stop()
+        self._mount_emergency_stop()
         # the new widgets show the state of the machine, not their defaults
         self._grbl_set_ui_connected(self._grbl_port_ready())
 
     def _set_estop_enabled(self, enabled):
-        """Both E-Stop buttons (the Plugin tab footer and the dock header) share one state."""
+        """Set the state of the Plot 3D emergency stop."""
         if not self.__dict__.get('_kept_across_reset'):
             self.ui.estop_button.setEnabled(enabled)
-            self.ui.estop_dock_button.setEnabled(enabled)
-        self.app.ui.sender_estop_button.setVisible(enabled)     # the status bar, always in view
 
     def _mount_emergency_stop(self):
-        button = getattr(getattr(self, 'ui', None), 'estop_button', None)
-        layout = getattr(self.app.ui, 'plugin_tab_layout', None)
-        if button is not None and isinstance(layout, QtWidgets.QLayout):
-            # A sibling of the plugin scroll area, not part of its scrolling contents.
-            footer = getattr(self, '_estop_layout', None)
-            if footer is None:
-                footer = self._estop_layout = QtWidgets.QHBoxLayout()
-                footer.setContentsMargins(0, 0, 0, 0)
-                footer.setSpacing(0)
-                layout.addLayout(footer)
-            footer.insertWidget(0, button, 1)
-            button.show()
+        ui = getattr(self, 'ui', None)
+        header = getattr(ui, 'operate_header', None)
+        button = getattr(ui, 'estop_button', None)
+        canvas = getattr(self.app, 'plotcanvas3d', None)
+        if not isinstance(header, QtWidgets.QWidget) or not isinstance(button, QtWidgets.QWidget):
+            return
+        tabs = getattr(self.app.ui, 'plot_tab_area', None)
+        signal = getattr(tabs, 'tab_closed_signal', None)
+        if isinstance(signal, QtCore.pyqtBoundSignal) and not self.__dict__.get('_overlay_tab_hooked'):
+            signal.connect(self._on_overlay_tab_closed)
+            tabs.currentChanged.connect(self._on_overlay_tab_changed)
+            self._overlay_tab_hooked = True
+        if not isinstance(getattr(canvas, 'native', None), QtWidgets.QWidget):
+            return
+        canvas.native.installEventFilter(self)
+        view = self.view3d
+        if view is None or view.canvas is not canvas:
+            if view is not None:
+                self._detach_overlay_controls()
+                view.clear()
+            view = self.view3d = SenderView3d(canvas)
+            view.dro.dro_clicked.connect(self.on_dro_clicked)
+            view.dro.zero_requested.connect(self.on_dro_zero_requested)
+            self._apply_a_axis_ui(self._grbl_connected)
+        view.mount_controls(header, button, ui.progress_row, jog=ui.ctrl_grbl_frame,
+                            jog_collapsed=self.__dict__.get('_jog_overlay_collapsed', False),
+                            jog_toggled=self._on_jog_overlay_toggled, jog_stop=self._stop_continuous_jog)
+
+    def _on_jog_overlay_toggled(self, collapsed):
+        """The collapsed state of the jog section on Plot 3D: kept for the session (the dock jog block keeps its own
+        option, global_grbl_jog_collapsed)."""
+        self._jog_overlay_collapsed = bool(collapsed)
+
+    def _jog_pad_visible(self):
+        """True while the jog pad can be pressed: its Plot 3D section is shown and expanded."""
+        view = self.view3d
+        return view is not None and view.jog_pad_visible()
+
+    def _on_overlay_tab_changed(self, _index):
+        ui = getattr(self, 'ui', None)
+        if ui is not None:
+            ui.homing_popup.hide()
+        if self.__dict__.get('_plugin_active', False):
+            self._mount_emergency_stop()
+
+    def _detach_overlay_controls(self):
+        spindle_timer = self.__dict__.get('_spindle_edit_timer')
+        if spindle_timer is not None:
+            spindle_timer.stop()
+        self._spindle_requested_rpm = None
+        ui = getattr(self, 'ui', None)
+        popup = getattr(ui, 'homing_popup', None)
+        if isinstance(popup, QtWidgets.QWidget) and not _qt_deleted(popup):
+            popup.hide()
+        view = self.view3d
+        if view is not None:
+            detach = getattr(view, 'detach_controls', None)
+            if callable(detach):
+                detach()
+        ui = getattr(self, 'ui', None)
+        for name in ('operate_header', 'estop_button', 'progress_row', 'ctrl_grbl_frame'):
+            widget = getattr(ui, name, None)
+            if isinstance(widget, QtWidgets.QWidget) and not _qt_deleted(widget):
+                widget.hide()
+                widget.setParent(self)
+
+    def _on_overlay_tab_closed(self, name, _index):
+        if name != '3D_area_tab':
+            return
+        view = self.view3d
+        self._detach_overlay_controls()
+        if view is not None:
+            view.clear()
+            self.view3d = None
 
     def showEvent(self, event):
         super().showEvent(event)
         self._mount_emergency_stop()
-
-    def hideEvent(self, event):
-        button = getattr(getattr(self, 'ui', None), 'estop_button', None)
-        if button is not None:
-            button.hide()
-        super().hideEvent(event)
 
     def _populate_tool_ui(self):
         # Both radio groups stay blocked, including the initial to_form().
@@ -1131,7 +1203,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.job_map_generation = None
         self._progress_latest = None
         self.ui.progress_bar.setValue(0)
-        self.ui.time_label.setText('')
+        self.ui.time_label.setText(self.ui.time_placeholder)
         if self.view3d is not None:
             self.view3d.set_toolpath([])
 
@@ -1480,14 +1552,10 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         for key, field in self._length_fields():
             options[key] = field.get_value()
         options['tools_grbl_edge_units'] = self.app.app_units.upper()
-        options['tools_grbl_keyboard_jog'] = self.ui.keyboard_jog_cb.isChecked()
 
     def _restore_run_settings(self):
         """Set the spindle RPM and the edge probe values that an earlier UI stored; none stored: the defaults stay."""
         options = self.app.options
-        blocked = self.ui.keyboard_jog_cb.blockSignals(True)
-        self.ui.keyboard_jog_cb.setChecked(bool(options.get('tools_grbl_keyboard_jog', True)))
-        self.ui.keyboard_jog_cb.blockSignals(blocked)
         fields = [('tools_grbl_spindle_rpm', self.ui.spindle_rpm_entry)] + list(self._length_fields())
         units = self.app.app_units.upper()
         stored_units = options.get('tools_grbl_edge_units', units)
@@ -1521,6 +1589,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         return 'socket://%s:%d' % (host, int(port))
 
     def on_grbl_connect(self):
+        if self.__dict__.get('_connect_dialog_open'):
+            return      # the confirmation of a connect is open
         # a press of the button ends the automatic reconnect
         if not self._reconnect_ticking and self._reconnect_stop() and self.__dict__.get('_grbl_connect_attempt') is None:
             self._connection_controls()
@@ -1586,14 +1656,19 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         transport = self.ui.connection_combo.currentData() if controller == 'grblhal' else 'serial'
         if ecut:
             port_name = 'SH-9001 E-Cut USB'
-            answer = QtWidgets.QMessageBox.question(
-                self, _('Experimental E-Cut connection'),
-                _('Bench use only: this backend targets SH-9001 firmware 2.4.8.288. '
-                  'VID/PID and status reports do not establish the model or firmware version. '
-                  'Have you independently verified this board and firmware, isolated the machine, '
-                  'and provided a physical emergency stop? Connecting writes the board configuration.'),
-                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-                QtWidgets.QMessageBox.StandardButton.No)
+            # the dialog runs a nested event loop: the reconnect timer must not open a second one
+            self._connect_dialog_open = True
+            try:
+                answer = QtWidgets.QMessageBox.question(
+                    self, _('Experimental E-Cut connection'),
+                    _('Bench use only: this backend targets SH-9001 firmware 2.4.8.288. '
+                      'VID/PID and status reports do not establish the model or firmware version. '
+                      'Have you independently verified this board and firmware, isolated the machine, '
+                      'and provided a physical emergency stop? Connecting writes the board configuration.'),
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No)
+            finally:
+                self._connect_dialog_open = False
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         elif port_name == 'SH-9001 E-Cut USB' and transport != 'network':
@@ -1768,7 +1843,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             except Exception as failure:
                 error = failure
             finally:
-                self.ecut_connect_result_sig.emit((port_name, attempt, port, error))
+                try:
+                    self.ecut_connect_result_sig.emit((port_name, attempt, port, error))
+                except RuntimeError:
+                    if port is not None:
+                        port.close()  # the plugin was deleted while the worker was connecting
 
         self.app.worker_task.emit({'fcn': create_port, 'params': []})
 
@@ -2120,6 +2199,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def _grbl_set_ui_connected(self, connected):
         """Show the connection state on the Connect button and on the tabs."""
+        self._homing_attempt = None
+        self._homing_failure = None
         self._connection_controls()
         self._invalidate_coordinates()
         self._invalidate_configuration()
@@ -2136,11 +2217,12 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.ui.status_strip.set_state(_("Status unknown"))     # up to the first report
         if not connected:
             self.ui.status_strip.clear()
-            self.ui.status_label.setText(_("Disconnected"))
+            if self.ui.status_label.text() in (_("Idle"), _("Disconnected"), _("Connected"),
+                                                _("Virtual (memory only)")):
+                self.ui.status_label.setText('')
             self.ui.progress_bar.setValue(0)
             self.ui.ov_values_label.setText(_('F: %d%%  R: %d%%  S: %d%%') % (100, 100, 100))
             self._unlock_execution_view()
-        self.app.ui.sender_estop_button.setVisible(connected)
         self.sender_io.refresh()
         # fixed-step jog and the position readouts need a connected controller
         self.ui.ctrl_grbl_frame.setEnabled(connected)
@@ -2173,14 +2255,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.camera_widget.set_connected(connected)
         self.ui.registration_widget.set_connected(connected)
 
-        toolbar = self.ui.al_toolbar
-        idx = toolbar.indexOf(self.ui.gr_conn_tab)
-        if idx >= 0:
-            toolbar.tabBar.setTabTextColor(idx, QtGui.QColor(color))
-        for tab in (self.ui.probing_tab, self.ui.toolchange_tab, self.ui.config_tab):
-            idx = toolbar.indexOf(tab)
-            if idx >= 0:
-                toolbar.tabBar.setTabEnabled(idx, connected)
+        self.ui.set_connected_tabs(connected, color)
 
     def _on_grbl_port_closed(self):
         """Slot of grbl_port_closed_sig (GUI thread)."""
@@ -2204,7 +2279,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self._reconnect_job = lost == 'job'
             self._reconnect_start()
         if self.__dict__.get('_kept_across_reset'):
-            self.app.ui.sender_estop_button.setVisible(False)       # the status bar button lives in the main window
             return      # the widgets of the old project are deleted: build_ui() shows the state
         try:
             self._grbl_set_ui_connected(False)
@@ -2242,7 +2316,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self._reconnect_stop()
             self._connection_controls()
             return
-        if not self._reconnect_active() or self.__dict__.get('_kept_across_reset'):
+        if (not self._reconnect_active() or self.__dict__.get('_kept_across_reset')
+                or self.__dict__.get('_connect_dialog_open')):
             return
         if not self.app.options.get("tools_grbl_auto_reconnect", False) or self.grbl_ser_port is not None:
             self._reconnect_stop()
@@ -2317,8 +2392,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         # This is an immutable worker-published snapshot, not a serial transaction.
         self.app.worker_task.emit({'fcn': read_settings, 'params': []})
 
-    def _ecut_settings_task(self, op, dialog, action, args, guard=None):
-        """`guard`: a callable that returns the reason why the request is old (checked in the worker), or None."""
+    def _ecut_settings_task(self, op, dialog, action, args, guard=None, token=None):
+        """
+        `guard`: a callable that returns the reason why the request is old (checked in the worker), or None.
+        `token`: sent back as the last item of the result, for a result that must match its request.
+        """
         port = op.port
         if dialog is not None:
             dialog.set_busy(True)
@@ -2359,7 +2437,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 error = str(failure)
             finally:
                 self._grbl_release(op)
-                self.ecut_motion_result_sig.emit((port, dialog, action, result, error))
+                self.ecut_motion_result_sig.emit((port, dialog, action, result, error)
+                                                 + (() if token is None else (token,)))
 
         self.app.worker_task.emit({'fcn': task, 'params': []})
 
@@ -2376,7 +2455,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             dialog.show_error(_("The controller is busy. Wait until it is idle, then try again."))
 
     def _on_ecut_motion_result(self, response):
-        port, dialog, action, result, error = response
+        port, dialog, action, result, error, *token = response
         if action == 'load' and self.grbl_ser_port is port:
             self._ecut_motion_loading = False
         if self.grbl_ser_port is not port or not self._grbl_connected or not port.is_open:
@@ -2385,7 +2464,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.sender_io.on_revision(port, result, error)
             return
         if dialog is None and action == 'output':
-            self.sender_io.on_ecut_output_result(port, result, error)
+            self.sender_io.on_ecut_output_result(port, result, error, token[0] if token else None)
             return
         if action == 'reference':
             # also after an error (some axes may have the new zero) and with the dialog closed
@@ -2511,8 +2590,22 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         else:
             self._reset_now()
 
-    def on_grbl_add_baudrate(self):
-        new_bd = str(self.ui.new_baudrate_entry.get_value())
+    def on_level_changed(self, checked):
+        """Beginner hides the web pendant, Optional stop, Block delete, the baud list menu and the Configuration tab."""
+        super().on_level_changed(checked)
+        self.ui.set_advanced(checked)
+        self._connection_controls()
+
+    def on_grbl_add_baudrate(self, value=None):
+        """Add a custom baud rate to the list; without a value the user is asked for it."""
+        if value is None:
+            current = self.ui.baudrates_list_combo.currentText()
+            value, accepted = QtWidgets.QInputDialog.getInt(
+                self.ui.baud_menu_button, _("Add custom baud rate"), '%s:' % _("Baud"),
+                int(current) if current.isdigit() else 115200, 40, 9999999)
+            if not accepted:
+                return
+        new_bd = str(int(value))
         if int(new_bd) >= 40 and self.ui.baudrates_list_combo.findText(new_bd) == -1:
             self.ui.baudrates_list_combo.addItem(new_bd)
             self.ui.baudrates_list_combo.setCurrentText(new_bd)
@@ -2550,6 +2643,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if self._grbl_queue_tool_command(cmd):
             return
         self._invalidate_coordinates()
+        report_inches, settings = self._grbl_report_inches, self._grbl_settings
         changes_units = self._setting_lines_begin([cmd])
 
         waits_for_tool = bool((self.__dict__.get('_grbl_caps') or {}).get('manual_tool_change')) and SenderGen._has_m6(cmd)
@@ -2561,13 +2655,18 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self.op_changed_sig.emit()
             try:
                 status = self._grbl_transact(op, cmd, timeout=30.0)[1]
-                return self._setting_lines_done(op, [cmd], changes_units, status) == 'ok'
+                result = self._setting_lines_done(op, [cmd], changes_units, status) == 'ok'
+                if waits_for_tool and result:
+                    # the controller idles only after the tool change: keep the Resume offer until then
+                    self._grbl_wait_idle(op)
+                return result
             finally:
                 if waits_for_tool and self._console_tool_op is op:
                     self._console_tool_op = None
 
         # a typed command can move the machine, so it needs a machine that is not in recovery
-        self._grbl_start_op('command', task, motion=True)
+        if not self._grbl_start_op('command', task, motion=True) and changes_units:
+            self._grbl_report_inches, self._grbl_settings = report_inches, settings
 
     def _setting_lines_begin(self, lines):
         """
@@ -2677,6 +2776,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The line is too long"), stream[too_long]))
             return False
         self._invalidate_coordinates()
+        report_inches, settings = self._grbl_report_inches, self._grbl_settings
         changes_units = self._setting_lines_begin(stream)
 
         def task(op):
@@ -2700,7 +2800,10 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self._refresh_wcs_after_lines(op, [line])
             return self._setting_lines_done(op, stream, changes_units, 'ok') == 'ok'
 
-        return self._grbl_start_op('macro', task, motion=True)
+        started = self._grbl_start_op('macro', task, motion=True)
+        if not started and changes_units:
+            self._grbl_report_inches, self._grbl_settings = report_inches, settings
+        return started
 
     def on_spindle_button(self, checked):
         """
@@ -2711,6 +2814,69 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if not self._action_ok('spindle' if checked else 'spindle_off'):
             return
         cmd = 'M3 S%d' % self.ui.spindle_rpm_entry.get_value() if checked else 'M5'
+        self._send_spindle_command(cmd, checked)
+
+    def _spindle_rpm_changed(self, value):
+        if not self.__dict__.get('_spindle_on', False):
+            self._spindle_requested_rpm = None
+            self._spindle_edit_dirty = False
+            return
+        self._spindle_edit_dirty = True
+        self._spindle_requested_rpm = (self.grbl_ser_port, self._grbl_safety_generation, value, time.monotonic())
+        self._spindle_edit_timer.start(100)
+
+    def _spindle_rpm_text_edited(self, _text):
+        if self.__dict__.get('_spindle_on', False):
+            self._spindle_edit_dirty = True
+
+    def on_spindle_rpm_edited(self):
+        self._spindle_edit_timer.stop()
+        if not self.__dict__.get('_spindle_edit_dirty', False):
+            return
+        op = self._grbl_op
+        if self.__dict__.get('_spindle_on', False) and op is not None and op.name == 'spindle':
+            self._spindle_edit_timer.start(100)    # coalesce edits while the last idle command retires
+            return
+        # A refused request requires a fresh edit; never replay it later on focus loss.
+        self._spindle_edit_dirty = False
+        if self.__dict__.get('_spindle_on', False) and self._action_ok('spindle'):
+            requested = self.__dict__.get('_spindle_requested_rpm')
+            rpm = self.ui.spindle_rpm_entry.get_value()
+            if requested is not None:
+                if requested[:2] != (self.grbl_ser_port, self._grbl_safety_generation):
+                    return
+                rpm = requested[2]
+            self._send_spindle_command('S%d' % rpm, True)
+
+    def _send_spindle_command(self, cmd, motion):
+        # A running stream remains the only reader/writer of newline commands.
+        with self._grbl_op_lock:
+            op = self._grbl_op
+            if op is not None and op.name == 'stream':
+                if not self._grbl_active_locked(op) or op.safety_generation != self._grbl_safety_generation:
+                    return
+                if op.__dict__.get('spindle_enabled') is False:
+                    return
+                if op.__dict__.get('spindle_finished'):
+                    port, generation = op.port, op.safety_generation
+
+                    def after_release():
+                        if (self.grbl_ser_port is port and self._grbl_safety_generation == generation
+                                and self._action_ok('spindle' if motion else 'spindle_off')):
+                            self._send_spindle_command(cmd, motion)
+
+                    QtCore.QTimer.singleShot(0, after_release)
+                    return
+                request = getattr(op.port, 'request_spindle', None)
+                if callable(request):
+                    try:
+                        request(cmd)
+                    except (serial.SerialException, OSError, ValueError) as error:
+                        self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (cmd, error))
+                else:
+                    commands = op.__dict__.setdefault('spindle_commands', collections.deque())
+                    commands.append(cmd)
+                return
 
         def task(op):
             text, status = self._grbl_transact(op, cmd, timeout=30.0)
@@ -2720,7 +2886,21 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             return status == 'ok'
 
         # a start needs a machine that is not in recovery; M5 is always allowed
-        self._grbl_start_op('spindle', task, motion=checked)
+        self._grbl_start_op('spindle', task, motion=motion)
+
+    def _pop_stream_spindle(self, op):
+        with self._grbl_op_lock:
+            if not self._grbl_active_locked(op) or op.safety_generation != self._grbl_safety_generation:
+                return None
+            commands = op.__dict__.get('spindle_commands')
+            return commands.popleft() if commands else None
+
+    def _service_stream_spindle(self, op):
+        command = self._pop_stream_spindle(op)
+        if command is not None:
+            # Called only by the stream owner after all source acknowledgements have retired.
+            return self._grbl_transact(op, command, timeout=30.0)[1] == 'ok'
+        return True
 
     def _on_spindle_state(self, running):
         """Slot of spindle_state_sig (GUI thread): the Spindle button follows the spindle."""
@@ -2778,6 +2958,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self.ui.status_label.setText(_("No status report from the controller. State and position are unknown."))
         self.ui.status_strip.set_state(_("Status unknown"))
         self.ui.status_strip.set_position(None, None)
+        self._update_homing_status(self._machine_situation())
         self._last_work = None
         if self.view3d is not None:
             self.view3d.tool.visible = False
@@ -2932,8 +3113,30 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._continuous_jog_click_button = None
         port = self.grbl_ser_port
         if not self.ui.continuous_jog_cb.isChecked():
+            ready = self.__dict__.pop('_jog_hold_ready', None)
+            if ready is None:
+                token = object()
+                self._jog_hold_pending = token
+                generation = self._grbl_safety_generation
+
+                def held():
+                    if (self.__dict__.get('_jog_hold_pending') is token and button.isDown()
+                            and button.isVisible() and button.isEnabled() and self.grbl_ser_port is port
+                            and self._grbl_safety_generation == generation
+                            and QtWidgets.QApplication.applicationState() == QtCore.Qt.ApplicationState.ApplicationActive
+                            and button.window().isActiveWindow() and self._continuous_jog_capable(port)):
+                        self._jog_hold_ready = token
+                        self._on_jog_pressed(button, direction)
+
+                QtCore.QTimer.singleShot(200, held)
+                return
+        self._jog_hold_pending = None
+        self._continuous_jog_mode = self.ui.continuous_jog_cb.isChecked()
+        if not self._action_ok('jog'):
+            self._continuous_jog_click_button = button     # the refusal is shown: the click must not show it again
             return
-        self._continuous_jog_click_button = button
+        if self.__dict__.get('_grbl_tool_change_pending'):
+            return      # the click falls through to the fixed-step jog, which queues the tool command
         if not self._continuous_jog_capable(port):
             return
         if direction[0] == 'a' and (self._grbl_caps or {}).get('axes') != 'XYZA':
@@ -2941,6 +3144,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if self.ui.check_mode_cb.isChecked():
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Turn off check mode before jogging."))
             return
+        # set before the reserve: the machine-state refresh of the new op keeps this held button enabled and down
+        self._continuous_jog_click_button = button
         op = self._grbl_reserve('continuous jog', motion=True)
         if op is None:
             return
@@ -3028,7 +3233,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                             return
                         time.sleep(0.02)
             except InterruptedError as err:
-                log.debug("ToolGCodeSender -> %s" % str(err))     # the finally block sends the jog cancel
+                if "retired" not in str(err):   # too much noise when simply jogging
+                    log.debug("ToolGCodeSender -> %s" % str(err))     # the finally block sends the jog cancel
             except (serial.SerialException, OSError):
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
@@ -3068,6 +3274,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         threading.Thread(target=worker, name='GrblSender-continuous-jog', daemon=True).start()
 
     def _stop_continuous_jog(self):
+        self._jog_hold_pending = None
+        self._jog_hold_ready = None
         active = self.__dict__.get('_continuous_jog')
         if active is None:
             return
@@ -3091,14 +3299,12 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if active is None:
             return
         port, button = active
-        dock = self.app.ui.grbl_console_dock
-        console = dock.widget()
-        jog_visible = isinstance(console, GrblConsole) and console.jog_block_visible()
+        jog_visible = self._jog_pad_visible()     # the pad is on Plot 3D: the dock may be hidden
         native = self.__dict__.get('_native_jog')
         if (self.grbl_ser_port is not port or not self._grbl_connected or not button.isDown()
                 or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationState.ApplicationActive
                 or not button.window().isActiveWindow() or not jog_visible
-                or not self.ui.continuous_jog_cb.isChecked()
+                or self.ui.continuous_jog_cb.isChecked() != self._continuous_jog_mode
                 or self.units != self._continuous_jog_units
                 or getattr(self.app, 'app_units', None) != self._continuous_jog_units
                 or (native is not None and (
@@ -3140,7 +3346,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             return
         if direction in holds:
             return
-        if not self.ui.keyboard_jog_cb.isChecked():
+        if not self.app.options['tools_grbl_keyboard_jog']:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Keyboard jog is off."))
             return
         if self.ui.continuous_jog_cb.isChecked() and self._continuous_jog_capable(self.grbl_ser_port):
@@ -4631,11 +4837,23 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 text += ' ' + _("The active height map was invalidated. Probe it again.")
             self._toolchange_refresh_ui(text)
 
-    def on_wcs_selected(self, *args):
-        """The WCS combo: send the selected WCS code, then read the active one back ($G)."""
+    def _on_wcs_label_clicked(self):
+        """A click on the WCS text of the overlay: a menu of G54..G59, the active one checked."""
         if not self._action_ok('wcs'):
             return
-        wcs = self.ui.wcs_combo.currentText()
+        label = self.ui.status_strip.wcs_label
+        menu = QtWidgets.QMenu(label)
+        for code in ('G54', 'G55', 'G56', 'G57', 'G58', 'G59'):
+            action = menu.addAction(code)
+            action.setCheckable(True)
+            action.setChecked(code == self._active_wcs)
+            action.triggered.connect(lambda checked=False, wcs=code: self.on_wcs_selected(wcs))
+        menu.exec(label.mapToGlobal(label.rect().bottomLeft()))
+
+    def on_wcs_selected(self, wcs):
+        """Send the WCS code ('G54'...), then read the active one back ($G)."""
+        if not self._action_ok('wcs'):
+            return
 
         def task(op):
             text, status = self._grbl_transact(op, wcs, timeout=5.0, echo=False)
@@ -4666,17 +4884,13 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         return self._active_wcs
 
     def _show_active_wcs(self):
-        """Show self._active_wcs on the combo and the status strip (GUI thread)."""
-        wcs = self._active_wcs
-        self.ui.status_strip.set_wcs(wcs)
-        combo = self.ui.wcs_combo
-        if wcs and combo.currentText() != wcs:
-            combo.blockSignals(True)
-            combo.setCurrentText(wcs)
-            combo.blockSignals(False)
+        """Show self._active_wcs on the status strip (GUI thread)."""
+        self.ui.status_strip.set_wcs(self._active_wcs)
 
     def on_dro_clicked(self, axis):
         """A click on a DRO Work value: ask for the work position of that axis."""
+        if self.view3d is not None and self.view3d.dro.machine_mode:
+            return
         if not self._action_ok('zero'):
             return
         index = 'XYZA'.index(axis)
@@ -4687,9 +4901,32 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if ok:
             # the DRO shows the units of the job (see _on_status_report); set_work_position() takes self.units
             shown = str(getattr(self._target(), 'units', None)).upper()
-            factor = 1.0 if axis == 'A' or shown not in ('MM', 'IN') or shown == self.units else \
+            factor = 1.0 if shown not in ('MM', 'IN') or shown == self.units else \
                 (25.4 if shown == 'IN' else 1 / 25.4)
+            if axis == 'A' and factor != 1.0:
+                linear = self._a_axis_linear()
+                if linear is None and value != 0:
+                    self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                        "The unit of the A axis is unknown: read the settings of the controller first."))
+                    return
+                if not linear:
+                    factor = 1.0
             self.set_work_position({axis: value * factor})
+
+    def on_dro_zero_requested(self, axis):
+        if axis not in ('X', 'Y', 'Z', 'A') or (axis == 'A' and
+                (self._grbl_caps or {}).get('axes') != 'XYZA'):
+            return
+        if self.view3d is None or self.view3d.dro.machine_mode or not self._grbl_port_ready():
+            return
+        work = self._last_work
+        index = 'XYZA'.index(axis)
+        if (work is None or index >= len(work) or not math.isfinite(work[index]) or
+                not self._reported_stationary() or self._grbl_op is not None or self._grbl_stream_dirty or
+                self._tool_pause is not None or self._grbl_recovery is not None or
+                self._grbl_reset_pending or self._grbl_stop_phase or self.action_allowed('zero') is not None):
+            return
+        self.set_work_position({axis: 0.0})
 
     def on_grbl_zero(self, axis):
         has_a = axis in ('a', 'all') and (self._grbl_caps or {}).get('axes') == 'XYZA'
@@ -4730,12 +4967,20 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 return
             # the controller reads the words in its own modal units
             factor = {('MM', True): 1 / 25.4, ('IN', False): 25.4}.get((units, self._gc_inches), 1.0)
-            # the rotary A is in degrees: never converted
-            axes = ' '.join('%s%s' % (letter, ('%.*f' % (
-                decimals + (3 if letter != 'A' and factor < 1.0 else 0),
-                value * (1.0 if letter == 'A' else factor)))
-                                      .rstrip('0').rstrip('.'))
-                            for letter, value in values.items())
+            # the rotary A is in degrees: never converted; a linear A is converted like X/Y/Z
+            a_linear = self._a_axis_linear()
+            if 'A' in values and a_linear is None and factor != 1.0 and values['A'] != 0:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                    "The unit of the A axis is unknown: read the settings of the controller first."))
+                return
+            words = []
+            for letter, value in values.items():
+                scale = factor if letter != 'A' or a_linear else 1.0
+                text = '%.*f' % (decimals + (3 if scale < 1.0 else 0), value * scale)
+                if '.' in text:
+                    text = text.rstrip('0').rstrip('.')
+                words.append('%s%s' % (letter, text))
+            axes = ' '.join(words)
             cmd = 'G10 L20 P%d %s' % (p_number, axes)
             text, status = self._grbl_transact(op, cmd, timeout=5.0, echo=False)
             if status != 'ok':
@@ -4766,19 +5011,34 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if axis is not None and axis not in self._single_axis_homing_axes():
             return
         self._stop_continuous_jog()
+        attempt = self._homing_attempt = object()
+        ui = self.ui
+        self._homing_failure = None
+        self._update_homing_status(self._machine_situation())
 
         def task(op):
+            def failure(message):
+                with self._grbl_op_lock:
+                    if self._grbl_op is not op or op.cancel.is_set() or op.port is not self.grbl_ser_port:
+                        return
+                    generation = self._grbl_safety_generation
+                self.homing_failure_sig.emit((attempt, ui, op.port, generation, message))
+
             with self._grbl_op_lock:
                 pending = self._grbl_reset_pending
             if pending and not self._grbl_confirm_reset(op):
-                self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller reset was not confirmed. Press Reset, then Home."))
+                message = _("The controller reset was not confirmed. Press Reset, then Home.")
+                failure(message)
+                self.app.inform.emit('[ERROR_NOTCL] %s' % message)
                 return False
             if self._grbl_identity_pending:
                 if (self._grbl_read_after_connect(op) != 'ok' or self._grbl_identity_pending or
                         self._grbl_motion_blocked):
-                    self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                        "Controller discovery is incomplete. Home was not started."))
+                    message = _("Controller discovery is incomplete. Home was not started.")
+                    failure(message)
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % message)
                     return False
+                self.io_discovery_sig.emit(op.port)
             # a home cycle of a large slow machine can take minutes; GRBL answers 'ok' at the end. Stop and E-Stop
             # end the wait at once
             text, status = self._grbl_transact(op, '$H' + (axis or ''), timeout=600.0)
@@ -4790,11 +5050,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         self._grbl_recovery = None
                         self._homed_this_session = True
                     self.app.inform.emit('[success] %s' % _("Home cycle finished."))
+                    generation = self._grbl_safety_generation
+                self.homing_failure_sig.emit((attempt, ui, op.port, generation, None))
                 return
             if 'alarm' in (text or '').lower() or status in ('timeout', 'port_error'):
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, status, text)
-            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Home cycle failed"), text or status))
+            message = '%s: %s' % (_("Home cycle failed"), text or status)
+            failure(message)
+            self.app.inform.emit('[ERROR_NOTCL] %s' % message)
 
         # A pending-reset home reservation only reads confirmation before permitting $H.
         if self._grbl_start_op('home', task, motion=True, allow_in_recovery=True):
@@ -4852,6 +5116,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if recovery == 'needs_reset' or phase or reset_pending:
             return 'needs_reset'
         if recovery == 'needs_home':
+            if op is not None and op.name == 'home':
+                return 'operation'
             return 'needs_home'
         if state == 'Alarm':
             return 'alarm'
@@ -4880,12 +5146,20 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
 
     def action_allowed(self, action):
         """:return: None if the action is allowed in the present machine situation, else the reason text."""
+        if (action in ('spindle', 'spindle_off') and self._grbl_op is not None
+                and self._grbl_op.name == 'stream' and self._grbl_op.__dict__.get('spindle_enabled') is False):
+            return _("The controller is in check mode.")
+        if (action == 'reset' and self._grbl_op is not None and self._grbl_op.name == 'home'
+                and self._grbl_port_ready()):
+            return None     # a home cycle must remain abortable by Reset, including during recovery
         situation = self._machine_situation()
         allowed = dict(ACTION_RULES)[situation]
         if situation == 'not_connected' and self.__dict__.get('_simulation') is not None:
             # a host-side simulation stays stoppable
             allowed += ('stop', 'hold')
         if action in allowed:
+            if action == 'resume' and self._hold_decelerating():
+                return _("Wait for the feed hold to complete before resuming.")
             if action in ('start', 'resume', 'macro') and self._plate_removal_pending():
                 return self._plate_text()
             if action in MOTION_ACTIONS and self.__dict__.get('_grbl_motion_blocked'):
@@ -4917,6 +5191,68 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         }
         return reasons[situation]
 
+    def _hold_decelerating(self):
+        return self.__dict__.get('_hold_requested', False) or (
+            self._controller_state == 'Hold' and self.__dict__.get('_hold_substate') == '1')
+
+    def _job_button_state(self):
+        dialog = self.__dict__.get('_simulation')
+        sim_running = dialog is not None and dialog.running
+        pending = bool(self.__dict__.get('_simulation_stop_requested') if sim_running else
+                       self._grbl_stop_phase or self._grbl_reset_pending)
+        active = sim_running or (self._grbl_op is not None and self._grbl_op.name not in MONITOR_OPS)
+        active = active or self._tool_pause is not None or self._controller_state not in (None, 'Idle', 'Check', 'Alarm')
+        return pending, active
+
+    def _update_job_buttons(self, allowed, situation):
+        ui = self.ui
+        pending, active = self._job_button_state()
+        dialog = self.__dict__.get('_simulation')
+        sim = dialog is not None and dialog.running
+        stopping = sim or (active and allowed['stop'])
+        ui.start_button.setText(_("Stopping...") if pending else _("Stop") if stopping else
+                                _("Start (check)") if ui.check_mode_cb.isChecked() else _("Start"))
+        ui.start_button.setStyleSheet('QPushButton {background-color: red; color: white; border-radius: 6px;}'
+                                     if pending or stopping else '')
+        ui.start_button.setEnabled(not pending and (sim or (allowed['stop'] if stopping else allowed['start'])))
+        paused = bool(dialog.controller.paused) if sim and dialog.controller is not None else situation in (
+            'stream_hold', 'stream_tool', 'tool_pause', 'console_tool', 'held')
+        decelerating = not sim and self._hold_decelerating()
+        ui.hold_button.setChecked(paused and not decelerating)
+        ui.hold_button.setText(_("Holding...") if decelerating else _("Resume") if paused else _("Hold"))
+        ui.hold_button.setEnabled(not decelerating and ((sim or allowed['resume']) if paused else (sim or allowed['hold'])))
+
+    def _on_start_stop_button(self):
+        pending, active = self._job_button_state()
+        if pending:
+            return
+        dialog = self.__dict__.get('_simulation')
+        if dialog is not None and dialog.running:
+            self._simulation_stop_requested = True
+            dialog.stop()
+            self._apply_machine_state()
+            return
+        if active and self.action_allowed('stop') is None:
+            self.on_stream_stop()
+            self._apply_machine_state()
+        elif not active and self.action_allowed('start') is None:
+            self.on_start()
+
+    def _on_hold_resume_button(self):
+        situation = self._machine_situation()
+        dialog = self.__dict__.get('_simulation')
+        sim = dialog is not None and dialog.running
+        paused = bool(dialog.controller.paused) if sim and dialog.controller is not None else situation in (
+            'stream_hold', 'stream_tool', 'tool_pause', 'console_tool', 'held')
+        if sim:
+            dialog.pause_resume()
+        elif not self._hold_decelerating():
+            if paused:
+                self._on_resume_button()
+            elif self.action_allowed('hold') is None:
+                self._on_hold_button()
+        self._apply_machine_state()
+
     def _apply_machine_state(self):
         """Enable each operator widget from action_allowed() and show the recovery state (GUI thread only)."""
         if self.__dict__.get('_kept_across_reset'):
@@ -4924,6 +5260,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         ui = self.ui
         situation = self._machine_situation()
         allowed = {action: self.action_allowed(action) is None for action in SENDER_ACTIONS}
+        pending, active = self._job_button_state()
+        home_available = allowed['home'] and not pending and not active
+        ui.home_status_button.setEnabled(home_available)
+        if not home_available and not (self._grbl_op is not None and self._grbl_op.name == 'home'):
+            ui.homing_popup.hide()
         # the Spindle button also stops a running spindle where only spindle_off is allowed
         allowed['spindle'] = allowed['spindle'] or (allowed['spindle_off'] and ui.spindle_button.isChecked())
         # the Resume button stays off after a refused recheck until _on_status_report clears the refusal
@@ -4934,6 +5275,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         for path, action in WIDGET_ACTIONS.items():
             widget = operator.attrgetter(path)(ui)
             widget.setEnabled(allowed[action] or widget is held)
+        self._update_job_buttons(allowed, situation)
         # a disabled Start tells why in its tooltip, as the continuous jog box does
         start_text = _("Stream the G-code of the selected CNCJob to the controller.")
         start_reason = self.action_allowed('start')
@@ -4944,11 +5286,22 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                                            not self._ecut_without_probe())
         home_axes = self._single_axis_homing_axes()
         for axis, button in ui.axis_home_buttons.items():
-            visible = axis in home_axes
+            visible = axis != 'A' or (self._grbl_connected and (self._grbl_caps or {}).get('axes') == 'XYZA')
             if button.isHidden() == visible:
                 button.setVisible(visible)
-            if button.isEnabled() != allowed['home']:
-                button.setEnabled(allowed['home'])
+            button.setEnabled(allowed['home'] and axis in home_axes)
+            tip = _("Home only the %s axis") % axis
+            if axis not in home_axes:
+                if self._ecut_settings_capable(self.grbl_ser_port):
+                    reason = _("Single-axis homing is unavailable. Check the E-Cut homing settings and switches.")
+                elif (self._grbl_caps or {}).get('grblhal'):
+                    reason = _("Single-axis homing is not enabled or supported. Check grblHAL $22 bits 0 and 1.")
+                else:
+                    reason = _("Single-axis homing is not enabled or supported by this firmware.")
+                tip += '\n' + reason
+            elif not allowed['home']:
+                tip += '\n' + str(self.action_allowed('home'))
+            button.setToolTip(tip)
         if self.macro_page is not None:
             try:
                 self.macro_page.set_run_enabled(allowed['macro'])
@@ -4971,6 +5324,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             home_text = no_switches
         if home_button.toolTip() != home_text:
             home_button.setToolTip(home_text)
+        ui.home_status_button.setToolTip(home_text)
         ui.edge_set_zero_button.setEnabled(allowed['zero'] and self._edge_result is not None)
         console = self.app.ui.grbl_console_dock.widget()
         if isinstance(console, GrblConsole):
@@ -4991,6 +5345,70 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 ui.status_strip.set_recovery(None)
         elif self._grbl_recovery == 'needs_home':
             ui.status_strip.set_recovery(_("Reset done. Home the machine."), button=False)
+        self._update_homing_status(situation)
+
+    def _update_homing_status(self, situation):
+        op = self._grbl_op
+        if self._grbl_recovery is not None or self._grbl_reset_pending or self._controller_state == 'Alarm':
+            self._homed_this_session = False
+        if op is not None and op.name == 'home':
+            text, color = _("Homing..."), '#b7791f'
+        elif (not self._grbl_port_ready() or self._controller_state is None or
+              time.monotonic() - self._controller_state_time > self.STALE_LINK_S or
+              self.__dict__.get('_controller_state_generation') != self._grbl_safety_generation):
+            text, color = _("Home status unknown"), '#777777'
+        elif self._controller_state == 'Home':
+            text, color = _("Homing..."), '#b7791f'
+        elif situation in ('needs_reset', 'needs_home', 'alarm'):
+            text, color = _("Home needed"), '#b7791f'
+        elif self._homed_this_session:
+            text, color = _("Homed"), '#26834a'
+        elif int((self._grbl_settings or {}).get(22) or 0) & 1:
+            text, color = _("Home needed"), '#b7791f'
+        else:
+            text, color = _("Home status unknown"), '#777777'
+        self.ui.home_status_button.setText(text)
+        self.ui.home_status_button.setStyleSheet(
+            'QPushButton {border: 1px solid %s; border-radius: 10px; padding: 3px 10px; color: %s;}' %
+            (color, color))
+        failure = self.__dict__.get('_homing_failure')
+        if failure and (failure[0] is not self.grbl_ser_port or failure[1] != self._grbl_safety_generation or
+                        not self._grbl_port_ready()):
+            self._homing_failure = failure = None
+        detail = (self.ui.status_strip.alarm_label.text() or self.ui.status_strip.recovery_label.text() or
+                  (failure[2] if failure else ''))
+        self.ui.homing_status_label.setText('%s\n%s' % (text, detail) if detail else text)
+
+    def _on_homing_failure(self, result):
+        attempt, ui, port, generation, message = result
+        if (self.__dict__.get('_kept_across_reset') or attempt is not self.__dict__.get('_homing_attempt') or
+                ui is not self.ui or port is not self.grbl_ser_port or generation != self._grbl_safety_generation or
+                not self._grbl_port_ready()):
+            return
+        if message is None:
+            ui.homing_popup.hide()
+            return
+        self._homing_failure = (port, generation, message)
+        self._update_homing_status(self._machine_situation())
+
+    def _show_homing_popup(self):
+        pending, active = self._job_button_state()
+        if self.action_allowed('home') is not None or pending or active:
+            return
+        button = self.ui.home_status_button
+        popup = self.ui.homing_popup
+        if not popup.isVisible():
+            self._homing_attempt = None  # a queued result from an earlier popup must not close this one
+        popup.adjustSize()
+        point = button.mapToGlobal(QtCore.QPoint(0, button.height()))
+        screen = QtWidgets.QApplication.screenAt(point) or button.screen()
+        if screen is not None:
+            bounds = screen.availableGeometry()
+            point.setX(max(bounds.left(), min(point.x(), bounds.right() - popup.width() + 1)))
+            point.setY(max(bounds.top(), min(point.y(), bounds.bottom() - popup.height() + 1)))
+        popup.move(point)
+        popup.show()
+        popup.raise_()
 
     def on_grbl_override(self, byte):
         """A feed, rapid or spindle override button: send its real-time byte."""
@@ -5296,13 +5714,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         This is the one handler that resumes the stream (the Resume button):
         after a tool change it rechecks the rest of the program with the new TLO under an active machine profile.
         """
-        if not self._action_ok('resume') or not self._plate_removed_ok():
+        if self._hold_decelerating() or not self._action_ok('resume') or not self._plate_removed_ok():
             return False
         if self._tool_pause is not None and self._grbl_op is None:
             return self._resume_tool_pause()
         if not self._tool_change_recheck():
             return False
         with self._grbl_op_lock:
+            if self._hold_decelerating():
+                return False
             fence_op = self.__dict__.get('_grbl_tool_fence_op')
             if fence_op is not None and fence_op is self._grbl_op:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Wait for the tool change reply fence before resuming."))
@@ -5471,7 +5891,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             return
         if start_after_probe:
             self._probe_start_op = op
-            self.ui.start_button.setDisabled(True)
+            self._apply_machine_state()
 
         tol = context.tolerance
         units_cmd = 'G20' if context.units == 'IN' else 'G21'
@@ -6183,7 +6603,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 prepared = SenderGen._PreparedJob(inputs=inputs, error=_("The Start failed."))
             self.job_prepared_sig.emit(prepared)
 
-        self.ui.start_button.setDisabled(True)
+        self._apply_machine_state()
         self.app.inform.emit(_("Preparing the job"))
         self.app.worker_task.emit({'fcn': prepare_task, 'params': []})
 
@@ -6336,8 +6756,12 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             return SenderEstimate.motion_of(self._grbl_settings)
         try:
             settings = port.get_motion_settings()
-            values = {120 + i: min(settings['axes'][i]['acceleration_mm_s2'], settings['axes'][i]['deceleration_mm_s2'])
-                      for i in range(3)}
+            values = {}
+            for i in range(3):
+                acceleration = settings['axes'][i]['acceleration_mm_s2']
+                deceleration = settings['axes'][i]['deceleration_mm_s2']
+                # no deceleration of its own: the controller uses the acceleration
+                values[120 + i] = acceleration if deceleration is None else min(acceleration, deceleration)
             return SenderEstimate.motion_of({**values, 11: settings['hardware']['junction_deviation_mm']})
         except (serial.SerialException, OSError, KeyError, IndexError, TypeError):
             return None
@@ -6542,7 +6966,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     def _start_free_button(self):
         """A levelled Start ended before the stream: the Start button works again (GUI thread)."""
         if self._grbl_op is None and not self.__dict__.get('_kept_across_reset'):
-            self.ui.start_button.setDisabled(False)
+            self._apply_machine_state()
 
     def _confirm_outside_map(self, count, save=False):
         """
@@ -6654,7 +7078,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self._grbl_release(op)
                 self.frame_ready_sig.emit(req, result)
 
-        self.ui.start_button.setDisabled(True)
+        self._apply_machine_state()
         self.app.worker_task.emit({'fcn': worker_task, 'params': []})
 
     def _grbl_frame_run(self, op, units_cmd):
@@ -6773,7 +7197,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         source = self._job_text(target)
         seq = getattr(self, '_start_seq', 0)
         generation = self._grbl_safety_generation
-        self.ui.start_button.setDisabled(True)
+        self._apply_machine_state()
         if resume_from is not None:
             start_line = 1
         else:
@@ -7155,7 +7579,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self._grbl_release(op)
                 self.stream_ended_sig.emit(ended)
 
-        self.ui.start_button.setDisabled(True)
+        self._apply_machine_state()
         self.ui.progress_bar.setValue(0)
         self.app.inform.emit('%s: %d' % (_("Streaming lines"), len(lines)))
         self._console_pending.clear()
@@ -7303,6 +7727,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         """
         self._stream_result = {}
         port = op.port
+        op.spindle_enabled = not check_mode
         with self._grbl_op_lock:
             if self._grbl_op is not op or op.cancel.is_set() or op.failed:
                 return 'stopped'
@@ -7544,6 +7969,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             on_tool_change=None if tool_change_ack else on_tool_change,
             on_manual_tool_change=on_tool_change if tool_change_ack else None, tool_command=tool_command,
             on_tool_command_done=tool_command_done,
+            spindle_command=lambda: self._pop_stream_spindle(op),
             step_gate=None if callable(prepare_program) else self._step_gate, on_step_wait=self._on_step_wait,
             host_tool_change=self._m6_policy == 'pause' and not callable(prepare_program))
         self._step_waiting = False
@@ -7732,14 +8158,20 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                     return 'check_failed'
                 return 'check_passed' if exit_state == 'idle' else 'check_passed_needs_home'
 
-        idle = self._grbl_wait_idle(op)
-        with self._grbl_op_lock:
-            if idle:
-                return 'finished' if self._grbl_commit_success_locked(op) else 'stopped'
-            if op.cancel.is_set():
-                return 'stopped'
-            self._grbl_abort_stream_locked(op, 'timeout')
-        return 'incomplete'
+        while True:
+            idle = self._grbl_wait_idle(op)
+            with self._grbl_op_lock:
+                if idle:
+                    if op.__dict__.get('spindle_commands'):
+                        continue    # a request arrived during the final Idle query; it still belongs to this owner
+                    if self._grbl_commit_success_locked(op):
+                        op.spindle_finished = True
+                        return 'finished'
+                    return 'stopped'
+                if op.cancel.is_set():
+                    return 'stopped'
+                self._grbl_abort_stream_locked(op, 'timeout')
+            return 'incomplete'
 
     def on_emergency_stop(self):
         """The hardware stop remains available even while an offline simulation is open."""
@@ -7948,6 +8380,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 if dialog.running and dialog.controller is not None and not dialog.controller.paused:
                     dialog.pause_resume()
                 return
+            self._hold_requested = True
+            self._hold_requested_time = time.monotonic()
             self._grbl_realtime(b'!')
 
     # #############################################################################################################
@@ -8104,7 +8538,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._pendant_result(request_id, 'dispatched')  # handler called, no controller acknowledgement
 
     def _pendant_show(self):
-        """Show the state of the server in the Connect tab (no signal)."""
+        """Show the state of the server in the Job tab (no signal)."""
         server = self._pendant
         ui = self.ui
         if ui is None or self.__dict__.get('_kept_across_reset'):
@@ -8253,14 +8687,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         dialog = self.__dict__.get('_simulation')
         if dialog is not None and dialog.running and dialog.__dict__.get('clock') is not None:
             # the simulation has its own clock: no time of the last job, and no estimate of a real machine
-            self.ui.time_label.setText('%s  %s' % (
-                _("Simulation"), SenderEstimate.clock_text(dialog.clock.elapsed() / 1000.0)))
+            self.ui.time_label.setText(_("Elapsed: %s (Simulation)") %
+                                       SenderEstimate.clock_text(dialog.clock.elapsed() / 1000.0) + '\n' +
+                                       _("Estimated remaining: not available"))
             return
         cumulative = self.job_cumulative
         left = None if not cumulative else SenderEstimate.remaining(
             cumulative, done, self._feed_override_pct, self._rapid_override_pct)
-        self.ui.time_label.setText('%s  /  ≈ %s %s' % (self._elapsed_text(), SenderEstimate.clock_text(left),
-                                                       _("left")))
+        self.ui.time_label.setText(_("Elapsed: %s") % self._elapsed_text() + '\n' +
+                                   _("Estimated remaining: ≈ %s") % SenderEstimate.clock_text(left))
 
     def _on_stream_progress(self, done, total):
         if self.__dict__.get('_kept_across_reset'):
@@ -8405,8 +8840,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 profile.name, source_line(first.line), first.kind.value, first.message)
             report_gate(self.app, FileGate(False, message, result=result))
             self.app.inform.emit('[ERROR_NOTCL] %s' % message)
-            self._resume_refused_version = state['version']
-            self.ui.resume_button.setDisabled(True)
+            # the read-only queries above counted as tool commands: latch the version that they left
+            with self._grbl_op_lock:
+                current = self._tool_resume
+                self._resume_refused_version = state['version'] if current is None else current['version']
+            self.ui.hold_button.setDisabled(True)
             return False
         note = None
         if result.status is CheckStatus.VIOLATIONS:
@@ -8790,6 +9228,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             dialog.saved_progress = self.ui.progress_bar.value()
             dialog.saved_time = self.ui.time_label.text()
         dialog.running = True
+        self._simulation_stop_requested = False
         dialog.start_button.setEnabled(False)
         dialog.stop_button.setEnabled(True)
         dialog.pause_button.setEnabled(True)
@@ -8797,7 +9236,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._preview_generation += 1
         self._console().set_program(probe_lines or lines)
         self.ui.progress_bar.setValue(0)
-        self.ui.start_button.setEnabled(False)
+        self._apply_machine_state()
         self.ui.object_combo.setEnabled(False)
         if self.view3d is not None:
             if probe_lines:
@@ -8961,14 +9400,14 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         result.update(status='error', last_text=str(err))
                         break
                     # the restart lines of the Resume (no job lines: no progress), then the rest of the job
-                    restart = stream_lines(
+                    resume_res = stream_lines(
                         preamble, controller.write, controller.readline, rx_size=rx_size, max_line=max_line,
                         poll_status=True, poll_interval=0.05, stall_timeout=30.0,
                         on_line=lambda line: event('console', line),
                         on_status=lambda line: event('status', controller.parse_status(line)))
-                    if restart['status'] != 'finished' or restart.get('errors'):
-                        result.update(status='error', last_text=restart.get('last_text', ''),
-                                      errors=restart.get('errors'))
+                    if resume_res['status'] != 'finished' or resume_res.get('errors'):
+                        result.update(status='error', last_text=resume_res.get('last_text', ''),
+                                      errors=resume_res.get('errors'))
                         break
                     base = next_index
                 if result.get('errors'):
@@ -9036,20 +9475,23 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             if machine is not None:
                 dialog.controller.position = tuple(machine)
             dialog.pause_button.setText(_("Resume") if dialog.controller.paused else _("Pause"))
-            self._show_simulation_position(dialog, work_position(value, dialog.wco))
+            self._show_simulation_position(dialog, work_position(value, dialog.wco), machine)
+            self._apply_machine_state()
         elif kind == 'tool':
             dialog.controller.paused = True
             dialog.pause_button.setText(_("Confirm tool / Resume"))
+            self._apply_machine_state()
         elif kind == 'position':
-            self._show_simulation_position(dialog, work_position({'mpos': value}, dialog.wco))
+            self._show_simulation_position(dialog, work_position({'mpos': value}, dialog.wco), value)
         elif kind == 'finished':
             dialog.showed_status = True
             dialog.running = False
+            self._simulation_stop_requested = False
             dialog.start_button.setEnabled(True)
             dialog.stop_button.setEnabled(False)
             dialog.pause_button.setEnabled(False)
             self._program_paused = False
-            self.ui.start_button.setEnabled(self._grbl_port_ready())
+            self._apply_machine_state()
             self.ui.object_combo.setEnabled(True)
             status = value['status']
             reason = value.get('last_text') or status
@@ -9066,17 +9508,19 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             if dialog.closing:
                 self._close_simulation()
 
-    def _show_simulation_position(self, dialog, position):
+    def _show_simulation_position(self, dialog, position, machine=None):
         """Show the work position (mm) of the simulated machine; None: the controller did not report its offset."""
         dialog.showed_status = True
         pos = None if position is None else scale_position(
             position, 1 / 25.4 if dialog.units == 'IN' else 1.0)      # the rotary A is in degrees
-        state = _("Paused") if dialog.controller.paused else _("Running")
-        self.ui.status_label.setText('%s: %s   %s' % (
-            _("Simulation"), state, _("position unknown") if pos is None else 'X %.3f  Y %.3f  Z %.3f' % pos[:3]))
-        self.ui.status_strip.set_state('Hold' if dialog.controller.paused else 'Run')
+        machine_pos = None if machine is None else scale_position(
+            machine, 1 / 25.4 if dialog.units == 'IN' else 1.0)
+        state = 'Hold' if dialog.controller.paused else 'Run'
+        self.ui.status_label.setText(_("Simulation") + (': ' + _("position unknown") if pos is None else ''))
+        self.ui.status_strip.set_state(state)
         self.ui.status_strip.set_position(pos, dialog.units)
         if self.view3d is not None:
+            self.view3d.set_coordinates(pos, machine_pos, dialog.units, state=state)
             if pos is not None:
                 self.view3d.set_tool_position(pos)
             self.view3d.tool.visible = pos is not None
@@ -9095,7 +9539,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             # Don't present virtual coordinates or Idle as observations from the real controller.
             self._last_work = None
             self._invalidate_coordinates()
-            self.ui.status_label.setText('' if self._grbl_port_ready() else _("Disconnected"))
+            self.ui.status_label.setText('')
             self.ui.status_strip.set_state(_("Status unknown") if self._grbl_port_ready() else None)
             if self.view3d is not None:
                 self.view3d.tool.visible = False
@@ -9103,7 +9547,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         if self.ui is not None:
             if dialog.saved_progress is not None:
                 self.ui.progress_bar.setValue(dialog.saved_progress)
-                self.ui.time_label.setText(str(dialog.__dict__.get('saved_time', '')))
+                self.ui.time_label.setText(str(dialog.__dict__.get('saved_time') or self.ui.time_placeholder))
+            elif not self.ui.time_label.text():
+                self.ui.time_label.setText(self.ui.time_placeholder)
             # the program of the console and the (levelled) 3D toolpath of the selected object come back
             self._job_preview_options_changed()
             self._apply_machine_state()
@@ -9119,6 +9565,14 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 time.monotonic() - report.get('_sender_time', time.monotonic()) > 3.0):
             return
         self._controller_state = report['state'].split(':')[0]
+        self._hold_substate = str(report.get('substate', report['state'].partition(':')[2]))
+        predates_hold = (self.__dict__.get('_hold_requested', False) and
+                         report.get('_sender_time', float('inf')) < self.__dict__.get('_hold_requested_time', 0))
+        if not predates_hold and self._controller_state in ('Hold', 'Door', 'Tool') and not (
+                self._controller_state == 'Hold' and self._hold_substate == '1'):
+            self._hold_requested = False
+        elif self._controller_state == 'Alarm' or (self._controller_state == 'Idle' and self._grbl_op is None):
+            self._hold_requested = False
         self._controller_state_time = time.monotonic()
         self._controller_state_generation = self._grbl_safety_generation
         self._schedule_busy_poll()
@@ -9131,7 +9585,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             state = self._tool_resume
             if state is None or state['version'] != self._resume_refused_version:
                 self._resume_refused_version = None
-                self.ui.resume_button.setDisabled(False)
+                self.ui.hold_button.setDisabled(False)
         was_paused =self.__dict__.get('_program_paused') is True
         # a grblHAL manual M6 holds the job in the Tool state, like Hold and Door
         self._program_paused = report['state'].split(':')[0] in ('Hold', 'Door', 'Tool')
@@ -9176,8 +9630,32 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             # the measured RPM that grblHAL adds to FS when the spindle has an encoder
             text += '   RPM %d' % round(report['spindle_actual'])
         text += self._ecut_queue_suffix()
+        if self.view3d is not None and pos is not None and self._controller_state in (
+                'Idle', 'Run', 'Hold', 'Door', 'Jog', 'Home', 'Check'):
+            text = self._ecut_queue_suffix().strip()
+        rpm = report.get('spindle_actual', report.get('spindle'))
+        if rpm is not None:
+            field = self.ui.spindle_rpm_entry
+            field.setToolTip((_("Measured RPM: %d") if 'spindle_actual' in report else
+                              _("Controller-reported RPM: %d")) % round(rpm))
+            running = ('S' in report.get('accessory', '').upper() or 'C' in report.get('accessory', '').upper()
+                       if 'accessory' in report or (not self._grbl_grblhal and 'ov' in report)
+                       else self.__dict__.get('_spindle_on', False))
+            requested = self.__dict__.get('_spindle_requested_rpm')
+            if requested is not None and (requested[:2] != (self.grbl_ser_port, self._grbl_safety_generation)
+                                          or report.get('spindle') == requested[2]
+                                          or time.monotonic() - requested[3] >= 3.0):
+                self._spindle_requested_rpm = requested = None
+            pending = (requested is not None and requested[:2] == (self.grbl_ser_port, self._grbl_safety_generation)
+                       and time.monotonic() - requested[3] < 3.0 and report.get('spindle') != requested[2])
+            if running and not pending and not field.hasFocus() and not field.lineEdit().hasFocus():
+                blocked = field.blockSignals(True)
+                field.set_value(round(rpm))
+                field.blockSignals(blocked)
+            if self.view3d is not None and pos is not None:
+                text += ('   ' if text else '') + 'RPM %d' % round(rpm)
         if getattr(self.grbl_ser_port, 'virtual_backend_id', None) in VIRTUAL_BACKENDS:
-            text = _("Virtual (memory only)") + ': ' + text
+            text = _("Virtual (memory only)") + (': ' + text if text else '')
         self.ui.status_label.setText(text)
         self.ui.status_strip.set_state(report['state'])
         self.ui.status_strip.set_position(pos, strip_units)
@@ -9202,10 +9680,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.view3d.tool.visible = pos is not None     # an old marker is not the position of the tool
         if self.view3d is not None:
             scale = self._report_scale()
-            # Only this report's effective WCO is evidence for the overlay. Never reuse an
-            # offset across a G92/tool/WCS change just because a previous report contained it.
-            work = work_position(report)
-            machine = self._report_machine_position(report)
+            # Use the same session-scoped offset as the status strip and camera.
+            work = pos
             try:
                 units = getattr(self._target(), 'units', None)
             except Exception:
@@ -9217,7 +9693,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 units = None
             else:
                 linear = self._a_axis_linear()
-                work = scale_position(work, scale, linear) if work is not None else None
                 machine = scale_position(machine, scale, linear) if machine is not None else None
             # $22: bit 0 enables homing (grblHAL uses more bits of the same setting)
             not_homed = int((self._grbl_settings or {}).get(22) or 0) & 1 == 1 and not self._homed_this_session
@@ -9292,6 +9767,11 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             tabs.setCurrentWidget(plot)
 
     def eventFilter(self, obj, event):
+        canvas = getattr(self.app, 'plotcanvas3d', None)
+        if obj is getattr(canvas, 'native', None) and event.type() in (QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.Close):
+            popup = getattr(getattr(self, 'ui', None), 'homing_popup', None)
+            if popup is not None and not _qt_deleted(popup):
+                popup.hide()
         if obj is self.__dict__.get('_execution_bar') and event.type() in (
                 QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease,
                 QtCore.QEvent.Type.MouseButtonDblClick, QtCore.QEvent.Type.MouseMove):
@@ -9353,8 +9833,8 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         generation = self._preview_generation
 
         def show_after_load():
-            if generation != self._preview_generation:
-                return
+            if generation != self._preview_generation or self.ui is None or _qt_deleted(self.ui.status_strip):
+                return      # the UI this preview was queued for is gone
             self._cleanup_3d_if_inactive()
             if generation == self._preview_generation:
                 self.on_show_3d()
@@ -9370,12 +9850,18 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The Plot 3D tab is not available."))
             return
         if self.view3d is None or self.view3d.canvas is not canvas:
+            if self.view3d is not None:
+                old_view = self.view3d
+                self._detach_overlay_controls()
+                old_view.clear()
             self.view3d = SenderView3d(canvas)
             if self.view3d.dro is not None:
                 self.view3d.dro.dro_clicked.connect(self.on_dro_clicked)
+                self.view3d.dro.zero_requested.connect(self.on_dro_zero_requested)
                 self._apply_a_axis_ui(self._grbl_connected)
             # the sender view starts in the isometric view; later the camera stays as the user turns it
             canvas.view.camera.set_view('iso')
+        self._mount_emergency_stop()
         dialog = self.__dict__.get('_simulation')
         if dialog is not None and dialog.running:
             self.view3d.set_toolpath(*dialog.preview)
@@ -9520,7 +10006,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         # the header shows that Start only validates
         checked = self.ui.check_mode_cb.isChecked()
         self.ui.check_badge.setVisible(checked)
-        self.ui.start_button.setText(_("Start (check)") if checked else _("Start"))
+        self._apply_machine_state()
 
     def _on_single_block(self, checked):
         """The Single block checkbox: the gate applies from the next line; the header shows the mode."""
@@ -9731,12 +10217,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         jog_page = getattr(getattr(self, 'ui', None), 'jog_page', None)
         if isinstance(jog_page, QtWidgets.QWidget):
             console.set_jog_block(jog_page)
-        header = getattr(getattr(self, 'ui', None), 'operate_header', None)
-        if isinstance(header, QtWidgets.QWidget):
-            console.set_header(header)
-        footer = getattr(getattr(self, 'ui', None), 'estop_dock_button', None)
-        if isinstance(footer, QtWidgets.QWidget):
-            console.set_footer(footer)
         camera_page = getattr(getattr(self, 'ui', None), 'camera_page', None)
         if isinstance(camera_page, QtWidgets.QWidget):
             console.set_page('camera', _("Camera"), camera_page)
@@ -9826,9 +10306,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._unlock_execution_view()
         self._invalidate_coordinates()
         self._invalidate_configuration()
-        button = getattr(getattr(self, 'ui', None), 'estop_button', None)
-        if button is not None:
-            button.hide()
+        self._detach_overlay_controls()
         self._stop_continuous_jog()
         self._toolchange_new_session('close')
         if self.__dict__.get('_simulation') is not None:

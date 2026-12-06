@@ -12,7 +12,7 @@ from PyQt6 import QtCore, QtWidgets
 from vispy import scene
 from vispy.color import Colormap
 
-from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel
+from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, SenderOverlay
 
 import gettext
 import appTranslation as fcTranslate
@@ -95,8 +95,10 @@ class SenderView3d:
         self._seg_lines = np.zeros(0, dtype=int)
         self._accepted_k = -1
         self.has_selection = False
+        self._cleared = False
         native = getattr(canvas, 'native', None)
         self.dro = DroPanel(native) if isinstance(native, QtWidgets.QWidget) else None
+        self.overlay = SenderOverlay(native, self.dro) if self.dro is not None else None
         self._coordinate_timer = QtCore.QTimer(native)
         self._coordinate_timer.setSingleShot(True)
         self._coordinate_timer.setInterval(3000)
@@ -105,6 +107,18 @@ class SenderView3d:
         if self.dro is not None:
             self.dro.move(12, 12)
             self.set_coordinates(None, None, None)
+
+    def mount_controls(self, header, estop, progress=None, **jog):
+        """:param jog: jog, jog_collapsed, jog_toggled, jog_stop: see SenderOverlay.mount_controls()."""
+        if self.overlay is not None:
+            self.overlay.mount_controls(header, estop, progress, **jog)
+
+    def jog_pad_visible(self):
+        return self.overlay is not None and self.overlay.jog_pad_visible()
+
+    def detach_controls(self):
+        if self.overlay is not None:
+            self.overlay.detach_controls()
 
     def set_coordinates(self, work, machine, units, stale=False, wcs=None, state=None, not_homed=False):
         """
@@ -221,8 +235,20 @@ class SenderView3d:
 
     def clear(self):
         """Remove the visuals from the scene. It is safe to call it more than 1 time."""
-        self._selection_timer.stop()
-        self._coordinate_timer.stop()
+        if self._cleared:
+            return
+        self._cleared = True
+        # the callers drop the view after clear(): the timers and their slots must not keep it (and its arrays)
+        for timer in (self._selection_timer, self._coordinate_timer):
+            timer.stop()
+            timer.timeout.disconnect()
+            timer.deleteLater()
+        self._segments = []
+        self._pos = np.zeros((0, 3), dtype=np.float32)
+        self._seg_lines = np.zeros(0, dtype=int)
+        if self.overlay is not None:
+            self.overlay.clear()
+            self.overlay = None
         if self.dro is not None:
             self.dro.hide()
             self.dro.deleteLater()
