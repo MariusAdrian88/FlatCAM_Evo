@@ -391,10 +391,7 @@ class appIO(QtCore.QObject):
         self._import_pcb_file('proteus', name, self.parse_proteus)
 
     def parse_proteus(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseProteus import ProteusParser
-            return ProteusParser(app=self.app)
-        return self._parse_pcb_file('proteus', filename, make_parser, request)
+        return self._parse_pcb_file('proteus', filename, lambda: self._pcb_parser('proteus'), request)
 
     def _advance_proteus_import(self):
         """Advance only on the GUI thread, after construction, insertion and plotting have drained."""
@@ -512,85 +509,95 @@ class appIO(QtCore.QObject):
             return
         self.pcbdoc_parsed.emit(filename, parsed, request)
 
-    def parse_pcbdoc(self, filename, *, request=None):
-        def make_parser():
+    def _pcb_parser(self, kind, opening_defaults=None):
+        """The parser object of a board format (a key of PCB_FORMATS). The GUI workers and import_board() use it."""
+        app = self.app
+        if kind == 'pcbdoc':
             from appParsers.ParsePcbDoc import PcbDocParser
-            return PcbDocParser(app=self.app)
-        return self._parse_pcb_file('pcbdoc', filename, make_parser, request)
+            return PcbDocParser(app=app)
+        if kind == 'cspcbdoc':
+            from appParsers.ParseCSPcbDoc import CSPcbDocParser
+            return CSPcbDocParser(app=app)
+        if kind == 'proteus':
+            from appParsers.ParseProteus import ProteusParser
+            return ProteusParser(app=app)
+        if kind == 'kicad_pcb':
+            from appParsers.ParseKiCadPcb import KiCadPcbParser
+            return KiCadPcbParser(app=app)
+        if kind == 'sprint_lay6':
+            from appParsers.ParseSprintLayout import SprintLayoutParser
+            return SprintLayoutParser(app=app)
+        if kind == 'eagle_brd':
+            from appParsers.ParseEagleBrd import EagleBrdParser
+            return EagleBrdParser(app=app)
+        if kind == 'geda_pcb':
+            from appParsers.ParseGedaPcb import GedaPcbParser
+            return GedaPcbParser(app=app)
+        if kind == 'allegro_brd':
+            from appParsers.ParseAllegroBrd import AllegroBrdParser
+            return AllegroBrdParser(app=app)
+        if kind == 'diptrace':
+            from appParsers.ParseDipTrace import DipTraceParser
+            return DipTraceParser(app=app, opening_defaults=opening_defaults)
+        if kind == 'target3001':
+            from appParsers.ParseTarget3001 import Target3001Parser
+            return Target3001Parser(app=app)
+        if kind == 'pads':
+            from appParsers.ParsePADS import PADSParser
+            return PADSParser(app=app)
+        if kind == 'odb':
+            from appParsers.ParseODB import ODBParser
+            return ODBParser(app=app)
+        if kind == 'ipc2581':
+            from appParsers.ParseIPC2581 import IPC2581Parser
+            return IPC2581Parser(app=app)
+        if kind == 'easyeda_pro':
+            from appParsers.ParseEasyEDAPro import EasyEDAProParser
+            return EasyEDAProParser(app=app)
+        raise ValueError(kind)
+
+    def parse_pcbdoc(self, filename, *, request=None):
+        return self._parse_pcb_file('pcbdoc', filename, lambda: self._pcb_parser('pcbdoc'), request)
 
     def parse_cspcbdoc(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseCSPcbDoc import CSPcbDocParser
-            return CSPcbDocParser(app=self.app)
-        return self._parse_pcb_file('cspcbdoc', filename, make_parser, request)
+        return self._parse_pcb_file('cspcbdoc', filename, lambda: self._pcb_parser('cspcbdoc'), request)
 
     def parse_kicad_pcb(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseKiCadPcb import KiCadPcbParser
-            return KiCadPcbParser(app=self.app)
-        return self._parse_pcb_file('kicad_pcb', filename, make_parser, request)
+        return self._parse_pcb_file('kicad_pcb', filename, lambda: self._pcb_parser('kicad_pcb'), request)
 
     def parse_sprint_layout(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseSprintLayout import SprintLayoutParser
-            return SprintLayoutParser(app=self.app)
-        return self._parse_pcb_file('sprint_lay6', filename, make_parser, request)
+        return self._parse_pcb_file('sprint_lay6', filename, lambda: self._pcb_parser('sprint_lay6'), request)
 
     def parse_eagle_brd(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseEagleBrd import EagleBrdParser
-            return EagleBrdParser(app=self.app)
-        return self._parse_pcb_file('eagle_brd', filename, make_parser, request)
+        return self._parse_pcb_file('eagle_brd', filename, lambda: self._pcb_parser('eagle_brd'), request)
 
     def parse_geda_pcb(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseGedaPcb import GedaPcbParser
-            return GedaPcbParser(app=self.app)
-        return self._parse_pcb_file('geda_pcb', filename, make_parser, request)
+        return self._parse_pcb_file('geda_pcb', filename, lambda: self._pcb_parser('geda_pcb'), request)
 
     def parse_allegro_brd(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseAllegroBrd import AllegroBrdParser
-            return AllegroBrdParser(app=self.app)
-        return self._parse_pcb_file('allegro_brd', filename, make_parser, request)
+        return self._parse_pcb_file('allegro_brd', filename, lambda: self._pcb_parser('allegro_brd'), request)
 
     def parse_diptrace(self, filename, opening_defaults=None, *, request=None):
-        def make_parser():
-            from appParsers.ParseDipTrace import DipTraceParser
-            return DipTraceParser(app=self.app, opening_defaults=opening_defaults)
-        return self._parse_pcb_file('diptrace', filename, make_parser, request)
+        return self._parse_pcb_file(
+            'diptrace', filename, lambda: self._pcb_parser('diptrace', opening_defaults), request)
 
     def parse_target3001(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseTarget3001 import Target3001Parser
-            return Target3001Parser(app=self.app)
-        return self._parse_pcb_file('target3001', filename, make_parser, request)
+        return self._parse_pcb_file('target3001', filename, lambda: self._pcb_parser('target3001'), request)
 
     def parse_pads(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParsePADS import PADSParser
-            return PADSParser(app=self.app)
-        return self._parse_pcb_file('pads', filename, make_parser, request)
+        return self._parse_pcb_file('pads', filename, lambda: self._pcb_parser('pads'), request)
 
     def parse_odb(self, filename, step=None, *, request=None):
         # step None: a job with more than 1 step gives a metadata result, and the app asks for the step
-        def make_parser():
-            from appParsers.ParseODB import ODBParser
-            return ODBParser(app=self.app)
-        return self._parse_pcb_file('odb', filename, make_parser, request, {'step': step})
+        return self._parse_pcb_file('odb', filename, lambda: self._pcb_parser('odb'), request, {'step': step})
 
     def parse_ipc2581(self, filename, *, request=None):
-        def make_parser():
-            from appParsers.ParseIPC2581 import IPC2581Parser
-            return IPC2581Parser(app=self.app)
-        return self._parse_pcb_file('ipc2581', filename, make_parser, request)
+        return self._parse_pcb_file('ipc2581', filename, lambda: self._pcb_parser('ipc2581'), request)
 
     def parse_easyeda_pro(self, filename, pcb=None, *, request=None):
         # pcb None: a project with more than 1 PCB gives a metadata result, and the app asks for the PCB
-        def make_parser():
-            from appParsers.ParseEasyEDAPro import EasyEDAProParser
-            return EasyEDAProParser(app=self.app)
-        return self._parse_pcb_file('easyeda_pro', filename, make_parser, request, {'pcb': pcb})
+        return self._parse_pcb_file(
+            'easyeda_pro', filename, lambda: self._pcb_parser('easyeda_pro'), request, {'pcb': pcb})
 
     @QtCore.pyqtSlot(str, object, object)
     def on_pcbdoc_parsed(self, filename, parsed, request=None):
@@ -693,8 +700,6 @@ class appIO(QtCore.QObject):
             self._proteus_timer.start()
             return
         pcb_format = self.PCB_FORMATS[kind]
-        default_layers = getattr(parsed, 'default_layers', None)
-        default_drills = getattr(parsed, 'default_drill_groups', None)
         # the dialog that waits for this parse, else a new one (one board of a Proteus project)
         dialog = None
         if self._pcb_dialog is not None and request is not None and self._pcb_dialog[0] == request:
@@ -727,22 +732,20 @@ class appIO(QtCore.QObject):
         content = QtWidgets.QWidget()
         choices = QtWidgets.QVBoxLayout(content)
         layers, drills = {}, {}
-        for layer_id, layer in parsed.layers.items():
-            if not any(not geo.is_empty for geo in layer['solid_geometry']):
-                continue
+        layer_defaults, drill_defaults = self._pcb_layer_choices(parsed)
+        for layer_id, checked in layer_defaults.items():
+            layer = parsed.layers[layer_id]
             if pcb_format['name_first']:
                 text = '%s (%s)' % (layer['name'], layer_id)
             else:
                 text = str(layer_id) if layer['name'] in (None, '', layer_id) else '%s (%s)' % (layer_id, layer['name'])
             checkbox = QtWidgets.QCheckBox(text)
-            checkbox.setChecked(default_layers is None or layer_id in default_layers)
+            checkbox.setChecked(checked)
             choices.addWidget(checkbox)
             layers[layer_id] = checkbox
-        for group, tools in parsed.drill_groups.items():
-            if not any(tool.get('drills') or tool.get('slots') for tool in tools.values()):
-                continue
+        for group, checked in drill_defaults.items():
             checkbox = QtWidgets.QCheckBox(group)
-            checkbox.setChecked(default_drills is None or group in default_drills)
+            checkbox.setChecked(checked)
             choices.addWidget(checkbox)
             drills[group] = checkbox
         scroll.setWidget(content)
@@ -795,7 +798,71 @@ class appIO(QtCore.QObject):
         self._pcb_timer.stop()
         self.worker_task.emit({'fcn': self.import_pcbdoc_objects, 'params': params})
 
-    def import_pcbdoc_objects(self, filename, parsed, selected_layers, selected_drills, firmware=()):
+    @staticmethod
+    def _pcb_layer_choices(parsed):
+        """
+        The layers and drill groups of a parsed board that the importer offers (the non-empty ones), each with
+        its default state: {layer id: selected}, {drill group: selected}. The layer dialog and import_board() share it.
+        """
+        default_layers = getattr(parsed, 'default_layers', None)
+        default_drills = getattr(parsed, 'default_drill_groups', None)
+        layers = {layer_id: default_layers is None or layer_id in default_layers
+                  for layer_id, layer in parsed.layers.items()
+                  if any(not geo.is_empty for geo in layer['solid_geometry'])}
+        drills = {group: default_drills is None or group in default_drills
+                  for group, tools in parsed.drill_groups.items()
+                  if any(tool.get('drills') or tool.get('slots') for tool in tools.values())}
+        return layers, drills
+
+    def import_board(self, filename, kind=None, layers=None, outname=None):
+        """
+        Headless board import (the Tcl command): parse the file, then make the objects of the chosen layers with the
+        code of the File > Import chooser. No dialog, no plot. kind None or 'auto': by extension and content.
+        layers None: the layers the chooser selects by default; else a list of layer ids, layer names or drill
+        groups. outname replaces the file name as the prefix of the object names.
+        Raises ValueError with a message for the user.
+        """
+        if not os.path.isfile(str(filename)):
+            raise ValueError(_('File not found: %s') % filename)
+        if kind in (None, 'auto'):
+            kind = self._pcb_source_kind(filename)
+        elif kind not in self.PCB_FORMATS:
+            raise ValueError(_('Unknown board format "%s". Use auto or one of: %s') %
+                             (kind, ', '.join(self.PCB_FORMATS)))
+        try:
+            parsed = self._pcb_parser(kind).parse_file(filename)
+            if kind == 'odb' and getattr(parsed, 'step', None) is None:
+                parsed = self._pcb_parser(kind).parse_file(filename, step=getattr(parsed, 'default_step', None))
+            elif kind == 'easyeda_pro' and getattr(parsed, 'pcb', None) is None:
+                parsed = self._pcb_parser(kind).parse_file(filename, pcb=getattr(parsed, 'default_pcb', None))
+        except Exception as error:
+            raise ValueError(str(error) or _('The board file cannot be read.')) from error
+        if hasattr(parsed, 'boards'):
+            raise ValueError(_('A Proteus project has several boards. Import it with File > Import.'))
+        layer_defaults, drill_defaults = self._pcb_layer_choices(parsed)
+        if layers is None:
+            selected_layers = [key for key, checked in layer_defaults.items() if checked]
+            selected_drills = [key for key, checked in drill_defaults.items() if checked]
+        else:
+            selected_layers, selected_drills = [], []
+            for wanted in layers:
+                found = [key for key in layer_defaults
+                         if str(key) == wanted or str(parsed.layers[key].get('name')) == wanted]
+                if found:
+                    selected_layers += [key for key in found if key not in selected_layers]
+                elif wanted in drill_defaults:
+                    selected_drills.append(wanted)
+                else:
+                    available = [str(key) for key in layer_defaults] + list(drill_defaults)
+                    raise ValueError(_('Unknown layer "%s". Available: %s') % (wanted, ', '.join(available)))
+        if not (selected_layers or selected_drills):
+            raise ValueError(_('The board has no layer to import.'))
+        if self.import_pcbdoc_objects(filename, parsed, selected_layers, selected_drills,
+                                      plot=False, outname=outname) == 'fail':
+            raise ValueError(_('Import failed.'))
+
+    def import_pcbdoc_objects(self, filename, parsed, selected_layers, selected_drills, firmware=(),
+                              plot=True, outname=None):
         if self.app.abort_flag or not (selected_layers or selected_drills):
             return
         units = self.app.app_units.upper()
@@ -812,6 +879,8 @@ class appIO(QtCore.QObject):
             for suffix in ('.xml', '.cvg'):
                 if base_name.lower().endswith(suffix):
                     base_name = base_name[:-len(suffix)]
+        if outname:
+            base_name = outname
 
         def converted(value):
             if isinstance(value, dict):
@@ -911,7 +980,7 @@ class appIO(QtCore.QObject):
             self.log.error('%s object import: %s' % (pcb_format['log'], error))
             failed = True
         finally:
-            if created and not proteus:
+            if created and not proteus and plot:
                 if not self.app.abort_flag:
                     self.pcbdoc_outputs_ready.emit(filename, source_kind)
                 self.worker_task.emit({'fcn': self.app.plot_all, 'params': [True, False, True], 'priority': 'low'})

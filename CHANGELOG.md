@@ -24,6 +24,10 @@ gEDA PCB import:
 - fixed: copper pours with many clearance cuts are built in one pass; a board with 1600 traces under a pour imports in about 5 s instead of 80 s
 - fixed: a file with very deep nesting is refused with a clear message instead of a recursion error
 
+Board import:
+- added: every board file that File > Import opens by its extension (Altium, CircuitStudio / CircuitMaker, Proteus, KiCad, Sprint Layout, Eagle and Allegro .brd, DipTrace, Target3001, EasyEDA Pro, gEDA and PADS) also opens when dropped on the main window or passed on the command line, with the same importer; .brd and .pcb are chosen by their contents. ODB++ and IPC-2581 open only from their menu entries
+- added: Tcl command import_board <filename> [-type auto|<format>] [-layers ...] [-outname ...] imports a board as Gerber and Excellon objects with the same code as File > Import, without a dialog or a plot. The default layers are those that the layer chooser selects first
+
 G-code Sender (in development):
 - changed: the job controls, position display, E-Stop, spindle controls, progress and time are on Plot 3D; the jog pad is a collapsible section on the plot, with its collapsed state kept for the session. The controls are detached when the view or project is closed and mounted again when it opens
 - changed: Start becomes Stop while an operation runs and shows Stopping while a stop is pending; Hold becomes Resume when paused and waits for the feed hold to finish. The same controls work for a simulation

@@ -46,6 +46,7 @@ def _command_extensions():
         ('open_gcode', 'export_gcode', 'write_gcode'): ext.gcode_list,
         ('open_svg', 'import_svg', 'export_svg'): ext.svg_list,
         ('open_dxf', 'export_dxf', 'edxf'): ext.dxf_list,
+        ('import_board',): ext.board_list,
         ('open_project', 'save_project'): ext.prj_list,
         ('source',): ext.script_list,
     }

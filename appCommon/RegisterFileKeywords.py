@@ -157,6 +157,11 @@ class Extensions:
     ]
     svg_list = ['svg']
     dxf_list = ['dxf']
+    # the board files of File > Import (import_board)
+    board_list = [
+        'asc', 'brd', 'cspcbdoc', 'cvg', 'dip', 'epcb', 'epro', 'epro2', 'epru', 'gz', 'kicad_pcb', 'lay6', 'pcb',
+        'pcbdoc', 'pdsprj', 't3001', 'tar', 'tgz', 'xml', 'zip'
+    ]
     pdf_list = ['pdf']
     hpgl_list = ['hgl', 'hpg', 'hpgl', 'plt']
     prj_list = ['flatprj']

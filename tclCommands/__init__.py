@@ -40,6 +40,7 @@ import tclCommands.TclCommandGetNames
 import tclCommands.TclCommandGetPath
 import tclCommands.TclCommandGetSys
 import tclCommands.TclCommandHelp
+import tclCommands.TclCommandImportBoard
 import tclCommands.TclCommandInteriors
 import tclCommands.TclCommandInvertGerber
 import tclCommands.TclCommandIsolate

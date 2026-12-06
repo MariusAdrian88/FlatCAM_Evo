@@ -204,6 +204,12 @@ class FCSplashScreen(QtWidgets.QSplashScreen):
         painter.restore()
 
 
+# the extensions (no dot) of the board formats that a drop or an argument opens: those of File -> Import. The formats
+# without an extension of their own (ODB++, IPC-2581) are left out.
+BOARD_IMPORT_EXTENSIONS = frozenset(
+    ext.lstrip('.') for pcb_format in appIO.PCB_FORMATS.values() if pcb_format['ext']
+    for ext in ((pcb_format['ext'],) if isinstance(pcb_format['ext'], str) else pcb_format['ext']))
+
 class App(QtCore.QObject):
     """
     The main application class. The constructor starts the GUI and all other classes used by the program.
@@ -1996,13 +2002,19 @@ class App(QtCore.QObject):
         return False
 
     def _open_import_item(self, argument, ext, silent):
-        """SVG, DXF and PDF files (a drop on the window): imported as Geometry. A .pcb board: by its content."""
-        if ext == 'pcb':
-            # gEDA pcb and PADS Layout share the extension: the same content routing as File -> Import
-            if appIO._pcb_pcb_source_kind(argument) == 'geda_pcb':
-                self.f_handlers.on_file_import_geda_pcb(name=argument)
-            else:
-                self.f_handlers.on_file_import_pads(name=argument)
+        """SVG, DXF and PDF files (a drop on the window): imported as Geometry. A board file: as in File -> Import."""
+        if ext in BOARD_IMPORT_EXTENSIONS:
+            # one routing with File -> Import: the extension, and for a shared one (.brd, .pcb) the content, decide.
+            # ODB++ and IPC-2581 have no extension of their own (.zip, .tgz, .xml): only their menu entries open them.
+            f = self.f_handlers
+            board_importers = {
+                'proteus': f.on_file_import_proteus, 'cspcbdoc': f.on_file_import_cspcbdoc,
+                'pcbdoc': f.on_file_import_pcbdoc, 'kicad_pcb': f.on_file_import_kicad_pcb,
+                'sprint_lay6': f.on_file_import_sprint_layout, 'eagle_brd': f.on_file_import_eagle_brd,
+                'allegro_brd': f.on_file_import_allegro_brd, 'diptrace': f.on_file_import_diptrace,
+                'target3001': f.on_file_import_target3001, 'geda_pcb': f.on_file_import_geda_pcb,
+                'pads': f.on_file_import_pads, 'easyeda_pro': f.on_file_import_easyeda_pro}
+            board_importers[appIO._pcb_source_kind(argument)](name=argument)
             return
         reg = self.regFK
         if reg is None:

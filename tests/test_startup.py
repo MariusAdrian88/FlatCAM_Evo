@@ -91,15 +91,18 @@ class TestFileType:
         app.ask_run_script_arg.assert_not_called()
         assert_no_command(app)
 
-    @pytest.mark.parametrize('content, handler', [
-        (b'# release: pcb 4.0\nFileVersion[20170515]\nPCB["x" 1000 1000]\n', 'on_file_import_geda_pcb'),
-        (b'PCB("legacy" 1000 1000)\n', 'on_file_import_geda_pcb'),
-        (b'!PADS-POWERPCB-V9.4-MILS! DESIGN DATABASE ASCII FILE 1.0\n', 'on_file_import_pads'),
-        (b'\x00\xff\x26\x20binary', 'on_file_import_pads')],
-        ids=['geda', 'geda-legacy', 'pads-ascii', 'pads-binary'])
-    def test_pcb_file_opens_with_the_importer_of_its_content(self, tmp_path, content, handler):
-        # a dropped or command-line .pcb is a gEDA or a PADS board: the content decides, as in File -> Import
-        path = tmp_path / 'board.pcb'
+    @pytest.mark.parametrize('filename, content, handler', [
+        ('board.pcb', b'# release: pcb 4.0\nFileVersion[20170515]\nPCB["x" 1000 1000]\n', 'on_file_import_geda_pcb'),
+        ('board.pcb', b'\x00\xff\x26\x20binary', 'on_file_import_pads'),
+        ('board.brd', b'<?xml version="1.0"?><eagle/>', 'on_file_import_eagle_brd'),
+        ('board.brd', b'\x00\x13\x04\x00binary', 'on_file_import_allegro_brd'),
+        ('board.kicad_pcb', b'(kicad_pcb)', 'on_file_import_kicad_pcb'),
+        ('board.epcb', b'x', 'on_file_import_easyeda_pro')],
+        ids=['pcb-geda', 'pcb-pads', 'brd-eagle', 'brd-allegro', 'plain-extension', 'extension-of-many'])
+    def test_board_file_opens_with_the_importer_of_file_import(self, tmp_path, filename, content, handler):
+        # a dropped or command-line board opens like File -> Import: the extension decides, and for a shared one
+        # (.pcb, .brd) the content
+        path = tmp_path / filename
         path.write_bytes(content)
         app = make_app()
         run_args(app, [str(path)])

@@ -7,7 +7,7 @@ import re
 import tests.helpers_objects as char
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from shapely import LineString, box
 from shapely.ops import unary_union
 from camlib import Geometry, CNCjob
@@ -49,7 +49,7 @@ def factory_app(obj):
     app.options.update(AppDefaults.factory_defaults)
     app.app_units = 'MM'
     app.plotcanvas = Mock()
-    app.proc_container = Mock()
+    app.proc_container = MagicMock()
     app.proc_container.new.side_effect = lambda *args: nullcontext()
     app.file_opened = Mock()
     return app
@@ -1369,3 +1369,54 @@ def test_ncc_and_paint_clear_milling_reach_the_tool_data_and_reject_bad_values()
     assert gen.paint_poly_all.call_args.kwargs['tools_storage'][1]['data']['tools_paint_clear_milling'] == 'conv'
     with pytest.raises(FCShell.TclErrorException):
         command.execute({'name': 'g', 'clear_milling': 'left'}, [])
+
+
+# ==============================================================================================================
+# import_board: the File > Import code without dialog and plot.
+# ==============================================================================================================
+
+@pytest.mark.boards
+@pytest.mark.parametrize('board, argv, expect', [
+    ('geda/ayab_rs.pcb', (), 'geda'),
+    ('pads/TMS1mmX19.pcb', ('-outname', 'brd', '-layers', '@first'), 'one'),
+    ('geda/ayab_rs.pcb', ('-layers', 'nope'), 'Unknown layer "nope"'),
+])
+def test_tcl_import_board_routes_by_content_filters_layers_and_reports_errors(app, board, argv, expect):
+    from pathlib import Path
+    from appHandlers.appIO import appIO
+    from appParsers.ParseGedaPcb import GedaPcbParser
+    from tclCommands.TclCommandImportBoard import TclCommandImportBoard
+
+    path = str(Path(__file__).parent / 'fixtures' / 'boards' / board)
+    io = appIO(app)
+    app.f_handlers, app.shell, app.abort_flag, app.app_units = io, Mock(), False, 'MM'
+    app.proc_container = MagicMock()
+    io.export_gerber, io.export_excellon = Mock(return_value='G04*\nM02*\n'), Mock(return_value='M48\nM30\n')
+    made = []
+
+    def new_object(kind, name, initialize, **kwargs):
+        obj = SimpleNamespace(obj_options={}, create_geometry=Mock())
+        assert initialize(obj, app) != 'fail'
+        made.append((kind, name, kwargs.get('plot')))
+        return obj
+
+    app.app_obj.new_object = Mock(side_effect=new_object)
+    argv = list(argv)
+    if '@first' in argv:
+        parsed = io._pcb_parser('pads').parse_file(path)
+        argv[argv.index('@first')] = str(next(iter(io._pcb_layer_choices(parsed)[0])))
+    cmd = TclCommandImportBoard(app)
+    args, unnamed = cmd.check_args((path,) + tuple(argv))
+    if expect.startswith('Unknown'):
+        with pytest.raises(ValueError, match=expect):
+            cmd.execute(args, unnamed)
+        assert not made
+        return
+    cmd.execute(args, unnamed)
+    assert made and all(plot is False for _kind, _name, plot in made)
+    if expect == 'geda':
+        layers, drills = io._pcb_layer_choices(GedaPcbParser(app=app).parse_file(path))
+        assert len(made) == sum(layers.values()) + sum(drills.values())
+        assert all(name.startswith('ayab_rs_') for _kind, name, _plot in made)
+    else:
+        assert len(made) == 1 and made[0][1].startswith('brd_') and made[0][0] == 'gerber'
