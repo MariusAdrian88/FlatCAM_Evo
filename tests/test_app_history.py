@@ -785,8 +785,9 @@ class TestEscapeLeavesFullScreen(unittest.TestCase):
         # as MainGUI.__init__ leaves them
         self.window.toggle_f_screen = False
         self.window.x_pos = self.window.y_pos = self.window.titlebar_height = None
-        for name in ('coords_toolbar', 'delta_coords_toolbar', 'grid_toolbar', 'status_toolbar'):
+        for name in ('coords_toolbar', 'delta_coords_toolbar', 'grid_toolbar', 'status_toolbar', 'machine_toolbar'):
             setattr(self.window, name, MagicMock())
+        self.window.statusbar_wanted = lambda: True
         self.toolbar = self.window.addToolBar('File')
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.close)

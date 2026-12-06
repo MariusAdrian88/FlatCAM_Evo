@@ -240,12 +240,85 @@ class NotebookButton(QtWidgets.QToolButton):
         painter.fillRect(QtCore.QRectF(bar_x, y + 0.4, 5, 13.2), color)
 
 
+def icon_color(location):
+    """The color of the toolbar icon files (the Preferences recolor them), read from the Undo icon."""
+    image = QtGui.QImage('%s/undo64.png' % location).convertToFormat(QtGui.QImage.Format.Format_ARGB32)
+    color = QtGui.QColor('black')
+    best = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            pixel = image.pixelColor(x, y)
+            if pixel.alpha() > best:
+                best = pixel.alpha()
+                color = QtGui.QColor(pixel.red(), pixel.green(), pixel.blue())
+    return color
+
+
+def drawn_rows(font, text):
+    """The first row, relative to the baseline, and the number of rows that the drawn text covers (alpha over
+    half)."""
+    metrics = QtGui.QFontMetrics(font)
+    height = 2 * metrics.height()
+    image = QtGui.QImage(metrics.horizontalAdvance(text) + 8, height, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    painter.setFont(font)
+    painter.setPen(QtGui.QColor('black'))
+    baseline = metrics.height() + metrics.ascent() // 2
+    painter.drawText(4, baseline, text)
+    painter.end()
+    rows = [y for y in range(height) if any(image.pixelColor(x, y).alpha() > 128 for x in range(image.width()))]
+    if not rows:
+        return -metrics.ascent(), 0
+    return rows[0] - baseline, rows[-1] - rows[0] + 1
+
+
+def name_icon(name, color):
+    """The workspace size name as a thin text icon: a 14 px cap height (the height of the Undo, Redo and menu
+    icons), drawn as hinted text at 1x and 2x so each stroke is one line as thin as the other icons (1 px, 2 px at
+    2x). A long name only gets wider. Returns the icon and its display size."""
+    # an underscore (HALF_LETTER) would hang below the cap line: a space keeps every name the full height
+    text = name.replace('_', ' ')
+    icon = QtGui.QIcon()
+    size = None
+    for dpr in (1, 2):
+        font = QtGui.QFont()
+        font.setWeight(QtGui.QFont.Weight.Light)
+        font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
+        # the metrics can report one row more than the hinted glyph covers: measure the drawn H
+        cap_top = None
+        for px in range(10 * dpr, 40 * dpr):
+            font.setPixelSize(px)
+            if QtGui.QFontMetrics(font).tightBoundingRect('H').height() < 14 * dpr - 1:
+                continue
+            cap_top, cap_height = drawn_rows(font, 'H')
+            if cap_height >= 14 * dpr:
+                break
+        rect = QtGui.QFontMetrics(font).tightBoundingRect(text)
+        if size is None:
+            size = QtCore.QSize(rect.width() + 2, 16)
+        image = QtGui.QImage(size * dpr, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(QtCore.Qt.GlobalColor.transparent)
+        painter = QtGui.QPainter(image)
+        painter.setFont(font)
+        painter.setPen(color)
+        # the cap height fills rows 1..14 of the 16 px icon like the Undo icon (2..29 at 2x), round overshoots
+        # stay inside the 16
+        painter.drawText((image.width() - rect.width()) // 2 - rect.left(), dpr - cap_top, text)
+        painter.end()
+        image.setDevicePixelRatio(dpr)
+        icon.addPixmap(QtGui.QPixmap.fromImage(image))
+    return icon, size
+
+
+
 class TitleBar(QtWidgets.QWidget):
     """Project title, existing application menus and portable window controls."""
 
     def __init__(self, window, menu, notebook_action, history_actions=(), hamburger=True):
         super().__init__(window)
         self.menu = menu
+        self.workspace_name = ''
         # when False, the menu bar is always shown and the hamburger button is not used
         self.hamburger = True
         self.project_title = None
@@ -336,6 +409,26 @@ class TitleBar(QtWidgets.QWidget):
         self.toolbar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Ignored)
         layout.addWidget(self.toolbar)
 
+        # Axis, HUD, Workspace and Preferences: the same actions as the Status Toolbar buttons
+        app = window.app
+        self.view_buttons = {}
+        for key, tip, action in (
+                ('axis', _("Toggle the display of axis on canvas"), lambda: app.plotcanvas.on_toggle_axis()),
+                ('hud', _("HUD (Heads up display)"), lambda: app.plotcanvas.on_toggle_hud()),
+                ('workspace', _("Draw a delimiting rectangle on canvas.\n"
+                                "The purpose is to illustrate the limits for our work."),
+                 lambda: app.on_workspace_toggle()),
+                ('preferences', _("Preferences"), lambda: app.on_toggle_preferences())):
+            button = QtWidgets.QToolButton(self)
+            button.setAutoRaise(True)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            button.clicked.connect(action)
+            layout.addWidget(button)
+            self.view_buttons[key] = button
+        self.reload_view_icons()
+
         self.minimize_button = WindowControlButton('minimize', self)
         self.minimize_button.setToolTip(_('Minimize'))
         self.minimize_button.setAccessibleName(_('Minimize'))
@@ -348,10 +441,11 @@ class TitleBar(QtWidgets.QWidget):
         self.close_button.setAccessibleName(_('Close'))
         self.close_button.clicked.connect(window.close)
         for button in (self.save_button, self.notebook_button, *self.history_buttons, self.menu_button,
-                       self.minimize_button, self.maximize_button, self.close_button):
+                       *self.view_buttons.values(), self.minimize_button, self.maximize_button, self.close_button):
             button.setMinimumSize(30, 26)
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Ignored)
             button.setIconSize(QtCore.QSize(16, 16))
+        self.view_buttons['preferences'].setIconSize(QtCore.QSize(18, 18))  # the 18 px file is shown unscaled
         window_controls = QtWidgets.QHBoxLayout()
         window_controls.setContentsMargins(0, 0, 0, 0)
         window_controls.setSpacing(0)
@@ -388,6 +482,28 @@ class TitleBar(QtWidgets.QWidget):
         self.set_hamburger(hamburger)
         self.update_title()
         self.update_window_state()
+
+    def reload_view_icons(self):
+        """Load the icon files again: they are recolored in place."""
+        location = self.window().app.resource_location
+        for key, button in self.view_buttons.items():
+            if key != 'workspace':
+                size = 18 if key == 'preferences' else 64
+                button.setIcon(QtGui.QIcon('%s/titlebar_%s%d.png' % (location, key, size)))
+        self.set_workspace_name(self.workspace_name)
+
+    def set_workspace_name(self, name):
+        """The workspace button shows the size name, wider than the other buttons for a long name."""
+        self.workspace_name = name
+        button = self.view_buttons['workspace']
+        if not name:
+            button.setIcon(QtGui.QIcon())
+            return
+        icon, size = name_icon(name, icon_color(self.window().app.resource_location))
+        button.setIcon(icon)
+        button.setIconSize(size)
+        # the same 8 px side padding as the 16 px icons in their 32 px buttons
+        button.setFixedWidth(max(32, size.width() + 16))
 
     def set_hamburger(self, on):
         self.hamburger = bool(on)

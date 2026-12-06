@@ -550,6 +550,8 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.app.defaults.current_defaults[key] = color
         getattr(self, 'icon_color_%s_entry' % theme).set_value(color)
         self.app.preferencesUiManager.save_defaults(silent=True)
+        if self.app.ui.title_bar is not None and theme == _database_option(self.app, 'global_theme'):
+            self.app.ui.title_bar.reload_view_icons()
         self.app.inform.emit('[success] %s %s' % (_("Icons recolored:"), count))
 
         msgbox = FCMessageBox(parent=self.app.ui)

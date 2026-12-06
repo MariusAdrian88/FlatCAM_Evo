@@ -1566,6 +1566,7 @@ class AppGeoEditor(QtCore.QObject):
         self.app.ui.geo_edit_toolbar.setVisible(True)
 
         self.app.ui.status_toolbar.setDisabled(False)
+        self.app.ui.machine_toolbar.setDisabled(False)
 
         self.app.ui.pop_menucolor.menuAction().setVisible(False)
         self.app.ui.popmenu_numeric_move.setVisible(False)

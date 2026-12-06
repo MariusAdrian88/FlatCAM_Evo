@@ -529,6 +529,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         self.workspace_line = Line(pos=np.array((a[0], a[1], a[2], a[3], a[0])), color=(0.70, 0.3, 0.3, 0.7),
                                    antialias=True, method='agg', parent=self.view.scene)
 
+        self.fcapp.ui.update_workspace_icon(workspace_size)
         self.fcapp.ui.wplace_label.set_value(workspace_size[:3])
         self.fcapp.ui.wplace_label.color = 'tomato'
         self.fcapp.ui.wplace_label.setToolTip(workspace_size)

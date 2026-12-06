@@ -1281,6 +1281,10 @@ class MainGUI(QtWidgets.QMainWindow):
         )
         self.status_toolbar.setStyleSheet("QToolBar{spacing:0px;}")
 
+        self.machine_toolbar = QtWidgets.QToolBar(_('Machine Profiles Toolbar'))
+        self.machine_toolbar.setObjectName('Machine_TB')
+        self.machine_toolbar.setStyleSheet("QToolBar{spacing:0px;}")
+
         # ########################################################################
         # ########################## File Toolbar# ###############################
         # ########################################################################
@@ -1701,11 +1705,11 @@ class MainGUI(QtWidgets.QMainWindow):
         # the active machine profile: the combo is filled and connected once the app is built
         self.machine_profile_dot = FCLabel("●", color='grey')
         self.machine_profile_dot.setToolTip(_("Machine profile: no check yet"))
-        self.status_toolbar.addWidget(self.machine_profile_dot)
+        self.machine_toolbar.addWidget(self.machine_profile_dot)
         self.machine_profile_combo = FCComboBox(policy=False)
         self.machine_profile_combo.setToolTip(_("The active machine profile"))
-        self.status_toolbar.addWidget(self.machine_profile_combo)
-        self.status_toolbar.addWidget(FCLabel(" "))
+        self.machine_toolbar.addWidget(self.machine_profile_combo)
+        self.machine_toolbar.addWidget(FCLabel(" "))
 
         # #######################################################################
         # ####################### Delta Coordinates TOOLBAR #####################
@@ -2096,7 +2100,11 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.status_toolbar.setMaximumHeight(24)
         self.infobar.addWidget(self.status_toolbar)
-        self.status_toolbar.setVisible(_database_option(self.app, "global_statusbar_show"))
+        self.status_toolbar.setVisible(self.statusbar_wanted())
+
+        self.machine_toolbar.setMaximumHeight(24)
+        self.infobar.addWidget(self.machine_toolbar)
+        self.machine_toolbar.setVisible(_database_option(self.app, "global_machine_bar_show"))
 
         from appHandlers.appUnits import show_units
         self.units_label = FCLabel()
@@ -2376,8 +2384,17 @@ class MainGUI(QtWidgets.QMainWindow):
                                       hamburger=_database_option(self.app, 'global_hamburger_menu'))
             self.title_toolbar = self.title_bar.toolbar
             self.setMenuWidget(self.title_bar)
+            self.update_workspace_icon()
         else:
             self.setMenuBar(self.menu)
+
+    def update_workspace_icon(self, name=None):
+        """Paint the workspace size name on the Workspace button of the custom title bar."""
+        if self.title_bar is None:
+            return
+        if name is None:
+            name = _database_option(self.app, 'global_workspaceT')
+        self.title_bar.set_workspace_name(str(name))
 
     def set_ui_title(self, name):
         """
@@ -2475,7 +2492,7 @@ class MainGUI(QtWidgets.QMainWindow):
             status_style += 'QStatusBar::item { border: none; }'
         self.infobar.setStyleSheet(status_style)
         for toolbar in (self.delta_coords_toolbar, self.coords_toolbar,
-                        self.grid_toolbar, self.status_toolbar):
+                        self.grid_toolbar, self.status_toolbar, self.machine_toolbar):
             toolbar.setStyleSheet("""
                 QToolBar { spacing: 0px; padding: 0px; margin: 0px; border: 0px; }
                 QToolBar QToolButton { padding: 0px; margin: 0px; border: 0px; }
@@ -2506,7 +2523,8 @@ class MainGUI(QtWidgets.QMainWindow):
         for toolbar, callback in ((self.delta_coords_toolbar, self.toggle_delta_coords),
                                    (self.coords_toolbar, self.toggle_coords),
                                    (self.grid_toolbar, self.toggle_gridbar),
-                                   (self.status_toolbar, self.toggle_statusbar)):
+                                   (self.status_toolbar, self.toggle_statusbar),
+                                   (self.machine_toolbar, self.toggle_machinebar)):
             action = toolbar.toggleViewAction()
             self.infobar.addAction(action)
             action.triggered.connect(callback)
@@ -2531,9 +2549,23 @@ class MainGUI(QtWidgets.QMainWindow):
         self.app.options["global_grid_bar_show"] = checked
         self.grid_toolbar.setVisible(checked)
 
+    def statusbar_wanted(self):
+        """With the custom title bar the Status Toolbar stays hidden until the user shows it."""
+        if not _database_option(self.app, "global_statusbar_show"):
+            return False
+        if _database_option(self.app, 'global_custom_titlebar'):
+            return bool(_database_option(self.app, "global_statusbar_user_shown"))
+        return True
+
     def toggle_statusbar(self, checked):
         self.app.options["global_statusbar_show"] = checked
+        if checked and _database_option(self.app, 'global_custom_titlebar'):
+            self.app.options["global_statusbar_user_shown"] = True
         self.status_toolbar.setVisible(checked)
+
+    def toggle_machinebar(self, checked):
+        self.app.options["global_machine_bar_show"] = checked
+        self.machine_toolbar.setVisible(checked)
 
     def on_preferences_open_folder(self):
         """
@@ -3115,8 +3147,9 @@ class MainGUI(QtWidgets.QMainWindow):
         self.coords_toolbar.setVisible(_database_option(self.app, "global_coords_bar_show"))
         self.delta_coords_toolbar.setVisible(_database_option(self.app, "global_delta_coords_bar_show"))
         self.grid_toolbar.setVisible(_database_option(self.app, "global_grid_bar_show"))
-        self.status_toolbar.setVisible(_database_option(self.app, "global_statusbar_show"))
-        
+        self.status_toolbar.setVisible(self.statusbar_wanted())
+        self.machine_toolbar.setVisible(_database_option(self.app, "global_machine_bar_show"))
+
     def on_toggle_plotarea(self):
         """
 

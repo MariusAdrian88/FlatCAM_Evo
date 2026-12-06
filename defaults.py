@@ -102,6 +102,9 @@ class AppDefaults:
         "global_coords_bar_show": True,
         "global_delta_coords_bar_show": False,
         "global_statusbar_show": True,
+        # the user showed the Status Toolbar while the custom title bar was on (it is hidden until then)
+        "global_statusbar_user_shown": False,
+        "global_machine_bar_show": True,
 
         "global_jump_ref": 'abs',
         "global_locate_pt": 'bl',
