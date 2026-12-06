@@ -1996,7 +1996,14 @@ class App(QtCore.QObject):
         return False
 
     def _open_import_item(self, argument, ext, silent):
-        """SVG, DXF and PDF files (a drop on the window): imported as Geometry."""
+        """SVG, DXF and PDF files (a drop on the window): imported as Geometry. A .pcb board: by its content."""
+        if ext == 'pcb':
+            # gEDA pcb and PADS Layout share the extension: the same content routing as File -> Import
+            if appIO._pcb_pcb_source_kind(argument) == 'geda_pcb':
+                self.f_handlers.on_file_import_geda_pcb(name=argument)
+            else:
+                self.f_handlers.on_file_import_pads(name=argument)
+            return
         reg = self.regFK
         if reg is None:
             return

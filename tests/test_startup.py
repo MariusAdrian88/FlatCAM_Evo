@@ -91,6 +91,22 @@ class TestFileType:
         app.ask_run_script_arg.assert_not_called()
         assert_no_command(app)
 
+    @pytest.mark.parametrize('content, handler', [
+        (b'# release: pcb 4.0\nFileVersion[20170515]\nPCB["x" 1000 1000]\n', 'on_file_import_geda_pcb'),
+        (b'PCB("legacy" 1000 1000)\n', 'on_file_import_geda_pcb'),
+        (b'!PADS-POWERPCB-V9.4-MILS! DESIGN DATABASE ASCII FILE 1.0\n', 'on_file_import_pads'),
+        (b'\x00\xff\x26\x20binary', 'on_file_import_pads')],
+        ids=['geda', 'geda-legacy', 'pads-ascii', 'pads-binary'])
+    def test_pcb_file_opens_with_the_importer_of_its_content(self, tmp_path, content, handler):
+        # a dropped or command-line .pcb is a gEDA or a PADS board: the content decides, as in File -> Import
+        path = tmp_path / 'board.pcb'
+        path.write_bytes(content)
+        app = make_app()
+        run_args(app, [str(path)])
+        assert app.f_handlers.method_calls == [getattr(call, handler)(name=str(path))]
+        app.inform.emit.assert_not_called()
+
+
 class TestOrderAndErrors:
     @staticmethod
     def _handlers():

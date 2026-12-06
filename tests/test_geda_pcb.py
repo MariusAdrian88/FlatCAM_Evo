@@ -1,6 +1,7 @@
 import math
 import re
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 import unittest
@@ -132,7 +133,7 @@ class TestGedaGeometry(unittest.TestCase):
             self.assertFalse(solid.contains(Point(1500 * MIL, (2000 - 1250) * MIL)))
             self.assertTrue(solid.contains(Point(1100 * MIL, (2000 - 1250) * MIL)))
 
-    def test_clear_polygon_clears_a_clearline_trace(self):
+    def test_clear_polygon_clears_traces_and_pads_and_keeps_thermal_spokes(self):
         # A clearline trace inside a clearpoly pour gets a clearance gap, not solid copper.
         parsed = GedaPcbParser(circle_steps=64).parse_text(board(
             'Polygon("clearpoly")\n'
@@ -147,7 +148,6 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertTrue(solid.contains(Point(1500 * MIL, (2000 - 1267) * MIL)))   # gEDA's half gap
         self.assertTrue(solid.contains(Point(1500 * MIL, (2000 - 1276) * MIL)))   # pour past gap
 
-    def test_clear_polygon_clears_an_smd_pad(self):
         # gEDA's clearpoly also clears SMD pads whose clearance is non-zero.
         element = '\n'.join([
             'Element["" "R" "R1" "" 1300.00mil 1200.00mil 0 0 0 100 ""]',
@@ -165,7 +165,6 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertFalse(solid.contains(Point(1355 * MIL, (2000 - 1200) * MIL)))  # clearance gap
         self.assertTrue(solid.contains(Point(1365 * MIL, (2000 - 1200) * MIL)))   # pour past gap
 
-    def test_thermal_pin_connects_to_the_pour_with_spokes(self):
         # A thermal pin keeps four fingers through the clearance ring instead of an error.
         element = '\n'.join([
             'Element["" "R" "R1" "" 1300.00mil 1200.00mil 0 0 0 100 ""]',
@@ -368,7 +367,7 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertEqual(drills(parsed, 'NPTH_1-2'), Counter({round(30 * MIL, 4): 1}))
         self.assertFalse(copper(parsed, 'Top').contains(Point((1000 + 600) * MIL, (2000 - 1000) * MIL)))
 
-    def test_bottom_element_pads_and_artwork(self):
+    def test_bottom_element_and_numeric_flag_masks(self):
         # An element marked onsolder puts its pads on the bottom copper and its artwork on bottom silk.
         element = '\n'.join([
             'Element["onsolder" "R" "R1" "" 1000.00mil 1000.00mil 0 0 0 100 ""]',
@@ -384,7 +383,6 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertNotIn('TopSilk', parsed.layers)
         self.assertTrue(copper(parsed, 'Bottom').contains(Point(1000 * MIL, (2000 - 1000) * MIL)))
 
-    def test_numeric_flag_masks_are_understood(self):
         # gEDA also saves flags as a numeric mask: 0x08 on a pin is an unplated hole.
         parsed = GedaPcbParser(circle_steps=64).parse_text(board('', extra='\n'.join([
             'Element["" "R" "R1" "" 1000.00mil 1000.00mil 0 0 0 100 ""]',
@@ -444,7 +442,7 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertAlmostEqual(copper(parsed, 'Top').bounds[0], 300 * MIL, delta=0.2)
         self.assertAlmostEqual(copper(parsed, 'Bottom').bounds[2], 200 * MIL, delta=0.2)
 
-    def test_native_font_glyphs_and_layout(self):
+    def test_native_font_glyphs_layout_scale_direction_and_fallback(self):
         def render(body):
             return GedaPcbParser(circle_steps=64).parse_text(text_board(body))
 
@@ -461,7 +459,6 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertGreater(wide.bounds[2] - wide.bounds[0],
                            narrow.bounds[2] - narrow.bounds[0] + 30 * MIL)
 
-    def test_text_scale_is_a_percentage_of_the_default_font(self):
         def text_height(scale):
             parsed = GedaPcbParser(circle_steps=64).parse_text(
                 text_board('Text[1000.00mil 1000.00mil 0 %d "IIII" ""]' % scale))
@@ -472,22 +469,20 @@ class TestGedaGeometry(unittest.TestCase):
         self.assertAlmostEqual(small, 44 * MIL, delta=0.01)
         self.assertAlmostEqual(large / small, 2.0, delta=0.01)
 
-    def test_text_direction_and_solder_side_mirror(self):
-        def render(direction, flags='', layer='Top'):
+        def render_text(direction, flags='', layer='Top'):
             parsed = GedaPcbParser(circle_steps=64).parse_text(
                 text_board('Text[1000.00mil 1000.00mil %d 100 "A" "%s"]' % (direction, flags)))
             return copper(parsed, layer)
 
         anchor_y = 2000 * MIL - 1000 * MIL
-        flat = render(0)
+        flat = render_text(0)
         self.assertLess(flat.centroid.y, anchor_y)     # drawn below the top-left anchor
-        up = render(1)
+        up = render_text(1)
         self.assertGreater(up.bounds[2] - up.bounds[0], flat.bounds[2] - flat.bounds[0])
         self.assertLess(up.bounds[3] - up.bounds[1], flat.bounds[3] - flat.bounds[1])
-        mirrored = render(0, 'onsolder', 'BottomSilk')
+        mirrored = render_text(0, 'onsolder', 'BottomSilk')
         self.assertGreater(mirrored.centroid.y, anchor_y)  # onsolder flips it above the anchor
 
-    def test_missing_or_default_font_is_drawn(self):
         # A missing glyph becomes a box with a warning, and a board without Symbol records
         # falls back to gEDA's built-in default font instead of dropping its text.
         missing = GedaPcbParser(circle_steps=64).parse_text(
@@ -533,8 +528,13 @@ class TestGedaValidation(unittest.TestCase):
                 'Line[0 0 100 0 10 0 ""]')
         with self.assertRaises(GedaPcbParseError):
             GedaPcbParser().parse_text('PCB["test" 4000.00mil 2000.00mil]\n)')
+        # absurd nesting is a parse error, not a RecursionError
+        for deep in ('[' * 5000, '(' * 5000, 'A(' * 5000):
+            with self.assertRaisesRegex(GedaPcbParseError, '(?i)nesting too deep'):
+                GedaPcbParser().parse_text('PCB["test" 4000.00mil 2000.00mil]\n' + deep)
 
-    def test_quoted_pcb_text_does_not_change_the_record_units(self):
+    def test_input_variants_are_read(self):
+        # quoted text does not change the record units
         parsed = GedaPcbParser(circle_steps=64).parse_text('\n'.join([
             'PCB["test" 4000.00mil 2000.00mil]', 'Groups("1,c:2,s")',
             'Layer(1 "top")', '(', 'Line[1000 1000 2000 1000 100]', ')',
@@ -544,7 +544,6 @@ class TestGedaValidation(unittest.TestCase):
         self.assertAlmostEqual(line.bounds[0], 1000 * CMIL, places=6)
         self.assertAlmostEqual(line.bounds[2], 2000 * CMIL, places=6)
 
-    def test_legacy_headers_and_five_field_text_are_read(self):
         # A header without a board size is accepted, and Text(X Y Direction "String" NFlags)
         # defaults the scale to 100%.
         parsed = GedaPcbParser(circle_steps=64).parse_text('\n'.join([
@@ -560,7 +559,6 @@ class TestGedaValidation(unittest.TestCase):
         self.assertEqual(len(parsed.layers['Top']['follow_geometry']), 3)
         self.assertTrue(copper(parsed, 'Top').area > 0)
 
-    def test_file_with_byte_order_mark_is_read(self):
         # The importer routes a BOM file to this parser, so the parser must read it.
         with tempfile.TemporaryDirectory() as folder:
             name = Path(folder) / 'bom.pcb'
@@ -568,7 +566,26 @@ class TestGedaValidation(unittest.TestCase):
             parsed = GedaPcbParser(circle_steps=64).parse_file(name)
         self.assertGreater(copper(parsed, 'Top').area, 0.0)
 
-    def test_comment_marker_inside_a_multiline_string_is_text(self):
+        # A pour over many clearline traces is cut once, not trace by trace: 4x the traces
+        # must cost well under 5x (linear is at most 4x, a trace-by-trace cut is far above).
+        def pour_seconds(columns):
+            lines = ['Line[%d %d %d %d 1000 1000 "clearline"]'
+                     % (x, y, x + 100000, y + 50000)
+                     for y in range(10000, 10000 + 4 * 150000, 150000)
+                     for x in range(10000, 10000 + columns * 150000, 150000)]
+            pour = 'Polygon("clearpoly")\n([0 0] [20000000 0] [20000000 20000000] [0 20000000])'
+            text = board('\n'.join(lines + [pour]))
+            started = time.perf_counter()
+            result = GedaPcbParser(circle_steps=16).parse_text(text)
+            elapsed = time.perf_counter() - started
+            self.assertGreater(copper(result, 'Top').area, 0.0)
+            return elapsed
+
+        pour_seconds(5)     # warm-up
+        small = pour_seconds(40)
+        large = pour_seconds(160)
+        self.assertLess(large / small, 5.0)
+
         # Only a # outside a quoted string starts a comment.
         parsed = GedaPcbParser(circle_steps=64).parse_text(
             board('Text[0 0 0 100 "a\n# b" ""]\nLine[0 0 1000 0 100 0 ""]'))
@@ -766,14 +783,14 @@ class TestGedaSecondFixture(unittest.TestCase):
             used.add(index)
             self.assertLessEqual(distance, 0.02)
 
-    def test_board_outline_is_the_saved_dimension(self):
+    def test_board_outline_is_the_saved_dimension_and_paste_follows_the_smd_pads(self):
         outline = self.parsed.board_outline
         self.assertEqual(outline.geom_type, 'Polygon')
         self.assertAlmostEqual(outline.area, 165.1 * 125.603, delta=0.01)
         for actual, wanted in zip(outline.bounds, (0.0, 0.0, 165.1, 125.603)):
             self.assertAlmostEqual(actual, wanted, places=3)
 
-    def test_top_paste_is_generated_from_the_smd_pads(self):
+        # top paste is generated from the SMD pads
         self.assertIn('TopPaste', self.parsed.layers)
         self.assertNotIn('BottomPaste', self.parsed.layers)
         self.assertGreater(copper(self.parsed, 'TopPaste').area, 0.0)

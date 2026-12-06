@@ -43,6 +43,7 @@ class GedaPcbParseError(ValueError):
 
 _LENGTH = re.compile(r'^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*'
                      r'(umil|cmil|mil|inch|in|nm|um|mm|m|km|px)?\s*$')
+_MAX_NESTING = 256
 _CMIL_MM = 0.000254
 _MIL_MM = 0.0254
 _UNITS_MM = {'umil': _MIL_MM / 1000000.0, 'cmil': _CMIL_MM, 'mil': _MIL_MM,
@@ -304,7 +305,15 @@ def _tokenize(text):
     return tokens
 
 
-def _read_list(tokens, position, opener):
+def _check_depth(depth):
+    # real boards nest a few levels; the limit keeps a hostile file from a RecursionError
+    if depth > _MAX_NESTING:
+        raise GedaPcbParseError('Nesting too deep (more than %d levels)'
+                                % _MAX_NESTING)
+
+
+def _read_list(tokens, position, opener, depth=0):
+    _check_depth(depth)
     closer = ']' if opener == '[' else ')'
     position += 1
     args = []
@@ -313,7 +322,7 @@ def _read_list(tokens, position, opener):
         if token == closer:
             return args, position + 1
         if token in ('[', '('):
-            nested, position = _read_list(tokens, position, token)
+            nested, position = _read_list(tokens, position, token, depth + 1)
             args.append(_Item('', nested, None, token == '['))
         elif token in (')', ']'):
             raise GedaPcbParseError('Mismatched %r delimiter' % token)
@@ -323,18 +332,19 @@ def _read_list(tokens, position, opener):
     raise GedaPcbParseError('Unterminated %r list' % opener)
 
 
-def _read_items(tokens, position=0):
+def _read_items(tokens, position=0, depth=0):
+    _check_depth(depth)
     items = []
     while position < len(tokens):
         token = tokens[position]
         if token in (')', ']'):
             return items, position, token
         if token == '[':
-            args, position = _read_list(tokens, position, '[')
+            args, position = _read_list(tokens, position, '[', depth + 1)
             items.append(_Item('', args, None, True))
             continue
         if token == '(':
-            body, position, closer = _read_items(tokens, position + 1)
+            body, position, closer = _read_items(tokens, position + 1, depth + 1)
             if closer != ')':
                 raise GedaPcbParseError('Unterminated ( grouping')
             items.append(_Item('', [], body, False))
@@ -347,10 +357,10 @@ def _read_items(tokens, position=0):
         bracket = False
         if position < len(tokens) and tokens[position] in ('[', '('):
             opener = tokens[position]
-            args, position = _read_list(tokens, position, opener)
+            args, position = _read_list(tokens, position, opener, depth + 1)
             bracket = opener == '['
         if position < len(tokens) and tokens[position] == '(':
-            body, position, closer = _read_items(tokens, position + 1)
+            body, position, closer = _read_items(tokens, position + 1, depth + 1)
             if closer != ')':
                 raise GedaPcbParseError('Unterminated %s body' % name)
             position += 1
@@ -1433,13 +1443,18 @@ class GedaPcbParser:
             if holes:
                 geometry = geometry.difference(unary_union(holes))
             if pour['clear']:
+                # one union of all the cuts and one difference: cutting piece by piece makes every
+                # step slower as the pour gets more complex
+                cuts = []
                 for clearer in self._key_clearers.get(key, []):
                     shape = clearer['geometry']
                     if shape is None or shape.is_empty or shape.intersection(geometry).area <= 1e-12:
                         continue
                     cut = self._clear_shape(clearer)
                     if cut is not None and not cut.is_empty:
-                        geometry = geometry.difference(cut)
+                        cuts.append(cut)
+                if cuts:
+                    geometry = geometry.difference(unary_union(cuts))
             pieces = self._polygons_of(geometry)
             if not pieces:
                 continue

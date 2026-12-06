@@ -18,6 +18,11 @@ gEDA PCB import:
 - added: modern square-bracket and legacy parenthesis records, their centimil / mil units and explicit unit suffixes; malformed board records are refused
 - fixed: the shared .pcb extension is recognized by file contents for gEDA and PADS, also with a long comment header, a BOM or an uppercase extension
 - checked: both supplied projects, including the four-layer board (Top, In1, In2, Bottom), against their manufacturing exports; layers, fabrication and drill groups also export and reimport in MM and IN
+- fixed: a .pcb board dropped on the main window or passed on the command line opens with the gEDA or PADS importer chosen by its contents; before, it was refused
+- fixed: a BOM at the start of a gEDA file, a "#" line inside a multi-line quoted string and a space between PCB / FileVersion and its bracket no longer stop the import
+- fixed: the numeric nopaste flag (0x10000) removes the paste of a pad; before, the hole bit was read as nopaste
+- fixed: copper pours with many clearance cuts are built in one pass; a board with 1600 traces under a pour imports in about 5 s instead of 80 s
+- fixed: a file with very deep nesting is refused with a clear message instead of a recursion error
 
 G-code Sender (in development):
 - changed: the job controls, position display, E-Stop, spindle controls, progress and time are on Plot 3D; the jog pad is a collapsible section on the plot, with its collapsed state kept for the session. The controls are detached when the view or project is closed and mounted again when it opens
