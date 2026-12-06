@@ -6056,3 +6056,4 @@ tests/test_grbl_console.py::TestDockedJogPage::test_camera_page_is_current_with_
 tests/test_grbl_job_control.py::TestCheckModeJob::test_check_passed  # Folded into test_check_job_on_the_virtual_controllers_passes_and_leaves_check_mode.
 tests/test_grbl_job_control.py::TestGrblHalController::test_healthy_hold_resumes_twice_through_the_resume_button  # Folded into tests/test_grbl_sender_audit_fixes.py test_healthy_active_hold_resume.
 tests/test_grbl_job_control.py::TestRestartPreamble::test_undeclared_work_frame_and_tool_offset_are_left_intact  # Behavior changed: the restart is refused, test_undeclared_work_frame_refuses_reentry.
+tests/test_grbl_console.py::TestDockedJogPage::test_estop_button_in_status_bar_follows_connection  # The E-Stop moved to Plot 3D; the status bar button is gone.

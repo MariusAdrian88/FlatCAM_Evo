@@ -18,6 +18,7 @@ Full compare fails (exit 1) if:
   - a test that is not in the baseline does not pass;
   - a test is failed, error or collect_error, and it did not have the same outcome in the baseline;
   - a test is skipped or xfailed, it was not so in the baseline, and it is not in allowed_skips.txt.
+A board test that conftest.py skips because tests/fixtures/boards is missing (not in git) is an allowed skip.
 A full run prints a WARNING (no change of the exit code) when the number of test ids or test files is over
 tests/gates/test_budget.json.
 Targeted compare uses only the collected ids (a baseline id that was not collected is not treated as removed).
@@ -48,6 +49,9 @@ BUDGET = GATES / 'test_budget.json'
 OUTCOMES = ['passed', 'failed', 'error', 'skipped', 'xfailed', 'collect_error']
 # when a test has more than 1 report (setup, call, teardown) the worst outcome wins
 SEVERITY = {'passed': 1, 'skipped': 2, 'xfailed': 2, 'error': 4, 'failed': 5, 'collect_error': 6}
+# tests/fixtures/boards is not in git: without it, conftest.py skips the @pytest.mark.boards tests with this reason,
+# and the gate allows these skips
+BOARDS_MISSING = 'the folder tests/fixtures/boards is missing'
 
 
 def _norm(node_id):
@@ -60,6 +64,7 @@ class OutcomePlugin(object):
     def __init__(self):
         self.outcomes = {}
         self.subtest_count = 0
+        self.board_skips = set()
 
     def _put(self, node_id, outcome):
         node_id = _norm(node_id)
@@ -91,6 +96,8 @@ class OutcomePlugin(object):
                 outcome = 'passed'
             else:
                 return
+        if outcome == 'skipped' and BOARDS_MISSING in str(report.longrepr):
+            self.board_skips.add(_norm(report.nodeid))
         self._put(report.nodeid, outcome)
 
 
@@ -158,7 +165,7 @@ def default_workers():
 
 
 def run_pytest(targets, workers=0):
-    """Run pytest in this process. Return (return code, outcome map, junit error, junit counts).
+    """Run pytest in this process. Return (return code, outcome map, junit error, junit counts, board skips).
 
     :param workers: the number of pytest-xdist workers; 0 runs all tests in this process. The workers get whole
         files (--dist loadfile), so the tests of 1 file keep their order and their module state.
@@ -179,7 +186,7 @@ def run_pytest(targets, workers=0):
     finally:
         if os.path.exists(junit_path):
             os.remove(junit_path)
-    return int(code), plugin.outcomes, junit_error, junit_counts
+    return int(code), plugin.outcomes, junit_error, junit_counts, plugin.board_skips
 
 
 def expand_patterns(patterns):
@@ -280,7 +287,7 @@ def main():
         targets = ['tests']
 
     start = time.time()
-    code, current, junit_error, junit_counts = run_pytest(targets, args.workers)
+    code, current, junit_error, junit_counts, board_skips = run_pytest(targets, args.workers)
     elapsed = time.time() - start
 
     if code not in (0, 1):
@@ -306,6 +313,13 @@ def main():
         if warning:
             print(warning)
 
+    if board_skips:
+        print('note: %s; %d board test(s) skipped, the gate allows these skips' % (BOARDS_MISSING, len(board_skips)))
+        if args.save_baseline or args.save_on_pass:
+            print('GATE FAILED: the baseline is not saved without tests/fixtures/boards (its board tests would be '
+                  'recorded as skipped)')
+            return 1
+
     if args.save_baseline:
         save_baseline(current)
         return 0
@@ -314,7 +328,8 @@ def main():
         print('GATE FAILED: %s is missing (run with --save-baseline)' % BASELINE.name)
         return 1
     baseline = json.loads(BASELINE.read_text(encoding='utf-8'))
-    failures = compare(current, baseline, read_id_list(REMOVED), read_id_list(ALLOWED_SKIPS), not args.targeted)
+    allowed = read_id_list(ALLOWED_SKIPS) | board_skips
+    failures = compare(current, baseline, read_id_list(REMOVED), allowed, not args.targeted)
     for line in failures:
         print('  FAIL    %s' % line)
     print('GATE FAILED: %d problem(s)' % len(failures) if failures else 'GATE PASSED')

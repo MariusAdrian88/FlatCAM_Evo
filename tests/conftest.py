@@ -334,6 +334,7 @@ def pytest_collection_modifyitems(config, items):
     skip_timing = pytest.mark.skip(reason='timing test: set FLATCAM_TEST_TIMING=1 to run it')
     skip_diptrace = pytest.mark.skip(reason='DipTrace test: set FLATCAM_TEST_DIPTRACE=1 to run it')
     skip_allegro16 = pytest.mark.skip(reason='Allegro 16.x corpus test: set ALLEGRO16_EXAMPLES to the corpus folder')
+    # tests/gates/run_gate.py finds this reason (BOARDS_MISSING) and allows the skip
     skip_boards = pytest.mark.skip(reason='board test: the folder tests/fixtures/boards is missing')
     for item in items:
         if not BOARDS_TESTS and item.get_closest_marker('boards'):

@@ -1183,7 +1183,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                     self.assertIsNone(tool._tool_pause)
                     self.assertFalse([c for c in fake.commands() if c.startswith(('G0', 'G1', 'M'))])
                     self.assertIsNone(tool._grbl_op)
-                    self.assertEqual(tool.ui.start_button.setDisabled.call_args.args[0], False)
+                    self.assertEqual(tool.ui.start_button.setEnabled.call_args.args[0], True)
                     continue
                 if name == 'g92_at_resume':
                     fake.g92 = (5.0, 0.0, 0.0)
