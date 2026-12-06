@@ -27,6 +27,8 @@ gEDA PCB import:
 Board import:
 - added: every board file that File > Import opens by its extension (Altium, CircuitStudio / CircuitMaker, Proteus, KiCad, Sprint Layout, Eagle and Allegro .brd, DipTrace, Target3001, EasyEDA Pro, gEDA and PADS) also opens when dropped on the main window or passed on the command line, with the same importer; .brd and .pcb are chosen by their contents. ODB++ and IPC-2581 open only from their menu entries
 - added: Tcl command import_board <filename> [-type auto|<format>] [-layers ...] [-outname ...] imports a board as Gerber and Excellon objects with the same code as File > Import, without a dialog or a plot. The default layers are those that the layer chooser selects first
+- added: import_board -list shows the id, name, object type and default state of each layer and drill group without making objects; an unknown -layers name lists the names and points to -list
+- fixed: import_board imports a Proteus project with 1 board and its firmware files without a plot and with -outname; with -type auto it finds ODB++ and IPC-2581 files by their contents; it shows the parser warnings and warns when a DipTrace board does not store its mask and paste values
 
 G-code Sender (in development):
 - changed: the job controls, position display, E-Stop, spindle controls, progress and time are on Plot 3D; the jog pad is a collapsible section on the plot, with its collapsed state kept for the session. The controls are detached when the view or project is closed and mounted again when it opens

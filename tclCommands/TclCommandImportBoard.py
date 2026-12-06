@@ -19,8 +19,11 @@ class TclCommandImportBoard(TclCommandSignaled):
     option_types = collections.OrderedDict([
         ('type', str),
         ('layers', str),
-        ('outname', str)
+        ('outname', str),
+        ('list', str)
     ])
+
+    valueless_options = frozenset({'list'})
 
     required = ['filename']
 
@@ -36,9 +39,14 @@ class TclCommandImportBoard(TclCommandSignaled):
                      'names do not tell the format.'),
             ('layers', 'Comma separated list of layer names and drill group names to import. '
                        'Default: the layers that the File > Import window selects at first.'),
-            ('outname', 'Prefix of the names of the new objects. Default: the name of the file.')
+            ('outname', 'Prefix of the names of the new objects. Default: the name of the file.'),
+            ('list', 'Show the layers and drill groups of the file. It makes no objects. Each line has the id, '
+                     'the name, the kind (gerber or excellon) and the default (on or off) of one layer, '
+                     'separated by tabs. Run -list first to see the layer names for -layers. '
+                     'Do not use it with -layers or -outname: the command gives an error.')
         ]),
-        'examples': ['import_board D:\\my_board.kicad_pcb',
+        'examples': ['import_board D:\\my_board.pcb -list',
+                     'import_board D:\\my_board.kicad_pcb',
                      'import_board D:\\my_board.pcb -type geda_pcb -layers "component,solder,PTH" -outname my_board']
     }
 
@@ -49,6 +57,9 @@ class TclCommandImportBoard(TclCommandSignaled):
         :return: None or exception
         """
         layers = None
+        listing = 'list' in args
+        if listing and ('layers' in args or 'outname' in args):
+            self.raise_tcl_error('Option -list cannot be used with -layers or -outname.')
         if 'layers' in args:
             layers = [name.strip() for name in args['layers'].split(',') if name.strip()]
             if not layers:
@@ -56,9 +67,11 @@ class TclCommandImportBoard(TclCommandSignaled):
         filename = args['filename']
         with self.app.proc_container.new('%s...' % "Importing"):
             try:
-                self.app.f_handlers.import_board(
+                result = self.app.f_handlers.import_board(
                     filename, kind=args['type'].lower() if 'type' in args else None, layers=layers,
-                    outname=args.get('outname'))
+                    outname=args.get('outname'), list_only=listing)
             except ValueError as error:
                 self.raise_tcl_error(str(error))
+        if listing:
+            return result
         self.app.inform.emit("Opened: " + filename)

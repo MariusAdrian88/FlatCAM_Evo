@@ -1408,9 +1408,11 @@ def test_tcl_import_board_routes_by_content_filters_layers_and_reports_errors(ap
     cmd = TclCommandImportBoard(app)
     args, unnamed = cmd.check_args((path,) + tuple(argv))
     if expect.startswith('Unknown'):
-        with pytest.raises(ValueError, match=expect):
+        with pytest.raises(ValueError, match=expect) as error:
             cmd.execute(args, unnamed)
         assert not made
+        # the names of the layers, and the pointer to -list
+        assert 'Top Mask (TopMask)' in str(error.value) and '-list' in str(error.value)
         return
     cmd.execute(args, unnamed)
     assert made and all(plot is False for _kind, _name, plot in made)
@@ -1418,5 +1420,34 @@ def test_tcl_import_board_routes_by_content_filters_layers_and_reports_errors(ap
         layers, drills = io._pcb_layer_choices(GedaPcbParser(app=app).parse_file(path))
         assert len(made) == sum(layers.values()) + sum(drills.values())
         assert all(name.startswith('ayab_rs_') for _kind, name, _plot in made)
+        # -list: one line per layer and drill group, no object made
+        made.clear()
+        listing = cmd.execute(*cmd.check_args((path, '-list')))
+        lines = listing.split('\n')
+        assert not made and lines[0] == 'id\tname\tkind\tdefault'
+        assert len(lines) == 1 + len(layers) + len(drills)
+        assert 'TopMask\tTop Mask\tgerber\ton' in lines and 'PTH_1-2\tPTH_1-2\texcellon\ton' in lines
+        with pytest.raises(Exception, match='-list'):
+            cmd.execute(*cmd.check_args((path, '-list', '-layers', 'Top')))
+        assert not made
     else:
         assert len(made) == 1 and made[0][1].startswith('brd_') and made[0][0] == 'gerber'
+        boards = Path(path).parents[1]
+
+        def run(file, *more):
+            made.clear()
+            io.inform.reset_mock()
+            args, unnamed = cmd.check_args((str(boards / file),) + more)
+            cmd.execute(args, unnamed)
+
+        informed = lambda text: any(text in str(call).lower() for call in io.inform.emit.call_args_list)
+        # a Proteus project with 1 board: imported, not plotted, named by -outname; the parse warnings are reported
+        run('Proteus9/pcb 1.pdsprj', '-outname', 'pr')
+        assert made and all(plot is False and name.startswith('pr') for _kind, name, plot in made)
+        assert informed('root.lyt')
+        # ODB++ without -type: found by content, not routed to the Altium parser
+        run('odb++/Easyduino_RP2040-odb.zip', '-layers', 'F.SILKSCREEN')
+        assert [name for _kind, name, _plot in made] == ['Easyduino_RP2040-odb_F_SILKSCREEN']
+        # DipTrace: the mask and paste openings need values that File > Import asks for; Tcl says they are skipped
+        run('diptrace/DAP42v2.dip')
+        assert informed('mask') and informed('paste')

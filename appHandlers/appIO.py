@@ -735,10 +735,7 @@ class appIO(QtCore.QObject):
         layer_defaults, drill_defaults = self._pcb_layer_choices(parsed)
         for layer_id, checked in layer_defaults.items():
             layer = parsed.layers[layer_id]
-            if pcb_format['name_first']:
-                text = '%s (%s)' % (layer['name'], layer_id)
-            else:
-                text = str(layer_id) if layer['name'] in (None, '', layer_id) else '%s (%s)' % (layer_id, layer['name'])
+            text = self._pcb_layer_text(layer_id, layer, pcb_format['name_first'])
             checkbox = QtWidgets.QCheckBox(text)
             checkbox.setChecked(checked)
             choices.addWidget(checkbox)
@@ -814,18 +811,82 @@ class appIO(QtCore.QObject):
                   if any(tool.get('drills') or tool.get('slots') for tool in tools.values())}
         return layers, drills
 
-    def import_board(self, filename, kind=None, layers=None, outname=None):
+    @staticmethod
+    def _pcb_layer_text(layer_id, layer, name_first):
+        """The text of a layer in the layer dialog and in the Tcl error: 'name (id)' or 'id (name)'."""
+        if name_first:
+            return '%s (%s)' % (layer['name'], layer_id)
+        return str(layer_id) if layer['name'] in (None, '', layer_id) else '%s (%s)' % (layer_id, layer['name'])
+
+    @staticmethod
+    def _pcb_layer_listing(parsed):
+        """
+        The text of import_board -list: a header, then one tab separated line per layer and drill group:
+        id, name, kind (gerber: a layer; excellon: a drill group) and default (on: File > Import selects it).
+        """
+        layer_defaults, drill_defaults = appIO._pcb_layer_choices(parsed)
+        rows = [('id', 'name', 'kind', 'default')]
+        rows += [(str(key), str(parsed.layers[key]['name']), 'gerber', 'on' if checked else 'off')
+                 for key, checked in layer_defaults.items()]
+        rows += [(group, group, 'excellon', 'on' if checked else 'off') for group, checked in drill_defaults.items()]
+        return '\n'.join('\t'.join(row) for row in rows)
+
+    @staticmethod
+    def _pcb_sniff_kind(filename):
+        """'odb' or 'ipc2581' for a file whose extension does not tell the format (by content), else None."""
+        import gzip
+        import tarfile
+        import zipfile
+
+        path = str(filename)
+        magic = b'IPC-2581'
+        try:
+            if os.path.basename(path).lower() == 'matrix':
+                return 'odb'
+            if zipfile.is_zipfile(path):
+                with zipfile.ZipFile(path) as archive:
+                    names = archive.namelist()
+                    if any(name.lower().replace('\\', '/').endswith('matrix/matrix') for name in names):
+                        return 'odb'
+                    for name in names:
+                        if name.lower().endswith(('.xml', '.cvg')):
+                            with archive.open(name) as member:
+                                if magic in member.read(4096):
+                                    return 'ipc2581'
+                return None
+            with open(path, 'rb') as handle:
+                gzipped = handle.read(2) == b'\x1f\x8b'
+            if tarfile.is_tarfile(path):
+                with tarfile.open(path) as archive:
+                    for count, member in enumerate(archive):
+                        if member.name.lower().replace('\\', '/').endswith('matrix/matrix'):
+                            return 'odb'
+                        if count > 5000:
+                            break
+                return None
+            with (gzip.open(path, 'rb') if gzipped else open(path, 'rb')) as handle:
+                if magic in handle.read(4096):
+                    return 'ipc2581'
+        except (OSError, ValueError, EOFError, zipfile.BadZipFile, tarfile.TarError):
+            return None
+        return None
+
+    def import_board(self, filename, kind=None, layers=None, outname=None, list_only=False):
         """
         Headless board import (the Tcl command): parse the file, then make the objects of the chosen layers with the
         code of the File > Import chooser. No dialog, no plot. kind None or 'auto': by extension and content.
         layers None: the layers the chooser selects by default; else a list of layer ids, layer names or drill
         groups. outname replaces the file name as the prefix of the object names.
+        list_only: make no object, return the text of _pcb_layer_listing().
         Raises ValueError with a message for the user.
         """
         if not os.path.isfile(str(filename)):
             raise ValueError(_('File not found: %s') % filename)
         if kind in (None, 'auto'):
             kind = self._pcb_source_kind(filename)
+            if kind == 'pcbdoc' and not str(filename).lower().endswith('.pcbdoc'):
+                # the extension is unknown: an ODB++ job or an IPC-2581 file is found by its content
+                kind = self._pcb_sniff_kind(filename) or kind
         elif kind not in self.PCB_FORMATS:
             raise ValueError(_('Unknown board format "%s". Use auto or one of: %s') %
                              (kind, ', '.join(self.PCB_FORMATS)))
@@ -837,8 +898,27 @@ class appIO(QtCore.QObject):
                 parsed = self._pcb_parser(kind).parse_file(filename, pcb=getattr(parsed, 'default_pcb', None))
         except Exception as error:
             raise ValueError(str(error) or _('The board file cannot be read.')) from error
+        warnings, firmware = list(parsed.warnings), ()
         if hasattr(parsed, 'boards'):
-            raise ValueError(_('A Proteus project has several boards. Import it with File > Import.'))
+            if len(parsed.boards) != 1:
+                raise ValueError(_('A Proteus project has %d boards. Import it with File > Import.') %
+                                 len(parsed.boards))
+            # a project with 1 board: that board, with the firmware files of the project
+            firmware = list(getattr(parsed, 'firmware', []))
+            parsed = parsed.boards[0]
+            warnings += list(parsed.warnings)
+        # the File > Import window shows these; the Tcl shell has no dialog
+        if getattr(parsed, 'serialization_warning', None):
+            warnings.append(parsed.serialization_warning)
+        missing = set(getattr(parsed, 'missing_opening_defaults', ())) & {'mask', 'paste'}
+        if kind == 'diptrace' and getattr(parsed, 'opening_defaults', None) is None and missing:
+            warnings.append(_('The board does not store its solder-mask swell or paste-mask shrink (inherited '
+                              'DipTrace export settings). The mask and paste openings are not imported; '
+                              'File > Import asks for the values.'))
+        for warning in dict.fromkeys(warnings):
+            self.inform.emit('[WARNING_NOTCL] %s' % warning)
+        if list_only:
+            return self._pcb_layer_listing(parsed)
         layer_defaults, drill_defaults = self._pcb_layer_choices(parsed)
         if layers is None:
             selected_layers = [key for key, checked in layer_defaults.items() if checked]
@@ -853,11 +933,15 @@ class appIO(QtCore.QObject):
                 elif wanted in drill_defaults:
                     selected_drills.append(wanted)
                 else:
-                    available = [str(key) for key in layer_defaults] + list(drill_defaults)
-                    raise ValueError(_('Unknown layer "%s". Available: %s') % (wanted, ', '.join(available)))
+                    available = [self._pcb_layer_text(key, parsed.layers[key], True)
+                                 if parsed.layers[key]['name'] not in (None, '', key) else str(key)
+                                 for key in layer_defaults] + list(drill_defaults)
+                    raise ValueError(_('Unknown layer "%s". Available: %s. Run import_board with -list to see '
+                                       'the names and the default state of the layers.') %
+                                     (wanted, ', '.join(available)))
         if not (selected_layers or selected_drills):
             raise ValueError(_('The board has no layer to import.'))
-        if self.import_pcbdoc_objects(filename, parsed, selected_layers, selected_drills,
+        if self.import_pcbdoc_objects(filename, parsed, selected_layers, selected_drills, firmware,
                                       plot=False, outname=outname) == 'fail':
             raise ValueError(_('Import failed.'))
 
@@ -921,7 +1005,7 @@ class appIO(QtCore.QObject):
                         identified = kind == 'gerber' and (extension in (
                             'GTL', 'GBL', 'GKO', 'GTS', 'GBS', 'GTP', 'GBP', 'GTO', 'GBO') or
                             (extension.startswith('G') and extension[1:].isdigit()))
-                        name = '%s%s%s' % (parsed.name, '.' if identified else '_',
+                        name = '%s%s%s' % (outname or parsed.name, '.' if identified else '_',
                                           extension if identified else label)
                         if identified:
                             source_extension = '.' + extension
@@ -953,7 +1037,8 @@ class appIO(QtCore.QObject):
                         if not obj.source_file or obj.source_file == 'fail' or app.abort_flag:
                             return 'fail'
 
-                    result = self.app.app_obj.new_object(kind, name, initialize, plot=proteus, autoselected=False)
+                    result = self.app.app_obj.new_object(kind, name, initialize, plot=proteus and plot,
+                                                         autoselected=False)
                     if result is None or result == 'fail':
                         failed = True
                         break
@@ -969,7 +1054,7 @@ class appIO(QtCore.QObject):
                     obj.source_file = '<pre>%s</pre>' % html.escape(source)
                     obj.document_type = 'html'  # a plain text document shows the proportional font
 
-                name = '%s_%s' % (parsed.name, path.replace('\\', '/').rsplit('/', 1)[-1])
+                name = '%s_%s' % (outname or parsed.name, path.replace('\\', '/').rsplit('/', 1)[-1])
                 result = self.app.app_obj.new_object('document', name, init_document, plot=False,
                                                      autoselected=False)
                 if result is None or result == 'fail':
