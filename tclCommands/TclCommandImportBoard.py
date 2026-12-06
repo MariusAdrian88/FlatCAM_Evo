@@ -31,12 +31,13 @@ class TclCommandImportBoard(TclCommandSignaled):
         'main': "Import a PCB design file as Gerber (layers) and Excellon (drill groups) objects. "
                 "It uses the same code as File > Import, but it shows no dialog and does not plot.",
         'args': collections.OrderedDict([
-            ('filename', 'Path of the board file. Required.\n'
+            ('filename', 'Path of the board file or LibrePCB project folder. Required.\n'
                          'WARNING: no spaces are allowed. If unsure enclose the entire path with quotes.'),
             ('type', 'Format of the file. Default: auto (by file extension and content). Values: auto, pcbdoc, '
                      'cspcbdoc, proteus, kicad_pcb, sprint_lay6, eagle_brd, allegro_brd, diptrace, target3001, '
-                     'geda_pcb, pads, odb, ipc2581, easyeda_pro. Use odb and ipc2581 with the type: their file '
-                     'names do not tell the format.'),
+                     'geda_pcb, pads, odb, ipc2581, easyeda_pro, librepcb. Use odb and ipc2581 with the type: their '
+                     'file names do not tell the format. Native LibrePCB project folders and board.lp contents '
+                     'are detected automatically; board.lp needs its containing project library.'),
             ('layers', 'Comma separated list of layer names and drill group names to import. '
                        'Default: the layers that the File > Import window selects at first.'),
             ('outname', 'Prefix of the names of the new objects. Default: the name of the file.'),
@@ -47,6 +48,9 @@ class TclCommandImportBoard(TclCommandSignaled):
         ]),
         'examples': ['import_board D:\\my_board.pcb -list',
                      'import_board D:\\my_board.kicad_pcb',
+                     'import_board D:\\my_board.lpp -list',
+                     'import_board D:\\my_project_folder -type librepcb -list',
+                     'import_board D:\\my_board.lpp -layers top_cu,bot_cu,brd_outlines -outname my_board',
                      'import_board D:\\my_board.pcb -type geda_pcb -layers "component,solder,PTH" -outname my_board']
     }
 

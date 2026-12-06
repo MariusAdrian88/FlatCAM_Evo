@@ -186,6 +186,12 @@ class appIO(QtCore.QObject):
             'ext': ('.epro', '.epro2', '.epcb', '.epru'),
             'filter': 'EasyEDA Pro Project (*.epro *.epro2 *.epcb *.epru *.zip);;All Files (*.*)',
             'log': 'EasyEDA Pro PCB', 'name_first': False},
+        # A .lpp file names its project folder and a .lppz is the zipped project. The parser also reads a board.lp
+        # file or an unzipped project folder; native contents identify these in the shared open dispatcher.
+        'librepcb': {
+            'ext': ('.lpp', '.lppz'),
+            'filter': 'LibrePCB Project (*.lpp *.lppz *.lp);;All Files (*.*)',
+            'log': 'LibrePCB', 'name_first': False},
         # gEDA pcb saves as '.pcb', like PADS: the content of a .pcb file decides which parser reads it.
         'geda_pcb': {
             'ext': '.pcb', 'filter': 'gEDA PCB (*.pcb *.PCB)',
@@ -231,6 +237,8 @@ class appIO(QtCore.QObject):
             return _('Import IPC-2581 Board')
         if kind == 'easyeda_pro':
             return _('Import EasyEDA Pro PCB')
+        if kind == 'librepcb':
+            return _('Import LibrePCB Project')
         if kind == 'cspcbdoc':
             return _('Import CircuitStudio / CircuitMaker PCB')
         return _('Import Altium PCB')
@@ -248,6 +256,12 @@ class appIO(QtCore.QObject):
         if isinstance(source_kind, str) and source_kind in appIO.PCB_FORMATS:
             return source_kind
         name = str(filename).lower()
+        if os.path.isdir(filename) or name.endswith('.lp'):
+            from appParsers.ParseLibrePCB import librepcb_source
+            if librepcb_source(filename):
+                return 'librepcb'
+            raise ValueError(_('Not a LibrePCB project folder or board: %s. Select the project folder, '
+                               'its root .lpp file or a complete .lppz.') % filename)
         if name.endswith('.pcb'):
             return appIO._pcb_pcb_source_kind(filename)
         for kind, pcb_format in appIO.PCB_FORMATS.items():
@@ -367,9 +381,20 @@ class appIO(QtCore.QObject):
             return
         if name is None:
             pcb_format = self.PCB_FORMATS[kind]
-            name, _filter = QtWidgets.QFileDialog.getOpenFileName(
-                parent=self.app.ui, caption=self._pcb_title(kind),
-                directory=self.app.get_last_folder(), filter=pcb_format['filter'])
+            source = _('Project file')
+            if kind == 'librepcb':
+                source, accepted = QtWidgets.QInputDialog.getItem(
+                    self.app.ui, self._pcb_title(kind), _('Select source:'),
+                    [_('Project file'), _('Project folder')], 0, False)
+                if not accepted:
+                    return
+            if source == _('Project folder'):
+                name = QtWidgets.QFileDialog.getExistingDirectory(
+                    self.app.ui, _('Select LibrePCB project folder'), self.app.get_last_folder())
+            else:
+                name, _filter = QtWidgets.QFileDialog.getOpenFileName(
+                    parent=self.app.ui, caption=self._pcb_title(kind),
+                    directory=self.app.get_last_folder(), filter=pcb_format['filter'])
             # the picker is modal: another import can start while it is open
             if name and self._pcb_busy():
                 self.app.projects.inform_busy()
@@ -489,6 +514,9 @@ class appIO(QtCore.QObject):
     def on_file_import_easyeda_pro(self, name=None):
         self._import_pcb_file('easyeda_pro', name, self.parse_easyeda_pro)
 
+    def on_file_import_librepcb(self, name=None):
+        self._import_pcb_file('librepcb', name, self.parse_librepcb)
+
     def _parse_pcb_file(self, kind, filename, make_parser, request, parse_kwargs=None):
         """
         The worker task of a board import. Each call ends with exactly 1 signal that carries the request id:
@@ -554,6 +582,9 @@ class appIO(QtCore.QObject):
         if kind == 'easyeda_pro':
             from appParsers.ParseEasyEDAPro import EasyEDAProParser
             return EasyEDAProParser(app=app)
+        if kind == 'librepcb':
+            from appParsers.ParseLibrePCB import LibrePCBParser
+            return LibrePCBParser(app=app)
         raise ValueError(kind)
 
     def parse_pcbdoc(self, filename, *, request=None):
@@ -599,6 +630,11 @@ class appIO(QtCore.QObject):
         return self._parse_pcb_file(
             'easyeda_pro', filename, lambda: self._pcb_parser('easyeda_pro'), request, {'pcb': pcb})
 
+    def parse_librepcb(self, filename, pcb=None, *, request=None):
+        # pcb None: a project with more than 1 board gives a metadata result, and the app asks for the board
+        return self._parse_pcb_file(
+            'librepcb', filename, lambda: self._pcb_parser('librepcb'), request, {'pcb': pcb})
+
     @QtCore.pyqtSlot(str, object, object)
     def on_pcbdoc_parsed(self, filename, parsed, request=None):
         # request None: a direct call for one board of a Proteus project (the token is already transferred)
@@ -634,7 +670,7 @@ class appIO(QtCore.QObject):
             self.worker_task.emit({'fcn': functools.partial(self.parse_odb, request=request),
                                    'params': [filename, step]})
             return
-        if kind == 'easyeda_pro' and getattr(parsed, 'pcb', None) is None:
+        if kind in ('easyeda_pro', 'librepcb') and getattr(parsed, 'pcb', None) is None:
             pcbs = list(getattr(parsed, 'pcbs', []))
             if not pcbs:
                 self._release_pcb_request(request)
@@ -647,7 +683,8 @@ class appIO(QtCore.QObject):
                 self._release_pcb_request(request)
                 return
             # the same request continues: the geometry parse of the chosen PCB, then the layer dialog
-            self.worker_task.emit({'fcn': functools.partial(self.parse_easyeda_pro, request=request),
+            reparse = self.parse_librepcb if kind == 'librepcb' else self.parse_easyeda_pro
+            self.worker_task.emit({'fcn': functools.partial(reparse, request=request),
                                    'params': [filename, pcb]})
             return
         if kind == 'diptrace' and getattr(parsed, 'opening_defaults', None) is None:
@@ -724,7 +761,7 @@ class appIO(QtCore.QObject):
         if kind == 'odb':
             # to change the step, the user cancels and imports again
             add(QtWidgets.QLabel('%s: %s' % (_('Step'), parsed.step)))
-        elif kind == 'easyeda_pro' and len(getattr(parsed, 'pcbs', ())) > 1:
+        elif kind in ('easyeda_pro', 'librepcb') and len(getattr(parsed, 'pcbs', ())) > 1:
             add(QtWidgets.QLabel('%s: %s' % (_('PCB'), parsed.pcb)))
         add(QtWidgets.QLabel(_('Select layers and drill groups to import:')))
         scroll = QtWidgets.QScrollArea(dialog)
@@ -751,7 +788,7 @@ class appIO(QtCore.QObject):
         if kind == 'proteus' and self._proteus_import is not None:
             warnings = self._proteus_import['warnings'] + warnings
         if warnings:
-            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro', 'target3001'):
+            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro', 'librepcb', 'target3001'):
                 warning = QtWidgets.QPlainTextEdit('\n'.join(dict.fromkeys(warnings)))
                 warning.setReadOnly(True)
                 warning.setMaximumHeight(160)
@@ -880,8 +917,10 @@ class appIO(QtCore.QObject):
         list_only: make no object, return the text of _pcb_layer_listing().
         Raises ValueError with a message for the user.
         """
-        if not os.path.isfile(str(filename)):
+        if not os.path.exists(str(filename)):
             raise ValueError(_('File not found: %s') % filename)
+        if os.path.isdir(filename) and kind not in (None, 'auto', 'librepcb'):
+            raise ValueError(_('A project folder requires -type librepcb: %s') % filename)
         if kind in (None, 'auto'):
             kind = self._pcb_source_kind(filename)
             if kind == 'pcbdoc' and not str(filename).lower().endswith('.pcbdoc'):
@@ -894,7 +933,7 @@ class appIO(QtCore.QObject):
             parsed = self._pcb_parser(kind).parse_file(filename)
             if kind == 'odb' and getattr(parsed, 'step', None) is None:
                 parsed = self._pcb_parser(kind).parse_file(filename, step=getattr(parsed, 'default_step', None))
-            elif kind == 'easyeda_pro' and getattr(parsed, 'pcb', None) is None:
+            elif kind in ('easyeda_pro', 'librepcb') and getattr(parsed, 'pcb', None) is None:
                 parsed = self._pcb_parser(kind).parse_file(filename, pcb=getattr(parsed, 'default_pcb', None))
         except Exception as error:
             raise ValueError(str(error) or _('The board file cannot be read.')) from error

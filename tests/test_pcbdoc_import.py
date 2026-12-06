@@ -797,3 +797,150 @@ class TestPcbDocImport(unittest.TestCase):
         with patch.object(self.io, 'pcbdoc_parsed') as signal:
             job['fcn'](*job['params'])
         self.assertEqual(signal.emit.call_args.args[1].source_kind, 'geda_pcb')
+
+
+@pytest.mark.boards
+@pytest.mark.parametrize('folder', [False, True])
+def test_librepcb_menu_import_uses_the_shared_layer_dialog_and_warning_area(tmp_path, folder):
+    from appGUI.WelcomeDialog import welcome_entries
+    from tests.helpers_objects import pcb_import_stub, run_pcb_import
+    from tests.test_librepcb_parser import (
+        _board, _device, _hole, _new_uuid, _outline_rect, _package, _pad, _stroke_text, _write_project)
+
+    smt = _pad(_new_uuid(), 'top', 'roundrect', 0.0, 0.0, 0.0, 12.0, 10.0)
+    tht = _pad(_new_uuid(), 'top', 'roundrect', 10.0, 0.0, 0.0, 2.0, 2.0,
+               holes=[_hole(_new_uuid(), 1.0)], radius=0.0)
+    package = _package([smt, tht])
+    device = _device('U1', package['uuid'])
+    board = _board('Main',
+                   devices=['(device %s (lib_device %s) (lib_footprint %s)'
+                            ' (position 0 0) (rotation 0) (flip false))' %
+                            (_new_uuid(), device['uuid'], package['footprint'])],
+                   stroke_texts=[_stroke_text('top_legend')])
+    root = _write_project(tmp_path, [board], devices=[device], packages=[package])
+    font = root / 'resources' / 'fontobene'
+    font.mkdir(parents=True)
+    (font / 'newstroke.bene').write_text(
+        'format=FontoBene\nformat_version=1.0.0\n---\n[0058]\n0,0;6,9\n6,0;0,9\n', encoding='utf-8')
+    filename = str(root if folder else root / 'MyProject.lpp')
+    prefix = root.name if folder else 'MyProject'
+
+    app, io_handler, objects = pcb_import_stub()
+    entries = {entry['key']: entry for _title, items in welcome_entries(app) for entry in items}
+    assert 'librepcb' in entries
+    seen = {}
+
+    def choose(dialog):
+        for box in dialog.findChildren(QtWidgets.QCheckBox):
+            if 'top_legend' in box.text():
+                box.setChecked(True)
+        seen['checked'] = [box.text() for box in dialog.findChildren(QtWidgets.QCheckBox) if box.isChecked()]
+        seen['warnings'] = [box.toPlainText() for box in dialog.findChildren(QtWidgets.QPlainTextEdit)]
+
+    shown, parsed = run_pcb_import(app, io_handler, 'librepcb', filename, choose)
+    assert shown
+    assert parsed.source_kind == 'librepcb'
+    assert parsed.pcb == 'Main'
+    assert seen['warnings']
+    assert 'no closed board outline' in seen['warnings'][0].lower()
+    names = {name for _kind, name, _obj in objects}
+    assert prefix + '_top_legend' in names
+    assert unary_union(parsed.layers['top_legend']['solid_geometry']).area > 0
+    assert prefix + '_top_cu' in names
+    assert any(kind == 'excellon' and name.startswith(prefix + '_') for kind, name, _obj in objects)
+    copper = next(obj for kind, name, obj in objects if name == prefix + '_top_cu')
+    assert unary_union(copper.solid_geometry).area > 100.0
+    app.file_opened.emit.assert_called_once_with('librepcb', filename)
+
+
+@pytest.mark.boards
+def test_librepcb_two_board_choice_keeps_the_request_and_cancel_makes_no_object(tmp_path):
+    from tests.helpers_objects import pcb_import_stub, run_pcb_import
+    from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+
+    (tmp_path / 'lp').mkdir()
+    root = _write_project(tmp_path / 'lp',
+                          [_board('First', polygons=[_outline_rect(0, 0, 10, 10)]),
+                           _board('Second', polygons=[_outline_rect(0, 0, 20, 10)])])
+    project = str(root / 'MyProject.lpp')
+    app, io_handler, objects = pcb_import_stub()
+    seen = []
+
+    def choose(dialog):
+        seen.extend(label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+
+    with patch.object(QtWidgets.QInputDialog, 'getItem', return_value=('Second', True)) as ask:
+        shown, parsed = run_pcb_import(app, io_handler, 'librepcb', project, choose)
+    assert shown
+    assert ask.call_args.args[3] == ['First', 'Second']
+    assert parsed.pcb == 'Second'
+    assert 'PCB: Second' in seen
+    assert [kind for kind, _name, _obj in objects] == ['gerber']
+    board = objects[0][2]
+    assert objects[0][1] == 'MyProject_brd_outlines'
+    assert unary_union(board.solid_geometry).bounds[2] == pytest.approx(20.0, abs=0.01)
+    app.file_opened.emit.assert_called_once_with('librepcb', project)
+
+    app, io_handler, objects = pcb_import_stub()
+    with patch.object(QtWidgets.QInputDialog, 'getItem', return_value=('Second', False)):
+        run_pcb_import(app, io_handler, 'librepcb', project, lambda dialog: None)
+    assert objects == []
+    assert io_handler._pcb_request is None
+
+    # Cancelling either the source choice or the folder picker starts no request.
+    for source, accepted in [('Project folder', False), ('Project folder', True)]:
+        app, io_handler, objects = pcb_import_stub()
+        with patch.object(QtWidgets.QInputDialog, 'getItem', return_value=(source, accepted)), \
+                patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', return_value=''):
+            io_handler.on_file_import_librepcb()
+        assert objects == [] and io_handler._pcb_request is None
+        app.worker_task.emit.assert_not_called()
+
+
+@pytest.mark.boards
+@pytest.mark.parametrize('units,scale', [('MM', 1.0), ('IN', 1 / 25.4)])
+@pytest.mark.parametrize('archived', [False, True])
+def test_real_librepcb_import_creates_all_copper_and_drills(tmp_path, units, scale, archived):
+    import zipfile
+    from tests.helpers_objects import pcb_import_stub, run_pcb_import
+    from tests.test_librepcb_parser import real_project_path
+
+    project = real_project_path()
+    if archived:
+        filename = tmp_path / 'Real.lppz'
+        with zipfile.ZipFile(filename, 'w') as package:
+            for path in project.parent.rglob('*'):
+                if path.is_file():
+                    package.write(path, path.relative_to(project.parent).as_posix())
+    else:
+        filename = project
+    app, io_handler, objects = pcb_import_stub()
+    app.app_units = units
+    shown, parsed = run_pcb_import(app, io_handler, 'librepcb', str(filename), lambda dialog: None)
+    assert shown and len(parsed.copper_layers) == 12
+    for layer in parsed.copper_layers:
+        obj = next(obj for kind, name, obj in objects if kind == 'gerber' and name.endswith('_' + layer))
+        expected = unary_union(parsed.layers[layer]['solid_geometry'])
+        assert unary_union(obj.solid_geometry).area == pytest.approx(expected.area * scale ** 2)
+    outline = next(obj for kind, name, obj in objects if name.endswith('_brd_outlines'))
+    assert unary_union(outline.solid_geometry).bounds[2] == pytest.approx(60 * scale, abs=0.01)
+    holes = [point for kind, _name, obj in objects if kind == 'excellon'
+             for tool in obj.tools.values() for point in tool['drills']]
+    assert any(point.distance(Point(12.7 * scale, 1.905 * scale)) < 1e-6 for point in holes)
+
+
+@pytest.mark.boards
+def test_librepcb_missing_neighbours_creates_no_objects(tmp_path):
+    from tests.helpers_objects import pcb_import_stub
+
+    project = tmp_path / 'Missing.lpp'
+    project.write_text('', encoding='utf-8')
+    app, io_handler, objects = pcb_import_stub()
+    io_handler.on_file_import_librepcb(str(project))
+    job = app.worker_task.emit.call_args.args[0]
+    assert job['fcn'](*job['params']) == 'fail'
+    QtWidgets.QApplication.processEvents()
+    assert not objects
+    assert any('boards/boards.lp' in str(call) and '.lpp' in str(call)
+               for call in app.inform.emit.call_args_list)
+    assert io_handler._pcb_request is None

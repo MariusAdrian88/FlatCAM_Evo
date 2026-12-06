@@ -66,6 +66,7 @@ class AppSignalConnector(QtCore.QObject):
         self.ui.menufileimportgeda.triggered.connect(lambda: self.app.f_handlers.on_file_import_geda_pcb())
         self.ui.menufileimportpads.triggered.connect(lambda: self.app.f_handlers.on_file_import_pads())
         self.ui.menufileimporteasyedapro.triggered.connect(lambda: self.app.f_handlers.on_file_import_easyeda_pro())
+        self.ui.menufileimportlibrepcb.triggered.connect(lambda: self.app.f_handlers.on_file_import_librepcb())
         self.ui.menufileimportodb.triggered.connect(lambda: self.app.f_handlers.on_file_import_odb())
         self.ui.menufileimportipc2581.triggered.connect(lambda: self.app.f_handlers.on_file_import_ipc2581())
         self.ui.menufileexportsvg.triggered.connect(self.app.f_handlers.on_file_export_svg)

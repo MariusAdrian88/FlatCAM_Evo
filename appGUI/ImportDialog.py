@@ -124,6 +124,15 @@ def import_entries(app):
                    'Imports tracks, pads, vias, stored pour fills, drilling, outlines and mask/paste openings. '
                    'Text is skipped. Unsupported copper stops the import.'),
          'run': lambda: handlers.on_file_import_easyeda_pro()},
+        {'key': 'librepcb', 'title': _('LibrePCB Project'), 'ext': '.lpp .lppz .lp',
+         'text': _('Reads a native LibrePCB root project (.lpp) with its neighbouring project files, '
+                   'or a self-contained zipped project (.lppz). '
+                   'If the project has more than one board, the import asks which board to use. '
+                   'Imports the copper and technical layers and the drill groups. '
+                   'Copper lettering uses the embedded project font. Technical text is not imported. '
+                   'An explicitly selected board.lp needs its complete project '
+                   'library; otherwise the import stops with an error.'),
+         'run': lambda: handlers.on_file_import_librepcb()},
         {'key': 'odb', 'title': _('ODB++ Job'), 'ext': '.tgz .zip',
          'text': _('Reads an ODB++ job: a .tgz, .tar or .zip archive, or the matrix file of an unpacked job. '
                    'Imports the graphic layers, the drill layers and the board profile of one step.'),

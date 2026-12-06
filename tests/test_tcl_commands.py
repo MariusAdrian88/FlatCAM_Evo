@@ -1451,3 +1451,115 @@ def test_tcl_import_board_routes_by_content_filters_layers_and_reports_errors(ap
         # DipTrace: the mask and paste openings need values that File > Import asks for; Tcl says they are skipped
         run('diptrace/DAP42v2.dip')
         assert informed('mask') and informed('paste')
+
+
+@pytest.mark.boards
+def test_tcl_import_board_reads_a_librepcb_project_and_lists_its_native_layers(tmp_path):
+    from appHandlers.appIO import appIO
+    from tclCommands.TclCommandImportBoard import TclCommandImportBoard
+    from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+
+    (tmp_path / 'lp').mkdir()
+    root = _write_project(tmp_path / 'lp', [_board('Main', polygons=[_outline_rect(0, 0, 30, 20)])])
+    project = str(root / 'MyProject.lpp')
+    app = SimpleNamespace(log=Mock(), inform=Mock(), abort_flag=False, app_units='MM', worker_task=Mock(),
+                          projects=SimpleNamespace(is_busy=lambda: False), file_opened=Mock(), shell=Mock(),
+                          proc_container=MagicMock(), options={}, new_project_signal=Mock())
+    io = appIO(app)
+    app.f_handlers = io
+    io.export_gerber = Mock(return_value='G04*\nM02*\n')
+    io.export_excellon = Mock(return_value='M48\nM30\n')
+    made = []
+
+    def new_object(kind, name, initialize, **kwargs):
+        obj = SimpleNamespace(obj_options={}, create_geometry=Mock())
+        assert initialize(obj, app) != 'fail'
+        made.append((kind, name, obj))
+        return obj
+
+    app.app_obj = SimpleNamespace(new_object=Mock(side_effect=new_object))
+    cmd = TclCommandImportBoard(app)
+
+    # automatic .lpp, -list: the native layers, no object
+    listing = cmd.execute(*cmd.check_args((project, '-list')))
+    lines = listing.splitlines()
+    assert not made and lines[0] == 'id\tname\tkind\tdefault'
+    assert any(line.startswith('brd_outlines\t') and line.endswith('gerber\ton') for line in lines[1:])
+    for options in [(), ('-type', 'librepcb')]:
+        assert cmd.execute(*cmd.check_args((str(root), *options, '-list'))).splitlines() == lines
+        assert not made
+        cmd.execute(*cmd.check_args((str(root), *options, '-layers', 'brd_outlines', '-outname', 'folder')))
+        assert [(kind, name) for kind, name, _obj in made] == [('gerber', 'folder_brd_outlines')]
+        assert unary_union(made[0][2].solid_geometry).bounds[3] == pytest.approx(20.0, abs=0.01)
+        made.clear()
+
+    # automatic .lppz: the zipped project reaches the same parser and lists its layers
+    import zipfile
+    archive = tmp_path / 'zipped.lppz'
+    with zipfile.ZipFile(archive, 'w') as zipped:
+        for member in root.rglob('*'):
+            if member.is_file():
+                zipped.write(member, member.relative_to(root).as_posix())
+    listing = cmd.execute(*cmd.check_args((str(archive), '-list')))
+    assert not made
+    assert any(line.startswith('brd_outlines\t') for line in listing.splitlines())
+
+    # explicit type, selected layer and -outname: only that layer, real geometry
+    cmd.execute(*cmd.check_args((project, '-type', 'librepcb', '-layers', 'brd_outlines', '-outname', 'lp')))
+    assert [(kind, name) for kind, name, _obj in made] == [('gerber', 'lp_brd_outlines')]
+    assert unary_union(made[0][2].solid_geometry).bounds[3] == pytest.approx(20.0, abs=0.01)
+
+    # Native board.lp contents select LibrePCB and its nearest containing project library.
+    from tests.test_librepcb_parser import _device, _hole, _new_uuid, _package, _pad
+    pad = _pad(_new_uuid(), 'top', 'roundrect', 0.0, 0.0, 0.0, 2.0, 2.0,
+               holes=[_hole(_new_uuid(), 1.0)], radius=0.0)
+    package = _package([pad])
+    device = _device('J1', package['uuid'])
+    standalone = _board('BoardFile',
+                        devices=['(device %s (lib_device %s) (lib_footprint %s)'
+                                 ' (position 0 0) (rotation 0) (flip false))' %
+                                 (_new_uuid(), device['uuid'], package['footprint'])],
+                        polygons=[_outline_rect(-5.0, -5.0, 5.0, 5.0)])
+    standalone_root = _write_project(tmp_path / 'standalone', [standalone],
+                                     devices=[device], packages=[package])
+    fixture = str(standalone_root / 'boards' / standalone['dir'] / 'board.lp')
+    made.clear()
+    listing = cmd.execute(*cmd.check_args((fixture, '-list')))
+    assert not made
+    assert any(line.startswith('top_cu\t') for line in listing.splitlines())
+    assert any(line.startswith('PTH\t') and line.endswith('excellon\ton') for line in listing.splitlines())
+
+    # an unknown layer is a Tcl error and makes no object
+    made.clear()
+    with pytest.raises(ValueError, match='Unknown layer "nope".*'):
+        cmd.execute(*cmd.check_args((project, '-layers', 'nope')))
+    assert not made
+
+    # The actual twelve-layer project uses embedded lettering and project libraries.
+    from tests.test_librepcb_parser import real_project_path
+    real_path = real_project_path()
+    real = str(real_path)
+    real_archive = tmp_path / 'Real.lppz'
+    with zipfile.ZipFile(real_archive, 'w') as zipped:
+        for member in real_path.parent.rglob('*'):
+            if member.is_file():
+                zipped.write(member, member.relative_to(real_path.parent).as_posix())
+    listing = cmd.execute(*cmd.check_args((real, '-list')))
+    assert sum(line.split('\t')[0] in ['top_cu', 'bot_cu'] + ['in%d_cu' % i for i in range(1, 11)]
+               for line in listing.splitlines()) == 12
+    for filename in (real, str(real_archive)):
+        for units, scale in [('MM', 1), ('IN', 1 / 25.4)]:
+            app.app_units = units
+            made.clear()
+            cmd.execute(*cmd.check_args((filename, '-layers', 'in10_cu,PTH,NPTH', '-outname', 'real')))
+            copper = next(obj for kind, name, obj in made if name == 'real_in10_cu')
+            assert unary_union(copper.solid_geometry).bounds[2] > 50 * scale
+            assert unary_union(copper.solid_geometry).area == pytest.approx(12.068607 * scale ** 2, rel=1e-6)
+            assert len(made) == 3
+
+    made.clear()
+    missing = tmp_path / 'Missing.lpp'
+    missing.write_text('', encoding='utf-8')
+    with pytest.raises(ValueError, match='boards/boards.lp'):
+        cmd.execute(*cmd.check_args((str(missing),)))
+    assert not made

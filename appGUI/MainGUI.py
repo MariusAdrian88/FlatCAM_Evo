@@ -359,6 +359,10 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('EasyEDA Pro PCB (.epro, .epro2, .epcb)'), self)
         self.menufileimport.addAction(self.menufileimporteasyedapro)
+        self.menufileimportlibrepcb = QtGui.QAction(
+            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            '%s...' % _('LibrePCB Project (.lpp, .lppz)'), self)
+        self.menufileimport.addAction(self.menufileimportlibrepcb)
         self.menufileimportodb = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('ODB++ Job (.tgz, .zip, folder)'), self)

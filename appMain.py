@@ -1871,6 +1871,11 @@ class App(QtCore.QObject):
     def _open_startup_items(self, items, silent, on_done):
         items = list(items)
         while items:
+            if isinstance(self.f_handlers, appIO) and self.f_handlers._pcb_busy():
+                # Board imports open an asynchronous layer dialog. Keep the remaining
+                # files in this request until that import finishes or is cancelled.
+                QtCore.QTimer.singleShot(500, lambda: self._open_startup_items(items, silent, on_done))
+                return
             argument = items.pop(0)
             if self._open_startup_item(argument, silent):
                 # a project loads: the next item waits for it, the objects after it go into that project
@@ -1914,6 +1919,12 @@ class App(QtCore.QObject):
         # in the path, 'top.tcl.gtl' (a Gerber for Windows) or a file in a folder 'board.tcl' was run as a Tcl script
         arg_ext = os.path.splitext(argument)[1].lower()
         arg_word = argument.strip().lower()
+        if os.path.isdir(argument):
+            try:
+                self._open_import_item(argument, '', silent)
+            except Exception as error:
+                self._report_open_failure(argument, _("Could not open the project folder."), error, silent)
+            return False
         if arg_ext == '.flatprj':
             try:
                 project_name = str(argument)
@@ -2003,7 +2014,7 @@ class App(QtCore.QObject):
 
     def _open_import_item(self, argument, ext, silent):
         """SVG, DXF and PDF files (a drop on the window): imported as Geometry. A board file: as in File -> Import."""
-        if ext in BOARD_IMPORT_EXTENSIONS:
+        if ext in BOARD_IMPORT_EXTENSIONS or ext == 'lp' or os.path.isdir(argument):
             # one routing with File -> Import: the extension, and for a shared one (.brd, .pcb) the content, decide.
             # ODB++ and IPC-2581 have no extension of their own (.zip, .tgz, .xml): only their menu entries open them.
             f = self.f_handlers
@@ -2013,7 +2024,8 @@ class App(QtCore.QObject):
                 'sprint_lay6': f.on_file_import_sprint_layout, 'eagle_brd': f.on_file_import_eagle_brd,
                 'allegro_brd': f.on_file_import_allegro_brd, 'diptrace': f.on_file_import_diptrace,
                 'target3001': f.on_file_import_target3001, 'geda_pcb': f.on_file_import_geda_pcb,
-                'pads': f.on_file_import_pads, 'easyeda_pro': f.on_file_import_easyeda_pro}
+                'pads': f.on_file_import_pads, 'easyeda_pro': f.on_file_import_easyeda_pro,
+                'librepcb': f.on_file_import_librepcb}
             board_importers[appIO._pcb_source_kind(argument)](name=argument)
             return
         reg = self.regFK
@@ -4446,6 +4458,7 @@ class App(QtCore.QObject):
             "odb": self.resource_location + "/flatcam_icon16.png",
             "ipc2581": self.resource_location + "/flatcam_icon16.png",
             "easyeda_pro": self.resource_location + "/flatcam_icon16.png",
+            "librepcb": self.resource_location + "/flatcam_icon16.png",
             "excellon": self.resource_location + "/drill16.png",
             'geometry': self.resource_location + "/geometry16.png",
             "cncjob": self.resource_location + "/cnc16.png",
@@ -4484,6 +4497,7 @@ class App(QtCore.QObject):
             'odb': self.f_handlers.on_file_import_odb,
             'ipc2581': self.f_handlers.on_file_import_ipc2581,
             'easyeda_pro': self.f_handlers.on_file_import_easyeda_pro,
+            'librepcb': self.f_handlers.on_file_import_librepcb,
             'gerber': lambda fname: self.worker_task.emit({
                 'fcn': self.f_handlers.open_gerber,
                 'params': [fname]

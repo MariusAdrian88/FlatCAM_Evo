@@ -60,76 +60,54 @@ class PlotTabWithDragDrop(QtWidgets.QWidget):
         self.setAcceptDrops(True)
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls:
+        if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls:
+        if event.mimeData().hasUrls():
             event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls:
+        import os
+        from appMain import BOARD_IMPORT_EXTENSIONS
+        from appParsers.ParseLibrePCB import librepcb_source
+
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+        reg = self.app.regFK
+        extensions = set(BOARD_IMPORT_EXTENSIONS)
+        for names in (reg.grb_list, reg.exc_list, reg.gcode_list, reg.svg_list,
+                      reg.dxf_list, reg.pdf_list, reg.prj_list, reg.conf_list):
+            extensions.update(names)
+        paths, seen = [], set()
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            filename = url.toLocalFile()
+            key = os.path.normcase(os.path.abspath(filename))
+            if not filename or key in seen:
+                continue
+            seen.add(key)
+            extension = os.path.splitext(filename)[1].lower().lstrip('.')
+            if os.path.isdir(filename) or extension == 'lp':
+                if not librepcb_source(filename):
+                    self.app.inform.emit('[WARNING_NOTCL] %s' %
+                                         _('Not a LibrePCB project folder or board: %s') % filename)
+                    continue
+            elif extension not in extensions:
+                continue
+            paths.append(filename)
+        if paths:
+            # The common dispatcher preserves request order, waits for project loads,
+            # and retains the SVG/DXF/PDF Geometry import handlers.
+            self.app.open_files_request(paths)
             event.setDropAction(QtCore.Qt.DropAction.CopyAction)
             event.accept()
-            for url in event.mimeData().urls():
-                filename = str(url.toLocalFile())
-
-                if filename == "":
-                    self.app.inform.emit("Cancelled.")
-                else:
-                    extension = filename.lower().rpartition('.')[-1]
-                    # an extension of both Excellon and G-code files ('tap') opens once: the content decides as what
-                    is_excellon = extension in self.app.regFK.exc_list
-                    is_gcode = extension in self.app.regFK.gcode_list
-                    if is_excellon and is_gcode:
-                        is_excellon = starts_like_excellon(filename)
-                        is_gcode = not is_excellon
-
-                    if extension in self.app.regFK.grb_list:
-                        self.app.worker_task.emit({'fcn': self.app.f_handlers.open_gerber,
-                                                   'params': [filename]})
-                    else:
-                        event.ignore()
-
-                    if is_excellon:
-                        self.app.worker_task.emit({'fcn': self.app.f_handlers.open_excellon,
-                                                   'params': [filename]})
-                    else:
-                        event.ignore()
-
-                    if is_gcode:
-                        self.app.worker_task.emit({'fcn': self.app.f_handlers.open_gcode,
-                                                   'params': [filename]})
-                    else:
-                        event.ignore()
-
-                    if extension in self.app.regFK.svg_list:
-                        object_type = 'geometry'
-                        self.app.worker_task.emit({'fcn': self.app.f_handlers.import_svg,
-                                                   'params': [filename, object_type, None]})
-
-                    if extension in self.app.regFK.dxf_list:
-                        object_type = 'geometry'
-                        self.app.worker_task.emit({'fcn': self.app.f_handlers.import_dxf,
-                                                   'params': [filename, object_type, None]})
-
-                    if extension in self.app.regFK.pdf_list:
-                        self.app.pdf_tool.periodic_check(1000)
-                        self.app.worker_task.emit({'fcn': self.app.pdf_tool.open_pdf,
-                                                   'params': [filename]})
-
-                    if extension in self.app.regFK.prj_list:
-                        # self.app.open_project() is not Thread Safe
-                        self.app.f_handlers.open_project(filename)
-
-                    if extension in self.app.regFK.conf_list:
-                        self.app.f_handlers.open_config_file(filename)
-                    else:
-                        event.ignore()
         else:
             event.ignore()
 

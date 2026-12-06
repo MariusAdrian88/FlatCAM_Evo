@@ -72,8 +72,134 @@ def make_app(answer=False, f_handlers=None):
     return app
 
 
+@pytest.mark.parametrize('filename', ['native board.lpp', 'native archive.LPPZ', 'project folder', 'wrapper'])
+def test_plot_drop_queues_native_project_once(qapp, tmp_path, filename):
+    from collections import deque
+    from PyQt6 import QtGui
+    from appGUI.GUIElements import PlotTabWithDragDrop
+
+    path = tmp_path / filename
+    if filename in ('project folder', 'wrapper'):
+        from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+        root = path / 'project' if filename == 'wrapper' else path
+        _write_project(root, [_board('Main', polygons=[_outline_rect(0, 0, 10, 10)])])
+    else:
+        path.write_bytes(b'')
+    unknown = tmp_path / 'unknown.bin'
+    unknown.write_bytes(b'')
+    gerber = tmp_path / 'top.gbr'
+    gerber.write_text('M02*', encoding='utf-8')
+    board = tmp_path / 'other.epcb'
+    board.write_text('x', encoding='utf-8')
+    designs = [tmp_path / ('drawing.' + ext) for ext in ('svg', 'dxf', 'pdf')]
+    for design in designs:
+        design.write_text('x', encoding='utf-8')
+    app = make_app()
+    app.qapp = qapp
+    app._open_requests = deque()
+    app._open_busy = True  # A previous project is still loading.
+    app._open_retry_pending = False
+    app._start_deferred_version_check = Mock()
+    app.worker_task = Mock()
+    app.pdf_tool = Mock()
+    app.regFK = SimpleNamespace(grb_list=['gbr'], exc_list=[], gcode_list=[], svg_list=['svg'],
+                                dxf_list=['dxf'], pdf_list=['pdf'], prj_list=[], conf_list=[])
+    for name in ('_drain_open_requests', '_open_request_done', 'on_startup_args'):
+        setattr(app, name, types.MethodType(getattr(appMain.App, name), app))
+    app.open_files_request = Mock(side_effect=lambda paths: appMain.App.open_files_request(app, paths))
+    widget = PlotTabWithDragDrop(app)
+    mime = QtCore.QMimeData()
+    paths = [path, board, gerber, *designs]
+    mime.setUrls([*(QtCore.QUrl.fromLocalFile(str(item)) for item in paths),
+                  QtCore.QUrl.fromLocalFile(str(path)),
+                  QtCore.QUrl('https://example.org/remote.lpp'), QtCore.QUrl.fromLocalFile(str(unknown))])
+    event = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.DropAction.CopyAction, mime,
+                            QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+    try:
+        widget.dropEvent(event)
+        assert event.isAccepted()
+        app.open_files_request.assert_called_once_with([item.as_posix() for item in paths])
+        app.f_handlers.on_file_import_librepcb.assert_not_called()
+        assert list(app._open_requests) == [[item.as_posix() for item in paths]]
+        app.worker_task.emit.assert_not_called()
+        app._open_request_done()
+        app.f_handlers.on_file_import_librepcb.assert_called_once_with(name=path.as_posix())
+        assert app.f_handlers.method_calls == [
+            call.on_file_import_librepcb(name=path.as_posix()),
+            call.on_file_import_easyeda_pro(name=board.as_posix()),
+            call.on_file_open_gerber(name=gerber.as_posix())]
+        assert app.worker_task.emit.call_args_list == [
+            call({'fcn': app.f_handlers.import_svg, 'params': [designs[0].as_posix(), 'geometry', None]}),
+            call({'fcn': app.f_handlers.import_dxf, 'params': [designs[1].as_posix(), 'geometry', None]}),
+            call({'fcn': app.pdf_tool.open_pdf, 'params': [designs[2].as_posix()]})]
+        app.f_handlers.open_project.assert_not_called()
+        assert not app._open_requests and not app._open_busy
+        mime.setUrls([QtCore.QUrl('https://example.org/remote.lpp'),
+                      QtCore.QUrl.fromLocalFile(str(unknown))])
+        unsupported = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.DropAction.CopyAction, mime,
+                                      QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+        widget.dropEvent(unsupported)
+        assert not unsupported.isAccepted()
+        assert app.open_files_request.call_count == 1
+        if filename == 'project folder':
+            from appGUI.MainGUI import MainGUI
+            app.f_handlers.reset_mock()
+            mime.setUrls([QtCore.QUrl.fromLocalFile(str(path))])
+            window_drop = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.DropAction.CopyAction, mime,
+                                          QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+            MainGUI.dropEvent(widget, window_drop)
+            assert window_drop.isAccepted()
+            app.f_handlers.on_file_import_librepcb.assert_called_once_with(name=path.as_posix())
+    finally:
+        widget.close()
+
+
 def run_args(app, args):
     appMain.App.on_startup_args(app, args)
+
+
+def test_mixed_board_drop_waits_for_each_real_import_dialog(qapp, tmp_path, monkeypatch):
+    from collections import deque
+    from PyQt6 import QtGui
+    from appGUI.GUIElements import PlotTabWithDragDrop
+    from tests.helpers_objects import pcb_import_stub
+    from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+
+    root = _write_project(tmp_path / 'folder', [_board('Main', polygons=[_outline_rect(0, 0, 10, 10)])])
+    app, io_handler, objects = pcb_import_stub()
+    app.ui.util_pref_form = make_app().ui.util_pref_form
+    app.qapp = qapp
+    app.regFK = SimpleNamespace(grb_list=[], exc_list=[], gcode_list=[], svg_list=[],
+                                dxf_list=[], pdf_list=[], prj_list=[], conf_list=[])
+    app._open_requests, app._open_busy, app._open_retry_pending = deque(), False, False
+    app._start_deferred_version_check = Mock()
+    for name in ('open_files_request', '_drain_open_requests', '_open_request_done', 'on_startup_args',
+                 '_open_startup_items', '_open_startup_item', '_open_import_item', '_report_open_failure'):
+        setattr(app, name, types.MethodType(getattr(appMain.App, name), app))
+    pending = []
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda _delay, callback: pending.append(callback))
+    widget = PlotTabWithDragDrop(app)
+    mime = QtCore.QMimeData()
+    paths = [root, root / 'MyProject.lpp']
+    mime.setUrls([QtCore.QUrl.fromLocalFile(str(path)) for path in paths])
+    event = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.DropAction.CopyAction, mime,
+                            QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+    try:
+        widget.dropEvent(event)
+        assert event.isAccepted()
+        assert [job.args[0]['params'] for job in app.worker_task.emit.call_args_list] == [[root.as_posix()]]
+        io_handler._pcb_dialog[1].reject()
+        assert pending  # The second source has not been rejected as busy or lost.
+        pending.pop(0)()
+        assert [job.args[0]['params'] for job in app.worker_task.emit.call_args_list] == [
+            [path.as_posix()] for path in paths]
+        app.projects.inform_busy.assert_not_called()
+        assert not objects
+    finally:
+        for dialog in app.ui.findChildren(QtWidgets.QDialog):
+            dialog.reject()
+        widget.close()
+        app.ui.close()
 
 
 def assert_no_command(app):
@@ -83,6 +209,23 @@ def assert_no_command(app):
 
 
 class TestFileType:
+    @pytest.mark.parametrize('source', ['folder', 'unrelated.lp', 'unrelated.zip'])
+    def test_unrelated_sources_do_not_dispatch_to_a_board_importer(self, tmp_path, source):
+        from unittest.mock import patch
+
+        path = tmp_path / source
+        if source == 'folder':
+            path.mkdir()
+            (path / '.librepcb-project').write_text('2', encoding='utf-8')
+        else:
+            path.write_text('(not_a_librepcb_board)', encoding='utf-8')
+        app = make_app()
+        with patch.object(QtWidgets.QMessageBox, 'critical') as error:
+            run_args(app, [str(path)])
+        assert not app.f_handlers.method_calls
+        if source != 'unrelated.zip':
+            assert 'Not a LibrePCB' in error.call_args.args[2]
+
     @pytest.mark.parametrize('path', ['C:/boards/top_copper.FlatScript.gbr'])
     def test_gerber(self, path):
         app = make_app()
@@ -97,8 +240,12 @@ class TestFileType:
         ('board.brd', b'<?xml version="1.0"?><eagle/>', 'on_file_import_eagle_brd'),
         ('board.brd', b'\x00\x13\x04\x00binary', 'on_file_import_allegro_brd'),
         ('board.kicad_pcb', b'(kicad_pcb)', 'on_file_import_kicad_pcb'),
-        ('board.epcb', b'x', 'on_file_import_easyeda_pro')],
-        ids=['pcb-geda', 'pcb-pads', 'brd-eagle', 'brd-allegro', 'plain-extension', 'extension-of-many'])
+        ('board.epcb', b'x', 'on_file_import_easyeda_pro'),
+        ('board.lpp', b'', 'on_file_import_librepcb'),
+        ('BOARD.LPPZ', b'PK\x03\x04', 'on_file_import_librepcb'),
+        ('board.lp', b'\xef\xbb\xbf \n; native comment\n (librepcb_board uuid)', 'on_file_import_librepcb')],
+        ids=['pcb-geda', 'pcb-pads', 'brd-eagle', 'brd-allegro', 'plain-extension', 'extension-of-many',
+             'librepcb-project', 'librepcb-zip-uppercase', 'librepcb-board-content'])
     def test_board_file_opens_with_the_importer_of_file_import(self, tmp_path, filename, content, handler):
         # a dropped or command-line board opens like File -> Import: the extension decides, and for a shared one
         # (.pcb, .brd) the content
@@ -388,6 +535,39 @@ def test_recent_geda_pcb_file_gets_a_menu_item_and_reopens_with_its_handler(qapp
     assert action.text() == 'board.pcb'
     action.trigger()
     assert opened == [('geda_pcb', str(board))]
+
+
+@pytest.mark.parametrize('folder', [False, True])
+def test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler(qapp, tmp_path, folder):
+    import json
+
+    class RecentApp(QtCore.QObject):
+        pass
+
+    app = RecentApp()
+    app.data_path = str(tmp_path)
+    app.resource_location = 'assets/resources'
+    opened = []
+    app.f_handlers = Mock()
+    app.f_handlers.on_file_import_librepcb.side_effect = lambda filename: opened.append(('librepcb', filename))
+    app.image_tool = Mock()
+    app.inform = Mock()
+    app.log = Mock()
+    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
+    project = tmp_path / ('project folder' if folder else 'board.lpp')
+    if folder:
+        from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+        _write_project(project, [_board('Main', polygons=[_outline_rect(0, 0, 10, 10)])])
+    else:
+        project.write_text('', encoding='utf-8')
+    (tmp_path / 'recent.json').write_text(
+        json.dumps([{'kind': 'librepcb', 'filename': str(project)}]), encoding='utf-8')
+    (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
+    appMain.App.setup_recent_items(app)
+    action = app.ui.recent.actions()[0]
+    assert action.text() == project.name
+    action.trigger()
+    assert opened == [('librepcb', str(project))]
 
 
 def test_a_file_opened_with_other_slashes_is_one_history_record(tmp_path):

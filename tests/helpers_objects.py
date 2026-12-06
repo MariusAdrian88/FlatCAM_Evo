@@ -604,8 +604,21 @@ def run_pcb_import(app, io_handler, key, filename, choose):
     dialog = ImportDialog(app)
     dialog.select(key)
     dialog.accept()
-    with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(filename, '')):
-        dialog.run_selected()
+    with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(filename, '')) as file_picker:
+        if key == 'librepcb':
+            from pathlib import Path
+            source = 'Project folder' if Path(filename).is_dir() else 'Project file'
+            with patch.object(QtWidgets.QInputDialog, 'getItem', return_value=(source, True)), \
+                    patch.object(QtWidgets.QFileDialog, 'getExistingDirectory', return_value=filename) as folder_picker:
+                dialog.run_selected()
+            if source == 'Project folder':
+                folder_picker.assert_called_once()
+                file_picker.assert_not_called()
+            else:
+                file_picker.assert_called_once()
+                folder_picker.assert_not_called()
+        else:
+            dialog.run_selected()
     shown, parsed = [], None
 
     def exec_layer_dialog(selection):
