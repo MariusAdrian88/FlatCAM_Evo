@@ -32,7 +32,19 @@ class Signals(QtCore.QObject):
     selection = QtCore.pyqtSignal(object, object)
 
 
+class PlotTabArea(QtCore.QObject):
+    tab_closed_signal = QtCore.pyqtSignal(object)
+
+    @staticmethod
+    def indexOf(_widget):
+        return -1
+
+
 class Window(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.plot_tab_area = PlotTabArea()
+
     def keyPressEvent(self, event):
         MainGUI.keyPressEvent(self, event)
 

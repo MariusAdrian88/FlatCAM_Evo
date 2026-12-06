@@ -84,6 +84,8 @@ class EventSensitiveListView(QtWidgets.QTreeView):
 
     keyPressed = QtCore.pyqtSignal(int)
     mouseReleased = QtCore.pyqtSignal(object)
+    # the eye of an object row was clicked: the index of the row
+    eyeClicked = QtCore.pyqtSignal(object)
 
     # def mouseMoveEvent(self, event):  # is called whenever the mouse moves while a mouse button is held down
     #     super().mouseMoveEvent(event)  # propagate
@@ -158,20 +160,48 @@ class EventSensitiveListView(QtWidgets.QTreeView):
             return index
         return None
 
+    def eye_rect(self, index, row_rect):
+        """
+        The rectangle of the eye (the icon) of an object row.
+
+        :param index:       the model index of the row
+        :param row_rect:    the rectangle of the row, in viewport coordinates
+        :return:            a QRect or None if the row is not an object row (categories)
+        """
+        if not index.isValid() or index.internalPointer().obj is None:
+            return None
+        return self.itemDelegate().eye_rect(index, row_rect)
+
+    def _eye_index_at(self, pos):
+        index = self.indexAt(pos)
+        rect = self.eye_rect(index, self.visualRect(index))
+        if rect is not None and rect.contains(pos):
+            return index
+        return None
+
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
-        # a click on the color swatch of a selected row keeps the selection: the color goes to the whole selection
-        if self._swatch_index_at(event.position().toPoint()) is not None:
+        # a click on the color swatch or on the eye of a selected row keeps the selection: the color or the eye goes
+        # to the whole selection
+        pos = event.position().toPoint()
+        if self._swatch_index_at(pos) is not None or self._eye_index_at(pos) is not None:
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event: QtGui.QMouseEvent) -> None:
-        if self._swatch_index_at(event.position().toPoint()) is not None:
+        pos = event.position().toPoint()
+        if self._swatch_index_at(pos) is not None or self._eye_index_at(pos) is not None:
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        eye_index = self._eye_index_at(event.position().toPoint())
+        if eye_index is not None:
+            event.accept()
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.eyeClicked.emit(eye_index)
+            return
         index = self._swatch_index_at(event.position().toPoint())
         if index is not None:
             event.accept()
@@ -238,6 +268,18 @@ class ProjectItemDelegate(QtWidgets.QStyledItemDelegate):
         painter.setBrush(QColor(index.internalPointer().obj.fill_color[:7]))
         painter.drawRoundedRect(QtCore.QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
         painter.restore()
+
+    def eye_rect(self, index, row_rect):
+        """The rectangle of the icon (the eye) of a row, where the style draws it."""
+        option = QtWidgets.QStyleOptionViewItem()
+        self.initStyleOption(option, index)
+        option.rect = QtCore.QRect(row_rect)
+        option.widget = self.view
+        style = self.view.style()
+        size = style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_SmallIconSize, option, self.view)
+        option.decorationSize = QtCore.QSize(size, size)
+        rect = style.subElementRect(QtWidgets.QStyle.SubElement.SE_ItemViewItemDecoration, option, self.view)
+        return rect.adjusted(-2, -2, 2, 2)
 
     def _paint_item(self, painter, option, index):
         foreground = index.data(Qt.ItemDataRole.ForegroundRole)
@@ -442,6 +484,21 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         "document": "assets/resources/notes16_project.png"
     }
 
+    # the color of the PNG of each category: the eye of its object rows has it. Excellon is burgundy, as its
+    # small semi-transparent icon reads, not the pixel red of the PNG that matches Geometry
+    EYE_COLORS = {
+        "gerber": "#228b22",
+        "excellon": "#a8384f",
+        "cncjob": "#4188d9",
+        "geometry": "#fc2d2d",
+        "script": "#763dfc",
+        "document": "#fc963d",
+    }
+    EYE_SIZE = 16
+
+    # the objects that are drawn on the canvas: their eye is the plot of the object
+    PLOT_KINDS = ("gerber", "excellon", "geometry", "cncjob")
+
     # mime type of the objects dragged inside the Project tab
     PROJECT_MIME = "application/x-flatcam-project-items"
 
@@ -463,6 +520,10 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         for kind in ObjectCollection.icon_files:
             self.icons[kind] = QtGui.QPixmap(
                 ObjectCollection.icon_files[kind].replace('assets/resources', self.app.resource_location))
+
+        # the eyes of the object rows: {kind: (open eye, barred eye)}
+        self.eye_icons = {kind: (self.make_eye_icon(color, False), self.make_eye_icon(color, True))
+                          for kind, color in ObjectCollection.EYE_COLORS.items()}
 
         # Create root tree view item
         self.root_item = TreeItem(["root"])
@@ -529,6 +590,9 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         # self.view.activated.connect(self.on_item_activated)
         self.view.keyPressed.connect(self.app.ui.keyPressEvent)
         self.view.mouseReleased.connect(self.on_list_click_release)
+        self.view.eyeClicked.connect(self.on_eye_clicked)
+        # the "x" of a tab of the plot area can close the editor of a Script or a Document: its eye is barred then
+        self.app.ui.plot_tab_area.tab_closed_signal.connect(self.on_plot_tab_closed)
         self.view.clicked.connect(self.on_list_click)
         # self.view.clicked.connect(self.on_mouse_down)
         self.view.customContextMenuRequested.connect(self.on_menu_request)
@@ -787,6 +851,9 @@ class ObjectCollection(QtCore.QAbstractItemModel):
                 return None
 
         elif role == Qt.ItemDataRole.DecorationRole:
+            obj = index.internalPointer().obj
+            if obj is not None:
+                return self.eye_icons[obj.kind][0 if self.eye_shown(obj) else 1]
             icon = index.internalPointer().icon
             if icon:
                 return icon
@@ -1582,6 +1649,112 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         if len(selected) == 1:
             self.app.proj_selection_changed.emit(current, previous)
 
+    @staticmethod
+    def make_eye_icon(color, barred):
+        """
+        The eye of an object row: an open eye, or an eye with a diagonal bar. The bar has a transparent gap on both
+        sides, so both eyes read on the light and on the dark theme.
+
+        :param color:   the color of the category of the row
+        :param barred:  True for the eye of an object that is not plotted
+        :return:        a QIcon, drawn for the pixel ratio of the screen
+        """
+        size = ObjectCollection.EYE_SIZE
+        screen = QtWidgets.QApplication.primaryScreen()
+        ratio = screen.devicePixelRatio() if screen is not None else 1.0
+        pixmap = QtGui.QPixmap(round(size * ratio), round(size * ratio))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        qcolor = QColor(color)
+        painter = QtGui.QPainter(pixmap)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        outline = QtGui.QPainterPath()
+        outline.moveTo(1, 8)
+        outline.quadTo(8, -1.5, 15, 8)
+        outline.quadTo(8, 17.5, 1, 8)
+        painter.setPen(QtGui.QPen(qcolor, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                  Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(outline)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(qcolor)
+        painter.drawEllipse(QtCore.QPointF(8, 8), 2.6, 2.6)
+        if barred:
+            start, end = QtCore.QPointF(3, 14), QtCore.QPointF(13, 2)
+            painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Clear)
+            painter.setPen(QtGui.QPen(Qt.GlobalColor.black, 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(start, end)
+            painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.setPen(QtGui.QPen(qcolor, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(start, end)
+        painter.end()
+        return QtGui.QIcon(pixmap)
+
+    def editor_shown(self, obj):
+        """True if the editor tab (or the PDF tab) of a Script or Document object is in the plot area."""
+        area = self.app.ui.plot_tab_area
+        if obj.kind == 'script':
+            tabs = [obj.script_editor_tab]
+        elif obj.document_type == 'pdf':
+            tabs = [tab for tab in self.app.pdf_viewer.tabs if tab.owner is obj]
+        else:
+            tabs = [obj.document_editor_tab]
+        return any(tab is not None and area.indexOf(tab) >= 0 for tab in tabs)
+
+    def eye_shown(self, obj):
+        """The state of the eye of an object row: plotted (Gerber, Excellon, Geometry, CNCJob) or editor tab shown."""
+        if obj.kind in ('script', 'document'):
+            return self.editor_shown(obj)
+        return bool(obj.obj_options['plot'])
+
+    def set_editor_shown(self, obj, shown):
+        """Show the editor tab of a Script or Document, or close it after the text of the tab went into the object."""
+        if self.editor_shown(obj) == shown:
+            return
+        if shown:
+            obj.build_ui()
+            return
+        area = self.app.ui.plot_tab_area
+        if obj.kind == 'script':
+            obj.on_source_changed()
+            tabs = [obj.script_editor_tab]
+        elif obj.document_type == 'pdf':
+            self.app.pdf_viewer.close_owned_tabs(obj)
+            return
+        else:
+            obj._flush_text()
+            tabs = [obj.document_editor_tab]
+        for tab in tabs:
+            area.removeTab(area.indexOf(tab))
+
+    def on_eye_clicked(self, index):
+        """
+        The eye of an object row was clicked: the selection is not changed. A selected row toggles all the selected
+        rows, a row that is not selected toggles only itself; all of them end in the opposite of the state of the
+        clicked row.
+        """
+        obj = index.internalPointer().obj
+        if obj is None:
+            return
+        if self.view.selectionModel().isSelected(index):
+            objects = [sel for sel in self.get_selected() if sel is not None]
+        else:
+            objects = [obj]
+        shown = not self.eye_shown(obj)
+
+        # the plot goes through the plot manager (Properties checkbox, canvas, history and tree stay in sync)
+        plotted = [o for o in objects if o.kind in ObjectCollection.PLOT_KINDS]
+        if plotted:
+            self.app.set_plot_visibility(plotted if shown else [], [] if shown else plotted)
+        for other in objects:
+            if other.kind not in ObjectCollection.PLOT_KINDS:
+                self.set_editor_shown(other, shown)
+        self.update_view()
+
+    def on_plot_tab_closed(self, name, index=None):
+        """A tab of the plot area was closed with its "x": the eye of its Script or Document gets barred."""
+        self.update_view()
+
     def on_list_click(self, index):
         obj = index.internalPointer().obj
         if obj is not None and obj.kind == 'document':
@@ -1612,6 +1785,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             a_idx.build_ui()
         except Exception as e:
             self.app.inform.emit('[ERROR] %s: %s' % (_("Cause of error"), str(e)))
+        self.update_view(a_idx)
 
     def get_list(self):
         """
