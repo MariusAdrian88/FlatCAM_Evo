@@ -357,6 +357,7 @@ class PreferencesWindow(QtWidgets.QWidget):
         self.ui = app.ui
         self.manager = app.preferencesUiManager
         self._quiet_close = False
+        self._reveal_pending = False
         self._scope_disabled = {}
 
         self.setObjectName('preferences_window')
@@ -963,6 +964,18 @@ class PreferencesWindow(QtWidgets.QWidget):
     # ------------------------------------------------------------------------------------------------------------
     # open and close
     # ------------------------------------------------------------------------------------------------------------
+    def _reveal(self):
+        """Make the window visible once its first paint reached the screen (see open_window())."""
+        if self._reveal_pending:
+            self._reveal_pending = False
+            self.setWindowOpacity(1.0)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._reveal_pending:
+            # the backing store is flushed when this event ends: reveal after it
+            QtCore.QTimer.singleShot(0, self._reveal)
+
     def open_window(self):
         """Show the window centred over the main window, with the size it had the last time."""
         if not self.isVisible():
@@ -984,6 +997,11 @@ class PreferencesWindow(QtWidgets.QWidget):
             frame = self.frameGeometry()
             frame.moveCenter(center)
             self.move(frame.topLeft())
+            # show() blocks ~200 ms (style polish and layout of the pages) after the native window exists; Windows
+            # paints a new window white until its first paint. Keep it transparent until paintEvent() ran.
+            self._reveal_pending = True
+            self.setWindowOpacity(0.0)
+            QtCore.QTimer.singleShot(1000, self._reveal)      # safety: never stay invisible
         self.show()
         self.raise_()
         self.activateWindow()
