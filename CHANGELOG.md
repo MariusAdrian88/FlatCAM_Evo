@@ -31,6 +31,7 @@ Board import:
 - fixed: import_board imports a Proteus project with 1 board and its firmware files without a plot and with -outname; with -type auto it finds ODB++ and IPC-2581 files by their contents; it shows the parser warnings and warns when a DipTrace board does not store its mask and paste values
 - fixed: an EasyEDA Pro V2 project (.epro) whose PCB document holds footprints inside itself (a footprint document after the first DOCTYPE line) imports; before, the PCB was refused as "the project has no PCB document". A bare .epcb of that kind opens when all its footprints are inside, otherwise it is refused with the part and footprint named
 - checked: the OpenEMG AFE-30P V2 project (MIT) against its Gerber and drill files: top and bottom copper differ by less than 0.05 %, the drills agree tool by tool
+- fixed: files dropped on the plot area open through the same dispatcher as a drop on the main window, in their order, once each; board imports wait for the layer dialog of the previous board before the next file opens
 
 G-code Sender (in development):
 - changed: the job controls, position display, E-Stop, spindle controls, progress and time are on Plot 3D; the jog pad is a collapsible section on the plot, with its collapsed state kept for the session. The controls are detached when the view or project is closed and mounted again when it opens
@@ -56,6 +57,25 @@ G-code Sender (in development):
 
 Preferences:
 - changed: opening Preferences from the active Plugin tab selects that plugin's page; from Properties it selects the section of the selected object. Other tabs keep the current Preferences page
+- fixed: the Preferences window no longer shows as a white rectangle for about 200 ms when it opens; it becomes visible after its first paint
+
+LibrePCB import:
+- added: import of native LibrePCB projects from File > Import, the Import dialog, the Welcome screen, recent files, a drop on the main window or the plot area, the command line and Tcl import_board: a root project file (.lpp), a zipped project (.lppz), a project folder or a board.lp inside its project
+- added: File > Import asks for a project file or a project folder; a project with more than one board asks which board to import, and Cancel makes no object
+- added: copper stacks with inner layers and inner vias, technical layers (outlines, cutouts, silkscreen, names, values, documentation, courtyard, mask, paste, finish, glue), plated and unplated drills and slots, and board cutouts as Gerber and Excellon objects through the shared layer and drill group chooser
+- added: footprints with rotation and mirroring, round, rectangular, obround, full-radius and custom pads, mask and paste openings by the native rules, through-hole paste, via exposure from the native mask settings, and the mask of unplated slots along their path
+- added: planes with net connectivity, thermal spokes clipped to the plane region and to foreign-net clearances, islands, priorities, keep-out zones and the native clearance options; unfilled polygons stay outlines
+- added: copper and silkscreen text from the embedded project stroke font, with attribute substitution and monospace text; technical text is not imported
+- added: limits for the file count and size of a project folder or archive; a board.lp without its project library, a malformed project or a missing neighbouring file stops the import with an error and makes no object
+
+Title bar:
+- added: the custom title bar has Axis, HUD, Workspace and Preferences buttons with the same actions as the Status Toolbar buttons. The Workspace button shows the name of the workspace size as a thin text icon, and the icons follow the icon color of the Preferences
+- changed: with the custom title bar, the Status Toolbar is hidden until the user shows it
+- changed: the machine profile indicator and selector are in their own Machine Profiles Toolbar, which can be shown or hidden on its own; it stays active in the Geometry Editor
+
+Project tab:
+- changed: an object row shows an open eye when the object is plotted and a barred eye when it is not, in the color of its category, instead of the kind icon. A click on the eye toggles the plot and does not change the selection; on a selected row it sets all selected rows to the same new state
+- changed: for Script and Document objects the eye shows or closes the editor tab; the text of the tab goes into the object before the tab closes, and a tab closed with its "x" shows the barred eye
 
 Plot 3D:
 - fixed: panning follows the pointer in wide and tall viewports. A right-button move starts panning after 4 pixels and no longer opens the context menu on release, even when the pointer returns to the press position
