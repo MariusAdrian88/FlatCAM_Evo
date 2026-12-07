@@ -6,6 +6,13 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+07.12.2026
+
+Translations:
+- updated: Spanish, Brazilian Portuguese, German, Italian and Romanian catalogs with 69 missing translations each; all five now cover all 7,111 application strings
+- reviewed: concise wording and technical meaning for motion calibration, screw travel per revolution, manual reference and sensor homing, coordinate frames, probing, tool-length offsets and pendant controls
+- updated: compiled translation catalogs; all five have no untranslated or fuzzy entries, placeholder errors or validation warnings
+
 06.12.2026
 
 gEDA PCB import:

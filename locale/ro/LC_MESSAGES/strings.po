@@ -12674,7 +12674,7 @@ msgstr "Deschide în transmițătorul de cod G"
 msgid ""
 "Open this CNCJob in the G-code Sender. Review the program and connect a "
 "controller before starting."
-msgstr ""
+msgstr "Deschide acest CNCJob în transmițătorul de cod G. Verifică programul și conectează un controler înainte de pornire."
 
 #: appGUI/ObjectUI.py:1470 appGUI/preferences/PreferencesWindow.py:34
 #: appGUI/shortcut_actions.py:159
@@ -20858,7 +20858,7 @@ msgid ""
 "0.0.0.0: every computer of the network (the token is always needed).\n"
 "Plain HTTP: traffic and token are not encrypted. Use a trusted network "
 "only, never the internet."
-msgstr ""
+msgstr "Adresa IP pe care ascultă serverul telecomenzii. 127.0.0.1: doar acest computer.\n0.0.0.0: orice computer din rețea (tokenul este întotdeauna necesar).\nHTTP simplu: traficul și tokenul nu sunt criptate. Folosiți telecomanda doar într-o rețea de încredere; nu o expuneți niciodată pe internet."
 
 #: appGUI/preferences/tools/ToolsGrblSenderPrefGroupUI.py:350
 msgid "Host"
@@ -20880,7 +20880,7 @@ msgid ""
 "Off: the pendant shows the state and gives Hold, Resume, Stop, E-Stop and "
 "the feed override.\n"
 "This is NOT read-only: Resume can restart machine motion."
-msgstr ""
+msgstr "Telecomanda poate deplasa axele pas cu pas, seta un zero și referenția mașina.\nOprit: telecomanda afișează starea și oferă comenzile Hold, Resume, Stop, E-Stop și reglarea avansului (feed override).\nAceasta NU este o interfață doar pentru citire: Resume poate reporni mișcarea mașinii."
 
 #: appGUI/preferences/tools/ToolsISOPrefGroupUI.py:21
 msgid "Isolation Plugin"
@@ -31500,7 +31500,7 @@ msgstr ""
 #: appPlugins/ToolGcodeSender/Sender.py:2035
 #: appPlugins/ToolGcodeSender/Sender.py:8259
 msgid "Virtual (memory only)"
-msgstr ""
+msgstr "Virtual (doar în memorie)"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:2038
@@ -31550,7 +31550,7 @@ msgstr "Operația controlerului a fost anulată."
 #: appPlugins/ToolGcodeSender/Sender.py:2248
 msgid ""
 "Settings applied, but capability discovery failed. Reconnect before motion."
-msgstr ""
+msgstr "Setările au fost aplicate, dar detectarea capabilităților a eșuat. Reconectați-vă înainte de orice mișcare."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:2257
@@ -31591,7 +31591,7 @@ msgstr "Schimbare manuală a uneltei"
 
 #: appPlugins/ToolGcodeSender/Sender.py:2392
 msgid "Confirm virtual tool %d in memory. No physical tool is verified."
-msgstr ""
+msgstr "Confirmați scula virtuală %d în memorie. Nu se verifică nicio sculă fizică."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:2394
@@ -32185,7 +32185,7 @@ msgstr ""
 
 #: appPlugins/ToolGcodeSender/Sender.py:4579
 msgid "Controller discovery is incomplete. Home was not started."
-msgstr ""
+msgstr "Identificarea controlerului este incompletă. Ciclul de referențiere nu a fost pornit."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:4591
@@ -32472,7 +32472,7 @@ msgstr "Selectați un obiect CNCJob."
 msgid ""
 "This controller dialect is not supported by the native G-code sender or "
 "simulation."
-msgstr ""
+msgstr "Acest dialect al controlerului nu este acceptat de transmițătorul nativ de cod G sau de simulator."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:5561
@@ -32502,7 +32502,7 @@ msgstr ""
 msgid ""
 "An already XY-corrected import can not be levelled with a design-frame map. "
 "Use the original generated job."
-msgstr ""
+msgstr "Un fișier importat deja corectat pe axele XY nu poate fi nivelat cu o hartă în sistemul de coordonate al proiectului. Folosiți lucrarea generată inițial."
 
 #: appPlugins/ToolGcodeSender/Sender.py:5691
 msgid "Stream anyway?"
@@ -32776,7 +32776,7 @@ msgstr ""
 msgid ""
 "Job source contains a system or real-time command. Use operator controls "
 "outside the job."
-msgstr ""
+msgstr "Sursa lucrării conține o comandă de sistem sau o comandă în timp real. Folosiți comenzile operatorului în afara lucrării."
 
 #: appPlugins/ToolGcodeSender/Sender.py:6794
 msgid ""
@@ -32813,14 +32813,14 @@ msgstr "Deblocarea a eșuat"
 
 #: appPlugins/ToolGcodeSender/Sender.py:7281
 msgid "The map, source or calibration changed. Save again."
-msgstr ""
+msgstr "S-a modificat harta, sursa sau calibrarea. Salvați din nou."
 
 #: appPlugins/ToolGcodeSender/Sender.py:7298
 msgid ""
 "Offline export: the controller work frame cannot be verified. The saved map "
 "and declared machine-profile setup are used; Start will recheck the live "
 "frame."
-msgstr ""
+msgstr "Export offline: sistemul de coordonate de lucru al controlerului nu poate fi verificat. Se folosesc harta salvată și configurarea declarată în profilul mașinii; la Start va fi reverificat sistemul de coordonate curent."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:7331
@@ -32854,11 +32854,11 @@ msgstr "stânga"
 msgid ""
 "Resume refused: the fresh tool-change position and setup could not be "
 "confirmed."
-msgstr ""
+msgstr "Reluarea a fost refuzată: nu s-au putut confirma poziția și configurarea după schimbarea sculei."
 
 #: appPlugins/ToolGcodeSender/Sender.py:7710
 msgid "Resume refused: the machine position is not known."
-msgstr ""
+msgstr "Reluarea a fost refuzată: poziția mașinii nu este cunoscută."
 
 #: appPlugins/ToolGcodeSender/Sender.py:7726
 msgid ""
@@ -32884,11 +32884,11 @@ msgstr ""
 msgid ""
 "Virtual E-Cut has no sensor model. Probe/levelling simulation is "
 "unavailable."
-msgstr ""
+msgstr "E-Cut virtual nu are un model de senzor. Simularea palpării și nivelării nu este disponibilă."
 
 #: appPlugins/ToolGcodeSender/Sender.py:7892
 msgid "Use the original generated job to simulate design-frame levelling."
-msgstr ""
+msgstr "Folosiți lucrarea generată inițial pentru a simula nivelarea în sistemul de coordonate al proiectului."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:7897
@@ -32921,7 +32921,7 @@ msgstr "Reia"
 
 #: appPlugins/ToolGcodeSender/Sender.py:8144
 msgid "Confirm tool / Resume"
-msgstr ""
+msgstr "Confirmă schimbarea sculei / Reia"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/Sender.py:8149
@@ -32976,18 +32976,18 @@ msgstr "Nu s-a putut pregăti previzualizarea nivelată."
 #: appPlugins/ToolGcodeSender/Sender.py:8513
 #: appPlugins/ToolGcodeSender/Sender.py:8532
 msgid "Prepared output line %d: %s"
-msgstr ""
+msgstr "Linia de ieșire pregătită %d: %s"
 
 #: appPlugins/ToolGcodeSender/Sender.py:8525
 msgid ""
 "Offline preview: controller position, offsets and inherited modal state are "
 "not verified. The machine profile uses its declared setup. Missing context "
 "can leave gaps in the path."
-msgstr ""
+msgstr "Previzualizare offline: poziția controlerului, ofseturile și starea modală moștenită nu sunt verificate. Se folosește configurarea declarată în profilul mașinii. Lipsa unor date de context poate lăsa segmente lipsă în traseu."
 
 #: appPlugins/ToolGcodeSender/Sender.py:8534
 msgid "Prepared output: %s"
-msgstr ""
+msgstr "Ieșire pregătită: %s"
 
 #: appPlugins/ToolGcodeSender/Sender.py:8592
 msgid "Start (check)"
@@ -33530,7 +33530,7 @@ msgid ""
 "verified and correctly configured inputs. Probe results are unverified "
 "stationary controller counts, not a calibrated contact latch. Probing is "
 "available as an explicit operation, not inside a prepared job."
-msgstr ""
+msgstr "Intrările SH9001 I0–I15: valoarea brută 1 indică un contact închis către Vo12V. Activ la nivel scăzut consideră valoarea brută 0 activă; folosiți această setare pentru un contact normal închis care se deschide la limita de cursă sau la întreruperea firului. Semnalul de referențiere cu senzor și limitele pot folosi aceeași intrare. Stările logice folosesc setările aplicate. Referențierea cu senzor și palparea trebuie activate separat în fila „Neverificat”, cu intrările configurate corect. Rezultatele palpării sunt valori de contorizare neverificate, raportate de controler cu axele în repaus, nu valori calibrate ale poziției de contact. Palparea este disponibilă doar ca operațiune separată, nu în cadrul unei lucrări pregătite."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderEcutIO.py:171
@@ -33886,7 +33886,7 @@ msgstr "Ofsetul lungimii uneltei nu are valoare Z la linia %d."
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:276
 msgid "units"
-msgstr ""
+msgstr "unități"
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:276
 #: appPlugins/ToolGcodeSender/SenderGen.py:291
@@ -33915,11 +33915,11 @@ msgstr "turație arbore"
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:280
 msgid "tool length offset"
-msgstr ""
+msgstr "ofsetul lungimii uneltei"
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:281
 msgid "coolant state"
-msgstr ""
+msgstr "starea lichidului de răcire"
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:283
 #: appPlugins/ToolGcodeSender/SenderGen.py:296
@@ -33983,23 +33983,23 @@ msgstr "Linia %d: %s"
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:419
 msgid "The job has legacy bed compensation. Regenerate it."
-msgstr ""
+msgstr "Lucrarea conține o compensare veche a mesei. Regenerați-o."
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:426
 msgid "Ambiguous correction header. Regenerate the job."
-msgstr ""
+msgstr "Antet de corecție ambiguu. Regenerați operațiunea."
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:435
 msgid ""
 "The corrected export belongs to another machine profile or calibration. "
 "Regenerate it."
-msgstr ""
+msgstr "Exportul corectat a fost generat cu alt profil de mașină sau cu altă calibrare. Regenerați-l."
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:439
 msgid ""
 "The imported file has unknown correction provenance. Use an uncorrected "
 "generated job, or select a profile without XY correction."
-msgstr ""
+msgstr "Nu se cunoaște istoricul corecției fișierului importat. Folosiți o lucrare generată fără corecție sau selectați un profil fără corecție XY."
 
 #: appPlugins/ToolGcodeSender/SenderGen.py:584
 msgid "An arc with an A axis move can not be split. Line %d."
@@ -34369,11 +34369,11 @@ msgstr "%s trebuie să fie un număr întreg între 1 și 2147483647."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:41
 msgid "Steps/unit"
-msgstr ""
+msgstr "Pași/unitate"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:43
 msgid "Steps/unit must be between 1 and 2147483647."
-msgstr ""
+msgstr "Numărul de pași/unitate trebuie să fie între 1 și 2147483647."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:51
@@ -34399,11 +34399,11 @@ msgstr "Raport de transmisie"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:56
 msgid "Travel per output revolution"
-msgstr ""
+msgstr "Deplasare la o rotație a ieșirii"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:62
 msgid "Applied steps/unit"
-msgstr ""
+msgstr "Pași/unitate aplicați"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:63
@@ -34447,7 +34447,7 @@ msgstr "Mișcare"
 msgid ""
 "X/Y/Z use mm; rotary A uses degrees, steps/degree and degrees/min. Soft "
 "limits use machine coordinates, not the work zero."
-msgstr ""
+msgstr "X/Y/Z folosesc mm; axa rotativă A folosește grade, pași/grad și grade/min. Limitele software folosesc coordonatele mașinii, nu originea de lucru."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:171
@@ -34658,7 +34658,7 @@ msgstr ""
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:275
 msgid "Machine reference and sensor homing"
-msgstr ""
+msgstr "Originea mașinii și referențierea cu senzor"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:279
@@ -34673,11 +34673,11 @@ msgstr ""
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:282
 msgid "Reference all"
-msgstr ""
+msgstr "Setează originea tuturor axelor"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:282
 msgid "Reference %s"
-msgstr ""
+msgstr "Setează originea axei %s"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:287
 msgid "Home (sensor)"
@@ -34727,13 +34727,13 @@ msgstr "Nicio axă nu este activată."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:379
 msgid "Set machine reference"
-msgstr ""
+msgstr "Stabilirea originii mașinii"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:380
 msgid ""
 "Reference %s at the current position? This changes machine coordinates; it "
 "does not seek a switch."
-msgstr ""
+msgstr "Stabiliți originea axei %s la poziția curentă? Aceasta modifică coordonatele mașinii; nu caută un limitator de cursă."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:384
@@ -34742,7 +34742,7 @@ msgstr "Se setează home-ul mașinii…"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:394
 msgid "Referenced axes (manual or sensor): "
-msgstr ""
+msgstr "Axe referențiate (manual sau cu senzor): "
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:398
@@ -34755,7 +34755,7 @@ msgid ""
 "setting here. Default values (200 steps, 1 microstep, ratio 1, travel 1 "
 "axis unit: XYZ mm, A degrees) are assumptions, not verified hardware "
 "settings. Applying saves this information; it does not change the driver."
-msgstr ""
+msgstr "Micropașii se setează manual cu comutatoarele DIP ale driverului. Introduceți aici valoarea setată efectiv. Valorile implicite (200 de pași întregi, 1 micropas, raport 1, deplasare de 1 unitate pe axă: mm pentru XYZ, grade pentru A) sunt presupuneri, nu setări hardware verificate. Aplicarea salvează aceste informații, dar nu modifică driverul."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:407
@@ -34781,39 +34781,39 @@ msgstr ""
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:411
 msgid "Motor revolutions per output revolution"
-msgstr ""
+msgstr "Rotații ale motorului la o rotație a ieșirii"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:412
 msgid ""
 "Motor revolutions per screw or rotary output revolution (1 = direct drive)."
-msgstr ""
+msgstr "Rotații ale motorului la o rotație a șurubului sau a ieșirii rotative (1 = transmisie directă)."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:413
 msgid "Travel per output revolution (mm; A: degrees)"
-msgstr ""
+msgstr "Deplasare la o rotație a ieșirii (mm; A: grade)"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:414
 msgid ""
 "Screw lead in mm for XYZ; degrees per rotary output revolution for A "
 "(normally 360)."
-msgstr ""
+msgstr "Deplasarea axială la o rotație a șurubului, în mm pentru XYZ; pentru A, grade la o rotație a ieșirii rotative (de regulă 360)."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:421
 msgid ""
 "Steps/unit = full steps × microsteps × gear ratio ÷ travel; XYZ: mm, A: "
 "degrees"
-msgstr ""
+msgstr "Pași/unitate = pași compleți × micropași × raport de transmisie ÷ deplasare; XYZ: mm, A: grade"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:424
 #: appPlugins/ToolGcodeSender/SenderMotion.py:489
 msgid "Calculate steps/unit"
-msgstr ""
+msgstr "Calculează pași/unitate"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:425
 msgid ""
 "Calculates steps/mm for XYZ or steps/degree for A from the motor values "
 "above. It does not move the machine and saves nothing."
-msgstr ""
+msgstr "Calculează pași/mm pentru XYZ sau pași/grad pentru A din valorile motorului de mai sus. Nu deplasează mașina și nu salvează nimic."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:432
@@ -34826,7 +34826,7 @@ msgstr "Folosește valoarea calculată"
 msgid ""
 "Copies the calculated whole steps/unit into the Motion tab. Nothing is "
 "saved until you click Apply."
-msgstr ""
+msgstr "Copiază în fila Mișcare numărul întreg de pași/unitate calculat. Nu se salvează nimic până când faceți clic pe Aplică."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:444
 msgid ""
@@ -34834,11 +34834,11 @@ msgid ""
 "steps/degree (A). A test move uses the applied settings. Apply pending "
 "edits before moving. Calculating and using a value do not move or save "
 "anything."
-msgstr ""
+msgstr "Măsurați o deplasare scurtă de test, apoi calculați pași/mm corectați (XYZ) sau pași/grad (A). O deplasare de test utilizează setările aplicate. Aplicați editările în așteptare înainte de deplasare. Calcularea și utilizarea unei valori nu deplasează și nu salvează nimic."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:451
 msgid "Axis for the test move and calibration; XYZ: mm, A: degrees."
-msgstr ""
+msgstr "Axa pentru deplasarea de test și calibrare; XYZ: mm, A: grade."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:456
@@ -34913,13 +34913,13 @@ msgstr "Deplasare măsurată (mm)"
 msgid ""
 "Corrected steps/unit = applied steps/unit × requested travel ÷ measured "
 "travel"
-msgstr ""
+msgstr "Pași/unitate corectați = pași/unitate aplicați × deplasare solicitată ÷ deplasare măsurată"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:490
 msgid ""
 "Calculates the corrected steps/unit from the requested and measured travel. "
 "It does not move the machine and saves nothing."
-msgstr ""
+msgstr "Calculează pași/unitate corectați din deplasarea solicitată și măsurată. Nu deplasează mașina și nu salvează nimic."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:509
@@ -34960,7 +34960,7 @@ msgid ""
 "Calculated: %.12g steps/unit\n"
 "Supported whole value: %d steps/unit\n"
 "Rounding error: %+.8g%%"
-msgstr ""
+msgstr "Calculat: %.12g pași/unitate\nValoare întreagă suportată: %d pași/unitate\nEroare de rotunjire: %+.8g%%"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:627
@@ -34972,31 +34972,31 @@ msgstr ""
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:638
 msgid "Applied steps/%s"
-msgstr ""
+msgstr "Pași/%s aplicați"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:639
 msgid "Requested travel (%s, maximum 10)"
-msgstr ""
+msgstr "Deplasare solicitată (%s, maxim 10)"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:640
 msgid "Test speed (%s/min)"
-msgstr ""
+msgstr "Viteză de test (%s/min)"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:641
 msgid "Measured travel (%s)"
-msgstr ""
+msgstr "Deplasare măsurată (%s)"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:643
 msgid "Requested test travel, at most 10 %s."
-msgstr ""
+msgstr "Deplasare de test solicitată, cel mult 10 %s."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:644
 msgid "Test feed in %s/min."
-msgstr ""
+msgstr "Avans de test în %s/min."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:645
 msgid "Actual travel measured independently in %s."
-msgstr ""
+msgstr "Deplasarea reală măsurată independent în %s."
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:682
 msgid "Backlash"
@@ -35018,7 +35018,7 @@ msgstr "Viteza de test"
 
 #: appPlugins/ToolGcodeSender/SenderMotion.py:697
 msgid "Test travel cannot exceed 10 mm (XYZ) or 10 degrees (A)."
-msgstr ""
+msgstr "Deplasarea de test nu poate depăși 10 mm (XYZ) sau 10 grade (A)."
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderMotion.py:704
@@ -35414,14 +35414,14 @@ msgstr "Camera sau orientarea ei s-a schimbat. Înregistrare repornită."
 
 #: appPlugins/ToolGcodeSender/SenderRegistrationUI.py:990
 msgid "The camera or machine XY calibration changed. Registration restarted."
-msgstr ""
+msgstr "S-a schimbat calibrarea XY a camerei sau a mașinii. Înregistrarea a fost repornită."
 
 #: appPlugins/ToolGcodeSender/SenderRegistrationUI.py:991
 msgid ""
 "The machine XY calibration cannot be inverted safely. Use a valid linear "
 "2x2 calibration and capture the registration points again. The project is "
 "unchanged."
-msgstr ""
+msgstr "Calibrarea XY a mașinii nu poate fi inversată în siguranță. Utilizați o calibrare liniară 2x2 validă și capturați din nou punctele de înregistrare. Proiectul este neschimbat."
 
 #: appPlugins/ToolGcodeSender/SenderRegistrationUI.py:994
 msgid ""
@@ -35479,7 +35479,7 @@ msgstr "Simularea codului G"
 
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:297
 msgid "memory only"
-msgstr ""
+msgstr "doar în memorie"
 
 # auto-review 2026-10-21: new
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:302
@@ -35503,7 +35503,7 @@ msgstr "Resetează viteza simulării la 1×."
 
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:319
 msgid "E-Cut: host execution speed (no speed scaling)"
-msgstr ""
+msgstr "E-Cut: viteza de execuție pe gazdă (fără scalarea vitezei)"
 
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:330
 msgid ""
@@ -35527,13 +35527,13 @@ msgstr "Oprește simularea și închide această fereastră."
 
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:360
 msgid "Virtual tool change"
-msgstr ""
+msgstr "Schimbare virtuală de sculă"
 
 #: appPlugins/ToolGcodeSender/SenderSimulation.py:361
 msgid ""
 "Confirm the tool change in memory and continue? No physical tool is "
 "verified."
-msgstr ""
+msgstr "Confirmați schimbarea sculei în memorie și continuați? Nicio sculă fizică nu este verificată."
 
 #: appPlugins/ToolGcodeSender/SenderStatusUI.py:112
 msgid "not homed"
@@ -35725,7 +35725,7 @@ msgstr "Configurație"
 msgid ""
 "Virtual controllers run in memory only. They do not verify a machine, "
 "sensors or electrical timing. Physical connections remain development-only."
-msgstr ""
+msgstr "Controlerele virtuale rulează doar în memorie și nu verifică mașina, senzorii sau temporizarea semnalelor electrice. Conexiunile fizice sunt disponibile doar în scop de dezvoltare."
 
 #: appPlugins/ToolGcodeSender/SenderUI.py:218
 #: appPlugins/ToolGcodeSender/SenderUI.py:298
@@ -35787,7 +35787,7 @@ msgstr "Elimină rata de transmisie selectată din listă."
 
 #: appPlugins/ToolGcodeSender/SenderUI.py:301
 msgid "Custom baud rate"
-msgstr ""
+msgstr "Rată de transmisie personalizată"
 
 #: appPlugins/ToolGcodeSender/SenderUI.py:310
 msgid ""
