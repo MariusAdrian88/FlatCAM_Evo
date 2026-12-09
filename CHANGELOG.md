@@ -6,6 +6,19 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+09.12.2026
+
+Linux AppImage:
+- added: an early check for CPU instructions required by bundled Qt6, before loading the application; incompatible processors get a message with the missing instructions and a possible source-install workaround using the distribution's Qt6/PyQt6 packages
+- added: a startup error dialog that does not depend on Qt, with terminal output when a display is unavailable or headless mode is requested; other startup errors are not reported as CPU incompatibility
+
+Image tracing:
+- fixed: support for the vtracer 1.0 API while retaining the legacy 0.6 converter; black-and-white tracing keeps independent outlines and color tracing keeps non-overlapping regions, without the new optimization pass changing the artwork
+- updated: tracing error coverage to use the available vtracer converter; added startup checks for CPU diagnostics and terminal fallback
+
+Project fixture:
+- updated: tests/fixtures/Schmitt-Trigger-Board.FlatPrj
+
 07.12.2026
 
 Translations:

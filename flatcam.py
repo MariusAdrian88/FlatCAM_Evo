@@ -69,6 +69,9 @@ if __name__ == '__main__':
     # NOTE: Never talk to the GUI from threads! This is why I commented the above.
     freeze_support()
 
+    from appCommon.LinuxRuntime import check_qt_cpu
+    check_qt_cpu()
+
     from PyQt6 import QtWidgets, QtGui, QtCore
     from PyQt6.QtCore import QSettings, QTimer
     from appMain import App

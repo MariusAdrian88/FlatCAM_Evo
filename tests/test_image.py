@@ -298,7 +298,10 @@ class ImageTraceTestCase(unittest.TestCase):
             pass
 
         path = self.save(Image.new('RGB', (8, 8), 'black'))
-        with patch('appCommon.imagetrace.vtracer.convert_raw_image_to_svg', side_effect=PanicException('overflow')):
+        from appCommon.imagetrace import vtracer
+        converter = ('convert_bytes' if hasattr(vtracer, 'Config') and hasattr(vtracer, 'convert_bytes')
+                     else 'convert_raw_image_to_svg')
+        with patch.object(vtracer, converter, side_effect=PanicException('overflow')):
             with self.assertRaisesRegex(ValueError, 'overflow'):
                 trace(path)
 

@@ -247,6 +247,126 @@ class TestReleasePackaging(unittest.TestCase):
 class TestLinuxRuntime(unittest.TestCase):
     """Wayland/AppImage start (issues #90, #91)."""
 
+    def test_cpu_failure_explains_the_workaround_before_loading_qt(self):
+        import io
+        import os
+        import subprocess
+        import sys
+
+        diagnostic = ("Incompatible processor. This Qt build requires the following features:\n"
+                      "    ssse3 sse4.1 sse4.2\n")
+        probe = subprocess.CompletedProcess([], -6, "", diagnostic)
+        stderr = io.StringIO()
+        with patch.object(sys, "platform", "linux"), patch.object(sys, "frozen", True, create=True), \
+                patch.object(sys, "argv", ["FlatCAM", "/a board.gbr"]), \
+                patch.dict(os.environ, {}, clear=True), patch.dict(sys.modules, {"PyQt6": None}), \
+                patch("multiprocessing.freeze_support"), patch("subprocess.run", return_value=probe), \
+                patch.object(sys, "stderr", stderr):
+            with self.assertRaises(SystemExit) as stopped:
+                runpy.run_path(str(Path(__file__).resolve().parents[1] / "flatcam.py"), run_name="__main__")
+        self.assertEqual(stopped.exception.code, 1)
+        message = stderr.getvalue()
+        self.assertIn("ssse3 sse4.1 sse4.2", message)
+        self.assertIn("from source", message)
+        self.assertIn("distribution", message)
+        self.assertIn("PyPI", message)
+        self.assertIn("https://github.com/MariusAdrian88/FlatCAM_Evo", message)
+
+    def test_qt_probe_finishes_without_loading_the_application(self):
+        import subprocess
+        import sys
+        import textwrap
+
+        root = Path(__file__).resolve().parents[1]
+        for fail_gui in (False, True):
+            with self.subTest(fail_gui=fail_gui), tempfile.TemporaryDirectory() as tmp:
+                launcher = Path(tmp, "probe.py")
+                launcher.write_text(textwrap.dedent(f"""
+                    import multiprocessing
+                    import os
+                    import runpy
+                    import sys
+                    import types
+                    sys.path.insert(0, {str(root)!r})
+                    sys.platform = 'linux'
+                    sys.frozen = True
+                    multiprocessing.freeze_support = lambda: None
+                    sys.modules['resource'] = types.SimpleNamespace(RLIMIT_CORE=4, setrlimit=lambda *args: None)
+                    sys.modules['appMain'] = None
+                    qt = types.ModuleType('PyQt6')
+                    qt.QtCore = types.SimpleNamespace(qVersion=lambda: '6.12.0')
+                    def load(name):
+                        if name not in ('QtWidgets', 'QtGui'):
+                            raise AttributeError(name)
+                        if {fail_gui!r} and name == 'QtWidgets':
+                            os.write(2, b'Incompatible processor. This Qt build requires the following features: sse4.2')
+                            os._exit(86)
+                        return types.SimpleNamespace()
+                    qt.__getattr__ = load
+                    sys.modules['PyQt6'] = qt
+                    runpy.run_path({str(root / 'flatcam.py')!r}, run_name='__main__')
+                """), encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, str(launcher), "--flatcam-qt-cpu-check"],
+                    capture_output=True, text=True, timeout=15
+                )
+                self.assertEqual(result.returncode, 86 if fail_gui else 0, result.stderr)
+                if fail_gui:
+                    self.assertIn("sse4.2", result.stderr)
+
+    def test_cpu_check_leaves_other_startups_and_errors_alone(self):
+        import io
+        import subprocess
+        import sys
+        from appCommon.LinuxRuntime import check_qt_cpu
+
+        for platform, frozen in (("win32", True), ("darwin", True), ("linux", False)):
+            with self.subTest(platform=platform, frozen=frozen), \
+                    patch.object(sys, "platform", platform), \
+                    patch.object(sys, "frozen", frozen, create=True), \
+                    patch("subprocess.run", side_effect=AssertionError("Must not probe this installation")):
+                check_qt_cpu()
+        results = [
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 1, "", "ImportError: missing Qt library"),
+            subprocess.TimeoutExpired("FlatCAM", 15),
+            OSError("Cannot start probe"),
+        ]
+        for result in results:
+            with self.subTest(result=result), patch.object(sys, "platform", "linux"), \
+                    patch.object(sys, "frozen", True, create=True), patch.object(sys, "argv", ["FlatCAM"]), \
+                    patch("subprocess.run", side_effect=[result]), patch.object(sys, "stderr", io.StringIO()) as stderr:
+                check_qt_cpu()
+                self.assertEqual(stderr.getvalue(), "")
+
+    def test_startup_error_uses_tkinter_with_terminal_fallback(self):
+        import io
+        import os
+        import sys
+        import tkinter as tk
+        from appCommon.LinuxRuntime import show_startup_error
+
+        dialogs = []
+        root = SimpleNamespace(withdraw=lambda: None, destroy=lambda: None)
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), patch.object(sys, "stderr", stderr), \
+                patch("tkinter.Tk", return_value=root), \
+                patch("tkinter.messagebox.showerror", side_effect=lambda title, message, **kwargs: dialogs.append(message)):
+            show_startup_error("Processor instructions are unavailable.")
+        self.assertIn("Processor instructions are unavailable.", stderr.getvalue())
+        self.assertEqual(dialogs, ["Processor instructions are unavailable."])
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), \
+                patch.object(sys, "stderr", io.StringIO()) as stderr, \
+                patch("tkinter.Tk", side_effect=tk.TclError("Cannot open display")):
+            show_startup_error("Processor instructions are unavailable.")
+            self.assertIn("Processor instructions are unavailable.", stderr.getvalue())
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), \
+                patch.object(sys, "argv", ["FlatCAM", "--headless"]), \
+                patch.object(sys, "stderr", io.StringIO()) as stderr, \
+                patch("tkinter.Tk", side_effect=AssertionError("Headless must not open a window")):
+            show_startup_error("Processor instructions are unavailable.")
+            self.assertIn("Processor instructions are unavailable.", stderr.getvalue())
+
     @staticmethod
     def _prepare(environ, platform="linux", frozen=False, exe_dir="/nonexistent"):
         from appCommon.LinuxRuntime import prepare_environment

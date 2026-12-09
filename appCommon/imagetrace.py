@@ -90,14 +90,26 @@ def trace_image(image, black_white=True, threshold=128, options=None):
     buf = io.BytesIO()
     flat.save(buf, 'PNG')
 
-    # Positional arguments only: vtracer 0.6.15 segfaults on CPython 3.14 when it gets keyword arguments.
     # 'cutout' makes color regions that do not overlap, so each one becomes its own shape on import
     try:
-        svg = vtracer.convert_raw_image_to_svg(
-            buf.getvalue(), 'png', 'binary' if black_white else 'color', 'cutout', opt['mode'],
-            int(opt['filter_speckle']), int(opt['color_precision']), int(opt['layer_difference']),
-            int(opt['corner_threshold']), float(opt['length_threshold']), MAX_ITERATIONS,
-            int(opt['splice_threshold']), PATH_PRECISION)
+        if hasattr(vtracer, 'Config') and hasattr(vtracer, 'convert_bytes'):
+            # The legacy binary path ignored hierarchical and traced independent outlines.
+            config = vtracer.Config(
+                clustering='bw' if black_white else 'color-cluster',
+                hierarchical='stacked' if black_white else 'cutout', mode=opt['mode'],
+                filter_speckle=int(opt['filter_speckle']), color_precision=int(opt['color_precision']),
+                layer_difference=int(opt['layer_difference']), corner_threshold=int(opt['corner_threshold']),
+                length_threshold=float(opt['length_threshold']), max_iterations=MAX_ITERATIONS,
+                splice_threshold=int(opt['splice_threshold']), path_precision=PATH_PRECISION,
+                optimize=0)  # Keep the new 1.0 quantization/cleanup pass from changing the artwork.
+            svg = vtracer.convert_bytes(buf.getvalue(), config, 'png')
+        else:
+            # Positional only: vtracer 0.6.15 segfaults on CPython 3.14 with keyword arguments.
+            svg = vtracer.convert_raw_image_to_svg(
+                buf.getvalue(), 'png', 'binary' if black_white else 'color', 'cutout', opt['mode'],
+                int(opt['filter_speckle']), int(opt['color_precision']), int(opt['layer_difference']),
+                int(opt['corner_threshold']), float(opt['length_threshold']), MAX_ITERATIONS,
+                int(opt['splice_threshold']), PATH_PRECISION)
     except BaseException as err:
         # PyO3 panics inherit BaseException, not Exception; let workers report them and release their progress UI.
         if type(err).__name__ != 'PanicException':
