@@ -11,6 +11,7 @@ from camlib import factory_fallback
 from defaults import AppDefaults, is_project_key
 from appCommon.units_registry import CONDITIONAL, convert_options
 from appCommon.DataPath import copy_newer, data_path_from_env, is_portable, portable_dir, set_portable
+from appCommon.Logging import configure_logging
 from appGUI.GUIElements import FCMessageBox
 from appGUI import shortcuts
 
@@ -1866,6 +1867,7 @@ class PreferencesUIManager(QtCore.QObject):
             else:
                 self.data_path = portable_dir()
                 self.ui.app.data_path = self.data_path
+                configure_logging(self.data_path, headless=getattr(self.ui.app, 'headless', False))
                 self.inform.emit('[success] %s' % _('Portable is on.'))
         else:
             try:

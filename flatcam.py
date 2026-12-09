@@ -5,8 +5,11 @@ import locale
 import traceback
 from datetime import datetime
 import warnings
+import logging
 
 from multiprocessing import freeze_support
+from appCommon.DataPath import default_data_path
+from appCommon.Logging import configure_logging, flush_logging, stop_pool_logging
 
 # A pool child (spawn runs this file again as __mp_main__; a frozen build runs it as __main__ with
 # --multiprocessing-fork) does Shapely and triangulation work on one thread.
@@ -69,23 +72,26 @@ if __name__ == '__main__':
     # NOTE: Never talk to the GUI from threads! This is why I commented the above.
     freeze_support()
 
+    configure_logging(default_data_path(), headless=True)
+    log = logging.getLogger('base')
+    _bootstrap_excepthook = sys.excepthook
+
+    def bootstrap_excepthook(exc_type, exc_value, exc_tb):
+        if exc_type != KeyboardInterrupt:
+            log.critical("Unhandled startup exception", exc_info=(exc_type, exc_value, exc_tb))
+            flush_logging()
+        _bootstrap_excepthook(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = bootstrap_excepthook
+
     from appCommon.LinuxRuntime import check_qt_cpu
     check_qt_cpu()
 
     from PyQt6 import QtWidgets, QtGui, QtCore
     from PyQt6.QtCore import QSettings, QTimer
     from appMain import App
-    from appCommon.DataPath import default_data_path
     from appGUI import VisPyPatches
     from appGUI.GUIElements import FCMessageBox
-
-    # Resolve the settings folder: the FLATCAM_DATA_PATH override, the portable config folder, or the system folder.
-    data_path = default_data_path()
-
-    if not os.path.exists(data_path):
-        os.makedirs(data_path)
-
-    log_file_path = os.path.join(data_path, "log.txt")
 
     major_v = sys.version_info.major
     minor_v = sys.version_info.minor
@@ -95,20 +101,8 @@ if __name__ == '__main__':
 
     # Supported Python version is >= 3.10
     if (major_v, minor_v) < (MIN_VERSION_MAJOR, MIN_VERSION_MINOR):
-        print(v_msg, file=sys.stderr)
-        msg = '%s\n' % str(datetime.today())
-        msg += v_msg
-
-        try:
-            with open(log_file_path) as f:
-                log_file = f.read()
-            log_file += '\n' + msg
-
-            with open(log_file_path, 'w') as f:
-                f.write(log_file)
-        except IOError:
-            with open(log_file_path, 'w') as f:
-                f.write(msg)
+        log.error(v_msg)
+        flush_logging()
 
         # if minor_v >= 8:
         #     os._exit(0)
@@ -127,23 +121,16 @@ if __name__ == '__main__':
             from appCommon import MachineSafety
             MachineSafety.stop_all()
             # no window for a message box: the traceback goes to stderr and the run ends with exit code 1
-            sys.stderr.write("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+            log.critical("Unhandled headless exception", exc_info=(exc_type, exc_value, exc_tb))
+            flush_logging()
             sys.stderr.flush()
             os._exit(1)
         msg = '%s\n' % str(datetime.today())
         if exc_type != KeyboardInterrupt:
             msg += "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
 
-            try:
-                with open(log_file_path) as f:
-                    log_file = f.read()
-                log_file += '\n' + msg
-
-                with open(log_file_path, 'w') as f:
-                    f.write(log_file)
-            except IOError:
-                with open(log_file_path, 'w') as f:
-                    f.write(msg)
+            log.critical("Unhandled application exception", exc_info=(exc_type, exc_value, exc_tb))
+            flush_logging()
 
             # show the message
             try:
@@ -281,4 +268,11 @@ if __name__ == '__main__':
     # Qt/VisPy C++ objects in unpredictable order, which causes 0xC0000005 on Windows.
     # All important cleanup (preferences, threads, pool) is done in quit_application().
     ret = app.exec()
+    # Quit from the uncaught-exception dialog also bypasses quit_application().
+    try:
+        fc.pool.terminate()
+        fc.pool.join()
+    except (ValueError, AttributeError):
+        pass
+    stop_pool_logging()
     os._exit(ret)

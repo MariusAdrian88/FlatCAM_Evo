@@ -14,6 +14,8 @@ version changes, and all reads use .get() with factory-default fallbacks.
 
 
 import json
+import io
+import logging
 import os
 import re
 import stat
@@ -28,7 +30,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from copy import deepcopy
 from unittest.mock import Mock
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtWidgets, QtGui
+from appCommon.Logging import configure_logging, flush_logging
+from appHandlers.appUIActions import AppUIActions
 import Bookmark as bookmark
 from Bookmark import BookmarkManager
 from defaults import AppDefaults, AppOptions, Excellon, Gerber, Geometry
@@ -2499,11 +2503,17 @@ def test_enabling_portable_copies_the_data_and_later_saves_stay_portable(pref_ap
     config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
     (appdata / 'board.xyz').write_text('board')
     (appdata / 'log.txt').write_text('log')
+    configure_logging(appdata, headless=True)
+    logging.getLogger('base').warning('before portable folder switch')
 
     _save(pref_app, True)
+    logging.getLogger('base').warning('after portable folder switch')
+    flush_logging()
 
     assert (config_dir / 'board.xyz').read_text() == 'board'
-    assert not (config_dir / 'log.txt').exists()
+    portable_log = (config_dir / 'log.txt').read_text(encoding='utf-8')
+    assert 'after portable folder switch' in portable_log
+    assert 'before portable folder switch' not in portable_log
     assert DataPath.is_portable() is True
     assert manager.data_path == pref_app.data_path == str(config_dir)
     assert pref_app.defaults['global_portable'] is True
@@ -3555,3 +3565,68 @@ def test_save_sys_reports_failures_to_tcl(pref_app, monkeypatch):
     manager.discard_edits()
     monkeypatch.undo()
     assert TclCommandSaveSys.execute(command, {'project': '0'}, []) is None
+
+
+def test_error_log_persists_unicode_once_and_rotates_without_removing_other_handlers(tmp_path):
+    stream = io.StringIO()
+    external = logging.StreamHandler(stream)
+    logger = logging.getLogger('base')
+    logger.addHandler(external)
+    try:
+        configure_logging(tmp_path, headless=True, max_bytes=1024, backup_count=2)
+        configure_logging(tmp_path, headless=True)
+        logger.warning('persisted Ω warning')
+        logging.getLogger('vispy').error('persisted rendering error')
+        logging.getLogger('appPlugins.Common.ecut.ecut_controller').warning('persisted E-Cut warning')
+        logging.getLogger('services.updater.common').error('persisted updater error')
+        flush_logging()
+        text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
+        assert text.count('persisted Ω warning') == 1
+        assert text.count('persisted rendering error') == 1
+        assert text.count('persisted E-Cut warning') == 1
+        assert text.count('persisted updater error') == 1
+        assert 'persisted Ω warning' in stream.getvalue()
+        for i in range(50):
+            logger.warning('rotation %d %s', i, 'x' * 100)
+        flush_logging()
+        files = list(tmp_path.glob('log.txt*'))
+        assert len(files) == 3
+        assert all(path.stat().st_size < 1300 for path in files)
+    finally:
+        logger.removeHandler(external)
+
+
+@pytest.mark.parametrize('failure', ['open', 'rotate'])
+def test_unwritable_error_log_keeps_console_and_reports_failure(tmp_path, capsys, monkeypatch, failure):
+    if failure == 'open':
+        blocked = tmp_path / 'not-a-folder'
+        blocked.write_text('occupied')
+        configure_logging(blocked, headless=True)
+    else:
+        configure_logging(tmp_path, headless=True, max_bytes=128)
+        logging.getLogger('base').warning('first warning')
+        monkeypatch.setattr(os, 'rename', Mock(side_effect=PermissionError('log backup is locked')))
+    logging.getLogger('base').warning('console survives file failure')
+    error = capsys.readouterr().err
+    assert 'console survives file failure' in error
+    assert 'log' in error.lower()
+
+
+@pytest.mark.parametrize('outcome', ['missing', 'unreadable', 'rejected', 'opened'])
+def test_show_error_log_reports_real_open_result(tmp_path, monkeypatch, outcome):
+    path = tmp_path / 'a space Ω.txt'
+    if outcome == 'unreadable':
+        path.mkdir()
+    elif outcome != 'missing':
+        path.write_text('error', encoding='utf-8')
+    opened = []
+    monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl',
+                        lambda url: opened.append(url) or outcome == 'opened')
+    messages = []
+    action = SimpleNamespace(app=SimpleNamespace(log_path=lambda: str(path)),
+                             inform=SimpleNamespace(emit=messages.append))
+    AppUIActions.on_show_log(action)
+    assert ('[success]' in messages[-1]) == (outcome == 'opened')
+    if opened:
+        assert opened[0].isLocalFile()
+        assert os.path.normpath(opened[0].toLocalFile()) == str(path)

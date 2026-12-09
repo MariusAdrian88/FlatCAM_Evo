@@ -14,6 +14,7 @@ from pathlib import Path
 from PyQt6 import QtWidgets, QtGui
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import QSettings
+from appCommon.Logging import flush_logging
 
 import gettext
 import builtins
@@ -332,6 +333,9 @@ def _restart_steps(app):
         log.error("FlatCAMTranslation.restart_program() --> %s" % str(err))
 
     try:
+        # Drain the current children before exec replaces the listener. Keep the pool/listener alive if exec fails,
+        # so the application can continue with the same pool references held by editors, tools and collections.
+        flush_logging()
         python = sys.executable
         os.execl(python, python, *sys.argv)
     except Exception:

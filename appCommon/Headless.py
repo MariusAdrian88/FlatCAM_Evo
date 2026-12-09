@@ -14,6 +14,7 @@ import sys
 import tkinter as tk
 
 from PyQt6 import QtCore
+from appCommon.Logging import stop_pool_logging
 
 
 class HeadlessExit(BaseException):
@@ -31,14 +32,15 @@ _TAG_RE = re.compile(r'<[^>]+>')
 
 def quiet_logs(names=('base', 'base2')):
     """
-    Lets only the warnings and errors of the application logs reach the console. A filter on the logger, not a level
-    on a handler: AppLogging and camlib add their own handlers at DEBUG level.
+    Lets only warnings and errors reach the console, without filtering the persistent log.
 
     :param names: the names of the loggers
     :return: None
     """
     for name in names:
-        logging.getLogger(name).addFilter(lambda record: record.levelno >= logging.WARNING)
+        for handler in logging.getLogger(name).handlers:
+            if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                handler.setLevel(logging.WARNING)
 
 
 def headless_qt_message_handler(message_type, context, message):
@@ -253,5 +255,6 @@ class HeadlessRunner:
         except (ValueError, AttributeError):
             pass
         self.app.workers.quit()
+        stop_pool_logging()
         for stream in (self.out or sys.stdout, self.err or sys.stderr):
             stream.flush()

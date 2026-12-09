@@ -24,6 +24,7 @@ from appGUI.GUIElements import (
 )
 from Bookmark import BookmarkManager
 from appDatabase import ToolsDB2
+from appCommon.Logging import flush_logging
 
 import builtins
 import gettext
@@ -601,15 +602,16 @@ class AppUIActions(QtCore.QObject):
     # --------------------------------------------------------------------------
 
     def on_show_log(self):
-        import os
-        import sys
-        import subprocess
-        if sys.platform == 'win32':
-            subprocess.Popen('explorer %s' % self.app.log_path())
-        elif sys.platform == 'darwin':
-            os.system('open "%s"' % self.app.log_path())
-        else:
-            subprocess.Popen(['xdg-open', self.app.log_path()])
+        try:
+            flush_logging()
+            path = self.app.log_path()
+            with open(path, 'rb') as stream:
+                stream.read(1)
+            if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path)):
+                raise OSError(_("The desktop could not open the log file."))
+        except (OSError, ValueError) as error:
+            self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not open the application log"), error))
+            return
         self.inform.emit('[success] %s' % _("FlatCAM log opened."))
 
     def on_cursor_type(self, val, control_cursor=True):

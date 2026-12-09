@@ -6,6 +6,19 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+10.12.2026
+
+Error logging:
+- added: persistent diagnostics in the existing log.txt, with Unicode-safe output and rotating backups; console logging remains available if the log file cannot be written
+- added: tracebacks and task context for application, Qt worker and multiprocessing worker errors; process workers send records to the parent so only one process writes and rotates the log
+- fixed: Qt worker errors are written before the error signal is emitted, without duplicate tracebacks; pending process-worker records are drained during shutdown
+- added: rendering failure context, runtime versions and guarded graphics-driver diagnostics, with repeated rendering errors grouped to avoid flooding the log
+- fixed: Error log opens the active log file and reports missing, unreadable or rejected files instead of reporting success
+- updated: worker, headless, rendering and log-file coverage; isolated the Linux CPU-failure startup test from the running application's logging state
+
+Allegro import tests:
+- fixed: the sample-board silkscreen expectation is 242 paths, not 243 (38 graphic paths and 204 text strokes); added a geometry check that detects a missing path, with no parser change
+
 09.12.2026
 
 Linux AppImage:

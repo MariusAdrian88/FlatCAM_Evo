@@ -50,6 +50,7 @@ from typing import Union
 # ###################################      Imports part of FlatCAM       #############################################
 # App appGUI
 from appGUI.PlotCanvas import PlotCanvas
+from appGUI.VisPyVisuals import log_graphics_context
 from appGUI.NullCanvas import NullCanvas
 from appGUI.MainGUI import MainGUI, cursor_screen
 from appGUI import shortcuts
@@ -70,6 +71,7 @@ from appCommon.Common import AppLogging
 from appCommon.SingleInstance import InstanceServer, FileOpenFilter, add_to_os_recent
 from appCommon.StartDir import resolve_user_path, resolve_existing_paths, local_path_from_url
 from appCommon.DataPath import data_path_from_env, default_data_path, is_portable, DATA_PATH_ENV
+from appCommon.Logging import configure_logging, log_runtime, start_pool_logging, pool_initializer, stop_pool_logging
 from appCommon.RegisterFileKeywords import RegisterFK, Extensions, KeyWords, starts_like_excellon
 from appCommon.SafeEval import safe_eval
 
@@ -658,19 +660,9 @@ class App(QtCore.QObject):
 
     def _setup_logging(self):
         """Phase 1: Setup logging, qapp reference, and editor stubs."""
-        # #############################################################################################################
-        # ######################################### LOGGING ###########################################################
-        # #############################################################################################################
+        configure_logging(default_data_path(), headless=self.headless)
         self.log = logging.getLogger('base')
-        self.log.setLevel(logging.DEBUG)
-        # log.setLevel(logging.WARNING)
-        formatter = logging.Formatter('[%(levelname)s][%(threadName)s] %(message)s')
-        handler = logging.StreamHandler()
-        handler.setFormatter(formatter)
-        if self.headless:
-            # the console is the output of a headless run: only warnings and errors of the log go there
-            handler.setLevel(logging.WARNING)
-        self.log.addHandler(handler)
+        log_runtime()
 
     def _setup_state_variables(self):
         """Phase 1: Setup all state variables for global usage."""
@@ -980,12 +972,8 @@ class App(QtCore.QObject):
 
         # ################################### Set LOG verbosity ######################################################
         if app_option(self, 'global_log_verbose') == 2:
-            if self.log.handlers:
-                self.log.handlers.pop()
             self.log = AppLogging(app=self, log_level=2)
         elif app_option(self, 'global_log_verbose') == 0:
-            if self.log.handlers:
-                self.log.handlers.pop()
             self.log = AppLogging(app=self, log_level=0)
 
         # #################################### SETUP OBJECT CLASSES #################################################
@@ -997,8 +985,8 @@ class App(QtCore.QObject):
         # ###################################### CREATE MULTIPROCESSING POOL #######################################
         # A child ends after 100 tasks and a new one starts: the memory of big geometries does not pile up in the
         # children, and a restart (about 0.4 s) is rare.
-        self.pool = Pool(processes=app_option(self, 'global_process_number'),
-                         maxtasksperchild=100)
+        self.pool = Pool(processes=app_option(self, 'global_process_number'), maxtasksperchild=100,
+                         initializer=pool_initializer, initargs=(start_pool_logging(),))
 
         # ###################################### Clear GUI Settings - once at first start ###########################
         if app_option(self, 'first_run') is True:
@@ -1248,6 +1236,7 @@ class App(QtCore.QObject):
 
             self.pool.terminate()
             self.pool.join()
+            stop_pool_logging()
             self.log.error("Failed to start the Canvas")
             raise SystemError("Failed to start the Canvas")
 
@@ -1314,10 +1303,6 @@ class App(QtCore.QObject):
         :type error_obj:        Exception
         :return:                None
         """
-        self.log.error(
-            "Unhandled exception in a worker task:\n%s" % ''.join(
-                traceback.format_exception(type(error_obj), error_obj, error_obj.__traceback__))
-        )
         self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The task failed"), str(error_obj)))
 
     def _setup_canvas_and_plotting(self):
@@ -4722,6 +4707,7 @@ class App(QtCore.QObject):
 
         # So it can receive key presses
         plotcanvas.native.setFocus()
+        plotcanvas.events.draw.connect(lambda event: log_graphics_context())
 
         pan_button = 2 if app_option(self, 'global_pan_button') == '2' else 3
         # Set the mouse button for panning

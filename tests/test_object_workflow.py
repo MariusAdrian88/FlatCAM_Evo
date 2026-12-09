@@ -19,6 +19,10 @@ from appHandlers.appUIActions import AppUIActions
 from appHandlers.appObjectOps import AppObjectOps
 from appObjects.AppObject import AppObject, ObjectLoadBatch
 from appObjects.ObjectCollection import ObjectCollection
+from appCommon.Common import AppLogging
+from appCommon.Logging import configure_logging, flush_logging
+from appWorker import Worker as TaskWorker
+from appMain import App
 
 
 class Defaults(dict):
@@ -1167,3 +1171,93 @@ class TestWorkerStackDispatch(unittest.TestCase):
         worker = stack.worker_map['w0']
         stack.on_task_completed('w0')
         self.assertEqual([t['fcn'] for t in worker.started], [first['fcn'], high['fcn']])
+
+
+@pytest.mark.parametrize('read_only', [False, True])
+def test_worker_failure_is_persisted_once_and_next_task_completes(tmp_path, read_only):
+    configure_logging(tmp_path, headless=True)
+    messages, completed, errors = [], [], []
+    app = SimpleNamespace(headless=True, inform=SimpleNamespace(emit=messages.append))
+    app.log = AppLogging(app, log_level=0)
+
+    def report(error):
+        errors.append(error)
+        App.on_thread_exception(app, error)
+
+    app.thread_exception = SimpleNamespace(emit=report)
+    worker = TaskWorker(app, name='test-worker')
+    worker.pydevd_failed = True
+    worker.task_completed.connect(completed.append)
+
+    class ReadOnlyError(Exception):
+        def __setattr__(self, name, value):
+            raise AttributeError('exception is read-only')
+
+    original = (ReadOnlyError if read_only else ValueError)('worker failure Ω')
+
+    def failing_task(secret):
+        raise original
+
+    worker.do_worker_task({'fcn': failing_task, 'params': ['PRIVATE GEOMETRY']})
+    worker.do_worker_task({'fcn': lambda: messages.append('next task'), 'params': []})
+    flush_logging()
+    text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
+    assert completed == ['test-worker', 'test-worker']
+    assert errors == [original]
+    assert messages[-1] == 'next task'
+    assert text.count('Traceback (most recent call last)') == 1
+    assert 'test-worker' in text and 'failing_task' in text
+    assert 'worker failure Ω' in text
+    assert 'PRIVATE GEOMETRY' not in text
+
+
+def test_worker_failure_persists_during_blocking_shutdown_before_queued_notification(qt_app, tmp_path, monkeypatch):
+    configure_logging(tmp_path, headless=True)
+    ready, entered, release = threading.Event(), threading.Event(), threading.Event()
+    errors, messages = [], []
+    app = SimpleNamespace(inform=SimpleNamespace(emit=messages.append))
+    original_run = TaskWorker.run
+
+    def run(worker):
+        worker.pydevd_failed = True
+        original_run(worker)
+        ready.set()
+
+    def report(error):
+        errors.append(error)
+        App.on_thread_exception(app, error)
+
+    original = ValueError('shutdown worker failure Ω')
+
+    def failing_task():
+        entered.set()
+        assert release.wait(5)
+        raise original
+
+    monkeypatch.setattr(TaskWorker, 'run', run)
+    stack = WorkerStack(workers_number=1)
+    stack.thread_exception.connect(report, QtCore.Qt.ConnectionType.QueuedConnection)
+    timer = threading.Timer(0.05, release.set)
+    try:
+        assert ready.wait(5)
+        stack.add_task({'fcn': failing_task, 'params': []})
+        assert entered.wait(5)
+        timer.start()
+        stack.quit()
+        assert not errors
+        flush_logging()
+        text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
+        assert 'shutdown worker failure Ω' in text
+        assert 'Slogger-0' in text and 'failing_task' in text
+        assert text.count('Traceback (most recent call last)') == 1
+        qt_app.processEvents()
+        assert errors == [original]
+        assert len(messages) == 1
+        flush_logging()
+        assert (tmp_path / 'log.txt').read_text(encoding='utf-8').count('Traceback (most recent call last)') == 1
+    finally:
+        release.set()
+        timer.cancel()
+        if timer.ident is not None:
+            timer.join()
+        stack.quit()

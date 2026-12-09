@@ -740,8 +740,9 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             self.mark_full_plot()
         except (ObjectDeleted, AttributeError):
             self.shapes.clear(update=True)
-        except Exception as e:
-            self.app.log.error("GerberObject.plot() --> %s" % str(e))
+        except Exception:
+            self.app.log.error("Gerber plot failed: solid=%s follow=%s visible=%s",
+                               self.obj_options['solid'], self.obj_options['follow'], visible, exc_info=True)
 
     def plot_aperture(self, only_flashes=False, run_thread=False, **kwargs):
         """

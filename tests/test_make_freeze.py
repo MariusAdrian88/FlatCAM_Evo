@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import tempfile
+import subprocess
+import sys
+import textwrap
 import runpy
 import unittest
 from pathlib import Path
@@ -248,24 +251,30 @@ class TestLinuxRuntime(unittest.TestCase):
     """Wayland/AppImage start (issues #90, #91)."""
 
     def test_cpu_failure_explains_the_workaround_before_loading_qt(self):
-        import io
-        import os
-        import subprocess
-        import sys
-
-        diagnostic = ("Incompatible processor. This Qt build requires the following features:\n"
-                      "    ssse3 sse4.1 sse4.2\n")
-        probe = subprocess.CompletedProcess([], -6, "", diagnostic)
-        stderr = io.StringIO()
-        with patch.object(sys, "platform", "linux"), patch.object(sys, "frozen", True, create=True), \
-                patch.object(sys, "argv", ["FlatCAM", "/a board.gbr"]), \
-                patch.dict(os.environ, {}, clear=True), patch.dict(sys.modules, {"PyQt6": None}), \
-                patch("multiprocessing.freeze_support"), patch("subprocess.run", return_value=probe), \
-                patch.object(sys, "stderr", stderr):
-            with self.assertRaises(SystemExit) as stopped:
-                runpy.run_path(str(Path(__file__).resolve().parents[1] / "flatcam.py"), run_name="__main__")
-        self.assertEqual(stopped.exception.code, 1)
-        message = stderr.getvalue()
+        # A launcher owns process-wide logging and sys.excepthook. Do not restart the test process's Windows
+        # logging listener while sys.platform says Linux, or clear its isolated settings destination.
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            code = textwrap.dedent(f"""
+                import os
+                import runpy
+                import subprocess
+                import sys
+                from unittest.mock import patch
+                sys.path.insert(0, {str(root)!r})
+                diagnostic = 'Incompatible processor. This Qt build requires the following features:\\n    ssse3 sse4.1 sse4.2\\n'
+                probe = subprocess.CompletedProcess([], -6, '', diagnostic)
+                with patch.object(sys, 'platform', 'linux'), patch.object(sys, 'frozen', True, create=True), \\
+                        patch.object(sys, 'argv', ['FlatCAM', '/a board.gbr']), \\
+                        patch.dict(os.environ, {{'FLATCAM_DATA_PATH': {folder!r}}}, clear=True), \\
+                        patch.dict(sys.modules, {{'PyQt6': None}}), \\
+                        patch('multiprocessing.freeze_support'), patch('subprocess.run', return_value=probe):
+                    runpy.run_path({str(root / 'flatcam.py')!r}, run_name='__main__')
+            """)
+            done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertTrue(Path(folder, 'log.txt').is_file())
+        message = done.stderr
         self.assertIn("ssse3 sse4.1 sse4.2", message)
         self.assertIn("from source", message)
         self.assertIn("distribution", message)

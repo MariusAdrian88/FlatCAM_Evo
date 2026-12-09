@@ -6,8 +6,9 @@
 # MIT Licence                                              #
 # ########################################################## ##
 
+import logging
+
 from PyQt6 import QtCore
-import traceback
 
 
 class Worker(QtCore.QObject):
@@ -60,9 +61,18 @@ class Worker(QtCore.QObject):
         try:
             task['fcn'](*task['params'])
         except Exception as e:
+            # Names only: never stringify the task, its arguments, or a callable instance.
+            fcn = task.get('fcn')
+            worker_name = self.name if isinstance(self.name, str) else 'unknown'
+            try:
+                task_name = getattr(fcn, '__qualname__', type(fcn).__name__)
+            except Exception:
+                task_name = type(fcn).__name__
+            task_name = task_name if isinstance(task_name, str) else type(fcn).__name__
+            # Persist before queued GUI delivery, which may never run during shutdown.
+            logging.getLogger('base').exception("Unhandled exception in worker %s, task %s",
+                                              worker_name, task_name)
             self.app.thread_exception.emit(e)
-            print(traceback.format_exc())
-            # raise e
         finally:
             self.task_completed.emit(self.name)
 

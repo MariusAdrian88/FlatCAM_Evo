@@ -629,13 +629,17 @@ class TestAllegroFixtureBoards(unittest.TestCase):
         from shapely.geometry import LineString
         regions = AllegroBrdParser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})) \
             .parse_file(FIXTURE)
+        # Silkscreen has 38 graphic paths and 204 approximate-font strokes.
         expected = {'TOP': (30, 33), 'BOTTOM': (30, 27), 'SOLDERMASK_TOP': (26, 0),
-                    'SOLDERMASK_BOTTOM': (26, 0), 'SILKSCREEN_TOP': (0, 243),
+                    'SOLDERMASK_BOTTOM': (26, 0), 'SILKSCREEN_TOP': (0, 242),
                     'ASSEMBLY_TOP': (0, 86), 'OUTLINE': (0, 1)}
         for name, layer in parsed.layers.items():
             records = [r for t in layer['tools'].values() for r in t['geometry']]
             self.assertEqual((sum(isinstance(r.get('follow'), Point) for r in records),
                               sum(isinstance(r.get('follow'), LineString) for r in records)), expected[name], name)
+            if name == 'SILKSCREEN_TOP':
+                self.assertTrue(unary_union([r['follow'] for r in records]).equals(
+                    unary_union(regions.layers[name]['follow_geometry'])))
             original = unary_union(regions.layers[name]['solid_geometry'])
             self.assertTrue(unary_union(layer['solid_geometry']).equals(original))
             exported, code = export_layer(layer)

@@ -19,15 +19,51 @@ import logging
 import os
 import threading
 import time
+import sys
+import weakref
+from collections import deque
 import numpy as np
 from functools import lru_cache
 from appGUI.VisPyTesselators import GLUTess
 from PyQt6 import QtCore
+from PyQt6.QtGui import QOpenGLContext
+from OpenGL.GL import glGetString, GL_VENDOR, GL_RENDERER, GL_VERSION
 
 # set_gl_state() replaces the whole state and set_state() sends only the given keys, so a visual without these
 # draws with the blend of the previous visual (the grid uses 'additive')
 log = logging.getLogger('base')
 _BLEND = dict(blend=True, blend_func=('src_alpha', 'one_minus_src_alpha'))
+_renderer_failures = weakref.WeakKeyDictionary()
+_renderer_failure_lock = threading.Lock()
+_graphics_reported = False
+
+
+def log_graphics_context():
+    """Query driver details only when Qt confirms a current OpenGL context."""
+    global _graphics_reported
+    if _graphics_reported or QOpenGLContext.currentContext() is None:
+        return
+    _graphics_reported = True
+    try:
+        details = [glGetString(key) for key in (GL_VENDOR, GL_RENDERER, GL_VERSION)]
+        details = [value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value
+                   for value in details]
+        log.info('OpenGL: vendor=%s renderer=%s version=%s', *details)
+    except Exception:
+        log.warning('Could not query OpenGL driver details', exc_info=True)
+
+
+def _log_renderer_failure(visual, operation, count=0):
+    """Keep one traceback per repeated failure, without logging shape or buffer contents."""
+    error = sys.exc_info()[1]
+    signature = (operation, type(error), str(error)[:256])
+    with _renderer_failure_lock:
+        recent = _renderer_failures.setdefault(visual, deque(maxlen=32))
+        if signature in recent:
+            return
+        recent.append(signature)
+    log.error("Rendering failed: operation=%s backend=%s count=%d",
+              operation, type(visual).__name__, count, exc_info=True)
 
 
 # class FlatCAMLineVisual(LineVisual):
@@ -45,6 +81,11 @@ _BLEND = dict(blend=True, blend_func=('src_alpha', 'one_minus_src_alpha'))
 @lru_cache(maxsize=128)
 def _cached_color_rgba(color):
     return Color(color).rgba
+
+
+@lru_cache(maxsize=16)
+def _warn_unsupported_triangulation(triangulation):
+    log.warning("Unsupported triangulation backend=%s; drawing only edges", triangulation)
 
 
 def _update_shape_buffers(data, triangulation='glu'):
@@ -84,7 +125,7 @@ def _update_shape_buffers(data, triangulation='glu'):
                     gt = GLUTess()
                     tri_tris, tri_pts = gt.triangulate(simplified_geo)
                 else:
-                    print("Triangulation type '%s' isn't implemented. Drawing only edges." % triangulation)
+                    _warn_unsupported_triangulation(triangulation)
 
             # Prepare polygon edges
             if color is not None:
@@ -481,8 +522,8 @@ class _DeferredUpdater(object):
                     self._cond.wait(wait)
             try:
                 collection._update_deferred()
-            except Exception as e:
-                print("VisPyVisuals deferred update error = %s" % str(e))
+            except Exception:
+                _log_renderer_failure(collection, 'shape buffer update', len(collection.data))
             finally:
                 self._run_lock.release()
             collection = None
@@ -509,9 +550,9 @@ class _RepaintBridge(QtCore.QObject):
     def _on_repaint(self, collection):
         try:
             collection.update()
-        except Exception as e:
+        except Exception:
             # a canvas that closed after the update
-            log.debug("VisPyVisuals repaint after a deferred update --> %s" % str(e))
+            _log_renderer_failure(collection, 'deferred repaint', len(collection.data))
 
 
 _REPAINT_BRIDGE = None
@@ -673,9 +714,9 @@ def _new_mesh_visual():
         return _FallbackMeshVisual()
     try:
         return IndexedMeshVisual()
-    except Exception as e:
+    except Exception:
         _indexed_mesh_failed = True
-        log.warning("VisPyVisuals: the indexed mesh visual failed (%s), MeshVisual is used" % e)
+        log.warning("VisPyVisuals: indexed mesh initialization failed; using MeshVisual", exc_info=True)
         return _FallbackMeshVisual()
 
 
@@ -797,9 +838,9 @@ def _new_line_visual():
         return _FallbackLineVisual()
     try:
         return SegmentLineVisual()
-    except Exception as e:
+    except Exception:
         _segment_line_failed = True
-        log.warning("VisPyVisuals: the segment line visual failed (%s), LineVisual is used" % e)
+        log.warning("VisPyVisuals: segment line initialization failed; using LineVisual", exc_info=True)
         return _FallbackLineVisual()
 
 
@@ -1126,6 +1167,7 @@ class ShapeCollectionVisual(CompoundVisual):
                 self._batch_results.append((keys, result))
             except Exception:
                 # Fallback: process synchronously
+                _log_renderer_failure(self, 'submit shape batch; using synchronous fallback', len(data_list))
                 for k, d in zip(keys, data_list):
                     self.data[k] = _update_shape_buffers(d)
 
@@ -1453,9 +1495,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                 # Invalidate cached rgba
                                 data['face_color_rgba'] = mesh_color_rgba
                                 data['mesh_rgba'] = np.asarray(mesh_color_rgba, dtype=np.float32)
-                            except Exception as e:
-                                print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                      "Create mesh colors --> Data error. %s" % str(e))
+                            except Exception:
+                                _log_renderer_failure(self, 'prepare mesh colors', dim_mesh_verts)
 
                     if new_line_color and new_line_color != '':
                         dim_line_pts = (len(data['line_pts']))
@@ -1467,9 +1508,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                 # Invalidate cached rgba
                                 data['color_rgba'] = line_color_rgba
                                 data['line_rgba'] = np.asarray(line_color_rgba, dtype=np.float32)
-                            except Exception as e:
-                                print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                      "Create line colors --> Data error. %s" % str(e))
+                            except Exception:
+                                _log_renderer_failure(self, 'prepare line colors', dim_line_pts)
         else:
             for k, data in ordered_items:
                 if data['visible'] and 'line_pts' in data:
@@ -1486,9 +1526,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                     # Invalidate cached rgba
                                     data['face_color_rgba'] = mesh_color_rgba
                                     data['mesh_rgba'] = np.asarray(mesh_color_rgba, dtype=np.float32)
-                                except Exception as e:
-                                    print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                          "Create mesh colors --> Data error. %s" % str(e))
+                                except Exception:
+                                    _log_renderer_failure(self, 'prepare mesh colors', dim_mesh_verts)
                         if new_line_color and new_line_color != '':
                             if dim_line_pts != 0:
                                 try:
@@ -1498,9 +1537,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                     # Invalidate cached rgba
                                     data['color_rgba'] = line_color_rgba
                                     data['line_rgba'] = np.asarray(line_color_rgba, dtype=np.float32)
-                                except Exception as e:
-                                    print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                          "Create line colors --> Data error. %s" % str(e))
+                                except Exception:
+                                    _log_renderer_failure(self, 'prepare line colors', dim_line_pts)
                     else:
                         if dim_mesh_verts != 0:
                             try:
@@ -1508,9 +1546,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                 if 'face_color_rgba' not in data:
                                     data['face_color_rgba'] = Color(data['face_color']).rgba
                                 mesh_colors_chunks[layer].append(per_vertex(data['face_color_rgba'], dim_mesh_verts))
-                            except Exception as e:
-                                print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                      "Create mesh colors --> Data error. %s" % str(e))
+                            except Exception:
+                                _log_renderer_failure(self, 'prepare mesh colors', dim_mesh_verts)
 
                         if dim_line_pts != 0:
                             try:
@@ -1519,9 +1556,8 @@ class ShapeCollectionVisual(CompoundVisual):
                                 if 'color_rgba' not in data:
                                     data['color_rgba'] = Color(data['color']).rgba
                                 line_colors_chunks[layer].append(np.tile(data['color_rgba'], (dim_line_pts, 1)))
-                            except Exception as e:
-                                print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                                      "Create line colors --> Data error. %s" % str(e))
+                            except Exception:
+                                _log_renderer_failure(self, 'prepare line colors', dim_line_pts)
 
         # Concatenate chunks for GPU upload
         mesh_colors = [_join(c, (0, 4), np.float32) for c in mesh_colors_chunks]
@@ -1535,9 +1571,8 @@ class ShapeCollectionVisual(CompoundVisual):
                 if len(mesh_colors[i]) > 0:
                     try:
                         mesh.set_colors(mesh_colors[i])
-                    except Exception as e:
-                        print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                              "Apply mesh colors --> Data error. %s" % str(e))
+                    except Exception:
+                        _log_renderer_failure(self, 'upload mesh colors', len(mesh_colors[i]))
 
         # Updating lines
         if new_line_color and new_line_color != '':
@@ -1546,9 +1581,8 @@ class ShapeCollectionVisual(CompoundVisual):
                     line.visible = True
                     try:
                         line.set_colors(line_colors[i])
-                    except Exception as e:
-                        print("VisPyVisuals.ShapeCollectionVisual.update_color(). "
-                              "Apply line colors --> Data error. %s" % str(e))
+                    except Exception:
+                        _log_renderer_failure(self, 'upload line colors', line_counts[i])
                 else:
                     # line.clear_data()
                     line.visible = False
@@ -1580,6 +1614,7 @@ class ShapeCollectionVisual(CompoundVisual):
                 self._dirty = True
                 # a failed rebuild: the next one joins everything again
                 self._touch_all()
+                _log_renderer_failure(self, 'shape buffer update', len(self.data))
                 raise
 
     def _join_block(self, block):
@@ -1767,8 +1802,8 @@ class ShapeCollectionVisual(CompoundVisual):
                         self.data[k] = r
                         self._touch((k,))
                         results_collected = True
-            except Exception as e:
-                print("VisPyVisuals.ShapeCollectionVisual.redraw() --> Batch error = %s" % str(e))
+            except Exception:
+                _log_renderer_failure(self, 'collect shape batch', len(batch_keys))
 
         self._batch_results.clear()
         # --- End batch results collection ---
@@ -1783,9 +1818,8 @@ class ShapeCollectionVisual(CompoundVisual):
                         self._touch((i,))
                         del self.results[i]
                         results_collected = True
-                except Exception as e:
-                    print("VisPyVisuals.ShapeCollectionVisual.redraw() --> Data error = %s. Indexes = %s" %
-                          (str(e), str(indexes)))
+                except Exception:
+                    _log_renderer_failure(self, 'collect shape result', len(self.results))
 
         self.results_lock.release()
         return results_collected
@@ -1892,8 +1926,8 @@ class ShapeCollectionVisual(CompoundVisual):
                     new_line_color=update_colors[1],
                     indexes=indexes
                 )
-            except Exception as e:
-                print("VisPyVisuals.ShapeCollectionVisual.redraw() --> Update colors error = %s." % str(e))
+            except Exception:
+                _log_renderer_failure(self, 'update colors', len(self.data))
 
     def _update_deferred(self):
         """
@@ -2068,9 +2102,8 @@ class TextGroup(object):
         if self._index is not None:
             try:
                 self._collection.data[self._index]['visible'] = value
-            except KeyError as e:
-                print("VisPyVisuals.TextGroup.visible --> KeyError --> %s" % str(e))
-                pass
+            except KeyError:
+                _log_renderer_failure(self._collection, 'set text visibility', len(self._collection.data))
             self._collection.redraw()
 
 
@@ -2439,21 +2472,25 @@ class TextCollectionVisual(TextVisual):
                     pos += data['pos']
                     font_s = data['font_size']
                     color = data['color']
-                except Exception as e:
-                    print("VisPyVisuals.TextCollectionVisual._update() --> Data error. %s" % str(e))
+                except Exception:
+                    _log_renderer_failure(self, 'prepare text buffers', len(self.data))
 
-        # Updating text
-        if len(labels) > 0:
-            if not self.declutter or labels != self.text:
-                self.text = labels
-            self.pos = pos
-            self.font_size = font_s
-            self.color = color
-        else:
-            self.text = None
-            self.pos = (0, 0)
+        try:
+            # Updating text
+            if len(labels) > 0:
+                if not self.declutter or labels != self.text:
+                    self.text = labels
+                self.pos = pos
+                self.font_size = font_s
+                self.color = color
+            else:
+                self.text = None
+                self.pos = (0, 0)
 
-        self._bounds_changed()
+            self._bounds_changed()
+        except Exception:
+            _log_renderer_failure(self, 'upload text buffers', len(labels))
+            raise
 
     def redraw(self):
         """

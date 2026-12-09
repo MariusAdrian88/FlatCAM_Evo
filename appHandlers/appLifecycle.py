@@ -18,6 +18,7 @@ from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
 from appGUI.VisPyVisuals import stop_deferred_updates
 from appCommon.Headless import HeadlessExit
+from appCommon.Logging import stop_pool_logging
 
 
 def confirm_job_exit(app, question):
@@ -552,6 +553,7 @@ class AppLifecycle(QtCore.QObject):
             pass
 
         self.app.workers.quit()
+        stop_pool_logging()
 
         # quit app directly - do NOT call back to App
         QtWidgets.QApplication.quit()

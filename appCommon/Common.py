@@ -19,6 +19,7 @@ from shapely.ops import unary_union
 from appGUI.VisPyVisuals import ShapeCollection
 
 from appTool import AppTool
+from appCommon.Logging import configure_console
 
 from copy import deepcopy
 import collections
@@ -935,11 +936,7 @@ class AppLogging:
 
         self._log = logging.getLogger('base')
         self._log.setLevel(logging.DEBUG)
-        # log.setLevel(logging.WARNING)
-        formatter = logging.Formatter('[%(levelname)s][%(threadName)s] %(message)s')
-        handler = logging.StreamHandler()
-        handler.setFormatter(formatter)
-        self._log.addHandler(handler)
+        configure_console(headless=getattr(app, 'headless', False))
 
         self._log_level = log_level
 
@@ -973,7 +970,8 @@ class AppLogging:
         self._log.debug(msg=msg)
         self.app.inform_shell.emit('[log]DEBUG %s ***\t%s' % (date, msg))
 
-    def warning(self, msg):
+    def warning(self, msg, *args, **kwargs):
+        self._log.warning(msg, *args, **kwargs)
         if self._log_level == 0:
             return
         # current date now
@@ -981,10 +979,11 @@ class AppLogging:
         date = ''.join(c for c in date if c not in ':-')
         date = date.replace(' ', '_')
 
-        self._log.warning(msg=msg)
+        msg = msg % args if args else msg
         self.app.inform_shell.emit('[log]WARNING %s ***\t%s' % (date, msg))
 
-    def error(self, msg):
+    def error(self, msg, *args, **kwargs):
+        self._log.error(msg, *args, **kwargs)
         if self._log_level == 0:
             return
         # current date now
@@ -992,7 +991,7 @@ class AppLogging:
         date = ''.join(c for c in date if c not in ':-')
         date = date.replace(' ', '_')
 
-        self._log.error(msg=msg)
+        msg = msg % args if args else msg
         self.app.inform_shell.emit('[log]ERROR %s ***\t%s' % (date, msg))
 
 

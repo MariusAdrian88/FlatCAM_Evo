@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from shapely.geometry import Polygon
+from appCommon.Logging import configure_logging, flush_logging
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -1305,6 +1306,31 @@ def test_shape_hidden_while_its_batch_is_pending_stays_hidden_after_collect():
 
     assert 'geometry' not in c.data[keys[0]], 'the batch result did not replace the record'
     assert c.data[keys[0]]['visible'] is False
+
+
+def test_failed_render_results_are_persisted_without_flooding_and_next_plot_works(tmp_path):
+    configure_logging(tmp_path, headless=True)
+
+    class FailedBatch(_FakeBatch):
+        def get(self, timeout=None):
+            raise RuntimeError('render preparation failed')
+
+    pool = _FakePool()
+    pool.map_async = lambda fn, items: FailedBatch([])
+    collection = _pooled(pool)
+    for _ in range(2):
+        collection.add_batch([{'shape': SQUARE, 'color': '#000000', 'face_color': '#ff0000'}])
+        collection.redraw([])
+    flush_logging()
+    text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
+    assert text.count('Traceback (most recent call last)') == 1
+    assert 'render preparation failed' in text
+    assert 'geometry' not in text and 'Indexes =' not in text
+    collection.clear()
+    collection.pool = _FakePool()
+    keys = collection.add_batch([{'shape': SQUARE, 'color': '#000000', 'face_color': '#ff0000'}])
+    collection.redraw([])
+    assert len(collection.data[keys[0]]['mesh_vertices']) == 4
 
 
 # ======================================================================

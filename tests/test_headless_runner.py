@@ -1,6 +1,10 @@
 """HeadlessRunner on a real Tcl interpreter and a fake app."""
 
 import io
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -417,3 +421,84 @@ def test_gerber_to_gcode(runs):
     gcode = (folder / 'out.nc').read_text()
     moves = [line for line in gcode.splitlines() if line.startswith(('G01', 'G1 ')) and 'X' in line]
     assert len(moves) > 10
+
+
+def test_spawn_pool_errors_and_replacement_child_reach_the_parent_log(tmp_path):
+    script = tmp_path / 'spawn_logging.py'
+    script.write_text('''
+import logging
+import multiprocessing
+import os
+import sys
+import vispy
+from appCommon.Logging import configure_logging, start_pool_logging, pool_initializer, stop_pool_logging
+
+def child_task(fail):
+    logging.getLogger('vispy').warning('child warning Ω')
+    if fail:
+        raise ValueError('remote failure Ω')
+    return os.getpid()
+
+if __name__ == '__main__':
+    configure_logging(sys.argv[1], headless=True)
+    ctx = multiprocessing.get_context('spawn')
+    queue = start_pool_logging(ctx)
+    pool = ctx.Pool(1, initializer=pool_initializer, initargs=(queue,), maxtasksperchild=1)
+    try:
+        first = pool.apply_async(child_task, (False,)).get(20)
+        second = pool.apply_async(child_task, (False,)).get(20)
+        assert first != second
+        try:
+            pool.apply_async(child_task, (True,)).get(20)
+        except ValueError:
+            logging.getLogger('base').exception('pool result failed')
+        else:
+            raise AssertionError('remote exception lost')
+        pool.close()
+        pool.join()
+    finally:
+        pool.terminate()
+        pool.join()
+        stop_pool_logging()
+    queue = start_pool_logging(ctx)
+    pool = ctx.Pool(1, initializer=pool_initializer, initargs=(queue,))
+    try:
+        pool.apply_async(child_task, (False,)).get(20)
+    finally:
+        pool.terminate()
+        pool.join()
+        stop_pool_logging()
+''', encoding='utf-8')
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    result = subprocess.run([sys.executable, str(script), str(tmp_path)], env=env,
+                            capture_output=True, timeout=90)
+    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
+    assert text.count('child warning Ω') == 4
+    assert 'remote failure Ω' in text
+    assert 'RemoteTraceback' in text and 'child_task' in text
+
+
+def test_headless_uncaught_error_is_flushed_before_immediate_exit(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    script = tmp_path / 'uncaught.py'
+    script.write_text('''
+import appMain
+import runpy
+original = appMain.App._setup_logging
+def fail(app):
+    original(app)
+    raise ValueError('headless persisted failure Ω')
+appMain.App._setup_logging = fail
+runpy.run_path('flatcam.py', run_name='__main__')
+''', encoding='utf-8')
+    env = dict(os.environ, PYTHONPATH=str(root), FLATCAM_DATA_PATH=str(tmp_path / 'settings'))
+    result = subprocess.run([sys.executable, str(script), '--headless'], cwd=root, env=env,
+                            capture_output=True, timeout=60)
+    assert result.returncode == 1, result.stderr.decode(errors='replace')
+    text = (tmp_path / 'settings' / 'log.txt').read_text(encoding='utf-8')
+    assert 'headless persisted failure Ω' in text
+    assert text.count('Traceback (most recent call last)') == 1
+    version = sys.version.split()[0]
+    assert version in text
+    assert version.encode() not in result.stderr
