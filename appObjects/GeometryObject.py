@@ -12,7 +12,7 @@
 
 from PyQt6 import QtWidgets, QtCore
 from appObjects.AppObjectTemplate import FlatCAMObj, OffsetUiMixin, PropertiesPanelMixin, ObjectDeleted
-from appGUI.GUIElements import FCCheckBox, checkbox_column_width, opposite_direction
+from appGUI.GUIElements import checkbox_column_width, FCTableCheckBox
 from appGUI.ObjectUI import GeometryObjectUI
 
 from shapely import MultiLineString, LinearRing, Polygon, MultiPolygon, LineString, Point, MultiPoint, GeometryCollection
@@ -593,8 +593,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
             empty_plot_item = QtWidgets.QTableWidgetItem('')
             empty_plot_item.setFlags(~QtCore.Qt.ItemFlag.ItemIsSelectable | QtCore.Qt.ItemFlag.ItemIsEnabled)
             self.ui.geo_tools_table.setItem(row_idx, 6, empty_plot_item)
-            plot_item = FCCheckBox()
-            plot_item.setLayoutDirection(opposite_direction())
+            plot_item = FCTableCheckBox()
             if self.ui.plot_cb.isChecked():
                 plot_item.setChecked(True)
             self.ui.geo_tools_table.setCellWidget(row_idx, 6, plot_item)

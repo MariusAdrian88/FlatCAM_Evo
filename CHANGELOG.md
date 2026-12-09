@@ -33,6 +33,12 @@ Board imports:
 - changed: the copper-merge step of the board importers keeps the fast Clipper2 path when pours hold grid-collapsed sliver holes, and the GEOS fallback clips each pour to the feature box; the Altium Designer 26 board imports in about 9 s instead of about 29 s, with the same copper
 - changed: PADS, KiCad and ODB++ substitute lettering uses the measured Altium stroke glyphs too (the F glyph is now one stroke)
 
+Tables:
+- fixed: with the Windows 11 style, columns sized to their contents cut the values ("0.1..."), e.g. the aperture sizes in the Gerber Properties and Gerber Editor tables; the table cells now get the width that the style really paints
+- fixed: the "#" column of the Gerber Properties and Gerber Editor aperture tables fits its numbers; before, a row number of 3 digits was cut
+- changed: the plot and mark check boxes of the Gerber, Excellon, Geometry, CNCJob, Milling, Extract and Punch Gerber tables are centred in their cells, and a click anywhere in the cell toggles them
+- fixed: tables sized to show all their rows (e.g. the Fiducials points table) count the table frame and no longer cut the last row
+
 07.12.2026
 
 Translations:

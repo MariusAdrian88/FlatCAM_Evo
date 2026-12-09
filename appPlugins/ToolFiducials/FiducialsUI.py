@@ -109,8 +109,8 @@ class FidoUI:
         horizontal_header.resizeSection(0, 20)
         horizontal_header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Fixed)
         horizontal_header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.points_table.setMinimumHeight(self.points_table.getHeight() + 2)
-        self.points_table.setMaximumHeight(self.points_table.getHeight() + 2)
+        self.points_table.setMinimumHeight(self.points_table.getHeight())
+        self.points_table.setMaximumHeight(self.points_table.getHeight())
         for row in range(self.points_table.rowCount()):
             wdg = self.points_table.cellWidget(row, 2)
             assert isinstance(wdg, QtWidgets.QLineEdit)

@@ -17,7 +17,7 @@ from appParsers.ParseExcellon import (Excellon, hole_ids, to_state, fuse_tool_re
 from appParsers.gerber_attributes import format_attribute, merge_to_table
 from appCommon.tool_diameter import same_diameter, same_tool_properties, table_diameter
 from appObjects.AppObjectTemplate import FlatCAMObj, OffsetUiMixin, PropertiesPanelMixin, ObjectDeleted
-from appGUI.GUIElements import FCCheckBox, FCButton, checkbox_column_width, opposite_direction
+from appGUI.GUIElements import FCButton, checkbox_column_width, FCTableCheckBox
 from appGUI.ObjectUI import ExcellonObjectUI
 
 import itertools
@@ -443,8 +443,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             self.ui.tools_table.setCellWidget(self.tool_row, 4, self.build_tool_color_swatch(tool_no, h_color))
 
             # Plot Item
-            plot_item = FCCheckBox()
-            plot_item.setLayoutDirection(opposite_direction())
+            plot_item = FCTableCheckBox()
             if self.ui.plot_cb.isChecked():
                 plot_item.setChecked(True)
             self.ui.tools_table.setCellWidget(self.tool_row, 5, plot_item)

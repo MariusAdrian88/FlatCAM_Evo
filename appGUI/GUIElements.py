@@ -2001,6 +2001,38 @@ class FCCheckBox(QtWidgets.QCheckBox):
         self.setFont(font)
 
 
+class FCTableCheckBox(FCCheckBox):
+    """
+    A check box without text for a table cell. The indicator is drawn in the center of the cell, so a cell that is
+    wider than the indicator does not push the indicator to one edge, and a click anywhere in the cell toggles it.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__('', parent)
+
+    def _indicator_option(self):
+        opt = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(opt)
+        rect = self.style().subElementRect(QtWidgets.QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        rect.moveCenter(self.rect().center())
+        opt.rect = rect
+        return opt
+
+    def sizeHint(self):
+        indicator = self._indicator_option().rect
+        return QtCore.QSize(indicator.width() + 8, max(indicator.height(), super().sizeHint().height()))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawPrimitive(QtWidgets.QStyle.PrimitiveElement.PE_IndicatorCheckBox, self._indicator_option())
+
+
 def checkbox_column_width():
     """
     The width of a table column that holds only a check box: the size hint of the check box (the indicator of the
@@ -2010,7 +2042,7 @@ def checkbox_column_width():
     :return:    the width in pixels
     :rtype:     int
     """
-    return FCCheckBox().sizeHint().width() + 2
+    return FCTableCheckBox().sizeHint().width() + 2
 
 
 class FCTextArea(QtWidgets.QPlainTextEdit):
@@ -4422,12 +4454,41 @@ class OptionalHideInputSection:
                         widget.show()
 
 
+class FCTableItemDelegate(QtWidgets.QStyledItemDelegate):
+    """
+    The item delegate of FCTable. The windows11 style paints the text of a cell further to the right than its size
+    hint counts, so a column sized to its contents cuts the text ("0.1..."). The size hint here is wide enough for the
+    text area that the style really paints.
+    """
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        if not opt.text:
+            return size
+
+        widget = opt.widget
+        style = widget.style() if widget is not None else QtWidgets.QApplication.style()
+        opt.rect = QtCore.QRect(0, 0, size.width(), size.height())
+        text_rect = style.subElementRect(QtWidgets.QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+        # the painter keeps this margin free on both sides of the text area
+        margin = style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget) + 1
+        text_width = max(opt.fontMetrics.horizontalAdvance(line) for line in opt.text.splitlines() or [''])
+        missing = text_width + 2 * margin - text_rect.width()
+        if missing > 0:
+            size.setWidth(size.width() + missing)
+        return size
+
+
 class FCTable(QtWidgets.QTableWidget):
     drag_drop_sig = QtCore.pyqtSignal(object, int)
     lost_focus = QtCore.pyqtSignal()
 
     def __init__(self, drag_drop=False, protected_rows=None, parent=None):
         super(FCTable, self).__init__(parent)
+
+        self.setItemDelegate(FCTableItemDelegate(self))
 
         palette = QtGui.QPalette()
         palette.setColor(QtGui.QPalette.ColorGroup.Inactive, QtGui.QPalette.ColorRole.Highlight,
@@ -4485,7 +4546,13 @@ class FCTable(QtWidgets.QTableWidget):
         return QtCore.QSize(EDIT_SIZE_HINT, default_hint_size.height())
 
     def getHeight(self):
-        height = self.horizontalHeader().height()
+        """
+        The height that shows the header and all the rows without a vertical scroll bar: the frame of the table
+        is in it, else the viewport is shorter than the rows and the last row is cut.
+        """
+        height = 2 * self.frameWidth()
+        if not self.horizontalHeader().isHidden():
+            height += self.horizontalHeader().height()
         for i in range(self.rowCount()):
             height += self.rowHeight(i)
         return height

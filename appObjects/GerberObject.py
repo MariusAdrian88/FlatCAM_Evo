@@ -11,7 +11,7 @@
 # ##########################################################
 
 from PyQt6 import QtWidgets, QtCore
-from appGUI.GUIElements import FCCheckBox, checkbox_column_width, opposite_direction
+from appGUI.GUIElements import checkbox_column_width, FCTableCheckBox
 from appGUI.ObjectUI import GerberObjectUI
 from appParsers.ParseGerber import Gerber, drop_placeholder_record_keys
 from appParsers.gerber_attributes import attribute_changes, merge_to_table, remap_to_ids
@@ -358,8 +358,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
                 ap_size_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
 
                 # ------------------------ Aperture MARK --------------------------------------------------------------
-                mark_item = FCCheckBox()
-                mark_item.setLayoutDirection(opposite_direction())
+                mark_item = FCTableCheckBox()
                 # if self.ui.aperture_table_visibility_cb.isChecked():
                 #     mark_item.setChecked(True)
 
@@ -387,8 +386,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             horizontal_header = self.ui.apertures_table.horizontalHeader()
             horizontal_header.setMinimumSectionSize(10)
             horizontal_header.setDefaultSectionSize(70)
-            horizontal_header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Fixed)
-            horizontal_header.resizeSection(0, 27)
+            horizontal_header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
             horizontal_header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
             horizontal_header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
             horizontal_header.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)

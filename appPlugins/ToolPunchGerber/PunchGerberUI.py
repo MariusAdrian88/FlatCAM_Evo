@@ -1,6 +1,6 @@
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
-    RadioSet, FCDoubleSpinner, FCTable, opposite_direction
+    RadioSet, FCDoubleSpinner, FCTable, FCTableCheckBox
 
 import gettext
 import appTranslation as fcTranslate
@@ -305,8 +305,7 @@ class PunchUI:
             except (KeyError, TypeError, ValueError):
                 ap_size_item = QtWidgets.QTableWidgetItem('')
             ap_size_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
-            mark_item = FCCheckBox()
-            mark_item.setLayoutDirection(opposite_direction())
+            mark_item = FCTableCheckBox()
             empty_plot_item = QtWidgets.QTableWidgetItem('')
             empty_plot_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
             self.apertures_table.setItem(row, 0, ap_code_item)

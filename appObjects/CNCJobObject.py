@@ -14,7 +14,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from appEditors.appTextEditor import AppTextEditor
 from appObjects.AppObjectTemplate import FlatCAMObj, PropertiesPanelMixin, ObjectDeleted
-from appGUI.GUIElements import FCFileSaveDialog, FCCheckBox, FCMessageBox, checkbox_column_width, opposite_direction
+from appGUI.GUIElements import FCFileSaveDialog, FCCheckBox, FCMessageBox, checkbox_column_width, FCTableCheckBox
 from appGUI.ObjectUI import CNCObjectUI
 from camlib import CNCjob, deepcopy_keep_geometry, text_preprocessor_name
 from appParsers.DXF.writer import build_dxf
@@ -443,8 +443,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 # qhboxlayout.addWidget(checkbox)
                 # qhboxlayout.setAlignment(QtCore.Qt.AlignCenter)
                 # qhboxlayout.setContentsMargins(0, 0, 0, 0)
-                plot_item = FCCheckBox()
-                plot_item.setLayoutDirection(opposite_direction())
+                plot_item = FCTableCheckBox()
                 tool_uid_item = QtWidgets.QTableWidgetItem(str(dia_key))
                 if self.ui.plot_cb.isChecked():
                     plot_item.setChecked(True)
@@ -549,8 +548,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
                 t_id_item_2.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
                 cutz_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
 
-                plot_cnc_exc_item = FCCheckBox()
-                plot_cnc_exc_item.setLayoutDirection(opposite_direction())
+                plot_cnc_exc_item = FCTableCheckBox()
 
                 if self.ui.plot_cb.isChecked():
                     plot_cnc_exc_item.setChecked(True)
