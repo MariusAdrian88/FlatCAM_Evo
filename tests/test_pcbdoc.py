@@ -97,8 +97,8 @@ def board(stack=(1, 32)):
 
 
 def text_record(text, position=(1, 2), height=1, width=0.1, angle=0, mirrored=False,
-                inverted=False, frame=None, alphabet=1):
-    data = bytearray(137)
+                inverted=False, frame=None, alphabet=1, ad26=False):
+    data = bytearray(252 if ad26 else 137)
     data[0] = 1
     struct.pack_into('<HHH', data, 3, 65535, 65535, 65535)
     struct.pack_into('<iiiH', data, 13, raw(position[0]), raw(position[1]), raw(height), alphabet)
@@ -109,7 +109,8 @@ def text_record(text, position=(1, 2), height=1, width=0.1, angle=0, mirrored=Fa
     if frame:
         data[123] = 1
         struct.pack_into('<ii', data, 124, *(raw(v) for v in frame))
-        data[132] = 3
+        data[132] = 5 if ad26 else 3
+        data[230] = data[231] = ad26
     value = text.encode('latin1')
     return b'\x05' + block(data) + block(bytes([len(value)]) + value)
 
@@ -1199,7 +1200,7 @@ class TestPcbDocE2E(unittest.TestCase):
                 self.assertEqual(sum(len(tool.get('drills', []))
                                      for group in parsed.drill_groups.values()
                                      for tool in group.values()), 8)
-                self.assertTrue(any('0CDGNU' in warning and 'unverified' in warning
+                self.assertTrue(any('DGN' in warning and 'unverified' in warning
                                     for warning in parsed.warnings))
                 self.assertEqual(len(objects), len(self.LAYERS) + 1)
 
@@ -1285,3 +1286,101 @@ class TestPcbDocE2E(unittest.TestCase):
                     gts = self._union(reference.solid_geometry)
                     top_mask = self._inches(reimported[37], units)
                     self.assertGreaterEqual(gts.intersection(top_mask).area / gts.area, 0.99)
+
+
+def _board_region(shell, bending=0):
+    # A BoardRegions record: a region whose properties carry the stack data.
+    data = bytearray(18)
+    data[0] = 1
+    struct.pack_into('<HHH', data, 3, 65535, 65535, 65535)
+    data += properties({'KIND': 0, 'ISBOARDCUTOUT': 'FALSE', 'BENDINGLINECOUNT': bending})
+    data += struct.pack('<I', len(shell))
+    for x, y in shell:
+        data += struct.pack('<dd', x / UNIT, y / UNIT)
+    return b'\x0b' + block(bytes(data))
+
+
+@pytest.mark.boards
+class TestAltiumRigidFlexAndFonts(unittest.TestCase):
+    def test_rigid_flex_board_regions_import_as_their_union(self):
+        left = list(box(0, 0, 5, 10).exterior.coords)
+        right = list(box(5, 0, 10, 10).exterior.coords)
+        parsed = PcbDocParser()._parse_streams({'Board6': board(), 'BoardRegions':
+                                                _board_region(left) + _board_region(right, bending=6)})
+        self.assertAlmostEqual(parsed.board_outline.area, 100, delta=0.01)
+        with self.assertRaises(ValueError):
+            PcbDocParser()._parse_streams({'Board6': board(), 'BoardRegions':
+                                           _board_region(list(box(0, 0, 4, 10).exterior.coords)) +
+                                           _board_region(list(box(6, 0, 10, 10).exterior.coords))})
+        with self.assertRaises(ValueError):
+            PcbDocParser()._parse_streams({'Board6': board(), 'BoardRegions':
+                                           _board_region(list(box(0, 0, 10, 10).exterior.coords), bending=2)})
+
+    def test_embedded_fonts_accept_both_layouts_after_the_style(self):
+        import zlib
+
+        def font(name, skip, payload):
+            def text(value):
+                return block(value.encode('utf-16le') + b'\0\0')
+            return text(name) + text(name) + text('Regular') + skip + block(zlib.compress(payload))
+
+        streams = {'Board6': board(), 'EmbeddedFonts6': font('Old', b'\0\0\1', b'one') +
+                                                           font('New', b'\1', b'two') +
+                                                           font('Old2', b'\0\0\1', b'three')}
+        parsed = PcbDocParser()._parse_streams(streams, {'EmbeddedFonts6': 3})
+        self.assertEqual(parsed.record_counts['EmbeddedFonts6'], 3)
+        self.assertEqual(parsed._fonts[('New', 'Regular')], b'two')
+        self.assertEqual(parsed._fonts[('Old2', 'Regular')], b'three')
+
+    def test_ad26_framed_inverted_text_centres_its_glyphs_in_the_frame(self):
+        parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': text_record(
+            'HI', position=(1, 2), height=1, inverted=True, frame=(10, 2), ad26=True)})
+        cover = unary_union(parsed.layers[1]['solid_geometry'])
+        self.assertEqual(cover.envelope.bounds, pytest.approx((1, 2, 11, 4), abs=1e-3))
+        cut = box(1, 2, 11, 4).difference(cover)
+        self.assertFalse(cut.is_empty)
+        self.assertEqual(((cut.bounds[0] + cut.bounds[2]) / 2, (cut.bounds[1] + cut.bounds[3]) / 2),
+                         pytest.approx((6, 3), abs=0.01))
+
+    def test_stroke_alphabet_2_draws_and_a_glyph_without_shape_is_skipped_with_one_warning(self):
+        for alphabet in (1, 2):
+            parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': text_record(
+                'Pb~~', position=(1, 2), height=1, alphabet=alphabet)})
+            self.assertEqual(sum('missing' in w for w in parsed.warnings), 1)
+            self.assertGreater(unary_union(parsed.layers[1]['solid_geometry']).area, 0.1)
+
+
+AD26_FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'AD26' / 'Bluetooth_Sentinel.PcbDoc'
+
+
+@pytest.fixture(scope='module')
+def ad26_board():
+    parser = PcbDocParser(circle_steps=64)
+    parser.parse_file(str(AD26_FIXTURE))
+    return parser
+
+
+@pytest.mark.boards
+@pytest.mark.slow
+def test_ad26_rigid_flex_board_reads_stack_regions_and_both_fonts(ad26_board):
+    minx, miny, maxx, maxy = ad26_board.board_outline.bounds
+    assert (minx, miny, maxx, maxy) == pytest.approx((-34.4, -12, 45.6, 43), abs=0.5)
+    assert ad26_board.copper_layers == [1, 2, 3, 32]
+    assert ad26_board.record_counts['EmbeddedFonts6'] == 2
+    # polygon-pour tracks and arcs (flag byte 0x0e, with a polygon parent) are copper: areas of the reference Gerbers
+    for layer, area in ((1, 783.5), (2, 874.9), (3, 956.07), (32, 1166.9)):
+        assert unary_union(ad26_board.layers[layer]['solid_geometry']).area == pytest.approx(area, abs=0.5)
+    # the inverted framed text on the bottom overlay: the frame box has its right edge at x 14.3
+    bottom = unary_union(ad26_board.layers[34]['solid_geometry'])
+    assert bottom.covers(Point(13.0, 26.4)) and not bottom.covers(Point(16, 26.4))
+    assert 72 in ad26_board.layers
+    # single-layer bottom pads (size only in the bottom slot) and their paste/mask openings
+    # stroke glyphs as in the Altium GTO: the bowl of the lower-case b of "Pb" and a stroke after a 1 (5-cell advance)
+    top = unary_union(ad26_board.layers[33]['solid_geometry'])
+    assert top.covers(Point(12.07, 7.28)) and top.covers(Point(17.17, -2.98))
+    for layer in (36, 38):
+        assert unary_union(ad26_board.layers[layer]['solid_geometry']).area == pytest.approx(48.58, abs=0.5)
+    # pads on the inner component layer 3 (placement top) open paste and mask on the top layers
+    for layer in (35, 37):
+        assert unary_union(ad26_board.layers[layer]['solid_geometry']).covers(Point(-30.40, 15.00))
+    assert unary_union(ad26_board.layers[37]['solid_geometry']).area == pytest.approx(118.638, abs=0.05)

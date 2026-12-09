@@ -19,6 +19,20 @@ Image tracing:
 Project fixture:
 - updated: tests/fixtures/Schmitt-Trigger-Board.FlatPrj
 
+Altium PCB import (Altium Designer 26):
+- fixed: rigid-flex boards with more than one board stack region no longer fail with "Multiple rigid/flex board stack regions are not supported"; the board is the union of the regions and the bending lines are ignored
+- fixed: a second embedded font with a short record layout no longer stops the import; an embedded font without a style serves every style, and bold text of a regular-only embedded font gets a synthetic bold as in Altium
+- fixed: inverted text with a frame rectangle is drawn with its glyphs centred in the frame; stroke alphabets other than 1 use the default stroke glyphs; a character without a stroke glyph is skipped with one grouped warning instead of stopping the import
+- fixed: stroke glyphs F, J, 6, 7, 8 and the advance after 1 measured from the Altium Gerbers; added the lower-case b glyph
+- fixed: single-layer bottom pads read their size from the bottom slot; before they had size 0 and the bottom paste and solder mask layers were missing
+- fixed: pads on an inner component layer of a flex stack get their paste and solder mask openings
+- fixed: polygon pour tracks and arcs flagged as polygon primitives are imported as copper when they belong to a polygon; before, copper slivers along the pours were missing
+- added: tests with the Altium Designer 26 Bluetooth_Sentinel board against its Gerber, Gerber X2 and filled-polygon exports
+
+Board imports:
+- changed: the copper-merge step of the board importers keeps the fast Clipper2 path when pours hold grid-collapsed sliver holes, and the GEOS fallback clips each pour to the feature box; the Altium Designer 26 board imports in about 9 s instead of about 29 s, with the same copper
+- changed: PADS, KiCad and ODB++ substitute lettering uses the measured Altium stroke glyphs too (the F glyph is now one stroke)
+
 07.12.2026
 
 Translations:

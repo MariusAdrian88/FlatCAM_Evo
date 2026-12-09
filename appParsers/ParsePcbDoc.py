@@ -64,10 +64,11 @@ class PcbDocParser:
 
     # Original reconstruction, not copied from KiCad or GPL font projects.
     # The supplied Altium GTO establishes a 6-cell cap height and 2-cell gap.
-    # H/R/T/V/1..5/. paths and variable advances were measured from its strokes.
+    # The paths and variable advances of the glyphs in STROKE_REFERENCE_GLYPHS were measured from the strokes of
+    # the supplied Altium GTO/GBO Gerbers (Altium Designer 26 and the older board).
     # Other uppercase/numeric glyphs extrapolate the same beveled grid; rendering
     # them records an explicit provenance warning, not an exact-font claim.
-    STROKE_REFERENCE_GLYPHS = frozenset('HRTV12345.')
+    STROKE_REFERENCE_GLYPHS = frozenset('HRTV0123456789.CFJLPUXb')
     STROKE_GLYPHS = {
         'H': (((0, 6), (0, 0), (0, 3), (4, 3), (4, 6), (4, 0)),),
         'R': (((0, 0), (0, 6), (3, 6), (4, 5), (4, 3), (3, 2), (0, 2)),
@@ -88,11 +89,11 @@ class PcbDocParser:
         'C': (((4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1)),),
         'D': (((0, 0), (0, 6), (3, 6), (4, 5), (4, 1), (3, 0), (0, 0)),),
         'E': (((4, 6), (0, 6), (0, 0), (4, 0)), ((0, 3), (3, 3))),
-        'F': (((0, 0), (0, 6), (4, 6)), ((0, 3), (3, 3))),
+        'F': (((4, 6), (0, 6), (0, 3), (2, 3), (0, 3), (0, 0)),),
         'G': (((4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0),
                (4, 1), (4, 3), (2, 3)),),
         'I': (((0, 0), (2, 0)), ((1, 0), (1, 6)), ((0, 6), (2, 6))),
-        'J': (((0, 1), (1, 0), (3, 0), (4, 1), (4, 6)),),
+        'J': (((4, 6), (2, 6), (3, 6), (3, 1), (2, 0), (1, 0), (0, 1)),),
         'K': (((0, 0), (0, 6)), ((4, 6), (0, 3), (4, 0))),
         'L': (((0, 6), (0, 0), (4, 0)),),
         'M': (((0, 0), (0, 6), (2, 3), (4, 6), (4, 0)),),
@@ -109,11 +110,11 @@ class PcbDocParser:
         'Y': (((0, 6), (2, 3), (4, 6)), ((2, 3), (2, 0))),
         'Z': (((0, 6), (4, 6), (0, 0), (4, 0)),),
         '0': (((1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0)),),
-        '6': (((4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1),
-               (4, 2), (3, 3), (0, 3)),),
-        '7': (((0, 6), (4, 6), (1, 0)),),
-        '8': (((1, 3), (0, 4), (0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (1, 3)),
-              ((1, 3), (0, 2), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2), (3, 3), (1, 3))),
+        '6': (((4, 6), (2, 5), (0, 3), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2), (3, 3), (0, 3)),),
+        '7': (((0, 6), (4, 6), (4, 5), (0, 1), (0, 0)),),
+        '8': (((0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (4, 2), (4, 1), (3, 0), (1, 0),
+               (0, 1), (0, 2), (1, 3), (0, 4), (0, 5)), ((1, 3), (3, 3))),
+        'b': (((0, 6), (0, 0), (3, 0), (4, 1), (4, 2), (4, 3), (3, 4), (0, 4)),),
         '9': (((0, 1), (1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5),
                (0, 4), (1, 3), (4, 3)),),
         '-': (((0, 3), (4, 3)),),
@@ -156,6 +157,7 @@ class PcbDocParser:
         self.copper_layers = []
         self._names = {}
         self._board = {}
+        self._inner_placement = {}
         self._rules = []
         self._nets = []
         self._components = []
@@ -169,6 +171,7 @@ class PcbDocParser:
         self._wide_strings = {}
         self._overrides = {}
         self._stroke_extrapolated = set()
+        self._stroke_missing = set()
 
     def parse_file(self, filename):
         import olefile
@@ -313,20 +316,26 @@ class PcbDocParser:
                        self._unit(self._board.get('ORIGINY', '0mil')))
         self._read_board()
         if records['BoardRegions']:
-            if len(records['BoardRegions']) != 1:
-                raise PcbDocParseError('Multiple rigid/flex board stack regions are not supported')
-            data = records['BoardRegions'][0][0]
-            reader = _Reader(data, 'BoardRegions')
-            reader.take(18)
-            values = self._props(reader.block())
-            if int(values.get('BENDINGLINECOUNT', 0)):
-                raise PcbDocParseError('Bent board stack regions are not supported')
-            region = self._region(data)[5]
+            # A rigid-flex board has one region per stack (rigid, flex). Their union is the board; the bending
+            # lines are 3D data and do not change the 2D outline.
+            multiple = len(records['BoardRegions']) > 1
+            shapes = []
+            resolution = 0
+            for parts in records['BoardRegions']:
+                data = parts[0]
+                reader = _Reader(data, 'BoardRegions')
+                reader.take(18)
+                values = self._props(reader.block())
+                if int(values.get('BENDINGLINECOUNT', 0)) and not multiple:
+                    raise PcbDocParseError('Bent board stack regions are not supported')
+                shapes.append(self._region(data)[5])
+                resolution = max(resolution, self._unit(values.get('ARCRESOLUTION', '0.5mil')))
+            region = unary_union(shapes)
             # Altium expands its stack-region boundary by a few raw units. The arcs of the two outlines have
             # different chords: the stack region uses its ARCRESOLUTION, the Board6 outline uses _steps().
             tolerance = 10 * self.UNIT
             if self._outline_chord_error:
-                tolerance += self._outline_chord_error + self._unit(values.get('ARCRESOLUTION', '0.5mil'))
+                tolerance += self._outline_chord_error + resolution
             if not region.buffer(tolerance).covers(self.board_outline) or \
                     not self.board_outline.buffer(tolerance).covers(region):
                 raise PcbDocParseError('Board stack region differs from the Board6 outline')
@@ -428,6 +437,13 @@ class PcbDocParser:
                 layer = int(self._board.get(prefix + 'LAYERID', 0))
                 if layer:
                     self._names[layer] = name
+        for key, side in self._board.items():
+            # V9 stacks (Altium Designer 26): copper layer n has the stack layer id 0x1000000 + n
+            match = re.fullmatch(r'(V9_STACK_LAYER\d+)_COMPONENTPLACEMENT', key)
+            if match and side in ('1', '2'):
+                layer = int(self._board.get(match.group(1) + '_LAYERID', 0)) - 0x1000000
+                if 2 <= layer <= 31:
+                    self._inner_placement[layer] = int(side)
         current = 1
         while current:
             if current in self.copper_layers:
@@ -600,8 +616,8 @@ class PcbDocParser:
         if len(data) < minimum:
             raise PcbDocParseError('%s: short primitive' % name)
         layer = self._layer(data, {'Tracks6': 41, 'Arcs6': 52, 'Fills6': 42}[name])
-        if data[1] & 2:
-            return  # Polygon definition outline, NOT manufactured copper.
+        if data[1] & 2 and self._at(data, 'H', 5) == 65535:
+            return  # Flagged without a polygon parent: a definition outline, not copper. With a parent it is pour copper.
         if data[2] == 2 and not 39 <= layer <= 54:
             layer = 56
         if name == 'Tracks6':
@@ -755,6 +771,9 @@ class PcbDocParser:
         shapes, centres, sizes = {}, {}, {}
         for copper in applicable:
             outer = 0 if copper == 1 or mode == 0 or layer != 74 else 2 if copper == 32 else 1
+            if copper == 32 and layer == 32 and not any(self._at(data, 'ii', 21)):
+                # A single-layer bottom pad of a newer file keeps its size only in the bottom slot.
+                outer = 2
             width, height = self._at(data, 'ii', 21 + outer * 8)
             shape = data[49 + outer]
             if mode == 2 and 3 <= copper <= 31:
@@ -801,7 +820,11 @@ class PcbDocParser:
         slot_angle = angle + (hole_rotation or slot_rotation)
         drill = self._drill(position, diameter, bool(data[60]), span, slot, slot_angle)
         self._pads.append({'shapes': shapes, 'hole': drill, 'net': self._at(data, 'H', 3), 'context': context})
-        for copper, paste, solder, tent in ((1, 35, 37, 0x20), (32, 36, 38, 0x40)):
+        openings = [(1, 35, 37, 0x20), (32, 36, 38, 0x40)]
+        # Pads on an inner component layer open paste and solder mask on the side of the layer's placement.
+        openings += [(inner, 35, 37, 0x20) if side == 1 else (inner, 36, 38, 0x40)
+                     for inner, side in self._inner_placement.items() if layer == inner]
+        for copper, paste, solder, tent in openings:
             if copper not in shapes:
                 continue
             for target, mode_offset, expansion_offset, rule in (
@@ -987,7 +1010,16 @@ class PcbDocParser:
                 family = reader.block().decode('utf-16le').rstrip('\0')
                 reader.block()  # Full font name.
                 style = reader.block().decode('utf-16le').rstrip('\0')
-                reader.take(3)
+                # Old files write 3 bytes between the style and the font data, some records write 1 byte. The
+                # layout is the one where the length fits the remaining bytes and a zlib header follows.
+                for skip in (3, 1):
+                    at = reader.pos + skip
+                    if at + 6 <= len(data) and data[at + 4] == 0x78 and \
+                            struct.unpack_from('<I', data, at)[0] <= len(data) - at - 4:
+                        break
+                else:
+                    skip = 3
+                reader.take(skip)
                 font = zlib.decompress(reader.block())
                 self._fonts[(family, style)] = font
             except (UnicodeError, zlib.error) as error:
@@ -1021,13 +1053,15 @@ class PcbDocParser:
             font_type = data[160]
         if font_type not in (0, 1):
             raise PcbDocParseError('Unsupported barcode text on layer %d' % layer)
-        if len(data) >= 240 and (data[231] or (data[230] and not data[110])):
+        if len(data) >= 252:
+            # AD26: the frame rectangle of an inverted text may carry the border flags 230/231
+            if (data[231] or data[230]) and not (data[110] and data[123]):
+                raise PcbDocParseError('Unsupported text frame/offset border geometry')
+        elif len(data) >= 240 and (data[231] or (data[230] and not data[110])):
             raise PcbDocParseError('Unsupported text frame/offset border geometry')
         follows = []
         if font_type == 0:
-            alphabet = self._at(data, 'H', 25)
-            if alphabet != 1:
-                raise PcbDocParseError('Unsupported Altium stroke alphabet %d' % alphabet)
+            # Alphabets other than 1 are drawn with the default stroke glyphs
             geo, follows = self._stroke_geometry(text, height, self._at(data, 'i', 36) * self.UNIT)
         else:
             font_name = data[46:110].decode('utf-16le').split('\0', 1)[0]
@@ -1037,7 +1071,7 @@ class PcbDocParser:
             italic = bool(data[45])
             style = 'Bold Italic' if bold and italic else 'Bold' if bold else 'Italic' if italic else 'Regular'
             geo = self._font_geometry(text, font_name, style, height)
-        if len(data) >= 252 and data[240] and data[132] != 3:
+        if len(data) >= 252 and data[240] and data[132] not in (3, 5):
             raise PcbDocParseError('Unsupported explicit text justification')
         if len(data) >= 123 and data[110]:
             if len(data) >= 137 and data[123]:
@@ -1046,6 +1080,10 @@ class PcbDocParser:
                 if min(frame_width, frame_height) <= 0:
                     raise PcbDocParseError('Invalid inverted text rectangle')
                 frame = box(0, 0, frame_width, frame_height)
+                if len(data) >= 252 and not geo.is_empty:
+                    # AD26 centres the glyph ink in the frame (justification 5); the box corner is the text position
+                    minx, miny, maxx, maxy = geo.bounds
+                    geo = translate(geo, xoff=(frame_width - maxx - minx) / 2, yoff=(frame_height - maxy - miny) / 2)
             else:
                 margin = self._at(data, 'i', 111) * self.UNIT
                 if margin < 0 or geo.is_empty:
@@ -1083,14 +1121,19 @@ class PcbDocParser:
                 pen += height
                 extrapolated.add(char)
                 continue
+            if char not in self.STROKE_GLYPHS and char.upper() in self.STROKE_GLYPHS:
+                char = char.upper()
             if char not in self.STROKE_GLYPHS:
-                raise PcbDocParseError('Unsupported Altium default stroke glyph %r' % char)
+                # No glyph: leave a blank cell column and report it once per import
+                self._stroke_missing.add(char)
+                pen += 5 * cell
+                continue
             if char not in self.STROKE_REFERENCE_GLYPHS:
                 extrapolated.add(char)
             paths = self.STROKE_GLYPHS[char]
             follows.extend(LineString([(pen + x * cell, y * cell) for x, y in path]) for path in paths)
-            # Period has a measured 5-cell advance despite its 1-cell outline.
-            advance = 5 if char == '.' else max(x for path in paths for x, _ in path) + 2
+            # Period and 1 have a measured 5-cell advance, the others the outline width plus a 2-cell gap.
+            advance = 5 if char in '.1' else max(x for path in paths for x, _ in path) + 2
             pen += advance * cell
         self._stroke_extrapolated.update(extrapolated)
         if self._stroke_extrapolated:
@@ -1099,6 +1142,10 @@ class PcbDocParser:
                 ': independently reconstructed on the original Gerber 6-cell grid; exact shapes are unverified.'
             self.warnings[:] = [value for value in self.warnings if not value.startswith(prefix)]
             self.warnings.append(warning)
+        if self._stroke_missing:
+            prefix = 'Altium default stroke glyphs missing, skipped: '
+            self.warnings[:] = [value for value in self.warnings if not value.startswith(prefix)]
+            self.warnings.append(prefix + repr(''.join(sorted(self._stroke_missing))))
         # 1 buffer of all strokes gives the same shape as a union of 1 buffer per stroke, 2x faster
         solid = MultiLineString(follows).buffer(width / 2, quad_segs=self._segs(width / 2))
         return solid, follows
@@ -1231,7 +1278,13 @@ class PcbDocParser:
 
         if height <= 0:
             raise PcbDocParseError('Non-positive text height')
+        text_height = height
+        synthetic_bold = False
         font = self._fonts.get((name, style))
+        if font is None:
+            font = self._fonts.get((name, ''))  # an embedded font with an empty style block serves every style
+            # only the regular face is embedded: Altium (Windows) draws a bold text with a synthetic bold
+            synthetic_bold = font is not None and 'Bold' in style
         if font is None:
             if self._installed_fonts is None:
                 fonts = ParseFont(self.app)
@@ -1290,6 +1343,9 @@ class PcbDocParser:
             geometry.append(translate(result, xoff=pen_x, yoff=pen_y))
             pen_x += face.glyph.advance.x
         geo = scale(unary_union(geometry), xfact=factor, yfact=factor, origin=(0, 0))
+        if synthetic_bold and not geo.is_empty:
+            # fitted to the 2 bold texts of the AD26 Gerbers: each side grows by 0.6 % of the text height
+            geo = geo.buffer(0.006 * text_height, join_style='mitre')
         # the ink of the first glyph starts at the text position, not its left side bearing; the baseline is at it
         return geo if geo.is_empty else translate(geo, xoff=-geo.bounds[0])
 

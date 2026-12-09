@@ -41,7 +41,7 @@ def test_source_primitives_preserve_ascii_and_native_board_geometry(extension):
     assert any(isinstance(r.get('follow'), Point) for r in records)
     assert any(isinstance(r.get('follow'), LineString) for r in records)
     from test_allegro_brd import export_layer
-    expected = {25: (0, 264), 22: (0, 131), 23: (0, 17), 24: (0, 16), 26: (0, 22),
+    expected = {25: (0, 263), 22: (0, 131), 23: (0, 17), 24: (0, 16), 26: (0, 22),
                 27: (0, 21), 29: (0, 13), 30: (0, 2), 'Outline': (0, 1),
                 1: (39, 118), 2: (62, 119)}
     for key, layer in parsed.layers.items():

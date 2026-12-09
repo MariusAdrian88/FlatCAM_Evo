@@ -78,11 +78,13 @@ class BoardPrimitives:
             if not len(near):
                 return [solid]
             local = parts[near[0]] if len(near) == 1 else MultiPolygon([parts[i] for i in near])
-            return self._polygons(solid.difference(local))
+            # a pour has thousands of vertices: cut it to the box of the feature first (the same difference, faster)
+            return self._polygons(solid.difference(shapely.clip_by_rect(local, *solid.bounds)))
 
         entries = self.layers.get(layer, [])
         # the features that may stick out of the copper; None: check each feature
-        candidates = self._clipped_candidates([record['solid'] for _tool, record in entries], parts)
+        clip_parts = self._without_collapsed_holes(parts)
+        candidates = self._clipped_candidates([record['solid'] for _tool, record in entries], clip_parts)
         tools, apertures, preserved = {}, {}, []
         for index, (tool, record) in enumerate(entries):
             solid = record['solid']
@@ -98,7 +100,7 @@ class BoardPrimitives:
                 tools[apid] = dict(tool, geometry=[])
             tools[apid]['geometry'].append(record)
             preserved.append(solid)
-        polygons = [p for p in self._remainder(parts, preserved) if not numeric_sliver(p)]
+        polygons = [p for p in self._remainder(parts, preserved, clip_parts) if not numeric_sliver(p)]
         if polygons:
             tools[0] = {'type': 'REG', 'size': 0.0, 'geometry': [{'solid': p} for p in polygons]}
         # All the records are dark and their union is the composed copper, so any order composes the same image:
@@ -127,7 +129,26 @@ class BoardPrimitives:
                     return target
         return unary_union(solids)
 
-    def _remainder(self, parts, preserved):
+    @staticmethod
+    def _without_collapsed_holes(parts):
+        """
+        The target polygons without the holes that are a few Clipper2 grid steps wide (the shared edges that a union of
+        abutting features leaves as rings of ~1e-13 mm2). Clipper2 refuses a ring that collapses on its integer grid,
+        so one such hole would send the whole layer to the slow GEOS path.
+        """
+        from appCommon import clipper_ops
+        grid = 4.0 / clipper_ops.SCALE
+        cleaned = []
+        changed = False
+        for polygon in parts:
+            holes = [ring for ring in polygon.interiors if Polygon(ring).area > grid * ring.length]
+            if len(holes) != len(polygon.interiors):
+                polygon = Polygon(polygon.exterior, holes)
+                changed = True
+            cleaned.append(polygon)
+        return cleaned if changed else parts
+
+    def _remainder(self, parts, preserved, clip_parts=None):
         """
         The region records: the target polygons minus the preserved features, each piece then grown by OVERLAP inside
         the target polygon, so a region overlaps each feature it touches (see OVERLAP). The growth stays inside the
@@ -135,7 +156,7 @@ class BoardPrimitives:
         """
         if not preserved:
             return parts
-        fast = self._clipper_remainder(parts, preserved)
+        fast = self._clipper_remainder(parts if clip_parts is None else clip_parts, preserved)
         if fast is not None:
             return fast
         tree = STRtree(preserved)
