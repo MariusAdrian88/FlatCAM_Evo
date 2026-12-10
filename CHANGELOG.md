@@ -19,6 +19,10 @@ Error logging:
 Allegro import tests:
 - fixed: the sample-board silkscreen expectation is 242 paths, not 243 (38 graphic paths and 204 text strokes); added a geometry check that detects a missing path, with no parser change
 
+Drilling:
+- fixed: loading tools from the Tools Database (button or autoload) no longer replaces the preprocessor of the object; the database supplies only the drilling parameters
+- fixed: the manual Load from DB shows the loaded parameters at once, without a change of the tool selection
+
 09.12.2026
 
 Linux AppImage:

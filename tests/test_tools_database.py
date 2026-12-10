@@ -794,7 +794,7 @@ class ConsumerChecks(DatabaseCase):
                 3: {'tooldia': 0.82, 'drills': [Point(1, 1), Point(2, 2)], 'slots': [((3, 3), (4, 3))],
                     'solid_geometry': [Point(1, 1).buffer(0.41), Point(2, 2).buffer(0.41)], 'data': {}},
             },
-            tools_db_dict={'1': tool}, build_tool_ui=MagicMock(), blockSignals=MagicMock())
+            tools_db_dict={'1': tool}, build_tool_ui=MagicMock(), update_ui=MagicMock(), blockSignals=MagicMock())
         object_tools = stub.excellon_tools
 
         ToolDrilling.replace_tools(stub)

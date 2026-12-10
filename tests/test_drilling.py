@@ -700,7 +700,7 @@ def test_bulk_metric_drill_loads_converted_cut_depth(tmp_path):
     app = Mock(app_units='IN', options=AppDefaults.factory_defaults, tools_database_path=lambda: str(path))
     tool = SimpleNamespace(app=app, excellon_obj=True, tools_are_object_tools=False,
                            excellon_tools={1: tool_dict(0.125, [(0, 0)], tools_drill_cutz=-1)},
-                           history_step=lambda _: nullcontext(), build_tool_ui=Mock())
+                           history_step=lambda _: nullcontext(), build_tool_ui=Mock(), update_ui=Mock())
     tool.replace_tools = lambda: ToolDrilling.replace_tools(tool)
     tool.excellon_tools[2] = tool_dict(.125, [(2, 2)], tools_mill_cutz=-2)
     assert ToolDrilling.on_tool_db_load(tool)
@@ -896,7 +896,7 @@ def test_database_drilling_settings_survive_project_reopen(
     database = tmp_path / 'tools.FlatDB'
     records = {str(uid): {'name': 'drill', 'tooldia': entry['tooldia'], 'data': {
         'tool_target': 2, 'tol_min': 0.0, 'tol_max': 0.0,
-        'tools_drill_ppname_e': 'GRBL_11_no_M6', 'tools_drill_feedrate_z': 123.0,
+        'tools_drill_ppname_e': 'default', 'tools_drill_feedrate_z': 123.0,
         'tools_drill_toolchange': False}} for uid, entry in exc.tools.items()}
     records['1']['tooldia'] = 0.7
     records['1']['data'].update(tol_min=0.79, tol_max=0.81)
@@ -906,6 +906,8 @@ def test_database_drilling_settings_survive_project_reopen(
     if edit_before_save:
         tool = _open(fc, exc.obj_options['name'])
         tool.change_level('a')
+        # the autoload takes the drilling parameters of the database, not its preprocessor
+        assert tool.ui.pp_excellon_name_cb.get_value() == 'GRBL_11_no_M6'
         assert tool.ui.feedrate_z_entry.get_value() == 123.0
         assert exc.tools[1]['tooldia'] == 0.7
         xmin, _, xmax, _ = exc.tools[1]['solid_geometry'][0].bounds
@@ -961,13 +963,13 @@ def test_database_drilling_settings_survive_project_reopen(
         QtTest.QTest.qWait(1)
     assert not fc.projects.is_busy(), 'Project did not become idle before the tool DB reload'
 
-    # Explicit reload remains available and undoable in the interactive application.
+    # Explicit reload remains available and undoable in the interactive application. The database supplies the
+    # drilling parameters but it does not replace the preprocessor chosen for the object.
     with monkeypatch.context() as interactive:
         interactive.setattr(fc, 'headless', False)
         fc.should_we_save = False
         assert tool.on_tool_db_load()
-        tool.update_ui()
-        assert tool.ui.pp_excellon_name_cb.get_value() == 'default'
+        assert tool.ui.pp_excellon_name_cb.get_value() == 'Fanuc'
         assert tool.ui.feedrate_z_entry.get_value() == 345.0
         assert fc.should_we_save
         obj = tool.excellon_obj

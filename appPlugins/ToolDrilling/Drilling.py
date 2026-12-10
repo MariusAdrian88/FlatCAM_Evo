@@ -1217,11 +1217,10 @@ class ToolDrilling(Geometry, AppTool):
         # Autoload initializes a newly imported object once. Saved project choices (including old projects) and
         # later edits take precedence; the Load from DB button can still replace them explicitly.
         autoload = autoload and not obj.loaded_from_dict and not obj.obj_options.get('tools_drill_db_loaded', False)
-        # on_tool_db_load() builds the tool UI on success; failures still show the object's current tools.
+        # on_tool_db_load() builds and shows the tool UI on success; failures still show the object's current tools.
         if not (autoload and self.on_tool_db_load()):
             self.build_tool_ui()
-
-        self.update_ui()
+            self.update_ui()
 
         if not self.ui.tools_table.selectedItems():
             self.ui.generate_cnc_button.setDisabled(True)
@@ -1580,6 +1579,10 @@ class ToolDrilling(Geometry, AppTool):
                 for record in matches.values():
                     new_tools_dict[orig_tool]['tooldia'] = record['tooldia']
                     for key, value in record['data'].items():
+                        # The preprocessor stays the choice of the object (preferences or the user's): the database
+                        # only supplies drilling parameters, it does not switch the preprocessor.
+                        if key == 'tools_drill_ppname_e':
+                            continue
                         if key.startswith('tools_drill_') or not key.startswith('tools_'):
                             new_tools_dict[orig_tool]['data'][key] = deepcopy(value)
 
@@ -1598,6 +1601,8 @@ class ToolDrilling(Geometry, AppTool):
                 self.excellon_obj.build_ui()
                 self.excellon_obj.plot()
             self.build_tool_ui()
+            # the manual Load from DB replaces the tools without the object selection change: show the loaded data
+            self.update_ui()
             return True
         return False
 
