@@ -8,6 +8,9 @@ CHANGELOG for FlatCAM Evo
 
 10.12.2026
 
+Translations:
+- updated: Turkish and Arabic, the 284 strings added since 01.12.2026 translated (machine-assisted, marked `auto-review 2026-12-10` for a native speaker to approve); template re-extracted from the code
+
 Error logging:
 - added: persistent diagnostics in the existing log.txt, with Unicode-safe output and rotating backups; console logging remains available if the log file cannot be written
 - added: tracebacks and task context for application, Qt worker and multiprocessing worker errors; process workers send records to the parent so only one process writes and rotates the log
