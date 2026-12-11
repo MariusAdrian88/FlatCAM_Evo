@@ -41,12 +41,32 @@ def class_literals(source, class_name, names):
     """Literal class attributes of a module, read with ast so that no Qt or GUI code is imported at build time."""
     tree = ast.parse(Path(source).read_text(encoding='utf-8'))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
-    return {
-        target.id: ast.literal_eval(node.value)
-        for node in cls.body if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name) and target.id in names
-    }
+
+    # A value can also be a sum of literals and of earlier attributes: grb_list = [...] + grb_builtin_list
+    known = {}
+
+    def value_of(node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return value_of(node.left) + value_of(node.right)
+        if isinstance(node, ast.Name) and node.id in known:
+            return known[node.id]
+        return ast.literal_eval(node)
+
+    for node in cls.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
+        if not targets:
+            continue
+        try:
+            value = value_of(node.value)
+        except ValueError:
+            if any(name in names for name in targets):
+                raise
+            continue
+        for name in targets:
+            known[name] = value
+    return {name: known[name] for name in names if name in known}
 
 
 def mac_document_types(source=ROOT / 'appCommon' / 'RegisterFileKeywords.py'):
