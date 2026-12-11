@@ -18,6 +18,8 @@ Graphics startup:
 - fixed: on old macOS a Finder launch (-psn_ argument) no longer stops at the command line help
 - updated: the driver line in the log shows vendor, renderer, version and GLSL version, always reaches the log file and shows in the Tcl Shell in the standard log format
 - updated: the Windows freeze includes the Qt OpenGL modules and the VisPy PyQt6/GL backends
+- updated: the graphics cache keeps the results of up to 8 machines, so a portable copy on a USB stick that moves between PCs checks each PC only once; a new drive letter or folder no longer starts a new check, an app update still does
+- fixed: a canvas failure clears only the cached result of the current machine, not the results of the other machines
 
 Logging:
 - updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors

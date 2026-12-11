@@ -1754,6 +1754,55 @@ def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_
         context.setenv('DISPLAY', ':0')
         artifact.write_bytes(b'updated application')
         assert runtime._cache_key() != keys[1]
+    with monkeypatch.context() as context:
+        # the folder of the program files (drive letter, mount) is not part of the key
+        context.setattr(runtime.sys, 'frozen', False, raising=False)
+        context.delenv('APPIMAGE', raising=False)
+        import shutil
+        for folder in ('E', 'F'):
+            (tmp_path / folder).mkdir()
+        (tmp_path / 'E/app.exe').write_bytes(b'program')
+        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'E/code.py')
+        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'F/app.exe')
+        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'F/code.py')
+        by_folder = []
+        for folder in ('E', 'F'):
+            context.setattr(runtime.sys, 'executable', str(tmp_path / folder / 'app.exe'))
+            context.setattr(runtime, '__file__', str(tmp_path / folder / 'code.py'))
+            by_folder.append(runtime._cache_key())
+        assert by_folder[0] == by_folder[1]
+        (tmp_path / 'F/app.exe').write_bytes(b'program, updated')
+        assert runtime._cache_key() != by_folder[1]
+    machine = ['A']
+    monkeypatch.setattr(runtime, '_cache_key', lambda: machine[0])
+    monkeypatch.setattr(runtime, '_backend_environment', lambda backend: {'QT_OPENGL': backend})
+    clock = iter(range(1, 1000))
+    monkeypatch.setattr(runtime, 'time', SimpleNamespace(time=lambda: next(clock)))
+    cache = tmp_path / 'lru'
+    # alternating machines: one probe each, then both hit
+    probes = []
+    monkeypatch.setattr(runtime, '_probe', lambda backend, env: (probes.append(backend) or True, 'ok'))
+    for name in 'ABAB':
+        machine[0] = name
+        assert runtime.prepare_graphics('hardware', cache, Mock())
+    assert probes == ['hardware', 'hardware']
+    # the 9th key drops the least recently used one (A was used last before the 9th)
+    for number in range(7):
+        machine[0] = 'K%d' % number
+        assert runtime.prepare_graphics('hardware', cache, Mock())
+    assert len(runtime._read_cache(cache / 'graphics.json')) == 8
+    machine[0] = 'A'
+    assert runtime.prepare_graphics('hardware', cache, Mock())    # refresh A
+    machine[0] = 'K7'
+    assert runtime.prepare_graphics('hardware', cache, Mock())
+    kept = runtime._read_cache(cache / 'graphics.json')
+    assert len(kept) == 8 and 'A:hardware' in kept and 'B:hardware' not in kept
+    # invalidate removes only the active entry
+    runtime.invalidate_graphics_cache()
+    left = runtime._read_cache(cache / 'graphics.json')
+    assert len(left) == 7 and 'K7:hardware' not in left
+    runtime.invalidate_graphics_cache()
+    assert len(runtime._read_cache(cache / 'graphics.json')) == 7
     monkeypatch.setattr(runtime, '_cache_key', lambda: 'machine-driver')
     monkeypatch.setattr(runtime, '_backend_environment', lambda backend: {'QT_OPENGL': backend})
     (tmp_path / 'graphics.json').write_text('[]')
@@ -1768,7 +1817,7 @@ def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_
     assert not probes
     assert os.environ['QT_OPENGL'] == 'software'
     assert runtime.prepare_graphics('hardware', None, Mock())
-    assert probes == ['hardware']
+    assert not probes    # both modes keep their own entry
     runtime.invalidate_graphics_cache()
     # a portable copy keeps its own cache file and skips the probe on the next start
     probes.clear()
@@ -1777,7 +1826,7 @@ def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_
     assert runtime.prepare_graphics('hardware', portable, Mock())
     assert probes == ['hardware']
     assert (portable / 'graphics.json').is_file()
-    assert not (tmp_path / 'graphics.json').exists()
+    assert set(runtime._read_cache(tmp_path / 'graphics.json')) == {'machine-driver:software'}
     runtime.invalidate_graphics_cache()
     probes.clear()
 
@@ -1793,7 +1842,7 @@ def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_
     assert not probes
     assert os.environ['QT_OPENGL'] == 'software'
     runtime.invalidate_graphics_cache()
-    assert not (tmp_path / 'graphics.json').exists()
+    assert set(runtime._read_cache(tmp_path / 'graphics.json')) == {'machine-driver:software'}
 
 
 @pytest.mark.parametrize('staged,limit', [(True, '_RENDER_TIMEOUT'), (False, '_IMPORT_TIMEOUT')])

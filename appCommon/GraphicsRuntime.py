@@ -26,7 +26,8 @@ _RENDER_TIMEOUT = 8     # after the child's imports: context creation and one fr
 _stage_file = None
 _ENV_KEYS = ('QT_OPENGL', 'QT_OPENGL_DLL', 'VISPY_GL_LIB',
              'LIBGL_ALWAYS_SOFTWARE', '__GLX_VENDOR_LIBRARY_NAME')
-_active_cache = None
+_active_cache = None    # (path, key) of the entry used at this start
+_MAX_ENTRIES = 8
 
 
 def _software_dll():
@@ -90,10 +91,10 @@ def _cache_key():
     use_appimage = sys.platform == 'linux' and frozen and appimage.is_absolute() and appimage.is_file()
     # AppImage mount paths change each launch. The original artifact represents
     # both the executable and bundled code, and changes when either is updated.
+    # Only mtime and size count, not the path: a moved drive letter keeps the key.
     filenames = (str(appimage.resolve()),) if use_appimage else (sys.executable, __file__)
-    parts = ['graphics-probe-v3', sys.platform, platform.release(), str(frozen)]
+    parts = ['graphics-probe-v4', sys.platform, platform.release(), str(frozen)]
     for filename in filenames:
-        parts.append(filename)
         try:
             stat = Path(filename).stat()
             parts.extend((str(stat.st_mtime_ns), str(stat.st_size)))
@@ -157,24 +158,38 @@ def _cache_key():
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
+def _read_cache(path):
+    """key -> {'backend', 'used'}; anything malformed (also the old single-entry file) is empty."""
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: entry for key, entry in data.items()
+            if isinstance(entry, dict) and entry.get('backend') in ('hardware', 'software')
+            and isinstance(entry.get('used'), (int, float))}
+
+
 def invalidate_graphics_cache():
-    """Forget the selected cached result after normal canvas initialization fails."""
+    """Forget the active cached result after normal canvas initialization fails."""
     global _active_cache
     if _active_cache is not None:
-        try:
-            _active_cache.unlink(missing_ok=True)
-        except OSError:
-            pass
+        path, key = _active_cache
+        entries = _read_cache(path)
+        if key in entries:
+            del entries[key]
+            _write_cache(path, entries)
     _active_cache = None
 
 
-def _write_cache(path, key, backend):
+def _write_cache(path, entries):
     temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump({'key': key, 'backend': backend}, stream)
+            json.dump(entries, stream)
         os.replace(temporary, path)
     except OSError:
         pass
@@ -248,14 +263,13 @@ def prepare_graphics(mode, cache_dir, log):
     try:
         path = Path(cache_dir) / 'graphics.json' if cache_dir else _cache_path()
         key = _cache_key() + ':' + mode
-        data = json.loads(path.read_text(encoding='utf-8')) if path else {}
-        if not isinstance(data, dict):
-            data = {}
-        backend = data.get('backend')
-        if data.get('key') == key and backend in ('hardware', 'software') and (
-                mode != 'software' or backend == 'software'):
+        entries = _read_cache(path) if path else {}
+        backend = entries.get(key, {}).get('backend')
+        if backend and (mode != 'software' or backend == 'software'):
             _apply_environment(_backend_environment(backend))
-            _active_cache = path
+            _active_cache = (path, key)
+            entries[key]['used'] = time.time()
+            _write_cache(path, entries)
             log.info('Graphics selected: %s (cached)',
                      'Software OpenGL' if backend == 'software' else 'Hardware OpenGL')
             return True
@@ -276,8 +290,12 @@ def prepare_graphics(mode, cache_dir, log):
                      'Software OpenGL' if backend == 'software' else 'Hardware OpenGL',
                      ' (fallback: %s)' % '; '.join(failures) if failures else '', detail)
             if path is not None and key is not None:
-                _write_cache(path, key, backend)
-                _active_cache = path
+                entries = _read_cache(path)
+                entries[key] = {'backend': backend, 'used': time.time()}
+                for old in sorted(entries, key=lambda name: entries[name]['used'])[:-_MAX_ENTRIES]:
+                    del entries[old]
+                _write_cache(path, entries)
+                _active_cache = (path, key)
             return True
         failures.append('%s: %s' % (backend, detail))
     log.error('Graphics unavailable; %s', '; '.join(failures))
