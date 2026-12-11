@@ -8,6 +8,9 @@ CHANGELOG for FlatCAM Evo
 
 11.12.2026
 
+Translations:
+- updated: added 190 new interface translations each for Spanish, Italian, Brazilian Portuguese, German and Romanian; reviewed CNC and PCB terminology and shortened labels and messages where possible
+
 Graphics startup:
 - added: before the GUI starts, a child process checks that OpenGL 2.1 can draw a test shape; if the hardware OpenGL fails, FlatCAM EVO uses software OpenGL (Windows: the bundled Qt opengl32sw.dll; Linux: Mesa llvmpipe)
 - added: Preferences > General > "Graphics (restart required)": Hardware (software fallback) or Software only; the choice is kept in the settings, not in the project
