@@ -282,8 +282,8 @@ class App(QtCore.QObject):
 
     # ################################### Version and VERSION DATE ##################################################
     # version = "Unstable"
-    version = "1.13"
-    version_date = "2026/12/07"
+    version = "1.14"
+    version_date = "2026/12/11"
     beta = False
 
     # current date now
@@ -1977,12 +1977,20 @@ class App(QtCore.QObject):
 
             def listed(group_name, list_name):
                 ext_list = getattr(getattr(self.ui.util_pref_form, group_name), list_name).get_value().split(',')
+                if list_name == 'grb_list_text':
+                    ext_list += Extensions.grb_builtin_list + Extensions.grb_open_list
+                elif list_name == 'exc_list_text':
+                    ext_list += Extensions.exc_builtin_list
                 return any(ext.replace(' ', '') and '.%s' % ext.replace(' ', '').lower() == arg_ext for ext in ext_list)
 
             try:
-                # an extension of both Excellon and G-code files ('tap', in both default lists): the content decides
-                if listed(*opener[0][:2]) and listed(*opener[1][:2]) and not starts_like_excellon(argument):
-                    opener = (opener[1], opener[0], opener[2])
+                # Shared suffixes: CADSTAR .spl (Gerber/drill), gEDA .cnc and .tap (drill/G-code).
+                if listed(*opener[0][:2]) and any(listed(*item[:2]) for item in opener[1:]):
+                    if not starts_like_excellon(argument):
+                        if listed(*opener[1][:2]):
+                            opener = (opener[1], opener[0], opener[2])
+                        else:
+                            opener = (opener[2], opener[0], opener[1])
                 for group_name, list_name, open_name, failed_msg in opener:
                     if not listed(group_name, list_name):
                         continue

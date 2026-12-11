@@ -1142,12 +1142,12 @@ class appIO(QtCore.QObject):
 
         self.log.debug("on_file_open_gerber()")
 
-        _filter_ = "Gerber Files (%s);;" % ext_patterns(Extensions.grb_list) + \
+        _filter_ = "Gerber Files (%s);;" % ext_patterns(Extensions.grb_list + Extensions.grb_open_list) + \
                    "Protel Files (*.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gbp *.gml *.gm1 *.gm3 *.gko " \
                    "*.gpt *.gpb *.outline);;" \
                    "Eagle Files (*.cmp *.sol *.stc *.sts *.plc *.pls *.crc *.crs *.tsm *.bsm *.ly2 *.ly15 *.dim " \
                    "*.mil);;" \
-                   "OrCAD Files (*.top *.bot *.smt *.smb *.sst *.ssb *.spt *.spb);;" \
+                   "OrCAD Files (*.top *.bot *.smt *.smb *.sst *.ssb *.spt *.spb *.art *.art,1);;" \
                    "Allegro Files (*.art);;" \
                    "Mentor Files (*.pho *.gdo);;" \
                    "All Files (*.*)"

@@ -1180,7 +1180,7 @@ class AppDefaults:
 
         # Utilities
         # file associations
-        "fa_excellon": 'drd, drill, drl, exc, ncd, tap, xln, xnc',
+        "fa_excellon": 'cnc, drd, drill, drl, exc, ncd, spl, tap, xln, xnc',
         "fa_gcode": 'cnc, din, dnc, ecs, eia, fan, fgc, fnc, gc, gcd, gco, gcode, hnc, knc, min, mpf, mpr, nc, ncc, '
                     'ncg, ncp, ngc, out, ply, rol, sbp, tap, xpi',
         "fa_gerber": 'art, bot, bsm, cmp, crc, crs, dim, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, '
@@ -1188,7 +1188,9 @@ class AppDefaults:
                      'gbs, gd1, gdo, ger, gg1, gko, gl2, gl3, gl4, gl5, gm1, gm2, gm3, gm4, gm5, gm6, gm7, gm8, gm9, '
                      'gm10, gm11, gm12, gm13, gm14, gm15, gm16, gp1, gp2, gp3, gp4, gp5, gp6, gp7, gp8, gpb, gpt, '
                      'grb, gta, gtl, gto, gtp, gts, ly15, ly2, mil, outline, pho, plc, pls, smb, smt, sol, spb, spt, '
-                     'ssb, sst, stc, sts, top, tsm',
+                     'ssb, sst, stc, sts, top, tsm, namesbot, namestop, pastebot, pastetop, posibot, positop, '
+                     'special1, special2, stopbot, stoptop, valuesbot, valuestop, x3b, x3t, spl, gcl, gdd, gdl, gm, '
+                     'gtp1, gts1',
         # Keyword list
         # only the user's own words: all the other words of the auto-completer are read when the app starts
         "util_autocomplete_keywords": '',

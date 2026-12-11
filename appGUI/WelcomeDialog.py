@@ -7,6 +7,7 @@ import os
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 import appTranslation as fcTranslate
+from appCommon.RegisterFileKeywords import Extensions
 from appGUI.AboutContent import PROGRAMMERS, TRANSLATORS, REPOSITORY, WIKI, license_text, attributions_text
 from appGUI.GUIElements import add_case_variants
 from appGUI.ImportDialog import KEY_ROLE, import_entries
@@ -58,6 +59,10 @@ def welcome_entries(app):
         entry('document', _('Doc'), '.FlatDoc', _('Document object'),
               _('Open a FlatCAM Evo document, or create a blank document.'), 'notes16_1.png'),
     ]
+    # Keep the displayed order, appending registry suffixes missing from the original Welcome lists.
+    for item, extensions in ((pcb[0], Extensions.grb_list + Extensions.grb_open_list),
+                             (pcb[1], Extensions.exc_list)):
+        item['ext'] = ' '.join(dict.fromkeys(item['ext'].split() + ['.' + ext for ext in extensions]))
     boards = [entry for entry in imports.values() if entry['key'] in (
         'pcbdoc', 'cspcbdoc', 'proteus', 'kicad_pcb', 'sprint_layout', 'eagle_brd', 'allegro_brd', 'diptrace',
         'geda_pcb', 'pads', 'easyeda_pro', 'librepcb', 'target3001', 'cadstar')]

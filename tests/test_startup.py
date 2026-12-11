@@ -157,6 +157,125 @@ def test_plot_drop_queues_native_project_once(qapp, tmp_path, filename):
 def run_args(app, args):
     appMain.App.on_startup_args(app, args)
 
+def test_exporter_extensions_open_with_their_format(qapp, tmp_path, monkeypatch):
+    from appCommon.RegisterFileKeywords import Extensions
+    gerber = ('gcl', 'gdd', 'gdl', 'gm', 'gtp1', 'gts1', 'namesbot', 'namestop', 'pastebot', 'pastetop',
+              'posibot', 'positop', 'special1', 'special2', 'spl', 'stopbot', 'stoptop',
+              'valuesbot', 'valuestop', 'x3b', 'x3t')
+    import json
+    saved = {
+        'fa_gerber': ', '.join(ext.strip() for ext in AppDefaults.factory_defaults['fa_gerber'].split(',')
+                              if ext.strip() not in gerber) + ', customgrb',
+        'fa_excellon': 'drd, drill, drl, exc, ncd, tap, xln, xnc, customexc',
+        'fa_gcode': AppDefaults.factory_defaults['fa_gcode'],
+    }
+    preferences = tmp_path / 'old.FlatConfig'
+    preferences.write_text(json.dumps(saved), encoding='utf-8')
+    loaded = AppDefaults()
+    assert loaded.load(str(preferences), Mock())
+    assert all(loaded[key] == value for key, value in saved.items())
+    monkeypatch.setattr(__name__ + '._list_text',
+                        lambda key: SimpleNamespace(get_value=lambda: loaded[key]))
+    for suffix in gerber:
+        assert suffix in Extensions.grb_list
+        path = tmp_path / ('layer.' + suffix.title())
+        path.write_text('%FSLAX35Y35*%\n%ADD10C,0.01*%\nM02*')
+        app = make_app()
+        run_args(app, [str(path)])
+        assert app.f_handlers.method_calls == [call.on_file_open_gerber(name=str(path))]
+    for suffix, content, handler in (
+            ('spl', 'M48\nT1C0.0120\n%\n', 'on_file_open_excellon'),
+            ('cnc', 'M48\nINCH\nT85C0.035\n%\n', 'on_file_open_excellon'),
+            ('cnc', 'G90\nG01 X1 Y2\nM30\n', 'on_file_open_gcode')):
+        path = tmp_path / ('drill.' + suffix.upper())
+        path.write_text(content)
+        app = make_app()
+        run_args(app, [str(path)])
+        assert app.f_handlers.method_calls == [getattr(call, handler)(name=str(path))]
+    # A custom all-three association keeps the old Excellon/G-code/Gerber precedence.
+    for content, handler in [('M48\nT1C0.8\n', 'on_file_open_excellon'),
+                             ('G90\nG01 X1\n', 'on_file_open_gcode')]:
+        path = tmp_path / 'custom.mix'
+        path.write_text(content)
+        app = make_app()
+        prefs = app.ui.util_pref_form
+        for group, field in [(prefs.fa_excellon_group, 'exc_list_text'),
+                             (prefs.fa_gcode_group, 'gco_list_text'), (prefs.fa_gerber_group, 'grb_list_text')]:
+            setattr(group, field, SimpleNamespace(get_value=lambda: 'mix'))
+        run_args(app, [str(path)])
+        assert app.f_handlers.method_calls == [getattr(call, handler)(name=str(path))]
+    from PyQt6 import QtGui
+    from appGUI.GUIElements import PlotTabWithDragDrop
+    path = tmp_path / 'BOTTOM.ArT,1'
+    path.write_text('%FSLAX35Y35*%\n%ADD10C,0.01*%\nM02*')
+    drill_spl = tmp_path / 'legacy-drill.spl'
+    drill_cnc = tmp_path / 'legacy-drill.cnc'
+    for drill in (drill_spl, drill_cnc):
+        drill.write_text('M48\nT1C0.8\n%\n')
+    paths = [path, tmp_path / 'layer.Spl', drill_spl, drill_cnc, tmp_path / 'drill.CNC']
+    app = make_app()
+    app.regFK = SimpleNamespace(grb_list=saved['fa_gerber'].replace(' ', '').split(','),
+                                exc_list=saved['fa_excellon'].replace(' ', '').split(','),
+                                gcode_list=Extensions.gcode_list, svg_list=[], dxf_list=[], pdf_list=[],
+                                prj_list=[], conf_list=[])
+    app.open_files_request = Mock(side_effect=lambda paths: run_args(app, paths))
+    widget = PlotTabWithDragDrop(app)
+    mime = QtCore.QMimeData()
+    mime.setUrls([QtCore.QUrl.fromLocalFile(str(item)) for item in paths])
+    event = QtGui.QDropEvent(QtCore.QPointF(1, 1), QtCore.Qt.DropAction.CopyAction, mime,
+                            QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+    try:
+        widget.dropEvent(event)
+        assert event.isAccepted()
+        assert app.f_handlers.method_calls == [
+            call.on_file_open_gerber(name=paths[0].as_posix()),
+            call.on_file_open_gerber(name=paths[1].as_posix()),
+            call.on_file_open_excellon(name=paths[2].as_posix()),
+            call.on_file_open_excellon(name=paths[3].as_posix()),
+            call.on_file_open_gcode(name=paths[4].as_posix())]
+    finally:
+        widget.close()
+    dialog = Mock(return_value=([], ''))
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileNames', dialog)
+    handler = SimpleNamespace(log=Mock(), inform=Mock(),
+                              app=SimpleNamespace(get_last_folder=lambda: '', last_op_gerber_filter=''))
+    appIO.on_file_open_gerber(handler)
+    patterns = dialog.call_args.kwargs['filter'].split(';;')[0]
+    assert '*.art,1' in patterns and '*.ART,1' in patterns
+    # Literal basenames from TARGET's exports, not title-cased versions of the registry.
+    basenames = ['pic.StopTop', 'pic.StopBot', 'pic.Special1', 'pic.Special2',
+                 'ESP_PumpControl.NamesBot', 'ESP_PumpControl.NamesTop', 'ESP_PumpControl.PasteBot',
+                 'ESP_PumpControl.PasteTop', 'ESP_PumpControl.PosiBot', 'ESP_PumpControl.PosiTop',
+                 'ESP_PumpControl.ValuesBot', 'ESP_PumpControl.ValuesTop',
+                 'IRNASIoTbank1.2.Bot', 'IRNASIoTbank1.2.Top', 'IRNASIoTbank1.2.Outline',
+                 'Bluetooth_Sentinel.GTP1', 'ESP_PumpControl.X3B', path.name]
+    for basename in basenames:
+        (tmp_path / basename).touch()
+    name_filters = patterns.split('(', 1)[1][:-1].split()
+    visible = QtCore.QDir(str(tmp_path)).entryList(
+        name_filters, QtCore.QDir.Filter.Files | QtCore.QDir.Filter.CaseSensitive)
+    assert set(basenames) <= set(visible)
+    assert 'art,1' not in Extensions.grb_list
+    assert 'art,1' not in AppDefaults.factory_defaults['fa_gerber']
+    from appGUI.WelcomeDialog import WelcomeDialog, welcome_entries
+    app.resource_location = ''
+    app.get_last_folder = lambda: str(tmp_path)
+    welcome = QtWidgets.QDialog()
+    welcome.app = app
+    welcome.entries = {item['key']: item for _title, items in welcome_entries(app) for item in items}
+    browse_dialog = Mock(return_value=('', ''))
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', browse_dialog)
+    try:
+        for key, expected in [('gerber', basenames), ('excellon', ['legacy-drill.spl', 'legacy-drill.cnc'])]:
+            welcome.selected_key = lambda: key
+            WelcomeDialog.browse(welcome)
+            patterns = browse_dialog.call_args.kwargs['filter'].split(';;')[0].split('(', 1)[1][:-1].split()
+            visible = QtCore.QDir(str(tmp_path)).entryList(
+                patterns, QtCore.QDir.Filter.Files | QtCore.QDir.Filter.CaseSensitive)
+            assert set(expected) <= set(visible)
+    finally:
+        welcome.close()
+
 
 def test_mixed_board_drop_waits_for_each_real_import_dialog(qapp, tmp_path, monkeypatch):
     from collections import deque

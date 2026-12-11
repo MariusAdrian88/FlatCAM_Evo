@@ -8,6 +8,15 @@ CHANGELOG for FlatCAM Evo
 
 11.12.2026
 
+Release and dependencies:
+- updated: FlatCAM Evo version to 1.14
+- changed: hidapi, PyQt6, PyQt6-Qt6 and PyQt6-Pdf requirements now specify minimum versions instead of exact pins
+
+Gerber and Excellon file opening:
+- added: recognition of TARGET 3001! Gerber layer suffixes, EasyEDA Pro `.gcl` and `.gdd`, Altium `.gm`, `.gtp1` and `.gts1`, and OrCAD `.art,1` inside FlatCAM
+- fixed: CADSTAR `.spl` opens as Gerber or Excellon based on its contents; gEDA `.cnc` drill files open as Excellon while `.cnc` G-code still opens as G-code
+- fixed: File > Open and Welcome show mixed-case export names, and startup and drag-and-drop recognize the new suffixes even with older saved file associations
+
 Translations:
 - updated: added 190 new interface translations each for Spanish, Italian, Brazilian Portuguese, German and Romanian; reviewed CNC and PCB terminology and shortened labels and messages where possible
 

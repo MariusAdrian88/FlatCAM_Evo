@@ -136,19 +136,29 @@ class Extensions:
     # Protel / Altium: gtl..gko, gm1..gm16 (mechanical), g1..g16 (mid layers), gp1..gp8 (planes), gpt / gpb (pad
     # masters), gd1 / gg1 (drill drawing and guide); KiCad: gta / gba (adhesive), g2.. (inner layers);
     # Seeed / JLC: gl2..gl5 (inner layers); Eagle: cmp..mil; OrCAD: top..spb; Allegro: art; Mentor: pho, gdo
+    # New exporter suffixes are also recognized in-app when saved OS associations predate them.
+    grb_builtin_list = [
+        'namesbot', 'namestop', 'pastebot', 'pastetop', 'posibot', 'positop', 'special1', 'special2',
+        'stopbot', 'stoptop', 'valuesbot', 'valuestop', 'x3b', 'x3t', 'spl', 'gcl', 'gdd', 'gdl', 'gm', 'gtp1', 'gts1'
+    ]
+    exc_builtin_list = ['cnc', 'spl']
+
     grb_list = [
         'art', 'bot', 'bsm', 'cmp', 'crc', 'crs', 'dim',
         'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'g12', 'g13', 'g14', 'g15', 'g16',
         'gb0', 'gb1', 'gb2', 'gb3', 'gb4', 'gb5', 'gb6', 'gb7', 'gb8', 'gb9', 'gba', 'gbd', 'gbl', 'gbo', 'gbp',
-        'gbr', 'gbs', 'gd1', 'gdl', 'gdo', 'ger', 'gg1', 'gko', 'gl2', 'gl3', 'gl4', 'gl5',
+        'gbr', 'gbs', 'gd1', 'gdo', 'ger', 'gg1', 'gko', 'gl2', 'gl3', 'gl4', 'gl5',
         'gm1', 'gm2', 'gm3', 'gm4', 'gm5', 'gm6', 'gm7', 'gm8', 'gm9', 'gm10', 'gm11', 'gm12', 'gm13', 'gm14',
         'gm15', 'gm16', 'gme', 'gml', 'gp1', 'gp2', 'gp3', 'gp4', 'gp5', 'gp6', 'gp7', 'gp8', 'gpb', 'gpt',
         'grb', 'gta', 'gtl', 'gto', 'gtp', 'gts', 'ly15', 'ly2', 'mil', 'outline',
         'pho', 'plc', 'pls', 'smb', 'smt', 'sol', 'spb', 'spt', 'ssb', 'sst', 'stc', 'sts', 'top',
         'tsm'
-    ]
+    ] + grb_builtin_list
 
-    exc_list = ['drd', 'drl', 'drill', 'exc', 'ncd', 'tap', 'txt', 'xln', 'xnc']
+    # In-app only: commas cannot be represented in the OS association preference lists.
+    grb_open_list = ['art,1']
+
+    exc_list = ['drd', 'drl', 'drill', 'exc', 'ncd', 'tap', 'txt', 'xln', 'xnc'] + exc_builtin_list
 
     gcode_list = [
         'cnc', 'din', 'dnc', 'ecs', 'eia', 'fan', 'fgc', 'fnc', 'gc', 'gcd', 'gco', 'gcode', 'h', 'hnc',

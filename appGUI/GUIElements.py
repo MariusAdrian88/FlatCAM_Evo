@@ -24,7 +24,7 @@ import sys
 import inspect
 
 from appCommon.SafeEval import safe_eval
-from appCommon.RegisterFileKeywords import starts_like_excellon
+from appCommon.RegisterFileKeywords import Extensions, starts_like_excellon
 
 import gettext
 import appTranslation as fcTranslate
@@ -81,6 +81,9 @@ class PlotTabWithDragDrop(QtWidgets.QWidget):
             return
         reg = self.app.regFK
         extensions = set(BOARD_IMPORT_EXTENSIONS)
+        extensions.update(Extensions.grb_open_list)
+        extensions.update(Extensions.grb_builtin_list)
+        extensions.update(Extensions.exc_builtin_list)
         for names in (reg.grb_list, reg.exc_list, reg.gcode_list, reg.svg_list,
                       reg.dxf_list, reg.pdf_list, reg.prj_list, reg.conf_list):
             extensions.update(names)
@@ -5504,12 +5507,12 @@ class MyCompleter(QCompleter):
 
 def add_case_variants(ext_filter):
     """
-    Adds the lower-case and the upper-case version of each pattern in a QFileDialog filter. On Linux the dialog
-    matches the patterns case-sensitive, so without this a file like 'board.GTL' (EasyEDA) is not shown.
+    Adds lower-case, upper-case and case-paired wildcard patterns to a QFileDialog filter. On Linux the dialog
+    matches patterns case-sensitive, including mixed-case suffixes such as TARGET's 'StopTop'.
 
     :param ext_filter:  QFileDialog filter, e.g. "Gerber Files (*.gbr *.gtl);;All Files (*.*)"
     :type ext_filter:   str
-    :return:            the same filter, e.g. "Gerber Files (*.gbr *.GBR *.gtl *.GTL);;All Files (*.*)"
+    :return:            the same filter with patterns matching every letter case
     :rtype:             str
     """
     groups = []
@@ -5521,7 +5524,9 @@ def add_case_variants(ext_filter):
 
         variants = []
         for pattern in patterns[:-1].split():
-            for variant in (pattern, pattern.lower(), pattern.upper()):
+            mixed_case = ''.join('[%s%s]' % (char.lower(), char.upper()) if char.isascii() and char.isalpha()
+                                 else char for char in pattern)
+            for variant in (pattern, pattern.lower(), pattern.upper(), mixed_case):
                 if variant not in variants:
                     variants.append(variant)
         groups.append('%s(%s)' % (name, ' '.join(variants)))
