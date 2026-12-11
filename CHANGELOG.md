@@ -17,9 +17,6 @@ Gerber and Excellon file opening:
 - fixed: CADSTAR `.spl` opens as Gerber or Excellon based on its contents; gEDA `.cnc` drill files open as Excellon while `.cnc` G-code still opens as G-code
 - fixed: File > Open and Welcome show mixed-case export names, and startup and drag-and-drop recognize the new suffixes even with older saved file associations
 
-Translations:
-- updated: added 190 new interface translations each for Spanish, Italian, Brazilian Portuguese, German and Romanian; reviewed CNC and PCB terminology and shortened labels and messages where possible
-
 Graphics startup:
 - added: before the GUI starts, a child process checks that OpenGL 2.1 can draw a test shape; if the hardware OpenGL fails, FlatCAM EVO uses software OpenGL (Windows: the bundled Qt opengl32sw.dll; Linux: Mesa llvmpipe)
 - added: Preferences > General > "Graphics (restart required)": Hardware (software fallback) or Software only; the choice is kept in the settings, not in the project
@@ -54,8 +51,8 @@ Logging:
 - updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors
 - updated: the updater log rotates at 1 MiB with 2 backups
 
-Tests:
-- removed: the tests of the local freeze helper script, which is not part of the repository
+- updated the app version string and splash images
+- RELEASE 1.14
 
 10.12.2026
 
