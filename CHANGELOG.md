@@ -21,6 +21,15 @@ Graphics startup:
 - updated: the graphics cache keeps the results of up to 8 machines, so a portable copy on a USB stick that moves between PCs checks each PC only once; a new drive letter or folder no longer starts a new check, an app update still does
 - fixed: a canvas failure clears only the cached result of the current machine, not the results of the other machines
 
+CADSTAR import:
+- added: import of CADSTAR PCB archives (.cpa, tested with CADSTAR 17 format LAYOUT 2 19): copper per layer (tracks with arcs, pads with per-layer reassigns, vias, stored pours with cutouts, copper figures and text), plated and non-plated drills with slots and blind/buried via spans, solder mask and paste openings, silkscreen, assembly/placement layers and the board outline
+- added: the CADSTAR import in File > Import, the Import dialog, the Welcome screen, recent files, drag-and-drop, command-line open and the Tcl import_board command
+- added: "Preserve primitives" keeps the CADSTAR pads, vias and tracks as apertures
+- added: the stored pours are used as CADSTAR made them; hatched pours import as hatch lines; open copper shapes (thermal spokes) import as copper
+- added: on a plane layer the pads and vias of a net without a stored pour are added and a warning tells it; an implied POWER plane is not generated, a warning tells it
+- added: component name, second name and part name texts follow the CADSTAR display settings per layer
+- added: warnings for unpoured templates, hatched templates with solid copper, pours outside their template, skipped areas and untested archive formats
+
 Logging:
 - updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors
 - updated: the updater log rotates at 1 MiB with 2 backups

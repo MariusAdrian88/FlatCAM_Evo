@@ -107,6 +107,11 @@ def import_entries(app):
                    'Text labels use reconstructed stroke lettering. '
                    'Unreadable or unsupported records and a missing closed outline stop the import.'),
          'run': lambda: handlers.on_file_import_target3001()},
+        {'key': 'cadstar', 'title': _('CADSTAR PCB'), 'ext': '.cpa',
+         'text': _('Reads a CADSTAR PCB archive (.cpa text export). '
+                   'Imports copper, pads, vias, drilling, outlines, mask, paste and documentation layers. '
+                   'Unsupported records are reported during import.'),
+         'run': lambda: handlers.on_file_import_cadstar()},
         {'key': 'geda_pcb', 'title': _('gEDA PCB'), 'ext': '.pcb',
          'text': _('Reads a native gEDA pcb text board. Imports the copper on all copper layers, '
                    'the solder mask and paste, the silkscreen and the outline, with the saved pad and via sizes '

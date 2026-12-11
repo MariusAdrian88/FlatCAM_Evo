@@ -2011,7 +2011,7 @@ class App(QtCore.QObject):
                 'allegro_brd': f.on_file_import_allegro_brd, 'diptrace': f.on_file_import_diptrace,
                 'target3001': f.on_file_import_target3001, 'geda_pcb': f.on_file_import_geda_pcb,
                 'pads': f.on_file_import_pads, 'easyeda_pro': f.on_file_import_easyeda_pro,
-                'librepcb': f.on_file_import_librepcb}
+                'librepcb': f.on_file_import_librepcb, 'cadstar': f.on_file_import_cadstar}
             board_importers[appIO._pcb_source_kind(argument)](name=argument)
             return
         reg = self.regFK
@@ -4439,6 +4439,7 @@ class App(QtCore.QObject):
             "allegro_brd": self.resource_location + "/flatcam_icon16.png",
             "diptrace": self.resource_location + "/flatcam_icon16.png",
             "target3001": self.resource_location + "/flatcam_icon16.png",
+            "cadstar": self.resource_location + "/flatcam_icon16.png",
             "geda_pcb": self.resource_location + "/flatcam_icon16.png",
             "pads": self.resource_location + "/flatcam_icon16.png",
             "odb": self.resource_location + "/flatcam_icon16.png",
@@ -4478,6 +4479,7 @@ class App(QtCore.QObject):
             'allegro_brd': self.f_handlers.on_file_import_allegro_brd,
             'diptrace': self.f_handlers.on_file_import_diptrace,
             'target3001': self.f_handlers.on_file_import_target3001,
+            'cadstar': self.f_handlers.on_file_import_cadstar,
             'geda_pcb': self.f_handlers.on_file_import_geda_pcb,
             'pads': self.f_handlers.on_file_import_pads,
             'odb': self.f_handlers.on_file_import_odb,

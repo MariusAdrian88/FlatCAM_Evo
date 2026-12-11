@@ -35,7 +35,7 @@ class TclCommandImportBoard(TclCommandSignaled):
                          'WARNING: no spaces are allowed. If unsure enclose the entire path with quotes.'),
             ('type', 'Format of the file. Default: auto (by file extension and content). Values: auto, pcbdoc, '
                      'cspcbdoc, proteus, kicad_pcb, sprint_lay6, eagle_brd, allegro_brd, diptrace, target3001, '
-                     'geda_pcb, pads, odb, ipc2581, easyeda_pro, librepcb. Use odb and ipc2581 with the type: their '
+                     'cadstar, geda_pcb, pads, odb, ipc2581, easyeda_pro, librepcb. Use odb and ipc2581 with the type: their '
                      'file names do not tell the format. Native LibrePCB project folders and board.lp contents '
                      'are detected automatically; board.lp needs its containing project library.'),
             ('layers', 'Comma separated list of layer names and drill group names to import. '

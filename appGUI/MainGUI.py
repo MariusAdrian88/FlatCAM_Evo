@@ -347,6 +347,10 @@ class MainGUI(QtWidgets.QMainWindow):
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Target3001 PCB (.T3001)'), self)
         self.menufileimport.addAction(self.menufileimporttarget3001)
+        self.menufileimportcadstar = QtGui.QAction(
+            QtGui.QIcon(self.app.resource_location + '/import.png'),
+            '%s...' % _('CADSTAR PCB (.cpa)'), self)
+        self.menufileimport.addAction(self.menufileimportcadstar)
         self.menufileimportgeda = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('gEDA PCB (.pcb)'), self)

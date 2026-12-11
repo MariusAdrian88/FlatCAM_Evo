@@ -241,10 +241,12 @@ class TestFileType:
         ('board.brd', b'\x00\x13\x04\x00binary', 'on_file_import_allegro_brd'),
         ('board.kicad_pcb', b'(kicad_pcb)', 'on_file_import_kicad_pcb'),
         ('board.epcb', b'x', 'on_file_import_easyeda_pro'),
+        ('BOARD.CPA', b'(CADSTARPCB', 'on_file_import_cadstar'),
         ('board.lpp', b'', 'on_file_import_librepcb'),
         ('BOARD.LPPZ', b'PK\x03\x04', 'on_file_import_librepcb'),
         ('board.lp', b'\xef\xbb\xbf \n; native comment\n (librepcb_board uuid)', 'on_file_import_librepcb')],
         ids=['pcb-geda', 'pcb-pads', 'brd-eagle', 'brd-allegro', 'plain-extension', 'extension-of-many',
+             'cadstar-uppercase',
              'librepcb-project', 'librepcb-zip-uppercase', 'librepcb-board-content'])
     def test_board_file_opens_with_the_importer_of_file_import(self, tmp_path, filename, content, handler):
         # a dropped or command-line board opens like File -> Import: the extension decides, and for a shared one

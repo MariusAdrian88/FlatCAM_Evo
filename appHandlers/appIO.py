@@ -180,6 +180,9 @@ class appIO(QtCore.QObject):
         'target3001': {
             'ext': '.t3001', 'filter': 'Target3001 PCB (*.T3001 *.t3001)',
             'log': 'Target3001 PCB', 'name_first': True},
+        'cadstar': {
+            'ext': '.cpa', 'filter': 'CADSTAR PCB Archive (*.cpa *.CPA)',
+            'log': 'CADSTAR PCB', 'name_first': True},
         # before 'pads': '.epcb' also ends with '.pcb'. The .zip backups of a project are recognized by content
         # (the parser sets parsed.source_kind).
         'easyeda_pro': {
@@ -227,6 +230,8 @@ class appIO(QtCore.QObject):
             return _('Import DipTrace PCB')
         if kind == 'target3001':
             return _('Import Target3001 PCB')
+        if kind == 'cadstar':
+            return _('Import CADSTAR PCB')
         if kind == 'geda_pcb':
             return _('Import gEDA PCB')
         if kind == 'pads':
@@ -499,6 +504,9 @@ class appIO(QtCore.QObject):
     def on_file_import_target3001(self, name=None):
         self._import_pcb_file('target3001', name, self.parse_target3001)
 
+    def on_file_import_cadstar(self, name=None):
+        self._import_pcb_file('cadstar', name, self.parse_cadstar)
+
     def on_file_import_geda_pcb(self, name=None):
         self._import_pcb_file('geda_pcb', name, self.parse_geda_pcb)
 
@@ -570,6 +578,9 @@ class appIO(QtCore.QObject):
         if kind == 'target3001':
             from appParsers.ParseTarget3001 import Target3001Parser
             return Target3001Parser(app=app)
+        if kind == 'cadstar':
+            from appParsers.ParseCadstar import CadstarParser
+            return CadstarParser(app=app)
         if kind == 'pads':
             from appParsers.ParsePADS import PADSParser
             return PADSParser(app=app)
@@ -614,6 +625,9 @@ class appIO(QtCore.QObject):
 
     def parse_target3001(self, filename, *, request=None):
         return self._parse_pcb_file('target3001', filename, lambda: self._pcb_parser('target3001'), request)
+
+    def parse_cadstar(self, filename, *, request=None):
+        return self._parse_pcb_file('cadstar', filename, lambda: self._pcb_parser('cadstar'), request)
 
     def parse_pads(self, filename, *, request=None):
         return self._parse_pcb_file('pads', filename, lambda: self._pcb_parser('pads'), request)
@@ -788,7 +802,7 @@ class appIO(QtCore.QObject):
         if kind == 'proteus' and self._proteus_import is not None:
             warnings = self._proteus_import['warnings'] + warnings
         if warnings:
-            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro', 'librepcb', 'target3001'):
+            if kind in ('proteus', 'odb', 'ipc2581', 'easyeda_pro', 'librepcb', 'target3001', 'cadstar'):
                 warning = QtWidgets.QPlainTextEdit('\n'.join(dict.fromkeys(warnings)))
                 warning.setReadOnly(True)
                 warning.setMaximumHeight(160)
