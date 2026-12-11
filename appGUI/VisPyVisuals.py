@@ -12,6 +12,7 @@ from vispy.visuals.shaders import Function
 from vispy.scene.visuals import VisualNode, generate_docstring, visuals
 from vispy.visuals.visual import Visual
 from vispy.gloo import set_state, VertexBuffer, IndexBuffer, context
+from vispy.gloo import gl
 from vispy.color import Color
 from shapely import Polygon, LineString, LinearRing
 import itertools
@@ -27,7 +28,6 @@ from functools import lru_cache
 from appGUI.VisPyTesselators import GLUTess
 from PyQt6 import QtCore
 from PyQt6.QtGui import QOpenGLContext
-from OpenGL.GL import glGetString, GL_VENDOR, GL_RENDERER, GL_VERSION
 
 # set_gl_state() replaces the whole state and set_state() sends only the given keys, so a visual without these
 # draws with the blend of the previous visual (the grid uses 'additive')
@@ -39,16 +39,21 @@ _graphics_reported = False
 
 
 def log_graphics_context():
-    """Query driver details only when Qt confirms a current OpenGL context."""
+    """Return the driver details line once Qt confirms a current OpenGL context.
+
+    It always reaches the log file here; the caller shows it in the Tcl shell."""
     global _graphics_reported
     if _graphics_reported or QOpenGLContext.currentContext() is None:
         return
     _graphics_reported = True
     try:
-        details = [glGetString(key) for key in (GL_VENDOR, GL_RENDERER, GL_VERSION)]
+        details = [gl.glGetParameter(key) for key in
+                   (gl.GL_VENDOR, gl.GL_RENDERER, gl.GL_VERSION, gl.GL_SHADING_LANGUAGE_VERSION)]
         details = [value.decode('utf-8', errors='replace') if isinstance(value, bytes) else value
                    for value in details]
-        log.info('OpenGL: vendor=%s renderer=%s version=%s', *details)
+        message = 'OpenGL: vendor=%s renderer=%s version=%s GLSL=%s' % tuple(details)
+        log.info(message)
+        return message
     except Exception:
         log.warning('Could not query OpenGL driver details', exc_info=True)
 

@@ -13,6 +13,7 @@ installation or a portable copy keeps its own settings, and a test or a script c
 """
 
 import filecmp
+import json
 import os
 import shutil
 import stat
@@ -20,11 +21,28 @@ import sys
 import tempfile
 
 DATA_PATH_ENV = 'FLATCAM_DATA_PATH'
+CURRENT_DEFAULTS_FILENAME = 'current_defaults_evo.FlatConfig'
 
 _CONFIGURATION_FILE = 'configuration.txt'
 _TOOLS_DATABASE = 'tools.sqlite3'
 _UPDATE_DIR = 'update'
 _SKIP_FILE_NAMES = frozenset({'log.txt', _CONFIGURATION_FILE})
+
+
+def read_graphics_mode(data_path):
+    """Read the saved renderer before importing Qt or VisPy.
+
+    The caller supplies the resolved settings folder (including environment and portable overrides).
+    Missing, legacy or invalid preferences use the factory hardware mode.
+    """
+    try:
+        with open(os.path.join(data_path, CURRENT_DEFAULTS_FILENAME), 'r', encoding='utf-8-sig') as stream:
+            preferences = json.load(stream)
+    except (OSError, UnicodeError, ValueError):
+        return 'hardware'
+    if isinstance(preferences, dict) and preferences.get('global_graphics_renderer') == 'software':
+        return 'software'
+    return 'hardware'
 
 
 def data_path_from_env(environ=None):

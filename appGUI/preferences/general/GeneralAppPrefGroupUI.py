@@ -30,6 +30,17 @@ class UpdateSourceCombo(FCComboBox):
         self.setCurrentIndex(idx if idx != -1 else 0)
 
 
+class GraphicsRendererCombo(FCComboBox):
+    """Store the renderer key independently of the translated label."""
+
+    def get_value(self):
+        return str(self.currentData() or "hardware")
+
+    def set_value(self, val):
+        idx = self.findData(str(val))
+        self.setCurrentIndex(idx if idx != -1 else 0)
+
+
 class GeneralAppPrefGroupUI(OptionsGroupUI):
     def __init__(self, app, parent=None):
         super(GeneralAppPrefGroupUI, self).__init__(self, parent=parent)
@@ -80,6 +91,21 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
 
         grid1 = GLay(v_spacing=5, h_spacing=3)
         grid1_frame.setLayout(grid1)
+
+        self.graphics_renderer_label = FCLabel('%s:' % _("Graphics (restart required)"))
+        self.graphics_renderer_combo = GraphicsRendererCombo()
+        self.graphics_renderer_combo.addItem(_("Hardware (software fallback)"), "hardware")
+        self.graphics_renderer_combo.addItem(_("Software only"), "software")
+        tooltip = _("Hardware uses the graphics card, with software fallback if needed.\n"
+                    "Software only uses the CPU for rendering.\n"
+                    "Save and restart the application to apply this setting.")
+        self.graphics_renderer_label.setToolTip(tooltip)
+        self.graphics_renderer_combo.setToolTip(tooltip)
+        grid1.addWidget(self.graphics_renderer_label, 0, 0)
+        grid1.addWidget(self.graphics_renderer_combo, 0, 1, 1, 2)
+        if sys.platform == 'darwin':
+            self.graphics_renderer_label.hide()
+            self.graphics_renderer_combo.hide()
 
         self.ge_comp_cb = FCCheckBox(_("Disable parallel shape processing"))
         self.ge_comp_cb.setToolTip(_("Process shapes synchronously instead of using parallel worker processes.\n"

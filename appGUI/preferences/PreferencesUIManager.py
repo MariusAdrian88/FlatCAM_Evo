@@ -130,6 +130,7 @@ class PreferencesUIManager(QtCore.QObject):
             "units_precision": self.ui.general_pref_form.general_app_group.precision_metric_entry,
             "global_default_units": self.ui.general_pref_form.general_app_group.units_radio,
             "global_graphic_engine_3d_no_mp": self.ui.general_pref_form.general_app_group.ge_comp_cb,
+            "global_graphics_renderer": self.ui.general_pref_form.general_app_group.graphics_renderer_combo,
             "global_project_caching": self.ui.general_pref_form.general_app_group.project_caching_cb,
             "svg_drill_detect": self.ui.general_pref_form.general_app_group.svg_drill_detect_cb,
             "pdf_circle_to_drill": self.ui.general_pref_form.general_app_group.pdf_circle_to_drill_cb,

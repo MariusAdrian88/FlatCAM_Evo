@@ -948,51 +948,36 @@ class AppLogging:
     def log_level(self, val):
         self._log_level = val if val in [0, 1, 2] else 0
 
-    def info(self, msg):
-        if self._log_level == 0:
-            return
-        # current date now
+    def to_shell(self, level_name, msg):
+        """Show a line in the Tcl shell in the standard log format (the log file is not written)."""
         date = str(datetime.today()).rpartition('.')[0]
         date = ''.join(c for c in date if c not in ':-')
         date = date.replace(' ', '_')
+        self.app.inform_shell.emit('[log]%s %s ***\t%s' % (level_name, date, msg))
 
+    def info(self, msg):
+        if self._log_level == 0:
+            return
         self._log.info(msg=msg)
-        self.app.inform_shell.emit('[log]INFO %s ***\t%s' % (date, msg))
+        self.to_shell('INFO', msg)
 
     def debug(self, msg):
         if self._log_level == 0:
             return
-        # current date now
-        date = str(datetime.today()).rpartition('.')[0]
-        date = ''.join(c for c in date if c not in ':-')
-        date = date.replace(' ', '_')
-
         self._log.debug(msg=msg)
-        self.app.inform_shell.emit('[log]DEBUG %s ***\t%s' % (date, msg))
+        self.to_shell('DEBUG', msg)
 
     def warning(self, msg, *args, **kwargs):
         self._log.warning(msg, *args, **kwargs)
         if self._log_level == 0:
             return
-        # current date now
-        date = str(datetime.today()).rpartition('.')[0]
-        date = ''.join(c for c in date if c not in ':-')
-        date = date.replace(' ', '_')
-
-        msg = msg % args if args else msg
-        self.app.inform_shell.emit('[log]WARNING %s ***\t%s' % (date, msg))
+        self.to_shell('WARNING', msg % args if args else msg)
 
     def error(self, msg, *args, **kwargs):
         self._log.error(msg, *args, **kwargs)
         if self._log_level == 0:
             return
-        # current date now
-        date = str(datetime.today()).rpartition('.')[0]
-        date = ''.join(c for c in date if c not in ':-')
-        date = date.replace(' ', '_')
-
-        msg = msg % args if args else msg
-        self.app.inform_shell.emit('[log]ERROR %s ***\t%s' % (date, msg))
+        self.to_shell('ERROR', msg % args if args else msg)
 
 
 def farthest_point(origin, points_list):

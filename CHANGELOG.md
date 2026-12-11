@@ -6,6 +6,26 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+11.12.2026
+
+Graphics startup:
+- added: before the GUI starts, a child process checks that OpenGL 2.1 can draw a test shape; if the hardware OpenGL fails, FlatCAM EVO uses software OpenGL (Windows: the bundled Qt opengl32sw.dll; Linux: Mesa llvmpipe)
+- added: Preferences > General > "Graphics (restart required)": Hardware (software fallback) or Software only; the choice is kept in the settings, not in the project
+- added: the result of the check is cached per machine, driver, display and session (portable copies keep it in their settings folder), so later starts skip the check; a canvas failure clears the cache
+- added: a check that hangs is stopped: 30 s for the imports, then 8 s for the draw; a timeout is never cached as hardware
+- added: macOS runs the hardware check only (no software renderer can be selected there), with no Dock icon for the check
+- added: if no OpenGL works, a message box tells what to do, per platform; only Linux asks to install Mesa
+- fixed: on old macOS a Finder launch (-psn_ argument) no longer stops at the command line help
+- updated: the driver line in the log shows vendor, renderer, version and GLSL version, always reaches the log file and shows in the Tcl Shell in the standard log format
+- updated: the Windows freeze includes the Qt OpenGL modules and the VisPy PyQt6/GL backends
+
+Logging:
+- updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors
+- updated: the updater log rotates at 1 MiB with 2 backups
+
+Tests:
+- removed: the tests of the local freeze helper script, which is not part of the repository
+
 10.12.2026
 
 Translations:

@@ -150,7 +150,9 @@ if __name__ == '__main__':
             # These packages load modules by name at runtime.
             'packages': ['OpenGL', 'ortools', 'services.updater'],
             # Qt's cx_Freeze hooks collect the platform-specific PDF/SVG libraries and print plugins.
-            'includes': ['PyQt6.QtPdf', 'PyQt6.QtPdfWidgets', 'PyQt6.QtPrintSupport', 'PyQt6.QtSvg'],
+            'includes': ['PyQt6.QtPdf', 'PyQt6.QtPdfWidgets', 'PyQt6.QtPrintSupport', 'PyQt6.QtSvg',
+                         'PyQt6.QtOpenGL', 'PyQt6.QtOpenGLWidgets',
+                         'vispy.app.backends._pyqt6', 'vispy.gloo.gl.gl2', 'vispy.gloo.gl._gl2'],
             'excludes': ['pandas'],
         },
         'bdist_appimage': {'target_name': 'FlatCAM_EVO'},
@@ -166,6 +168,8 @@ if __name__ == '__main__':
         # Embedded for AppImageUpdate, e.g. gh-releases-zsync|owner|repo|latest|FlatCAM_EVO-*-linux-x86_64.AppImage.zsync
         options['bdist_appimage']['updateinformation'] = update_information
     if sys.platform == 'linux':
+        # Software rendering uses host Mesa (llvmpipe/softpipe), when installed. Do not bundle a competing
+        # libGL/driver stack or force EGL/GL environment variables: native drivers must keep working.
         # cx_Freeze excludes /usr/lib by default, including Qt's required X11 keyboard and cursor helpers.
         options['build_exe']['bin_includes'] = ['libxkbcommon*.so*', 'libxcb*.so*']
     icon = ROOT / 'assets' / 'resources' / 'app256.png'

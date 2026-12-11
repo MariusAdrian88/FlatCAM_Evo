@@ -2241,6 +2241,46 @@ def test_units_only_empty_project_keeps_settings_without_save_question(pref_app,
     ask_save.assert_not_called()
 
 
+def test_graphics_mode_reader_defaults_to_hardware(tmp_path, subtests):
+    assert DataPath.read_graphics_mode(tmp_path) == 'hardware'
+    for content in ('{}', '{"global_graphic_engine": "2D"}', 'not JSON', '[]',
+                    '{"global_graphics_renderer": "unknown"}', '{"global_graphics_renderer": []}'):
+        with subtests.test(content=content):
+            (tmp_path / AppDefaults.defaults_filename).write_text(content, encoding='utf-8')
+            assert DataPath.read_graphics_mode(tmp_path) == 'hardware'
+
+
+def test_graphics_preference_is_saved_for_restart_not_the_project(pref_app):
+    window = pref_app.ui.preferences_window
+    group = pref_app.ui.general_pref_form.general_app_group
+    combo = group.graphics_renderer_combo
+    key = 'global_graphics_renderer'
+    assert combo.get_value() == 'hardware'
+    combo.set_value('software')
+    window.save_button.click()
+
+    assert DataPath.read_graphics_mode(pref_app.data_path) == 'software'
+    saved = AppDefaults()
+    assert saved.load(os.path.join(pref_app.data_path, AppDefaults.defaults_filename), FakeSignal())
+    assert saved[key] == 'software'
+    assert key not in project_options(pref_app.options)
+    pref_app.on_preferences()
+    assert combo.get_value() == 'software'
+
+    window.show_page(window.page_of(group))
+    window.reset_page_button.click()
+    assert combo.get_value() == 'hardware'
+    # A reset is still a draft until Save; restarting must use the saved choice.
+    assert DataPath.read_graphics_mode(pref_app.data_path) == 'software'
+    window.cancel_button.click()
+    pref_app.on_preferences()
+    assert combo.get_value() == 'software'
+    window.show_page(window.page_of(group))
+    window.reset_page_button.click()
+    window.save_button.click()
+    assert DataPath.read_graphics_mode(pref_app.data_path) == 'hardware'
+
+
 def test_cncjob_sparse_annotations_can_be_applied_saved_and_reset(pref_app):
     window = pref_app.ui.preferences_window
     group = pref_app.ui.cncjob_pref_form.cncjob_adv_opt_group
@@ -3567,7 +3607,7 @@ def test_save_sys_reports_failures_to_tcl(pref_app, monkeypatch):
     assert TclCommandSaveSys.execute(command, {'project': '0'}, []) is None
 
 
-def test_error_log_persists_unicode_once_and_rotates_without_removing_other_handlers(tmp_path):
+def test_app_log_persists_unicode_once_and_rotates_without_removing_other_handlers(tmp_path):
     stream = io.StringIO()
     external = logging.StreamHandler(stream)
     logger = logging.getLogger('base')
@@ -3597,7 +3637,7 @@ def test_error_log_persists_unicode_once_and_rotates_without_removing_other_hand
 
 
 @pytest.mark.parametrize('failure', ['open', 'rotate'])
-def test_unwritable_error_log_keeps_console_and_reports_failure(tmp_path, capsys, monkeypatch, failure):
+def test_unwritable_app_log_keeps_console_and_reports_failure(tmp_path, capsys, monkeypatch, failure):
     if failure == 'open':
         blocked = tmp_path / 'not-a-folder'
         blocked.write_text('occupied')
@@ -3613,7 +3653,7 @@ def test_unwritable_error_log_keeps_console_and_reports_failure(tmp_path, capsys
 
 
 @pytest.mark.parametrize('outcome', ['missing', 'unreadable', 'rejected', 'opened'])
-def test_show_error_log_reports_real_open_result(tmp_path, monkeypatch, outcome):
+def test_show_app_log_reports_real_open_result(tmp_path, monkeypatch, outcome):
     path = tmp_path / 'a space Ω.txt'
     if outcome == 'unreadable':
         path.mkdir()

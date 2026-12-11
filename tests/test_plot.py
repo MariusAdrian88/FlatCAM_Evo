@@ -1692,3 +1692,160 @@ def test_label_layout_matches_the_vispy_layout(monkeypatch, anchor_x, anchor_y):
     assert VV._labels_to_vbo(['1\n2'], font, anchor_x, anchor_y, 7.0) is None
 
 
+@pytest.mark.parametrize('mode,results,expected', [
+    ('hardware', [True], 'hardware'),
+    ('hardware', [False, True], 'software'),
+    ('hardware', [False, False], None),
+    ('software', [True], 'software'),
+])
+def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expected):
+    from appCommon import GraphicsRuntime as runtime
+    monkeypatch.setattr(runtime.os, 'environ', os.environ.copy())
+    monkeypatch.setenv('QT_OPENGL', 'unchanged')
+    monkeypatch.setattr(runtime.sys, 'platform', 'win32')
+    monkeypatch.setattr(runtime, '_cache_key', lambda: 'key')
+    monkeypatch.setattr(runtime, '_backend_environment',
+                        lambda backend: {'QT_OPENGL': 'desktop' if backend == 'hardware' else 'software'})
+    probes = []
+
+    def probe(backend, environment):
+        probes.append(backend)
+        return results[len(probes) - 1], 'test driver'
+
+    monkeypatch.setattr(runtime, '_probe', probe)
+    assert runtime.prepare_graphics(mode, tmp_path, Mock()) is (expected is not None)
+    assert probes == (['software'] if mode == 'software' else ['hardware', 'software'][:len(results)])
+    if expected:
+        assert os.environ['QT_OPENGL'] == ('desktop' if expected == 'hardware' else 'software')
+    else:
+        assert os.environ['QT_OPENGL'] == 'unchanged'
+
+
+def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_path):
+    from appCommon import GraphicsRuntime as runtime
+    monkeypatch.setattr(runtime.os, 'environ', os.environ.copy())
+    monkeypatch.setenv('QT_OPENGL', 'unchanged')
+    monkeypatch.setattr(runtime.sys, 'platform', 'win32')
+    monkeypatch.setattr(runtime, '_cache_path', lambda: tmp_path / 'graphics.json')
+    with monkeypatch.context() as context:
+        context.setitem(sys.modules, 'winreg',
+                        SimpleNamespace(HKEY_LOCAL_MACHINE=0, OpenKey=Mock(side_effect=OSError)))
+        context.setenv('SESSIONNAME', 'Console')
+        console = runtime._cache_key()
+        context.setenv('SESSIONNAME', 'RDP-Tcp#7')
+        assert runtime._cache_key() != console
+    with monkeypatch.context() as context:
+        context.setattr(runtime.sys, 'platform', 'linux')
+        context.setattr(runtime.sys, 'frozen', True, raising=False)
+        artifact = tmp_path / 'FlatCAM.AppImage'
+        artifact.write_bytes(b'original')
+        context.setenv('APPIMAGE', str(artifact))
+        context.setenv('DISPLAY', ':0')
+        keys = []
+        for mount in ('/tmp/.mount_first', '/tmp/.mount_second'):
+            context.setattr(runtime.sys, 'executable', mount + '/usr/bin/FlatCAM')
+            context.setattr(runtime, '__file__', mount + '/lib/appCommon/GraphicsRuntime.py')
+            context.setenv('APPDIR', mount)
+            context.setenv('QT_PLUGIN_PATH', mount + '/plugins')
+            keys.append(runtime._cache_key())
+        assert keys[0] == keys[1]
+        context.setenv('DISPLAY', ':1')
+        assert runtime._cache_key() != keys[1]
+        context.setenv('DISPLAY', ':0')
+        artifact.write_bytes(b'updated application')
+        assert runtime._cache_key() != keys[1]
+    monkeypatch.setattr(runtime, '_cache_key', lambda: 'machine-driver')
+    monkeypatch.setattr(runtime, '_backend_environment', lambda backend: {'QT_OPENGL': backend})
+    (tmp_path / 'graphics.json').write_text('[]')
+    probes = []
+    monkeypatch.setattr(runtime, '_probe', lambda backend, env: (probes.append(backend) or True, 'ok'))
+    assert runtime.prepare_graphics('hardware', None, Mock())
+    assert runtime.prepare_graphics('software', None, Mock())
+    assert probes == ['hardware', 'software']
+    probes.clear()
+    log = Mock()
+    assert runtime.prepare_graphics('software', None, log)
+    assert not probes
+    assert os.environ['QT_OPENGL'] == 'software'
+    assert runtime.prepare_graphics('hardware', None, Mock())
+    assert probes == ['hardware']
+    runtime.invalidate_graphics_cache()
+    # a portable copy keeps its own cache file and skips the probe on the next start
+    probes.clear()
+    portable = tmp_path / 'portable'
+    assert runtime.prepare_graphics('hardware', portable, Mock())
+    assert runtime.prepare_graphics('hardware', portable, Mock())
+    assert probes == ['hardware']
+    assert (portable / 'graphics.json').is_file()
+    assert not (tmp_path / 'graphics.json').exists()
+    runtime.invalidate_graphics_cache()
+    probes.clear()
+
+    def fallback(backend, env):
+        probes.append(backend)
+        return backend == 'software', 'driver unavailable'
+
+    monkeypatch.setattr(runtime, '_probe', fallback)
+    assert runtime.prepare_graphics('hardware', None, Mock())
+    assert probes == ['hardware', 'software']
+    probes.clear()
+    assert runtime.prepare_graphics('hardware', None, log)
+    assert not probes
+    assert os.environ['QT_OPENGL'] == 'software'
+    runtime.invalidate_graphics_cache()
+    assert not (tmp_path / 'graphics.json').exists()
+
+
+@pytest.mark.parametrize('staged,limit', [(True, '_RENDER_TIMEOUT'), (False, '_IMPORT_TIMEOUT')])
+def test_graphics_hung_probe_is_killed_at_stage_limit(monkeypatch, staged, limit):
+    from appCommon import GraphicsRuntime as runtime
+    monkeypatch.setattr(runtime, limit, 0.2)
+    process = Mock()
+    process.poll.return_value = None
+
+    def popen(command, **kwargs):
+        if staged:
+            Path(command[-1] + '.stage').write_text('render')
+        return process
+
+    monkeypatch.setattr(runtime.subprocess, 'Popen', popen)
+    ok, detail = runtime._probe('hardware', os.environ.copy())
+    assert not ok
+    process.kill.assert_called_once()
+
+
+def test_graphics_requires_desktop_context_and_correct_renderer(monkeypatch):
+    from appCommon import GraphicsRuntime as runtime
+    from appCommon.GraphicsRuntime import _validate_context
+    _validate_context('2.1', 'AMD Radeon', False, 'hardware')
+    with monkeypatch.context() as context:
+        # macOS has no fallback: its software renderer is accepted so the app starts
+        context.setattr(runtime.sys, 'platform', 'darwin')
+        _validate_context('2.1', 'Apple Software Renderer', False, 'hardware')
+    _validate_context('3.0 Mesa', 'llvmpipe', False, 'software')
+    for version, renderer, is_es, backend in [
+        ('2.0', 'AMD Radeon', False, 'hardware'),
+        ('OpenGL ES 3.2', 'AMD Radeon', False, 'hardware'),
+        ('3.2', 'AMD Radeon', True, 'hardware'),
+        ('3.0 Mesa', 'llvmpipe', False, 'hardware'),
+        ('3.0 Mesa', 'softpipe', False, 'hardware'),
+        ('4.6', 'AMD Radeon', False, 'software'),
+    ]:
+        with pytest.raises(RuntimeError):
+            _validate_context(version, renderer, is_es, backend)
+
+
+def test_graphics_frozen_qt_software_dll_fallback(monkeypatch, tmp_path):
+    from PyQt6.QtCore import QLibraryInfo
+    from appCommon import GraphicsRuntime as runtime
+    monkeypatch.setattr(QLibraryInfo, 'path', lambda location: str(tmp_path / 'missing'))
+    monkeypatch.setattr(runtime.sys, 'executable', str(tmp_path / 'FlatCAM.exe'))
+    dll = tmp_path / 'lib/PyQt6/Qt6/bin/opengl32sw.dll'
+    dll.parent.mkdir(parents=True)
+    dll.touch()
+    assert runtime._software_dll() == str(dll.resolve())
+    dll.unlink()
+    with pytest.raises(RuntimeError, match='lib.PyQt6.Qt6.bin.opengl32sw.dll'):
+        runtime._software_dll()
+
+

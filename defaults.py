@@ -5,6 +5,7 @@ import sys
 import tempfile
 from copy import deepcopy
 from appCommon.Common import LoudDict
+from appCommon.DataPath import CURRENT_DEFAULTS_FILENAME
 from appCommon.PhotoCarveDefaults import DEFAULTS as PHOTOCARVE_DEFAULTS
 from appCommon.units_registry import convert_options as convert_length_options, normalize_units
 from appCommon.units_registry import CONVERTED_KINDS, convert_value, kind_of, unit_factor
@@ -86,7 +87,7 @@ def clean_project_options(options):
 
 
 class AppDefaults:
-    defaults_filename = 'current_defaults_evo.FlatConfig'
+    defaults_filename = CURRENT_DEFAULTS_FILENAME
     factory_defaults_filename = 'factory_defaults_evo.FlatConfig'
 
     factory_defaults = {
@@ -150,6 +151,7 @@ class AppDefaults:
         "global_default_units": "MM",
         "units_precision": 4,
         "global_graphic_engine_3d_no_mp": False,
+        "global_graphics_renderer": "hardware",
         "global_backface_culling": True,
         "global_app_level": 'b',
 

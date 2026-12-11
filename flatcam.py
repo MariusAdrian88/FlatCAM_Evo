@@ -72,6 +72,13 @@ if __name__ == '__main__':
     # NOTE: Never talk to the GUI from threads! This is why I commented the above.
     freeze_support()
 
+    from appCommon.GraphicsRuntime import PROBE_ARG, run_graphics_probe
+    from appCommon.LinuxRuntime import prepare_environment
+    prepare_environment(os.environ, sys.platform, getattr(sys, 'frozen', False), os.path.dirname(sys.executable))
+    if (len(sys.argv) == 4 and sys.argv[1] == PROBE_ARG and
+            sys.argv[2] in ('hardware', 'software') and sys.argv[3]):
+        sys.exit(run_graphics_probe())
+
     configure_logging(default_data_path(), headless=True)
     log = logging.getLogger('base')
     _bootstrap_excepthook = sys.excepthook
@@ -86,6 +93,58 @@ if __name__ == '__main__':
 
     from appCommon.LinuxRuntime import check_qt_cpu
     check_qt_cpu()
+
+    # Match App's getopt rules, including abbreviated long options and stopping at the first file.
+    # App still owns validation/help; these paths must not need a graphics probe.
+    import getopt
+    try:
+        # Finder on old macOS adds a -psn_0_<n> process serial number argument
+        _options, _args = getopt.getopt(
+            [arg for arg in sys.argv[1:] if not arg.startswith('-psn_')], "h:", ["shellfile=", "shellvar=", "command=", "headless", "multiprocessing-fork="]
+        )
+        _gui_launch = not any(option in ('-h', '--headless', '--multiprocessing-fork')
+                              for option, value in _options)
+    except getopt.GetoptError:
+        _gui_launch = False
+
+    if _gui_launch and sys.platform in ('win32', 'darwin', 'linux'):
+        from appCommon.DataPath import read_graphics_mode, is_portable
+        from appCommon.GraphicsRuntime import prepare_graphics
+        # A portable copy keeps the probe result beside its settings
+        if not prepare_graphics(read_graphics_mode(default_data_path()),
+                                default_data_path() if is_portable() else None, log):
+            message = "FlatCAM EVO could not start its OpenGL canvas (OpenGL 2.1 or newer is required).\n"
+            if sys.platform == 'win32':
+                message += (
+                    "Update your graphics driver and check the remote desktop/VM graphics settings. "
+                    "If the problem stays, reinstall FlatCAM EVO (the bundled software renderer "
+                    "opengl32sw.dll may be missing). See the application log for details."
+                )
+            elif sys.platform == 'darwin':
+                message += "Update macOS and see the application log for details."
+            else:
+                message += (
+                    "Update your graphics driver or install Mesa (the software OpenGL renderer, llvmpipe), "
+                    "and check the remote desktop/VM settings. See the application log for details."
+                )
+            log.error(message)
+            flush_logging()
+            if sys.stderr is not None:
+                print(message, file=sys.stderr, flush=True)
+            # Do not create QApplication just to report a missing display or broken driver.
+            if sys.platform in ('win32', 'darwin') or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+                try:
+                    import tkinter as tk
+                    from tkinter import messagebox
+                    _error_root = tk.Tk()
+                    _error_root.withdraw()
+                    try:
+                        messagebox.showerror('FlatCAM EVO - Graphics unavailable', message, parent=_error_root)
+                    finally:
+                        _error_root.destroy()
+                except Exception:
+                    pass
+            sys.exit(1)
 
     from PyQt6 import QtWidgets, QtGui, QtCore
     from PyQt6.QtCore import QSettings, QTimer
@@ -187,9 +246,6 @@ if __name__ == '__main__':
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('FlatCAM.EVO')
         except (AttributeError, OSError):
             pass
-
-    from appCommon.LinuxRuntime import prepare_environment
-    prepare_environment(os.environ, sys.platform, getattr(sys, 'frozen', False), os.path.dirname(sys.executable))
 
     app = QtWidgets.QApplication(sys.argv)
     if App.cmd_line_headless and os.environ.get('FLATCAM_RELEASE_PDF_SMOKE') == '1':

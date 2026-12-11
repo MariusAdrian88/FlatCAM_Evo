@@ -14,6 +14,7 @@ import ctypes
 import hashlib
 import json
 import logging
+import logging.handlers
 import os
 import queue
 import shutil
@@ -100,7 +101,9 @@ def setup_logging(log_path: str) -> None:
         _LOG.removeHandler(handler)
         handler.close()
     _LOG.setLevel(logging.DEBUG)
-    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler = logging.handlers.RotatingFileHandler(
+        log_path, maxBytes=1024 * 1024, backupCount=2, encoding="utf-8"
+    )
     handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
     _LOG.addHandler(handler)
 

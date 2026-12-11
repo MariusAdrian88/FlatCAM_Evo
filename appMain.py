@@ -236,8 +236,9 @@ class App(QtCore.QObject):
     )
     try:
         # Multiprocessing pool will spawn additional processes with 'multiprocessing-fork' flag
+        # old macOS Finder launches add a -psn_0_<n> argument that getopt rejects
         cmd_line_options, args = getopt.getopt(
-            sys.argv[1:],
+            [arg for arg in sys.argv[1:] if not arg.startswith('-psn_')],
             "h:",
             [
                 "shellfile=",
@@ -4692,6 +4693,8 @@ class App(QtCore.QObject):
             plotcanvas = PlotCanvas(self)
         except Exception as er:
             msg_txt = traceback.format_exc()
+            from appCommon.GraphicsRuntime import invalidate_graphics_cache
+            invalidate_graphics_cache()
             self.log.error("App.on_plotcanvas_setup() failed -> %s" % str(er))
             self.log.error("OpenGL canvas initialization failed with the following error.\n" + msg_txt)
             msg = _("OpenGL canvas initialization failed.\n"
@@ -4707,7 +4710,12 @@ class App(QtCore.QObject):
 
         # So it can receive key presses
         plotcanvas.native.setFocus()
-        plotcanvas.events.draw.connect(lambda event: log_graphics_context())
+        def report_graphics_context(event):
+            message = log_graphics_context()
+            if message is not None:
+                self.log.to_shell('INFO', message)
+
+        plotcanvas.events.draw.connect(report_graphics_context)
 
         pan_button = 2 if app_option(self, 'global_pan_button') == '2' else 3
         # Set the mouse button for panning
