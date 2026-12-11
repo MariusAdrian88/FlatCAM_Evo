@@ -35,6 +35,8 @@ Welcome screen:
 - fixed: each Welcome entry keeps its own history of the 5 newest files; a kind that is opened often no longer pushes the files of the other kinds out of the history
 - updated: File > Recent files still shows only the newest files up to the Recent files limit; the project history keeps at least 5 projects
 - fixed: HPGL2 files go in the history as HPGL2; before, only .plt files showed on the Welcome screen and the Recent files menu opened them with the DXF import
+- fixed: a deleted file no longer takes one of the 5 places of a Welcome entry; a missing file stays in the history while it is newer than the 5th existing file (a file on an unplugged drive comes back), at most 5 missing files per entry
+- updated: File > Recent projects shows at most the Recent files limit
 
 Logging:
 - updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors

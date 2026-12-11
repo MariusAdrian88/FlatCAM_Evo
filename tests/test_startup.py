@@ -619,6 +619,9 @@ def test_each_welcome_key_keeps_its_own_five_recent_files_and_the_menu_stays_at_
     assert len(app.recent) == 15
     assert recent_files(app, 'eagle_brd') == rare[:1:-1]
     assert recent_files(app, 'gerber') == busy[:14:-1]
+    appMain.App.register_recent(app, 'eagle_brd', str(tmp_path / 'deleted.brd'))     # a newer file that is gone
+    assert recent_files(app, 'eagle_brd') == rare[:1:-1]
+    assert len([r for r in app.recent if r['kind'] == 'eagle_brd']) == 6      # 5 files + the gone one
     (tmp_path / 'recent.json').write_text(json.dumps(app.recent), encoding='utf-8')
     (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
     appMain.App.setup_recent_items(app)

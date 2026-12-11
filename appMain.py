@@ -3274,9 +3274,9 @@ class App(QtCore.QObject):
         # a file that is opened again moves to the top of the list; the same file with other slashes or other case
         # (Windows) is the same record
         if record['kind'] == 'project':
-            self.recent_projects = unique_recent([record] + self.recent_projects)
-            # the Welcome screen shows 5 projects; the menu shows global_recent_limit
-            self.recent_projects = self.recent_projects[:max(5, app_option(self, 'global_recent_limit'))]
+            # the Welcome screen shows 5 projects; the menu shows global_recent_limit; a missing project takes no place
+            self.recent_projects = trim_recent(unique_recent([record] + self.recent_projects),
+                                               max(5, app_option(self, 'global_recent_limit')))
         else:
             # up to 5 records per Welcome key: a seldom used kind is never pushed out by a busy one
             self.recent = trim_recent(unique_recent([record] + self.recent))
@@ -4586,7 +4586,7 @@ class App(QtCore.QObject):
         self.ui.recent_projects.setToolTipsVisible(True)
 
         # Create menu items for projects
-        for recent in self.recent_projects:
+        for recent in self.recent_projects[:app_option(self, 'global_recent_limit')]:
             filename = recent['filename'].split('/')[-1].split('\\')[-1]
 
             if recent['kind'] == 'project':

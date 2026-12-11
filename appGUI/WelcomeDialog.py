@@ -102,13 +102,20 @@ def recent_key(record):
 
 
 def trim_recent(records, per_key=RECENT_PER_KEY):
-    """The newest `per_key` records of each Welcome key, in the order of `records` (newest first). A record that
-    maps to no key is grouped by its own kind."""
-    counts, result = {}, []
+    """The newest `per_key` existing files of each Welcome key, in the order of `records` (newest first). A record
+    that maps to no key is grouped by its own kind. A record whose file is missing takes no place of the `per_key`;
+    it stays only while it is newer than the last kept existing file (a file on an unplugged drive comes back with
+    the drive), up to RECENT_PER_KEY missing records per key."""
+    found, missing, result = {}, {}, []
     for record in records:
         key = recent_key(record) or str(record.get('kind', '')).lower()
-        if counts.get(key, 0) < per_key:
-            counts[key] = counts.get(key, 0) + 1
+        if found.get(key, 0) >= per_key:
+            continue
+        if os.path.isfile(str(record.get('filename', ''))):
+            found[key] = found.get(key, 0) + 1
+            result.append(record)
+        elif missing.get(key, 0) < RECENT_PER_KEY:
+            missing[key] = missing.get(key, 0) + 1
             result.append(record)
     return result
 
