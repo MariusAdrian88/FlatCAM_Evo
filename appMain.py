@@ -3268,21 +3268,18 @@ class App(QtCore.QObject):
         self.log.debug("   %s" % kind)
         self.log.debug("   %s" % filename)
 
-        from appGUI.WelcomeDialog import unique_recent
+        from appGUI.WelcomeDialog import unique_recent, trim_recent
 
         record = {'kind': str(kind), 'filename': str(filename)}
         # a file that is opened again moves to the top of the list; the same file with other slashes or other case
         # (Windows) is the same record
         if record['kind'] == 'project':
             self.recent_projects = unique_recent([record] + self.recent_projects)
+            # the Welcome screen shows 5 projects; the menu shows global_recent_limit
+            self.recent_projects = self.recent_projects[:max(5, app_option(self, 'global_recent_limit'))]
         else:
-            self.recent = unique_recent([record] + self.recent)
-
-        if len(self.recent) > app_option(self, 'global_recent_limit'):  # Limit reached
-            self.recent.pop()
-
-        if len(self.recent_projects) > app_option(self, 'global_recent_limit'):  # Limit reached
-            self.recent_projects.pop()
+            # up to 5 records per Welcome key: a seldom used kind is never pushed out by a busy one
+            self.recent = trim_recent(unique_recent([record] + self.recent))
 
         if self.app_obj.load_batches:
             return
@@ -4455,7 +4452,8 @@ class App(QtCore.QObject):
             "svg": self.resource_location + "/geometry16.png",
             "dxf": self.resource_location + "/dxf16.png",
             "pdf": self.resource_location + "/pdf32.png",
-            "image": self.resource_location + "/image16.png"
+            "image": self.resource_location + "/image16.png",
+            "hpgl2": self.resource_location + "/geometry16.png"
 
         }
 
@@ -4523,7 +4521,11 @@ class App(QtCore.QObject):
                 'fcn': image_opener,
                 'params': [fname]
             }),
-            'pdf': self.f_handlers.import_pdf
+            'pdf': self.f_handlers.import_pdf,
+            'hpgl2': lambda fname: self.worker_task.emit({
+                'fcn': self.f_handlers.open_hpgl2,
+                'params': [fname]
+            })
         }
 
         # A missing or damaged history must not prevent startup or hide the other history.
@@ -4609,7 +4611,8 @@ class App(QtCore.QObject):
         self.ui.recent_projects.addAction(clear_action_proj)
 
         # Create menu items for files
-        for recent in self.recent:
+        # the history holds up to 5 records per Welcome key; the menu shows only the newest global_recent_limit
+        for recent in self.recent[:app_option(self, 'global_recent_limit')]:
             filename = recent['filename'].split('/')[-1].split('\\')[-1]
 
             if recent['kind'] != 'project':

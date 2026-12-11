@@ -3947,7 +3947,7 @@ class appIO(QtCore.QObject):
                 return 'fail'
 
             # Register recent file
-            self.app.file_opened.emit("geometry", filename)
+            self.app.file_opened.emit("hpgl2", filename)
 
             # appGUI feedback
             self.inform.emit('[success] %s: %s' % (_("Opened"), filename))

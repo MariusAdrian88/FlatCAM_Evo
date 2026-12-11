@@ -40,7 +40,7 @@ import math
 from pathlib import Path
 import re
 
-from shapely.affinity import rotate, scale, translate
+from shapely.affinity import affine_transform, rotate, scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
@@ -58,26 +58,29 @@ class _Quoted(str):
     """A quoted string token (an atom is a plain str)."""
 
 
-_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)', re.S)
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[()]|[^\s()"]+', re.S)
 
 
 def _tokenize(text):
     """The nested lists of the archive: [head, child, ...], with quoted strings as _Quoted."""
     stack = [[]]
-    for match in _TOKEN.finditer(text):
-        if match.group(2) == '(':
-            stack.append([])
-        elif match.group(2) == ')':
+    current = stack[0]
+    for token in _TOKEN.findall(text):
+        first = token[0]
+        if first == '(':
+            current = []
+            stack.append(current)
+        elif first == ')':
             if len(stack) < 2:
                 raise CadstarParseError('Unbalanced parenthesis in the CADSTAR archive')
             node = stack.pop()
-            if not node:
-                continue
-            stack[-1].append(node)
-        elif match.group(1) is not None:
-            stack[-1].append(_Quoted(match.group(1)))
+            current = stack[-1]
+            if node:
+                current.append(node)
+        elif first == '"':
+            current.append(_Quoted(token[1:-1]))
         else:
-            stack[-1].append(match.group(3))
+            current.append(token)
     if len(stack) != 1:
         raise CadstarParseError('The CADSTAR archive is truncated (an open parenthesis at the end)')
     if len(stack[0]) != 1 or not isinstance(stack[0][0], list):
@@ -381,10 +384,14 @@ class CadstarParser:
         shape = Polygon(points)
         if not shape.is_valid:
             shape = shape.buffer(0)
+        holes = []
         for cut in _kids(node, 'CUTOUT'):
             hole, _ = self._path(cut)
             if len(hole) >= 3:
-                shape = shape.difference(Polygon(hole).buffer(0))
+                holes.append(Polygon(hole).buffer(0))
+        if holes:
+            # one difference with all the cutouts instead of one per cutout against the big shape
+            shape = shape.difference(holes[0] if len(holes) == 1 else unary_union(holes))
         return shape
 
     def _stroke(self, points, width):
@@ -441,7 +448,12 @@ class CadstarParser:
 
     def _code_shapes(self, code, reassign):
         """{layer id: shape node or None} of a pad / via code: 'default' plus every reassign."""
+        key = (id(code), reassign)
+        cached = self._node_cache.get(key)
+        if cached is not None:
+            return cached
         result = {}
+        self._node_cache[key] = result
         default = next((c for c in code if isinstance(c, list) and c[0] in self.SHAPES), None)
         result['default'] = default
         for item in _kids(code, reassign):
@@ -460,16 +472,33 @@ class CadstarParser:
         return cached
 
     # ------------------------------------------------------------------ placement
+    @staticmethod
+    def _matrix(angle=0.0, mirror=False, x=0.0, y=0.0):
+        """The affine matrix (a, b, d, e, xoff, yoff) of: mirror in x, rotate by `angle` degrees, move by (x, y),
+        all about the origin."""
+        radians = math.radians(angle)
+        cosp, sinp = math.cos(radians), math.sin(radians)
+        if abs(cosp) < 2.5e-16:
+            cosp = 0.0
+        if abs(sinp) < 2.5e-16:
+            sinp = 0.0
+        sign = -1.0 if mirror else 1.0
+        return cosp * sign, -sinp, sinp * sign, cosp, x, y
+
+    @staticmethod
+    def _then(first, second):
+        """The matrix of `first` followed by `second`."""
+        a1, b1, d1, e1, x1, y1 = first
+        a2, b2, d2, e2, x2, y2 = second
+        return (a2 * a1 + b2 * d1, a2 * b1 + b2 * e1, d2 * a1 + e2 * d1, d2 * b1 + e2 * e1,
+                a2 * x1 + b2 * y1 + x2, d2 * x1 + e2 * y1 + y2)
+
     def _place(self, geometry, placement):
         """A symbol-frame geometry (symbol origin already removed) on the board."""
         if geometry.is_empty or placement is None:
             return geometry
         (x, y), angle, mirror = placement
-        if mirror:
-            geometry = scale(geometry, xfact=-1, yfact=1, origin=(0, 0))
-        if angle:
-            geometry = rotate(geometry, angle, origin=(0, 0))
-        return translate(geometry, x, y)
+        return affine_transform(geometry, self._matrix(angle, mirror, x, y))
 
     def _layer(self, lid, placement):
         if placement is not None and placement[2]:
@@ -548,19 +577,20 @@ class CadstarParser:
         single = '\n' not in str(string)
         # a right or centre aligned line is measured with the gap that follows its last character
         # (the Gerber output of CADSTAR ends the ink one gap before the anchor): align it here
+        angle = self._angle(node)
+        key = (str(string), code, justify, mirror, angle)
+        cached = self._text_cache.get(key)
+        if cached is not None:
+            return cached, None
         solid, follows = engine._text_geometry(
             str(string), size_w, size_h, width, 'bottom ' + (horizontal if not single else 'left'),
             mirror and not single)
         if solid.is_empty:
             return Polygon(), None
+        dx = 0.0
         if single:
             line_width = max(f.bounds[2] for f in follows) + engine.ADVANCE_PAD * size_h * engine.CAP_RATIO / 6 * size_w / size_h
             dx = -line_width if horizontal == 'right' else -line_width / 2 if horizontal == '' else 0.0
-            solid = translate(solid, dx, 0)
-            follows = [translate(f, dx, 0) for f in follows]
-            if mirror:
-                solid = scale(solid, xfact=-1, yfact=1, origin=(0, 0))
-                follows = [scale(f, xfact=-1, yfact=1, origin=(0, 0)) for f in follows]
         extra = (str(string).count('\n')) * size_h * engine.LINE_SPACING
         if 'top' in justify:
             dy = -(extra + cap)
@@ -568,11 +598,15 @@ class CadstarParser:
             dy = 0.21 * height
         else:
             dy = -(extra + cap - 0.21 * height) / 2
-        solid = translate(solid, 0, dy)
-        follows = [translate(f, 0, dy) for f in follows]
-        angle = self._angle(node)
-        solid = rotate(solid, angle, origin=(0, 0)) if angle else solid
-        return solid, [rotate(f, angle, origin=(0, 0)) if angle else f for f in follows]
+        # move by dx, mirror a single line, move by dy, rotate: one transform of the solid (the follow lines are
+        # not used by the callers)
+        matrix = self._then(self._then((1.0, 0.0, 0.0, 1.0, dx, 0.0), self._matrix(0.0, single and mirror)),
+                            (1.0, 0.0, 0.0, 1.0, 0.0, dy))
+        if angle:
+            matrix = self._then(matrix, self._matrix(angle))
+        solid = affine_transform(solid, matrix)
+        self._text_cache[key] = solid
+        return solid, None
 
     # ------------------------------------------------------------------ figures and items
     def _figure(self, node, placement=None, layer=None):
@@ -654,10 +688,14 @@ class CadstarParser:
 
     def _pad_to(self, lid, shape, x, y, angle, placement, node, defer=False, net=None):
         actual = self._layer(lid, placement)
-        if angle:
-            shape = rotate(shape, angle, origin=(0, 0))
-        placed = self._place(translate(shape, x, y), placement)
-        centre = self._place(Point(x, y), placement)
+        matrix = self._matrix(angle, False, x, y)
+        centre = Point(x, y)
+        if placement is not None:
+            (px, py), pangle, pmirror = placement
+            place = self._matrix(pangle, pmirror, px, py)
+            matrix = self._then(matrix, place)
+            centre = Point(place[0] * x + place[1] * y + place[4], place[2] * x + place[3] * y + place[5])
+        placed = affine_transform(shape, matrix)
         self._put(actual, placed, centre, self._flash_source(node, angle, placement), defer, net)
 
     def _hole(self, diameter, length, x, y, angle, placement, plated, shape, node):
@@ -771,6 +809,8 @@ class CadstarParser:
         self._read_codes(_kid(assignments, 'CODEDEFS') or [])
         self._read_display(root)
         self._shape_cache = {}
+        self._node_cache = {}
+        self._text_cache = {}
         self._pour = defaultdict(list)
         self._poured = set()
         self._hatched = {}

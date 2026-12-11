@@ -29,6 +29,12 @@ CADSTAR import:
 - added: on a plane layer the pads and vias of a net without a stored pour are added and a warning tells it; an implied POWER plane is not generated, a warning tells it
 - added: component name, second name and part name texts follow the CADSTAR display settings per layer
 - added: warnings for unpoured templates, hatched templates with solid copper, pours outside their template, skipped areas and untested archive formats
+- updated: the CADSTAR import is about 30% faster (one transform per pad, pour cutouts removed in one step, text shapes reused), with the same output
+
+Welcome screen:
+- fixed: each Welcome entry keeps its own history of the 5 newest files; a kind that is opened often no longer pushes the files of the other kinds out of the history
+- updated: File > Recent files still shows only the newest files up to the Recent files limit; the project history keeps at least 5 projects
+- fixed: HPGL2 files go in the history as HPGL2; before, only .plt files showed on the Welcome screen and the Recent files menu opened them with the DXF import
 
 Logging:
 - updated: View menu "Error Log" renamed to "App Log": the log holds info and diagnostics, not only errors

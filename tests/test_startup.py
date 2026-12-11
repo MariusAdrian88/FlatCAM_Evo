@@ -590,6 +590,41 @@ def test_a_file_opened_with_other_slashes_is_one_history_record(tmp_path):
     assert recent_files(app, 'gerber') == [native]
 
 
+def test_each_welcome_key_keeps_its_own_five_recent_files_and_the_menu_stays_at_the_limit(qapp, tmp_path):
+    import json
+    from appGUI.WelcomeDialog import recent_files
+
+    class RecentApp(QtCore.QObject):
+        pass
+
+    app = RecentApp()
+    app.data_path = str(tmp_path)
+    app.resource_location = 'assets/resources'
+    app.f_handlers, app.image_tool, app.inform, app.log = Mock(), Mock(), Mock(), Mock()
+    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
+    app.options = {'global_recent_limit': 10}
+    app.defaults = dict(app.options)
+    app.app_obj = SimpleNamespace(load_batches=True)
+    app.recent, app.recent_projects = [], []
+    rare = [str(tmp_path / ('r%d.brd' % n)) for n in range(7)]
+    busy = [str(tmp_path / ('b%d.gbr' % n)) for n in range(20)]
+    for name in rare + busy:
+        open(name, 'w').close()
+    for name in rare:
+        appMain.App.register_recent(app, 'eagle_brd', name)
+    for name in busy:
+        appMain.App.register_recent(app, 'gerber', name)
+    for name in rare[:5]:
+        appMain.App.register_recent(app, 'kicad_pcb', name)      # 15 records now, the menu limit is 10
+    assert len(app.recent) == 15
+    assert recent_files(app, 'eagle_brd') == rare[:1:-1]
+    assert recent_files(app, 'gerber') == busy[:14:-1]
+    (tmp_path / 'recent.json').write_text(json.dumps(app.recent), encoding='utf-8')
+    (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
+    appMain.App.setup_recent_items(app)
+    assert len(app.ui.recent.actions()) == 10 + 2          # newest 10 records, separator, clear action
+
+
 @pytest.fixture
 def welcome_startup(qapp, monkeypatch, tmp_path):
     from collections import deque

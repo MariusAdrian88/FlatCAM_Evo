@@ -83,6 +83,36 @@ def unique_recent(records):
     return result
 
 
+RECENT_PER_KEY = 5
+
+
+def recent_key(record):
+    """The Welcome key of a history record (legacy kind names mapped); None for a record without usable fields or
+    a 'geometry' record of an unknown extension."""
+    if not isinstance(record, dict):
+        return None
+    filename, kind = record.get('filename'), record.get('kind')
+    if not isinstance(filename, str) or not filename or not isinstance(kind, str):
+        return None
+    kind = kind.lower()
+    kind = {'sprint_lay6': 'sprint_layout', 'hpgl': 'hpgl2'}.get(kind, kind)
+    if kind == 'geometry':
+        kind = {'.plt': 'hpgl2', '.svg': 'svg', '.dxf': 'dxf'}.get(os.path.splitext(filename)[1].lower())
+    return kind
+
+
+def trim_recent(records, per_key=RECENT_PER_KEY):
+    """The newest `per_key` records of each Welcome key, in the order of `records` (newest first). A record that
+    maps to no key is grouped by its own kind."""
+    counts, result = {}, []
+    for record in records:
+        key = recent_key(record) or str(record.get('kind', '')).lower()
+        if counts.get(key, 0) < per_key:
+            counts[key] = counts.get(key, 0) + 1
+            result.append(record)
+    return result
+
+
 def recent_files(app, key):
     """Read the existing histories, including their legacy kind names. Never reinterpret HPGL as DXF.
     A file that is no longer on the disk is skipped: the Welcome screen shows no dead links."""
@@ -93,17 +123,9 @@ def recent_files(app, key):
         return []
     result, seen = [], set()
     for record in history:
-        if not isinstance(record, dict):
+        if recent_key(record) != key or not os.path.isfile(record['filename']):
             continue
-        filename, kind = record.get('filename'), record.get('kind')
-        if not isinstance(filename, str) or not filename or not isinstance(kind, str):
-            continue
-        kind = kind.lower()
-        kind = {'sprint_lay6': 'sprint_layout', 'hpgl': 'hpgl2'}.get(kind, kind)
-        if kind == 'geometry':
-            kind = {'.plt': 'hpgl2', '.svg': 'svg', '.dxf': 'dxf'}.get(os.path.splitext(filename)[1].lower())
-        if kind != key or not os.path.isfile(filename):
-            continue
+        filename = record['filename']
         if recent_path_key(filename) not in seen:
             seen.add(recent_path_key(filename))
             result.append(filename)
