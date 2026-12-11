@@ -1863,6 +1863,22 @@ def test_graphics_hung_probe_is_killed_at_stage_limit(monkeypatch, staged, limit
     process.kill.assert_called_once()
 
 
+def test_graphics_probe_passes_when_child_crashes_after_good_render(monkeypatch):
+    # Xvfb + llvmpipe (AppImage catalog test): the render passed, then Qt/GL teardown crashed the child.
+    import json
+    from appCommon import GraphicsRuntime as runtime
+    process = Mock()
+    process.poll.return_value = -11
+    process.returncode = -11
+
+    def popen(command, **kwargs):
+        Path(command[-1]).write_text(json.dumps({'ok': True, 'detail': 'llvmpipe; fill=5776 outline=636'}))
+        return process
+
+    monkeypatch.setattr(runtime.subprocess, 'Popen', popen)
+    assert runtime._probe('software', os.environ.copy())[0]
+
+
 def test_graphics_requires_desktop_context_and_correct_renderer(monkeypatch):
     from appCommon import GraphicsRuntime as runtime
     from appCommon.GraphicsRuntime import _validate_context

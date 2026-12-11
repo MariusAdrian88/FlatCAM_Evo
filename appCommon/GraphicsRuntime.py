@@ -233,8 +233,10 @@ def _probe(backend, environment):
                     process.wait()
                     return False, 'probe timed out while %s' % reason
                 try:
+                    # The child writes the file after the render check; a crash after it (Qt/GL teardown
+                    # under Xvfb + llvmpipe) does not undo a passed render, so the exit code is not used.
                     data = json.loads(result.read_text(encoding='utf-8'))
-                    return process.returncode == 0 and data.get('ok') is True, str(data.get('detail', ''))[:500]
+                    return data.get('ok') is True, str(data.get('detail', ''))[:500]
                 except (OSError, ValueError):
                     errors.seek(0)
                     return False, 'probe exited %s: %s' % (

@@ -77,7 +77,11 @@ if __name__ == '__main__':
     prepare_environment(os.environ, sys.platform, getattr(sys, 'frozen', False), os.path.dirname(sys.executable))
     if (len(sys.argv) == 4 and sys.argv[1] == PROBE_ARG and
             sys.argv[2] in ('hardware', 'software') and sys.argv[3]):
-        sys.exit(run_graphics_probe())
+        status = run_graphics_probe()
+        if sys.stderr is not None:
+            sys.stderr.flush()
+        # No interpreter teardown: Qt/GL cleanup of the probe canvas can crash (Xvfb + llvmpipe).
+        os._exit(status)
 
     configure_logging(default_data_path(), headless=True)
     log = logging.getLogger('base')

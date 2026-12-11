@@ -24,6 +24,7 @@ Graphics startup:
 - added: a check that hangs is stopped: 30 s for the imports, then 8 s for the draw; a timeout is never cached as hardware
 - added: macOS runs the hardware check only (no software renderer can be selected there), with no Dock icon for the check
 - added: if no OpenGL works, a message box tells what to do, per platform; only Linux asks to install Mesa
+- fixed: on Linux without a GPU (Xvfb, VMs) the software check drew the test shape, then crashed at exit, and the app showed "could not start its OpenGL canvas"; the check result now counts and the check process skips the exit cleanup
 - fixed: on old macOS a Finder launch (-psn_ argument) no longer stops at the command line help
 - updated: the driver line in the log shows vendor, renderer, version and GLSL version, always reaches the log file and shows in the Tcl Shell in the standard log format
 - updated: the Windows freeze includes the Qt OpenGL modules and the VisPy PyQt6/GL backends
