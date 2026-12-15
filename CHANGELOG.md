@@ -6,6 +6,27 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+15.12.2026
+
+Teardrops plugin:
+- added: Plugins > Teardrops adds teardrops to a Gerber object: pad-to-track (via / through-hole pads and SMD pads, each with its own length and width), track width transitions and T-junctions
+- added: an optional Excellon object classifies the pads: drilled pads are vias, the other pads are SMD; without drills the pad classification is a choice (Auto, All via, All SMD)
+- added: Linear or Curved profile, with a Curvature value for the curved sides
+- added: a clearance check: a teardrop that would come nearer to other copper than the clearance of its copper island is not added; an identified pour next to it is cut back to keep the clearance
+- added: the canvas marks the corrected teardrops in orange and the conflicts in red; the result line shows the generated, corrected and conflict counts
+- added: the teardrops and the pour corrections are one undo step; the generation runs in a worker and a changed source stops the apply
+- added: Teardrops icons for the light and dark themes
+
+Gerber Editor:
+- added: the Teardrops operation has a Profile (Linear, Curved; default Curved) and a Curvature (%) that is active only for Curved
+- updated: the editor Teardrops uses the clearance check of the Teardrops plugin: a teardrop blocked by copper is not added, an adjacent pour is cut back, and both edits undo in one step
+- added: the editor marks the corrected teardrops and the conflicts; undo, redo and the history list show the markers of each step; the markers clear when the editor opens and closes
+- fixed: a track that is fully inside a pad no longer gets a teardrop that sticks out of the pad
+- fixed: the copper used for the check takes the dark and clear polarity in the record order
+
+Title bar:
+- fixed: on Windows a maximized window that fills the whole monitor no longer goes into full screen and hides the title bar
+
 11.12.2026
 
 Release and dependencies:
