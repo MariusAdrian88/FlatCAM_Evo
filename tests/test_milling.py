@@ -1193,6 +1193,8 @@ def plugin(objects, **options):
         "tools_mill_depthperpass": ui.maxdepth_entry, "tools_mill_travelz": ui.travelz_entry,
         "tools_mill_feedrate": ui.xyfeedrate_entry, "tools_mill_feedrate_z": ui.feedrate_z_entry,
         "tools_mill_feedrate_rapid": ui.feedrate_rapid_entry, "tools_mill_spindlespeed": ui.spindlespeed_entry,
+        "tools_mill_milling_overlap": ui.overlap_entry, "tools_mill_milling_method": ui.cut_method_combo,
+        "tools_mill_milling_advance": ui.advance_entry,
     }
     milling.general_form_fields = {
         "tools_mill_toolchange": ui.toolchange_cb, "tools_mill_toolchangez": ui.toolchangez_entry,
@@ -1596,3 +1598,209 @@ def test_toolchange_checkbox_follows_more_than_one_tool():
     milling.ui.target_radio.set_value('exc')
     milling.on_target_changed('exc')
     assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': False}
+
+
+# ==============================================================================================================
+# test_milling_cut_methods: the Milling Tool: the target, the level and the cut method show and save their fields.
+# ==============================================================================================================
+
+CUT_METHOD_WIDGETS = ('cut_method_label', 'cut_method_combo', 'ovlabel', 'overlap_entry',
+                      'mpass_cb', 'maxdepth_entry', 'advance_label', 'advance_entry', 'cut_method_frame')
+
+METHOD_VISIBLE = {'cut_method_label', 'cut_method_combo', 'cut_method_frame'}
+CONTOUR_VISIBLE = METHOD_VISIBLE | {'mpass_cb', 'maxdepth_entry'}
+POCKET_VISIBLE = CONTOUR_VISIBLE | {'ovlabel', 'overlap_entry'}
+HELICAL_VISIBLE = METHOD_VISIBLE | {'advance_label', 'advance_entry'}
+GEO_MULTIDEPTH_VISIBLE = {'mpass_cb', 'maxdepth_entry', 'cut_method_frame'}
+
+def cut_method_shown(milling):
+    return {name for name in CUT_METHOD_WIDGETS if not getattr(milling.ui, name).isHidden()}
+
+def set_level(milling, advanced):
+    milling.ui.level.setChecked(advanced)
+    milling.on_level_changed(advanced)
+
+def switch_target(milling, target, name):
+    milling.ui.target_radio.set_value(target)
+    milling.on_target_changed(target)
+    select(milling, name)
+
+def commit_entry(milling, widget, value):
+    widget.set_value(value)
+    widget.returnPressed.emit()
+
+def select_table_rows(table, rows):
+    table.clearSelection()
+    for row in rows:
+        table.selectionModel().select(
+            table.model().index(row, 0),
+            QtCore.QItemSelectionModel.SelectionFlag.Select | QtCore.QItemSelectionModel.SelectionFlag.Rows)
+
+@pytest.mark.parametrize('target, advanced, method, expected', [
+    ('exc', False, 'contour', set()),
+    ('exc', True, 'contour', CONTOUR_VISIBLE),
+    ('exc', True, 'pocket', POCKET_VISIBLE),
+    ('exc', True, 'helical', HELICAL_VISIBLE),
+    ('geo', False, 'pocket', set()),
+    ('geo', True, 'pocket', GEO_MULTIDEPTH_VISIBLE),
+])
+def test_cut_method_visibility_matrix(target, advanced, method, expected):
+    exc = make_object('E', tools_mill_milling_method=method)
+    geo = make_object('G', tools_mill_milling_method=method)
+    milling = plugin({'E': exc, 'G': geo})
+    if target == 'exc':
+        switch_target(milling, 'exc', 'E')
+    else:
+        select(milling, 'G')
+    set_level(milling, advanced)
+    assert cut_method_shown(milling) == expected
+
+def test_inactive_cut_method_settings_survive_method_and_mode_changes():
+    exc = make_object('E')
+    milling = plugin({'E': exc, 'G': make_object('G')})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    ui = milling.ui
+
+    ui.cut_method_combo.set_value('pocket')
+    commit_entry(milling, ui.overlap_entry, 35.0)
+    ui.mpass_cb.set_value(True)
+    ui.cut_method_combo.set_value('helical')
+    commit_entry(milling, ui.advance_entry, 0.25)
+    ui.cut_method_combo.set_value('contour')
+    assert cut_method_shown(milling) == CONTOUR_VISIBLE
+
+    # Advanced -> Basic -> Advanced shows and hides the fields without writing or losing the settings
+    set_level(milling, False)
+    assert cut_method_shown(milling) == set()
+    assert ui.cut_method_combo.get_value() == 'contour'
+    assert ui.overlap_entry.get_value() == 35.0
+    assert ui.advance_entry.get_value() == 0.25
+    assert ui.mpass_cb.get_value() is True
+
+    set_level(milling, True)
+    assert cut_method_shown(milling) == CONTOUR_VISIBLE
+    data = exc.tools[1]['data']
+    assert (data['tools_mill_milling_method'], data['tools_mill_milling_overlap'],
+            data['tools_mill_milling_advance'], data['tools_mill_multidepth']) == ('contour', 35.0, 0.25, True)
+
+    ui.cut_method_combo.set_value('pocket')
+    assert cut_method_shown(milling) == POCKET_VISIBLE
+    assert ui.overlap_entry.get_value() == 35.0
+    ui.cut_method_combo.set_value('helical')
+    assert cut_method_shown(milling) == HELICAL_VISIBLE
+    assert ui.advance_entry.get_value() == 0.25
+
+def test_switching_target_keeps_the_excellon_method_and_hides_it_for_geometry():
+    exc = make_object('E', tools_mill_milling_method='pocket', tools_mill_milling_overlap=35.0)
+    geo = make_object('G', tools_mill_milling_overlap=10.0)
+    milling = plugin({'E': exc, 'G': geo})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    ui = milling.ui
+    ui.cut_method_combo.set_value('helical')
+    assert cut_method_shown(milling) == HELICAL_VISIBLE
+
+    switch_target(milling, 'geo', 'G')
+    set_level(milling, True)
+    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+    assert ui.overlap_entry.get_value() == 10.0
+
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    assert cut_method_shown(milling) == HELICAL_VISIBLE
+    assert ui.cut_method_combo.get_value() == 'helical'
+    assert ui.overlap_entry.get_value() == 35.0
+    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'helical'
+    assert exc.tools[1]['data']['tools_mill_milling_overlap'] == 35.0
+
+def test_tool_selection_restores_each_method_and_its_parameters():
+    exc = make_object('E', tools_mill_milling_method='pocket', tools_mill_milling_overlap=35.0,
+                      tools_mill_milling_advance=0.25)
+    exc.tools[2] = saved_tool(tools_mill_milling_method='helical', tools_mill_milling_overlap=12.0,
+                              tools_mill_milling_advance=0.4)
+    milling = plugin({'E': exc, 'G': make_object('G')})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    ui = milling.ui
+    table = ui.tools_table_mill_exc
+
+    def select_tool(row):
+        select_table_rows(table, [row])
+        milling.update_ui()
+
+    assert ui.cut_method_combo.get_value() == 'helical'
+    assert ui.advance_entry.get_value() == 0.4
+
+    select_tool(0)
+    assert ui.cut_method_combo.get_value() == 'pocket'
+    assert ui.overlap_entry.get_value() == 35.0
+    assert cut_method_shown(milling) == POCKET_VISIBLE
+    ui.cut_method_combo.set_value('contour')
+    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'contour'
+    assert exc.tools[2]['data']['tools_mill_milling_method'] == 'helical'
+    assert exc.tools[2]['data']['tools_mill_milling_overlap'] == 12.0
+    assert exc.tools[2]['data']['tools_mill_milling_advance'] == 0.4
+
+    select_tool(1)
+    assert ui.cut_method_combo.get_value() == 'helical'
+    assert ui.advance_entry.get_value() == 0.4
+    assert cut_method_shown(milling) == HELICAL_VISIBLE
+    select_tool(0)
+    assert ui.cut_method_combo.get_value() == 'contour'
+    assert exc.tools[2]['data']['tools_mill_milling_method'] == 'helical'
+
+    milling._on_apply_param_to_all_clicked()
+    assert exc.tools[2]['data']['tools_mill_milling_method'] == 'contour'
+    assert exc.tools[2]['data']['tools_mill_milling_overlap'] == 35.0
+
+def test_loading_a_tool_does_not_write_through_the_form_signals():
+    exc = make_object('E', tools_mill_milling_method='pocket')
+    exc.tools[2] = saved_tool(tools_mill_milling_method='helical', tools_mill_milling_advance=0.25)
+    milling = plugin({'E': exc, 'G': make_object('G')})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    writes = []
+    milling.ui_disconnect()
+    milling.form_to_storage = lambda: writes.append(1)
+    milling.ui_connect()
+
+    select_table_rows(milling.ui.tools_table_mill_exc, [0])
+    milling.update_ui()
+
+    assert writes == []
+    assert milling.ui.cut_method_combo.get_value() == 'pocket'
+    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'pocket'
+    assert exc.tools[2]['data']['tools_mill_milling_method'] == 'helical'
+
+def test_reopening_milling_does_not_duplicate_method_signals():
+    exc = make_object('E', tools_mill_milling_method='contour')
+    milling = plugin({'E': exc, 'G': make_object('G')})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    calls = []
+    update = milling._update_cut_method_visibility
+    milling._update_cut_method_visibility = lambda: (calls.append(1), update())[0]
+
+    milling.ui_connect()
+    milling.ui_connect()
+    milling.ui.cut_method_combo.set_value('pocket')
+
+    assert calls == [1]
+    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'pocket'
+
+def test_laser_preprocessor_still_hides_multi_depth():
+    geo = make_object('G')
+    milling = plugin({'G': geo})
+    select(milling, 'G')
+    set_level(milling, True)
+    ui = milling.ui
+    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+
+    ui.pp_geo_name_cb.set_value('GRBL_laser')
+    milling.on_pp_changed()
+    assert cut_method_shown(milling) == set()
+
+    ui.pp_geo_name_cb.set_value('default')
+    milling.on_pp_changed()
+    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE

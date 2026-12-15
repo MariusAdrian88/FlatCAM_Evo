@@ -892,6 +892,7 @@ class ToolMilling(Geometry, AppTool):
         # Show/Hide Advanced Options
         app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
+        self._update_cut_method_visibility()
 
         self.ui.tools_table_mill_geo.drag_drop = True
 
@@ -964,6 +965,7 @@ class ToolMilling(Geometry, AppTool):
         # after this moment all the changes in the Posprocessor combo will be handled by the activated signal of the
         # pp combobox
         self.on_pp_changed()
+        self._update_cut_method_visibility()
 
     def _update_level_visibility(self, advanced):
         """The fields that the level and the target show: the only place that decides it."""
@@ -983,13 +985,42 @@ class ToolMilling(Geometry, AppTool):
         ui.offset_entry.setVisible(geo_advanced and custom_offset)
 
         # the fields of both targets that Beginner hides
-        for widget in (ui.mpass_cb, ui.maxdepth_entry, ui.endmove_xy_label, ui.endxy_entry, ui.exclusion_cb,
+        for widget in (ui.endmove_xy_label, ui.endxy_entry, ui.exclusion_cb,
                        ui.opt_algorithm_label, ui.opt_algorithm_combo):
             widget.setVisible(bool(advanced))
         # the search time is for the OR-Tools algorithms only
         ortools = bool(advanced) and ui.opt_algorithm_combo.get_value() in ('M', 'B')
         ui.opt_time_label.setVisible(ortools)
         ui.opt_time_entry.setVisible(ortools)
+        self._update_cut_method_visibility()
+
+    def _update_cut_method_visibility(self):
+        """The Cut Method fields that the target, the level and the method show: the only place that decides it."""
+        ui = self.ui
+        exc = ui.target_radio.get_value() == 'exc'
+        advanced = bool(ui.level.isChecked())
+        method = ui.cut_method_combo.get_value()
+
+        method_visible = bool(exc and advanced)
+        overlap_visible = bool(method_visible and method == 'pocket')
+        advance_visible = bool(method_visible and method == 'helical')
+        # the laser preprocessors hide the Multi-Depth fields, as MillingUI.on_pp_changed() does
+        laser = 'laser' in str(ui.pp_geo_name_cb.get_value()).lower()
+        multidepth_visible = bool(advanced and not laser and (not exc or method in ('contour', 'pocket')))
+
+        ui.cut_method_label.setVisible(method_visible)
+        ui.cut_method_combo.setVisible(method_visible)
+        ui.ovlabel.setVisible(overlap_visible)
+        ui.overlap_entry.setVisible(overlap_visible)
+        ui.advance_label.setVisible(advance_visible)
+        ui.advance_entry.setVisible(advance_visible)
+        ui.mpass_cb.setVisible(multidepth_visible)
+        ui.maxdepth_entry.setVisible(multidepth_visible)
+        # the frame also holds the Multi-Depth fields of a Geometry target: hide it only when it has nothing to show
+        ui.cut_method_frame.setVisible(method_visible or multidepth_visible)
+
+    def _on_cut_method_changed(self):
+        self._update_cut_method_visibility()
 
     def on_exc_rebuild_ui(self):
         with _history_step(self, _("Reorder tools")):
@@ -1453,13 +1484,6 @@ class ToolMilling(Geometry, AppTool):
             self.ui.mill_dia_label.show()
             self.ui.mill_dia_entry.show()
 
-            self.ui.cut_method_label.show()
-            self.ui.cut_method_combo.show()
-            self.ui.ovlabel.show()
-            self.ui.overlap_entry.show()
-            self.ui.advance_label.show()
-            self.ui.advance_entry.show()
-
             self.ui.extracut_cb.hide()
             self.ui.e_cut_entry.hide()
 
@@ -1488,13 +1512,6 @@ class ToolMilling(Geometry, AppTool):
             self.ui.milling_type_radio.hide()
             self.ui.mill_dia_label.hide()
             self.ui.mill_dia_entry.hide()
-
-            self.ui.cut_method_label.hide()
-            self.ui.cut_method_combo.hide()
-            self.ui.ovlabel.hide()
-            self.ui.overlap_entry.hide()
-            self.ui.advance_label.hide()
-            self.ui.advance_entry.hide()
 
             self.ui.frxylabel.show()
             self.ui.xyfeedrate_entry.show()
@@ -1527,6 +1544,7 @@ class ToolMilling(Geometry, AppTool):
                 self.general_fields_to_form(obj)
 
         self.on_level_changed(self.ui.level.isChecked())
+        self._update_cut_method_visibility()
         self._sync_toolchange_with_tool_count(getattr(obj, 'tools', None))
 
     def on_object_changed(self):
@@ -1788,6 +1806,9 @@ class ToolMilling(Geometry, AppTool):
 
         self.ui.tool_shape_combo.currentIndexChanged.connect(self.on_tt_change)
 
+        # the Cut Method combo shows the fields of the chosen method; it is connected before form_to_storage()
+        self.ui.cut_method_combo.currentIndexChanged.connect(self._on_cut_method_changed)
+
         # V tool shape params changed
         self.ui.tipdia_entry.valueChanged.connect(self.on_vtip_changed)
         self.ui.tipangle_entry.valueChanged.connect(self.on_vtip_changed)
@@ -1909,6 +1930,10 @@ class ToolMilling(Geometry, AppTool):
 
         try:
             self.ui.tool_shape_combo.currentIndexChanged.disconnect(self.on_tt_change)
+        except (TypeError, ValueError, RuntimeError):
+            pass
+        try:
+            self.ui.cut_method_combo.currentIndexChanged.disconnect(self._on_cut_method_changed)
         except (TypeError, ValueError, RuntimeError):
             pass
 
@@ -2098,6 +2123,7 @@ class ToolMilling(Geometry, AppTool):
         # its data (the Cut Z is only calculated when the user edits the V-tip fields or the shape)
         if self.ui.target_radio.get_value() == 'geo':
             self._show_v_shape_fields(self.ui.tool_shape_combo.currentText())
+        self._update_cut_method_visibility()
 
     def to_form(self, storage=None):
         if storage is None:
@@ -2131,6 +2157,7 @@ class ToolMilling(Geometry, AppTool):
                     self._show_v_shape_fields(self.ui.tool_shape_combo.currentText())
                 self._update_level_visibility(self.ui.level.isChecked())
                 self.on_pp_changed()      # last: a laser preprocessor hides the fields that the level just showed
+                self._update_cut_method_visibility()
             except Exception as err:
                 self.app.log.error("ToolMilling.to_form() updating the dependent fields --> %s" % str(err))
         finally:
@@ -3580,6 +3607,7 @@ class ToolMilling(Geometry, AppTool):
         self.ui.on_pp_changed(current_pp, self.ui.level.isChecked())
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
             self.set_photocarve_ui()
+        self._update_cut_method_visibility()
 
     def on_plot_cb_click(self):
         self.target_obj.plot()
