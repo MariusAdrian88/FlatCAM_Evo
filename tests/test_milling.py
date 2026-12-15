@@ -392,7 +392,7 @@ def test_no_detour_around_a_permanent_forbid_area_stops_the_job_with_the_area_na
 HOLES_1, HOLES_2 = [(0.0, 0.0), (10.0, 0.0)], [(20.0, 0.0)]
 
 def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=None, settings=None, areas=(),
-                   slots=None):
+                   slots=None, per_tool=None, router=None):
     """paint_excellon_cncjpb() of the real Milling code on an Excellon with 1 tool for each hole size (tool 1: the
     holes HOLES_1; tool 2: HOLES_2). Returns (app, milling, jobs, result, seed_calls)."""
     from shapely.geometry import Point
@@ -405,15 +405,16 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
     app.preprocessors = {name: preprocessor(name) for name in {'default', pp}}
     app.dec_format = lambda value, decimals: round(value, decimals)
     app.exc_areas = SimpleNamespace(exclusion_areas_storage=list(areas),
-                                    travel_coordinates=lambda **kw: [(None, kw['end_point'])])
+                                    travel_coordinates=router or (lambda **kw: [(None, kw['end_point'])]))
     app.regFK, app.ui, app.inform_no_echo = Mock(), Mock(), Mock()
     tools = {}
     slots = slots or {}
-    for uid, (dia, holes) in enumerate(zip(sizes, (HOLES_1, HOLES_2)), 1):
+    for uid, (dia, holes) in enumerate(zip(sizes, (HOLES_1, HOLES_2, [(30., 0.)])), 1):
         data = dict(tool_data(app, uid, 'default'), tools_mill_milling_type='drills',
                     tools_mill_milling_dia=mill_dia * factor, tools_mill_milling_overlap=10.0,
                     tools_mill_milling_connect=False, tools_mill_cutz=-factor)
         data.update(settings or {})
+        data.update((per_tool or {}).get(uid, {}))
         tools[uid] = {'tooldia': dia * factor, 'drills': [Point(x * factor, y * factor) for x, y in holes],
                       'slots': [tuple((x * factor, y * factor) for x, y in slot) for slot in slots.get(uid, [])],
                       'data': data}
@@ -434,9 +435,126 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
 
     milling = MillingHarness(app=app, target_obj=target, units=units, decimals=4, circle_steps=16, new_object=new_object,
                              sel_tools=deepcopy_keep_geometry(tools), clear_polygon_seed=seed)
-    result = milling.paint_excellon_cncjpb(tools_dict=deepcopy_keep_geometry(tools), from_tcl=True, plot=False,
+    result = milling.paint_excellon_cncjpb(tools_dict=milling.sel_tools, from_tcl=True, plot=False,
                                            use_thread=use_thread)
     return app, milling, jobs, result, seed_calls
+
+
+@pytest.mark.parametrize('optimizer', ['R', 'T', 'M', 'B'])
+def test_excellon_optimizers_keep_whole_ordered_features(optimizer):
+    from appPlugins.ToolMilling import MillingGen
+
+    app, _, jobs, _, _ = excellon_paint(
+        sizes=(2., 2.5, 3.), slots={2: [((12., 1.), (14., 3.))], 3: [((24., 1.), (26., 3.))]},
+        options=dict(global_tolerance=0.),
+        settings=dict(tools_mill_optimization_type=optimizer, tools_mill_search_time=1,
+                      tools_mill_multidepth=True, tools_mill_depthperpass=.5),
+        per_tool={1: dict(tools_mill_milling_method='contour'),
+                  2: dict(tools_mill_milling_method='pocket', tools_mill_milling_type='both'),
+                  3: dict(tools_mill_milling_method='helical', tools_mill_milling_type='both',
+                          tools_mill_milling_advance=.5)})
+    assert len(jobs) == 1, messages(app)
+    for uid, tool in jobs[0].tools.items():
+        paths = tool['solid_geometry']
+        assert len(paths) == 2
+        cuts = xy_cuts(tool['gcode'])
+        for path in paths:
+            coords = MillingGen.helical_feature_path([path], -1., .5) if uid == 3 else list(path.coords)
+            expected = [(round(p[0], 4), round(p[1], 4)) for p in coords[1:]]
+            for _ in range(1 if uid == 3 else 2):
+                first = cuts.index(expected[0])
+                assert cuts[first:first + len(expected)] == expected
+                del cuts[first:first + len(expected)]
+        assert not cuts
+
+
+def test_segmented_helical_slot_follows_distance_at_each_inserted_vertex():
+    app, _, jobs, _, _ = excellon_paint(
+        sizes=(2.,), slots={1: [((1., 1.), (7., 9.))]}, options=dict(geometry_seg_x=1., geometry_seg_y=1.),
+        settings=dict(tools_mill_milling_method='helical', tools_mill_milling_type='slots',
+                      tools_mill_milling_advance=.5))
+    assert len(jobs) == 1, messages(app)
+    tool = jobs[0].tools[1]
+    ring, = tool['solid_geometry']
+    moves = re.findall(r'^G0?1 X(-?[\d.]+) Y(-?[\d.]+) Z(-?[\d.]+)', tool['gcode'], re.M)
+    assert len(moves) > 3 * (len(ring.coords) - 1)
+    previous = ring.coords[0]
+    distance = 0.
+    for x, y, z in moves:
+        point = float(x), float(y)
+        assert math.dist(previous, point) <= math.sqrt(2.) + .0002
+        distance += math.dist(previous, point)
+        assert float(z) == pytest.approx(max(-1., -.5 * distance / ring.length), abs=.0002)
+        previous = point
+    assert distance == pytest.approx(3 * ring.length, abs=.005)
+
+
+@pytest.mark.parametrize('method', ['contour', 'pocket', 'helical'])
+def test_excellon_detours_between_features_without_splitting_cuts(method):
+    from appCommon.Common import ExclusionAreas
+
+    router = ExclusionAreas(SimpleNamespace(app_units='MM', log=Mock()))
+    area = dict(obj_type='profile', shape=box(3, -1, 6, 1), strategy='forbid', overz=None, name='clamp')
+    settings = dict(tools_mill_milling_method=method, tools_mill_area_exclusion=True,
+                    tools_mill_milling_advance=.5)
+    _, _, plain, _, _ = excellon_paint(sizes=(2.,), settings=settings)
+    _, _, routed, _, _ = excellon_paint(
+        sizes=(2.,), settings=settings, areas=[area],
+        router=lambda **kw: router.travel_coordinates(permanent_areas=[area], **kw))
+    before, after = [jobs[0].tools[1]['gcode'] for jobs in (plain, routed)]
+    assert exclusion_violations(before, 'forbid')
+    assert not exclusion_violations(after, 'forbid')
+    assert xy_cuts(before) == xy_cuts(after)
+
+
+def test_deferred_excellon_abort_does_not_publish_a_partial_job():
+    from camlib import grace
+
+    app, _, jobs, _, _ = excellon_paint(sizes=(2.,), use_thread=True)
+    task = app.worker_task.emit.call_args.args[0]
+    app.abort_flag = True
+    with pytest.raises(grace):
+        task['fcn'](*task['params'])
+    assert not jobs
+
+
+def test_mixed_excellon_job_keeps_submitted_methods_and_tool_changes():
+    per_tool = {
+        1: dict(tools_mill_milling_method='contour', tools_mill_multidepth=True, tools_mill_depthperpass=0.5),
+        2: dict(tools_mill_milling_method='pocket', tools_mill_milling_overlap=40.),
+        3: dict(tools_mill_milling_method='helical', tools_mill_milling_advance=0.25, tools_mill_multidepth=True)}
+    outputs = []
+    for deferred in (False, True):
+        app, milling, jobs, result, _ = excellon_paint(
+            sizes=(2., 2.5, 3.), use_thread=deferred, options={'tools_mill_toolchange': True}, per_tool=per_tool)
+        if deferred:
+            assert not jobs
+            milling.sel_tools[2]['data']['tools_mill_milling_method'] = 'contour'
+            task = app.worker_task.emit.call_args.args[0]
+            task['fcn'](*task['params'])
+        assert len(jobs) == 1, messages(app)
+        job, = jobs
+        assert list(job.tools) == [1, 2, 3]
+        assert re.findall(r'^T(\d+)', job.source_file, re.M) == ['1', '2', '3']
+        contour, pocket, helix = job.tools.values()
+        assert re.findall(r'^G0?1 Z(-[\d.]+)', contour['gcode'], re.M) == ['-0.5000', '-1.0000'] * 2
+        assert all(math.hypot(x - (10 if x > 5 else 0), y) == pytest.approx(.75, abs=.0001)
+                   for x, y in xy_cuts(contour['gcode']))
+        assert contour['data']['tools_mill_milling_overlap'] == 10.
+        assert pocket['data']['tools_mill_milling_overlap'] == 40.
+        spiral, = pocket['solid_geometry']
+        assert spiral.coords[0] == (20., 0.)
+        assert math.dist(spiral.coords[-1], (20., 0.)) == pytest.approx(1.)
+        assert not re.search(r'^G0?1 X.* Z', pocket['gcode'], re.M)
+        assert not helix['data']['tools_mill_multidepth']
+        ring, = helix['solid_geometry']
+        cuts = xy_cuts(helix['gcode'])
+        assert len(cuts) == 5 * (len(ring.coords) - 1)
+        segments = [entry['geom'] for entry in helix['gcode_parsed']]
+        assert [s.coords[-1] for s in segments if s.coords[-1] in cuts][-len(cuts):] == cuts
+        assert all(a.coords[-1] == b.coords[0] for a, b in zip(segments, segments[1:]))
+        outputs.append([t['gcode'] for t in job.tools.values()])
+    assert outputs[0] == outputs[1]
 
 def messages(app):
     return ' '.join(str(c.args[0]) for c in app.inform.emit.call_args_list if c.args)

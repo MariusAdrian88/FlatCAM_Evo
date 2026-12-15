@@ -3069,6 +3069,9 @@ class ToolMilling(Geometry, AppTool):
         :return:            'fail' when the job can not be made (use_thread False), else None
         """
         source_tools = self.sel_tools if tools_dict is None else tools_dict
+        if use_thread:
+            # The worker must build paths from the same selection and settings as the submitted job.
+            source_tools = deepcopy_keep_geometry(source_tools)
         new_obj = self._prepare_excellon_paint_object()
         seg_x = app_option(self.app, 'geometry_seg_x')
         seg_y = app_option(self.app, 'geometry_seg_y')
