@@ -300,6 +300,21 @@ def test_plugin_job_gcode_does_not_pile_up_between_jobs(fc, plugin, monkeypatch)
     assert len(drilled_positions(first.gcode)) == 3
     assert second.gcode == first.gcode
 
+def test_toolchange_goes_on_with_more_tools_and_stays_off_with_one(fc, plugin):
+    # more than one tool: the job changes tools, so the checkbox and every tool get the toolchange on
+    open_plugin(fc, plugin, 'tc_multi')
+    assert plugin.ui.toolchange_cb.get_value() is True
+    assert all(tl['data'].get('tools_drill_toolchange') is True for tl in plugin.excellon_tools.values())
+
+    # one tool: the stored choice stays
+    tcl_excellon(fc, 'tc_one', {1: tool_dict(0.8, [(0, 0)], tools_drill_toolchange=False)})
+    plugin.run(toggle=False)
+    plugin.ui.object_combo.setCurrentText('tc_one')
+    plugin.on_object_changed()
+    plugin.ui.tools_table.selectAll()
+    assert plugin.ui.toolchange_cb.get_value() is False
+    assert plugin.excellon_tools[1]['data'].get('tools_drill_toolchange') is False
+
 def unmarked(code):
     """The G-code without the Machine Profile marker lines of the fixed sequences."""
     return ''.join(line for line in code.splitlines(True) if 'MP:FIXED' not in line)
@@ -700,7 +715,8 @@ def test_bulk_metric_drill_loads_converted_cut_depth(tmp_path):
     app = Mock(app_units='IN', options=AppDefaults.factory_defaults, tools_database_path=lambda: str(path))
     tool = SimpleNamespace(app=app, excellon_obj=True, tools_are_object_tools=False,
                            excellon_tools={1: tool_dict(0.125, [(0, 0)], tools_drill_cutz=-1)},
-                           history_step=lambda _: nullcontext(), build_tool_ui=Mock(), update_ui=Mock())
+                           history_step=lambda _: nullcontext(), build_tool_ui=Mock(), update_ui=Mock(),
+                           _sync_toolchange_with_tool_count=Mock())
     tool.replace_tools = lambda: ToolDrilling.replace_tools(tool)
     tool.excellon_tools[2] = tool_dict(.125, [(2, 2)], tools_mill_cutz=-2)
     assert ToolDrilling.on_tool_db_load(tool)
@@ -840,7 +856,7 @@ def test_beginner_level_keeps_the_stored_tool_values(fc_drilling_ui):
     for uid, tl in exc.tools.items():
         tl['data'].update({'tools_drill_multidepth': True, 'tools_drill_dwell': True,
                            'tools_drill_drill_slots': True, 'tools_drill_area_exclusion': True,
-                           'tools_drill_dwelltime': 3.0})
+                           'tools_drill_toolchange': True, 'tools_drill_dwelltime': 3.0})
     stored = deepcopy({k: v['data'] for k, v in exc.tools.items()})
     tool = _open(fc_drilling_ui, 'e_ui_level')
     for level in ('b', 'a', 'b'):

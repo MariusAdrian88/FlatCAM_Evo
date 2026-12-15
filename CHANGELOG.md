@@ -45,6 +45,12 @@ Styling:
 Geometry objects:
 - fixed: a deleted Geometry object no longer raises AttributeError when its source object changes its name, e.g. on a project save (issue #105)
 
+Drilling:
+- added: with more than one tool the Toolchange checkbox and the tool data turn on automatically; with one tool the stored choice stays
+
+Milling:
+- added: with more than one tool the Toolchange checkbox turns on automatically on load and when a tool is added; deleting a tool keeps the user's choice and switching targets uses the tools of the selected object
+
 Release and dependencies:
 - removed: the separate GDAL dependency from the Conda environment, the Ubuntu setup script and the release build; Rasterio includes its own GDAL for image import, and Shapely 2.0+ has the speedups in every installation without GDAL
 

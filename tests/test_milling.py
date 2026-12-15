@@ -1508,3 +1508,32 @@ def test_geometry_merge_fuses_equivalent_diameters_but_keeps_operations_apart():
     # a different setting, job type or shape stays its own tool
     assert len(result.tools) == 4
     assert sorted(len(tool['solid_geometry']) for tool in result.tools.values()) == [1, 1, 1, 2]
+
+def test_toolchange_checkbox_follows_more_than_one_tool():
+    # more than one tool means the job has a toolchange: the checkbox is enabled on load and when a tool is added
+    milling, obj = tools_milling(2)
+    assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': True}
+
+    milling, obj = tools_milling(1)
+    assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': False}
+    milling.on_tool_default_add(dia=2.0)
+    assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': True}
+
+    # deleting a tool keeps the choice of the user
+    milling, obj = tools_milling(2)
+    milling.ui.toolchange_cb.set_value(False)
+    select_rows(milling, [0])
+    milling.on_tool_delete()
+    assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': False}
+
+    # a target-radio flip to an object with one tool does not use the tools of the previous geometry
+    excellon = make_object('E', **MILL)
+    excellon.kind = 'excellon'
+    geometry = make_object('G', **MILL)
+    geometry.tools[2] = saved_tool(tools_mill_tooldia=2.0)
+    milling = plugin({'E': excellon, 'G': geometry})
+    select(milling, 'G')
+    milling.ui.toolchange_cb.set_value(False)
+    milling.ui.target_radio.set_value('exc')
+    milling.on_target_changed('exc')
+    assert form_values(milling, ['tools_mill_toolchange']) == {'tools_mill_toolchange': False}

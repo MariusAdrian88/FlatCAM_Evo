@@ -632,6 +632,7 @@ class ToolDrilling(Geometry, AppTool):
             pass
         self.ui.object_combo.currentTextChanged.connect(self.on_object_changed)
         lock_plugin_fields(self)
+        self._sync_toolchange_with_tool_count()
 
     def _default(self, key):
         """The default of a form field: the object's options, else the App options, the Preferences, then the factory value."""
@@ -742,6 +743,27 @@ class ToolDrilling(Geometry, AppTool):
             if tool and tool.get('data', {}).get('tools_drill_toolchange'):
                 return True
         return False
+
+    def _sync_toolchange_with_tool_count(self):
+        """
+        More than one tool means the job changes tools, so toolchange goes on for every tool, as a manual check of
+        the checkbox does: the checkbox is a common parameter, form_to_storage() writes it to all tools and the job
+        reads the tool data. One tool (or none) keeps whatever the user chose.
+        """
+        tools = getattr(self, 'excellon_tools', None) or {}
+        if len(tools) < 2:
+            return
+        if 'tools_drill_toolchange' in self.locked_form_keys:
+            return
+        for tool in tools.values():
+            data = tool.setdefault('data', {})
+            if not data.get('tools_drill_toolchange'):
+                data['tools_drill_toolchange'] = True
+        self.ui_disconnect()
+        try:
+            self.ui.toolchange_cb.set_value(True)
+        finally:
+            self.ui_connect()
 
     def _validate_xy_fields(self, selected_ids=None):
         """
@@ -1230,6 +1252,8 @@ class ToolDrilling(Geometry, AppTool):
         else:
             self.ui.generate_cnc_button.setDisabled(False)
 
+        self._sync_toolchange_with_tool_count()
+
     # ------------------------------------------------------------------------------------------------------------
     # More Excellon objects in one job ("Add objects", Advanced level)
     # ------------------------------------------------------------------------------------------------------------
@@ -1300,6 +1324,7 @@ class ToolDrilling(Geometry, AppTool):
         self.build_tool_ui()
         self.update_ui()
         self._apply_extras_lock()
+        self._sync_toolchange_with_tool_count()
 
     # ------------------------------------------------------------------------------------------------------------
     # Holes inside areas: the areas are drawn like the exclusion areas but are kept apart from them
@@ -1603,6 +1628,7 @@ class ToolDrilling(Geometry, AppTool):
             self.build_tool_ui()
             # the manual Load from DB replaces the tools without the object selection change: show the loaded data
             self.update_ui()
+            self._sync_toolchange_with_tool_count()
             return True
         return False
 
@@ -1728,6 +1754,7 @@ class ToolDrilling(Geometry, AppTool):
             self.excellon_tools = obj.tools
             self.build_tool_ui()
             self.update_ui()
+            self._sync_toolchange_with_tool_count()
 
     def _read_field(self, widget):
         """

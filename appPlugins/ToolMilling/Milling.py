@@ -1519,6 +1519,7 @@ class ToolMilling(Geometry, AppTool):
                 self.general_fields_to_form(obj)
 
         self.on_level_changed(self.ui.level.isChecked())
+        self._sync_toolchange_with_tool_count(getattr(obj, 'tools', None))
 
     def on_object_changed(self):
         # print(self.app.ui.notebook.currentWidget().objectName() != 'plugin_tab')
@@ -1568,6 +1569,7 @@ class ToolMilling(Geometry, AppTool):
                 self.ui.param_frame.setDisabled(True)
                 self.ui.generate_cnc_button.setDisabled(True)
 
+        self._sync_toolchange_with_tool_count()
         self.set_photocarve_ui()
 
     GENERAL_FIELDS = ('tools_mill_toolchange', 'tools_mill_toolchangez', 'tools_mill_toolchangexy',
@@ -1578,6 +1580,20 @@ class ToolMilling(Geometry, AppTool):
         """Load job-wide settings from the first tool, including legacy setting names."""
         data = self._form_tool_data(obj, next(iter(obj.tools)))
         self.to_form(storage={key: data[key] for key in self.GENERAL_FIELDS if key in data})
+
+    def _sync_toolchange_with_tool_count(self, tools=None):
+        """Enable the Toolchange checkbox when the target has more than one tool."""
+        if 'tools_mill_toolchange' in self.locked_form_keys:
+            return
+        tools = getattr(self.target_obj, 'tools', None) if tools is None else tools
+        if not tools or len(tools) < 2:
+            return
+        # more than one tool means the job has toolchanges; showing a value is not editing the tools, as in to_form()
+        self.ui_disconnect()
+        try:
+            self.ui.toolchange_cb.set_value(True)
+        finally:
+            self.ui_connect()
 
     def fill_pp_combo(self, allowed=None):
         """
@@ -2554,6 +2570,7 @@ class ToolMilling(Geometry, AppTool):
             self.ui.param_frame.setDisabled(False)
 
         self.app.inform.emit('[success] %s' % _("New tool added to Tool Table from Tools Database."))
+        self._sync_toolchange_with_tool_count()
 
     def on_tool_default_add(self, dia=None, new_geo=None, muted=None):
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
@@ -2616,6 +2633,8 @@ class ToolMilling(Geometry, AppTool):
         # if there is at least one tool left in the Tools Table, enable the parameters GUI
         if self.ui.tools_table_mill_geo.rowCount() != 0:
             self.ui.param_frame.setDisabled(False)
+
+        self._sync_toolchange_with_tool_count()
 
     def on_tool_add_from_db_clicked(self):
         """
@@ -2704,6 +2723,8 @@ class ToolMilling(Geometry, AppTool):
         # if there is no tool left in the Tools Table, enable the parameters appGUI
         if self.ui.tools_table_mill_geo.rowCount() != 0:
             self.ui.param_frame.setDisabled(False)
+
+        self._sync_toolchange_with_tool_count()
 
     def on_tool_edit(self, current_item):
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
@@ -2823,6 +2844,7 @@ class ToolMilling(Geometry, AppTool):
         self.ui_connect()
         self.build_ui_sig.emit()
         self.app.inform.emit('[success] %s' % _("Tool was copied in Tool Table."))
+        self._sync_toolchange_with_tool_count()
 
     def on_tool_delete(self, all_tools=None):
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
