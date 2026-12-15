@@ -19,6 +19,11 @@ class WindowsTitleBarFilter(QtCore.QAbstractNativeEventFilter):
         import ctypes
         from ctypes import wintypes
 
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT),
+                        ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+
+        self.monitor_info_type = MONITORINFO
         self.title_bar = title_bar
         self.handle = 0
         self.maximize_pressed = False
@@ -32,6 +37,12 @@ class WindowsTitleBarFilter(QtCore.QAbstractNativeEventFilter):
         self.user32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         self.user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                             ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        self.user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+        self.user32.MonitorFromRect.restype = wintypes.HANDLE
+        self.user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        self.user32.GetMonitorInfoW.restype = wintypes.BOOL
+        self.user32.EqualRect.argtypes = [ctypes.POINTER(wintypes.RECT), ctypes.POINTER(wintypes.RECT)]
+        self.user32.EqualRect.restype = wintypes.BOOL
 
     def set_handle(self, handle):
         if self.handle == handle:
@@ -73,6 +84,14 @@ class WindowsTitleBarFilter(QtCore.QAbstractNativeEventFilter):
                 border = self.user32.GetSystemMetricsForDpi(33, dpi) + self.user32.GetSystemMetricsForDpi(92, dpi)
                 # Keep the maximized resize border outside the work area.
                 rect.top = top + border
+                monitor = self.user32.MonitorFromRect(ctypes.byref(rect), 0)  # MONITOR_DEFAULTTONULL
+                if monitor:
+                    info = self.monitor_info_type()
+                    info.cbSize = ctypes.sizeof(info)
+                    if (self.user32.GetMonitorInfoW(monitor, ctypes.byref(info)) and
+                            self.user32.EqualRect(ctypes.byref(rect), ctypes.byref(info.rcMonitor))):
+                        # Qt treats an exact monitor-sized client as fullscreen, hiding the titlebar.
+                        rect.bottom -= 1
             return True, 0
         button = self.title_bar.maximize_button
         if msg.message in (0x0215, 0x001f):  # WM_CAPTURECHANGED / WM_CANCELMODE

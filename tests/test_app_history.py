@@ -809,6 +809,41 @@ class TestEscapeLeavesFullScreen(unittest.TestCase):
         self.assertTrue(self.toolbar.isVisible())
 
 
+class TestAutoHideMaximize(unittest.TestCase):
+    def test_native_maximize_does_not_enter_full_screen(self):
+        import sys
+        if sys.platform != 'win32':
+            self.skipTest('Windows native maximization')
+        from appGUI.TitleBar import TitleBar
+
+        qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        if qapp.platformName() != 'windows':
+            self.skipTest('Requires the native Windows Qt platform')
+
+        class Window(QtWidgets.QMainWindow):
+            nativeEvent = MainGUI.nativeEvent
+
+        window = Window()
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.close)
+        window.app = MagicMock()
+        window.menufilesaveproject = QtGui.QAction(window)
+        window.resize(950, 620)
+        window.title_bar = TitleBar(window, QtWidgets.QMenuBar(window), QtGui.QAction(window))
+        window.setMenuWidget(window.title_bar)
+        # The test harness hides windows at Polish; this test needs a real native maximize.
+        window.ensurePolished()
+        window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen, False)
+        window.winId()
+        window.showMaximized()
+        qapp.processEvents()
+        self.assertTrue(window.isMaximized())
+        self.assertFalse(window.isFullScreen(),
+                         f'Native maximize became fullscreen: state={window.windowState()}, '
+                         f'client={window.geometry()}, monitor={window.screen().geometry()}')
+        self.assertTrue(window.title_bar.close_button.isVisible())
+
+
 class TestViewKeys(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
