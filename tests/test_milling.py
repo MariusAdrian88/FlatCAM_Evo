@@ -391,7 +391,8 @@ def test_no_detour_around_a_permanent_forbid_area_stops_the_job_with_the_area_na
 
 HOLES_1, HOLES_2 = [(0.0, 0.0), (10.0, 0.0)], [(20.0, 0.0)]
 
-def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=None, settings=None, areas=()):
+def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=None, settings=None, areas=(),
+                   slots=None):
     """paint_excellon_cncjpb() of the real Milling code on an Excellon with 1 tool for each hole size (tool 1: the
     holes HOLES_1; tool 2: HOLES_2). Returns (app, milling, jobs, result, seed_calls)."""
     from shapely.geometry import Point
@@ -406,13 +407,15 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
                                     travel_coordinates=lambda **kw: [(None, kw['end_point'])])
     app.regFK, app.ui, app.inform_no_echo = Mock(), Mock(), Mock()
     tools = {}
+    slots = slots or {}
     for uid, (dia, holes) in enumerate(zip(sizes, (HOLES_1, HOLES_2)), 1):
         data = dict(tool_data(app, uid, 'default'), tools_mill_milling_type='drills',
                     tools_mill_milling_dia=mill_dia * factor, tools_mill_milling_overlap=10.0,
                     tools_mill_milling_connect=False, tools_mill_cutz=-factor)
         data.update(settings or {})
         tools[uid] = {'tooldia': dia * factor, 'drills': [Point(x * factor, y * factor) for x, y in holes],
-                      'slots': [], 'data': data}
+                      'slots': [tuple((x * factor, y * factor) for x, y in slot) for slot in slots.get(uid, [])],
+                      'data': data}
     target = SimpleNamespace(kind='excellon', tools=tools, obj_options={'name': 'holes', 'xmin': 0, 'ymin': 0, 'xmax': 20, 'ymax': 0})
     jobs, seed_calls = [], []
 
@@ -1393,6 +1396,32 @@ def test_excellon_pocket_spiral_order_survives_cnc_job_preparation(multidepth, d
         assert radii[0] < 0.2
         assert radii[-1] == pytest.approx(ring_radius, abs=1e-3)
         assert all(b >= a - 1e-3 for a, b in zip(radii, radii[1:]))
+
+
+def test_excellon_pocket_slot_only_job_keeps_legacy_multi_depth_direction():
+    app, __, jobs, result, seed_calls = excellon_paint(
+        sizes=(2.0,), slots={1: [((0.0, 0.0), (1.0, 0.0))]},
+        settings=dict(tools_mill_milling_method='pocket', tools_mill_milling_type='slots',
+                      tools_mill_milling_connect=True, tools_mill_milling_overlap=10.0,
+                      tools_mill_multidepth=True, tools_mill_depthperpass=0.4, tools_mill_cutz=-1.0))
+    assert result is None and len(jobs) == 1 and seed_calls
+    job = jobs[0]
+    path, = job.tools[1]['solid_geometry']
+    assert isinstance(path, LineString) and not path.is_closed
+    gcode = job.tools[1]['gcode']
+    lines = gcode.splitlines()
+    plunge_rows = [index for index, line in enumerate(lines) if re.match(r'^G0?1 Z-\d+\.\d+$', line)]
+    assert [lines[index] for index in plunge_rows] == ['G01 Z-0.4000', 'G01 Z-0.8000', 'G01 Z-1.0000']
+    # a slot-only pocket tool has no spiral: open paths keep the alternating multi-depth cut with no lift and return
+    for start, stop in zip(plunge_rows, plunge_rows[1:]):
+        assert not any(line.startswith('G00') for line in lines[start + 1:stop])
+    sections = []
+    for index, start in enumerate(plunge_rows):
+        stop = plunge_rows[index + 1] if index + 1 < len(plunge_rows) else len(lines)
+        sections.append([(float(x), float(y)) for x, y in re.findall(
+            r'^G0?1 X(-?[\d.]+) Y(-?[\d.]+)', '\n'.join(lines[start + 1:stop]), re.MULTILINE)])
+    assert sections[0] and sections[0] == sections[2]
+    assert sections[1][-1] != sections[0][-1]
 
 
 # ==============================================================================================================

@@ -200,7 +200,8 @@ def _excellon_spiral_paths(record, overlap):
     S = mill_dia * (1 - overlap) is the radial advance per revolution and R the compensated radius:
     r(theta) = S * theta / (2 * pi) from the center to theta = 2 * pi * R / S (the exact terminal point), then one
     full turn at R in the same direction, sampled at the record's circle resolution. One continuous LineString
-    keeps the spiral in one piece downstream (start-coordinate grouping and orientation cannot split or reverse it).
+    keeps the spiral in one piece downstream (start-coordinate grouping cannot split it); the pocket job's
+    keep-direction flag stops the optimizer from entering it at the outer end and reversing it.
     """
     mill_dia = record['mill_dia']
     radius = record['compensated_radius']
