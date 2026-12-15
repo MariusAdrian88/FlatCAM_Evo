@@ -2341,6 +2341,10 @@ class App(QtCore.QObject):
         self.punch_tool = ToolPunchGerber(self)
         self.punch_tool.install(icon=QtGui.QIcon(self.resource_location + '/punch32.png'), pos=self.ui.menu_plugins)
 
+        self.teardrops_tool = ToolTeardrops(self)
+        self.teardrops_tool.install(icon=QtGui.QIcon(self.resource_location + '/teardrop64.png'),
+                                    pos=self.ui.menu_plugins)
+
         self.invert_tool = ToolInvertGerber(self)
         self.invert_tool.install(icon=QtGui.QIcon(self.resource_location + '/invert32.png'), pos=self.ui.menu_plugins)
 
@@ -2425,6 +2429,7 @@ class App(QtCore.QObject):
             self.extract_tool,
             self.align_objects_tool,
             self.punch_tool,
+            self.teardrops_tool,
             self.invert_tool,
             self.markers_tool,
             self.etch_tool

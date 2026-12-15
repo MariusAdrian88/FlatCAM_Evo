@@ -54,6 +54,7 @@ from appPlugins.ToolMilledCheck import ToolMilledCheck
 
 from appPlugins.ToolTransform import ToolTransform
 from appPlugins.ToolPunchGerber import ToolPunchGerber
+from appPlugins.ToolTeardrops.Teardrops import ToolTeardrops
 
 from appPlugins.ToolInvertGerber import ToolInvertGerber
 from appPlugins.ToolMarkers import ToolMarkers
