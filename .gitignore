@@ -17,6 +17,7 @@ nul
 /.claude/
 /.planning/
 /.worktrees/
+/.superpowers/
 
 # Git worktrees
 .worktrees/
