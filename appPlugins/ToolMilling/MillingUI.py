@@ -484,41 +484,6 @@ class MillingUI:
         param_grid.addWidget(self.offset_label, 6, 0)
         param_grid.addWidget(self.offset_entry, 6, 1)
 
-        # Overlap
-        self.ovlabel = FCLabel('%s:' % _('Overlap'))
-        self.ovlabel.setToolTip(
-            _("How much (percentage) of the tool width to overlap each tool pass.\n"
-              "Adjust the value starting with lower values\n"
-              "and increasing it if areas that should be processed are still \n"
-              "not processed.\n"
-              "Lower values = faster processing, faster execution on CNC.\n"
-              "Higher values = slow processing and slow execution on CNC\n"
-              "due of too many paths.")
-        )
-        self.overlap_entry = FCDoubleSpinner(callback=self.confirmation_message, suffix='%')
-        self.overlap_entry.set_precision(3)
-        self.overlap_entry.setWrapping(True)
-        self.overlap_entry.setRange(0.0000, 99.9999)
-        self.overlap_entry.setSingleStep(0.1)
-        self.overlap_entry.setObjectName('milling_overlap')
-
-        param_grid.addWidget(self.ovlabel, 8, 0)
-        param_grid.addWidget(self.overlap_entry, 8, 1)
-
-        # Connect lines
-        self.connect_cb = FCCheckBox('%s' % _("Connect"))
-        self.connect_cb.setObjectName('milling_connect')
-        self.connect_cb.setToolTip(
-            _("Draw lines between resulting\n"
-              "segments to minimize tool lifts.")
-        )
-
-        param_grid.addWidget(self.connect_cb, 10, 0, 1, 2)
-
-        self.ovlabel.hide()
-        self.overlap_entry.hide()
-        self.connect_cb.hide()
-
         self.offset_separator_line = QtWidgets.QFrame()
         self.offset_separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         self.offset_separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
@@ -687,6 +652,46 @@ class MillingUI:
         param_grid.addWidget(self.cutzlabel, 30, 0)
         param_grid.addWidget(self.cutz_entry, 30, 1)
 
+        # Cut Method
+        self.cut_method_label = FCLabel('%s:' % _('Cut Method'))
+        self.cut_method_label.setToolTip(
+            _("Contour cuts the perimeter. Pocket clears the entire interior. Helical cuts the perimeter while "
+              "continuously descending.")
+        )
+
+        self.cut_method_combo = FCChoiceComboBox(
+            [
+                {'label': _('Contour'), 'value': 'contour'},
+                {'label': _('Pocket'), 'value': 'pocket'},
+                {'label': _('Helical'), 'value': 'helical'}
+            ])
+        self.cut_method_combo.setObjectName("mill_milling_method")
+
+        param_grid.addWidget(self.cut_method_label, 32, 0)
+        param_grid.addWidget(self.cut_method_combo, 32, 1)
+
+        # Method specific parameters
+        self.cut_method_frame = FCFrame()
+        param_grid.addWidget(self.cut_method_frame, 33, 0, 1, 2)
+
+        cut_method_grid = GLay(v_spacing=5, h_spacing=3)
+        self.cut_method_frame.setLayout(cut_method_grid)
+
+        # Overlap
+        self.ovlabel = FCLabel('%s:' % _('Overlap'))
+        self.ovlabel.setToolTip(
+            _("Percentage of the milling tool diameter shared by successive passes.")
+        )
+        self.overlap_entry = FCDoubleSpinner(callback=self.confirmation_message, suffix='%')
+        self.overlap_entry.set_precision(3)
+        self.overlap_entry.setWrapping(True)
+        self.overlap_entry.setRange(0.0000, 99.9999)
+        self.overlap_entry.setSingleStep(0.1)
+        self.overlap_entry.setObjectName('milling_overlap')
+
+        cut_method_grid.addWidget(self.ovlabel, 0, 0)
+        cut_method_grid.addWidget(self.overlap_entry, 0, 1)
+
         # Multi-Depth
         self.mpass_cb = FCCheckBox('%s:' % _("Multi-Depth"))
         self.mpass_cb.setToolTip(
@@ -709,8 +714,30 @@ class MillingUI:
 
         self.mis_mpass_geo = OptionalInputSection(self.mpass_cb, [self.maxdepth_entry])
 
-        param_grid.addWidget(self.mpass_cb, 32, 0)
-        param_grid.addWidget(self.maxdepth_entry, 32, 1)
+        cut_method_grid.addWidget(self.mpass_cb, 1, 0)
+        cut_method_grid.addWidget(self.maxdepth_entry, 1, 1)
+
+        # Advance
+        self.advance_label = FCLabel('%s:' % _('Advance'))
+        self.advance_label.setToolTip(
+            _("Vertical distance travelled per complete revolution or slot perimeter traversal.")
+        )
+
+        self.advance_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.advance_entry.set_precision(self.decimals)
+        self.advance_entry.set_range(0.0000, 10000.0000)
+        self.advance_entry.setSingleStep(0.1)
+        self.advance_entry.setObjectName("mill_milling_advance")
+
+        cut_method_grid.addWidget(self.advance_label, 2, 0)
+        cut_method_grid.addWidget(self.advance_entry, 2, 1)
+
+        self.cut_method_label.hide()
+        self.cut_method_combo.hide()
+        self.ovlabel.hide()
+        self.overlap_entry.hide()
+        self.advance_label.hide()
+        self.advance_entry.hide()
 
         # Travel Z (z_move)
         self.travelzlabel = FCLabel('%s:' % _('Travel Z'))

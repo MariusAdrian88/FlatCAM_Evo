@@ -702,7 +702,8 @@ class ToolMilling(Geometry, AppTool):
             "tools_mill_milling_type": self.ui.milling_type_radio,
             "tools_mill_milling_dia": self.ui.mill_dia_entry,
             "tools_mill_milling_overlap": self.ui.overlap_entry,
-            "tools_mill_milling_connect": self.ui.connect_cb,
+            "tools_mill_milling_method": self.ui.cut_method_combo,
+            "tools_mill_milling_advance": self.ui.advance_entry,
 
             # Geometry properties
             # "tools_mill_tooldia": self.ui.addtool_entry,
@@ -765,7 +766,8 @@ class ToolMilling(Geometry, AppTool):
             "milling_type":     "tools_mill_milling_type",
             "milling_dia":      "tools_mill_milling_dia",
             "milling_overlap": "tools_mill_milling_overlap",
-            "milling_connect": "tools_mill_milling_connect",
+            "mill_milling_method": "tools_mill_milling_method",
+            "mill_milling_advance": "tools_mill_milling_advance",
 
             "mill_offset_type": "tools_mill_offset_type",
             "mill_offset":      "tools_mill_offset_value",
@@ -1451,9 +1453,12 @@ class ToolMilling(Geometry, AppTool):
             self.ui.mill_dia_label.show()
             self.ui.mill_dia_entry.show()
 
+            self.ui.cut_method_label.show()
+            self.ui.cut_method_combo.show()
             self.ui.ovlabel.show()
             self.ui.overlap_entry.show()
-            self.ui.connect_cb.show()
+            self.ui.advance_label.show()
+            self.ui.advance_entry.show()
 
             self.ui.extracut_cb.hide()
             self.ui.e_cut_entry.hide()
@@ -1484,9 +1489,12 @@ class ToolMilling(Geometry, AppTool):
             self.ui.mill_dia_label.hide()
             self.ui.mill_dia_entry.hide()
 
+            self.ui.cut_method_label.hide()
+            self.ui.cut_method_combo.hide()
             self.ui.ovlabel.hide()
             self.ui.overlap_entry.hide()
-            self.ui.connect_cb.hide()
+            self.ui.advance_label.hide()
+            self.ui.advance_entry.hide()
 
             self.ui.frxylabel.show()
             self.ui.xyfeedrate_entry.show()
