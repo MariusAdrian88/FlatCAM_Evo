@@ -177,8 +177,10 @@ def clear_excellon_polygon(polygon, mill_dia, overlap, connect, circle_steps, cl
 
 def _excellon_perimeter_paths(record):
     """Closed compensated perimeter of one feature: a circle ring for a drill, a capsule for a slot."""
+    # a cutter as large as or larger than the feature has no orbit to cut, whatever the offset
+    if record['mill_dia'] >= record['feature_dia'] - ALMOST_ZERO:
+        return []
     radius = record['compensated_radius']
-    # an equal-size cutter has no orbit to cut, and an oversized one has nothing to cut
     if radius <= ALMOST_ZERO:
         return []
     from camlib import circle_quad_segs

@@ -914,17 +914,27 @@ def test_excellon_contour_job_keeps_each_tools_own_rings():
 def test_excellon_contour_handles_equal_oversized_and_empty_features():
     from appPlugins.ToolMilling import MillingGen
 
-    def tool(drills=(), slots=(), dia=1.0, mill=0.5):
+    def tool(drills=(), slots=(), dia=1.0, mill=0.5, offset_type=0, offset_value=0.1):
         return dict(tooldia=dia, drills=list(drills), slots=list(slots), data=dict(
             tools_mill_milling_type='both', tools_mill_milling_dia=mill,
-            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_offset_type=offset_type, tools_mill_offset_value=offset_value,
             tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False))
+
+    harness = MillingHarness_milling_lifecycle()
+    harness.app = SimpleNamespace(abort_flag=False, log=SimpleNamespace(debug=lambda *_: None),
+                                  proc_container=SimpleNamespace(update_view_text=lambda *_: None))
+    harness.clear_polygon_seed = Geometry.clear_polygon_seed.__get__(harness)
+
+    def paths(record, method):
+        return MillingGen.mill_feature_paths(
+            record, method, overlap=0.2, connect=False,
+            clear_polygon_seed=harness.clear_polygon_seed)['paths']
 
     equal = MillingGen.excellon_feature_records(
         tool([Point(0, 0)], [((2, 0), (3, 0))], dia=1.0, mill=1.0), 1.0, 32)
     assert [r['compensated_radius'] for r in equal] == [0.0, 0.0]
     for method in ('contour', 'helical'):
-        assert [MillingGen.mill_feature_paths(r, method)['paths'] for r in equal] == [[], []]
+        assert [paths(r, method) for r in equal] == [[], []]
         with pytest.raises(ValueError):
             MillingGen.mill_feature_paths(equal[0], 'spiral')
 
@@ -932,15 +942,24 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
         tool([Point(0, 0)], [((2, 0), (3, 0))], dia=0.4, mill=0.5), 0.5, 32)
     assert all(r['compensated_radius'] < 0 for r in oversized)
     for method in ('contour', 'helical'):
-        assert all(not MillingGen.mill_feature_paths(r, method)['paths'] for r in oversized)
+        assert all(not paths(r, method) for r in oversized)
+
+    # an outward or positive custom offset makes the compensated radius positive: contour/helical must still
+    # reject a cutter as large as or larger than the feature, while pocket keeps its legacy clearing
+    for dia, mill, offset_type in ((1.0, 1.0, 2), (0.4, 0.5, 2), (0.4, 0.5, 3), (1.0, 1.0, 3)):
+        records = MillingGen.excellon_feature_records(
+            tool([Point(0, 0)], [((2, 0), (3, 0))], dia=dia, mill=mill,
+                 offset_type=offset_type, offset_value=0.25), mill, 32)
+        assert len(records) == 2 and all(r['compensated_radius'] > 0 for r in records)
+        for record in records:
+            for method in ('contour', 'helical'):
+                assert not paths(record, method)
+            assert paths(record, 'pocket')
 
     assert MillingGen.excellon_feature_records(tool(), 0.5, 32) == []
-    empty = MillingHarness_milling_lifecycle()
-    empty.app = SimpleNamespace(abort_flag=False, log=SimpleNamespace(debug=lambda *_: None),
-                                proc_container=SimpleNamespace(update_view_text=lambda *_: None))
     record = tool()
     record['data']['tools_mill_milling_method'] = 'contour'
-    assert not empty._paint_excellon_tool_geometry(record, 32)
+    assert not harness._paint_excellon_tool_geometry(record, 32)
 
 
 # ==============================================================================================================
