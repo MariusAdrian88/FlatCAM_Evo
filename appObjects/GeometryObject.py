@@ -475,8 +475,13 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
 
     @QtCore.pyqtSlot(str)
     def _source_option_changed(self, key):
-        if key == 'name':
+        if key == 'name' and not self.deleted:
             self.get_source_name()
+
+    def delete(self):
+        # The source outlives this object: drop the link, or its rename runs the slot on a deleted object (#105).
+        self.record_source(None)
+        FlatCAMObj.delete(self)
 
     def get_source_object(self):
         """The live source object, if it still exists and is still in the project; else None."""

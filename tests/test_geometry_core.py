@@ -1425,3 +1425,18 @@ def test_geometry_provenance_does_not_keep_the_source_alive():
     del child
     gc.collect()
     assert child_ref() is None
+
+
+def test_deleted_geometry_ignores_a_name_change_of_its_source():
+    # Issue #105: the save of a project raised AttributeError in a deleted Geometry
+    from unittest.mock import patch
+    from tests.helpers_objects import make_app
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        app = make_app()
+        source = GeometryObject('Copper', app)
+        child = GeometryObject('Iso', app)
+    app.collection.get_list = lambda: [source]
+    child.record_source(source)
+    child.delete()
+    source.optionChanged.emit('name')

@@ -27,6 +27,9 @@ Gerber Editor:
 Title bar:
 - fixed: on Windows a maximized window that fills the whole monitor no longer goes into full screen and hides the title bar
 
+Geometry objects:
+- fixed: a deleted Geometry object no longer raises AttributeError when its source object changes its name, e.g. on a project save (issue #105)
+
 11.12.2026
 
 Release and dependencies:
