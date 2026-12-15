@@ -3079,6 +3079,10 @@ class ToolMilling(Geometry, AppTool):
             data = deepcopy(source['data'])
             data['tools_mill_tooldia'] = mill_dia
             data['seg_x'], data['seg_y'] = seg_x, seg_y
+            method = data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
+            if method == 'pocket':
+                # the spiral pocket keeps its outward direction: the optimizer must not enter it at the outer end
+                data['tools_mill_keep_direction'] = True
             new_obj.tools[uid] = {'tooldia': mill_dia, 'data': data, 'solid_geometry': []}
 
         context = self._capture_cnc_job_context(new_obj, outname, new_obj.tools, None, None, toolchange, True, from_tcl)

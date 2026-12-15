@@ -1,5 +1,7 @@
 """Explicit-data geometry and tool calculations for Milling."""
 
+import math
+
 from shapely import LineString, Point, box
 
 
@@ -192,11 +194,63 @@ def _excellon_perimeter_paths(record):
     return [geometry.exterior]
 
 
+def _excellon_spiral_paths(record, overlap):
+    """Continuous outward Archimedean spiral of a circular hole, then one finishing perimeter turn.
+
+    S = mill_dia * (1 - overlap) is the radial advance per revolution and R the compensated radius:
+    r(theta) = S * theta / (2 * pi) from the center to theta = 2 * pi * R / S (the exact terminal point), then one
+    full turn at R in the same direction, sampled at the record's circle resolution. One continuous LineString
+    keeps the spiral in one piece downstream (start-coordinate grouping and orientation cannot split or reverse it).
+    """
+    mill_dia = record['mill_dia']
+    radius = record['compensated_radius']
+    if mill_dia <= ALMOST_ZERO or radius <= ALMOST_ZERO or not math.isfinite(overlap):
+        return []
+    overlap = min(max(float(overlap), 0.0), 1.0)
+    advance = mill_dia * (1.0 - overlap)
+    if advance <= ALMOST_ZERO:
+        return []
+    from camlib import circle_quad_segs
+    segments = 4 * circle_quad_segs(record['circle_steps'])
+    step = 2.0 * math.pi / segments
+    theta_end = 2.0 * math.pi * radius / advance
+    center_x, center_y = record['center'].x, record['center'].y
+
+    def point(r, theta):
+        return (center_x + r * math.cos(theta), center_y + r * math.sin(theta))
+
+    coords = [(center_x, center_y)]
+    grid_steps = int(math.floor(theta_end / step + 1e-9))
+    last_sample = grid_steps if grid_steps * step < theta_end - 1e-9 else grid_steps - 1
+    for k in range(1, last_sample + 1):
+        theta = k * step
+        coords.append(point(advance * theta / (2.0 * math.pi), theta))
+    # the exact terminal point instead of overshooting and clipping
+    terminal = point(radius, math.fmod(theta_end, 2.0 * math.pi))
+    coords.append(terminal)
+    # one complete perimeter turn from the terminal point, its vertices on the circle grid of the pocket polygon
+    for k in range(grid_steps + 1, grid_steps + segments + 1):
+        coords.append(point(radius, (k % segments) * step))
+    coords.append(terminal)
+    scale = max(1.0, radius, abs(center_x), abs(center_y))
+    tolerance = 1e-12 * scale
+    clean = [coords[0]]
+    for coordinate in coords[1:]:
+        if math.hypot(coordinate[0] - clean[-1][0], coordinate[1] - clean[-1][1]) > tolerance:
+            clean.append(coordinate)
+    # the path ends on the exact terminal point: no near-duplicate left by the circle grid
+    if math.hypot(terminal[0] - clean[-1][0], terminal[1] - clean[-1][1]) <= tolerance:
+        clean[-1] = terminal
+    else:
+        clean.append(terminal)
+    return [LineString(clean)]
+
+
 def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_polygon_seed=None):
     """Dispatch one feature to the selected cut method.
 
     contour: the closed compensated perimeter; helical: the same ordered perimeter, tagged with 'helical': True
-    for the variable-Z generation; pocket: the existing clearing of the buffered feature polygon.
+    for the variable-Z generation; pocket: the spiral of a circular hole, or the existing clearing of a slot.
     Returns {'method', 'kind', 'helical', 'paths'}: the flat list of the Shapely paths of the feature.
     """
     if method in ('contour', 'helical'):
@@ -204,10 +258,13 @@ def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_poly
     elif method == 'pocket':
         if clear_polygon_seed is None:
             raise ValueError('pocket clearing needs clear_polygon_seed')
-        geo_res = clear_excellon_polygon(
-            record['polygon'], record['mill_dia'], overlap, connect,
-            record['circle_steps'], clear_polygon_seed)
-        paths = geo_res.get_objects() if geo_res else []
+        if record['kind'] == 'drill':
+            paths = _excellon_spiral_paths(record, overlap)
+        else:
+            geo_res = clear_excellon_polygon(
+                record['polygon'], record['mill_dia'], overlap, connect,
+                record['circle_steps'], clear_polygon_seed)
+            paths = geo_res.get_objects() if geo_res else []
     else:
         raise ValueError("Unknown milling method '%s'" % str(method))
     return {'method': method, 'kind': record['kind'], 'helical': method == 'helical',

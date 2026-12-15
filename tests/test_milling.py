@@ -573,20 +573,32 @@ def test_milling_excellon_extracted_paint_matches_per_feature_reference(mill_typ
         tools_mill_milling_overlap=20, tools_mill_milling_connect=False,
         tools_mill_offset_type=offset_type, tools_mill_offset_value=0.1))
     offset = (0, -0.25, 0.25, 0.1)[offset_type]
-    polygons = []
-    if mill_type in ('drills', 'both'):
-        polygons.extend(point.buffer(1 + offset, 8) for point in record['drills'])
+    # slots keep the existing clearing
+    expected_slots = []
     if mill_type in ('slots', 'both'):
-        polygons.extend(LineString(slot).buffer(1 + offset, 8) for slot in record['slots'])
-    expected = []
-    for polygon in polygons:
-        storage = tool.clear_polygon_seed(polygon, seedpoint=polygon.centroid, tooldia=0.5,
-            overlap=0.2, steps_per_circle=32, connect=False, contour=True, prog_plot=False)
-        if storage:
-            expected.extend(g for g in storage.get_objects() if g and not g.is_empty)
+        for slot in record['slots']:
+            polygon = LineString(slot).buffer(1 + offset, 8)
+            storage = tool.clear_polygon_seed(polygon, seedpoint=polygon.centroid, tooldia=0.5,
+                overlap=0.2, steps_per_circle=32, connect=False, contour=True, prog_plot=False)
+            if storage:
+                expected_slots.extend(g for g in storage.get_objects() if g and not g.is_empty)
     actual = tool._paint_excellon_tool_geometry(record, 32)
-    assert len(actual) == len(expected)
-    assert [g.wkb for g in actual] == [g.wkb for g in expected]
+    # circular holes are now one continuous spiral pocket: from the center outward, covering the offset hole
+    drill_paths = actual[:len(record['drills'])]
+    assert len(drill_paths) == 2
+    pocket_radius = 1 + offset
+    cutter_radius = record['data']['tools_mill_milling_dia'] / 2
+    for path in drill_paths:
+        assert isinstance(path, LineString) and not path.is_closed
+        coords = list(path.coords)
+        assert coords[0] == pytest.approx((0, 0), abs=0.0)
+        assert all(a != b for a, b in zip(coords, coords[1:]))
+        radii = [math.hypot(x, y) for x, y in coords]
+        assert max(radii) == pytest.approx(pocket_radius - cutter_radius)
+        sweep = path.buffer(cutter_radius, quad_segs=64)
+        assert Point(0, 0).buffer(pocket_radius, 8).difference(sweep).area <= 1e-5
+    assert [path.wkb for path in drill_paths] == [drill_paths[0].wkb] * 2
+    assert [g.wkb for g in actual[len(drill_paths):]] == [g.wkb for g in expected_slots]
     assert progress[-1] == ' 100%'
 
 @pytest.mark.parametrize('offset_type,expected', [(1, -0.4), (2, 0.4)])
@@ -1169,6 +1181,218 @@ def test_excellon_contour_ignores_overlap_and_advance():
 
     reference_job = job(0.0, 0.0)
     assert job(50.0, 1.0) == reference_job
+
+
+def _pocket_spiral_path(tool, overlap=0.5, steps=64):
+    from appPlugins.ToolMilling import MillingGen
+
+    def clear_polygon_seed(*args, **kwargs):
+        raise AssertionError('circular pocket must not use the legacy clearing')
+
+    records = MillingGen.excellon_feature_records(tool, tool['data']['tools_mill_milling_dia'], steps)
+    assert len(records) == 1
+    result = MillingGen.mill_feature_paths(records[0], 'pocket', overlap=overlap, connect=False,
+                                           clear_polygon_seed=clear_polygon_seed)
+    return records[0], result['paths']
+
+
+def _pocket_spiral_sweep(path, record):
+    return path.buffer(record['mill_dia'] / 2.0, quad_segs=64)
+
+
+def _pocket_spiral_tool(feature_dia=10.0, mill_dia=2.0, drills=((0.0, 0.0),), overlay=None):
+    data = dict(tools_mill_milling_type='drills', tools_mill_milling_dia=mill_dia,
+                tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+                tools_mill_milling_overlap=50.0, tools_mill_milling_connect=False)
+    data.update(overlay or {})
+    return dict(tooldia=feature_dia, drills=[Point(x, y) for x, y in drills], slots=[], data=data)
+
+
+def test_excellon_pocket_spiral_acceptance_case():
+    from camlib import circle_quad_segs
+
+    record, paths = _pocket_spiral_path(_pocket_spiral_tool(10.0, 2.0), overlap=0.5, steps=64)
+    assert record['compensated_radius'] == pytest.approx(4.0)
+    assert len(paths) == 1
+    path = paths[0]
+    assert isinstance(path, LineString) and not path.is_closed
+    coords = list(path.coords)
+    assert all(a != b for a, b in zip(coords, coords[1:]))
+    radii = [math.hypot(x, y) for x, y in coords]
+    assert radii[0] == 0.0
+    assert max(radii) == pytest.approx(4.0, abs=1e-12)
+    # S = D * (1 - O) = 1.0 and R = 4.0: 4 spiral turns, then 1 finishing turn at the circle resolution
+    n = 4 * circle_quad_segs(64)
+    terminal_index = next(i for i, r in enumerate(radii) if abs(r - 4.0) < 1e-12)
+    assert terminal_index == 4 * n
+    assert len(coords) - 1 - terminal_index == n
+    terminal = coords[terminal_index]
+    assert terminal == pytest.approx((4.0, 0.0), abs=1e-9)
+    assert coords[-1] == terminal
+    # one radial advance per revolution
+    for i in range(1, terminal_index - n + 1, 17):
+        assert radii[i + n] - radii[i] == pytest.approx(1.0)
+    # the whole path keeps the same turning direction
+    angles = [math.atan2(y, x) for x, y in coords[1:]]
+    assert all(0.0 < (b - a) % (2 * math.pi) < math.pi for a, b in zip(angles, angles[1:]))
+
+
+def test_excellon_pocket_spiral_starts_at_center_and_closes_the_outer_boundary():
+    offsets = (('tools_mill_offset_type', 0, 0.0), ('tools_mill_offset_type', 2, 1.0))
+    for key, offset_type, offset in offsets:
+        tool = _pocket_spiral_tool(10.0, 2.0, drills=((3.0, -2.0),), overlay={key: offset_type})
+        record, paths = _pocket_spiral_path(tool, overlap=0.2, steps=32)
+        radius = 4.0 + offset
+        assert record['compensated_radius'] == pytest.approx(radius)
+        path, = paths
+        coords = list(path.coords)
+        assert coords[0] == pytest.approx((3.0, -2.0), abs=0.0)
+        radii = [math.hypot(x - 3.0, y + 2.0) for x, y in coords]
+        assert max(radii) <= radius + 1e-9
+        terminal_index = next(i for i, r in enumerate(radii) if abs(r - radius) < 1e-9)
+        assert radii[terminal_index] == pytest.approx(radius)
+        assert coords[-1] == coords[terminal_index]
+        assert all(r == pytest.approx(radius) for r in radii[terminal_index:])
+        # the finishing traversal sweeps a complete circle in the spiral's turning direction
+        angles = [math.atan2(y + 2.0, x - 3.0) for x, y in coords[terminal_index:]]
+        sweep = sum((b - a) % (2 * math.pi) for a, b in zip(angles, angles[1:]))
+        assert sweep == pytest.approx(2 * math.pi)
+        all_angles = [math.atan2(y + 2.0, x - 3.0) for x, y in coords[1:]]
+        assert all(0.0 < (b - a) % (2 * math.pi) < math.pi for a, b in zip(all_angles, all_angles[1:]))
+        assert all(a != b for a, b in zip(coords, coords[1:]))
+
+
+@pytest.mark.parametrize('feature_dia, mill_dia, overlap, steps', [
+    (3.2, 2.0, 0.5, 64),
+    (3.8, 2.0, 0.5, 32),
+    (1.8, 1.0, 0.0, 32),
+])
+def test_excellon_pocket_spiral_small_holes_requiring_less_than_one_turn(feature_dia, mill_dia, overlap, steps):
+    record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=overlap, steps=steps)
+    radius = record['compensated_radius']
+    advance = mill_dia * (1.0 - overlap)
+    assert 0.0 < radius < advance
+    path, = paths
+    assert isinstance(path, LineString) and not path.is_closed
+    coords = list(path.coords)
+    assert coords[0] == pytest.approx((0.0, 0.0), abs=0.0)
+    assert all(a != b for a, b in zip(coords, coords[1:]))
+    radii = [math.hypot(x, y) for x, y in coords]
+    assert max(radii) == pytest.approx(radius)
+    terminal_index = next(i for i, r in enumerate(radii) if abs(r - radius) < 1e-9)
+    assert coords[-1] == coords[terminal_index]
+    sweep = _pocket_spiral_sweep(path, record)
+    assert record['polygon'].difference(sweep).area <= 1e-5
+    # center, transition to the finishing pass and outer boundary are all within the cutter radius of the path
+    cutter_radius = record['mill_dia'] / 2.0
+    for x, y in [(0.0, 0.0), coords[terminal_index], *record['polygon'].exterior.coords[:-1]]:
+        assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
+
+
+def test_excellon_pocket_spiral_overlap_changes_radial_spacing():
+    from camlib import circle_quad_segs
+
+    n = 4 * circle_quad_segs(64)
+    lengths = []
+    for overlap in (0.0, 0.25, 0.5, 0.75):
+        record, paths = _pocket_spiral_path(_pocket_spiral_tool(10.0, 2.0), overlap=overlap, steps=64)
+        path, = paths
+        coords = list(path.coords)
+        radii = [math.hypot(x, y) for x, y in coords]
+        advance = 2.0 * (1.0 - overlap)
+        terminal_index = next(i for i, r in enumerate(radii) if abs(r - 4.0) < 1e-9)
+        turns = 4.0 / advance
+        assert terminal_index - 1 <= turns * n <= terminal_index
+        assert radii[1 + n] - radii[1] == pytest.approx(advance)
+        assert path.length > 0
+        lengths.append((overlap, path.length))
+    assert [overlap for overlap, __ in lengths] == [0.0, 0.25, 0.5, 0.75]
+    assert all(first[1] < second[1] for first, second in zip(lengths, lengths[1:]))
+
+
+@pytest.mark.parametrize('feature_dia, mill_dia, overlap, steps', [
+    (10.0, 2.0, 0.5, 64),
+    (10.0, 2.0, 0.2, 32),
+    (10.0, 2.0, 0.0, 32),
+    (6.0, 1.0, 0.0, 64),
+    (1.6, 1.0, 0.5, 32),
+])
+def test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket(feature_dia, mill_dia, overlap, steps):
+    record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=overlap, steps=steps)
+    path, = paths
+    radius = record['compensated_radius']
+    advance = mill_dia * (1.0 - overlap)
+    sweep = _pocket_spiral_sweep(path, record)
+    missing = record['polygon'].difference(sweep)
+    assert missing.area <= 1e-5
+    cutter_radius = mill_dia / 2.0
+    assert path.distance(Point(0.0, 0.0)) <= cutter_radius + 1e-6
+    # between successive turns
+    k = 0
+    while advance * (k + 0.5) < radius:
+        r = advance * (k + 0.5)
+        for angle in (0.37, 1.91, 3.73, 5.29):
+            point = Point(r * math.cos(angle), r * math.sin(angle))
+            if record['polygon'].buffer(1e-9).contains(point):
+                assert path.distance(point) <= cutter_radius + 1e-6
+        k += 1
+    # the transition to the finishing pass and the outer boundary
+    coords = list(path.coords)
+    terminal = next((x, y) for x, y in coords if math.hypot(x, y) >= radius - 1e-9)
+    assert path.distance(Point(*terminal)) <= cutter_radius + 1e-6
+    for x, y in record['polygon'].exterior.coords[:-1]:
+        assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
+
+
+@pytest.mark.parametrize('feature_dia, mill_dia, steps', [(10.0, 2.0, 32), (10.0, 2.0, 64), (6.0, 1.0, 64)])
+def test_excellon_pocket_spiral_zero_overlap_leaves_no_residual_islands(feature_dia, mill_dia, steps):
+    record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=0.0, steps=steps)
+    path, = paths
+    sweep = _pocket_spiral_sweep(path, record)
+    missing = record['polygon'].difference(sweep)
+    pieces = list(missing.geoms) if missing.geom_type == 'MultiPolygon' else ([missing] if not missing.is_empty else [])
+    # only discretization slivers within geometric tolerance remain
+    assert all(piece.area <= 1e-5 for piece in pieces)
+    assert all(max(max(piece.bounds[2] - piece.bounds[0], piece.bounds[3] - piece.bounds[1]), 0) <= 1e-3
+               for piece in pieces)
+
+
+@pytest.mark.parametrize('multidepth, depths', [
+    (False, ['-1.0000']),
+    (True, ['-0.4000', '-0.8000', '-1.0000']),
+])
+def test_excellon_pocket_spiral_order_survives_cnc_job_preparation(multidepth, depths):
+    app, __, jobs, result, seed_calls = excellon_paint(
+        sizes=(2.0,), settings=dict(tools_mill_milling_method='pocket',
+                                    tools_mill_milling_overlap=10.0,
+                                    tools_mill_multidepth=multidepth,
+                                    tools_mill_depthperpass=0.4, tools_mill_cutz=-1.0))
+    assert result is None and len(jobs) == 1 and not seed_calls
+    job = jobs[0]
+    ring_radius = (2.0 - 0.5) / 2.0
+    paths = job.tools[1]['solid_geometry']
+    assert len(paths) == 2
+    for path, (cx, cy) in zip(paths, HOLES_1):
+        assert isinstance(path, LineString) and not path.is_closed
+        coords = list(path.coords)
+        assert coords[0] == pytest.approx((cx, cy), abs=1e-6)
+        radii = [math.hypot(x - cx, y - cy) for x, y in coords]
+        assert all(b >= a - 1e-9 for a, b in zip(radii, radii[1:]))
+        assert max(radii) == pytest.approx(ring_radius, abs=1e-4)
+    gcode = job.tools[1]['gcode']
+    assert re.findall(r'^G0?1 Z(-\d+\.\d+)$', gcode, re.MULTILINE) == depths * 2
+    cuts = xy_cuts(gcode)
+    for cx, cy in HOLES_1:
+        hole = [(x, y) for x, y in cuts if (x < 5.0) == (cx < 5.0)]
+        assert hole and len(hole) % len(depths) == 0
+        per_depth = len(hole) // len(depths)
+        chunks = [hole[index:index + per_depth] for index in range(0, len(hole), per_depth)]
+        assert all(chunk == chunks[0] for chunk in chunks)
+        radii = [math.hypot(x - cx, y - cy) for x, y in chunks[0]]
+        # both holes start in their center and cut outward; the optimizer did not reverse the second spiral
+        assert radii[0] < 0.2
+        assert radii[-1] == pytest.approx(ring_radius, abs=1e-3)
+        assert all(b >= a - 1e-3 for a, b in zip(radii, radii[1:]))
 
 
 # ==============================================================================================================
