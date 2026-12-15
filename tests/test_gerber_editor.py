@@ -2287,6 +2287,37 @@ def pad_and_track_editor(track_width=0.4):
     return editor_for_gerber_editor_auto({10: {'type': 'C', 'size': 2, 'geometry': [pad, path]}}), pad, path
 
 
+def pad_track_and_pour_editor():
+    pad, path = flash_gerber_editor_auto(0), track_gerber_editor_auto([(0, 0), (10, 0)], width=0.4)
+    pour = region_gerber_editor_auto(box(1.05, 0.5, 3, 2))
+    editor = editor_for_gerber_editor_auto({
+        0: {'type': 'REG', 'size': 0, 'geometry': [pour]},
+        10: {'type': 'C', 'size': 2, 'geometry': [pad]},
+        11: {'type': 'C', 'size': 0.4, 'geometry': [path]},
+    })
+    editor.selected = [pad, path]
+    return editor, pad, path, pour
+
+
+def blocked_teardrop_editor(blocker):
+    pad, path = flash_gerber_editor_auto(0), track_gerber_editor_auto([(0, 0), (10, 0)], width=0.4)
+    pour = region_gerber_editor_auto(box(1.05, 0.5, 3, 2))
+    if blocker == 'trace':
+        neighbour = track_gerber_editor_auto([(1.1, -0.65), (3, -0.65)], width=0.2)
+        size = 0.2
+    else:
+        neighbour = flash_gerber_editor_auto(1.2, -0.65, diameter=0.5)
+        size = 0.5
+    editor = editor_for_gerber_editor_auto({
+        0: {'type': 'REG', 'size': 0, 'geometry': [pour]},
+        10: {'type': 'C', 'size': 2, 'geometry': [pad]},
+        11: {'type': 'C', 'size': 0.4, 'geometry': [path]},
+        12: {'type': 'C', 'size': size, 'geometry': [neighbour]},
+    })
+    editor.selected = [pad, path]
+    return editor
+
+
 def test_drawn_circle_and_rectangle_become_flashes_and_l_shape_is_skipped():
     circle = region_gerber_editor_auto(Point(0, 0).buffer(1, 64))
     rect = region_gerber_editor_auto(box(10, 0, 12, 1))
@@ -2325,6 +2356,111 @@ def test_teardrop_fills_the_neck_and_is_skipped_for_a_track_wider_than_the_pad()
     wide_before = snapshot_gerber_editor_auto(wide)
     assert auto_module.apply_teardrops(wide, 50, 80) == []
     assert snapshot_gerber_editor_auto(wide) == wide_before
+
+
+def test_teardrop_corrects_adjacent_pour_preserving_clearance_and_undoes_both_edits_in_one_step():
+    editor, pad, path, pour = pad_track_and_pour_editor()
+    before, keys = snapshot_gerber_editor_auto(editor), set(editor.storage_dict)
+    before_footprint = footprint(editor)
+    original_neck = next(part for part in before_footprint.geoms if part.covers(Point(0, 0)))
+    clearance = original_neck.distance(pour.geo['solid'])
+    assert clearance > 0
+    added = auto_module.apply_teardrops(editor, 50, 80)
+    assert len(added) == 1
+    assert is_stored(editor, added[0])
+    assert added[0].geo['solid'].intersection(pad.geo['solid']).area > 0
+    assert added[0].geo['solid'].intersection(path.geo['solid']).area > 0
+    after_footprint = footprint(editor)
+    assert after_footprint.geom_type == 'MultiPolygon'
+    assert len(after_footprint.geoms) == 2
+    neck = next(part for part in after_footprint.geoms if part.covers(Point(0, 0)))
+    remaining_pour = next(part for part in after_footprint.geoms if part.covers(Point(2, 1)))
+    assert neck.distance(remaining_pour) >= clearance - 1e-6
+    assert original_neck.difference(neck).area < 1e-8
+    assert remaining_pour.difference(pour.geo['solid']).area < 1e-8
+    assert before_footprint.difference(after_footprint).area > 1e-6
+    assert after_footprint.difference(before_footprint).area > 1e-6
+    after = snapshot_gerber_editor_auto(editor)
+    assert len(editor.history.undo_stack) == 1
+    assert editor.undo()
+    assert snapshot_gerber_editor_auto(editor) == before
+    assert set(editor.storage_dict) == keys
+    assert footprint(editor).symmetric_difference(before_footprint).area < 1e-8
+    assert editor.redo()
+    assert snapshot_gerber_editor_auto(editor) == after
+    assert footprint(editor).symmetric_difference(after_footprint).area < 1e-8
+
+
+@pytest.mark.parametrize('blocker', ['trace', 'pad'])
+def test_teardrop_rejects_an_unselected_neighbour_blocking_the_drop_without_changes(blocker):
+    editor = blocked_teardrop_editor(blocker)
+    before, keys = snapshot_gerber_editor_auto(editor), set(editor.storage_dict)
+    before_footprint = footprint(editor)
+    assert auto_module.apply_teardrops(editor, 50, 80) == []
+    assert snapshot_gerber_editor_auto(editor) == before
+    assert set(editor.storage_dict) == keys
+    assert footprint(editor).symmetric_difference(before_footprint).area < 1e-8
+    assert not editor.history.undo_stack
+
+
+def test_teardrop_skips_a_trace_contained_in_a_pad_whose_taper_would_protrude():
+    pad = flash_gerber_editor_auto(0)
+    path = track_gerber_editor_auto([(0, 0), (10, 0)], width=0.4)
+    clear = DrawToolShape({'clear': box(0.7, -1, 11, 1)})
+    editor = editor_for_gerber_editor_auto({
+        10: {'type': 'C', 'size': 2, 'geometry': [pad]},
+        11: {'type': 'C', 'size': 0.4, 'geometry': [path, clear]},
+    })
+    editor.selected = [pad, path]
+    before, keys = snapshot_gerber_editor_auto(editor), set(editor.storage_dict)
+    assert auto_module.apply_teardrops(editor, 50, 80) == []
+    assert snapshot_gerber_editor_auto(editor) == before
+    assert set(editor.storage_dict) == keys
+    assert not editor.history.undo_stack
+
+
+def test_curved_teardrop_generates_curved_copper_preserving_metadata_and_undo():
+    editor, pad, path = pad_and_track_editor()
+    path.geo['to'] = 'net1'
+    before, keys, before_footprint = snapshot_gerber_editor_auto(editor), set(editor.storage_dict), footprint(editor)
+    added = auto_module.apply_teardrops(editor, 50, 80, curved=True, curvature=50)
+    assert len(added) == 1
+    assert is_stored(editor, added[0])
+    drop = added[0].geo['solid']
+    assert isinstance(drop, Polygon) and drop.is_valid
+    assert drop.intersection(pad.geo['solid']).area > 0
+    assert drop.intersection(path.geo['solid']).area > 0
+    assert added[0].geo['to'] == 'net1'
+    assert footprint(editor).area > before_footprint.area + 0.05
+    linear_editor, _, _ = pad_and_track_editor()
+    linear = auto_module.apply_teardrops(linear_editor, 50, 80)
+    assert len(linear) == 1
+    assert drop.symmetric_difference(linear[0].geo['solid']).area > 1e-4
+    assert len(editor.history.undo_stack) == 1
+    assert editor.undo()
+    assert snapshot_gerber_editor_auto(editor) == before
+    assert set(editor.storage_dict) == keys
+    assert footprint(editor).symmetric_difference(before_footprint).area < 1e-8
+
+
+def test_teardrops_dialog_defaults_to_curved_and_disables_curvature_in_linear(monkeypatch):
+    from appEditors.grb_plugins import GrbOperationDialogs as dialogs
+    seen = {}
+
+    def fake_exec(dialog):
+        combo = dialog.findChild(QtWidgets.QComboBox)
+        curvature = dialog.findChildren(QtWidgets.QDoubleSpinBox)[-1]
+        seen['profile'] = combo.currentData()
+        seen['curvature'] = curvature.value()
+        seen['enabled_curved'] = curvature.isEnabled()
+        combo.setCurrentIndex(combo.findData('linear'))
+        seen['enabled_linear'] = curvature.isEnabled()
+        return QtWidgets.QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QtWidgets.QDialog, 'exec', fake_exec)
+    editor = SimpleNamespace(app=SimpleNamespace(options={}, defaults={}, decimals=4, ui=None, inform=Mock()))
+    assert dialogs.on_teardrops(editor) is None
+    assert seen == {'profile': 'curved', 'curvature': 50.0, 'enabled_curved': True, 'enabled_linear': False}
 
 
 def test_snowman_adds_a_circle_of_the_given_size_on_the_track_outside_the_pad():

@@ -36,12 +36,14 @@ def ask(editor, title, fields):
 
     :param fields: list of (name, label, kind, options): kind 'float' (options: min, max, decimals, default),
                    'int' (min, max, default) or 'choice' (items: [(text, data)], default: data). The value of the
-                   'float' and 'int' kinds is read from, and saved to, the option gerber_editor_<name>.
+                   'float' and 'int' kinds is read from, and saved to, the option gerber_editor_<name>. An option
+                   'enabled_when': (other_name, value) enables the field only while that choice has that value.
     """
     dialog = QtWidgets.QDialog(editor.app.ui)
     dialog.setWindowTitle(title)
     layout = QtWidgets.QGridLayout(dialog)
     widgets = {}
+    dependencies = []
     for row, (name, label, kind, opts) in enumerate(fields):
         if kind == 'float':
             widget = FCDoubleSpinner()
@@ -61,6 +63,17 @@ def ask(editor, title, fields):
         widgets[name] = (kind, widget)
         layout.addWidget(FCLabel(label), row, 0)
         layout.addWidget(widget, row, 1)
+        if 'enabled_when' in opts:
+            dependencies.append((name, opts['enabled_when']))
+    for name, (other, value) in dependencies:
+        widget = widgets[name][1]
+        source = widgets[other][1]
+
+        def sync(_index=0, widget=widget, source=source, value=value):
+            widget.setEnabled(source.currentData() == value)
+
+        source.currentIndexChanged.connect(sync)
+        sync()
     buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                          QtWidgets.QDialogButtonBox.StandardButton.Cancel)
     buttons.accepted.connect(dialog.accept)
@@ -142,9 +155,16 @@ def on_pads_to_flashes(editor):
 def on_teardrops(editor):
     values = ask(editor, _("Teardrops"), [
         ('teardrop_length', _("Length (%)"), 'float', {'min': 1.0, 'max': 1000.0, 'decimals': 1}),
-        ('teardrop_width', _("Width (%)"), 'float', {'min': 1.0, 'max': 100.0, 'decimals': 1})])
+        ('teardrop_width', _("Width (%)"), 'float', {'min': 1.0, 'max': 100.0, 'decimals': 1}),
+        ('teardrop_profile', _("Profile"), 'choice',
+         {'items': [(_("Linear"), 'linear'), (_("Curved"), 'curved')], 'default': 'curved'}),
+        ('teardrop_curvature', _("Curvature (%)"), 'float',
+         {'min': 1.0, 'max': 100.0, 'decimals': 1, 'default': 50.0,
+          'enabled_when': ('teardrop_profile', 'curved')})])
     if values:
-        return editor.apply_teardrops(values['teardrop_length'], values['teardrop_width'])
+        return editor.apply_teardrops(values['teardrop_length'], values['teardrop_width'],
+                                      curved=values.get('teardrop_profile', 'curved') == 'curved',
+                                      curvature=values.get('teardrop_curvature', 50.0))
 
 
 def on_snowman(editor):

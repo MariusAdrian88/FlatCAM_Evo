@@ -27,7 +27,8 @@ from appEditors.grb_plugins.GrbTransformationPlugin import TransformEditorTool, 
 from appEditors.grb_plugins.GrbPadArrayPlugin import GrbPadArrayEditorTool
 from appEditors.grb_plugins.GrbTrackPlugin import GrbTrackEditorTool
 from appEditors.grb_plugins.GrbTrackBend import TrackBendEditorGrb
-from appEditors.grb_plugins import GrbSelectionPlugin, GrbTrackEditPlugin, GrbAperturePlugin, GrbAutoPlugin
+from appEditors.grb_plugins import (GrbSelectionPlugin, GrbTrackEditPlugin, GrbAperturePlugin, GrbAutoPlugin,
+                                    GrbTeardropMarkers)
 from appEditors.grb_plugins import GrbOperationDialogs
 from appEditors.grb_plugins.GrbSelectionPlugin import ChainSelectEditorGrb
 from appEditors.grb_plugins.GrbTrackEditPlugin import (ClipEditorGrb, ClipPadEditorGrb, StretchEditorGrb,
@@ -4059,19 +4060,29 @@ class AppGerberEditor(QtCore.QObject):
             self.app.ui.on_history_changed('' if busy else undo_label, '' if busy else redo_label)
 
     def undo(self):
-        return self.history.replay(False)
+        replayed = self.history.replay(False)
+        if replayed:
+            GrbTeardropMarkers.restore_markers(self)
+        return replayed
 
     def redo(self):
-        return self.history.replay(True)
+        replayed = self.history.replay(True)
+        if replayed:
+            GrbTeardropMarkers.restore_markers(self)
+        return replayed
 
     def history_go_to(self, position):
         if not self.history.ready():
             return False
         if not 0 <= position <= len(self.history.undo_stack) + len(self.history.redo_stack):
             return False
+        moved = False
         while len(self.history.undo_stack) != position:
             if not self.history.replay(len(self.history.undo_stack) < position):
                 return False
+            moved = True
+        if moved:
+            GrbTeardropMarkers.restore_markers(self)
         return True
 
     def submit_geometry(self, label, compute, matrix=None, shapes=None, success=None, on_commit=None):
@@ -4970,6 +4981,7 @@ class AppGerberEditor(QtCore.QObject):
 
     def activate_grb_editor(self):
         self.history.reset()
+        GrbTeardropMarkers.clear_markers(self)
         # adjust the status of the menu entries related to the editor
         self.app.ui.menueditedit.setDisabled(True)
         self.app.ui.menueditok.setDisabled(False)
@@ -5241,6 +5253,7 @@ class AppGerberEditor(QtCore.QObject):
             self.active_tool.clean_up()
         self.vertex_grips.hide()
         self.vertex_grips.segment_drag.clear()
+        GrbTeardropMarkers.clear_markers(self)
         self.app.plotcanvas.text_cursor.parent = None
         self.app.plotcanvas.view.camera.zoom_callback = lambda *args: None
         self.active_tool = None
@@ -6881,8 +6894,8 @@ class AppGerberEditor(QtCore.QObject):
     def apply_pads_to_flashes(self, tolerance):
         return GrbAutoPlugin.apply_pads_to_flashes(self, tolerance)
 
-    def apply_teardrops(self, length_pct, width_pct):
-        return GrbAutoPlugin.apply_teardrops(self, length_pct, width_pct)
+    def apply_teardrops(self, length_pct, width_pct, curved=False, curvature=50.0):
+        return GrbAutoPlugin.apply_teardrops(self, length_pct, width_pct, curved, curvature)
 
     def apply_snowman(self, size_pct, position_pct):
         return GrbAutoPlugin.apply_snowman(self, size_pct, position_pct)

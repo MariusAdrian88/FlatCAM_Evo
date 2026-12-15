@@ -6,10 +6,14 @@ import builtins
 
 from shapely import LineString, Point, Polygon, STRtree, box
 from shapely.errors import GEOSException
+from shapely.ops import unary_union
 
 from appEditors.grb_plugins.GrbCommon import DrawToolShape, numeric_aperture_codes, gerber_quad, gerber_steps
 from appEditors.grb_plugins.GrbHistory import gerber_operation, mark_flashes
 from appParsers.ParseGerber import Gerber
+from appParsers.gerber_export_plan import hole_free_parts, polygon_parts
+from appPlugins.ToolTeardrops.TeardropsClearance import resolve as resolve_teardrops
+from appPlugins.ToolTeardrops.TeardropsDetection import Candidate, buried_track_keys, features as teardrop_features
 import appTranslation as fcTranslate
 
 fcTranslate.apply_language('strings')
@@ -163,38 +167,108 @@ def apply_pads_to_flashes(editor, tolerance):
     return len(converted), skipped
 
 
-def pad_ends(editor):
-    """(pad, center, radius, track record, ends of the track inside the pad) for each track ending in a round flash."""
-    flashes = [(apid, shape) for apid, shape in owner_entries(editor, editor.selected)
-               if type(shape.geo.get('follow')) is Point and editor.storage_dict[apid].get('type') == 'C']
+def _pad_end_pairs(editor):
+    selected_shapes = set(editor.selected)
+    flashes = [(apid, index, shape) for apid, aperture in editor.storage_dict.items()
+               if aperture.get('type') == 'C'
+               for index, shape in enumerate(aperture.get('geometry', ()))
+               if shape in selected_shapes and type(shape.geo.get('follow')) is Point]
     if not flashes:
-        flashes = [(apid, shape) for apid, aperture in editor.storage_dict.items()
-                   if aperture.get('type') == 'C' for shape in aperture.get('geometry', ())
+        flashes = [(apid, index, shape) for apid, aperture in editor.storage_dict.items()
+                   if aperture.get('type') == 'C'
+                   for index, shape in enumerate(aperture.get('geometry', ()))
                    if type(shape.geo.get('follow')) is Point]
-    tracks = [shape for aperture in editor.storage_dict.values() if aperture.get('type') == 'C'
-              for shape in aperture.get('geometry', ())
+    tracks = [(apid, index, shape) for apid, aperture in editor.storage_dict.items()
+              if aperture.get('type') == 'C'
+              for index, shape in enumerate(aperture.get('geometry', ()))
               if type(shape.geo.get('follow')) is LineString and isinstance(shape.geo.get('solid'), Polygon)]
     found = []
     if not tracks:
         return found
     # a spatial index: each pad tests only the tracks near it, not all the tracks of the layer
-    tree = STRtree([track.geo['follow'] for track in tracks])
-    for apid, pad in flashes:
+    tree = STRtree([track[2].geo['follow'] for track in tracks])
+    for pad_apid, pad_index, pad in flashes:
         center = pad.geo['follow']
-        radius = float(editor.storage_dict[apid]['size']) / 2
+        radius = float(editor.storage_dict[pad_apid]['size']) / 2
         solid = pad.geo.get('solid')
         if radius <= 0 or solid is None:
             continue
         for index in tree.query(solid, predicate='intersects'):
-            track = tracks[int(index)]
+            track_apid, track_index, track = tracks[int(index)]
             line = track.geo['follow']
             if line.is_empty or line.length <= 0 or line.is_ring:
                 continue
             for oriented in (line, LineString(line.coords[::-1])):
                 end = Point(oriented.coords[0])
                 if solid.contains(end) and not solid.contains(Point(oriented.coords[-1])):
-                    found.append((center, radius, track, oriented, end))
+                    found.append(((pad_apid, pad_index, pad), center, radius,
+                                  (track_apid, track_index, track), oriented, end))
     return found
+
+
+def pad_ends(editor):
+    """(pad, center, radius, track record, ends of the track inside the pad) for each track ending in a round flash."""
+    return [(center, radius, track_ref[2], oriented, end)
+            for _pad_ref, center, radius, track_ref, oriented, end in _pad_end_pairs(editor)]
+
+
+def _editor_features(editor):
+    """Features of every stored record, with the copper composed from the dark and clear polarity."""
+    tools = {}
+    shapes = {}
+    ordered = []
+    for position, (apid, aperture) in enumerate(editor.storage_dict.items()):
+        geometry = []
+        for index, shape in enumerate(aperture.get('geometry', ())):
+            geo = getattr(shape, 'geo', None)
+            if not isinstance(geo, dict):
+                geo = {}
+            geometry.append(geo)
+            shapes[(apid, index)] = shape
+            seq = geo.get('seq')
+            order = (0, seq) if isinstance(seq, int) and not isinstance(seq, bool) else (1, position)
+            ordered.append((order, geo))
+        tools[apid] = dict({key: value for key, value in aperture.items() if key != 'geometry'},
+                           geometry=geometry)
+    ordered.sort(key=lambda item: item[0])
+    runs = []
+    for _order, geo in ordered:
+        for polarity, geometry in (('dark', geo.get('solid')), ('clear', geo.get('clear'))):
+            if geometry is None or getattr(geometry, 'is_empty', True):
+                continue
+            if runs and runs[-1][0] == polarity:
+                runs[-1][1].append(geometry)
+            else:
+                runs.append((polarity, [geometry]))
+    copper = None
+    for polarity, geometries in runs:
+        if polarity == 'dark':
+            run = unary_union(geometries)
+            copper = run if copper is None or copper.is_empty else unary_union([copper, run])
+        elif copper is not None and not copper.is_empty:
+            copper = copper.difference(unary_union(geometries))
+    return teardrop_features(tools, copper), shapes
+
+
+def _pour_replacement(shape, remaining):
+    """The exportable region records of a corrected pour, or None if they would not be safe."""
+    geo = shape.geo
+    metadata = {key: value for key, value in geo.items() if key not in ('solid', 'follow', 'clear')}
+    records = []
+    for polygon in polygon_parts(remaining):
+        for part in hole_free_parts(polygon):
+            if not isinstance(part, Polygon) or part.is_empty or not part.is_valid or part.interiors:
+                return None
+            part_geo = dict(metadata)
+            part_geo['solid'] = part
+            part_geo['follow'] = part.exterior
+            records.append(DrawToolShape(part_geo))
+    if not records:
+        return None
+    if 'clear' in geo:
+        clear_geo = {key: value for key, value in geo.items() if key not in ('solid', 'follow')}
+        records.append(DrawToolShape(clear_geo))
+    return records
 
 
 def exit_distance(line, center, radius):
@@ -217,54 +291,140 @@ def direction(line, position):
 
 
 @gerber_operation(_('Teardrops'), all_apertures=True)
-def apply_teardrops(editor, length_pct, width_pct):
+def apply_teardrops(editor, length_pct, width_pct, curved=False, curvature=50.0):
     try:
         length_pct, width_pct = float(length_pct), float(width_pct)
         if not (math.isfinite(length_pct) and math.isfinite(width_pct) and length_pct > 0 and 0 < width_pct <= 100):
             raise ValueError(_("The teardrop length must be positive and the width between 0 and 100 percent."))
+        if curved:
+            curvature = float(curvature)
+            if not (math.isfinite(curvature) and 1.0 <= curvature <= 100.0):
+                raise ValueError(_("The teardrop curvature must be between 1 and 100 percent."))
     except (ValueError, TypeError) as err:
         editor.app.inform.emit('[WARNING_NOTCL] %s' % str(err))
         return 'fail'
-    records = []
-    for center, radius, track, line, end in pad_ends(editor):
-        diameter = 2 * radius
-        track_width = 2 * track.geo['solid'].exterior.distance(end)
-        chord = diameter * width_pct / 100
-        length = diameter * length_pct / 100
-        leave = exit_distance(line, center, radius)
-        if leave is None or track_width >= chord or line.length - leave < length:
-            continue
-        axis = direction(line, leave)
-        tip_axis = direction(line, leave + length)
-        if axis is None or tip_axis is None:
-            continue
-        half = chord / 2
-        depth = math.sqrt(max(radius ** 2 - half ** 2, 0.0))
-        base = (center.x + axis[0] * depth, center.y + axis[1] * depth)
-        tip = line.interpolate(leave + length)
-        points = [(base[0] - axis[1] * half, base[1] + axis[0] * half),
-                  (base[0] + axis[1] * half, base[1] - axis[0] * half),
-                  (tip.x - tip_axis[1] * track_width / 2, tip.y + tip_axis[0] * track_width / 2),
-                  (tip.x + tip_axis[1] * track_width / 2, tip.y - tip_axis[0] * track_width / 2)]
-        drop = Polygon(points).convex_hull
-        if not isinstance(drop, Polygon) or drop.is_empty or not drop.is_valid:
-            continue
-        extra = {'to': track.geo['to']} if track.geo.get('to') is not None else {}
-        records.append(DrawToolShape({'solid': drop, 'follow': LineString(drop.exterior.coords), **extra}))
-    if not records:
-        editor.app.inform.emit("[WARNING_NOTCL] %s" % _("No teardrop could be added."))
+    pad_profile = None
+    if curved:
+        from appPlugins.ToolTeardrops.TeardropsCurves import pad_profile
+    mutated = False
+    try:
+        detected, shapes = _editor_features(editor)
+        feature_by_key = {feature.key: feature for feature in detected}
+        buried_tracks = buried_track_keys(detected)
+        candidates, metadata, rejected = [], {}, []
+        for pad_ref, center, radius, track_ref, line, end in _pad_end_pairs(editor):
+            pad_apid, pad_index, pad = pad_ref
+            track_apid, track_index, track = track_ref
+            if (track_apid, track_index) in buried_tracks:
+                continue
+            pad_feature = feature_by_key.get((pad_apid, pad_index))
+            track_feature = feature_by_key.get((track_apid, track_index))
+            if pad_feature is None or track_feature is None:
+                continue
+            if pad_feature.kind != 'pad' or track_feature.kind != 'track':
+                continue
+            diameter = 2 * radius
+            track_width = 2 * track.geo['solid'].exterior.distance(end)
+            chord = diameter * width_pct / 100
+            length = diameter * length_pct / 100
+            leave = exit_distance(line, center, radius)
+            if leave is None or track_width >= chord or line.length - leave < length:
+                continue
+            axis = direction(line, leave)
+            tip_axis = direction(line, leave + length)
+            if axis is None or tip_axis is None:
+                continue
+            half = chord / 2
+            depth = math.sqrt(max(radius ** 2 - half ** 2, 0.0))
+            base = (center.x + axis[0] * depth, center.y + axis[1] * depth)
+            tip = line.interpolate(leave + length)
+            base_left = (base[0] - axis[1] * half, base[1] + axis[0] * half)
+            base_right = (base[0] + axis[1] * half, base[1] - axis[0] * half)
+            tip_left = (tip.x - tip_axis[1] * track_width / 2, tip.y + tip_axis[0] * track_width / 2)
+            tip_right = (tip.x + tip_axis[1] * track_width / 2, tip.y - tip_axis[0] * track_width / 2)
+            pad_solid, track_solid = pad_feature.solid, track_feature.solid
+            if curved:
+                drop = pad_profile(pad_solid, base_left, base_right, tip_left, tip_right, tip_axis, curvature)
+                if drop is None:
+                    continue
+            else:
+                drop = Polygon([base_left, base_right, tip_left, tip_right]).convex_hull
+            if not isinstance(drop, Polygon) or drop.is_empty or not drop.is_valid:
+                continue
+            if pad_solid.is_empty or track_solid.is_empty or \
+                    drop.intersection(pad_solid).area <= 0 or drop.intersection(track_solid).area <= 0:
+                if not pad_solid.is_empty:
+                    rejected.append(pad_solid.representative_point())
+                continue
+            candidate = Candidate('teardrop', pad_solid,
+                                  frozenset(((pad_apid, pad_index), (track_apid, track_index))), drop)
+            candidates.append(candidate)
+            metadata[id(candidate)] = {'to': track.geo['to']} if track.geo.get('to') is not None else {}
+        accepted, replacements, corrections, conflicts = resolve_teardrops(detected, candidates)
+        conflicts = rejected + list(conflicts)
+        replacement_records = {}
+        safe = True
+        for key, remaining in replacements.items():
+            feature = feature_by_key.get(key)
+            shape = shapes.get(key)
+            if feature is None or feature.kind != 'pour' or shape is None or not isinstance(key, tuple) \
+                    or len(key) != 2:
+                safe = False
+                break
+            apid, index = key
+            geometry = editor.storage_dict.get(apid, {}).get('geometry', ())
+            if index >= len(geometry) or geometry[index] is not shape:
+                safe = False
+                break
+            parts = _pour_replacement(shape, remaining)
+            if parts is None:
+                safe = False
+                break
+            replacement_records[key] = parts
+        if not safe:
+            editor.app.inform.emit("[WARNING_NOTCL] %s" % _("No teardrop could be added."))
+            return []
+        records = []
+        for candidate in accepted:
+            drop = candidate.shape
+            records.append(DrawToolShape({'solid': drop, 'follow': LineString(drop.exterior.coords),
+                                          **metadata.get(id(candidate), {})}))
+        from appEditors.grb_plugins.GrbTeardropMarkers import show_markers
+        show_markers(editor, corrections, conflicts)
+        if not records and not replacement_records:
+            editor.app.inform.emit("[WARNING_NOTCL] %s" % _("No teardrop could be added."))
+            return []
+        mutated = True
+        modified = set()
+        by_aperture = {}
+        for (apid, index), parts in replacement_records.items():
+            by_aperture.setdefault(apid, {})[index] = parts
+        for apid, replacements_in_aperture in by_aperture.items():
+            geometry = editor.storage_dict[apid]['geometry']
+            updated = []
+            for index, shape in enumerate(geometry):
+                updated.extend(replacements_in_aperture.get(index, [shape]))
+            geometry[:] = updated
+            modified.add(apid)
+        if records:
+            key = next((code for code, aperture in editor.storage_dict.items()
+                        if aperture.get('type') == 'REG'), None)
+            if key is None:
+                key = 0 if not any(str(code) == '0' for code in editor.storage_dict) else \
+                    max(numeric_aperture_codes(editor.storage_dict), default=0) + 1
+            region = editor.storage_dict.setdefault(key, {'type': 'REG', 'size': 0.0, 'geometry': []})
+            editor.oldapcode_newapcode.setdefault(key, key)
+            region.setdefault('geometry', []).extend(records)
+            modified.add(key)
+        editor.loaded_as_regions = True
+        finish(editor, list(records), modified)
+        editor.app.inform.emit("[success] %s" % _("{n} teardrops added").format(n=len(records)))
+        return records
+    except GEOSException:
+        if mutated:
+            raise
+        editor.app.inform.emit('[WARNING_NOTCL] %s' % _("No teardrop could be added."))
         return []
-    key = next((code for code, aperture in editor.storage_dict.items() if aperture['type'] == 'REG'), None)
-    if key is None:
-        key = 0 if not any(str(code) == '0' for code in editor.storage_dict) else \
-            max(numeric_aperture_codes(editor.storage_dict), default=0) + 1
-    region = editor.storage_dict.setdefault(key, {'type': 'REG', 'size': 0.0, 'geometry': []})
-    editor.oldapcode_newapcode.setdefault(key, key)
-    region['geometry'].extend(records)
-    editor.loaded_as_regions = True
-    finish(editor, list(records), {key})
-    editor.app.inform.emit("[success] %s" % _("{n} teardrops added").format(n=len(records)))
-    return records
 
 
 @gerber_operation(_('Snowman fillets'), all_apertures=True)
