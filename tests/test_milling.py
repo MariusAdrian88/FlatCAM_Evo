@@ -1483,23 +1483,47 @@ def test_excellon_pocket_slot_acceptance_case_clears_the_capsule(angle):
     assert path.distance(beyond_start) <= 1e-6 and path.distance(beyond_end) <= 1e-6
 
 
+def test_excellon_pocket_narrow_slot_covers_the_centerline_before_expanding():
+    tool = _pocket_slot_tool(2.2, 2.0, slots=(((0.0, 0.0), (10.0, 0.0)),))
+    record, paths = _pocket_slot_path(tool, overlap=0.5, steps=64)
+    # R = (2.2 - 2.0) / 2 = 0.1 is much smaller than the stepover S = 1.0
+    assert record['compensated_radius'] == pytest.approx(0.1)
+    path, = paths
+    coords = list(path.coords)
+    centerline = LineString([(0.0, 0.0), (10.0, 0.0)])
+    reach = [centerline.distance(Point(x, y)) for x, y in coords]
+    terminal_index = next(i for i, r in enumerate(reach) if abs(r - 0.1) < 1e-9)
+    pre_finishing = LineString(coords[:terminal_index + 1])
+    cutter_radius = record['mill_dia'] / 2.0
+    # the path alone, before the finishing traversal starts, has already covered the whole centerline
+    remaining = centerline.difference(pre_finishing.buffer(cutter_radius, quad_segs=64))
+    assert remaining.is_empty or remaining.length <= 1e-9
+    for t in (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0):
+        assert pre_finishing.distance(centerline.interpolate(t, normalized=True)) <= cutter_radius + 1e-6
+    # and the complete path still covers the whole compensated capsule
+    sweep = path.buffer(cutter_radius, quad_segs=64)
+    assert record['polygon'].difference(sweep).area <= 1e-5
+    assert max(reach) == pytest.approx(0.1, abs=1e-9)
+
+
 def test_excellon_pocket_slot_stepover_is_bounded_on_sides_and_arcs():
     record, paths = _pocket_slot_path(_pocket_slot_tool(6.0, 2.0), overlap=0.5, steps=64)
     path, = paths
     stepover = record['mill_dia'] * (1.0 - 0.5)
     radius = record['compensated_radius']
-    centerline = LineString([(0.0, 0.0), (10.0, 0.0)])
 
     def intersections(line):
         cut = path.intersection(line)
         return list(cut.geoms) if cut.geom_type == 'MultiPoint' else [cut]
 
-    # straight sides: perpendicular cross-sections have successive passes at most one stepover apart
+    # straight sides: perpendicular cross-sections have successive passes at most one stepover apart on EACH side
     for x in (0.5, 3.7, 5.0, 8.3):
-        levels = sorted(centerline.distance(p) for p in intersections(
-            LineString([(x, -radius - 0.5), (x, radius + 0.5)])))
-        assert levels[-1] == pytest.approx(radius, abs=1e-6)
-        assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
+        signed = [p.y for p in intersections(LineString([(x, -radius - 0.5), (x, radius + 0.5)]))]
+        assert signed and max(abs(offset) for offset in signed) <= radius + 1e-9
+        for side in (-1.0, 1.0):
+            levels = sorted(abs(offset) for offset in signed if offset * side >= 0.0)
+            assert levels[-1] == pytest.approx(radius, abs=1e-6)
+            assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
     # rounded ends: radial rays through the caps have successive passes at most one stepover apart
     for center, angle in (((0.0, 0.0), math.pi + 0.13), ((10.0, 0.0), 0.13)):
         ux, uy = math.cos(angle), math.sin(angle)

@@ -253,11 +253,12 @@ def _excellon_slot_paths(record, overlap):
     S = mill_dia * (1 - overlap) is the radial advance from the slot centerline per full capsule traversal and R
     the compensated radius. The capsule level sets around the centerline are parameterized in local coordinates
     (x from the start to the end of the centerline, y to its left) in four pieces: both straight sides and both
-    end semicircles, sampled on the record's circle resolution on the arcs. The path starts on the centerline at
-    start and expands monotonically to R, then makes one complete capsule traversal at R. A zero-length slot is a
-    circular hole and reuses the circular spiral. One continuous LineString keeps the path in one piece downstream
-    (start-coordinate grouping cannot split it); the pocket job's keep-direction flag stops the optimizer from
-    entering it at the outer end and reversing it.
+    end semicircles, sampled on the record's circle resolution on the arcs. First one full capsule traversal at
+    radius 0 runs the whole centerline (start -> end -> start), so the centerline is covered before any outward
+    expansion, even when R is smaller than a quarter stepover; the path then expands monotonically to R, and makes
+    one complete capsule traversal at R. A zero-length slot is a circular hole and reuses the circular spiral. One
+    continuous LineString keeps the path in one piece downstream (start-coordinate grouping cannot split it); the
+    pocket job's keep-direction flag stops the optimizer from entering it at the outer end and reversing it.
     """
     start_x, start_y = record['start'].x, record['start'].y
     end_x, end_y = record['end'].x, record['end'].y
@@ -300,7 +301,8 @@ def _excellon_slot_paths(record, overlap):
         return (start_x + local[0] * axis_x + local[1] * normal_x,
                 start_y + local[0] * axis_y + local[1] * normal_y)
 
-    u_end = turn * radius / advance
+    # the first traversal is at radius 0 (the centerline itself); the expansion to R follows
+    u_end = turn + turn * radius / advance
     local_coords = []
     index = 0
     while index * half_pi < u_end - 1e-12:
@@ -316,7 +318,7 @@ def _excellon_slot_paths(record, overlap):
                 step += 1
             samples.append(u1)
         for u in samples:
-            local_coords.append(capsule_local(u, advance * u / turn))
+            local_coords.append(capsule_local(u, advance * max(u - turn, 0.0) / turn))
         index += 1
     terminal = to_world(capsule_local(u_end, radius))
     # one complete perimeter traversal at R from the terminal point, its vertices on the capsule grid
