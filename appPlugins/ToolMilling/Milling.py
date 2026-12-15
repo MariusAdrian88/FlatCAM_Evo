@@ -198,11 +198,12 @@ class HybridGeoExc:
         self.obj_options['ymax'] = 0
 
 
-def tool_setting_problems(data, generation=False):
+def tool_setting_problems(data, generation=False, excellon=False):
     """
     The settings of a tool that are most likely a mistake: [(level, option keys, message)]. 'warning' is for a job
     that can be made, 'error' for a job that can not be made right. The job itself warns about the signs of Cut Z and
-    Travel Z when it is made: generation=True leaves them out.
+    Travel Z when it is made: generation=True leaves them out. An Excellon milling tool validates only the parameters
+    of its cut method; a Geometry tool (excellon=False) keeps the overlap and Multi-Depth checks.
     """
     def number(key):
         try:
@@ -220,20 +221,56 @@ def tool_setting_problems(data, generation=False):
         if travelz is not None and travelz < 0:
             problems.append(('warning', ('tools_mill_travelz',),
                              _("Travel Z is below zero: the job travels at the same value above zero.")))
-    for key in ('tools_mill_milling_overlap', 'tools_mill_polish_overlap'):
-        overlap = number(key)
-        if overlap is not None and overlap >= 100 and (key != 'tools_mill_polish_overlap' or
-                                                       data.get('tools_mill_job_type') == 3):
-            problems.append(('warning', (key,), _("The overlap must be less than 100%: the tool passes do not advance.")))
     dia = number('tools_mill_tooldia')
     if dia is not None and dia <= 0:
         problems.append(('error', ('tools_mill_tooldia', 'tools_mill_milling_dia'),
                          _("The tool diameter must be above zero.")))
-    if data.get('tools_mill_multidepth'):
-        depth = number('tools_mill_depthperpass')
-        if depth is not None and depth <= 0:
-            problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_multidepth'),
-                             _("Depth per Pass must be above zero when Multi-Depth is on.")))
+    if excellon:
+        method = data.get('tools_mill_milling_method')
+        if method not in ('contour', 'pocket', 'helical'):
+            if method is None and 'tools_mill_milling_method' not in data:
+                # a record without a cut method is a legacy Excellon milling record of the clearing workflow
+                method = 'pocket'
+            else:
+                problems.append(('error', ('tools_mill_milling_method',),
+                                 _("Unknown milling method '%s': use Contour, Pocket or Helical.") % str(method)))
+                method = 'contour'
+        if method == 'pocket':
+            overlap = number('tools_mill_milling_overlap')
+            if overlap is None or not math.isfinite(overlap):
+                problems.append(('error', ('tools_mill_milling_overlap',),
+                                 _("The overlap must be a finite number between 0 and 100%.")))
+            elif overlap < 0:
+                problems.append(('error', ('tools_mill_milling_overlap',),
+                                 _("The overlap must be zero or above.")))
+            elif overlap >= 100:
+                problems.append(('error', ('tools_mill_milling_overlap',),
+                                 _("The overlap must be less than 100%: the tool passes do not advance.")))
+        polish_overlap = number('tools_mill_polish_overlap')
+        if polish_overlap is not None and polish_overlap >= 100 and data.get('tools_mill_job_type') == 3:
+            problems.append(('warning', ('tools_mill_polish_overlap',),
+                             _("The overlap must be less than 100%: the tool passes do not advance.")))
+        if method in ('contour', 'pocket') and data.get('tools_mill_multidepth'):
+            depth = number('tools_mill_depthperpass')
+            if depth is None or not math.isfinite(depth) or depth <= 0:
+                problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_multidepth'),
+                                 _("Depth per Pass must be above zero when Multi-Depth is on.")))
+        if method == 'helical':
+            advance = number('tools_mill_milling_advance')
+            if advance is None or not math.isfinite(advance) or advance <= 0:
+                problems.append(('error', ('tools_mill_milling_advance',),
+                                 _("The helical Advance must be a finite value above zero.")))
+    else:
+        for key in ('tools_mill_milling_overlap', 'tools_mill_polish_overlap'):
+            overlap = number(key)
+            if overlap is not None and overlap >= 100 and (key != 'tools_mill_polish_overlap' or
+                                                           data.get('tools_mill_job_type') == 3):
+                problems.append(('warning', (key,), _("The overlap must be less than 100%: the tool passes do not advance.")))
+        if data.get('tools_mill_multidepth'):
+            depth = number('tools_mill_depthperpass')
+            if depth is not None and depth <= 0:
+                problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_multidepth'),
+                                 _("Depth per Pass must be above zero when Multi-Depth is on.")))
     return problems
 
 
@@ -2305,7 +2342,7 @@ class ToolMilling(Geometry, AppTool):
         # a value that is most likely a mistake is stored, and told
         told = set()
         for data in edited:
-            for __, keys, message in tool_setting_problems(data):
+            for __, keys, message in tool_setting_problems(data, excellon=self.ui.target_radio.get_value() == 'exc'):
                 if option_changed in keys and message not in told:
                     told.add(message)
                     self.app.inform.emit('[WARNING_NOTCL] %s' % message)
@@ -3309,7 +3346,8 @@ class ToolMilling(Geometry, AppTool):
         # Tcl jobs can reach this entry without opening the plugin. Multi-geometry plugin jobs use the form's
         # preprocessor, so only warn here when the resolved tool preprocessor will be used.
         self._complete_milling_tool_data(tools_dict, tool_pp_used=from_tcl)
-        if not self._tool_settings_allow_a_job(tools_dict):
+        excellon = isinstance(geo_obj, HybridGeoExc) or getattr(source_obj, 'kind', None) == 'excellon'
+        if not self._tool_settings_allow_a_job(tools_dict, excellon=excellon):
             return None
 
         if not geo_obj.tools:
@@ -3400,13 +3438,13 @@ class ToolMilling(Geometry, AppTool):
             'source_options': source_options(geo_obj),
             'geo_options': self._job_wide_settings(geo_obj, tools_dict)}
 
-    def _tool_settings_allow_a_job(self, tools_dict):
+    def _tool_settings_allow_a_job(self, tools_dict, excellon=False):
         """Tell the warnings about the tools (once each); False (with the error) when a tool can not make a job."""
         told = set()
         allowed = True
         for tool in tools_dict.values():
             data = tool['data']
-            for level, __, message in tool_setting_problems(data, generation=True):
+            for level, __, message in tool_setting_problems(data, generation=True, excellon=excellon):
                 if level == 'error':
                     allowed = False
                     self.app.inform.emit('[ERROR_NOTCL] %s (%s %s)' % (

@@ -1346,6 +1346,96 @@ def test_a_tool_that_cannot_make_a_job_blocks_the_job(changes, text):
     assert text in told(milling, 'ERROR')
 
 
+@pytest.mark.parametrize('method, changes, rejected', [
+    ('contour', dict(tools_mill_milling_overlap=100), False),
+    ('contour', dict(tools_mill_milling_advance=0), False),
+    ('pocket', dict(tools_mill_milling_advance=0), False),
+    ('helical', dict(tools_mill_multidepth=True, tools_mill_depthperpass=0), False),
+    ('helical', dict(tools_mill_milling_overlap=100), False),
+    ('pocket', dict(tools_mill_milling_overlap=100), True),
+    ('helical', dict(tools_mill_milling_advance=0), True),
+    ('contour', dict(tools_mill_multidepth=True, tools_mill_depthperpass=0), True),
+])
+def test_only_the_selected_cut_method_validates_its_parameters(method, changes, rejected):
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+    data = saved_tool(tools_mill_milling_method=method, **changes)['data']
+    before = deepcopy(data)
+    errors = [(level, keys) for level, keys, message in
+              tool_setting_problems(data, generation=True, excellon=True) if level == 'error']
+    assert bool(errors) is rejected
+    assert data == before
+
+
+@pytest.mark.parametrize('method, changes', [
+    ('pocket', dict(tools_mill_milling_overlap=float('nan'))),
+    ('pocket', dict(tools_mill_milling_overlap=float('inf'))),
+    ('pocket', dict(tools_mill_milling_overlap=-1.0)),
+    ('helical', dict(tools_mill_milling_advance=float('nan'))),
+    ('helical', dict(tools_mill_milling_advance=float('inf'))),
+    ('helical', dict(tools_mill_milling_advance=-0.1)),
+    ('contour', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('nan'))),
+    ('pocket', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('inf'))),
+])
+def test_non_finite_or_out_of_range_active_method_settings_are_rejected(method, changes):
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+    data = saved_tool(tools_mill_milling_method=method, **changes)['data']
+    assert any(level == 'error' for level, __, __ in tool_setting_problems(data, generation=True, excellon=True))
+
+
+@pytest.mark.parametrize('method, changes', [
+    ('contour', dict(tools_mill_milling_overlap=float('nan'))),
+    ('pocket', dict(tools_mill_milling_advance=float('nan'))),
+    ('helical', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('nan'))),
+])
+def test_invalid_settings_of_an_inactive_cut_method_are_ignored(method, changes):
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+    data = saved_tool(tools_mill_milling_method=method, **changes)['data']
+    assert not [problem for problem in tool_setting_problems(data, generation=True, excellon=True)
+                if problem[0] == 'error']
+
+
+@pytest.mark.parametrize('bad_method', ['spiral', '', None, 7])
+def test_unknown_cut_method_identifiers_are_validation_errors(bad_method):
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+    data = saved_tool(tools_mill_milling_method=bad_method)['data']
+    errors = [keys for level, keys, __ in tool_setting_problems(data, generation=True, excellon=True)
+              if level == 'error']
+    assert ('tools_mill_milling_method',) in errors
+
+
+def test_geometry_milling_validation_keeps_its_unconditional_checks():
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+    data = saved_tool(tools_mill_milling_method='helical', tools_mill_milling_overlap=100)['data']
+    problems = [(level, keys) for level, keys, __ in tool_setting_problems(data)]
+    assert ('warning', ('tools_mill_milling_overlap',)) in problems
+    assert not any(level == 'error' for level, __ in problems)
+
+    data = saved_tool(tools_mill_milling_method='helical', tools_mill_multidepth=True,
+                      tools_mill_depthperpass=0)['data']
+    problems = [(level, keys) for level, keys, __ in tool_setting_problems(data)]
+    assert ('error', ('tools_mill_depthperpass', 'tools_mill_multidepth')) in problems
+
+
+@pytest.mark.parametrize('settings', [
+    dict(tools_mill_milling_method='contour', tools_mill_milling_advance=0),
+    dict(tools_mill_milling_method='pocket', tools_mill_milling_advance=0),
+    dict(tools_mill_milling_method='helical', tools_mill_multidepth=True, tools_mill_depthperpass=0),
+])
+def test_inactive_method_settings_do_not_block_the_excellon_job(settings):
+    app, __, jobs, result, __ = excellon_paint(settings=settings)
+    assert result is None and len(jobs) == 1
+
+
+@pytest.mark.parametrize('settings', [
+    dict(tools_mill_milling_method='helical', tools_mill_milling_advance=0),
+    dict(tools_mill_milling_method='spiral'),
+])
+def test_an_invalid_active_method_setting_rejects_the_excellon_job(settings):
+    app, __, jobs, result, __ = excellon_paint(settings=settings)
+    assert result == 'fail' and not jobs
+    assert 'tool' in messages(app)
+
+
 # ==============================================================================================================
 # test_milling_apply_param_to_all: Milling Tool: 'Apply parameters to all tools' reads the tools table of the current target.
 # ==============================================================================================================
