@@ -5,6 +5,7 @@ import importlib
 import re
 import pytest
 import os
+import math
 from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -960,6 +961,214 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
     record = tool()
     record['data']['tools_mill_milling_method'] = 'contour'
     assert not harness._paint_excellon_tool_geometry(record, 32)
+
+
+def test_excellon_contour_acceptance_lengths_follow_the_circle_resolution():
+    from appPlugins.ToolMilling import MillingGen
+    from camlib import circle_quad_segs
+
+    def tool(dia, mill, drills=(), slots=()):
+        return dict(tooldia=dia, drills=list(drills), slots=list(slots), data=dict(
+            tools_mill_milling_type='both', tools_mill_milling_dia=mill,
+            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False))
+
+    for steps in (32, 64):
+        q = circle_quad_segs(steps)
+        n = 4 * q
+        # Circular hole: feature dia 10.0, mill dia 2.0 -> compensated radius 4.0, perimeter dia 8.0
+        record, = MillingGen.excellon_feature_records(
+            tool(10.0, 2.0, drills=[Point(0, 0)]), 2.0, steps)
+        path, = MillingGen.mill_feature_paths(record, 'contour')['paths']
+        assert record['compensated_radius'] == pytest.approx(4.0)
+        assert path.is_ring and path.is_closed and len(path.coords) == n + 1
+        expected_circle = 2 * n * 4.0 * math.sin(math.pi / n)
+        ideal_circle = 2 * math.pi * 4.0
+        assert ideal_circle == pytest.approx(25.1327, abs=5e-5)
+        assert path.length == pytest.approx(expected_circle)
+        assert path.length < ideal_circle
+        assert path.bounds == pytest.approx((-4.0, -4.0, 4.0, 4.0))
+
+        # Slot: centerline 10.0, width 6.0, mill dia 2.0 -> compensated radius 2.0
+        record, = MillingGen.excellon_feature_records(
+            tool(6.0, 2.0, slots=[((0.0, 0.0), (10.0, 0.0))]), 2.0, steps)
+        path, = MillingGen.mill_feature_paths(record, 'contour')['paths']
+        assert record['compensated_radius'] == pytest.approx(2.0)
+        assert path.is_ring and path.is_closed and len(path.coords) == n + 3
+        expected_slot = 2 * 10.0 + 2 * n * 2.0 * math.sin(math.pi / n)
+        ideal_slot = 2 * 10.0 + 2 * math.pi * 2.0
+        assert ideal_slot == pytest.approx(32.5664, abs=5e-5)
+        assert path.length == pytest.approx(expected_slot)
+        assert path.length < ideal_slot
+        assert path.bounds == pytest.approx((-2.0, -2.0, 12.0, 2.0))
+        # both straight sides stay, the ends are semicircular
+        segments = list(zip(path.coords, path.coords[1:]))
+        assert sorted(round(math.dist(a, b), 6) for a, b in segments
+                      if abs(math.dist(a, b) - 10.0) < 1e-6) == [10.0, 10.0]
+        centerline = LineString([(0.0, 0.0), (10.0, 0.0)])
+        assert all(centerline.distance(Point(coord)) == pytest.approx(2.0, abs=1e-9)
+                   for coord in path.coords)
+
+
+def test_excellon_contour_has_one_perimeter_and_no_interior_or_center_paths():
+    from appPlugins.ToolMilling import MillingGen
+
+    def clear_polygon_seed(*args, **kwargs):
+        raise AssertionError('contour must not clear the interior')
+
+    def paths(tool):
+        record, = MillingGen.excellon_feature_records(tool, 2.0, 64)
+        result = MillingGen.mill_feature_paths(record, 'contour', overlap=0.5, connect=True,
+                                               clear_polygon_seed=clear_polygon_seed)
+        assert result['paths'] and len(result['paths']) == 1
+        path = result['paths'][0]
+        assert path.is_ring and path.is_closed
+        return path
+
+    drill = paths(dict(tooldia=10.0, drills=[Point(3.0, -2.0)], slots=[], data=dict(
+        tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
+        tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+        tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False)))
+    assert all(math.hypot(x - 3.0, y + 2.0) == pytest.approx(4.0, abs=1e-9)
+               for x, y in drill.coords)
+    assert drill.bounds == pytest.approx((-1.0, -6.0, 7.0, 2.0))
+
+    slot = paths(dict(tooldia=6.0, drills=[], slots=[((1.0, 2.0), (11.0, 2.0))], data=dict(
+        tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
+        tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+        tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False)))
+    centerline = LineString([(1.0, 2.0), (11.0, 2.0)])
+    assert all(centerline.distance(Point(coord)) == pytest.approx(2.0, abs=1e-9)
+               for coord in slot.coords)
+    assert slot.bounds == pytest.approx((-1.0, 0.0, 13.0, 4.0))
+
+
+def test_excellon_contour_rotated_slots_keep_orientation_and_dimensions():
+    from appPlugins.ToolMilling import MillingGen
+    from camlib import circle_quad_segs
+
+    for angle, bounds in ((30.0, None), (90.0, (0.0, -1.0, 4.0, 13.0))):
+        dx, dy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        start = (2.0, 1.0)
+        end = (start[0] + 10.0 * dx, start[1] + 10.0 * dy)
+        tool = dict(tooldia=6.0, drills=[], slots=[(start, end)], data=dict(
+            tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
+            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False))
+        record, = MillingGen.excellon_feature_records(tool, 2.0, 64)
+        path, = MillingGen.mill_feature_paths(record, 'contour')['paths']
+        q = circle_quad_segs(64)
+        expected = LineString([start, end]).buffer(2.0, q).exterior
+        assert path.is_ring and path.is_closed and path.equals_exact(expected, 0.0)
+        assert path.length == pytest.approx(2 * 10.0 + 2 * (4 * q) * 2.0 * math.sin(math.pi / (4 * q)))
+        if bounds is not None:
+            assert path.bounds == pytest.approx(bounds)
+        else:
+            assert path.bounds == pytest.approx(expected.bounds)
+        segments = list(zip(path.coords, path.coords[1:]))
+        long_sides = [(a, b) for a, b in segments if abs(math.dist(a, b) - 10.0) < 1e-6]
+        assert len(long_sides) == 2
+        for a, b in long_sides:
+            side = (b[0] - a[0], b[1] - a[1])
+            assert side[0] * dy - side[1] * dx == pytest.approx(0.0, abs=1e-9)
+            assert abs(side[0] * dx + side[1] * dy) == pytest.approx(10.0)
+        centerline = LineString([start, end])
+        assert all(centerline.distance(Point(coord)) == pytest.approx(2.0, abs=1e-9)
+                   for coord in path.coords)
+
+
+def test_excellon_contour_offsets_set_the_final_cut_boundary():
+    from appPlugins.ToolMilling import MillingGen
+
+    for offset_type, offset_value, offset in ((0, 0.1, 0.0), (1, 0.1, -1.0),
+                                              (2, 0.1, 1.0), (3, 0.25, 0.25)):
+        data = dict(tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
+                    tools_mill_offset_type=offset_type, tools_mill_offset_value=offset_value,
+                    tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False)
+        tool = dict(tooldia=10.0, drills=[Point(0, 0)], slots=[((0, 0), (10, 0))], data=data)
+        radius = (10.0 - 2.0) / 2.0 + offset
+        records = MillingGen.excellon_feature_records(tool, 2.0, 64)
+        assert [r['offset'] for r in records] == [offset, offset]
+        assert [r['compensated_radius'] for r in records] == pytest.approx([radius, radius])
+        drill, slot = records
+        drill_path, = MillingGen.mill_feature_paths(drill, 'contour')['paths']
+        slot_path, = MillingGen.mill_feature_paths(slot, 'contour')['paths']
+        assert drill_path.bounds == pytest.approx((-radius, -radius, radius, radius))
+        assert slot_path.bounds == pytest.approx((-radius, -radius, 10.0 + radius, radius))
+        # the outer edge of the cut, one cutter radius beyond the path, is the offset feature boundary
+        assert radius + 2.0 / 2.0 == pytest.approx(10.0 / 2.0 + offset)
+
+    # the real CNC job must not apply the offset a second time (Excellon geometry already carries it)
+    for offset_type, offset_value, offset in ((0, 0.1, 0.0), (1, 0.1, -0.25),
+                                              (2, 0.1, 0.25), (3, 0.2, 0.2)):
+        app, __, jobs, result, seed_calls = excellon_paint(sizes=(2.0,), settings=dict(
+            tools_mill_milling_method='contour', tools_mill_offset_type=offset_type,
+            tools_mill_offset_value=offset_value))
+        assert result is None and len(jobs) == 1 and not seed_calls
+        radius = (2.0 - 0.5) / 2.0 + offset
+        cuts = xy_cuts(jobs[0].tools[1]['gcode'])
+        near_first = [(x, y) for x, y in cuts if x < 5.0]
+        assert min(x for x, __ in near_first) == pytest.approx(-radius, abs=1e-4)
+        assert max(x for x, __ in near_first) == pytest.approx(radius, abs=1e-4)
+        assert all(math.hypot(x, y) == pytest.approx(radius, abs=1e-4) for x, y in near_first)
+        assert radius + 0.5 / 2.0 == pytest.approx(2.0 / 2.0 + offset)
+
+
+def test_excellon_contour_multidepth_reaches_cut_z_without_interior_or_extra_passes():
+    hole_radius = (2.0 - 0.5) / 2.0
+    for multidepth, depths in ((False, ['-1.0000']), (True, ['-0.4000', '-0.8000', '-1.0000'])):
+        app, __, jobs, result, seed_calls = excellon_paint(sizes=(2.0,), settings=dict(
+            tools_mill_milling_method='contour', tools_mill_multidepth=multidepth,
+            tools_mill_depthperpass=0.4, tools_mill_cutz=-1.0))
+        assert result is None and len(jobs) == 1 and not seed_calls
+        job = jobs[0]
+        assert list(job.tools) == [1]
+        rings = job.tools[1]['solid_geometry']
+        assert len(rings) == 2 and all(ring.is_ring and ring.is_closed for ring in rings)
+        gcode = job.tools[1]['gcode']
+        plunges = re.findall(r'^G0?1 Z(-\d+\.\d+)$', gcode, re.MULTILINE)
+        assert plunges == depths * 2
+        assert plunges.count(depths[-1]) == 2
+        cuts = xy_cuts(gcode)
+        per_ring = len(rings[0].coords) - 1
+        chunks = [cuts[index:index + per_ring] for index in range(0, len(cuts), per_ring)]
+        expected_first = [(round(x, 4), round(y, 4)) for x, y in rings[0].coords[1:]]
+        expected_second = [(round(x, 4), round(y, 4)) for x, y in rings[1].coords[1:]]
+        assert chunks == [expected_first] * len(depths) + [expected_second] * len(depths)
+        # every cut stays on the perimeter around its hole: no interior passes or center connection
+        for x, y in cuts:
+            center = (0.0, 0.0) if x < 5.0 else (10.0, 0.0)
+            assert math.hypot(x - center[0], y - center[1]) == pytest.approx(hole_radius, abs=1e-4)
+        # only the rapid to each hole start: no travel between depths and no redundant second loop
+        assert len(xy_rapids(gcode)) == 2
+
+
+def test_excellon_contour_ignores_overlap_and_advance():
+    from appPlugins.ToolMilling import MillingGen
+
+    def geometry(overlap, advance):
+        tool = dict(tooldia=10.0, drills=[Point(0, 0)], slots=[((2, 0), (8, 0))], data=dict(
+            tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
+            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_milling_overlap=overlap, tools_mill_milling_advance=advance,
+            tools_mill_milling_connect=False, tools_mill_milling_method='contour'))
+        return [[g.wkb for g in MillingGen.mill_feature_paths(
+                    record, 'contour', overlap=overlap / 100.0, connect=True)['paths']]
+                for record in MillingGen.excellon_feature_records(tool, 2.0, 64)]
+
+    reference = geometry(0.0, 0.0)
+    for overlap, advance in ((20.0, 0.3), (50.0, 1.0)):
+        assert geometry(overlap, advance) == reference
+
+    def job(overlap, advance):
+        app, __, jobs, result, seed_calls = excellon_paint(sizes=(2.0,), settings=dict(
+            tools_mill_milling_method='contour', tools_mill_milling_overlap=overlap,
+            tools_mill_milling_advance=advance))
+        assert result is None and len(jobs) == 1 and not seed_calls
+        return jobs[0].source_file, [g.wkb for g in jobs[0].tools[1]['solid_geometry']]
+
+    reference_job = job(0.0, 0.0)
+    assert job(50.0, 1.0) == reference_job
 
 
 # ==============================================================================================================
