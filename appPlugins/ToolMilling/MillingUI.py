@@ -1055,13 +1055,13 @@ class MillingUI:
         gen_grid.addWidget(self.pp_geo_name_cb, 12, 1)
 
         # Allow Levelling
-        self.allow_level_cb = FCCheckBox('%s' % _("Allow levelling"))
+        self.allow_level_cb = FCCheckBox('%s' % _("+ Levelling"))
         self.allow_level_cb.setToolTip(
             _("Allow levelling by having segments size more than zero.")
         )
         self.allow_level_cb.setObjectName("mill_allow_level")
 
-        gen_grid.addWidget(self.allow_level_cb, 14, 0, 1, 2)
+        gen_grid.addWidget(self.allow_level_cb, 14, 0)
 
         # Size of trace segment on X axis
         seg_x_label = FCLabel('%s:' % _("Segment X size"))
@@ -1105,7 +1105,7 @@ class MillingUI:
         # ------------------------------------------------------------------------------------------------------------
 
         # Exclusion Areas
-        self.exclusion_cb = FCCheckBox('%s' % _("Add exclusion areas"))
+        self.exclusion_cb = FCCheckBox('%s' % _("+ Exclusions"))
         self.exclusion_cb.setToolTip(
             _(
                 "Include exclusion areas.\n"
@@ -1115,11 +1115,11 @@ class MillingUI:
         )
         self.exclusion_cb.setObjectName("mill_exclusion")
 
-        gen_grid.addWidget(self.exclusion_cb, 20, 0, 1, 2)
+        gen_grid.addWidget(self.exclusion_cb, 14, 1)
 
         self.exclusion_frame = QtWidgets.QFrame()
         self.exclusion_frame.setContentsMargins(0, 0, 0, 0)
-        gen_grid.addWidget(self.exclusion_frame, 22, 0, 1, 2)
+        gen_grid.addWidget(self.exclusion_frame, 20, 0, 1, 2)
 
         self.exclusion_box = QtWidgets.QVBoxLayout()
         self.exclusion_box.setContentsMargins(0, 0, 0, 0)
@@ -1227,8 +1227,8 @@ class MillingUI:
             ])
         self.opt_algorithm_combo.setObjectName("mill_opt_type")
 
-        gen_grid.addWidget(self.opt_algorithm_label, 24, 0)
-        gen_grid.addWidget(self.opt_algorithm_combo, 24, 1)
+        gen_grid.addWidget(self.opt_algorithm_label, 22, 0)
+        gen_grid.addWidget(self.opt_algorithm_combo, 22, 1)
 
         # OR-Tools search time
         self.opt_time_label = FCLabel('%s:' % _('Search time'))
@@ -1241,8 +1241,8 @@ class MillingUI:
         self.opt_time_entry.set_range(0, 999)
         self.opt_time_entry.setObjectName("mill_search_time")
 
-        gen_grid.addWidget(self.opt_time_label, 26, 0)
-        gen_grid.addWidget(self.opt_time_entry, 26, 1)
+        gen_grid.addWidget(self.opt_time_label, 24, 0)
+        gen_grid.addWidget(self.opt_time_entry, 24, 1)
 
         from camlib import HAS_ORTOOLS
         if not HAS_ORTOOLS:
