@@ -387,16 +387,20 @@ class PluginMenuReinstallTests(unittest.TestCase):
         from appMain import App
         app = SimpleNamespace(decimals=4, plugin_menu_actions=[], app_plugins=[], kept_sender=None,
                               ui=SimpleNamespace(menu_plugins=QtWidgets.QMenu(), menuoptions=QtWidgets.QMenu()))
+        category = app.ui.menu_plugins.addMenu('Machining')     # the category submenus of the Plugins menu stay
         for _round in range(3):     # start + 2 new projects: init_tools() = remove_tools() + install_tools()
             App.remove_tools(app)
             plugin = AppTool(app)
             plugin.pluginName = 'Transform'
             plugin.install(pos=app.ui.menuoptions, separator=True)
             AppTool(app).install()
+            AppTool(app).install(pos=category, separator=True)
         options = app.ui.menuoptions.actions()
         self.assertEqual([act.text() for act in options if not act.isSeparator()], ['Transform'])
         self.assertEqual(len(options), 2)
-        self.assertEqual(len(app.ui.menu_plugins.actions()), 1)
+        self.assertEqual(len(app.ui.menu_plugins.actions()), 2)
+        self.assertIs(app.ui.menu_plugins.actions()[0].menu(), category)
+        self.assertEqual(len(category.actions()), 2)
 
 
 class PluginReinstallReleaseTests(unittest.TestCase):

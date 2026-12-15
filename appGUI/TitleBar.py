@@ -114,12 +114,6 @@ class WindowsTitleBarFilter(QtCore.QAbstractNativeEventFilter):
         position = QtCore.QPoint(round(point.x / scale), round(point.y / scale))
         over_button = button.isEnabled() and button.rect().contains(button.mapFrom(window, position))
         if msg.message == 0x0084:  # WM_NCHITTEST
-            if point.y < 0 and not window.isMaximized():
-                if position.x() < 10:
-                    return True, 13  # HTTOPLEFT
-                if position.x() >= window.size().width() - 10:
-                    return True, 14  # HTTOPRIGHT
-                return True, 12  # HTTOP, never a native caption button behind the custom controls.
             widget = window.childAt(position)
             if widget is button and over_button:
                 return True, 9  # HTMAXBUTTON: native maximize/restore and Windows 11 Snap Layouts.
@@ -607,9 +601,7 @@ class TitleBar(QtWidgets.QWidget):
         # Older Windows versions ignore the Windows 11 rounded-corner preference.
         flat = self.window().isMaximized() or self.window().isFullScreen()
         handle = wintypes.HWND(int(window_id))
-        # Keep live-resize gaps opaque while GL repaints, without shrinking the native client area.
-        margins = (ctypes.c_int * 4)(1, 1, 1, 1)  # MARGINS: extend DWM's frame inside the painted client.
-        ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(handle, ctypes.byref(margins))
+        # No DwmExtendFrameIntoClientArea: an extended DWM frame stops the Snap Layouts flyout of a normal window.
         color = self.palette().color(QtGui.QPalette.ColorRole.Window)
         # ACCENT_ENABLE_GRADIENT with opaque ABGR replaces the translucent glass behind unpainted pixels.
         accent = (ctypes.c_uint32 * 4)(1, 0, 0xff000000 | color.red() | color.green() << 8 | color.blue() << 16, 0)
@@ -775,8 +767,11 @@ class TitleBar(QtWidgets.QWidget):
             ratio = (self.move_position.x() - self.move_geometry.x()) / max(1, self.move_geometry.width())
             offset_y = min(self.height() - 1, max(0, self.move_position.y() - self.move_geometry.y()))
             window.showNormal()
-            window.resize(restore_size)
-            window.move(position.x() - round(restore_size.width() * ratio), position.y() - offset_y)
+            # Wayland: the compositor restores the size and places the window; a resize while it still holds the
+            # maximized state is a protocol error that closes the connection
+            if QtWidgets.QApplication.platformName() != 'wayland':
+                window.resize(restore_size)
+                window.move(position.x() - round(restore_size.width() * ratio), position.y() - offset_y)
             self.move_position = position
             self.move_geometry = QtCore.QRect(window.pos(), window.size())
             if window.windowHandle().startSystemMove():

@@ -27,6 +27,20 @@ Gerber Editor:
 Title bar:
 - fixed: on Windows a maximized window that fills the whole monitor no longer goes into full screen and hides the title bar
 - added: in full screen a main menu button before the Project tab of the notebook opens all the menus of the hidden title bar; the button is removed when full screen is turned off
+- fixed: on Windows 11 the Snap Layouts flyout of the maximize button opens also for a window that is not maximized
+- fixed: on Linux (Wayland) a drag of a maximized window by the title bar no longer closes the application
+
+Plugins menu:
+- changed: the plugins are in 4 submenus: Machining, Fabrication, Gerber and Analysis; the Command Line stays at the end of the Plugins menu
+- added: icons for the 4 submenus, for the light and dark themes
+
+Linux:
+- changed: with the dark theme the application uses a full dark palette, so the 'default' styling is dark too (menus, tabs, entries)
+- added: the dialog windows have a 1 px border a little lighter (dark theme) or darker (light theme) than the window, so they stand out from the windows behind them
+- fixed: the list of the machine profile combo in the status bar opens above the combo; under WSLg the list that opened below the window stayed on the screen
+
+Styling:
+- changed: with the custom styling the toolbar buttons have no outline
 
 Geometry objects:
 - fixed: a deleted Geometry object no longer raises AttributeError when its source object changes its name, e.g. on a project save (issue #105)

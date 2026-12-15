@@ -2846,6 +2846,32 @@ class FCComboBox2(FCComboBox):
             self.setCurrentIndex(0)
 
 
+class FCStatusComboBox(FCComboBox):
+    """
+    A combo box of the status bar. On Linux (Wayland) the list of a combo opens below it, outside the main window, and
+    the compositor (WSLg) leaves the picture of that list on the desktop after it is closed: it looks like a list that
+    stays open. Here the list is a menu that opens above the combo, inside the window. Other systems keep the
+    native list.
+    """
+
+    def showPopup(self):
+        if not sys.platform.startswith('linux'):
+            super().showPopup()
+            return
+        menu = QtWidgets.QMenu(self)
+        menu.setMinimumWidth(self.width())
+        actions = [menu.addAction(self.itemText(index)) for index in range(self.count())]
+        if 0 <= self.currentIndex() < len(actions):
+            menu.setActiveAction(actions[self.currentIndex()])
+        top_left = self.mapToGlobal(QtCore.QPoint(0, 0))
+        chosen = menu.exec(QtCore.QPoint(top_left.x(), top_left.y() - menu.sizeHint().height()))
+        if chosen is not None:
+            index = actions.index(chosen)
+            self.setCurrentIndex(index)
+            self.activated.emit(index)
+        menu.deleteLater()
+
+
 class FCChoiceComboBox(FCComboBox):
     """
     A combobox with the interface of RadioSet: the choices are dictionaries with a 'label' (shown in the UI)

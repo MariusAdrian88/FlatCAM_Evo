@@ -741,6 +741,16 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################################################################
         self.menu_plugins = QtWidgets.QMenu(_('Plugins'))
         self.menu_plugins_action = self.menu.addMenu(self.menu_plugins)
+        # one submenu for each category; App.install_tools() puts the plugins in them
+        self.menu_plugins_machining = self.menu_plugins.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/plugins_machining64.png'), _('Machining'))
+        self.menu_plugins_fabrication = self.menu_plugins.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/plugins_fabrication64.png'), _('Fabrication'))
+        self.menu_plugins_gerber = self.menu_plugins.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/plugins_gerber64.png'), _('Gerber'))
+        self.menu_plugins_analysis = self.menu_plugins.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/plugins_analysis64.png'), _('Analysis'))
+        self.menu_plugins.addSeparator()
         self.menu_plugins_shell = self.menu_plugins.addAction(
             QtGui.QIcon(self.app.resource_location + '/shell16.png'),
             '%s\t%s' % (_('Command Line'), _('S')))
@@ -1710,7 +1720,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.machine_profile_dot = FCLabel("●", color='grey')
         self.machine_profile_dot.setToolTip(_("Machine profile: no check yet"))
         self.machine_toolbar.addWidget(self.machine_profile_dot)
-        self.machine_profile_combo = FCComboBox(policy=False)
+        self.machine_profile_combo = FCStatusComboBox(policy=False)
         self.machine_profile_combo.setToolTip(_("The active machine profile"))
         self.machine_toolbar.addWidget(self.machine_profile_combo)
         self.machine_toolbar.addWidget(FCLabel(" "))

@@ -52,6 +52,7 @@ from typing import Union
 from appGUI.PlotCanvas import PlotCanvas
 from appGUI.VisPyVisuals import log_graphics_context
 from appGUI.NullCanvas import NullCanvas
+from appGUI.WindowEdge import WindowEdgeFilter
 from appGUI.MainGUI import MainGUI, cursor_screen
 from appGUI import shortcuts
 
@@ -549,6 +550,7 @@ class App(QtCore.QObject):
         self.decimals = None
         self.resource_location = None
         self._current_theme = None
+        self._window_edge_filter = None
         self.preferencesUiManager = None
 
         # Object management
@@ -1702,6 +1704,46 @@ class App(QtCore.QObject):
         :return: None
         """
 
+        if sys.platform.startswith('linux') and self._window_edge_filter is None:
+            # Qt's client-side frame of the dialogs has no visible edge on a dark desktop: every dialog window gets a
+            # 1 px line a small step away from its color (one filter for all of them, see appGUI/WindowEdge.py)
+            self._window_edge_filter = WindowEdgeFilter(self.qapp)
+            self.qapp.installEventFilter(self._window_edge_filter)
+
+        if theme == 'dark' and sys.platform.startswith('linux'):
+            # The window frame that Qt draws on Wayland for the dialogs (the main window has its own title bar) takes its
+            # colors from the application palette, not from the color scheme. Without a desktop portal (WSLg, minimal
+            # window managers) the palette is the light one. The whole palette is dark: with the 'default' styling there
+            # is no stylesheet and the Qt style draws the menus, tabs and line edits from it. The custom stylesheet
+            # still wins for the widgets that it styles.
+            dark_palette = QtGui.QPalette(libs.qdarktheme.load_palette('dark'))
+            Role = QtGui.QPalette.ColorRole
+            Group = QtGui.QPalette.ColorGroup
+            text = dark_palette.color(Role.WindowText)
+            # the qdarktheme palette is made for its stylesheet: blue button text, link equal to the window and
+            # nearly invisible disabled button text. Make these usable for a Qt style that draws from the palette.
+            dark_palette.setColor(Role.Button, QtGui.QColor('#2d2f33'))
+            dark_palette.setColor(Role.ButtonText, text)
+            dark_palette.setColor(Role.BrightText, QtGui.QColor('#ffffff'))
+            dark_palette.setColor(Role.Link, dark_palette.color(Role.Highlight))
+            dark_palette.setColor(Role.ToolTipBase, QtGui.QColor('#2d2f33'))
+            dark_palette.setColor(Role.ToolTipText, text)
+            dark_palette.setColor(Role.Midlight, QtGui.QColor('#3f4042'))
+            dark_palette.setColor(Role.Dark, QtGui.QColor('#151618'))
+            dark_palette.setColor(Role.Mid, QtGui.QColor('#3f4042'))
+            dark_palette.setColor(Role.Shadow, QtGui.QColor('#000000'))
+            dark_palette.setColor(Role.Light, QtGui.QColor('#4a4c4f'))
+            disabled = QtGui.QColor('#697177')
+            for role in (Role.WindowText, Role.Text, Role.ButtonText):
+                dark_palette.setColor(Group.Disabled, role, disabled)
+            # the inactive selection (#393d41) would carry the dark text of the active one
+            dark_palette.setColor(Group.Inactive, Role.HighlightedText, text)
+            dark_palette.setColor(Group.Disabled, Role.Base, QtGui.QColor('#26272a'))
+            dark_palette.setColor(Group.Disabled, Role.Button, QtGui.QColor('#26272a'))
+            if hasattr(Role, 'Accent'):
+                dark_palette.setColor(Role.Accent, dark_palette.color(Role.Highlight))
+            self.qapp.setPalette(dark_palette)
+
         style_hints = self.qapp.styleHints()
         if not hasattr(style_hints, 'setColorScheme'):
             # Qt before 6.8 cannot be told
@@ -2232,86 +2274,93 @@ class App(QtCore.QObject):
                                        before=self.ui.menuedit_numeric_move,
                                        separator=True)
 
+        # the Plugins menu has one submenu for each category
+        fabrication_menu = self.ui.menu_plugins_fabrication
+        gerber_menu = self.ui.menu_plugins_gerber
+        analysis_menu = self.ui.menu_plugins_analysis
+        machining_menu = self.ui.menu_plugins_machining
+
         self.dblsidedtool = DblSidedTool(self)
-        self.dblsidedtool.install(icon=QtGui.QIcon(self.resource_location + '/doubleside16.png'), separator=False)
+        self.dblsidedtool.install(icon=QtGui.QIcon(self.resource_location + '/doubleside16.png'),
+                                  pos=fabrication_menu)
 
         self.align_objects_tool = AlignObjects(self)
-        self.align_objects_tool.install(icon=QtGui.QIcon(self.resource_location + '/align16.png'), separator=False)
+        self.align_objects_tool.install(icon=QtGui.QIcon(self.resource_location + '/align16.png'),
+                                        pos=fabrication_menu)
 
         self.extract_tool = ToolExtract(self)
-        self.extract_tool.install(icon=QtGui.QIcon(self.resource_location + '/extract32.png'), separator=True)
+        self.extract_tool.install(icon=QtGui.QIcon(self.resource_location + '/extract32.png'), pos=fabrication_menu)
 
         self.panelize_tool = Panelize(self)
-        self.panelize_tool.install(icon=QtGui.QIcon(self.resource_location + '/panelize16.png'))
+        self.panelize_tool.install(icon=QtGui.QIcon(self.resource_location + '/panelize16.png'), pos=fabrication_menu)
 
         self.film_tool = Film(self)
-        self.film_tool.install(icon=QtGui.QIcon(self.resource_location + '/film32.png'))
+        self.film_tool.install(icon=QtGui.QIcon(self.resource_location + '/film32.png'), pos=fabrication_menu)
 
         self.paste_tool = SolderPaste(self)
-        self.paste_tool.install(icon=QtGui.QIcon(self.resource_location + '/solderpastebis32.png'))
+        self.paste_tool.install(icon=QtGui.QIcon(self.resource_location + '/solderpastebis32.png'),
+                                pos=fabrication_menu, separator=True)
 
         self.calculator_tool = ToolCalculator(self)
-        self.calculator_tool.install(icon=QtGui.QIcon(self.resource_location + '/calculator32.png'), separator=True)
+        self.calculator_tool.install(icon=QtGui.QIcon(self.resource_location + '/calculator32.png'),
+                                     pos=fabrication_menu)
 
         self.sub_tool = ToolSub(self)
-        self.sub_tool.install(icon=QtGui.QIcon(self.resource_location + '/sub32.png'),
-                              pos=self.ui.menu_plugins, separator=True)
+        self.sub_tool.install(icon=QtGui.QIcon(self.resource_location + '/sub32.png'), pos=gerber_menu,
+                              separator=True)
 
         self.compare_tool = ToolCompare(self)
-        self.compare_tool.install(icon=QtGui.QIcon(self.resource_location + '/compare64.png'),
-                                  pos=self.ui.menu_plugins)
+        self.compare_tool.install(icon=QtGui.QIcon(self.resource_location + '/compare64.png'), pos=analysis_menu)
 
         self.milled_check_tool = ToolMilledCheck(self)
         self.milled_check_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'),
-                                       pos=self.ui.menu_plugins)
+                                       pos=analysis_menu)
 
         self.rules_tool = RulesCheck(self)
-        self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'),
-                                pos=self.ui.menu_plugins, separator=False)
+        self.rules_tool.install(icon=QtGui.QIcon(self.resource_location + '/rules32.png'), pos=analysis_menu)
 
         self.optimal_tool = ToolOptimal(self)
         self.optimal_tool.install(icon=QtGui.QIcon(self.resource_location + '/open_excellon32.png'),
-                                  pos=self.ui.menu_plugins, separator=True)
+                                  pos=analysis_menu)
 
         self.move_tool = ToolMove(self)
         self.move_tool.install(icon=QtGui.QIcon(self.resource_location + '/move16.png'), pos=self.ui.menuedit,
                                before=self.ui.menuedit_numeric_move, separator=True)
 
         self.cutout_tool = CutOut(self)
-        self.cutout_tool.install(icon=QtGui.QIcon(self.resource_location + '/cut32.png'), pos=self.ui.menu_plugins,
-                                 before=self.sub_tool.menuAction)
+        self.cutout_tool.install(icon=QtGui.QIcon(self.resource_location + '/cut32.png'), pos=machining_menu)
 
         self.ncclear_tool = ToolNcc(self)
-        self.ncclear_tool.install(icon=QtGui.QIcon(self.resource_location + '/ncc32.png'), pos=self.ui.menu_plugins,
-                                  before=self.sub_tool.menuAction, separator=True)
+        self.ncclear_tool.install(icon=QtGui.QIcon(self.resource_location + '/ncc32.png'), pos=machining_menu)
 
         self.paint_tool = ToolPaint(self)
-        self.paint_tool.install(icon=QtGui.QIcon(self.resource_location + '/paint32.png'), pos=self.ui.menu_plugins,
-                                before=self.sub_tool.menuAction, separator=True)
+        self.paint_tool.install(icon=QtGui.QIcon(self.resource_location + '/paint32.png'), pos=machining_menu)
 
+        # the separator goes after Photo Carve: only the Sender comes after it
         self.photocarve_tool = ToolPhotoCarve(self)
         self.photocarve_tool.install(icon=QtGui.QIcon(self.resource_location + '/photo_carving64.png'),
-                                     pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
+                                     pos=machining_menu, separator=True)
 
         self.pcb_viewer_tool = ToolPCBViewer(self)
         self.geometry_viewer_tool = ToolGeometryViewer(self)
         self.pcb_viewer_tool.install(icon=QtGui.QIcon(self.resource_location + '/3d_area32.png'),
-                                     pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
+                                     pos=analysis_menu)
 
+        # Isolation, Follow, Drilling and Milling go before Cutout, in the order of the work
         self.isolation_tool = ToolIsolation(self)
-        self.isolation_tool.install(icon=QtGui.QIcon(self.resource_location + '/iso_16.png'), pos=self.ui.menu_plugins,
-                                    before=self.sub_tool.menuAction, separator=True)
+        self.isolation_tool.install(icon=QtGui.QIcon(self.resource_location + '/iso_16.png'), pos=machining_menu,
+                                    before=self.cutout_tool.menuAction)
 
         self.follow_tool = ToolFollow(self)
-        self.follow_tool.install(icon=QtGui.QIcon(self.resource_location + '/follow32.png'), pos=self.ui.menu_plugins,
-                                 before=self.sub_tool.menuAction, separator=True)
+        self.follow_tool.install(icon=QtGui.QIcon(self.resource_location + '/follow32.png'), pos=machining_menu,
+                                 before=self.cutout_tool.menuAction)
 
         self.drilling_tool = ToolDrilling(self)
         self.drilling_tool.install(icon=QtGui.QIcon(self.resource_location + '/drill32.png'),
-                                   pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
+                                   pos=machining_menu, before=self.cutout_tool.menuAction)
         self.milling_tool = ToolMilling(self)
         self.milling_tool.install(icon=QtGui.QIcon(self.resource_location + '/milling_tool32.png'),
-                                  pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
+                                  pos=machining_menu, before=self.cutout_tool.menuAction)
 
         self.levelling_tool = ToolLevelling(self)
         self.levelling_tool.install(icon=QtGui.QIcon(self.resource_location + '/level32.png'),
@@ -2324,36 +2373,32 @@ class App(QtCore.QObject):
         else:
             self.grbl_sender_tool = ToolGCodeSender(self)
         self.grbl_sender_tool.install(icon=QtGui.QIcon(self.resource_location + '/cnc32.png'),
-                                      pos=self.ui.menu_plugins, before=self.sub_tool.menuAction, separator=True)
+                                      pos=machining_menu)
 
         self.copper_thieving_tool = ToolCopperThieving(self)
         self.copper_thieving_tool.install(icon=QtGui.QIcon(self.resource_location + '/copperfill32.png'),
-                                          pos=self.ui.menu_plugins)
+                                          pos=gerber_menu)
 
         self.fiducial_tool = ToolFiducials(self)
-        self.fiducial_tool.install(icon=QtGui.QIcon(self.resource_location + '/fiducials_32.png'),
-                                   pos=self.ui.menu_plugins)
+        self.fiducial_tool.install(icon=QtGui.QIcon(self.resource_location + '/fiducials_32.png'), pos=gerber_menu)
 
         self.qrcode_tool = QRCode(self)
-        self.qrcode_tool.install(icon=QtGui.QIcon(self.resource_location + '/qrcode32.png'),
-                                 pos=self.ui.menu_plugins)
+        self.qrcode_tool.install(icon=QtGui.QIcon(self.resource_location + '/qrcode32.png'), pos=gerber_menu)
 
         self.punch_tool = ToolPunchGerber(self)
-        self.punch_tool.install(icon=QtGui.QIcon(self.resource_location + '/punch32.png'), pos=self.ui.menu_plugins)
+        self.punch_tool.install(icon=QtGui.QIcon(self.resource_location + '/punch32.png'), pos=gerber_menu)
 
         self.teardrops_tool = ToolTeardrops(self)
-        self.teardrops_tool.install(icon=QtGui.QIcon(self.resource_location + '/teardrop64.png'),
-                                    pos=self.ui.menu_plugins)
+        self.teardrops_tool.install(icon=QtGui.QIcon(self.resource_location + '/teardrop64.png'), pos=gerber_menu)
 
         self.invert_tool = ToolInvertGerber(self)
-        self.invert_tool.install(icon=QtGui.QIcon(self.resource_location + '/invert32.png'), pos=self.ui.menu_plugins)
+        self.invert_tool.install(icon=QtGui.QIcon(self.resource_location + '/invert32.png'), pos=gerber_menu)
 
         self.markers_tool = ToolMarkers(self)
-        self.markers_tool.install(icon=QtGui.QIcon(self.resource_location + '/corners_32.png'),
-                                  pos=self.ui.menu_plugins)
+        self.markers_tool.install(icon=QtGui.QIcon(self.resource_location + '/corners_32.png'), pos=gerber_menu)
 
         self.etch_tool = ToolEtchCompensation(self)
-        self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=self.ui.menu_plugins)
+        self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=gerber_menu)
 
         self.transform_tool = ToolTransform(self)
         self.transform_tool.install(icon=QtGui.QIcon(self.resource_location + '/transform.png'),
@@ -2459,8 +2504,10 @@ class App(QtCore.QObject):
         for menu, act in self.plugin_menu_actions:
             menu.removeAction(act)
         self.plugin_menu_actions = []
+        # the category submenus stay; the Shell action and its separator go (init_tools() adds them again)
         for act in self.ui.menu_plugins.actions():
-            self.ui.menu_plugins.removeAction(act)
+            if act.menu() is None:
+                self.ui.menu_plugins.removeAction(act)
 
     def init_tools(self, init_tcl=True):
         """
@@ -2514,7 +2561,8 @@ class App(QtCore.QObject):
         # first remove all of them
         self.remove_tools()
 
-        # re-add the TCL "Shell" action to the Tools menu and reconnect it to ist slot function
+        # re-add the TCL "Shell" action to the Plugins menu, after the category submenus, and reconnect it
+        self.ui.menu_plugins.addSeparator()
         self.ui.menu_plugins_shell = self.ui.menu_plugins.addAction(
             QtGui.QIcon(self.resource_location + '/shell16.png'), '&Command Line\tS')
         self.ui.menu_plugins_shell.triggered.connect(self.ui.toggle_shell_ui)

@@ -168,6 +168,7 @@ QToolBar::separator:vertical {
 QToolBar > QToolButton {
     background: transparent;
     padding: 3px;
+    border: none;
     border-radius: $radius{4px};
 }
 QToolBar > QToolButton:hover,

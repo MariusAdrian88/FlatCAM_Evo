@@ -536,8 +536,8 @@ def test_milled_check_entry_points_and_job_preselection(milled_panel, monkeypatc
 
     app, _, board, job, _ = milled_panel
     tool = app.milled_check_tool
-    with subtests.test('Plugins menu opens the panel'):
-        action, = [action for action in app.ui.menu_plugins.actions()
+    with subtests.test('Plugins -> Analysis menu opens the panel'):
+        action, = [action for action in app.ui.menu_plugins_analysis.actions()
                    if action.text().split('\t', 1)[0] == 'Milled Check']
         action.trigger()
         notebook = app.ui.notebook
