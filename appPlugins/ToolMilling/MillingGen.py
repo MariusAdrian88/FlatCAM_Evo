@@ -247,11 +247,110 @@ def _excellon_spiral_paths(record, overlap):
     return [LineString(clean)]
 
 
+def _excellon_slot_paths(record, overlap):
+    """Continuous outward capsule spiral of a slot, then one finishing capsule perimeter.
+
+    S = mill_dia * (1 - overlap) is the radial advance from the slot centerline per full capsule traversal and R
+    the compensated radius. The capsule level sets around the centerline are parameterized in local coordinates
+    (x from the start to the end of the centerline, y to its left) in four pieces: both straight sides and both
+    end semicircles, sampled on the record's circle resolution on the arcs. The path starts on the centerline at
+    start and expands monotonically to R, then makes one complete capsule traversal at R. A zero-length slot is a
+    circular hole and reuses the circular spiral. One continuous LineString keeps the path in one piece downstream
+    (start-coordinate grouping cannot split it); the pocket job's keep-direction flag stops the optimizer from
+    entering it at the outer end and reversing it.
+    """
+    start_x, start_y = record['start'].x, record['start'].y
+    end_x, end_y = record['end'].x, record['end'].y
+    length = math.hypot(end_x - start_x, end_y - start_y)
+    if not math.isfinite(length) or length <= ALMOST_ZERO:
+        return _excellon_spiral_paths(dict(record, kind='drill', center=record['start'], start=None, end=None),
+                                      overlap)
+    mill_dia = record['mill_dia']
+    radius = record['compensated_radius']
+    if mill_dia <= ALMOST_ZERO or radius <= ALMOST_ZERO or not math.isfinite(overlap):
+        return []
+    overlap = min(max(float(overlap), 0.0), 1.0)
+    advance = mill_dia * (1.0 - overlap)
+    if advance <= ALMOST_ZERO:
+        return []
+    from camlib import circle_quad_segs
+    segments = 4 * circle_quad_segs(record['circle_steps'])
+    arc_steps = segments // 2
+    half_pi = math.pi / 2.0
+    turn = 2.0 * math.pi
+    grid_step = half_pi / arc_steps
+    axis_x, axis_y = (end_x - start_x) / length, (end_y - start_y) / length
+    normal_x, normal_y = -axis_y, axis_x
+
+    def capsule_local(u, r):
+        piece_number = int(math.floor(u / half_pi))
+        piece = piece_number % 4
+        t = (u - piece_number * half_pi) / half_pi
+        if piece == 0:
+            return length * t, -r
+        if piece == 1:
+            phi = -half_pi + t * math.pi
+            return length + r * math.cos(phi), r * math.sin(phi)
+        if piece == 2:
+            return length * (1.0 - t), r
+        phi = half_pi + t * math.pi
+        return r * math.cos(phi), r * math.sin(phi)
+
+    def to_world(local):
+        return (start_x + local[0] * axis_x + local[1] * normal_x,
+                start_y + local[0] * axis_y + local[1] * normal_y)
+
+    u_end = turn * radius / advance
+    local_coords = []
+    index = 0
+    while index * half_pi < u_end - 1e-12:
+        u0 = index * half_pi
+        u1 = min(u0 + half_pi, u_end)
+        if index % 4 in (0, 2):
+            samples = (u0, u1)
+        else:
+            samples = []
+            step = 0
+            while u0 + step * grid_step < u1 - 1e-12:
+                samples.append(u0 + step * grid_step)
+                step += 1
+            samples.append(u1)
+        for u in samples:
+            local_coords.append(capsule_local(u, advance * u / turn))
+        index += 1
+    terminal = to_world(capsule_local(u_end, radius))
+    # one complete perimeter traversal at R from the terminal point, its vertices on the capsule grid
+    grid = [0.0, half_pi]
+    grid.extend(half_pi + step * grid_step for step in range(1, arc_steps))
+    grid.extend((2.0 * half_pi, 3.0 * half_pi))
+    grid.extend(3.0 * half_pi + step * grid_step for step in range(1, arc_steps))
+    phase = u_end - math.floor(u_end / turn + 1e-12) * turn
+    phase = max(phase, 0.0)
+    first = next((position for position, u in enumerate(grid) if u > phase + 1e-12), 0)
+    for u in grid[first:] + grid[:first]:
+        local_coords.append(capsule_local(u, radius))
+    coords = [to_world(local) for local in local_coords]
+    coords.append(terminal)
+    scale = max(1.0, radius, length, abs(start_x), abs(start_y), abs(end_x), abs(end_y))
+    tolerance = 1e-12 * scale
+    clean = [coords[0]]
+    for coordinate in coords[1:]:
+        if math.hypot(coordinate[0] - clean[-1][0], coordinate[1] - clean[-1][1]) > tolerance:
+            clean.append(coordinate)
+    # the path ends on the exact terminal point: no near-duplicate left by the capsule grid
+    if math.hypot(terminal[0] - clean[-1][0], terminal[1] - clean[-1][1]) <= tolerance:
+        clean[-1] = terminal
+    else:
+        clean.append(terminal)
+    return [LineString(clean)]
+
+
 def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_polygon_seed=None):
     """Dispatch one feature to the selected cut method.
 
     contour: the closed compensated perimeter; helical: the same ordered perimeter, tagged with 'helical': True
-    for the variable-Z generation; pocket: the spiral of a circular hole, or the existing clearing of a slot.
+    for the variable-Z generation; pocket: the continuous spiral of a circular hole, or the continuous capsule
+    spiral of a slot (a zero-length slot reuses the circular spiral).
     Returns {'method', 'kind', 'helical', 'paths'}: the flat list of the Shapely paths of the feature.
     """
     if method in ('contour', 'helical'):
@@ -262,10 +361,7 @@ def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_poly
         if record['kind'] == 'drill':
             paths = _excellon_spiral_paths(record, overlap)
         else:
-            geo_res = clear_excellon_polygon(
-                record['polygon'], record['mill_dia'], overlap, connect,
-                record['circle_steps'], clear_polygon_seed)
-            paths = geo_res.get_objects() if geo_res else []
+            paths = _excellon_slot_paths(record, overlap)
     else:
         raise ValueError("Unknown milling method '%s'" % str(method))
     return {'method': method, 'kind': record['kind'], 'helical': method == 'helical',

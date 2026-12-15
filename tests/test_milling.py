@@ -576,19 +576,11 @@ def test_milling_excellon_extracted_paint_matches_per_feature_reference(mill_typ
         tools_mill_milling_overlap=20, tools_mill_milling_connect=False,
         tools_mill_offset_type=offset_type, tools_mill_offset_value=0.1))
     offset = (0, -0.25, 0.25, 0.1)[offset_type]
-    # slots keep the existing clearing
-    expected_slots = []
-    if mill_type in ('slots', 'both'):
-        for slot in record['slots']:
-            polygon = LineString(slot).buffer(1 + offset, 8)
-            storage = tool.clear_polygon_seed(polygon, seedpoint=polygon.centroid, tooldia=0.5,
-                overlap=0.2, steps_per_circle=32, connect=False, contour=True, prog_plot=False)
-            if storage:
-                expected_slots.extend(g for g in storage.get_objects() if g and not g.is_empty)
     actual = tool._paint_excellon_tool_geometry(record, 32)
-    # circular holes are now one continuous spiral pocket: from the center outward, covering the offset hole
+    # circular holes are one continuous spiral pocket: from the center outward, covering the offset hole
     drill_paths = actual[:len(record['drills'])]
-    assert len(drill_paths) == 2
+    slot_paths = actual[len(record['drills']):]
+    assert len(drill_paths) == 2 and len(slot_paths) == 2
     pocket_radius = 1 + offset
     cutter_radius = record['data']['tools_mill_milling_dia'] / 2
     for path in drill_paths:
@@ -600,8 +592,21 @@ def test_milling_excellon_extracted_paint_matches_per_feature_reference(mill_typ
         assert max(radii) == pytest.approx(pocket_radius - cutter_radius)
         sweep = path.buffer(cutter_radius, quad_segs=64)
         assert Point(0, 0).buffer(pocket_radius, 8).difference(sweep).area <= 1e-5
+    # slots are one continuous capsule pocket each: from the centerline start outward, covering the offset slot
+    for path in slot_paths:
+        assert isinstance(path, LineString) and not path.is_closed
+        coords = list(path.coords)
+        assert coords[0] == pytest.approx((4, 0), abs=1e-6)
+        assert all(a != b for a, b in zip(coords, coords[1:]))
+        centerline = LineString(((4, 0), (5, 0)))
+        reach = [centerline.distance(Point(x, y)) for x, y in coords]
+        assert reach[0] == pytest.approx(0.0, abs=1e-9)
+        assert all(b >= a - 1e-9 for a, b in zip(reach, reach[1:]))
+        assert max(reach) == pytest.approx(pocket_radius - cutter_radius)
+        sweep = path.buffer(cutter_radius, quad_segs=64)
+        assert centerline.buffer(pocket_radius, 8).difference(sweep).area <= 1e-5
     assert [path.wkb for path in drill_paths] == [drill_paths[0].wkb] * 2
-    assert [g.wkb for g in actual[len(drill_paths):]] == [g.wkb for g in expected_slots]
+    assert [path.wkb for path in slot_paths] == [slot_paths[0].wkb] * 2
     assert progress[-1] == ' 100%'
 
 @pytest.mark.parametrize('offset_type,expected', [(1, -0.4), (2, 0.4)])
@@ -904,9 +909,10 @@ def test_excellon_paint_dispatches_the_cut_method():
     legacy, pocket = geometry(None), geometry('pocket')
     contour, helical = geometry('contour'), geometry('helical')
     assert [g.wkb for g in pocket] == [g.wkb for g in legacy]
-    assert len(pocket) > len(contour) == len(helical) == 2
+    assert len(pocket) == len(contour) == len(helical) == 2
     assert all(g.is_ring and g.is_closed for g in contour)
     assert [g.wkb for g in helical] == [g.wkb for g in contour]
+    assert [g.wkb for g in pocket] != [g.wkb for g in contour]
     assert progress[-1] == ' 100%'
 
 
@@ -961,7 +967,7 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
         assert all(not paths(r, method) for r in oversized)
 
     # an outward or positive custom offset makes the compensated radius positive: contour/helical must still
-    # reject a cutter as large as or larger than the feature, while pocket keeps its legacy clearing
+    # reject a cutter as large as or larger than the feature, while pocket still clears the offset area
     for dia, mill, offset_type in ((1.0, 1.0, 2), (0.4, 0.5, 2), (0.4, 0.5, 3), (1.0, 1.0, 3)):
         records = MillingGen.excellon_feature_records(
             tool([Point(0, 0)], [((2, 0), (3, 0))], dia=dia, mill=mill,
@@ -1211,6 +1217,27 @@ def _pocket_spiral_tool(feature_dia=10.0, mill_dia=2.0, drills=((0.0, 0.0),), ov
     return dict(tooldia=feature_dia, drills=[Point(x, y) for x, y in drills], slots=[], data=data)
 
 
+def _pocket_slot_path(tool, overlap=0.5, steps=64):
+    from appPlugins.ToolMilling import MillingGen
+
+    def clear_polygon_seed(*args, **kwargs):
+        raise AssertionError('slot pocket must not use the legacy clearing')
+
+    records = MillingGen.excellon_feature_records(tool, tool['data']['tools_mill_milling_dia'], steps)
+    assert len(records) == 1 and records[0]['kind'] == 'slot'
+    result = MillingGen.mill_feature_paths(records[0], 'pocket', overlap=overlap, connect=False,
+                                           clear_polygon_seed=clear_polygon_seed)
+    return records[0], result['paths']
+
+
+def _pocket_slot_tool(feature_dia=6.0, mill_dia=2.0, slots=(((0.0, 0.0), (10.0, 0.0)),), overlay=None):
+    data = dict(tools_mill_milling_type='slots', tools_mill_milling_dia=mill_dia,
+                tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+                tools_mill_milling_overlap=50.0, tools_mill_milling_connect=False)
+    data.update(overlay or {})
+    return dict(tooldia=feature_dia, drills=[], slots=[(tuple(a), tuple(b)) for a, b in slots], data=data)
+
+
 def test_excellon_pocket_spiral_acceptance_case():
     from camlib import circle_quad_segs
 
@@ -1398,30 +1425,145 @@ def test_excellon_pocket_spiral_order_survives_cnc_job_preparation(multidepth, d
         assert all(b >= a - 1e-3 for a, b in zip(radii, radii[1:]))
 
 
-def test_excellon_pocket_slot_only_job_keeps_legacy_multi_depth_direction():
+@pytest.mark.parametrize('angle', [0.0, 33.0, 90.0])
+def test_excellon_pocket_slot_acceptance_case_clears_the_capsule(angle):
+    from camlib import circle_quad_segs
+
+    dx, dy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    start = (1.5, -0.5)
+    end = (start[0] + 10.0 * dx, start[1] + 10.0 * dy)
+    record, paths = _pocket_slot_path(_pocket_slot_tool(6.0, 2.0, slots=((start, end),)), overlap=0.5, steps=64)
+    assert record['compensated_radius'] == pytest.approx(2.0)
+    path, = paths
+    assert isinstance(path, LineString) and not path.is_closed
+    coords = list(path.coords)
+    assert all(a != b for a, b in zip(coords, coords[1:]))
+    centerline = LineString([start, end])
+    assert coords[0] == pytest.approx(start, abs=1e-9)
+    # establishes the centerline first and expands monotonically outward to the compensated radius
+    reach = [centerline.distance(Point(x, y)) for x, y in coords]
+    assert reach[0] == 0.0
+    assert all(b >= a - 1e-9 for a, b in zip(reach, reach[1:]))
+    assert max(reach) == pytest.approx(2.0, abs=1e-9)
+    # cutter sweep covers the whole capsule: both straight sides, both ends and the transitions
+    cutter_radius = record['mill_dia'] / 2.0
+    sweep = path.buffer(cutter_radius, quad_segs=64)
+    assert record['polygon'].difference(sweep).area <= 1e-5
+    half_width = record['feature_dia'] / 2.0
+    axis, normal = (dx, dy), (-dy, dx)
+    probes = []
+    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        cx, cy = start[0] + 10.0 * t * dx, start[1] + 10.0 * t * dy
+        probes.append(Point(cx, cy))
+        for side in (-1.0, 1.0):
+            for inset in (0.0, 1.0, 2.0, 2.9):
+                distance = side * (half_width - inset)
+                probes.append(Point(cx + distance * normal[0], cy + distance * normal[1]))
+    for center, outward in ((start, -1.0), (end, 1.0)):
+        for k in range(16):
+            phi = 2.0 * math.pi * k / 16
+            ux, uy = math.cos(phi) * axis[0] + math.sin(phi) * normal[0], \
+                math.cos(phi) * axis[1] + math.sin(phi) * normal[1]
+            if ux * axis[0] + uy * axis[1] == pytest.approx(0.0) or \
+                    (ux * axis[0] + uy * axis[1]) * outward < 0:
+                continue
+            for radius in (half_width, half_width - 1.5, 0.5):
+                probes.append(Point(center[0] + radius * ux, center[1] + radius * uy))
+    for probe in probes:
+        assert path.distance(probe) <= cutter_radius + 1e-6
+    # the last traversal is one complete compensated capsule perimeter at R, not a circle at the midpoint
+    terminal_index = next(i for i, r in enumerate(reach) if abs(r - 2.0) < 1e-9)
+    finishing = LineString(coords[terminal_index:])
+    assert coords[-1] == coords[terminal_index]
+    assert all(r == pytest.approx(2.0, abs=1e-9) for r in reach[terminal_index:])
+    n = 4 * circle_quad_segs(64)
+    assert finishing.length == pytest.approx(2 * 10.0 + 2 * n * 2.0 * math.sin(math.pi / n), abs=1e-6)
+    beyond_start = Point(start[0] - 2.0 * dx, start[1] - 2.0 * dy)
+    beyond_end = Point(end[0] + 2.0 * dx, end[1] + 2.0 * dy)
+    assert path.distance(beyond_start) <= 1e-6 and path.distance(beyond_end) <= 1e-6
+
+
+def test_excellon_pocket_slot_stepover_is_bounded_on_sides_and_arcs():
+    record, paths = _pocket_slot_path(_pocket_slot_tool(6.0, 2.0), overlap=0.5, steps=64)
+    path, = paths
+    stepover = record['mill_dia'] * (1.0 - 0.5)
+    radius = record['compensated_radius']
+    centerline = LineString([(0.0, 0.0), (10.0, 0.0)])
+
+    def intersections(line):
+        cut = path.intersection(line)
+        return list(cut.geoms) if cut.geom_type == 'MultiPoint' else [cut]
+
+    # straight sides: perpendicular cross-sections have successive passes at most one stepover apart
+    for x in (0.5, 3.7, 5.0, 8.3):
+        levels = sorted(centerline.distance(p) for p in intersections(
+            LineString([(x, -radius - 0.5), (x, radius + 0.5)])))
+        assert levels[-1] == pytest.approx(radius, abs=1e-6)
+        assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
+    # rounded ends: radial rays through the caps have successive passes at most one stepover apart
+    for center, angle in (((0.0, 0.0), math.pi + 0.13), ((10.0, 0.0), 0.13)):
+        ux, uy = math.cos(angle), math.sin(angle)
+        ray = LineString([center, (center[0] + (radius + 0.5) * ux, center[1] + (radius + 0.5) * uy)])
+        levels = sorted(math.hypot(p.x - center[0], p.y - center[1]) for p in intersections(ray))
+        assert levels[-1] == pytest.approx(radius, abs=0.01)
+        assert levels[-1] <= radius + 1e-9
+        assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
+
+
+def test_excellon_pocket_zero_length_slot_reuses_the_circular_spiral():
+    point = (2.0, -1.0)
+    slot_record, slot_paths = _pocket_slot_path(
+        _pocket_slot_tool(6.0, 2.0, slots=((point, point),)), overlap=0.5, steps=64)
+    drill_record, drill_paths = _pocket_spiral_path(
+        _pocket_spiral_tool(6.0, 2.0, drills=(point,)), overlap=0.5, steps=64)
+    assert slot_record['kind'] == 'slot' and drill_record['kind'] == 'drill'
+    assert [p.wkb for p in slot_paths] == [p.wkb for p in drill_paths]
+    path, = slot_paths
+    assert list(path.coords)[0] == pytest.approx(point, abs=0.0)
+    assert slot_record['polygon'].difference(path.buffer(1.0, quad_segs=64)).area <= 1e-5
+
+
+@pytest.mark.parametrize('multidepth, depths', [
+    (False, ['-1.0000']),
+    (True, ['-0.4000', '-0.8000', '-1.0000']),
+])
+def test_excellon_pocket_slot_order_survives_cnc_job_preparation(multidepth, depths):
     app, __, jobs, result, seed_calls = excellon_paint(
         sizes=(2.0,), slots={1: [((0.0, 0.0), (1.0, 0.0))]},
         settings=dict(tools_mill_milling_method='pocket', tools_mill_milling_type='slots',
                       tools_mill_milling_connect=True, tools_mill_milling_overlap=10.0,
-                      tools_mill_multidepth=True, tools_mill_depthperpass=0.4, tools_mill_cutz=-1.0))
-    assert result is None and len(jobs) == 1 and seed_calls
+                      tools_mill_multidepth=multidepth,
+                      tools_mill_depthperpass=0.4, tools_mill_cutz=-1.0))
+    assert result is None and len(jobs) == 1 and not seed_calls
     job = jobs[0]
     path, = job.tools[1]['solid_geometry']
     assert isinstance(path, LineString) and not path.is_closed
+    centerline = LineString([(0.0, 0.0), (1.0, 0.0)])
+    radius = (2.0 - 0.5) / 2.0
+    coords = list(path.coords)
+    assert coords[0] == pytest.approx((0.0, 0.0), abs=1e-6)
+    reach = [centerline.distance(Point(x, y)) for x, y in coords]
+    assert all(b >= a - 1e-6 for a, b in zip(reach, reach[1:]))
+    assert max(reach) == pytest.approx(radius, abs=1e-4)
     gcode = job.tools[1]['gcode']
-    lines = gcode.splitlines()
-    plunge_rows = [index for index, line in enumerate(lines) if re.match(r'^G0?1 Z-\d+\.\d+$', line)]
-    assert [lines[index] for index in plunge_rows] == ['G01 Z-0.4000', 'G01 Z-0.8000', 'G01 Z-1.0000']
-    # a slot-only pocket tool has no spiral: open paths keep the alternating multi-depth cut with no lift and return
-    for start, stop in zip(plunge_rows, plunge_rows[1:]):
-        assert not any(line.startswith('G00') for line in lines[start + 1:stop])
-    sections = []
-    for index, start in enumerate(plunge_rows):
-        stop = plunge_rows[index + 1] if index + 1 < len(plunge_rows) else len(lines)
-        sections.append([(float(x), float(y)) for x, y in re.findall(
-            r'^G0?1 X(-?[\d.]+) Y(-?[\d.]+)', '\n'.join(lines[start + 1:stop]), re.MULTILINE)])
-    assert sections[0] and sections[0] == sections[2]
-    assert sections[1][-1] != sections[0][-1]
+    assert re.findall(r'^G0?1 Z(-\d+\.\d+)$', gcode, re.MULTILINE) == depths
+    cuts = xy_cuts(gcode)
+    assert cuts and len(cuts) % len(depths) == 0
+    per_depth = len(cuts) // len(depths)
+    chunks = [cuts[index:index + per_depth] for index in range(0, len(cuts), per_depth)]
+    # the slot pocket is cut from the centerline outward at every depth, never reversed between passes
+    assert all(chunk == chunks[0] for chunk in chunks)
+    for chunk in chunks:
+        radii = [centerline.distance(Point(x, y)) for x, y in chunk]
+        assert radii[0] < 0.2
+        assert all(b >= a - 1e-3 for a, b in zip(radii, radii[1:]))
+        assert radii[-1] == pytest.approx(radius, abs=1e-3)
+    if multidepth:
+        lines = gcode.splitlines()
+        plunge_rows = [index for index, line in enumerate(lines) if re.match(r'^G0?1 Z-\d+\.\d+$', line)]
+        # keep-direction: the tool retracts and returns to the centerline start instead of cutting backward
+        assert all(any(line.startswith('G00') for line in lines[start + 1:stop])
+                   for start, stop in zip(plunge_rows, plunge_rows[1:]))
 
 
 # ==============================================================================================================

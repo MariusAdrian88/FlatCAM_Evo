@@ -3081,9 +3081,11 @@ class ToolMilling(Geometry, AppTool):
             data['seg_x'], data['seg_y'] = seg_x, seg_y
             method = data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
             mill_type = data['tools_mill_milling_type']
-            if method == 'pocket' and mill_type in ('drills', 'both') and source.get('drills'):
-                # only the spiral pocket needs its outward direction kept (the optimizer must not enter it at the
-                # outer end); slot-only tools keep the legacy clearing and its alternating multi-depth open paths
+            if method == 'pocket' and (
+                    (mill_type in ('drills', 'both') and source.get('drills')) or
+                    (mill_type in ('slots', 'both') and source.get('slots'))):
+                # the circular spiral and the capsule slot pocket are continuous open paths cut from the centerline
+                # outward: the optimizer must not enter them at the outer end and multi-depth must not reverse them
                 data['tools_mill_keep_direction'] = True
             new_obj.tools[uid] = {'tooldia': mill_dia, 'data': data, 'solid_geometry': []}
 
