@@ -33,8 +33,6 @@ sudo apt-get install -y \
 	libspatialindex-dev \
 	libfreetype6-dev \
 	libpng-dev \
-	gdal-bin \
-	libgdal-dev \
 	libgl1 \
 	libegl1 \
 	libxkbcommon-x11-0 \
@@ -45,9 +43,6 @@ sudo apt-get install -y \
 
 "$PYTHON" -m venv .venv
 .venv/bin/python -m pip install --upgrade pip setuptools wheel
-
-# the GDAL Python package must have the same version as the GDAL system library
-.venv/bin/python -m pip install "gdal==$(gdal-config --version)"
 
 .venv/bin/python -m pip install -r requirements.txt
 

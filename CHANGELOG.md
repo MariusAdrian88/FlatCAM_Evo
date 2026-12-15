@@ -45,6 +45,9 @@ Styling:
 Geometry objects:
 - fixed: a deleted Geometry object no longer raises AttributeError when its source object changes its name, e.g. on a project save (issue #105)
 
+Release and dependencies:
+- removed: the separate GDAL dependency from the Conda environment, the Ubuntu setup script and the release build; Rasterio includes its own GDAL for image import, and Shapely 2.0+ has the speedups in every installation without GDAL
+
 11.12.2026
 
 Release and dependencies:

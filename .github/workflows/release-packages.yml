@@ -80,7 +80,7 @@ jobs:
           CONDA_OVERRIDE_GLIBC: ${{ matrix.platform == 'linux' && '2.34' || '' }}
           PIP_CONSTRAINT: ${{ matrix.platform == 'linux' && format('{0}/scripts/constraints-linux.txt', github.workspace) || '' }}
         run: |
-          conda install -y gdal 'rasterio>=1.4.0' freetype tk pillow 'numpy>=2'
+          conda install -y 'rasterio>=1.4.0' freetype tk pillow 'numpy>=2'
           if [[ "$PACKAGE_PLATFORM" == linux ]]; then
             conda install -y libxkbcommon xkeyboard-config xcb-util-cursor xcb-util-wm xcb-util-keysyms \
               cxx-compiler 'sysroot_linux-64=2.34' 'freeze-core>=0.6.1'

@@ -7,7 +7,6 @@ dependencies:
 - ezdxf>=1.4.5
 - fontTools
 - freetype-py
-- gdal
 - lxml
 - numpy==1.26.4
 - olefile>=0.47
