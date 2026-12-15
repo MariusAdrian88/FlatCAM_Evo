@@ -333,6 +333,19 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             # Context Menu section
             self.ui.tools_table.setupContextMenu()
 
+    @staticmethod
+    def _merge_tool_data(options, saved):
+        """
+        The data of an Excellon tool: the object options with the saved values on top.
+
+        A saved record without a cut method is a legacy milling record of the clearing workflow.
+        """
+        data = deepcopy(options)
+        if saved and 'tools_mill_milling_method' not in saved:
+            data['tools_mill_milling_method'] = 'pocket'
+        data.update(saved or {})
+        return data
+
     def build_ui(self):
         """
         Will (re)build the Excellon UI updating it (the tool table)
@@ -384,9 +397,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                 dia_val = self.tools[tool_no]['C']
 
             # add the data dictionary for each tool with the default values; the existing per-tool values are kept
-            data = deepcopy(new_options)
-            data.update(self.tools[tool_no].get('data') or {})
-            self.tools[tool_no]['data'] = data
+            self.tools[tool_no]['data'] = self._merge_tool_data(new_options, self.tools[tool_no].get('data'))
 
             # drill_cnt = 0  # variable to store the nr of drills per tool
             # slot_cnt = 0  # variable to store the nr of slots per tool

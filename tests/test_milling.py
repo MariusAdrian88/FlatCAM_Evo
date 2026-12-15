@@ -743,6 +743,65 @@ def test_milling_slots_circle_steps_and_multidepth_key():
     assert exc.generate_milling_slots(tools=[2], tooldia=1.0)[0] is False
 
 
+def test_excellon_milling_method_defaults_and_legacy_clearing_records():
+    from appObjects.ExcellonObject import ExcellonObject
+
+    app = make_app()
+    options = {key: deepcopy(value) for key, value in app.options.items() if key.startswith('tools_mill_milling')}
+    assert (options['tools_mill_milling_method'], options['tools_mill_milling_advance']) == ('contour', 0.3)
+
+    new_tool = ExcellonObject._merge_tool_data(options, {})
+    assert new_tool['tools_mill_milling_method'] == 'contour'
+    assert new_tool['tools_mill_milling_advance'] == 0.3
+
+    clearing = {'tools_mill_milling_type': 'drills', 'tools_mill_milling_dia': 0.5,
+                'tools_mill_milling_overlap': 20.0, 'tools_mill_milling_connect': False}
+    legacy = ExcellonObject._merge_tool_data(options, clearing)
+    assert legacy['tools_mill_milling_method'] == 'pocket'
+    assert legacy['tools_mill_milling_overlap'] == 20.0 and legacy['tools_mill_milling_connect'] is False
+    explicit = ExcellonObject._merge_tool_data(options, dict(clearing, tools_mill_milling_method='helical'))
+    assert explicit['tools_mill_milling_method'] == 'helical'
+
+
+def test_excellon_milling_methods_and_advance_survive_save_and_reload():
+    import json
+    from appObjects.ExcellonObject import ExcellonObject
+
+    app = make_app()
+    base = {key: deepcopy(value) for key, value in app.options.items() if key.startswith('tools_mill_')}
+    obj = ExcellonObject('holes', app)
+    obj.tools = {
+        1: {'tooldia': 1.0, 'drills': [], 'slots': [],
+            'data': dict(base, tools_mill_milling_method='pocket')},
+        2: {'tooldia': 2.0, 'drills': [], 'slots': [],
+            'data': dict(base, tools_mill_milling_method='helical', tools_mill_milling_advance=0.254)},
+    }
+    saved = json.loads(json.dumps(obj.to_dict()))
+    saved['tools'] = {int(uid): tool for uid, tool in saved['tools'].items()}
+    restored = ExcellonObject('holes', app)
+    restored.from_dict(saved)
+    assert restored.tools[1]['data']['tools_mill_milling_method'] == 'pocket'
+    assert restored.tools[2]['data']['tools_mill_milling_method'] == 'helical'
+    assert restored.tools[1]['data']['tools_mill_milling_advance'] == 0.3
+    assert restored.tools[2]['data']['tools_mill_milling_advance'] == 0.254
+
+
+def test_legacy_clearing_tool_resolves_to_pocket():
+    app = make_app()
+    app.preprocessors = {'default': preprocessor('default')}
+    milling = MillingHarness(app=app)
+    tools = {
+        1: {'tooldia': 1.0, 'data': {'tools_mill_ppname_g': 'default', 'tools_mill_milling_type': 'drills',
+                                     'tools_mill_milling_dia': 0.5, 'tools_mill_milling_overlap': 20.0}},
+        2: {'tooldia': 2.0, 'data': {'tools_mill_ppname_g': 'default', 'tools_mill_milling_method': 'helical'}},
+    }
+    milling._complete_milling_tool_data(tools, tool_pp_used=False, warn=False)
+    assert tools[1]['data']['tools_mill_milling_method'] == 'pocket'
+    assert tools[1]['data']['tools_mill_milling_advance'] == 0.3
+    assert tools[1]['data']['tools_mill_milling_overlap'] == 20.0
+    assert tools[2]['data']['tools_mill_milling_method'] == 'helical'
+
+
 # ==============================================================================================================
 # test_milling_old_tool_data: The CNC job of the Milling plugin (and of the Tcl 'cncjob' command) reads the 'tools_mill_*' options from the tool
 # ==============================================================================================================

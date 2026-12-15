@@ -987,7 +987,8 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         length_keys = ('cutz', 'depthperpass', 'travelz', 'feedrate', 'feedrate_z', 'feedrate_rapid',
                        'endz', 'toolchangez', 'startz', 'tooldia', 'offset_value', 'extracut_length',
                        'vtipdia', 'z_p_depth', 'probe_plate', 'feedrate_probe', 'area_overz',
-                       'polish_margin', 'milling_dia', 'tools_iso_voronoi_spacing', 'tools_iso_voronoi_tooldia')
+                       'polish_margin', 'milling_dia', 'milling_advance',
+                       'tools_iso_voronoi_spacing', 'tools_iso_voronoi_tooldia')
 
         def convert_length(value):
             return float(value) * 25.4 if units.upper() == 'MM' else float(value) / 25.4

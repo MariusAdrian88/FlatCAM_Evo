@@ -3346,7 +3346,7 @@ class CNCjob(Geometry):
                             'tools_mill_toolchangez', 'tools_mill_startz', 'tools_mill_offset_value',
                             'tools_mill_extracut_length', 'tools_mill_z_p_depth', 'tools_mill_probe_plate',
                             'tools_mill_feedrate_probe', 'tools_mill_area_overz', 'tools_mill_polish_margin',
-                            'tools_mill_milling_dia'):
+                            'tools_mill_milling_dia', 'tools_mill_milling_advance'):
                     if data.get(key) is not None:
                         data[key] *= factor
                 for key in ('tools_mill_endxy', 'tools_mill_toolchangexy'):

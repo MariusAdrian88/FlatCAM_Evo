@@ -3254,7 +3254,11 @@ class ToolMilling(Geometry, AppTool):
                         if tool_pp_used:
                             self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
                                 _("The saved preprocessor is not available, the one from Preferences is used"), value))
-                data[key] = value if found else deepcopy(app_option(self.app, key))
+                if key == 'tools_mill_milling_method' and not found:
+                    # a record without a cut method is a legacy Excellon milling record of the clearing workflow
+                    data[key] = 'pocket'
+                else:
+                    data[key] = value if found else deepcopy(app_option(self.app, key))
 
     def _capture_cnc_job_context(self, geo_obj, outname, tools_dict, seg_x, seg_y,
                                  toolchange, disable_offset, from_tcl):

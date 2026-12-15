@@ -494,6 +494,8 @@ def _check_geometry_unit_conversion(exact):
             'data': {'tools_mill_tooldia': 6.0, 'tools_mill_vtipdia': 0.2,
                      'tools_mill_feedrate': 254.0, 'tools_mill_feedrate_z': 25.4,
                      'tools_mill_travelz': 5.0, 'tools_mill_startz': None,
+                     'tools_mill_milling_advance': 0.254, 'tools_mill_milling_overlap': 10.0,
+                     'tools_mill_milling_method': 'pocket',
                      'tools_mill_endxy': '25.4, 50.8', 'tools_mill_toolchangexy': '',
                      'cutz': -1.0, 'extra': {'preserve': [1]}}, 'custom': {'uid': 1}},
         2: {'tooldia': 3.0, 'solid_geometry': [Point(50.8, 25.4)],
@@ -515,6 +517,8 @@ def _check_geometry_unit_conversion(exact):
     assert first['tools_mill_feedrate'] == pytest.approx(10)
     assert first['tools_mill_feedrate_z'] == pytest.approx(1)
     assert first['tools_mill_travelz'] == pytest.approx(5 / 25.4)
+    assert first['tools_mill_milling_advance'] == pytest.approx(0.254 / 25.4)
+    assert first['tools_mill_milling_overlap'] == 10.0 and first['tools_mill_milling_method'] == 'pocket'
     assert first['cutz'] == pytest.approx(-1 / 25.4)
     assert first['tools_mill_startz'] is None and first['tools_mill_toolchangexy'] == ''
     assert [float(v) for v in first['tools_mill_endxy'].split(',')] == pytest.approx([1, 2])
@@ -674,6 +678,7 @@ def _check_cncjob_unit_conversion(exact):
                     'tools_mill_travelz': 2.0, 'tools_mill_endz': 15.0, 'tools_mill_toolchangez': 10.0,
                     'tools_mill_feedrate': 100.0, 'tools_mill_feedrate_z': 50.0,
                     'tools_mill_feedrate_rapid': 500.0, 'tools_mill_vtipdia': 0.2,
+                    'tools_mill_milling_advance': 0.254,
                     'tools_mill_offset_value': 1.0, 'tools_mill_startz': None}
     drill_lengths = {'tools_drill_cutz': -1.7, 'tools_drill_depthperpass': 0.7, 'tools_drill_travelz': 2.0,
                      'tools_drill_endz': 15.0, 'tools_drill_toolchangez': 10.0, 'tools_drill_feedrate_z': 300.0,
@@ -681,8 +686,9 @@ def _check_cncjob_unit_conversion(exact):
                      'tools_drill_peck_retract': 0.2, 'tools_drill_spot_dia': 1.0,
                      'tools_drill_spot_cutz': -0.3, 'tools_drill_spot_feedrate_z': 200.0,
                      'tools_drill_offset': 0.5, 'tools_drill_startz': None}
-    # percentages are not lengths: a change of the unit must leave them as they are
-    percentages = {'tools_drill_drill_overlap': 25.0, 'tools_mill_milling_overlap': 10.0}
+    # percentages and the method identifier are not lengths: a change of the unit must leave them as they are
+    unchanged = {'tools_drill_drill_overlap': 25.0, 'tools_mill_milling_overlap': 10.0,
+                 'tools_mill_milling_method': 'pocket'}
     xy = {'tools_mill_endxy': '(25.4, 50.8)', 'tools_mill_toolchangexy': [12.7, -6.35],
           'tools_drill_job_offset_xy': [25.4, -12.7], 'tools_drill_mirror_point': '(50.8, 25.4)',
           'tools_drill_array_pitch': (25.4, 12.7),
@@ -702,12 +708,12 @@ def _check_cncjob_unit_conversion(exact):
     job.tools = {
         1: {'tooldia': 3.0, 'offset': 0.5, 'gcode': 'G21\nG1 X10 Z-1 F100\n',
             'gcode_parsed': [], 'solid_geometry': [],
-            'data': dict(mill_lengths, **percentages, **{'tools_mill_vtipangle': 30,
+            'data': dict(mill_lengths, **unchanged, **{'tools_mill_vtipangle': 30,
                                                          'tools_mill_multidepth': True},
                          **{k: v for k, v in xy.items() if k.startswith('tools_mill_')},
                          **{k: v for k, v in malformed.items() if k.startswith('tools_mill_')})},
         2: {'tooldia': 1.0, 'offset': 'Path', 'gcode': '', 'gcode_parsed': [], 'solid_geometry': [],
-            'data': dict(drill_lengths, **percentages, **{'tools_drill_tool_order': 'no',
+            'data': dict(drill_lengths, **unchanged, **{'tools_drill_tool_order': 'no',
                                                           'tools_drill_dwelltime': 1},
                          **{k: v for k, v in xy.items() if k.startswith('tools_drill_')},
                          **{k: v for k, v in malformed.items() if k.startswith('tools_drill_')})},
@@ -737,7 +743,7 @@ def _check_cncjob_unit_conversion(exact):
         else:
             tool = job.tools[1 if key.startswith('tools_mill_') else 2]
             assert pair(tool['data'][key]) == pytest.approx([part * factor for part in pair(value)])
-    for key, value in percentages.items():
+    for key, value in unchanged.items():
         assert job.tools[1 if key.startswith('tools_mill_') else 2]['data'][key] == value
     for key, value in malformed.items():
         assert job.tools[1 if key.startswith('tools_mill_') else 2]['data'][key] == value
@@ -769,7 +775,7 @@ def _check_cncjob_unit_conversion(exact):
         if value is not None:
             tool = job.tools[1 if key.startswith('tools_mill_') else 2]
             assert pair(tool['data'][key]) == pytest.approx(pair(value))
-    for key, value in percentages.items():
+    for key, value in unchanged.items():
         assert job.tools[1 if key.startswith('tools_mill_') else 2]['data'][key] == value
     for key, value in malformed.items():
         assert job.tools[1 if key.startswith('tools_mill_') else 2]['data'][key] == value
@@ -827,7 +833,9 @@ def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mod
                               'tools_drill_travelz': '-1.7', 'tools_drill_toolchangez': 'None',
                               'tools_drill_array_pitch': '10, 10', 'tools_drill_mirror_point': '0.0, 0.0',
                               'tools_drill_toolchangexy': (25.4, 50.8), 'tools_drill_dwelltime': 2,
-                              'tools_drill_job_offset_xy': (50.8, 25.4), 'tools_drill_startz': 12.7}}}
+                              'tools_drill_job_offset_xy': (50.8, 25.4), 'tools_drill_startz': 12.7,
+                              'tools_mill_milling_advance': 0.254, 'tools_mill_milling_overlap': 10.0,
+                              'tools_mill_milling_method': 'pocket'}}}
     assert obj.convert_units('IN', exact=exact) != 'fail'
     tool = obj.tools[1]
     assert tool['tooldia'] == pytest.approx(1.23456789 / 25.4, rel=1e-12)
@@ -845,8 +853,12 @@ def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mod
     assert obj.obj_options['drill_tooldia'] == pytest.approx(0.8 * factor)
     assert obj.obj_options['slot_tooldia'] == pytest.approx(1.8 * factor)
     assert obj.obj_options['tools_mill_startz'] == pytest.approx(5.0 * factor)
+    assert tool['data']['tools_mill_milling_advance'] == pytest.approx(0.254 * factor)
+    assert tool['data']['tools_mill_milling_overlap'] == 10.0
+    assert tool['data']['tools_mill_milling_method'] == 'pocket'
     assert tool['data']['tools_drill_toolchangez'] == 'None'
     if exact:
+        assert tool['data']['tools_mill_milling_advance'] == pytest.approx(0.010)
         # A number stored as text stays text; text lists do not drift.
         assert tool['data']['tools_drill_travelz'] == repr(-1.7 * (1 / 25.4))
         assert tool['data']['tools_drill_array_pitch'] == ', '.join([repr(10 * (1 / 25.4))] * 2)
@@ -854,6 +866,9 @@ def test_excellon_unit_conversion_scales_stored_drill_settings_only_in_exact_mod
         assert obj.convert_units('MM', exact=True) != 'fail'
         assert obj.units == 'MM'
         assert obj.obj_options['tools_drill_endz'] == pytest.approx(2.54)
+        assert tool['data']['tools_mill_milling_advance'] == pytest.approx(0.254)
+        assert tool['data']['tools_mill_milling_overlap'] == 10.0
+        assert tool['data']['tools_mill_milling_method'] == 'pocket'
         assert tool['data']['tools_drill_travelz'] == '-1.7'
         assert tool['data']['tools_drill_array_pitch'] == '10.0, 10.0'
         assert tool['data']['tools_drill_mirror_point'] == '0.0, 0.0'

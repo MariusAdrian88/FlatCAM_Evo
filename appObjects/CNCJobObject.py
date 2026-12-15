@@ -1777,7 +1777,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             'tooldia', 'offset_value', 'cutz', 'depthperpass', 'travelz', 'feedrate', 'feedrate_z',
             'feedrate_rapid', 'peck_depth', 'peck_retract', 'spot_dia', 'spot_cutz', 'spot_feedrate_z',
             'endz', 'toolchangez', 'startz', 'offset', 'z_p_depth', 'probe_plate', 'feedrate_probe',
-            'area_overz', 'extracut_length', 'vtipdia', 'polish_margin', 'milling_dia')
+            'area_overz', 'extracut_length', 'vtipdia', 'polish_margin', 'milling_dia', 'milling_advance')
         canonical_xy_params = ('toolchangexy', 'endxy', 'job_offset_xy', 'mirror_point', 'array_pitch')
 
         def exact_dimensions(storage):

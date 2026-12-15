@@ -688,6 +688,8 @@ class AppDefaults:
 
         # Milling Plugin - Excellon Milling
         "tools_mill_milling_type": 'both',
+        "tools_mill_milling_method": 'contour',     # 'contour', 'pocket' or 'helical'
+        "tools_mill_milling_advance": 0.3,          # in project units
         "tools_mill_milling_dia": 0.1,
         "tools_mill_milling_overlap": 10,   # in percentage
         "tools_mill_milling_connect": True,
