@@ -828,6 +828,7 @@ class TestAutoHideMaximize(unittest.TestCase):
         self.addCleanup(window.close)
         window.app = MagicMock()
         window.menufilesaveproject = QtGui.QAction(window)
+        window.notebook = QtWidgets.QTabWidget(window)
         window.resize(950, 620)
         window.title_bar = TitleBar(window, QtWidgets.QMenuBar(window), QtGui.QAction(window))
         window.setMenuWidget(window.title_bar)

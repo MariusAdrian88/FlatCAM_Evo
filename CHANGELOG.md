@@ -26,6 +26,7 @@ Gerber Editor:
 
 Title bar:
 - fixed: on Windows a maximized window that fills the whole monitor no longer goes into full screen and hides the title bar
+- added: in full screen a main menu button before the Project tab of the notebook opens all the menus of the hidden title bar; the button is removed when full screen is turned off
 
 Geometry objects:
 - fixed: a deleted Geometry object no longer raises AttributeError when its source object changes its name, e.g. on a project save (issue #105)

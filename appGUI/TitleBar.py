@@ -240,6 +240,13 @@ class MenuButton(QtWidgets.QToolButton):
             painter.drawLine(QtCore.QPointF(x, offset), QtCore.QPointF(x + 16, offset))
 
 
+class CornerMenuButton(MenuButton):
+    """The main menu button of the notebook corner: QTabWidget places the tab bar after the size hint."""
+
+    def sizeHint(self):
+        return QtCore.QSize(30, 24)
+
+
 class NotebookButton(QtWidgets.QToolButton):
     def paintEvent(self, event):
         option = QtWidgets.QStyleOptionToolButton()
@@ -405,6 +412,20 @@ class TitleBar(QtWidgets.QWidget):
         self.menu_button.clicked.connect(self.expand_menu)
         layout.addWidget(self.menu_button)
 
+        # in full screen the title bar is hidden: a copy of the main menu button sits before the notebook tabs
+        self.fullscreen_menu = QtWidgets.QMenu(self)
+        self.fullscreen_menu.aboutToShow.connect(self.fill_fullscreen_menu)
+        self.fullscreen_menu_button = CornerMenuButton(window.notebook)
+        self.fullscreen_menu_button.setToolTip(_('Main menu'))
+        self.fullscreen_menu_button.setAccessibleName(_('Main menu'))
+        self.fullscreen_menu_button.setAutoRaise(True)
+        self.fullscreen_menu_button.setMenu(self.fullscreen_menu)
+        self.fullscreen_menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.fullscreen_menu_button.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0px; }')
+        self.fullscreen_menu_button.setFixedSize(30, 24)
+        window.notebook.setCornerWidget(self.fullscreen_menu_button, QtCore.Qt.Corner.TopLeftCorner)
+        self.fullscreen_menu_button.hide()
+
         menu.setNativeMenuBar(False)
         menu.setObjectName('title_menu')
         menu.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
@@ -554,6 +575,7 @@ class TitleBar(QtWidgets.QWidget):
         for widget, selector, font in (
                 (self.menu, 'QMenuBar, QMenu', general_font),
                 (self.system_menu, 'QMenu', general_font),
+                (self.fullscreen_menu, 'QMenu', general_font),
                 (self.menu_button, 'QToolButton', general_font),
                 (self.title_label, 'QLabel', title_font)):
             size = font.pointSizeF()
@@ -616,6 +638,11 @@ class TitleBar(QtWidgets.QWidget):
         self.menu_button.hide()
         self.menu.show()
 
+    def fill_fullscreen_menu(self):
+        """The full screen menu holds the current actions of the main menu: editors change them."""
+        self.fullscreen_menu.clear()
+        self.fullscreen_menu.addActions([action for action in self.menu.actions() if action.isVisible()])
+
     def menus(self):
         pending = self.menu.findChildren(QtWidgets.QMenu)
         pending.extend(action.menu() for action in self.menu.actions() if action.menu() is not None)
@@ -648,6 +675,9 @@ class TitleBar(QtWidgets.QWidget):
         maximized = window.isMaximized()
         fullscreen = window.isFullScreen()
         self.setVisible(not fullscreen)
+        self.fullscreen_menu_button.setVisible(fullscreen)
+        if not fullscreen:
+            self.fullscreen_menu.close()
         self.restore_action.setEnabled(maximized or fullscreen or window.isMinimized())
         self.minimize_action.setEnabled(not window.isMinimized())
         self.maximize_action.setEnabled(not maximized and not fullscreen)
