@@ -4980,6 +4980,16 @@ class CNCjob(Geometry):
         t_gcode = ''
         # the clearing keeps its cut direction (climb / conventional): no path is reversed
         keep_direction = bool(tools[tool]['data'].get('tools_mill_keep_direction', False))
+        data = tools[tool]['data']
+        helical = data.get('tools_mill_excellon_helical') and data.get('tools_mill_milling_method') == 'helical'
+        if helical:
+            # Only these milling posts emit one absolute XY feed block that accepts a Z word.
+            if (self.pp_geometry_name not in {'default', 'GRBL_11', 'GRBL_11_no_M6', 'grblHAL', 'Marlin'}
+                    or type(p).__name__ != self.pp_geometry_name or self._app_option('cncjob_coords_type') != 'G90'):
+                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                    _("Helical milling requires a supported absolute XYZ preprocessor"), self.pp_geometry_name))
+                return 'fail'
+            self.tolerance = 0.0
 
         # #########################################################################################################
         # ############ Create the data. ###########################################################################
@@ -5141,8 +5151,24 @@ class CNCjob(Geometry):
 
             path_count += 1
 
+            if helical:
+                from appPlugins.ToolMilling.MillingGen import helical_feature_path
+                # Split long edges before computing Z so levelling vertices follow the same slope.
+                if self.seg_x > 0 or self.seg_y > 0:
+                    geo = LineString(self.segment(geo.coords))
+                points = helical_feature_path([geo], self.z_cut, float(data['tools_mill_milling_advance']))
+                if not points:
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Cannot generate a helical path for this feature."))
+                    return 'fail'
+                final_z = round(self.z_cut, self.coords_decimals)
+                if not any(final_z < round(z, self.coords_decimals) < 0 for x, y, z in points):
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                        "Increase the coordinate precision to represent the helical descent."))
+                    return 'fail'
+                gcode_parts.append(self._helical_gcode(points, current_pt, current_tooldia))
+                current_pt = points[-1][:2]
             # ---------- Single depth/pass --------
-            if not self.multidepth:
+            elif not self.multidepth:
                 if simplified is None:
                     gcode_parts.append(self.create_gcode_single_pass(geo, current_tooldia, self.extracut,
                                                                      self.extracut_length, self.tolerance,
@@ -5160,7 +5186,8 @@ class CNCjob(Geometry):
                                                        keep_direction=keep_direction)
                 gcode_parts.append(gc)
 
-            current_pt = geo.coords[-1]
+            if not helical:
+                current_pt = geo.coords[-1]
 
             disp_number = int(np.interp(path_count, [0, geo_len], [0, 100]))
             if old_disp_number < disp_number <= 100:
@@ -5179,6 +5206,40 @@ class CNCjob(Geometry):
         self.gcode = t_gcode
         self.laser_min_power_warning(self.gcode)
         return self.gcode, start_gcode
+
+    def _helical_gcode(self, points, old_point, diameter):
+        """Travel to one feature, feed to its surface, then descend and finish without a retract between turns."""
+        p = self.pp_geometry
+        parts = []
+        previous_z = None
+        for safe_z, (x, y) in self.milling_travels(old_point, points[0][:2], diameter, travel_z=self.z_move):
+            parts.append(self.doformat(p.rapid_code, x=x, y=y))
+            if safe_z is not None or previous_z is not None:
+                height = self.z_move if safe_z is None else safe_z
+                parts.append(self.doformat(p.lift_code, x=x, y=y, z_move=height))
+            previous_z = safe_z
+
+        x, y, z = points[0]
+        attrs = AttrDict()
+        attrs.update(self.postdata)
+        attrs.update(x=x, y=y, z_cut=z)
+        parts.append(self._format_motion(p.z_feedrate_code, attrs))
+        parts.append(self._format_motion(p.down_code, attrs))
+        # A combined feed no faster than either axis limit also covers steep descents.
+        attrs['feedrate'] = min(self.feedrate, self.z_feedrate)
+        parts.append(self._format_motion(p.feedrate_code, attrs))
+        for x, y, z in points[1:]:
+            if self.app.abort_flag:
+                raise grace
+            if attrs.z_cut == self.z_cut and attrs.feedrate != self.feedrate:
+                attrs['feedrate'] = self.feedrate
+                parts.append(self._format_motion(p.feedrate_code, attrs))
+            attrs.update(x=x, y=y, z_cut=z)
+            line = p.linear_code(attrs) + ' Z' + p.coord(attrs, z)
+            self._record_motion(p.linear_code, attrs, line)
+            parts.append(line + '\n')
+        parts.append(self.doformat(p.lift_code, x=x, y=y, z_move=self.z_move))
+        return ''.join(parts)
 
     def mill_tool_end_gcode(self, p, current_pt, is_last):
         """The ordinary Milling final stop, lift and parking blocks."""
@@ -6496,7 +6557,8 @@ class CNCjob(Geometry):
                 elif 'laser' in self.pp_excellon_name or 'laser' in self.pp_geometry_name:
                     pass
                 elif ('X' in gobj or 'Y' in gobj) and new_z != current['Z']:
-                    if self.pp_geometry_name == 'Line_xyz' or self.pp_excellon_name == 'Line_xyz':
+                    if (self.pp_geometry_name == 'Line_xyz' or self.pp_excellon_name == 'Line_xyz'
+                            or (tool_data and tool_data.get('tools_mill_excellon_helical'))):
                         pass
                     else:
                         self.app.log.warning("Non-orthogonal motion: From %s" % str(current))

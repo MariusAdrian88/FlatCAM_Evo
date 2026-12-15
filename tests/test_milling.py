@@ -401,7 +401,8 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
     app.options.update(options or {})
     units = app.options['units']
     factor = 1 / 25.4 if units == 'IN' else 1
-    app.preprocessors = {'default': preprocessor('default')}
+    pp = (settings or {}).get('tools_mill_ppname_g', 'default')
+    app.preprocessors = {name: preprocessor(name) for name in {'default', pp}}
     app.dec_format = lambda value, decimals: round(value, decimals)
     app.exc_areas = SimpleNamespace(exclusion_areas_storage=list(areas),
                                     travel_coordinates=lambda **kw: [(None, kw['end_point'])])
@@ -1210,6 +1211,56 @@ def test_excellon_contour_multidepth_reaches_cut_z_without_interior_or_extra_pas
             assert math.hypot(x - center[0], y - center[1]) == pytest.approx(hole_radius, abs=1e-4)
         # only the rapid to each hole start: no travel between depths and no redundant second loop
         assert len(xy_rapids(gcode)) == 2
+
+
+def test_excellon_helical_job_emits_one_coordinated_descent_and_finish_per_hole():
+    from appPlugins.ToolMilling import MillingGen
+
+    app, __, jobs, result, __ = excellon_paint(sizes=(2.0,), settings=dict(
+        tools_mill_milling_method='helical', tools_mill_milling_advance=0.4,
+        tools_mill_multidepth=True, tools_mill_depthperpass=0.25, tools_mill_travelz=2.0,
+        tools_mill_feedrate=100.0, tools_mill_feedrate_z=30.0))
+    assert result is None and len(jobs) == 1, messages(app)
+    job = jobs[0]
+    tool = job.tools[1]
+    moves = []
+    position = dict(X=0., Y=0., Z=0.)
+    distance = 0.
+    for line in tool['gcode'].splitlines():
+        if not re.match(r'^G0?[01] ', line):
+            continue
+        words = {k: float(v) for k, v in re.findall(r'([XYZF])(-?[\d.]+)', line)}
+        before = tuple(position[k] for k in 'XYZ')
+        position.update(words)
+        xyz = tuple(position[k] for k in 'XYZ')
+        distance += math.dist(before, xyz)
+        if any(k in words for k in 'XYZ'):
+            moves.append((int(line.split()[0][1:]), xyz, set(words), position.get('F')))
+    for ring in tool['solid_geometry']:
+        expected = MillingGen.helical_feature_path([ring], -1., 0.4)
+        start = tuple(round(v, 4) for v in expected[0][:2])
+        first = next(i for i, move in enumerate(moves) if move[2] >= {'X', 'Y'})
+        assert moves[first][:2] == (0, (*start, 2.))
+        assert moves[first + 1][:2] == (1, (*start, 0.))
+        cuts = moves[first + 2:first + 1 + len(expected)]
+        assert all(g == 1 and axes >= set('XYZ') for g, xyz, axes, feed in cuts)
+        assert -1. < cuts[0][1][2] < 0. and cuts[0][3] <= 30.
+        assert [m[1] for m in cuts] == [tuple(round(v, 4) for v in pt) for pt in expected[1:]]
+        moves = moves[first + 1 + len(expected):]
+        assert moves[0][0] == 0 and moves[0][1][2] == 2.
+    assert not any(g == 1 for g, xyz, axes, feed in moves)
+    segments = [entry['geom'] for entry in tool['gcode_parsed']]
+    assert len(segments) > len(expected)
+    assert all(a.coords[-1] == b.coords[0] for a, b in zip(segments, segments[1:]))
+    assert job.travel_distance == pytest.approx(distance, abs=0.01)
+    assert 0 < job.routing_time < 10
+
+
+def test_excellon_helical_job_rejects_an_unsupported_preprocessor():
+    app, __, jobs, result, __ = excellon_paint(sizes=(2.0,), settings=dict(
+        tools_mill_milling_method='helical', tools_mill_milling_advance=0.4, tools_mill_ppname_g='Line_xyz'))
+    assert result == 'fail' and not jobs
+    assert 'helical' in messages(app).lower() and 'Line_xyz' in messages(app)
 
 
 def test_excellon_contour_ignores_overlap_and_advance():

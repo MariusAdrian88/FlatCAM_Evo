@@ -3087,6 +3087,11 @@ class ToolMilling(Geometry, AppTool):
                 # the circular spiral and the capsule slot pocket are continuous open paths cut from the centerline
                 # outward: the optimizer must not enter them at the outer end and multi-depth must not reverse them
                 data['tools_mill_keep_direction'] = True
+            if method == 'helical':
+                # Ordinary Geometry may carry the same preference without being an Excellon feature.
+                data['tools_mill_excellon_helical'] = True
+                data['tools_mill_keep_direction'] = True
+                data['tools_mill_multidepth'] = False
             new_obj.tools[uid] = {'tooldia': mill_dia, 'data': data, 'solid_geometry': []}
 
         context = self._capture_cnc_job_context(new_obj, outname, new_obj.tools, None, None, toolchange, True, from_tcl)
