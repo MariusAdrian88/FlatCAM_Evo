@@ -802,6 +802,147 @@ def test_legacy_clearing_tool_resolves_to_pocket():
     assert tools[2]['data']['tools_mill_milling_method'] == 'helical'
 
 
+def test_excellon_feature_records_carry_each_feature_and_the_tool_identity():
+    from appPlugins.ToolMilling import MillingGen
+
+    data = dict(tools_mill_milling_type='both', tools_mill_milling_dia=0.5,
+                tools_mill_offset_type=2, tools_mill_offset_value=0.1,
+                tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False)
+    tool = dict(tooldia=2.0, drills=[Point(0, 0), Point(3, 4)],
+                slots=[((5, 0), (7, 0)), ((8, 1), (8, 1))], data=data)
+    records = MillingGen.excellon_feature_records(tool, 0.5, 32)
+    assert [r['kind'] for r in records] == ['drill', 'drill', 'slot', 'slot']
+    assert records[0]['center'].equals(Point(0, 0)) and records[1]['center'].equals(Point(3, 4))
+    assert all(r['start'] is None and r['end'] is None for r in records[:2])
+    assert records[2]['start'].equals(Point(5, 0)) and records[2]['end'].equals(Point(7, 0))
+    assert records[3]['start'].equals(Point(8, 1)) and records[3]['end'].equals(Point(8, 1))
+    # the feature diameter of the Excellon tool and the selected milling bit travel with each feature
+    assert all((r['feature_dia'], r['mill_dia']) == (2.0, 0.5) for r in records)
+    assert all(r['circle_steps'] == 32 for r in records)
+    assert all(r['polygon'].equals(
+        r['center'].buffer(1.25, 8) if r['kind'] == 'drill'
+        else LineString([r['start'], r['end']]).buffer(1.25, 8)) for r in records)
+    # the existing offset semantics apply once: compensated radius = (feature dia - mill dia)/2 + offset
+    for offset_type, offset, radius in [(0, 0.0, 0.75), (1, -0.25, 0.5), (2, 0.25, 1.0), (3, 0.1, 0.85)]:
+        data['tools_mill_offset_type'] = offset_type
+        record = MillingGen.excellon_feature_records(dict(tool, drills=[Point(0, 0)], slots=[]), 0.5, 32)[0]
+        assert record['offset'] == offset
+        assert record['compensated_radius'] == pytest.approx(radius)
+    # the milling type keeps filtering the features
+    for mill_type, kinds in [('drills', ['drill', 'drill']), ('slots', ['slot', 'slot'])]:
+        data['tools_mill_milling_type'] = mill_type
+        assert [r['kind'] for r in MillingGen.excellon_feature_records(tool, 0.5, 32)] == kinds
+    data['tools_mill_milling_type'] = 'drills'
+    del tool['drills']
+    assert MillingGen.excellon_feature_records(tool, 0.5, 32) == []
+    # each tool keeps its own diameters
+    other = dict(tooldia=1.2, drills=[Point(0, 0)], slots=[],
+                 data=dict(data, tools_mill_milling_type='drills', tools_mill_milling_dia=0.3))
+    other_records = MillingGen.excellon_feature_records(other, 0.3, 32)
+    assert [(r['feature_dia'], r['mill_dia']) for r in other_records] == [(1.2, 0.3)]
+
+
+@pytest.mark.parametrize('method', ['contour', 'helical'])
+def test_excellon_contour_methods_emit_compensated_perimeters_per_feature(method):
+    from appPlugins.ToolMilling import MillingGen
+
+    tool = dict(tooldia=2.0, drills=[Point(0, 0), Point(5, 5)],
+                slots=[((10, 0), (12, 0)), ((7, 1), (7, 1))],
+                data=dict(tools_mill_milling_type='both', tools_mill_milling_dia=0.5,
+                          tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+                          tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False))
+    expected = [Point(0, 0).buffer(0.75, 8).exterior,
+                Point(5, 5).buffer(0.75, 8).exterior,
+                LineString([(10, 0), (12, 0)]).buffer(0.75, 8).exterior,
+                Point(7, 1).buffer(0.75, 8).exterior]
+    records = MillingGen.excellon_feature_records(tool, 0.5, 32)
+    for record, shape in zip(records, expected):
+        result = MillingGen.mill_feature_paths(record, method)
+        assert (result['method'], result['helical'], result['kind']) == (
+            method, method == 'helical', record['kind'])
+        assert len(result['paths']) == 1
+        path = result['paths'][0]
+        assert path.is_ring and path.is_closed
+        assert path.equals_exact(shape, 0.0)
+    # helical uses the same ordered perimeter as contour
+    contour = MillingGen.mill_feature_paths(records[0], 'contour')['paths']
+    helical = MillingGen.mill_feature_paths(records[0], 'helical')['paths']
+    assert [g.wkb for g in helical] == [g.wkb for g in contour]
+
+
+def test_excellon_paint_dispatches_the_cut_method():
+    tool = MillingHarness_milling_lifecycle()
+    progress = []
+    tool.app = SimpleNamespace(abort_flag=False, log=SimpleNamespace(debug=lambda *_: None),
+                               proc_container=SimpleNamespace(update_view_text=progress.append))
+    tool.clear_polygon_seed = Geometry.clear_polygon_seed.__get__(tool)
+    data = dict(tools_mill_milling_type='both', tools_mill_milling_dia=0.5,
+                tools_mill_milling_overlap=20, tools_mill_milling_connect=False,
+                tools_mill_offset_type=0, tools_mill_offset_value=0.1)
+    record = dict(tooldia=2, drills=[Point(0, 0)], slots=[((4, 0), (5, 0))], data=data)
+
+    def geometry(method):
+        own_data = dict(data) if method is None else dict(data, tools_mill_milling_method=method)
+        return tool._paint_excellon_tool_geometry(dict(record, data=own_data), 32)
+
+    legacy, pocket = geometry(None), geometry('pocket')
+    contour, helical = geometry('contour'), geometry('helical')
+    assert [g.wkb for g in pocket] == [g.wkb for g in legacy]
+    assert len(pocket) > len(contour) == len(helical) == 2
+    assert all(g.is_ring and g.is_closed for g in contour)
+    assert [g.wkb for g in helical] == [g.wkb for g in contour]
+    assert progress[-1] == ' 100%'
+
+
+def test_excellon_contour_job_keeps_each_tools_own_rings():
+    app, __, jobs, result, seed_calls = excellon_paint(
+        sizes=(2.0, 2.0), settings=dict(tools_mill_milling_method='contour'))
+    assert result is None and len(jobs) == 1
+    assert not seed_calls
+    job = jobs[0]
+    assert list(job.tools) == [1, 2]
+    for uid, centers in ((1, ((0, 0), (10, 0))), (2, ((20, 0),))):
+        paths = job.tools[uid]['solid_geometry']
+        assert len(paths) == len(centers)
+        for path, (x, y) in zip(paths, centers):
+            assert path.is_ring and path.is_closed
+            minx, miny, maxx, maxy = path.bounds
+            assert (minx, maxx) == pytest.approx((x - 0.75, x + 0.75))
+            assert (miny, maxy) == pytest.approx((y - 0.75, y + 0.75))
+
+
+def test_excellon_contour_handles_equal_oversized_and_empty_features():
+    from appPlugins.ToolMilling import MillingGen
+
+    def tool(drills=(), slots=(), dia=1.0, mill=0.5):
+        return dict(tooldia=dia, drills=list(drills), slots=list(slots), data=dict(
+            tools_mill_milling_type='both', tools_mill_milling_dia=mill,
+            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_milling_overlap=20.0, tools_mill_milling_connect=False))
+
+    equal = MillingGen.excellon_feature_records(
+        tool([Point(0, 0)], [((2, 0), (3, 0))], dia=1.0, mill=1.0), 1.0, 32)
+    assert [r['compensated_radius'] for r in equal] == [0.0, 0.0]
+    for method in ('contour', 'helical'):
+        assert [MillingGen.mill_feature_paths(r, method)['paths'] for r in equal] == [[], []]
+        with pytest.raises(ValueError):
+            MillingGen.mill_feature_paths(equal[0], 'spiral')
+
+    oversized = MillingGen.excellon_feature_records(
+        tool([Point(0, 0)], [((2, 0), (3, 0))], dia=0.4, mill=0.5), 0.5, 32)
+    assert all(r['compensated_radius'] < 0 for r in oversized)
+    for method in ('contour', 'helical'):
+        assert all(not MillingGen.mill_feature_paths(r, method)['paths'] for r in oversized)
+
+    assert MillingGen.excellon_feature_records(tool(), 0.5, 32) == []
+    empty = MillingHarness_milling_lifecycle()
+    empty.app = SimpleNamespace(abort_flag=False, log=SimpleNamespace(debug=lambda *_: None),
+                                proc_container=SimpleNamespace(update_view_text=lambda *_: None))
+    record = tool()
+    record['data']['tools_mill_milling_method'] = 'contour'
+    assert not empty._paint_excellon_tool_geometry(record, 32)
+
+
 # ==============================================================================================================
 # test_milling_old_tool_data: The CNC job of the Milling plugin (and of the Tcl 'cncjob' command) reads the 'tools_mill_*' options from the tool
 # ==============================================================================================================

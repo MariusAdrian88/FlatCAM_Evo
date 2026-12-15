@@ -1,6 +1,6 @@
 """Explicit-data geometry and tool calculations for Milling."""
 
-from shapely import LineString, box
+from shapely import LineString, Point, box
 
 
 # Diameter tolerance in mm: a bit up to this much larger than the hole still fits.
@@ -87,6 +87,20 @@ def milling_offset(offset_type, tooldia, custom_offset):
     return 0.0
 
 
+def excellon_paint_offset(data, mill_dia=None):
+    """Distance of the clearing boundary from the feature edge: the configured offset."""
+    if mill_dia is None:
+        mill_dia = data['tools_mill_milling_dia']
+    offset_type = data['tools_mill_offset_type']
+    if offset_type == 0:
+        return 0.0
+    if offset_type == 1:
+        return -mill_dia / 2.0
+    if offset_type == 2:
+        return mill_dia / 2.0
+    return data['tools_mill_offset_value']
+
+
 def excellon_paint_margin(tool):
     """Radius of the area to clear around each feature: hole radius plus the offset.
 
@@ -94,17 +108,52 @@ def excellon_paint_margin(tool):
     excellon_paint_polygons() returns [] for this tool and the caller should tell the user its tool dia.
     """
     data = tool['data']
-    mill_dia = data['tools_mill_milling_dia']
-    offset_type = data['tools_mill_offset_type']
-    if offset_type == 0:
-        offset = 0.0
-    elif offset_type == 1:
-        offset = -mill_dia / 2.0
-    elif offset_type == 2:
-        offset = mill_dia / 2.0
-    else:
-        offset = data['tools_mill_offset_value']
+    offset = excellon_paint_offset(data)
     return float(tool['tooldia']) / 2.0 + offset
+
+
+def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circle_steps=None,
+                             line_string=LineString):
+    """Ordered per-feature records of the features selected by tools_mill_milling_type.
+
+    kind: 'drill' (center) or 'slot' (start, end). feature_dia is the Excellon tool diameter (the slot width)
+    and mill_dia the selected milling bit. offset and compensated_radius use the existing offset semantics:
+    compensated_radius = (feature_dia - mill_dia) / 2 + offset. circle_steps are the whole-circle steps of the
+    perimeter and of the clearing paths, polygon_circle_steps those of the buffered feature polygon (the legacy
+    clearing boundary). Overlapping features stay separate records, in tool order (drills then slots).
+    Returns [] when the margin collapses (see excellon_paint_margin()).
+    """
+    from camlib import circle_quad_segs
+    data = tool['data']
+    if mill_dia is None:
+        mill_dia = data['tools_mill_milling_dia']
+    if polygon_circle_steps is None:
+        polygon_circle_steps = circle_steps
+    feature_dia = float(tool['tooldia'])
+    offset = excellon_paint_offset(data, mill_dia)
+    buffer_radius = feature_dia / 2.0 + offset
+    if buffer_radius <= PAINT_MIN_MARGIN:
+        return []
+    mill_dia = float(mill_dia)
+    compensated_radius = (feature_dia - mill_dia) / 2.0 + offset
+    quad_segs = circle_quad_segs(polygon_circle_steps)
+    common = dict(feature_dia=feature_dia, mill_dia=mill_dia, offset=offset,
+                  compensated_radius=compensated_radius, circle_steps=circle_steps,
+                  polygon_circle_steps=polygon_circle_steps)
+    mill_type = data['tools_mill_milling_type']
+    drill_records = []
+    slot_records = []
+    if mill_type in ('drills', 'both'):
+        drill_records = [dict(common, kind='drill', center=Point(point), start=None, end=None,
+                              polygon=Point(point).buffer(buffer_radius, quad_segs))
+                         for point in tool.get('drills', [])]
+    if mill_type in ('slots', 'both'):
+        slot_records = [dict(common, kind='slot', center=None, start=Point(slot[0]), end=Point(slot[1]),
+                             polygon=line_string(slot).buffer(buffer_radius, quad_segs))
+                        for slot in tool.get('slots', [])]
+    if mill_type == 'both':
+        return drill_records + slot_records
+    return drill_records or slot_records
 
 
 def excellon_paint_polygons(tool, line_string=LineString, circle_steps=64):
@@ -113,30 +162,9 @@ def excellon_paint_polygons(tool, line_string=LineString, circle_steps=64):
     circle_steps: circle steps of the whole circle (Shapely quad_segs = steps // 4).
     Returns [] when the margin collapses (see excellon_paint_margin()).
     """
-    from camlib import circle_quad_segs
-    quad_segs = circle_quad_segs(circle_steps)
-    drills_tool_geo = []
-    slots_tool_geo = []
-    total_paint_geo = []
-    mill_type = tool['data']['tools_mill_milling_type']
-    buff_dia = excellon_paint_margin(tool)
-    if buff_dia <= PAINT_MIN_MARGIN:
-        return []
-    if mill_type in ['drills', 'both']:
-        try:
-            drills_tool_geo = [d_p.buffer(buff_dia, quad_segs) for d_p in tool['drills']]
-            total_paint_geo = drills_tool_geo
-        except KeyError:
-            total_paint_geo = []
-    if mill_type in ['slots', 'both']:
-        try:
-            slots_tool_geo = [line_string(s_l).buffer(buff_dia, quad_segs) for s_l in tool['slots']]
-            total_paint_geo = slots_tool_geo
-        except KeyError:
-            total_paint_geo = []
-    if mill_type == 'both':
-        total_paint_geo = drills_tool_geo + slots_tool_geo
-    return total_paint_geo
+    return [record['polygon'] for record in
+            excellon_feature_records(tool, circle_steps=circle_steps,
+                                     polygon_circle_steps=circle_steps, line_string=line_string)]
 
 
 def clear_excellon_polygon(polygon, mill_dia, overlap, connect, circle_steps, clear_polygon_seed):
@@ -145,6 +173,43 @@ def clear_excellon_polygon(polygon, mill_dia, overlap, connect, circle_steps, cl
         polygon, seedpoint=polygon.centroid, tooldia=mill_dia,
         overlap=overlap, steps_per_circle=circle_steps,
         connect=connect, contour=True, prog_plot=False)
+
+
+def _excellon_perimeter_paths(record):
+    """Closed compensated perimeter of one feature: a circle ring for a drill, a capsule for a slot."""
+    radius = record['compensated_radius']
+    # an equal-size cutter has no orbit to cut, and an oversized one has nothing to cut
+    if radius <= ALMOST_ZERO:
+        return []
+    from camlib import circle_quad_segs
+    quad_segs = circle_quad_segs(record['circle_steps'])
+    if record['kind'] == 'slot':
+        geometry = LineString([record['start'], record['end']]).buffer(radius, quad_segs)
+    else:
+        geometry = record['center'].buffer(radius, quad_segs)
+    return [geometry.exterior]
+
+
+def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_polygon_seed=None):
+    """Dispatch one feature to the selected cut method.
+
+    contour: the closed compensated perimeter; helical: the same ordered perimeter, tagged with 'helical': True
+    for the variable-Z generation; pocket: the existing clearing of the buffered feature polygon.
+    Returns {'method', 'kind', 'helical', 'paths'}: the flat list of the Shapely paths of the feature.
+    """
+    if method in ('contour', 'helical'):
+        paths = _excellon_perimeter_paths(record)
+    elif method == 'pocket':
+        if clear_polygon_seed is None:
+            raise ValueError('pocket clearing needs clear_polygon_seed')
+        geo_res = clear_excellon_polygon(
+            record['polygon'], record['mill_dia'], overlap, connect,
+            record['circle_steps'], clear_polygon_seed)
+        paths = geo_res.get_objects() if geo_res else []
+    else:
+        raise ValueError("Unknown milling method '%s'" % str(method))
+    return {'method': method, 'kind': record['kind'], 'helical': method == 'helical',
+            'paths': [g for g in paths if g and not g.is_empty]}
 
 
 def polishing_area(bounds, margin, make_box=box):

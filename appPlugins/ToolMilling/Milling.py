@@ -3167,26 +3167,29 @@ class ToolMilling(Geometry, AppTool):
             path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, units)
         over = data['tools_mill_milling_overlap'] / 100
         conn = data['tools_mill_milling_connect']
-        total_paint_geo = MillingGen.excellon_paint_polygons(tool, line_string=LineString, circle_steps=hole_steps)
-        if not total_paint_geo:
+        # a record without a cut method is a legacy Excellon milling record of the clearing workflow
+        method = data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
+        records = MillingGen.excellon_feature_records(
+            tool, mill_dia, path_steps, polygon_circle_steps=hole_steps, line_string=LineString)
+        if not records:
             return
 
-        geo_len = len(total_paint_geo)
+        geo_len = len(records)
         old_disp_number = 0
         total_geometry = []
         has_geometry = False
         clear_seed = self.clear_polygon_seed
         if working_units is not None:
             clear_seed = partial(clear_seed, geometry_units=working_units)
-        for pol_nr, pp in enumerate(total_paint_geo, 1):
+        for pol_nr, record in enumerate(records, 1):
             if self.app.abort_flag:
                 raise grace
-            geo_res = MillingGen.clear_excellon_polygon(
-                pp, mill_dia, over, conn, path_steps, clear_seed)
-            if geo_res:
+            result = MillingGen.mill_feature_paths(
+                record, method, overlap=over, connect=conn, clear_polygon_seed=clear_seed)
+            if result['paths']:
                 has_geometry = True
                 # Retain paths, not every feature's RTree index, until the tool finishes.
-                total_geometry.extend(geo_res.get_objects())
+                total_geometry.extend(result['paths'])
             disp_number = int(np.interp(pol_nr, [0, geo_len], [0, 100]))
             if old_disp_number < disp_number <= 100:
                 self.app.proc_container.update_view_text(' %d%%' % disp_number)
