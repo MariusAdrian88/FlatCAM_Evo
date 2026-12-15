@@ -370,6 +370,56 @@ def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_poly
             'paths': [g for g in paths if g and not g.is_empty]}
 
 
+def helical_feature_path(paths, cut_z, advance):
+    """Convert one helical mill_feature_paths result's paths to surface-to-finish XYZ tuples."""
+    if len(paths) != 1 or not math.isfinite(cut_z) or not math.isfinite(advance) or cut_z >= 0 or advance <= 0:
+        return []
+    perimeter, = paths
+    if perimeter.is_empty or not perimeter.is_closed:
+        return []
+
+    vertices = [perimeter.coords[0]]
+    distances = [0.0]
+    for point in perimeter.coords[1:]:
+        distance = distances[-1] + math.dist(vertices[-1], point)
+        if not math.isfinite(distance):
+            return []
+        if distance > distances[-1]:
+            vertices.append(point)
+            distances.append(distance)
+    length = distances[-1]
+    if not length:
+        return []
+
+    # Even a shallow cut descends over one complete orbit. Snap decimal whole turns
+    # (e.g. 0.3 / 0.1) to avoid a microscopic extra segment at the seam.
+    advance = min(advance, -cut_z)
+    turns = -cut_z / advance
+    if not math.isfinite(turns):
+        return []
+    if abs(turns - round(turns)) <= math.ulp(turns):
+        turns = round(turns)
+    last_turn = math.ceil(turns) - 1
+    terminal_distance = (turns - last_turn) * length
+    path = [(*vertices[0], 0.0)]
+    for turn in range(last_turn + 1):
+        for i in range(1, len(vertices)):
+            if turn == last_turn and distances[i] >= terminal_distance:
+                # Split the segment and rotate the finishing ring to start at that split.
+                terminal = vertices[i]
+                if distances[i] > terminal_distance:
+                    fraction = (terminal_distance - distances[i - 1]) / (distances[i] - distances[i - 1])
+                    terminal = tuple(a + fraction * (b - a) for a, b in zip(vertices[i - 1], vertices[i]))
+                path.append((*terminal, cut_z))
+                if terminal != vertices[i]:
+                    path.append((*vertices[i], cut_z))
+                path.extend((*point, cut_z) for point in vertices[i + 1:] + vertices[1:i])
+                path.append((*terminal, cut_z))
+                return path
+            z = max(cut_z, -advance * (turn + distances[i] / length))
+            path.append((*vertices[i], z))
+
+
 def polishing_area(bounds, margin, make_box=box):
     return make_box(bounds['xmin']-margin, bounds['ymin']-margin,
                     bounds['xmax']+margin, bounds['ymax']+margin)

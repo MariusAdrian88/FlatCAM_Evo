@@ -984,6 +984,54 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
     assert not harness._paint_excellon_tool_geometry(record, 32)
 
 
+def test_excellon_helical_partial_segment_and_finishing_turn():
+    from appPlugins.ToolMilling import MillingGen
+
+    ring = box(0, 0, 4, 1).exterior
+    path = MillingGen.helical_feature_path([ring], -1.7, 0.5)
+    assert [z for x, y, z in path[:13:4]] == [0, -0.5, -1, -1.5]
+    terminal = next(i for i, point in enumerate(path) if point[2] == -1.7)
+    assert path[terminal] == pytest.approx((1, 1, -1.7))
+    assert path[terminal + 1:-1] == [(0, 1, -1.7), (0, 0, -1.7), (4, 0, -1.7), (4, 1, -1.7)]
+    assert path[-1] == path[terminal]
+
+
+@pytest.mark.parametrize('cut_z, advance, turns', [(-1.7, 0.5, 3.4), (-0.3, 0.1, 3), (-0.2, 0.5, 1)])
+def test_excellon_helical_distance_on_holes_and_slots(cut_z, advance, turns):
+    from appPlugins.ToolMilling import MillingGen
+
+    tool = dict(tooldia=4, drills=[Point(0, 0)], slots=[((0, 0), end) for end in [(20, 0), (0, 20), (12, 16)]],
+                data=dict(tools_mill_milling_type='both', tools_mill_offset_type=0))
+    records = MillingGen.excellon_feature_records(tool, 2, 64)
+    assert len(records) == 4
+    for record in records:
+        paths = MillingGen.mill_feature_paths(record, 'helical')['paths']
+        ring, = paths
+        path = MillingGen.helical_feature_path(paths, cut_z, advance)
+        assert path[0] == (*ring.coords[0], 0)
+        distance = 0
+        for previous, point in zip(path, path[1:]):
+            step = math.dist(previous[:2], point[:2])
+            assert step > 0
+            distance += step
+            assert previous[2] >= point[2] >= cut_z
+            assert point[2] == pytest.approx(max(cut_z, -min(advance, -cut_z) * distance / ring.length))
+            if previous[2] > cut_z == point[2]:
+                assert distance / ring.length == pytest.approx(turns)
+                assert point == path[-1]
+        assert path[-1][2] == cut_z
+        assert distance / ring.length == pytest.approx(turns + 1)
+
+
+def test_excellon_helical_no_orbit_or_invalid_depth():
+    from appPlugins.ToolMilling import MillingGen
+
+    for paths in ([], [LineString()], [LineString([(0, 0), (0, 0)])]):
+        assert MillingGen.helical_feature_path(paths, -1, 0.5) == []
+    for depth, advance in [(-1, 0), (-1, -1), (-1, math.nan), (-math.inf, 1), (0, 1)]:
+        assert MillingGen.helical_feature_path([box(0, 0, 1, 1).exterior], depth, advance) == []
+
+
 def test_excellon_contour_acceptance_lengths_follow_the_circle_resolution():
     from appPlugins.ToolMilling import MillingGen
     from camlib import circle_quad_segs
