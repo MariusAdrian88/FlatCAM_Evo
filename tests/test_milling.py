@@ -2623,6 +2623,9 @@ def test_geometry_milling_validation_keeps_its_unconditional_checks():
     dict(tools_mill_milling_method='contour', tools_mill_milling_advance=0),
     dict(tools_mill_milling_method='pocket', tools_mill_milling_advance=0),
     dict(tools_mill_milling_method='helical', tools_mill_multidepth=True, tools_mill_depthperpass=0),
+    dict(tools_mill_milling_method='helical', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
+    dict(tools_mill_milling_method='contour', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
+    dict(tools_mill_milling_method='pocket', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
 ])
 def test_inactive_method_settings_do_not_block_the_excellon_job(settings):
     app, __, jobs, result = excellon_paint(settings=settings)
