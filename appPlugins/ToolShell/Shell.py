@@ -228,7 +228,9 @@ class FCShell(TermWidget):
         if getattr(self.app, 'script_state', '') == 'running':
             busy_error = 'A script is already running.'
         pending = getattr(self.app, 'script_pending_work', None)
-        if pending and any(not state['finished'] for state in pending):
+        if pending is not None:
+            pending[:] = [h for h in pending if not h.done()]
+        if pending:
             busy_error = 'Timed-out work is still running; changes are not rolled back.'
         if busy_error:
             if reraise:
@@ -265,7 +267,7 @@ class FCShell(TermWidget):
 
         except tk.TclError as e:
             pending = getattr(self.app, 'script_pending_work', None)
-            self.app.script_state = ('timed_out_work' if pending and any(not s['finished'] for s in pending)
+            self.app.script_state = ('timed_out_work' if pending and any(not h.done() for h in pending)
                                      else 'cancelled' if self.app.script_cancelled else 'failed')
             self.flush_tcl_output()
             # This will display more precise answer if something in TCL shell fails

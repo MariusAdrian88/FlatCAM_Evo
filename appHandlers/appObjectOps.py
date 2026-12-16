@@ -877,7 +877,7 @@ class AppObjectOps(QtCore.QObject):
                     self.log.warning("on_copy_command() --> CNCJob objects cannot be copied.")
                     self.inform.emit('[WARNING_NOTCL] %s' % _("CNCJob objects cannot be copied."))
             except Exception as e:
-                self.log.error("Copy operation failed: %s for object: %s" % (str(e), str(obj_name)))
+                self.log.exception("Copy operation failed: %s for object: %s" % (str(e), str(obj_name)))
             self._schedule_copy_source(stale_source, new_obj)
 
     def _schedule_copy_source(self, stale_source, new_obj):

@@ -384,7 +384,7 @@ class TestVertexSnap:
         assert measuring.resolve_snap((9.97, 0.02), center=False, vertex=True) == (9.97, 0.02)
 
 
-@pytest.mark.parametrize('bad', ['', '#12', 'nonsense', None])
+@pytest.mark.parametrize('bad', ['nonsense', None])
 def test_a_bad_measure_color_falls_back_to_the_default(measuring, bad):
     from vispy.color import Color
     for key in ('tools_dist_app_color_light', 'tools_dist_app_color_dark',

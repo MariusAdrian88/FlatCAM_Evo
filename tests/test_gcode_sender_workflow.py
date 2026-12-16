@@ -319,23 +319,6 @@ class SenderPreviewWorkerTest(unittest.TestCase):
                 self.assertAlmostEqual(ends[-1], 60.0)
                 self.assertEqual(tool.job_line_numbers[-1], 8 if stop else 7)
 
-    def test_levelled_preview_uses_private_interpolation_state(self):
-        tool, _target = make_levelled_stream_tool(FakeGrbl())
-        tool.app.plotcanvas3d = fake_canvas()
-        queued, results = [], []
-        tool.app.worker_task.emit.side_effect = queued.append
-        tool.preview_ready_sig.emit.side_effect = results.append
-        tool._al_points = 'unchanged'
-        tool.on_show_3d()
-        ui = tool.ui
-        tool.ui = None
-        queued[0]['fcn']()
-        tool.ui = ui
-        self.assertNotIn('error', results[0])
-        self.assertEqual(tool._al_points, 'unchanged')
-        tool._on_preview_ready(results[0])
-        self.assertTrue(tool.view3d._segments)
-
     def test_imported_inch_levelling_uses_the_project_height_map_units(self):
         from appParsers.ParseGCode import convert_gcode_units
         from appPlugins.Common.gcode_segment import _words
@@ -361,15 +344,6 @@ class SenderPreviewWorkerTest(unittest.TestCase):
         queued[0]['fcn']()
         self.assertIsNone(tool.view3d)
         self.assertEqual(view._segments, [])
-
-    def test_changed_source_discards_preview(self):
-        tool = show_tool(SPLIT_ARC_JOB, 'send')
-        queued = []
-        tool.app.worker_task.emit.side_effect = queued.append
-        tool.on_show_3d()
-        tool.app.collection.get_by_name.return_value.source_file = 'G0 X99'
-        queued[0]['fcn']()
-        self.assertEqual(tool.view3d._segments, [])
 
 
 class SenderMachineProfileBlockTest(unittest.TestCase):

@@ -81,16 +81,6 @@ class SenderView3dTest(unittest.TestCase):
         self.assertTrue(dro.isHidden())
 
 
-    def test_empty_toolpath_is_float32(self):
-        view = SenderView3d(fake_canvas())
-        view.set_toolpath(SEGMENTS)
-        view.set_toolpath([])
-        self.assertEqual(view.path.pos.dtype, np.float32)
-        self.assertEqual(view.path.pos.shape, (0, 3))
-        self.assertEqual(view.accepted.pos.shape, (0, 3))
-        # VisPy reduces the color array at draw time: an empty (0, 4) array raises ValueError
-        view.path._interpret_color()
-
     def test_chord_lines_are_grey(self):
         view = SenderView3d(fake_canvas())
         view.set_toolpath(SEGMENTS, chord_lines={2})
@@ -297,11 +287,6 @@ class ReportUnitsTest(unittest.TestCase):
         tool._on_status_report(wpos_report(25.4, 0.0, 0.0))
         pos = tool.view3d.set_tool_position.call_args.args[0]
         self.assertAlmostEqual(pos[0], 1.0)
-
-    def test_same_units_no_scale(self):
-        tool = status_tool('MM', False)
-        tool._on_status_report(wpos_report(1.0, 2.0, 3.0))
-        self.assertEqual(tuple(tool.view3d.set_tool_position.call_args.args[0]), (1.0, 2.0, 3.0))
 
     def test_mpos_minus_wco_then_scaled(self):
         tool = status_tool('MM', True)

@@ -161,7 +161,7 @@ class appEditor(QtCore.QObject):
                 if obj.kind == 'gerber':
                     self.app_obj.new_object("geometry", out_name, initialize_from_gerber)
             except Exception as e:
-                self.log.error("Convert any2geo operation failed: %s" % str(e))
+                self.log.exception("Convert any2geo operation failed: %s" % str(e))
 
     def convert_any2gerber(self):
         """
@@ -457,7 +457,7 @@ class appEditor(QtCore.QObject):
                     self.log.warning("appEditor.convert_any2excellon --> This is no valid object for conversion.")
 
             except Exception as e:
-                self.log.error("appEditor.convert_any2excellon() --> %s" % str(e))
+                self.log.exception("appEditor.convert_any2excellon() --> %s" % str(e))
                 return "Operation failed: %s" % str(e)
 
     def on_edit_join(self, name=None):

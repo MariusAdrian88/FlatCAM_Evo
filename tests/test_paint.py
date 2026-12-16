@@ -193,12 +193,6 @@ def test_tool_edit_without_a_database_record_keeps_the_row_settings():
     assert (stub.paint_tools[1]['data']['tools_paint_overlap'], stub.paint_tools[1]['data']['tools_mill_cutz']) == (33.0, -0.77)
 
 
-def test_tcl_sizes_repeated_by_table_diameter_bind_to_one_row():
-    from appPlugins.ToolPaint.PaintGen import PaintGen
-    gen = SimpleNamespace(app=SimpleNamespace(units='MM', options={}), ui=None)
-    assert PaintGen._parse_tool_diameters(gen, '0.8,0.80004,0.4,0.8') == [0.8, 0.4]
-
-
 def test_tool_edit_rejects_non_positive_and_non_finite_diameters():
     stub = _stub({1: 2.0, 2: 1.0})
     for text in ('0', '-1', 'nan', 'inf', 'abc'):

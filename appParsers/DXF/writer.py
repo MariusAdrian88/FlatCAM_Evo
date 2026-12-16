@@ -441,6 +441,6 @@ def build_dxf(layers, units, dxf_format, fit_arcs=True, tolerance=None, *, panel
                 doc.modelspace().dxf.extmin = doc.header['$EXTMIN']
                 doc.modelspace().dxf.extmax = doc.header['$EXTMAX']
     except Exception as e:
-        log.error('build_dxf() --> %s' % str(e))
+        log.exception('build_dxf() --> %s' % str(e))
         return None
     return doc

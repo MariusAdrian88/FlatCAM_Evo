@@ -371,7 +371,7 @@ class PhotoCarveGen:
         except grace:
             return 'fail'
         except Exception as err:
-            self.app.log.error('PhotoCarveGen.generate() --> %s', err)
+            self.app.log.exception('PhotoCarveGen.generate() --> %s', err)
             self.tool.generation_message_sig.emit(token, '[ERROR_NOTCL]', str(err))
             return 'fail'
         finally:

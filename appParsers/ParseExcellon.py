@@ -1948,7 +1948,7 @@ class Excellon(Geometry):
         try:
             failed = self.create_geometry() == 'fail'
         except Exception as e:
-            self.app.log.error("appParsers.ParseExcellon.Excellon.buffer() -> create_geometry failed: %s" % str(e))
+            self.app.log.exception("appParsers.ParseExcellon.Excellon.buffer() -> create_geometry failed: %s" % str(e))
             failed = True
 
         if failed:

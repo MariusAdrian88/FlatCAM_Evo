@@ -95,7 +95,7 @@ class ObjectReport(AppTool):
         try:
             self.app.delete_selection_shape()
         except Exception as e:
-            self.app.log.error("ToolReport.Properties.properties() --> %s" % str(e))
+            self.app.log.exception("ToolReport.Properties.properties() --> %s" % str(e))
         for obj in obj_list:
             self.addItems(obj)
             self.app.inform.emit('[success] %s' % _("Object Properties are displayed."))
@@ -115,7 +115,7 @@ class ObjectReport(AppTool):
                 try:
                     bounds = obj_prop.bounds()
                 except Exception as ee:
-                    self.app.log.error("PropertiesTool.addItems() -> calculate dimensions --> %s" % str(ee))
+                    self.app.log.exception("PropertiesTool.addItems() -> calculate dimensions --> %s" % str(ee))
             values, errors = calculate_dimensions(geo, obj_prop.tools, obj_prop.kind, self.app.app_units, bounds)
             for error in errors:
                 self.app.log.error(error)

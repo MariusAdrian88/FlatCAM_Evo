@@ -382,7 +382,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             try:
                 self.build_excellon_cnc_tools()
             except Exception as err:
-                self.app.log.error("appObjects.CNCJobObject.build_ui -> %s" % str(err))
+                self.app.log.exception("appObjects.CNCJobObject.build_ui -> %s" % str(err))
             self.ui.exc_cnc_tools_table.show()
 
         self.ui_connect()
@@ -964,7 +964,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             # self.gcode_editor_tab.load_text(self.app.gcode_edited.getvalue(), move_to_start=True, clear_text=True)
             self.gcode_editor_tab.load_text(self.app.gcode_edited, move_to_start=True, clear_text=True)
         except Exception as e:
-            self.app.log.error('FlatCAMCNCJob.on_review_code_click() -->%s' % str(e))
+            self.app.log.exception('FlatCAMCNCJob.on_review_code_click() -->%s' % str(e))
             return
 
         self.gcode_editor_tab.t_frame.show()
@@ -1554,7 +1554,7 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
             return build_dxf(self.dxf_layers(), self.app.app_units, self._app_option('geometry_dxf_format'),
                              fit_arcs=bool(self._app_option('geometry_dxf_arcs', True)))
         except Exception as e:
-            self.app.log.error("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
+            self.app.log.exception("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
             return None
 
     def get_svg(self):

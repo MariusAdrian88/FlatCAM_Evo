@@ -338,7 +338,7 @@ class NccGen:
         try:
             return NccModel.entire_object(ncc_obj.solid_geometry)
         except Exception as e:
-            self.app.log.error("ToolNcc.calculate_bounding_box() 'itself'  --> %s" % str(e))
+            self.app.log.exception("ToolNcc.calculate_bounding_box() 'itself'  --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("No object available."))
             return None
 
@@ -388,7 +388,7 @@ class NccGen:
         except grace:
             raise
         except Exception as err:
-            self.app.log.error("ToolNcc.apply_margin_to_bounding_box() --> %s" % str(err))
+            self.app.log.exception("ToolNcc.apply_margin_to_bounding_box() --> %s" % str(err))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("No object available."))
             return 'fail'
         self.app.log.debug("NCC Tool. Finished non-copper polygons.")

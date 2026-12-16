@@ -439,7 +439,7 @@ class PadEditorGrb(ShapeToolEditorGrb):
             self.geometry = DrawToolShape(record)
             self.draw_app.current_storage = self.storage_obj
         except Exception as e:
-            log.error("AppGerberEditor.PadEditorGrb.make() --> %s" % str(e))
+            log.exception("AppGerberEditor.PadEditorGrb.make() --> %s" % str(e))
             return
 
         self.draw_app.in_action = False
@@ -1098,7 +1098,7 @@ class RegionEditorGrb(ShapeToolEditorGrb):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.RegionEditorGrb --> %s" % str(e))
+            log.exception("AppGerberEditor.RegionEditorGrb --> %s" % str(e))
 
         self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero.png'))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
@@ -1462,7 +1462,7 @@ class TrackEditorGrb(ShapeToolEditorGrb):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.TrackEditorGrb.__init__() --> %s" % str(e))
+            log.exception("AppGerberEditor.TrackEditorGrb.__init__() --> %s" % str(e))
 
         self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location +
                                                   '/aero_path%s.png' % self.draw_app.bend_mode))
@@ -1852,7 +1852,7 @@ class DiscEditorGrb(ShapeToolEditorGrb):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.DiscEditorGrb --> %s" % str(e))
+            log.exception("AppGerberEditor.DiscEditorGrb --> %s" % str(e))
 
         self.draw_app.current_storage = self.storage_obj
 
@@ -1891,7 +1891,7 @@ class DiscSemiEditorGrb(ShapeToolEditorGrb):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.DiscSemiEditorGrb --> %s" % str(e))
+            log.exception("AppGerberEditor.DiscSemiEditorGrb --> %s" % str(e))
 
         self.cursor = QtGui.QCursor(QtGui.QPixmap(self.draw_app.app.resource_location + '/aero_semidisc.png'))
         QtGui.QGuiApplication.setOverrideCursor(self.cursor)
@@ -3018,7 +3018,7 @@ class SelectEditorGrb(QtCore.QObject, DrawTool):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.SelectEditorGrb --> %s" % str(e))
+            log.exception("AppGerberEditor.SelectEditorGrb --> %s" % str(e))
 
         # here we store all shapes that were selected
         self.sel_storage = []
@@ -3036,7 +3036,7 @@ class SelectEditorGrb(QtCore.QObject, DrawTool):
         try:
             self.draw_app.ui.apertures_table.clearSelection()
         except Exception as e:
-            log.error("FlatCAMGerbEditor.SelectEditorGrb.__init__() --> %s" % str(e))
+            log.exception("FlatCAMGerbEditor.SelectEditorGrb.__init__() --> %s" % str(e))
 
         try:
             self.draw_app.plot_object.disconnect()
@@ -3185,7 +3185,7 @@ class ImportEditorGrb(QtCore.QObject, DrawTool):
         try:
             self.draw_app.ui.apertures_table.clearSelection()
         except Exception as e:
-            log.error("FlatCAMGerbEditor.ImportEditorGrb.__init__() --> %s" % str(e))
+            log.exception("FlatCAMGerbEditor.ImportEditorGrb.__init__() --> %s" % str(e))
 
         self.draw_app.hide_tool('all')
         self.draw_app.ui.array_frame.hide()
@@ -3193,7 +3193,7 @@ class ImportEditorGrb(QtCore.QObject, DrawTool):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            log.error("AppGerberEditor.ImportEditorGrb --> %s" % str(e))
+            log.exception("AppGerberEditor.ImportEditorGrb --> %s" % str(e))
 
         try:
             self.import_signal.disconnect()
@@ -5044,7 +5044,7 @@ class AppGerberEditor(QtCore.QObject):
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
-            self.app.log.error("AppGerberEditor.deactivate_grb_editor() --> %s" % str(e))
+            self.app.log.exception("AppGerberEditor.deactivate_grb_editor() --> %s" % str(e))
 
         self.clear()
 
@@ -5330,7 +5330,7 @@ class AppGerberEditor(QtCore.QObject):
             # we activate this after the initial build as we don't need to see the tool been populated
             self.ui.apertures_table.itemChanged.connect(self.on_tool_edit)
         except Exception as e:
-            self.app.log.error("AppGerberEditor.edit_fcgerber() --> %s" % str(e))
+            self.app.log.exception("AppGerberEditor.edit_fcgerber() --> %s" % str(e))
 
         # apply the conversion factor on the obj.tools
         for apcode in self.gerber_obj.tools:
@@ -5419,6 +5419,8 @@ class AppGerberEditor(QtCore.QObject):
                             for key, value in tools.items()]
                     result['storage'] = {key: deepcopy(value) for key, value in (job.get() for job in jobs)}
                 except Exception as err:
+                    # pool child errors carry the remote traceback in __cause__
+                    self.app.log.exception("Gerber editor load failed: %s" % str(err))
                     result['error'] = str(err)
                 self.load_result.emit(result)
 
@@ -5643,7 +5645,7 @@ class AppGerberEditor(QtCore.QObject):
                 if created == 'fail':
                     return
             except Exception as e:
-                self.app.log.error("AppGerberEditor.update_fcgerber() --> %s" % str(e))
+                self.app.log.exception("AppGerberEditor.update_fcgerber() --> %s" % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The edited content could not be saved. "
                                                             "The object is unchanged."))
                 return
@@ -5700,7 +5702,7 @@ class AppGerberEditor(QtCore.QObject):
             try:
                 AppGerberEditor.apply_edited_gerber(source, result['obj'], zone_matrix)
             except Exception as e:
-                self.app.log.error("AppGerberEditor.update_fcgerber_in_place() --> %s" % str(e))
+                self.app.log.exception("AppGerberEditor.update_fcgerber_in_place() --> %s" % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The edited content could not be saved. "
                                                             "The object is unchanged."))
                 return
@@ -5740,7 +5742,7 @@ class AppGerberEditor(QtCore.QObject):
                 edited.moveToThread(self.app.main_thread)
                 result = {'obj': edited}
         except Exception as e:
-            self.app.log.error("AppGerberEditor.build_edited_gerber() --> %s" % str(e))
+            self.app.log.exception("AppGerberEditor.build_edited_gerber() --> %s" % str(e))
             result = {'error': str(e)}
         finally:
             self.results = []
@@ -6309,7 +6311,7 @@ class AppGerberEditor(QtCore.QObject):
                     self.selected.append(obj)
                     selected.add(obj)
         except Exception as e:
-            self.app.log.error("AppGerberEditor.on_row_selected() --> %s" % str(e))
+            self.app.log.exception("AppGerberEditor.on_row_selected() --> %s" % str(e))
 
         # #########################################################################################################
         # ######################### calculate vertex numbers for all selected shapes ##############################
@@ -7185,7 +7187,7 @@ class AppGerberEditor(QtCore.QObject):
                         try:
                             QtGui.QGuiApplication.restoreOverrideCursor()
                         except Exception as e:
-                            self.app.log.error("AppGerberEditor.on_grb_click_release() --> %s" % str(e))
+                            self.app.log.exception("AppGerberEditor.on_grb_click_release() --> %s" % str(e))
 
                         if self.active_tool.complete is False:
                             if not isinstance(self.active_tool, SelectEditorGrb):
@@ -8177,7 +8179,7 @@ class AppGerberEditor(QtCore.QObject):
             if tool_name == 'markarea' or tool_name == 'all':
                 self.ui.ma_tool_frame.hide()
         except Exception as e:
-            self.app.log.error("AppGerberEditor.hide_tool() --> %s" % str(e))
+            self.app.log.exception("AppGerberEditor.hide_tool() --> %s" % str(e))
         self.app.ui.notebook.setCurrentWidget(self.app.ui.properties_tab)
 
 

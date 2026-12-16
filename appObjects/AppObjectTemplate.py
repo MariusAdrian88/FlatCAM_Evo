@@ -786,7 +786,7 @@ class FlatCAMObj(QtCore.QObject):
             if update and (zones or had_shapes) and not self.defer_redraw:
                 group.redraw()
         except Exception as e:
-            self.app.log.error("FlatCAMObj.plot_zones() --> %s" % str(e))
+            self.app.log.exception("FlatCAMObj.plot_zones() --> %s" % str(e))
 
     def _sync_zone_visibility(self, visible):
         # the zones follow the visibility of the shapes of the object: hidden = not on the canvas. Called through the
@@ -1141,7 +1141,7 @@ class FlatCAMObj(QtCore.QObject):
             factor = float(self.ui.scale_entry.get_value())
         except Exception as e:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Scaling could not be executed."))
-            self.app.log.error("FlatCAMObj.on_scale_button_click() -- %s" % str(e))
+            self.app.log.exception("FlatCAMObj.on_scale_button_click() -- %s" % str(e))
             return
 
         if type(factor) != float:

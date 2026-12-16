@@ -194,7 +194,7 @@ def apply_language(domain, lang=None):
             current_lang = gettext.translation(str(domain), localedir=locale_dir(), languages=[lang_code])
             current_lang.install()
         except Exception as e:
-            log.error("FlatCAMTranslation.apply_language() --> %s" % str(e))
+            log.exception("FlatCAMTranslation.apply_language() --> %s" % str(e))
             # a missing or corrupt catalog must not keep the old translation installed
             gettext.NullTranslations().install()
 
@@ -330,7 +330,7 @@ def _restart_steps(app):
         if app.new_launch is not None:
             app.new_launch.close()
     except Exception as err:
-        log.error("FlatCAMTranslation.restart_program() --> %s" % str(err))
+        log.exception("FlatCAMTranslation.restart_program() --> %s" % str(err))
 
     try:
         # Drain the current children before exec replaces the listener. Keep the pool/listener alive if exec fails,

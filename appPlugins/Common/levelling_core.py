@@ -791,7 +791,7 @@ class LevellingCoreMixin:
                 self.app.log.error("ToolLevelling.plot_probing_geo() -> %s" % str(e))
                 self.probing_shapes.clear(update=True)
             except Exception as e:
-                self.app.log.error("CNCJobObject.plot_probing_geo() --> %s" % str(e))
+                self.app.log.exception("CNCJobObject.plot_probing_geo() --> %s" % str(e))
         else:
             self.probing_shapes.clear(update=True)
 
@@ -809,7 +809,7 @@ class LevellingCoreMixin:
             pts_union = MultiPoint(pts)
             voronoi_union = voronoi_diagram(geom=pts_union, envelope=env)
         except Exception as e:
-            self.app.log.error("CNCJobObject.generate_voronoi_geometry() --> %s" % str(e))
+            self.app.log.exception("CNCJobObject.generate_voronoi_geometry() --> %s" % str(e))
             for pt_index in range(len(pts)):
                 new_pts[pt_index] = translate(
                     new_pts[pt_index], random.random() * 1e-09, random.random() * 1e-09)

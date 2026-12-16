@@ -331,7 +331,7 @@ class ToolPhotoCarve(AppTool):
         try:
             self.app.plotcanvas.fit_view(rect=Rect(params.x0, params.y0, params.width, params.height))
         except Exception as err:
-            self.app.log.error('ToolPhotoCarve.fit_to_outline() --> %s', err)
+            self.app.log.exception('ToolPhotoCarve.fit_to_outline() --> %s', err)
 
     def on_preview_done(self, token, result):
         if token != self._preview_token or self.ui is None:
@@ -357,7 +357,7 @@ class ToolPhotoCarve(AppTool):
             try:
                 self._preview_shapes = self.app.plotcanvas.new_shape_collection(layers=1)
             except Exception as err:
-                self.app.log.error('ToolPhotoCarve._preview_store() --> %s', err)
+                self.app.log.exception('ToolPhotoCarve._preview_store() --> %s', err)
         return self._preview_shapes
 
     def clear_preview(self):

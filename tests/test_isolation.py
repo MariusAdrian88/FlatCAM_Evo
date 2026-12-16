@@ -1098,16 +1098,6 @@ def pads_gerber(app):
 def wkb_set(geometries):
     return sorted(g.wkb_hex for g in geometries if not g.is_empty)
 
-@pytest.mark.parametrize('passes', [3])
-def test_whole_object_makes_one_geometry_per_pass(tool, app, passes):
-    created = run_isolate_isolation_separate_passes(tool, app, make_gerber(app, name='g'), passes)
-
-    names = ['g_0.2000_iso'] if passes == 1 else ['g_0.2000_iso%d' % (i + 1) for i in range(passes)]
-    assert sorted(created) == names
-    for obj in created.values():
-        assert len(obj.solid_geometry) > 0
-        assert obj.tools[1]['tooldia'] == DIA_isolation_separate_passes
-        assert obj.tools[1]['solid_geometry'] == obj.solid_geometry
 
 def test_area_selection_with_separate_passes(tool, app):
     gerber = make_gerber(app, name='g')
@@ -1717,17 +1707,6 @@ def three_threads():
             patch.object(PassBuffers, 'get', autospec=True, side_effect=real_get) as get:
         yield get
 
-@pytest.mark.parametrize('workers', [1, 3])
-def test_same_geometry_as_one_pass_at_a_time(workers):
-    geo = features()
-    buffers = PassBuffers(geo, OFFSETS, 16, workers=workers)
-    for nr_pass, offset in enumerate(OFFSETS):
-        assert buffers.get(nr_pass).wkb == one_pass(geo, offset).wkb, 'pass %d' % nr_pass
-
-def test_abort_is_raised_in_the_caller():
-    buffers = PassBuffers(features(), OFFSETS, 16, workers=4, abort=lambda: True)
-    with pytest.raises(GracefulException):
-        buffers.get(0)
 
 def make_tool(app):
     tool = SimpleNamespace(app=app, decimals=4, validation_status=True, temp_shapes=Mock())

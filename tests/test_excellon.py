@@ -682,26 +682,6 @@ def snap(tools):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# contract
-# ---------------------------------------------------------------------------------------------------------------------
-
-class TestAddToolContract:
-
-    def test_next_id_is_max_plus_1_not_len_plus_1(self):
-        ex = fresh()
-        ex.tools = {1: {}, 5: {}}
-        assert ex.add_tool(0.8) == 6
-
-
-    def test_existing_id_raises_and_keeps_the_tool(self):
-        ex = fresh()
-        ex.add_tool(0.8)
-        with pytest.raises(ValueError):
-            ex.add_tool(1.0, tool_id=1)
-        assert ex.tools[1]['tooldia'] == 0.8
-
-
-# ---------------------------------------------------------------------------------------------------------------------
 # Tcl sites: literal expectations, valid before and after the move to add_tool
 # ---------------------------------------------------------------------------------------------------------------------
 

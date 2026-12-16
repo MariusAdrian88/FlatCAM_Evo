@@ -143,7 +143,7 @@ def generate_envelope(geometry, offset, invert, envelope_iso_type, isolation_geo
     try:
         geom = unary_union(isolation_geometry(offset, geometry=geometry, iso_type=envelope_iso_type))
     except Exception as err:
-        log.error('ToolNcc.generate_envelope() --> %s' % str(err))
+        log.exception('ToolNcc.generate_envelope() --> %s' % str(err))
         return 'fail'
     if invert:
         try:
@@ -162,7 +162,7 @@ def generate_envelope(geometry, offset, invert, envelope_iso_type, isolation_geo
             else:
                 log.debug(f"ToolNcc.generate_envelope() Error --> Unexpected Geometry {type(geom)}")
         except Exception as err:
-            log.error(f"ToolNcc.generate_envelope() Error --> {str(err)}")
+            log.exception(f"ToolNcc.generate_envelope() Error --> {str(err)}")
             return 'fail'
     return geom
 

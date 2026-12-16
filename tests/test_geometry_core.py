@@ -122,21 +122,6 @@ def old_rec(obj):
     return obj.bounds
 
 
-class ListTotalBoundsTest(unittest.TestCase):
-    def test_matches_old_walker(self):
-        cases = [
-            [], [[], []], [Polygon()], [GeometryCollection()],
-            [box(0, 0, 1, 2)],
-            [Polygon(), [Polygon(), box(0, 0, 1, 2)], {'a': [box(-1, -1, 0, 0)], 'b': box(5, 5, 6, 7)}],
-            [LineString([(0, 0), (5, -2)]), [LineString([(1, 1), (2, 9)])]],
-            [GeometryCollection([box(0, 0, 1, 1), Point(9, 9)]), Point(-3, 2)],
-            [MultiPolygon([box(0, 0, 1, 1), box(4, 4, 5, 5)])],
-        ]
-        for case in cases:
-            got = list_total_bounds(case)
-            self.assertEqual(got, old_rec(case), case)
-            self.assertTrue(all(type(v) is float for v in got))
-
 class ObjectBoundsTest(unittest.TestCase):
     def geometry(self):
         g = Geometry(make_app())
@@ -1247,34 +1232,7 @@ class TestFusedSolid:
         assert fused.contains(Point(5, 5)) and not fused.contains(Point(1, 1))
 
 
-class TestIsEmpty:
-    def test_new_objects_are_empty(self, app):
-        grb = GerberObject('g', app)
-        exc = ExcellonObject('e', app)
-        assert grb.tools == {} and is_empty(grb) is True
-        assert is_empty(exc) is True
-
-
 from tests.test_app_history import fc as geometry_factory_app
-
-
-def test_generic_factory_geometry_has_default_tool_before_initializer(geometry_factory_app):
-    app = geometry_factory_app
-    previous = app.options['tools_mill_tooldia']
-    seen = {}
-
-    def initialize(obj, app):
-        seen['tools'] = list(obj.tools)
-        obj.tools[1]['solid_geometry'] = [LineString([(0, 0), (1, 0)])]
-
-    try:
-        app.options['tools_mill_tooldia'] = '0.3, 1.0'
-        obj = app.app_obj.new_object('geometry', 'factory_paths', initialize, plot=False)
-        assert seen['tools'] == [1]
-        assert obj.tools[1]['tooldia'] == 0.3
-        assert len(obj.solid_geometry) == 1
-    finally:
-        app.options['tools_mill_tooldia'] = previous
 
 
 def test_geometry_shapes_live_only_in_the_tools():

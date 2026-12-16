@@ -1062,27 +1062,5 @@ class TestCameraPane(unittest.TestCase):
         self.assertIs(self.pane.splitter.widget(1), self.pane.pane)
         self.assertIs(self.plot_tab.parentWidget().parentWidget(), self.area)
 
-    def test_the_registration_pick_works_with_the_pane_open(self):
-        from appPlugins.ToolGcodeSender.SenderRegistrationUI import SenderRegistrationUI
-        from tests.helpers_objects import make_app, make_gerber
-
-        app = make_app()
-        app.plotcanvas = MagicMock()
-        app.on_mouse_click_release_over_plot = MagicMock()
-        app.ui.grid_snap_btn.isChecked.return_value = False
-        obj = make_gerber(app)
-        app.collection.get_selected.return_value = [obj]
-        registration = SenderRegistrationUI(app)
-        registration.on_use_selected()
-        self.pane.open()
-        registration.start_pick()
-        calls = {c.args[0]: c.args[1] for c in app.plotcanvas.graph_event_connect.call_args_list
-                 if c.args[0] in ('mouse_release', 'key_press')}
-        self.assertEqual(calls['mouse_release'], registration._on_canvas_click)
-        app.event_is_dragging = False
-        calls['mouse_release'](SimpleNamespace(button=2, pos=(0, 0)))
-        self.assertFalse(registration._pick_active)
-
-
 if __name__ == '__main__':
     unittest.main()

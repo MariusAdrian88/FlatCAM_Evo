@@ -55,15 +55,6 @@ class TestExitCheckMode(unittest.TestCase):
         tool._grbl_release(op)
         self.assertIsNotNone(tool._grbl_reserve('stream', motion=True))
 
-    def test_exit_one_chunk(self):
-        fake = CheckFake(in_check=True)
-        fake.one_chunk = True
-        tool, op = exit_tool(fake)
-        self.assertEqual(tool._grbl_exit_check_mode(op), 'idle')
-        self.assertIsNone(tool._grbl_recovery)
-        tool._grbl_release(op)
-        self.assertIsNotNone(tool._grbl_reserve('stream', motion=True))
-
     def test_exit_alarm(self):
         fake = CheckFake(in_check=True)
         fake.after_exit_state = 'Alarm'      # the real _grbl_post_reset_state reads <Alarm|...>
@@ -498,18 +489,6 @@ class TestProgressCoalescing(unittest.TestCase):
         tool._feed_override_pct = 50
         tool._flush_stream_ui()
         self.assertEqual(tool.ui.time_label.setText.call_args.args[0], 'Elapsed: 00:00:11\nEstimated remaining: ≈ 00:03:00')
-
-    def test_time_label_follows_the_rapid_override_of_a_status_report(self):
-        tool = make_stream_tool(CheckFake(), source=gcode(5))
-        self.console_of(tool)
-        tool._stream_clock = MagicMock(elapsed=lambda: 1000)
-        tool.job_cumulative = [(0.0, 10.0, 0.0), (0.0, 100.0, 0.0)]         # 90 s of rapids after line 1
-        tool._on_status_report({'state': 'Run', 'ov': (100, 25, 100)})
-        tool._progress_latest = (1, 2)
-        tool._progress_shown = None
-        tool._flush_stream_ui()
-        self.assertEqual(tool.ui.time_label.setText.call_args.args[0],
-                         'Elapsed: 00:00:01\nEstimated remaining: ≈ 00:06:00')
 
     def pending_console_lines_are_all_shown_at_the_end(self):
         tool = make_stream_tool(CheckFake())
@@ -2176,19 +2155,6 @@ class TestAAxisRule(unittest.TestCase):
         for settings in ({113: 500.0, 376: 0.0}, {376: 1.0}, {113: 500.0}, {113: 0.0, 376: 1.0}, None):
             tool._grbl_settings = settings
             self.assertIsNone(tool._a_axis_rule(), settings)
-
-    def test_an_old_grblhal_without_rf_has_an_unknown_rotary_fix(self):
-        tool, _fake = self.make(identity='[FIRMWARE:grblHAL]\n[AXS:4:XYZA]\n[NEWOPT:ENUMS]')
-        tool._grbl_settings = {113: 500.0, 376: 1.0}
-        self.assertIsNone(tool._a_axis_rule().rotary_fix)
-
-    def test_other_controllers_have_no_rule(self):
-        tool, _fake = self.make(identity='[FIRMWARE:grblHAL]\n[AXS:3:XYZ]')
-        tool._grbl_settings = {113: 500.0, 376: 1.0}
-        self.assertIsNone(tool._a_axis_rule())
-        tool, _fake = self.make(identity='[VER:1.1h:]\n[OPT:V,15,128]')
-        tool._grbl_settings = {113: 500.0, 376: 1.0}
-        self.assertIsNone(tool._a_axis_rule())
 
     def test_ecut_rule_has_the_limits_of_the_config(self):
         tool, fake = self.make()

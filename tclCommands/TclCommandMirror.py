@@ -141,7 +141,7 @@ class TclCommandMirror(TclCommandSignaled):
                 try:
                     xmin_b, ymin_b, xmax_b, ymax_b = box.bounds()
                 except Exception as e:
-                    self.app.log.error("Operation failed: %s" % str(e))
+                    self.app.log.exception("Operation failed: %s" % str(e))
                     return "fail"
                 x = 0.5 * (xmin_b + xmax_b)
                 y = 0.5 * (ymin_b + ymax_b)
@@ -175,7 +175,7 @@ class TclCommandMirror(TclCommandSignaled):
             try:
                 obj.mirror(axis, [x, y])
             except Exception as e:
-                self.app.log.error("Operation failed: %s" % str(e))
+                self.app.log.exception("Operation failed: %s" % str(e))
                 return "fail"
             # the exported text (source_file) must follow the geometry
             regenerate = getattr(obj, 'regenerate_source', None)
@@ -190,5 +190,5 @@ class TclCommandMirror(TclCommandSignaled):
                 obj.obj_options['xmax'] = o_xmax
                 obj.obj_options['ymax'] = o_ymax
             except Exception as e:
-                self.app.log.error("TclCommandMirror -> The object has no bounds properties. %s" % str(e))
+                self.app.log.exception("TclCommandMirror -> The object has no bounds properties. %s" % str(e))
                 return "fail"

@@ -694,24 +694,6 @@ class TestAllegroBrdImport(unittest.TestCase):
             handle.write(data)
         return path
 
-    def test_source_kind_tells_allegro_from_eagle_by_content(self):
-        with tempfile.TemporaryDirectory() as directory:
-            allegro = self._file(directory, 'board.brd', b'\x00\x04\x14\x00' + bytes(100))
-            eagle = self._file(directory, 'eagle.brd', EAGLE.encode('utf-8'))
-            eagle_bom = self._file(directory, 'bom.brd', b'\xef\xbb\xbf  \r\n\t' + EAGLE.encode('utf-8'))
-            eagle_upper = self._file(directory, 'UPPER.BRD', EAGLE.encode('utf-8'))
-            allegro_upper = self._file(directory, 'ALLEGRO.BRD', b'\x00\x02\x15\x00' + bytes(100))
-            empty = self._file(directory, 'empty.brd', b'')
-            blanks = self._file(directory, 'blanks.brd', b'  \r\n')
-            self.assertEqual(appIO._pcb_source_kind(allegro), 'allegro_brd')
-            self.assertEqual(appIO._pcb_source_kind(allegro_upper), 'allegro_brd')
-            self.assertEqual(appIO._pcb_source_kind(BOARD), 'allegro_brd')
-            self.assertEqual(appIO._pcb_source_kind(eagle), 'eagle_brd')
-            self.assertEqual(appIO._pcb_source_kind(eagle_bom), 'eagle_brd')
-            self.assertEqual(appIO._pcb_source_kind(eagle_upper), 'eagle_brd')
-            self.assertEqual(appIO._pcb_source_kind(empty), 'eagle_brd')
-            self.assertEqual(appIO._pcb_source_kind(blanks), 'eagle_brd')
-
     # ------------------------------------------------------------------ objects
 
     def test_objects_are_named_from_layer_and_drill_group(self):

@@ -316,7 +316,7 @@ class ToolTransform(AppTool):
             try:
                 return fcn(*args)
             except Exception as e:
-                self.app.log.error("ToolTransform.%s --> %s" % (getattr(fcn, '__name__', 'action'), str(e)))
+                self.app.log.exception("ToolTransform.%s --> %s" % (getattr(fcn, '__name__', 'action'), str(e)))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Action was not executed"), str(e)))
             finally:
                 self._transform_busy = False
@@ -325,7 +325,7 @@ class ToolTransform(AppTool):
             self.app.worker_task.emit({'fcn': guarded, 'params': params})
         except Exception as e:
             self._transform_busy = False
-            self.app.log.error("ToolTransform scheduling --> %s" % str(e))
+            self.app.log.exception("ToolTransform scheduling --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Action was not executed"), str(e)))
 
     def on_rotate(self):

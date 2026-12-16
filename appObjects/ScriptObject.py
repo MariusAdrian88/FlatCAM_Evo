@@ -168,7 +168,7 @@ class ScriptObject(FlatCAMObj):
             # self.script_editor_tab.code_editor.setPlainText(self.source_file)
             self.script_editor_tab.load_text(self.source_file, move_to_end=True)
         except Exception as e:
-            self.app.log.error("ScriptObject.set_ui() --> %s" % str(e))
+            self.app.log.exception("ScriptObject.set_ui() --> %s" % str(e))
 
         self.script_editor_tab.t_frame.show()
 

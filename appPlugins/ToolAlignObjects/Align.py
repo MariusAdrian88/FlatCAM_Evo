@@ -294,7 +294,7 @@ class AlignObjects(AppTool):
             self.aligned_index = build_snap_index(self.aligned_obj)
             self.aligner_index = build_snap_index(self.aligner_obj)
         except Exception as e:
-            log.error("AlignObjects.on_align() --> %s" % str(e))
+            log.exception("AlignObjects.on_align() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Could not read the points of the objects."))
             return
 
@@ -515,7 +515,7 @@ class AlignObjects(AppTool):
         try:
             apply_matrix_to_object(aligned_obj, matrix)
         except Exception as e:
-            log.error("AlignObjects.finish() --> %s" % str(e))
+            log.exception("AlignObjects.finish() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Alignment failed"), str(e)))
             return
 
@@ -572,7 +572,7 @@ class AlignObjects(AppTool):
             src_index = build_snap_index(self.aligned_obj)
             dst_index = build_snap_index(self.aligner_obj)
         except Exception as e:
-            log.error("AlignObjects.on_find() --> %s" % str(e))
+            log.exception("AlignObjects.on_find() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Could not read the points of the objects."))
             return
 
@@ -593,7 +593,7 @@ class AlignObjects(AppTool):
                 except AlignError as e:
                     error = str(e)
                 except Exception as e:
-                    log.error("AlignObjects.on_find() worker --> %s" % str(e))
+                    log.exception("AlignObjects.on_find() worker --> %s" % str(e))
                     error = '%s: %s' % (_("The search failed"), str(e))
             signal.emit(token, results, error)
 
@@ -669,7 +669,7 @@ class AlignObjects(AppTool):
         try:
             apply_matrix_to_object(aligned_obj, matrix)
         except Exception as e:
-            log.error("AlignObjects.apply_auto() --> %s" % str(e))
+            log.exception("AlignObjects.apply_auto() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Alignment failed"), str(e)))
             return
 

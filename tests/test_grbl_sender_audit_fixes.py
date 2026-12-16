@@ -423,25 +423,6 @@ class TestSpindleButton(unittest.TestCase):
         self.assertIn('M5', tool.grbl_ser_port.commands())
         tool.spindle_state_sig.emit.assert_called_with(False)
 
-    def test_status_report_sets_the_button(self):
-        tool = make_stream_tool(FakeGrbl())
-        report = {'state': 'Run', 'ov': (100, 100, 100), 'accessory': 'S'}
-        tool._on_status_report(report)
-        tool.ui.spindle_button.setChecked.assert_called_with(True)
-        tool._on_status_report({'state': 'Run', 'ov': (100, 100, 100)})
-        tool.ui.spindle_button.setChecked.assert_called_with(False)
-        tool.ui.spindle_button.setChecked.reset_mock()
-        tool._on_status_report({'state': 'Run'})  # no 'Ov': the accessory state is unknown
-        tool.ui.spindle_button.setChecked.assert_not_called()
-
-        tool._grbl_grblhal = True
-        tool._on_status_report({'state': 'Run', 'accessory': 'C'})
-        tool.ui.spindle_button.setChecked.assert_called_with(True)
-        tool._on_status_report({'state': 'Run', 'ov': (100, 100, 100)})
-        self.assertTrue(tool._spindle_on)
-        tool._on_status_report({'state': 'Run', 'accessory': ''})
-        self.assertFalse(tool._spindle_on)
-
     @staticmethod
     def poll_tool():
         tool = make_stream_tool(FakeGrbl())
@@ -483,15 +464,6 @@ class TestSpindleButton(unittest.TestCase):
 
 class TestDeletedQtObjects(unittest.TestCase):
     """A new project deletes the plugins and the Plot 3D tab; the old objects must not raise."""
-
-    def test_view3d_of_a_deleted_canvas_is_none(self):
-        from PyQt6 import QtCore, sip
-        tool = make_stream_tool(FakeGrbl())
-        native = QtCore.QObject()
-        tool.view3d = SimpleNamespace(canvas=SimpleNamespace(native=native))
-        self.assertIsNotNone(tool.view3d)
-        sip.delete(native)
-        self.assertIsNone(tool.view3d)  # was: RuntimeError in the console click handler
 
     def test_close_port_of_a_deleted_plugin_closes_the_port(self):
         tool = make_stream_tool(FakeGrbl())

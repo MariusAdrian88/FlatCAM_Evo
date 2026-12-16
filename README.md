@@ -210,6 +210,7 @@ The [wiki](https://github.com/MariusAdrian88/FlatCAM_Evo/wiki) is the user manua
   python tests/gates/run_gate.py             # the full gate: before a push
   ```
 
+- For worker-thread breakpoints in PyCharm or PyDev, set `FLATCAM_PYDEVD=1` before starting FlatCAM (requires `pydevd`).
 - [`docs/TRANSLATING.md`](docs/TRANSLATING.md) describes the translations.
 - [`scripts/RELEASE_PACKAGES.md`](scripts/RELEASE_PACKAGES.md) describes the release packages.
 

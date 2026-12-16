@@ -603,7 +603,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
                 self.clear_plot_apertures()
                 self.mark_shapes.enabled = False
             except Exception as e:
-                self.app.log.error(" GerberObject.on_aperture_visibility_changed() --> %s" % str(e))
+                self.app.log.exception(" GerberObject.on_aperture_visibility_changed() --> %s" % str(e))
 
     def convert_units(self, units, exact: bool = False):
         """
@@ -803,7 +803,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
                 except (ObjectDeleted, AttributeError):
                     app_obj.clear_plot_apertures()
                 except Exception as e:
-                    self.app.log.error("GerberObject.plot_aperture() --> %s" % str(e))
+                    self.app.log.exception("GerberObject.plot_aperture() --> %s" % str(e))
 
         if run_thread:
             self.app.worker_task.emit({'fcn': job_thread, 'params': [self]})
@@ -975,7 +975,7 @@ class GerberObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Gerber):
             return build_dxf(self.dxf_layers(), self.app.app_units, self._app_option('geometry_dxf_format'),
                              fit_arcs=bool(self._app_option('geometry_dxf_arcs', True)))
         except Exception as e:
-            self.app.log.error("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
+            self.app.log.exception("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
             return None
 
     def export_gerber(self, whole, fract, g_zeros='L', factor=1, parts=False, use_plan=None):

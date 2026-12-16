@@ -180,5 +180,5 @@ class TclCommandScale(TclCommand):
                 obj_to_scale.obj_options['xmax'] = o_xmax
                 obj_to_scale.obj_options['ymax'] = o_ymax
             except Exception as e:
-                self.app.log.error("TclCommandScale -> The object has no bounds properties. %s" % str(e))
+                self.app.log.exception("TclCommandScale -> The object has no bounds properties. %s" % str(e))
                 return "fail"

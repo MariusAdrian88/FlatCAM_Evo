@@ -165,7 +165,7 @@ class ToolPDF(AppTool):
                 self.parsing_promises.remove(short_name)
                 return
             except Exception as e:
-                self.app.log.error(f"Unexpected PDF parsing error: {str(e)}")
+                self.app.log.exception(f"Unexpected PDF parsing error: {str(e)}")
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to open PDF"), str(e)))
                 self.parsing_promises.remove(short_name)
                 return

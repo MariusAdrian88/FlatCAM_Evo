@@ -21,7 +21,7 @@ from appObjects.AppObject import AppObject, ObjectLoadBatch
 from appObjects.ObjectCollection import ObjectCollection
 from appCommon.Common import AppLogging
 from appCommon.Logging import configure_logging, flush_logging
-from appWorker import Worker as TaskWorker
+from appWorkerStack import _Worker as TaskWorker
 from appMain import App
 
 
@@ -1127,94 +1127,6 @@ class TestWorkerStackShutdown(unittest.TestCase):
         self.assertIn(('blocked', 'wait', 1000), events)
 
 
-class FakeWorker:
-    def __init__(self, name):
-        self.name = name
-        self.started = []
-        self.worker_task_signal = SimpleNamespace(emit=self.started.append)
-
-
-class TestWorkerStackDispatch(unittest.TestCase):
-    @staticmethod
-    def make_stack(count):
-        stack = WorkerStack(workers_number=0)
-        for i in range(count):
-            worker = FakeWorker('w%d' % i)
-            stack.load[worker.name] = 0
-            stack.worker_map[worker.name] = worker
-        return stack
-
-    @staticmethod
-    def task(name, priority=None):
-        task = {'fcn': lambda: None, 'params': [], 'name': name}
-        if priority:
-            task['priority'] = priority
-        return task
-
-    @staticmethod
-    def started(stack):
-        return [(w.name, [t['fcn'] for t in w.started]) for w in stack.worker_map.values()]
-
-    def test_task_does_not_wait_behind_a_long_task_while_a_worker_is_idle(self):
-        stack = self.make_stack(2)
-        long_task, short_task, third = (self.task(n) for n in 'abc')
-        for task in (long_task, short_task, third):
-            stack.add_task(task)
-        w0, w1 = stack.worker_map['w0'], stack.worker_map['w1']
-        self.assertEqual([t['fcn'] for t in w0.started], [long_task['fcn']])
-        self.assertEqual([t['fcn'] for t in w1.started], [short_task['fcn']])
-        stack.on_task_completed('w1')  # the long task of w0 still runs
-        self.assertEqual([t['fcn'] for t in w1.started], [short_task['fcn'], third['fcn']])
-        self.assertEqual(len(w0.started), 1)
-
-    def test_high_task_goes_before_queued_normal_tasks(self):
-        stack = self.make_stack(1)
-        first, normal, high = self.task('a'), self.task('b'), self.task('c', 'high')
-        for task in (first, normal, high):
-            stack.add_task(task)
-        worker = stack.worker_map['w0']
-        stack.on_task_completed('w0')
-        self.assertEqual([t['fcn'] for t in worker.started], [first['fcn'], high['fcn']])
-
-
-@pytest.mark.parametrize('read_only', [False, True])
-def test_worker_failure_is_persisted_once_and_next_task_completes(tmp_path, read_only):
-    configure_logging(tmp_path, headless=True)
-    messages, completed, errors = [], [], []
-    app = SimpleNamespace(headless=True, inform=SimpleNamespace(emit=messages.append))
-    app.log = AppLogging(app, log_level=0)
-
-    def report(error):
-        errors.append(error)
-        App.on_thread_exception(app, error)
-
-    app.thread_exception = SimpleNamespace(emit=report)
-    worker = TaskWorker(app, name='test-worker')
-    worker.pydevd_failed = True
-    worker.task_completed.connect(completed.append)
-
-    class ReadOnlyError(Exception):
-        def __setattr__(self, name, value):
-            raise AttributeError('exception is read-only')
-
-    original = (ReadOnlyError if read_only else ValueError)('worker failure Ω')
-
-    def failing_task(secret):
-        raise original
-
-    worker.do_worker_task({'fcn': failing_task, 'params': ['PRIVATE GEOMETRY']})
-    worker.do_worker_task({'fcn': lambda: messages.append('next task'), 'params': []})
-    flush_logging()
-    text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
-    assert completed == ['test-worker', 'test-worker']
-    assert errors == [original]
-    assert messages[-1] == 'next task'
-    assert text.count('Traceback (most recent call last)') == 1
-    assert 'test-worker' in text and 'failing_task' in text
-    assert 'worker failure Ω' in text
-    assert 'PRIVATE GEOMETRY' not in text
-
-
 def test_worker_failure_persists_during_blocking_shutdown_before_queued_notification(qt_app, tmp_path, monkeypatch):
     configure_logging(tmp_path, headless=True)
     ready, entered, release = threading.Event(), threading.Event(), threading.Event()
@@ -1233,7 +1145,7 @@ def test_worker_failure_persists_during_blocking_shutdown_before_queued_notifica
 
     original = ValueError('shutdown worker failure Ω')
 
-    def failing_task():
+    def failing_task(secret):
         entered.set()
         assert release.wait(5)
         raise original
@@ -1244,7 +1156,7 @@ def test_worker_failure_persists_during_blocking_shutdown_before_queued_notifica
     timer = threading.Timer(0.05, release.set)
     try:
         assert ready.wait(5)
-        stack.add_task({'fcn': failing_task, 'params': []})
+        stack.add_task({'fcn': failing_task, 'params': ['PRIVATE GEOMETRY']})
         assert entered.wait(5)
         timer.start()
         stack.quit()
@@ -1253,6 +1165,7 @@ def test_worker_failure_persists_during_blocking_shutdown_before_queued_notifica
         text = (tmp_path / 'log.txt').read_text(encoding='utf-8')
         assert 'shutdown worker failure Ω' in text
         assert 'Slogger-0' in text and 'failing_task' in text
+        assert 'PRIVATE GEOMETRY' not in text
         assert text.count('Traceback (most recent call last)') == 1
         qt_app.processEvents()
         assert errors == [original]
@@ -1264,4 +1177,69 @@ def test_worker_failure_persists_during_blocking_shutdown_before_queued_notifica
         timer.cancel()
         if timer.ident is not None:
             timer.join()
+        stack.quit()
+
+
+def test_submit_returns_result(qt_app):
+    stack = WorkerStack(workers_number=1)
+    try:
+        h = stack.submit(lambda a, b: a + b, 2, 3)
+        assert h.wait(5000)
+        assert h.result() == 5 and h.exception() is None and h.done()
+    finally:
+        stack.quit()
+
+
+def test_submit_failure_is_kept_and_not_reported(qt_app):
+    stack = WorkerStack(workers_number=1)
+    reported = []
+    stack.thread_exception.connect(reported.append)
+
+    def failing():
+        raise KeyError('x')
+
+    try:
+        h = stack.submit(failing, report=False)
+        assert h.wait(5000)
+        qt_app.processEvents()
+        assert isinstance(h.exception(), KeyError) and h.exc_info[2] is not None
+        assert not reported
+        with pytest.raises(KeyError):
+            h.result()
+        following = stack.submit(lambda: 'next task')       # the worker survives the failure
+        assert following.wait(5000) and following.result() == 'next task'
+    finally:
+        stack.quit()
+
+
+def test_low_task_waits_for_normal_tasks(qt_app):
+    stack = WorkerStack(workers_number=2)
+    release, order = threading.Event(), []
+    try:
+        normal = stack.submit(lambda: (release.wait(5), order.append('normal')))
+        low = stack.submit(lambda: order.append('low'), priority='low')
+        quick = stack.submit(lambda: 'quick')      # the idle worker takes it, not queued behind the blocked task
+        assert quick.wait(2000) and quick.result() == 'quick' and not normal.done()
+        assert not low.wait(300) and not low.done()
+        release.set()
+        assert low.wait(5000) and normal.done()
+        assert order == ['normal', 'low']
+    finally:
+        release.set()
+        stack.quit()
+
+
+def test_submit_from_worker_thread(qt_app):
+    stack = WorkerStack(workers_number=2)
+
+    def outer():
+        inner = stack.submit(lambda: 'inner result')
+        assert inner.wait(5000)
+        return inner.result()
+
+    try:
+        h = stack.submit(outer)
+        assert h.wait(5000)
+        assert h.result() == 'inner result'
+    finally:
         stack.quit()

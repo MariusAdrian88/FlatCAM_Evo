@@ -617,7 +617,7 @@ class AppObject(QtCore.QObject):
                         obj.fill_color = self._app_option("gerber_plot_fill")
                         obj.alpha_level = str(hex(int(self._app_option('gerber_plot_fill')[7:9], 16))[2:])
             except Exception as e:
-                self.app.log.error("AppObject.new_object() -> setting colors error. %s" % str(e))
+                self.app.log.exception("AppObject.new_object() -> setting colors error. %s" % str(e))
 
         if batch is not None:
             pass

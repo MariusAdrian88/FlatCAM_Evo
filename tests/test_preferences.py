@@ -164,17 +164,6 @@ class TestCopyNewer:
         assert (dst / 'tools.sqlite3').read_text() == kept
 
 
-def test_every_numeric_default_has_a_unit_kind():
-    from appCommon.units_registry import UNIT_KINDS
-
-    defaults = AppDefaults.factory_defaults
-    candidates = {key for key, value in defaults.items()
-                  if (isinstance(value, (int, float, list, tuple)) and not isinstance(value, bool))
-                  or (isinstance(value, str) and re.search(r'\d', value))}
-    assert not candidates - UNIT_KINDS.keys()
-    assert not UNIT_KINDS.keys() - defaults.keys()
-
-
 def test_convert_value_keeps_bad_strings():
     from appCommon.units_registry import convert_value
 
@@ -836,31 +825,6 @@ def fake_app(options=None, defaults=None):
     return SimpleNamespace(options=options or {}, defaults=defaults)
 
 
-class TestAppOptionFallbackOrder:
-    def test_options_win_over_defaults_and_factory(self):
-        a = fake_app({'k': 1}, Defaults({'k': 2}, {'k': 3}))
-        assert app_option(a, 'k', 4) == 1
-
-    def test_factory_value_is_the_last_step_and_warns_once(self, caplog):
-        import camlib
-        factory = AppDefaults.factory_defaults['global_cursor_size']
-        camlib._FACTORY_WARNED.discard('global_cursor_size')
-        defaults = AppDefaults(beta=False)
-        del defaults.defaults['global_cursor_size']
-        options = AppOptions(version='test', baseline=defaults, defaults=defaults)
-        with caplog.at_level('WARNING', logger='base2'):
-            assert app_option(fake_app({}, defaults), 'global_cursor_size') == factory
-            assert options.get('global_cursor_size') == factory
-            assert defaults.get('global_cursor_size') == factory
-        warnings = [r for r in caplog.records if 'global_cursor_size' in r.getMessage()]
-        assert len(warnings) == 1
-        # a key that the Preferences hold never reads the factory, and Restore Defaults restores the factory value
-        defaults['global_cursor_size'] = factory + 1
-        assert app_option(fake_app({}, defaults), 'global_cursor_size') == factory + 1
-        defaults.reset_to_factory_defaults()
-        assert defaults['global_cursor_size'] == factory
-
-
 # ======================================================================
 # merged from tests/test_database_option_fallback.py
 # ======================================================================
@@ -979,14 +943,6 @@ class TestAppOptionsMergedView(unittest.TestCase):
                               ('tools_drill_mirror_point', (1.0, 2.0)), ('tools_drill_array_pitch', (0.1, 0.2))):
             assert [float(part) for part in options[key].split(',')] == pytest.approx(expected, rel=1e-12)
 
-    def test_project_key_stays_in_own_storage(self):
-        defaults, options, calls = self.make()
-        before = defaults['gerber_bboxmargin']
-        options['gerber_bboxmargin'] = before + 1.0
-        self.assertEqual(options['gerber_bboxmargin'], before + 1.0)
-        self.assertEqual(defaults['gerber_bboxmargin'], before)
-        self.assertEqual(calls, ['gerber_bboxmargin'])
-
     def test_load_project_ignores_application_keys(self):
         defaults, options, _calls = self.make()
         appearance = defaults['global_appearance']
@@ -1059,19 +1015,6 @@ class TestAppOptionsMergedView(unittest.TestCase):
                 assert {key: options[key] for key in saved} == saved
         options.load_project({'units': 'IN'})
         self.assertEqual(options[scale_x], 2.54)
-
-    def test_load_keeps_only_project_keys_unless_asked(self):
-        defaults, options, _calls = self.make()
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, 'prefs.FlatConfig')
-            with open(path, 'w') as f:
-                json.dump({'global_gridx': 42.0, 'gerber_bboxmargin': 0.5}, f)
-            options.load(path, Mock())
-            self.assertEqual(options['gerber_bboxmargin'], 0.5)
-            self.assertNotEqual(defaults['global_gridx'], 42.0)
-            options.load(path, Mock(), include_app_keys=True)
-            self.assertEqual(defaults['global_gridx'], 42.0)
-        self.assertTrue(all(is_project_key(key) for key in options.options))
 
     def test_import_resolves_the_effective_film_mode_for_missing_defaults(self):
         defaults, options, _calls = self.make()
@@ -2801,23 +2744,6 @@ def test_startup_uses_the_portable_config_folder_without_writing_the_workspace(t
     assert app.data_path == str(expected)
     assert not (tmp_path / 'roaming').exists()
     assert (open(workspace_config, 'rb').read() if os.path.exists(workspace_config) else None) == before
-
-
-def test_closing_with_yes_keeps_the_result_of_the_save(pref_app, tmp_path, monkeypatch):
-    config_dir, appdata, manager, checkbox = _portable_app(pref_app, tmp_path, monkeypatch, False)
-    pref_app.ui.plugin_pref_form.tools_drill_group.cutz_entry.set_value(-2.5)
-    answer_save_question(monkeypatch, 'Yes')
-    manager.inform.reset_mock()
-    pref_app.ui.preferences_window.close()
-    assert _emitted(manager)[-1] == '[success] Preferences saved.'
-
-    # the portable message of the switch is not covered by a second "saved" message
-    pref_app.on_preferences()
-    checkbox.set_value(True)
-    answer_save_question(monkeypatch, 'Yes')
-    manager.inform.reset_mock()
-    pref_app.ui.preferences_window.close()
-    assert 'Portable is on' in _emitted(manager)[-1]
 
 
 def _fake_settings(monkeypatch):

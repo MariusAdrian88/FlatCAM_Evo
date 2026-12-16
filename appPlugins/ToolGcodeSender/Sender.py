@@ -6599,7 +6599,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 if inputs.m6_policy == 'pause' and not inputs.check_mode and prepared.error is None and prepared.lines:
                     self._prepare_job_start(inputs, prepared)
             except Exception as err:
-                self.app.log.error("ToolGcodeSender.on_start() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender.on_start() -> %s" % str(err))
                 prepared = SenderGen._PreparedJob(inputs=inputs, error=_("The Start failed."))
             self.job_prepared_sig.emit(prepared)
 
@@ -7072,7 +7072,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                     self._grbl_failure_locked(op, 'port_error')
                 result = {'error': '%s: %s' % (_("The serial port failed"), str(err))}
             except Exception as err:
-                self.app.log.error("ToolGcodeSender._start_levelled() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender._start_levelled() -> %s" % str(err))
             finally:
                 # the GUI hears about it only after the port is free
                 self._grbl_release(op)
@@ -7148,7 +7148,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 if inputs.m6_policy == 'pause' and not inputs.check_mode and prepared.error is None and prepared.lines:
                     self._prepare_job_start(inputs, prepared)
             except Exception as err:
-                self.app.log.error("ToolGcodeSender._on_frame_ready() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender._on_frame_ready() -> %s" % str(err))
                 prepared = SenderGen._PreparedJob(inputs=inputs, error=str(err))
             self.job_prepared_sig.emit(prepared)
 
@@ -7261,7 +7261,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         "The offsets, the WCS, G92 or the tool length offset of the controller changed after the "
                         "machine profile check. Press Start again."))
             except Exception as err:
-                self.app.log.error("ToolGcodeSender._verify_live_setup() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender._verify_live_setup() -> %s" % str(err))
                 prepared.error = _("Could not read the state of the controller.")
             prepared.context = c
             self.restart_prepared_sig.emit(prepared)
@@ -7309,7 +7309,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         spindle_dwell, limits, confirmed_tlo=req.confirmed_tlo if req is not None else live_tlo,
                         initial=start)
             except Exception as err:
-                self.app.log.error("ToolGcodeSender._start_stream_worker() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender._start_stream_worker() -> %s" % str(err))
                 prepared = SenderGen._PreparedRestart(error=str(err))
             prepared.context = context
             self.restart_prepared_sig.emit(prepared)
@@ -7381,7 +7381,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             try:
                 prepared = self._prepare_tool_resume(op, pause, profile, spindle_dwell, limits)
             except Exception as err:
-                self.app.log.error("ToolGcodeSender._resume_tool_pause() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender._resume_tool_pause() -> %s" % str(err))
                 prepared = SenderGen._PreparedRestart(error=_("The Resume failed."))
             prepared.context = context
             self.restart_prepared_sig.emit(prepared)
@@ -7537,7 +7537,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                     result['prepared'] = SenderView3d.prepare_toolpath(segments, chords)
                     result['note'] = incomplete_note(display, chords)
                 except Exception as err:
-                    self.app.log.error("ToolGcodeSender.on_start() -> %s" % str(err))
+                    self.app.log.exception("ToolGcodeSender.on_start() -> %s" % str(err))
                     result['error'] = str(err)
                 self.preview_ready_sig.emit(result)
 
@@ -7561,7 +7561,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self.app.log.error("ToolGcodeSender.on_start() -> %s" % str(err))
                 how = self._grbl_stream_crashed(op, 'port_error')
             except Exception as err:
-                self.app.log.error("ToolGcodeSender.on_start() -> %s" % str(err))
+                self.app.log.exception("ToolGcodeSender.on_start() -> %s" % str(err))
                 how = self._grbl_stream_crashed(op, 'error')
             finally:
                 if how == 'finished':
@@ -7569,7 +7569,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                     try:
                         self._grbl_read_active_wcs(op)
                     except Exception as err:
-                        self.app.log.error("ToolGcodeSender.on_start() -> %s" % str(err))
+                        self.app.log.exception("ToolGcodeSender.on_start() -> %s" % str(err))
                 if how == 'tool_change' and 'tool_pause' in self._stream_result:
                     # the pause belongs to this job: a Stop, Reset, E-Stop or disconnect before the GUI completion
                     # changes the sequence or the generation, and the completion is dropped
@@ -9413,7 +9413,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 if result.get('errors'):
                     result['status'] = 'error'
             except Exception as err:
-                self.app.log.error('G-code simulation -> %s' % str(err))
+                self.app.log.exception('G-code simulation -> %s' % str(err))
                 result['status'] = 'error'
                 result['last_text'] = str(err)
             finally:
@@ -9946,7 +9946,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                             note = _('Prepared output: %s') % violation.message
                         result['diagnostics'].append('[WARNING_NOTCL] %s' % note)
             except Exception as err:
-                app.log.error("ToolGcodeSender.on_show_3d() -> %s" % str(err))
+                app.log.exception("ToolGcodeSender.on_show_3d() -> %s" % str(err))
                 result['error'] = str(err)
             self.preview_ready_sig.emit(result)
 

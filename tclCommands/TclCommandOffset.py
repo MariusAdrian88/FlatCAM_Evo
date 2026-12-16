@@ -129,5 +129,5 @@ class TclCommandOffset(TclCommand):
                 obj.obj_options['xmax'] = xmax
                 obj.obj_options['ymax'] = ymax
             except Exception as e:
-                self.app.log.error("TclCommandOffset -> The object has no bounds properties. %s" % str(e))
+                self.app.log.exception("TclCommandOffset -> The object has no bounds properties. %s" % str(e))
                 return "fail"

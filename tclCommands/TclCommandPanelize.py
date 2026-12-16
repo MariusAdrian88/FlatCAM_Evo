@@ -230,7 +230,7 @@ class TclCommandPanelize(TclCommand):
                         return
                     app_obj.inform.emit('[success] %s' % _("Done."))
                 except Exception as err:
-                    app_obj.log.error('TclCommandPanelize.execute.job_thread() -> %s' % str(err))
+                    app_obj.log.exception('TclCommandPanelize.execute.job_thread() -> %s' % str(err))
                     app_obj.collection.promises.discard(outname)
                     app_obj.inform.emit('[ERROR_NOTCL] Panelize failed: %s' % err)
                     return

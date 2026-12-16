@@ -374,7 +374,7 @@ class DblSidedTool(AppTool):
 
                     self.ui.object_combo.set_value(name)
             except Exception as err:
-                self.app.log.error("DblSidedTool.on_object_selection_changed() --> %s" % str(err))
+                self.app.log.exception("DblSidedTool.on_object_selection_changed() --> %s" % str(err))
 
     def on_create_alignment_holes(self):
         align_type = self.ui.align_type_radio.get_value()

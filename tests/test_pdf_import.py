@@ -84,7 +84,8 @@ def _make_tool(units='MM'):
         file_opened=Sink(),
         inform=Sink(),
         app_units=units,
-        log=SimpleNamespace(debug=lambda *args: None, error=lambda *args: None),
+        log=SimpleNamespace(debug=lambda *args: None, error=lambda *args: None,
+                           exception=lambda *args: None),
     )
     return tool, rendered
 

@@ -190,5 +190,5 @@ class TclCommandCutout(TclCommand):
                 return "fail"
             self.app.log.info("[success] Cutout operation finished.")
         except Exception as e:
-            self.app.log.error("Cutout operation failed: %s" % str(e))
+            self.app.log.exception("Cutout operation failed: %s" % str(e))
             return "fail"

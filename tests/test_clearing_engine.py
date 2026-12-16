@@ -493,24 +493,6 @@ def drawn_preview(panel):
     return [call.args[0] for call in store.add.call_args_list]
 
 
-def test_selecting_in_the_project_keeps_the_preview(zone_panel):
-    panel = zone_panel
-    panel.tool.zones.on_drawn([ZONE_A])
-    panel.tool.ui.select_method_combo.set_value(0)
-    panel.tool.on_preview()
-    store = panel.tool._preview_shapes
-    assert store.add.called
-    store.clear.reset_mock()
-    # a click in the project tree: same zones, same option
-    panel.tool.zones.refresh()
-    panel.app.proj_selection_changed.emit()
-    store.clear.assert_not_called()
-    # other zones in force: the preview is stale
-    panel.a.set_exclusion_zones({panel.kind: [ZONE_B]})
-    panel.tool.zones.refresh()
-    store.clear.assert_called()
-
-
 def test_the_preview_of_all_selected_objects_limits_each_source_by_its_own_zones(zone_panel):
     panel = zone_panel
     # NCC clears the gaps, Paint the copper: put each zone over the area that its source would clear

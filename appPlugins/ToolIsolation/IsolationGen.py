@@ -266,7 +266,7 @@ def generate_envelope(iso_obj, offset, invert, geometry=None, env_iso_type=2, nr
         geom_shp = iso_obj.isolation_geometry(offset, geometry=geometry, iso_type=env_iso_type,
                                               passes=nr_passes, prog_plot=prog_plot, buffers=buffers)
     except Exception as e:
-        log.error('ToolIsolation.generate_envelope() --> %s' % str(e))
+        log.exception('ToolIsolation.generate_envelope() --> %s' % str(e))
         return 'fail'
 
     return orient_envelope(geom_shp, invert, log.debug, log.error)

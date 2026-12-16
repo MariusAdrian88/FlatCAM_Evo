@@ -323,7 +323,7 @@ class QRCode(AppTool):
                     self.plan_ready.emit(None, str(err), token)
                     return
                 except Exception as err:
-                    log.error("QRCode.execute() --> %s" % str(err))
+                    log.exception("QRCode.execute() --> %s" % str(err))
                     self.plan_ready.emit(None, str(err), token)
                     return
             self.plan_ready.emit(plan, '', token)
@@ -504,7 +504,7 @@ class QRCode(AppTool):
                 for changed_obj in changed:
                     self.refresh_object(changed_obj)
         except Exception as err:
-            log.error("QRCode.make() --> %s" % str(err))
+            log.exception("QRCode.make() --> %s" % str(err))
             self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
             self.on_exit()
             return
@@ -587,7 +587,7 @@ class QRCode(AppTool):
             obj.obj_options['xmax'] = c
             obj.obj_options['ymax'] = d
         except Exception as e:
-            self.app.log.error("QRCode.update_bounds() --> %s" % str(e))
+            self.app.log.exception("QRCode.update_bounds() --> %s" % str(e))
 
     def refresh_object(self, obj):
         """The aperture table, the apertures marks and the plot belong to the old apertures."""
@@ -701,7 +701,7 @@ class QRCode(AppTool):
                                               params['mask_pattern'])
                 img.save(fname)
             except Exception as err:
-                log.error("QRCode.export_file() --> %s" % str(err))
+                log.exception("QRCode.export_file() --> %s" % str(err))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The QRCode could not be exported"), str(err)))
                 return
             self.app.inform.emit('[success] %s: %s' % (_("QRCode saved"), fname))

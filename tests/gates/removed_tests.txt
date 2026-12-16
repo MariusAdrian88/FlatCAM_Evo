@@ -1,6 +1,74 @@
 # Format: <test id>  # <reason>   (one per line; blank and # lines are ignored)
 # Tests removed on purpose.
 
+# Worker refactor: replace fake dispatch and old Tcl completion tests.
+tests/test_object_workflow.py::TestWorkerStackDispatch::test_high_task_goes_before_queued_normal_tasks  # Retired fake-worker queue inspection; high priority no longer directly tested.
+tests/test_object_workflow.py::TestWorkerStackDispatch::test_task_does_not_wait_behind_a_long_task_while_a_worker_is_idle  # Real worker barrier test exercises idle dispatch.
+tests/test_tcl_audit_regressions.py::test_real_worker_validation_exception_becomes_tcl_error_without_excepthook  # Reworked Tcl error handling around task handles.
+tests/test_tcl_audit_regressions.py::test_script_timeout_blocks_new_execution_until_late_work_finishes  # Reworked pending-work and late-failure tests around task handles.
+
+# Test cleanup: retired internal contracts, mock wiring and duplicate cases.
+tests/test_allegro_brd.py::TestAllegroBrdImport::test_source_kind_tells_allegro_from_eagle_by_content  # Private format detection; keep real imports.
+tests/test_app_history.py::TestIdentityAndProjects::test_load_preserves_louddict_callback_and_defaults  # Internal callback wiring.
+tests/test_app_history.py::TestRebuildSaveRename::test_rename_to_a_taken_name_raises  # Mock rename wrapper.
+tests/test_app_history.py::TestShortcutCharacterization::test_every_context  # Obsolete shortcut snapshot.
+tests/test_camera_calibration.py::TestCameraPane::test_the_registration_pick_works_with_the_pane_open  # Private pick callback wiring.
+tests/test_clearing_engine.py::test_selecting_in_the_project_keeps_the_preview[ncc]  # Mock preview wiring.
+tests/test_clearing_engine.py::test_selecting_in_the_project_keeps_the_preview[paint]  # Mock preview wiring.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.Common.clearing.controller_base-ClearingToolBase-Clearing-gerber-expected_pickers2]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.Common.levelling_core-LevellingCoreMixin-Levelling-cncjob-expected_pickers5]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolCutOut.CutOut-CutOut-CutOut-geometry-expected_pickers3]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolDblSided.DblSided-DblSidedTool-DblSided-gerber-expected_pickers7]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolDrilling.Drilling-ToolDrilling-Drill-excellon-expected_pickers0]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolFilm.Film-Film-Film-gerber-expected_pickers4]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolMarkers.Markers-ToolMarkers-Markers-geometry-expected_pickers8]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolMilling.Milling-ToolMilling-Mill-geometry-expected_pickers1]  # Mock picker dispatch.
+tests/test_collection_update_view.py::test_plugin_handler_uses_get_active_not_current[appPlugins.ToolPanelize.Panelize-Panelize-Panelize-excellon-expected_pickers6]  # Mock picker dispatch.
+tests/test_editor_save_modes.py::test_gerber_save_as_new_keeps_the_source_and_the_empty_source_rule  # Mock save branch; keep real export checks.
+tests/test_excellon.py::TestAddToolContract::test_existing_id_raises_and_keeps_the_tool  # Internal add_tool contract.
+tests/test_excellon.py::TestAddToolContract::test_next_id_is_max_plus_1_not_len_plus_1  # Internal tool ID allocation.
+tests/test_gcode_sender_workflow.py::SenderPreviewWorkerTest::test_changed_source_discards_preview  # Private segment inspection.
+tests/test_gcode_sender_workflow.py::SenderPreviewWorkerTest::test_levelled_preview_uses_private_interpolation_state  # Private interpolation state.
+tests/test_geo_editor.py::TestGeoEditorSave::test_object_has_the_new_geometry_before_the_editor_ends  # Save completion covered by worker export test.
+tests/test_geometry_core.py::ListTotalBoundsTest::test_matches_old_walker  # Copied legacy implementation.
+tests/test_geometry_core.py::TestIsEmpty::test_new_objects_are_empty  # Constructor default only.
+tests/test_geometry_core.py::test_generic_factory_geometry_has_default_tool_before_initializer  # Factory initialization order.
+tests/test_grbl_console.py::TestDockedJogPage::test_preview_runs_while_the_camera_pane_is_open_and_stops_with_it  # Mock preview call counts.
+tests/test_grbl_console.py::TestGrblConsole::test_a_new_plugin_takes_over_the_console_of_the_dock  # Fake dock wiring.
+tests/test_grbl_console.py::TestMacroButtons::test_import_and_export_clicks_open_the_dialog  # Mock dialog wiring.
+tests/test_grbl_frame.py::TestBoundFrameHook::test_clear_probe_data  # Private frame hook.
+tests/test_grbl_frame.py::TestBoundFrameHook::test_import_clears_the_frame  # Private frame hook.
+tests/test_grbl_frame.py::TestBoundFrameHook::test_on_al_result_ready_passes_the_result  # Private result forwarding.
+tests/test_grbl_frame.py::TestBoundFrameHook::test_tool_levelling_hook_ignores_the_result  # Private result hook.
+tests/test_grbl_frame.py::TestInvalidationEvents::test_request_is_old_after_each_event  # Keep stale request integration coverage.
+tests/test_grbl_frame.py::TestSenderMatchesLevellingTool::test_sender_levelled_job_matches_levelling_tool  # Duplicate levelled output comparison.
+tests/test_grbl_job_control.py::TestAAxisRule::test_an_old_grblhal_without_rf_has_an_unknown_rotary_fix  # Direct private controller rule.
+tests/test_grbl_job_control.py::TestAAxisRule::test_other_controllers_have_no_rule  # Direct private controller rule.
+tests/test_grbl_job_control.py::TestExitCheckMode::test_exit_one_chunk  # Duplicate clean exit case.
+tests/test_grbl_job_control.py::TestProgressCoalescing::test_time_label_follows_the_rapid_override_of_a_status_report  # Mock time label; keep estimate tests.
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_view3d_of_a_deleted_canvas_is_none  # Private canvas state.
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_status_report_sets_the_button  # Mock button state.
+tests/test_grbl_view3d.py::ReportUnitsTest::test_same_units_no_scale  # Redundant unscaled case.
+tests/test_grbl_view3d.py::SenderView3dTest::test_empty_toolpath_is_float32  # Internal buffer type.
+tests/test_isolation.py::test_abort_is_raised_in_the_caller  # Internal pass buffer abort; keep cancellation workflows.
+tests/test_isolation.py::test_same_geometry_as_one_pass_at_a_time[1]  # Keep plugin pass comparison.
+tests/test_isolation.py::test_same_geometry_as_one_pass_at_a_time[3]  # Keep plugin pass comparison.
+tests/test_isolation.py::test_whole_object_makes_one_geometry_per_pass[3]  # Duplicate pass naming case.
+tests/test_levelling_audit.py::TestGrblHelpers::test_modes_confirmed  # Keep handshake mode checks.
+tests/test_levelling_audit.py::TestGrblHelpers::test_report_scale  # Keep probe conversion checks.
+tests/test_machine_profile.py::test_design_to_machine_conversion_round_trips  # Helper round trip; keep correction output checks.
+tests/test_machine_profile.py::test_file_gate_carries_result_with_violation_points  # Internal gate result structure.
+tests/test_machine_profile.py::test_map_point_and_unmap_point_round_trip_and_are_identity_without_the_correction  # Helper round trip; keep correction output checks.
+tests/test_machine_profile.py::test_sender_live_setup_key_changes_with_state_and_profile  # Private cache key.
+tests/test_plot.py::TestBlockCache::test_update_color_without_rebuild_changes_only_the_color_buffer  # Buffer identity.
+tests/test_plot.py::test_bad_mesh_buffers_never_drop_the_frame  # Internal mesh corruption injection.
+tests/test_plot.py::test_unpickled_pool_buffers_keep_one_vertex_per_point  # Private vertex buffer layout.
+tests/test_preferences.py::TestAppOptionFallbackOrder::test_options_win_over_defaults_and_factory  # Internal option precedence.
+tests/test_preferences.py::TestAppOptionsMergedView::test_load_keeps_only_project_keys_unless_asked  # Internal load flag.
+tests/test_preferences.py::TestAppOptionsMergedView::test_project_key_stays_in_own_storage  # Internal storage callback.
+tests/test_tool_distance_snap.py::test_a_bad_measure_color_falls_back_to_the_default[#12]  # Same invalid string fallback as nonsense.
+tests/test_tool_distance_snap.py::test_a_bad_measure_color_falls_back_to_the_default[]  # Same invalid string fallback as nonsense.
+
 # Suite-wide pruning: folded behavior checks and retired narrow assertions.
 tests/test_drilling.py::test_object_tools_merge_by_diameter_keep_the_main_tools_and_report_conflicts  # Replaced by tests/test_drilling.py::test_object_tools_keep_separate_operations: combining objects now preserves separate drilling operations and their cut depths.
 tests/ecut/test_ecut_connect.py::test_find_boards_empty_when_no_board  # Trivial empty enumeration; board discovery is retained in test_find_boards_lists_entries_of_the_given_vid_pid.

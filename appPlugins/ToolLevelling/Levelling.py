@@ -532,7 +532,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         try:
             self.gcode_viewer_tab.load_text(gco, move_to_start=True, clear_text=True)
         except Exception as e:
-            self.app.log.error('FlatCAMCNCJob.on_edit_probing_gcode() -->%s' % str(e))
+            self.app.log.exception('FlatCAMCNCJob.on_edit_probing_gcode() -->%s' % str(e))
             return
 
         self.gcode_viewer_tab.t_frame.show()

@@ -277,7 +277,7 @@ def catch_tcl(app, tcl, text, result_var, options_var):
             if app.script_cancelled:
                 workers = getattr(app, 'workers', None)
                 pending = getattr(app, 'script_pending_work', [])
-                if not any(not state['finished'] for state in pending) and \
+                if not any(not h.done() for h in pending) and \
                         (workers is None or workers.pending_count() == 0):
                     app.abort_flag = False
             if interrupt.error:

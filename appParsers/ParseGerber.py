@@ -1950,7 +1950,7 @@ class Gerber(Geometry):
                     self.app.log.error("Object is not Gerber file or empty. Aborting Object creation.")
                     return 'fail'
             except TypeError as e:
-                self.app.log.error("Object is not Gerber file or empty. Aborting Object creation. %s" % str(e))
+                self.app.log.exception("Object is not Gerber file or empty. Aborting Object creation. %s" % str(e))
                 return 'fail'
 
             self.app.log.warning("Joining %d polygons." % buff_length)
@@ -2777,7 +2777,7 @@ class Gerber(Geometry):
 
             update_scale_metadata(self, xfactor, yfactor)
         except Exception as e:
-            self.app.log.error('ParseGerber.Gerber.scale() Exception --> %s' % str(e))
+            self.app.log.exception('ParseGerber.Gerber.scale() Exception --> %s' % str(e))
             return 'fail'
 
         self.app.inform.emit('[success] %s' % _("Done."))
@@ -2826,7 +2826,7 @@ class Gerber(Geometry):
         try:
             Gerber._affine_all(self, affine_translate_matrix(dx, dy))
         except Exception as e:
-            self.app.log.error('ParseGerber.Gerber.offset() Exception --> %s' % str(e))
+            self.app.log.exception('ParseGerber.Gerber.offset() Exception --> %s' % str(e))
             return 'fail'
 
         self.app.inform.emit('[success] %s' % _("Done."))
@@ -2862,7 +2862,7 @@ class Gerber(Geometry):
             Gerber._affine_all(self, affine_mirror_matrix(axis, (px, py)))
             update_mirror_metadata(self, axis)
         except Exception as e:
-            self.app.log.error('ParseGerber.Gerber.mirror() Exception --> %s' % str(e))
+            self.app.log.exception('ParseGerber.Gerber.mirror() Exception --> %s' % str(e))
             return 'fail'
 
         self.app.inform.emit('[success] %s' % _("Done."))
@@ -2897,7 +2897,7 @@ class Gerber(Geometry):
             Gerber._affine_all(self, affine_skew_matrix(angle_x, angle_y, (px, py)))
             update_skew_metadata(self)
         except Exception as e:
-            self.app.log.error('ParseGerber.Gerber.skew() Exception --> %s' % str(e))
+            self.app.log.exception('ParseGerber.Gerber.skew() Exception --> %s' % str(e))
             return 'fail'
 
         self.app.inform.emit('[success] %s' % _("Done."))
@@ -2921,7 +2921,7 @@ class Gerber(Geometry):
             Gerber._affine_all(self, affine_rotate_matrix(angle, (px, py)))
             update_rotate_metadata(self, angle)
         except Exception as e:
-            self.app.log.error('ParseGerber.Gerber.rotate() Exception --> %s' % str(e))
+            self.app.log.exception('ParseGerber.Gerber.rotate() Exception --> %s' % str(e))
             return 'fail'
         self.app.inform.emit('[success] %s' % _("Done."))
         self.app.proc_container.new_text = ''
@@ -3020,7 +3020,7 @@ class Gerber(Geometry):
                                          export_as_regions=bool(getattr(self, 'export_as_regions', False)))
                 update_buffer_metadata(target, distance, join)
             except Exception as e:
-                self.app.log.error('ParseGerber.Gerber.buffer() Exception --> %s' % str(e))
+                self.app.log.exception('ParseGerber.Gerber.buffer() Exception --> %s' % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Gerber buffer failed"), str(e)))
                 self.app.proc_container.new_text = ''
                 return 'fail'
@@ -3054,7 +3054,7 @@ class Gerber(Geometry):
                 self.app.proc_container.new_text = ''
                 return 'fail'
             except Exception as e:
-                self.app.log.error('ParseGerber.Gerber.buffer() Exception --> %s' % str(e))
+                self.app.log.exception('ParseGerber.Gerber.buffer() Exception --> %s' % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Gerber buffer by a factor failed"), str(e)))
                 self.app.proc_container.new_text = ''
                 return 'fail'

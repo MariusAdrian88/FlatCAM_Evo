@@ -406,7 +406,7 @@ class AppTextEditor(QtWidgets.QWidget):
                 finally:
                     self.code_editor.textChanged.connect(self.handleTextChanged)
         except Exception as err:
-            self.app.log.error("AppTextEditor.load_text() --> %s." % str(err))
+            self.app.log.exception("AppTextEditor.load_text() --> %s." % str(err))
             return
         if move_to_start:
             self.code_editor.moveCursor(QtGui.QTextCursor.MoveOperation.Start)

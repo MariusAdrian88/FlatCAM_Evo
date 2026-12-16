@@ -141,7 +141,7 @@ from appParsers import feature_access
 
 # App Workers
 from appProcess import *
-from appWorkerStack import WorkerStack
+from appWorkerStack import WorkerStack, background_timeout_ms
 
 # App Plugins
 from appPlugins import *
@@ -373,8 +373,6 @@ class App(QtCore.QObject):
     update_progress = QtCore.pyqtSignal(int, str)
     release_prepared = QtCore.pyqtSignal(object)
 
-    # Emitted when a shell command is finished(one command only)
-    shell_command_finished = QtCore.pyqtSignal(object)
     # Emitted when an unhandled exception happens
     # in the worker task.
     thread_exception = QtCore.pyqtSignal(object)
@@ -1290,6 +1288,8 @@ class App(QtCore.QObject):
         """Phase 1: Setup workers crew for background tasks."""
         # ############################################### Worker SETUP ##############################################
         w_number = int(app_option(self, 'global_worker_number'))
+        # the GUI thread outranks the workers (they run at NormalPriority)
+        QtCore.QThread.currentThread().setPriority(QtCore.QThread.Priority.HighPriority)
         self.workers = WorkerStack(workers_number=w_number)
 
         self.worker_task.connect(self.workers.add_task)
@@ -1307,7 +1307,12 @@ class App(QtCore.QObject):
         :type error_obj:        Exception
         :return:                None
         """
-        self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The task failed"), str(error_obj)))
+        task = getattr(error_obj, 'flatcam_task', None)    # set by the worker, absent on other emitters
+        text = str(error_obj)
+        detail = '%s: %s' % (type(error_obj).__name__, text) if text else type(error_obj).__name__
+        if task:
+            detail = '%s -> %s' % (task.replace('.<locals>', ''), detail)
+        self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The task failed"), detail))
 
     def _setup_canvas_and_plotting(self):
         """Phase 1: Setup tool/editor stubs, bookmarks, tools database, shell, editors, and exclusion areas."""
@@ -1926,8 +1931,15 @@ class App(QtCore.QObject):
                         self._open_startup_items(rest, silent, on_done)
 
                     timer.timeout.connect(lambda: continue_after_load(timed_out=True))
-                    timeout = self.options.get('global_background_timeout') or 600000
-                    timer.start(int(timeout))
+                    try:
+                        timeout = background_timeout_ms(self.options.get('global_background_timeout'),
+                                                        default=600000)
+                    except (ValueError, TypeError):
+                        self.log.warning("Invalid global_background_timeout %r: using 600000 ms."
+                                         % (self.options.get('global_background_timeout'),))
+                        timeout = 600000
+                    if timeout is not None:    # None: no limit
+                        timer.start(timeout)
                     signal.connect(continue_after_load)
                     return
         if on_done is not None:
@@ -2245,7 +2257,7 @@ class App(QtCore.QObject):
 
         pending = getattr(self, 'script_pending_work', [])
         if init_tcl and (getattr(self, 'script_state', '') == 'running' or
-                         any(not state['finished'] for state in pending)):
+                         any(not h.done() for h in pending)):
             self.inform.emit('[ERROR_NOTCL] %s' % _("Cannot reset Tcl while a script is running."))
             return 'fail'
 
@@ -2523,7 +2535,7 @@ class App(QtCore.QObject):
 
         pending = getattr(self, 'script_pending_work', [])
         if init_tcl and (getattr(self, 'script_state', '') == 'running' or
-                         any(not state['finished'] for state in pending)):
+                         any(not h.done() for h in pending)):
             self.inform.emit('[ERROR_NOTCL] %s' % _("Cannot reset Tcl while a script is running."))
             return 'fail'
 
@@ -4957,7 +4969,7 @@ class App(QtCore.QObject):
             return 'fail'
         pending = getattr(self, 'script_pending_work', None)
         if pending is not None:
-            pending[:] = [state for state in pending if not state['finished']]
+            pending[:] = [h for h in pending if not h.done()]
             if pending:
                 self.script_state = 'timed_out_work'
                 self.inform.emit('[ERROR_NOTCL] %s' % _("Timed-out script work is still running; changes are not rolled back."))
@@ -5004,7 +5016,7 @@ class App(QtCore.QObject):
         except tk.TclError as error:
             flush_output()
             pending = getattr(self, 'script_pending_work', None)
-            self.script_state = ('timed_out_work' if pending and any(not s['finished'] for s in pending)
+            self.script_state = ('timed_out_work' if pending and any(not h.done() for h in pending)
                                  else 'cancelled' if getattr(self, 'script_cancelled', False) else 'failed')
             details = details or str(error)
             location = origin or '<script>'

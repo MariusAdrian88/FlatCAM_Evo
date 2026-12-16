@@ -112,7 +112,7 @@ def uncut_stock(cuts, quad_segs_at):
         return domain.difference(swept), min(diameter for _d, _p, diameter in cuts)
     except (shapely.errors.ShapelyError, ValueError) as err:
         # the paths are done: an invalid domain (a bowtie) only leaves the stock unmeasured, never fails the job
-        log.error("Clearing: the stock of the run could not be measured --> %s" % str(err))
+        log.exception("Clearing: the stock of the run could not be measured --> %s" % str(err))
         return None, None
 
 
@@ -352,7 +352,7 @@ def complement(target, boundary=None, check_abort=None, progress=None):
     try:
         return boundary.difference(target)
     except Exception as err:
-        log.error("NCCGen.get_ncc_empty_area() --> %s" % str(err))
+        log.exception("NCCGen.get_ncc_empty_area() --> %s" % str(err))
         try:
             old_disp_number = 0
             target_geoms = target.geoms if isinstance(target, MultiPolygon) else target
@@ -367,5 +367,5 @@ def complement(target, boundary=None, check_abort=None, progress=None):
                     old_disp_number = disp_number
             return boundary
         except Exception as err:
-            log.error("NCCGen.get_ncc_empty_area() --> %s" % str(err))
+            log.exception("NCCGen.get_ncc_empty_area() --> %s" % str(err))
             return 'fail'

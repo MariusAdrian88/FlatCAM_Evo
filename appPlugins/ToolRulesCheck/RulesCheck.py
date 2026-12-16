@@ -290,7 +290,7 @@ class RulesCheck(AppTool):
                 layers[key] = RulesCheckGen.excellon_layer(obj) if key.startswith('exc') \
                     else RulesCheckGen.gerber_layer(obj)
             except Exception as err:
-                log.error("RulesCheck.build_layers() --> %s" % str(err))
+                log.exception("RulesCheck.build_layers() --> %s" % str(err))
                 name = RulesCheckGen._object_name(obj)
                 result = RulesCheckGen.make_result(name, 0.0, [name])
                 result['error'] = '%s: %s' % (type(err).__name__, err)
@@ -327,7 +327,7 @@ class RulesCheck(AppTool):
                         break
                     results.append(handle.get())
                 except Exception as err:
-                    log.error("RulesCheck.worker_job() --> %s" % str(err))
+                    log.exception("RulesCheck.worker_job() --> %s" % str(err))
                     result = RulesCheckGen.make_result(
                         args[-1] if args and isinstance(args[-1], str) else '',
                         args[-2] if len(args) > 1 and isinstance(args[-2], (int, float)) else 0.0, [])

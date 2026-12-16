@@ -228,5 +228,5 @@ class TclCommandSkew(TclCommand):
                 obj_to_skew.obj_options['xmax'] = o_xmax
                 obj_to_skew.obj_options['ymax'] = o_ymax
             except Exception as e:
-                self.app.log.error("TclCommandSkew -> The object has no bounds properties. %s" % str(e))
+                self.app.log.exception("TclCommandSkew -> The object has no bounds properties. %s" % str(e))
                 return "fail"

@@ -919,7 +919,7 @@ class AppGeoEditor(QtCore.QObject):
             self.update_ui(current_item=current_item)
             # self.plot_all()
         except Exception as e:
-            self.app.log.error("APpGeoEditor.on_tree_selection_change() -> %s" % str(e))
+            self.app.log.exception("APpGeoEditor.on_tree_selection_change() -> %s" % str(e))
 
     def on_tree_selection(self):
         if getattr(self, 'interdict_selection', False):
@@ -1693,7 +1693,7 @@ class AppGeoEditor(QtCore.QObject):
             # clear the Tree
             self.clear_tree_sig.emit()
         except Exception as err:
-            self.app.log.error("AppGeoEditor.deactivate() --> %s" % str(err))
+            self.app.log.exception("AppGeoEditor.deactivate() --> %s" % str(err))
 
         # hide the UI
         self.ui.geo_frame.hide()
@@ -2495,7 +2495,7 @@ class AppGeoEditor(QtCore.QObject):
                                 self.app.inform.emit('[success] %s' % _("Done."))
                                 self.select_tool(self.active_tool.name)
         except Exception as e:
-            self.app.log.error("FLatCAMGeoEditor.on_canvas_click_release() --> Error: %s" % str(e))
+            self.app.log.exception("FLatCAMGeoEditor.on_canvas_click_release() --> Error: %s" % str(e))
             return
 
     def on_canvas_move(self, event):
@@ -3195,7 +3195,7 @@ class AppGeoEditor(QtCore.QObject):
                             self.app.log.debug("AppGeoEditor.on_shape_complete() Error --> Unexpected Geometry %s" %
                                                type(p))
             except Exception as e:
-                self.app.log.error("AppGeoEditor.on_shape_complete() Error --> %s" % str(e))
+                self.app.log.exception("AppGeoEditor.on_shape_complete() Error --> %s" % str(e))
                 return 'fail'
 
         # Add shape
@@ -3575,7 +3575,7 @@ class AppGeoEditor(QtCore.QObject):
                 try:
                     source_updated = fcgeometry.regenerate_source()
                 except Exception as e:
-                    self.app.log.error("AppGeoEditor.update_editor_geometry() --> %s" % str(e))
+                    self.app.log.exception("AppGeoEditor.update_editor_geometry() --> %s" % str(e))
                     source_updated = False
                 if not source_updated:
                     self.app.inform.emit('[WARNING_NOTCL] %s' % _(
@@ -3602,14 +3602,14 @@ class AppGeoEditor(QtCore.QObject):
                 # No source or UI mutation here. The committed geometry is reserved until GUI completion.
                 text = fcgeometry.regenerate_source(store=False)
             except Exception as err:
-                self.app.log.error("AppGeoEditor.queue_source_save() --> %s" % str(err))
+                self.app.log.exception("AppGeoEditor.queue_source_save() --> %s" % str(err))
             finally:
                 self.source_save_done.emit((token, text))
 
         try:
             self.app.worker_task.emit({'fcn': work, 'params': []})
         except Exception as err:
-            self.app.log.error("AppGeoEditor.queue_source_save() --> %s" % str(err))
+            self.app.log.exception("AppGeoEditor.queue_source_save() --> %s" % str(err))
             AppGeoEditor.on_source_save_done(self, (token, False))
             return
         return 'pending'
@@ -3859,7 +3859,7 @@ class AppGeoEditor(QtCore.QObject):
                     editor_self.build_ui_sig.emit()
                     editor_self.app.inform.emit('[success] %s' % _("Done."))
                 except Exception as e:
-                    editor_self.app.log.error(str(e))
+                    editor_self.app.log.exception(str(e))
 
         AppGeoEditor.submit_worker(self, work_task, [self])
 
@@ -3890,7 +3890,7 @@ class AppGeoEditor(QtCore.QObject):
                     editor_self.build_ui_sig.emit()
                     editor_self.app.inform.emit('[success] %s' % _("Done."))
                 except Exception as e:
-                    editor_self.app.log.error(str(e))
+                    editor_self.app.log.exception(str(e))
 
         AppGeoEditor.submit_worker(self, work_task, [self])
 
@@ -5980,7 +5980,7 @@ class FCPath(FCShapeTool):
                 self.draw_app.app.resource_location + '/aero_path%s.png' % self.draw_app.bend_mode))
             QtGui.QGuiApplication.setOverrideCursor(self.cursor)
         except Exception as e:
-            self.app.log.error("FCPath.set_bend_cursor() -> %s" % str(e))
+            self.app.log.exception("FCPath.set_bend_cursor() -> %s" % str(e))
 
     def click(self, point):
         try:
@@ -7194,7 +7194,7 @@ class FCText(FCShapeTool):
             try:
                 self.geometry = DrawToolShape(translate(self.text_gui.text_path, xoff=dx, yoff=dy))
             except Exception as e:
-                log.error("Font geometry is empty or incorrect: %s" % str(e))
+                log.exception("Font geometry is empty or incorrect: %s" % str(e))
                 self.draw_app.app.inform.emit('[ERROR] %s: %s' %
                                               (_("Font not supported. Only Regular, Bold, Italic and BoldItalic are "
                                                  "supported. Error"), str(e)))

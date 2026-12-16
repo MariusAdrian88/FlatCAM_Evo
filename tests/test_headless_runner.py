@@ -269,7 +269,8 @@ def _native_interrupt_child():
         assert not app._script_event_pump
         assert app.script_interrupt is None
     assert len(ticks) >= 4
-    work = {'finished': False}
+    work = Mock()
+    work.done.return_value = False
 
     def cancel_with_pending_work():
         app.script_pending_work = [work]
@@ -282,7 +283,7 @@ def _native_interrupt_child():
     assert app.abort_flag is True
     assert App.script_processing(app, 'set unsafe 1') == 'fail'
     assert app.shell.tcl.eval('info exists unsafe') == '0'
-    work['finished'] = True
+    work.done.return_value = True
     app.workers.pending_count.return_value = 0
     App.app_is_idle(app)
     assert App.script_processing(app, 'expr {6 * 7}') == '42'

@@ -882,7 +882,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                              fit_arcs=bool(self._app_option('geometry_dxf_arcs', True)),
                              panel_offsets=getattr(self, 'dxf_panel_offsets_once', None))
         except Exception as e:
-            self.app.log.error("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
+            self.app.log.exception("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
             return None
 
     def scale(self, xfactor, yfactor=None, point=None):

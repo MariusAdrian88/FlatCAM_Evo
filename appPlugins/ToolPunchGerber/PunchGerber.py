@@ -572,7 +572,7 @@ class ToolPunchGerber(Geometry, AppTool):
             try:
                 self.app.tool_shapes.clear(update=True)
             except Exception as e:
-                log.error("ToolPunchGerber._clear_manual_selection() --> %s" % str(e))
+                log.exception("ToolPunchGerber._clear_manual_selection() --> %s" % str(e))
         self.poly_dict.clear()
         self.manual_pads = []
 

@@ -715,7 +715,7 @@ class ToolMarkers(AppTool):
             self.grb_object.obj_options['xmax'] = c
             self.grb_object.obj_options['ymax'] = d
         except Exception as e:
-            self.app.log.error("ToolMarkers.on_exit() copper_obj bounds error --> %s" % str(e))
+            self.app.log.exception("ToolMarkers.on_exit() copper_obj bounds error --> %s" % str(e))
 
         self.app.call_source = "app"
         self.app.ui.notebook.setDisabled(False)

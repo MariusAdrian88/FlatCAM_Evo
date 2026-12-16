@@ -612,7 +612,7 @@ class ClearingToolBase(AppTool):
             try:
                 store = self.app.plotcanvas.new_shape_collection(layers=1)
             except Exception as e:
-                self.app.log.error("%s._shape_store() --> %s" % (type(self).__name__, str(e)))
+                self.app.log.exception("%s._shape_store() --> %s" % (type(self).__name__, str(e)))
                 return None
             setattr(self, attribute, store)
         return store

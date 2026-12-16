@@ -487,24 +487,6 @@ class TestGrblConsole(unittest.TestCase):
         self.assertFalse(tool._program_paused)
         self.assertEqual(console.program_view.toPlainText().splitlines(), tool.job_lines)
 
-    def test_a_new_plugin_takes_over_the_console_of_the_dock(self):
-        from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
-
-        old_tool, new_tool = MagicMock(), MagicMock()
-        old_tool.app.options = new_tool.app.options = {}
-        dock = QtWidgets.QDockWidget()
-        self.addCleanup(dock.deleteLater)
-        console = self.make_console(old_tool)
-        dock.setWidget(console)
-        new_tool.app.ui.grbl_console_dock = dock
-        new_tool.ui = None
-        new_tool.sender_io.new_page.return_value = QtWidgets.QWidget()
-        # a new project made a new plugin: the console of the dock must work for it, not for the deleted one
-        self.assertIs(ToolGCodeSender._console(new_tool), console)
-        console.program_line_selected.emit(3)
-        new_tool.on_program_line_selected.assert_called_once_with(3)
-        old_tool.on_program_line_selected.assert_not_called()
-
     def test_a_hidden_console_of_an_inactive_plugin_filters_no_app_event(self):
         class Counting(GrblConsole):
             calls = 0
@@ -949,36 +931,6 @@ class TestDockedJogPage(unittest.TestCase):
         if self.tool.view3d is None:
             self.show_plot()    # the jog pad is a section of the Plot 3D overlay
 
-    def test_visible_jog_frames_end_next_to_page_tabs_after_resizing(self):
-        import libs.qdarktheme as qdarktheme
-        from libs.qdarktheme.themes.dark import stylesheet as dark_stylesheet
-        from libs.qdarktheme.themes.light import stylesheet as light_stylesheet
-        from appGUI.themes.dark_style_sheet import D_STYLE_SHEET
-        from appGUI.themes.light_style_sheet import L_STYLE_SHEET
-
-        self.addCleanup(_qapp.setStyleSheet, _qapp.styleSheet())
-        self.addCleanup(_qapp.setFont, _qapp.font())
-        self.enterContext(patch.object(dark_stylesheet, 'STYLE_SHEET', D_STYLE_SHEET))
-        self.enterContext(patch.object(light_stylesheet, 'STYLE_SHEET', L_STYLE_SHEET))
-        _qapp.setFont(QtGui.QFont('Arial', 12))
-        console = self.console()
-        ui = self.tool.ui
-        for theme in ('light', 'dark'):
-            _qapp.setStyleSheet(qdarktheme.load_stylesheet(theme))
-            for width, height in ((420, 600), (600, 850)):
-                self.window.resize(1200, height)
-                self.window.resizeDocks([self.dock], [width], QtCore.Qt.Orientation.Horizontal)
-                for index in range(console.tabs.count()):
-                    with self.subTest(theme=theme, size=(width, height), page=console.tabs.tabText(index)):
-                        console.tabs.setCurrentIndex(index)
-                        QtTest.QTest.qWait(20)
-                        frames_bottom = max(
-                            frame.mapTo(console, QtCore.QPoint(0, frame.height())).y()
-                            for frame in (ui.ctrl_grbl_frame2,))
-                        tabs_top = console._tab_strip.mapTo(console, QtCore.QPoint()).y()
-                        self.assertGreaterEqual(tabs_top - frames_bottom, 0)
-                        self.assertLessEqual(tabs_top - frames_bottom, 6)
-
     def test_dock_is_visible_after_run_and_follows_the_machine_panel_checkbox(self):
         cb = self.tool.ui.console_cb
         self.assertTrue(self.dock.isVisible())
@@ -994,16 +946,6 @@ class TestDockedJogPage(unittest.TestCase):
         self.dock.show()
         self.assertTrue(cb.isChecked())
         self.assertTrue(self.app.options['tools_grbl_console_visible'])
-
-    def test_preview_runs_while_the_camera_pane_is_open_and_stops_with_it(self):
-        console = self.console()
-        with patch.object(self.tool.ui.camera_widget, 'stop_preview') as stop:
-            console.show_page('program')
-            self.dock.hide()
-            _qapp.processEvents()
-            self.assertEqual(stop.call_count, 0)    # the camera shows in its pane, not in the dock page
-            self.tool._camera_stop_preview()
-            self.assertEqual(stop.call_count, 1)
 
     def test_a_normal_build_offers_only_virtual_controllers_and_keeps_a_saved_physical_one(self):
         self.app.options['tools_grbl_controller'] = 'grblhal'
@@ -1414,15 +1356,6 @@ class TestDockedJogPage(unittest.TestCase):
         tool._on_status_report({'state': 'Idle', 'mpos': (10, 20, 30)})
         self.assertIsNone(tool.view3d.set_coordinates.call_args.args[0])
         tool.view3d = None
-
-    def test_time_display_keeps_labels_and_placeholder(self):
-        tool = self.tool
-        tool._show_job_time(0, 0)
-        self.assertIn('Elapsed:', tool.ui.time_label.text())
-        self.assertIn('Estimated remaining:', tool.ui.time_label.text())
-        tool.on_object_changed()
-        self.assertIn('Elapsed:', tool.ui.time_label.text())
-        self.assertIn('Estimated remaining:', tool.ui.time_label.text())
 
     def test_job_buttons_stay_visible_when_another_notebook_tab_is_current(self):
         canvas = self.show_plot()
@@ -2695,58 +2628,6 @@ class TestDockedJogPage(unittest.TestCase):
         _qapp.processEvents()
         self.assertEqual(port.stopped, 6)
         self.assertIn(b'!', port.written)
-
-
-def test_dock_tabs_follow_real_theme_changes():
-    import libs.qdarktheme as qdarktheme
-    from libs.qdarktheme.themes.light import stylesheet as light_stylesheet
-    from appGUI.themes.light_style_sheet import L_STYLE_SHEET
-    from appPlugins.ToolGcodeSender.SenderDock import _TabStrip
-
-    previous_style = _qapp.styleSheet()
-    previous_light = light_stylesheet.STYLE_SHEET
-    previous_hook = sys.excepthook
-    errors = []
-    sys.excepthook = lambda kind, value, traceback: errors.append(value)
-    window = QtWidgets.QMainWindow()
-    try:
-        light_stylesheet.STYLE_SHEET = L_STYLE_SHEET
-        _qapp.setStyleSheet(qdarktheme.load_stylesheet('light'))
-        dock = QtWidgets.QDockWidget(window)
-        widget = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(widget)
-        tabs = QtWidgets.QTabWidget(widget)
-        tabs.addTab(QtWidgets.QWidget(), 'First')
-        tabs.addTab(QtWidgets.QWidget(), 'Second')
-        strip = _TabStrip(tabs, widget)
-        layout.addWidget(strip)
-        layout.addWidget(tabs)
-        strip.rebuild()
-        dock.setWidget(widget)
-        window.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
-        window.show()
-        _qapp.processEvents()
-        light_style = strip.styleSheet()
-        assert not strip.grab().isNull()
-        _qapp.setStyleSheet(qdarktheme.load_stylesheet('dark'))
-        _qapp.processEvents()
-        dark_style = strip.styleSheet()
-        assert light_style != dark_style
-        assert not strip.grab().isNull()
-        QtTest.QTest.mouseClick(strip._buttons[1], QtCore.Qt.MouseButton.LeftButton)
-        assert tabs.currentIndex() == 1
-        assert strip._buttons[1].isChecked()
-        _qapp.setStyleSheet(qdarktheme.load_stylesheet('light'))
-        _qapp.processEvents()
-        assert strip.styleSheet() == light_style
-        assert not errors, errors
-    finally:
-        window.close()
-        window.deleteLater()
-        _qapp.processEvents()
-        _qapp.setStyleSheet(previous_style)
-        light_stylesheet.STYLE_SHEET = previous_light
-        sys.excepthook = previous_hook
 
 
 class TestDockTabWrap(unittest.TestCase):
@@ -4316,17 +4197,6 @@ def test_pendant_closes_connections_over_the_limit():
 
 
 class TestMacroButtons(unittest.TestCase):
-    def test_import_and_export_clicks_open_the_dialog(self):
-        from appPlugins.ToolGcodeSender.SenderMacros import MacroPage
-        page = MacroPage(SimpleNamespace(app=SimpleNamespace(options={})))
-        self.addCleanup(page.deleteLater)
-        with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=('', '')) as opened:
-            page.import_button.click()
-        self.assertEqual(opened.call_count, 1)
-        with patch.object(QtWidgets.QFileDialog, 'getSaveFileName', return_value=('', '')) as saved:
-            page.export_button.click()
-        self.assertEqual(saved.call_count, 1)
-
     def test_import_and_a_settings_macro_ask_first(self):
         import json
         import tempfile

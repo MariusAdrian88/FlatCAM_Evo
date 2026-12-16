@@ -231,7 +231,7 @@ class TclCommandQRCode(TclCommand):
                     obj.obj_options['xmax'] = c
                     obj.obj_options['ymax'] = d
                 except Exception as err:
-                    log.error("TclCommandQRCode bounds error --> %s" % str(err))
+                    log.exception("TclCommandQRCode bounds error --> %s" % str(err))
                 obj.regenerate_source()
             return None
 
@@ -250,7 +250,7 @@ class TclCommandQRCode(TclCommand):
                 new_obj.obj_options['xmax'] = c
                 new_obj.obj_options['ymax'] = d
             except Exception as err:
-                log.error("TclCommandQRCode bounds error --> %s" % str(err))
+                log.exception("TclCommandQRCode bounds error --> %s" % str(err))
             new_obj.regenerate_source(name=outname)
 
         self.check_result(self.app.app_obj.new_object('gerber', outname, init, plot=False))

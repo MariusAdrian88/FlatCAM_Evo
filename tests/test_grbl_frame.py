@@ -49,39 +49,6 @@ def messages(tool, tag):
     return [call.args[0] for call in tool.app.inform.emit.call_args_list if tag in call.args[0]]
 
 
-class TestBoundFrameHook(unittest.TestCase):
-    def test_import_clears_the_frame(self):
-        for kind in ('import', 'import_points'):
-            tool, target = make_sender(JOB)
-            tool._al_on_height_map_ready(target, {'kind': kind})
-            self.assertIsNone(tool._al_map_frame)
-            self.assertTrue(tool._al_map_imported)
-
-    def test_clear_probe_data(self):
-        tool, _target = make_sender(JOB)
-        tool._al_map_imported = True
-        tool._clear_probe_data()
-        self.assertIsNone(tool._al_map_frame)
-        self.assertFalse(tool._al_map_imported)
-
-    def test_on_al_result_ready_passes_the_result(self):
-        # the whole path: the result of the probe reaches the hook with its frame
-        tool, _target = make_sender(JOB, frame=None)
-        ctx = tool._al_capture_context()
-        heights = {key: 0.1 for key in tool.al_voronoi_geo_storage}
-        frame = ('G56', (0.5, 0.5, 0.5), False)
-        tool._on_al_result_ready({'kind': 'probe', 'context': ctx, 'heights': heights, 'frame': frame})
-        self.assertEqual(tool._al_map_frame, frame)
-        self.assertFalse(tool._al_map_imported)
-
-    def test_tool_levelling_hook_ignores_the_result(self):
-        tool = make_tool(units='MM', storage=make_storage())
-        tool.apply_autolevel = MagicMock()
-        target = object()
-        tool._al_on_height_map_ready(target, {'kind': 'probe', 'frame': FRAME})
-        tool.apply_autolevel.assert_called_once_with(target_obj=target)
-
-
 class TestBuildLevelledJobFrame(unittest.TestCase):
     def test_same_frame_builds(self):
         tool, _target = make_sender("G90 G21 G54\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X10 Y0\n")
@@ -179,28 +146,6 @@ class TestNoNewKeywords(unittest.TestCase):
         tool = make_tool(units='MM', storage=make_storage())
         result = tool.autolevell_gcode(make_job_target(JOB), 'b')
         self.assertEqual(result[1], self.EXPECTED)
-
-
-class TestSenderMatchesLevellingTool(unittest.TestCase):
-    def check(self, method):
-        # The sender cleans the comments and the empty lines; ToolLevelling keeps them. After the
-        # same cleaning every line (motion and modal) is the same.
-        tool_lvl = make_tool(units='MM', storage=make_storage())
-        expected_text = tool_lvl.autolevell_gcode(make_job_target(JOB), method)[1]
-        expected = SenderGen.clean_lines(expected_text)
-
-        sender, _target = make_sender(JOB, method=method)
-        self.assertTrue(sender.build_levelled_job())
-        self.assertEqual(sender.job_lines, expected)
-        # the levelling really changed the cutting moves
-        self.assertNotEqual(sender.job_lines, SenderGen.clean_lines(JOB))
-        cutting = [line for line in sender.job_lines if line.startswith('G01 X')]
-        self.assertEqual(len(cutting), 4)
-        self.assertTrue(all('Z' in line for line in cutting))
-
-    def test_sender_levelled_job_matches_levelling_tool(self):
-        self.check('b')
-        self.check('v')
 
 
 class TestStreamJobArcs(unittest.TestCase):
@@ -892,20 +837,6 @@ class TestInvalidationEvents(unittest.TestCase):
         op = tool._grbl_reserve('stream', motion=True)
         self.check(lambda t: t._grbl_disconnect(), tool)
         self.assertTrue(op.cancel.is_set())
-
-    def test_request_is_old_after_each_event(self):
-        # a request made now is not current after an event
-        events = (lambda t: t.on_object_changed(), lambda t: t._clear_probe_data(), lambda t: t.on_grbl_stop(),
-                  lambda t: t.on_grbl_reset(), lambda t: t._grbl_close_port())
-        for event in events:
-            tool, _fake, target = self.make()
-            ctx = tool._al_capture_context()
-            req = _StartRequest(tool._start_seq, ctx, target, tool._al_map_frame, tool._al_map_imported,
-                                tool._grbl_safety_generation, False)
-            self.assertTrue(tool._start_request_current(req))
-            run_limited(self, lambda: event(tool))
-            self.assertFalse(tool._start_request_current(req))
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -606,7 +606,7 @@ class CutOut(AppTool):
         try:
             cutout_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_freeform_cutout() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_freeform_cutout() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return "Could not retrieve object: %s" % name
 
@@ -796,7 +796,7 @@ class CutOut(AppTool):
         try:
             cutout_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_rectangular_cutout() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_rectangular_cutout() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return "Could not retrieve object: %s" % name
 
@@ -992,7 +992,7 @@ class CutOut(AppTool):
         try:
             obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_freeform_cutout() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_freeform_cutout() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return "Could not retrieve object: %s" % name
 
@@ -1022,7 +1022,7 @@ class CutOut(AppTool):
             try:
                 ret = self.new_object("excellon", outname, obj_init, source=obj, autoselected=False)
             except Exception as e:
-                self.app.log.error("Error on Drill Cutting Excellon object creation: %s" % str(e))
+                self.app.log.exception("Error on Drill Cutting Excellon object creation: %s" % str(e))
                 return
 
             if ret != 'fail':
@@ -1037,7 +1037,7 @@ class CutOut(AppTool):
         try:
             self.man_cutout_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_manual_cutout() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_manual_cutout() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return
 
@@ -1105,7 +1105,7 @@ class CutOut(AppTool):
         try:
             self.man_cutout_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_manual_cutout() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_manual_cutout() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return
 
@@ -1377,7 +1377,7 @@ class CutOut(AppTool):
         try:
             cutout_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("CutOut.on_manual_geo() --> %s" % str(e))
+            self.app.log.exception("CutOut.on_manual_geo() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return "Could not retrieve object: %s" % name
 

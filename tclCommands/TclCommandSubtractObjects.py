@@ -185,7 +185,7 @@ class TclCommandSubtractObjects(TclCommand):
                 new_obj.obj_options['xmax'] = c
                 new_obj.obj_options['ymax'] = d
             except Exception as err:
-                log.error("TclCommandSubtractObjects bounds error --> %s" % str(err))
+                log.exception("TclCommandSubtractObjects bounds error --> %s" % str(err))
             new_obj.regenerate_source(name=outname)
 
         self.check_result(self.app.app_obj.new_object(target.kind, create_name, init, plot=False))

@@ -414,7 +414,7 @@ class ToolDrilling(Geometry, AppTool):
         try:
             loaded_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
         except Exception as err:
-            self.app.log.error("ToolDrilling -> Loaded Excellon object error. %s" % str(err))
+            self.app.log.exception("ToolDrilling -> Loaded Excellon object error. %s" % str(err))
             loaded_obj = None
         # the object shown in the combo is the one of the plugin (also after Reset, cleanup or a deleted object)
         self.excellon_obj = loaded_obj

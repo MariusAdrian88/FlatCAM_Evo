@@ -193,7 +193,7 @@ def generate_rest_paint(geometry, tools_storage, diameters, simplification, deci
             stock = stock.difference(swept_area(cleared, diameter, segments))
         except (shapely.errors.ShapelyError, ValueError) as err:
             # the paths are done: an invalid stock only leaves the stock unmeasured, never fails the job
-            log.error("Paint: the stock of the run could not be measured --> %s" % str(err))
+            log.exception("Paint: the stock of the run could not be measured --> %s" % str(err))
             stock = None
     else:
         stock = None
@@ -385,7 +385,7 @@ def reference_area(geometry):
                     if not polygon.is_empty and polygon.area > 0:
                         polygons.append(polygon if polygon.is_valid else make_valid(polygon))
         except Exception as err:
-            log.error('ToolPaint reference_area --> %s' % str(err))
+            log.exception('ToolPaint reference_area --> %s' % str(err))
     return unary_union(polygons).buffer(distance=0.0000001, join_style=base.JOIN_STYLE.mitre)
 
 
@@ -399,7 +399,7 @@ def area_intersection(target, areas, check_abort=None):
         try:
             common = make_valid(target).intersection(make_valid(areas))
         except Exception as err:
-            log.error('ToolPaint area_intersection --> %s' % str(err))
+            log.exception('ToolPaint area_intersection --> %s' % str(err))
             return []
     polygons, rings = [], []
     for part in selection_geometry(common, check_abort, expand_multi=True) or []:
@@ -418,7 +418,7 @@ def area_intersection(target, areas, check_abort=None):
                     if not polygon.is_empty and polygon.area > 0:
                         polygons.append(polygon if polygon.is_valid else make_valid(polygon))
         except Exception as err:
-            log.error('ToolPaint area_intersection --> %s' % str(err))
+            log.exception('ToolPaint area_intersection --> %s' % str(err))
     return polygons
 
 

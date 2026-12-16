@@ -1259,7 +1259,7 @@ class AppDefaults:
             os.chmod(file_path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
             log.debug("FlatCAM factory defaults written to: %s" % file_path)
         except Exception as e:
-            log.error("save_factory_defaults() -> %s" % str(e))
+            log.exception("save_factory_defaults() -> %s" % str(e))
             if original_mode is not None:
                 try:
                     os.chmod(file_path, original_mode)
@@ -1533,7 +1533,7 @@ class AppDefaults:
                 if isinstance(error, FileNotFoundError):
                     return False
                 raise
-            log.error('Could not load defaults file %s: %s', filename, error)
+            log.exception('Could not load defaults file %s: %s', filename, error)
             if inform is not None:
                 inform.emit('[ERROR] %s' % _("Could not load the file."))
             return False
@@ -1544,7 +1544,7 @@ class AppDefaults:
             if defaults is not None and not isinstance(defaults, dict):
                 raise ValueError('Expected a JSON object')
         except (ValueError, RecursionError) as error:
-            log.error('Could not parse defaults file %s: %s', filename, error)
+            log.exception('Could not parse defaults file %s: %s', filename, error)
             if inform is not None:
                 inform.emit('[ERROR] %s' % _("Failed to parse defaults file."))
             return False
@@ -1897,7 +1897,7 @@ class AppOptions:
             options = json.loads(options)
         except Exception:
             # in case the defaults file can't be loaded, show all toolbars
-            log.error(str(sys.exc_info()[0]))
+            log.exception(str(sys.exc_info()[0]))
             inform.emit('[ERROR] %s' % _("Failed to parse defaults file."))
             return False
         if not isinstance(options, dict):

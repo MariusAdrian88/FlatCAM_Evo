@@ -360,7 +360,7 @@ class ToolNcc(Geometry, ClearingToolBase):
         except grace:
             error = _("Aborted. The preview was not computed.")
         except Exception as e:
-            self.app.log.error("ToolNCC.preview_job() --> %s" % str(e))
+            self.app.log.exception("ToolNCC.preview_job() --> %s" % str(e))
             error = _("The preview failed.")
         self.preview_done_sig.emit(params['token'], (area, error))
 

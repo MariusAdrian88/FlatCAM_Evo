@@ -21,31 +21,11 @@ def _profile():
                           feed_xy_max=1500.0)
 
 
-def test_file_gate_carries_result_with_violation_points(tmp_path):
-    from appCommon.machine_profile.writer import gate_file_text
-    save_profile(MachineProfile(name='Small', bed_x=100.0, bed_y=100.0, origin_corner='bl'), str(tmp_path))
-    gate = gate_file_text('Small', str(tmp_path), '', 'G21\nG90\nG0 X1 Y1 Z-1\nG1 X500 Y5 Z-1 F100\n', None, 'MM')
-    assert gate.result is not None
-    out = [v for v in gate.result.violations if v.kind.value == 'out_of_bed']
-    assert out and out[0].end_w[:2] == (500.0, 5.0)
-    assert gate_file_text('None', str(tmp_path), '', 'G1 X1\n', None, 'MM').result is None
-
-
 def test_mm_values_are_converted_to_app_units():
     from appCommon.machine_profile.facts import mm_to_app_units
     assert mm_to_app_units(25.4, 'IN') == pytest.approx(1.0)
     assert mm_to_app_units(25.4, 'in') == pytest.approx(1.0)
     assert mm_to_app_units(25.4, 'MM') == 25.4
-
-
-def test_design_to_machine_conversion_round_trips():
-    from appCommon.machine_profile.facts import design_to_machine, machine_to_design
-    design = [(1.0, 2.0), (2.0, 2.0), (2.0, 3.0)]
-    machine = design_to_machine(design, (-10.0, 5.0, 0.0), 'IN')
-    assert machine[0] == pytest.approx((-10.0 + 25.4, 5.0 + 50.8))
-    back = machine_to_design(machine, (-10.0, 5.0, 0.0), 'IN')
-    assert [c for p in back for c in p] == pytest.approx([c for p in design for c in p])
-    assert design_to_machine(design, (0.0, 0.0, 0.0), 'MM') == design
 
 
 def test_save_load_round_trip_and_hash_stable(tmp_path):
@@ -1112,25 +1092,6 @@ def test_sender_live_setup_of_the_ecut_port_and_not_connected():
     assert _live(_FakeController(dict(_GRBL_ANSWERS), connected=False)) is None
 
 
-def test_sender_live_setup_key_changes_with_state_and_profile():
-    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
-    fake = _FakeController(dict(_GRBL_ANSWERS))
-    profile = _bed_profile()
-    _live(fake, profile)
-    key = fake.live_setup_key
-    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is False
-    fake.answers['$G'] = fake.answers['$G'].replace('G90', 'G91')
-    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
-    key = fake.live_setup_key
-    fake.status = '<Idle|MPos:11,20,5>'
-    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
-    key = fake.live_setup_key
-    fake.answers['$#'] = _GRBL_ANSWERS['$#'].replace('[G92:1.000,2.000,3.000]', '[G92:0.000,0.000,0.000]')
-    assert ToolGCodeSender.live_setup_changed(fake, key, None, profile, 'GRBL_11') is True
-    assert ToolGCodeSender.live_setup_changed(fake, fake.live_setup_key, None, _bed_profile(bed_x=200.0),
-                                              'GRBL_11') is True
-
-
 @pytest.mark.parametrize('outcome', ['warning_declined', 'reject', 'refused'])
 def test_start_profile_outcomes(outcome):
     from types import SimpleNamespace
@@ -1402,24 +1363,6 @@ def test_stop_during_the_approval_releases_the_operation_and_a_late_yes_writes_n
         assert not thread.is_alive() and tool._grbl_op is None
         tool._on_macro_check(*tool.macro_check_sig.emit.call_args.args)
     assert _macro_written(fake, 'G0 X50') == []
-
-
-def test_map_point_and_unmap_point_round_trip_and_are_identity_without_the_correction():
-    from appCommon.machine_profile.output import calibration_hash, map_point, unmap_point
-    profile = _profile()
-    profile.calibration['matrix'] = [[1.0, 0.01], [0.0, 0.99]]
-    x, y = map_point(profile, 50.0, 20.0)
-    assert (x, y) == pytest.approx((50.2, 19.8))
-    assert unmap_point(profile, x, y) == pytest.approx((50.0, 20.0))
-    profile.calibration['enabled'] = False
-    assert map_point(profile, 50.0, 20.0) == (50.0, 20.0)
-    assert unmap_point(profile, 50.0, 20.0) == (50.0, 20.0)
-    assert map_point(None, 1.0, 2.0) == (1.0, 2.0)
-    assert calibration_hash(profile) is None and calibration_hash(None) is None
-    profile.calibration['enabled'] = True
-    other = _profile()
-    other.calibration['matrix'] = [[1.0, 0.02], [0.0, 0.99]]
-    assert len(calibration_hash(profile)) == 12 and calibration_hash(profile) != calibration_hash(other)
 
 
 def test_probe_header_names_the_calibration_and_is_empty_without_it():

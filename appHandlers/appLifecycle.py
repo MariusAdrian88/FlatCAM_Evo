@@ -473,7 +473,7 @@ class AppLifecycle(QtCore.QObject):
             if self.app.new_launch is not None:
                 self.app.new_launch.close()
         except Exception as e:
-            self.log.error("AppLifecycle.quit_application() --> %s" % str(e))
+            self.log.exception("AppLifecycle.quit_application() --> %s" % str(e))
 
         # Welcome is open and the workspace was never shown: no editor was activated and the canvas has no GL context
         # (clearing the editor shapes raises "Gloo requires a Canvas"). The Welcome window closes with the quit and

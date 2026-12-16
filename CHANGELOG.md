@@ -8,6 +8,13 @@ CHANGELOG for FlatCAM Evo
 
 16.12.2026
 
+Background tasks and Tcl:
+- fixed: a task submitted while its worker was starting could be lost
+- fixed: open_project no longer occupies a worker while waiting for the project to load, so it also works with a single worker
+- fixed: if open_project times out before the restore starts, the late result can no longer replace the current project; once the restore starts, the command waits for it to finish
+- changed: a timeout of 0 means no time limit; failures of background commands that finish after a Tcl timeout are now reported
+- added: the log identifies failed tasks and records a stack trace for tasks running longer than 60 seconds
+
 Milling, Excellon cut method:
 - added: each Excellon tool of the Milling plugin has a Cut Method: Contour (cuts the perimeter), Pocket (clears the whole interior) or Helical (cuts the perimeter and descends continuously); Overlap is used by Pocket and the new Advance (depth for each turn) by Helical; Connect is no longer used by the Excellon milling
 - added: Preferences > Plugins > Milling Plugin > Excellon Milling: Cut Method and Advance for new tools; the Expansion point limit (the largest estimated number of path points of a job) is now 2000000, and a job above it stops with a message that tells how to lower it

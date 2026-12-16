@@ -298,7 +298,7 @@ class PcbWizard(AppTool):
                 app_obj.log.debug("Could not import Excellon object.")
                 return "fail"
             except Exception as e:
-                app_obj.log.error("PcbWizard.on_import_excellon().obj_init() %s" % str(e))
+                app_obj.log.exception("PcbWizard.on_import_excellon().obj_init() %s" % str(e))
                 msg = '[ERROR_NOTCL] %s' % _("An internal error has occurred. See shell.\n")
                 msg += app_obj.traceback.format_exc()
                 app_obj.inform.emit(msg)

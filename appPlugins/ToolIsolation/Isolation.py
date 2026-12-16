@@ -1525,7 +1525,7 @@ class ToolIsolation(Geometry, AppTool):
         except grace:
             raise
         except Exception as e:
-            self.app.log.error(str(e))
+            self.app.log.exception(str(e))
             self.validation_status = False
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Tool validation failed"), str(e)))
             return False
@@ -1877,7 +1877,7 @@ class ToolIsolation(Geometry, AppTool):
             self.ui_connect()
             return
         except Exception as e:
-            self.app.log.error(str(e))
+            self.app.log.exception(str(e))
 
         if not deleted_tools_list:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Delete failed. Select a tool to delete."))

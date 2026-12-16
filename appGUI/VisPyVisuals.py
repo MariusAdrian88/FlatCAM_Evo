@@ -1808,7 +1808,17 @@ class ShapeCollectionVisual(CompoundVisual):
                         self._touch((k,))
                         results_collected = True
             except Exception:
+                # the pool failed (traceback incl. the remote one is logged once): the shapes still hold
+                # empty buffers and would never draw, so build this batch in the calling process
                 _log_renderer_failure(self, 'collect shape batch', len(batch_keys))
+                try:
+                    for k in batch_keys:
+                        if k in self.data:
+                            self.data[k] = _update_shape_buffers(self.data[k])
+                            self._touch((k,))
+                            results_collected = True
+                except Exception:
+                    _log_renderer_failure(self, 'synchronous fallback of shape batch', len(batch_keys))
 
         self._batch_results.clear()
         # --- End batch results collection ---

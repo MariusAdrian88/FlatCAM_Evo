@@ -1362,7 +1362,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         try:
             self.app.regFK.register_keywords(self.app.regFK.myKeywords)
         except Exception as e:
-            self.app.log.error("delete_objects() --> Could not update auto-completer model. %s" % str(e))
+            self.app.log.exception("delete_objects() --> Could not update auto-completer model. %s" % str(e))
         self.app.plotcanvas.redraw()
         self.app.ui.notebook.setCurrentWidget(self.app.ui.project_tab)
         if app_option(self.app, 'global_project_autohide') is True:
@@ -1473,7 +1473,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             self.app.cutout_tool.reset_fields()
             self.app.film_tool.reset_fields()
         except Exception as e:
-            self.app.log.error("ObjectCollection.delete_all() --> %s" % str(e))
+            self.app.log.exception("ObjectCollection.delete_all() --> %s" % str(e))
 
         self._removing_rows = True
         try:
@@ -1544,7 +1544,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
             self.view.selectionModel().select(item_index, QtCore.QItemSelectionModel.SelectionFlag.Select)
         except Exception as e:
-            self.app.log.error("[ERROR] Cause: %s" % str(e))
+            self.app.log.exception("[ERROR] Cause: %s" % str(e))
             raise
 
     def set_all_active(self):

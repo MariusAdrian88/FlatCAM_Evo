@@ -142,7 +142,7 @@ class ToolImage(ImageImportMixin, AppTool):
                 self.import_image(filename, import_mode, type_obj, dpi, mode, mask, svg_text, min_area,
                                   prepared_geometry=geometry)
             except Exception as err:
-                self.app.log.error("ToolImage.on_file_importimage() -> %s" % str(err))
+                self.app.log.exception("ToolImage.on_file_importimage() -> %s" % str(err))
                 self.image_processing_finished.emit(token, str(err))
                 return
             self.image_processing_finished.emit(token, '')

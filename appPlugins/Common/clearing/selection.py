@@ -164,7 +164,7 @@ class AreaSelector:
                 canvas.graph_event_disconnect('mouse_move', self.on_mouse_move)
                 canvas.graph_event_disconnect('key_press', self.on_key_press)
         except Exception as e:
-            log.error("AreaSelector.release_canvas() --> %s" % str(e))
+            log.exception("AreaSelector.release_canvas() --> %s" % str(e))
         if self.mode != CLICK:
             canvas.graph_event_connect('mouse_move', app.on_mouse_move_over_plot)
         canvas.graph_event_connect('mouse_press', app.on_mouse_click_over_plot)

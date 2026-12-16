@@ -74,22 +74,6 @@ def finish(app_stub, click, force_cancel=None):
 
 
 
-def test_gerber_save_as_new_keeps_the_source_and_the_empty_source_rule():
-    app_stub, obj = editor_app('gerber', empty=True)
-    finish(app_stub, 'Save as New')
-    app_stub.grb_editor.update_fcgerber.assert_called_once_with()
-    app_stub.grb_editor.update_fcgerber_in_place.assert_not_called()
-    app_stub.grb_editor.refresh_edited_gerber.assert_not_called()
-    app_stub.collection.delete_by_name.assert_called_once_with('obj')
-    app_stub._history_edit_saved.assert_not_called()
-    assert app_stub._history_edit is None
-
-    app_stub, obj = editor_app('gerber', empty=False)
-    finish(app_stub, 'Save as New')
-    app_stub.collection.delete_by_name.assert_not_called()
-
-
-
 def test_geometry_save_as_new_removes_the_copy_when_the_save_is_rejected():
     app_stub, _obj = editor_app('geometry')
     copy_obj = SimpleNamespace(obj_options={'name': 'obj_edit'})

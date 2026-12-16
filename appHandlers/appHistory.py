@@ -816,7 +816,7 @@ class HistoryManager:
             with self.suspended():
                 step.undo(self) if undo else step.redo(self)
         except Exception as e:
-            log.error("HistoryManager._run() %s --> %s" % (step.label, str(e)))
+            log.exception("HistoryManager._run() %s --> %s" % (step.label, str(e)))
             if checkpoint is not None:
                 try:
                     with self.suspended():

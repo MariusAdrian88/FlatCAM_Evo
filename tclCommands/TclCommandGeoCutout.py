@@ -216,7 +216,7 @@ class TclCommandGeoCutout(TclCommandSignaled):
             try:
                 geo_to_cutout = cutout_obj.isolation_geometry((dia / 2), iso_type=0, corner=2)
             except Exception as exc:
-                self.app.log.error("TclCommandGeoCutout.execute() --> %s" % str(exc))
+                self.app.log.exception("TclCommandGeoCutout.execute() --> %s" % str(exc))
                 return 'fail'
         else:
             self.app.log.error("[ERROR] %s" % _("Cancelled. Object type is not supported."))

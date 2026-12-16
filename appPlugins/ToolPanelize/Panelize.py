@@ -284,7 +284,7 @@ class Panelize(AppTool):
         try:
             panel_source_obj = self.app.collection.get_by_name(str(name))
         except Exception as e:
-            self.app.log.error("Panelize.on_panelize() --> %s" % str(e))
+            self.app.log.exception("Panelize.on_panelize() --> %s" % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), name))
             return
 
@@ -299,7 +299,7 @@ class Panelize(AppTool):
             try:
                 box_obj = self.app.collection.get_by_name(boxname)
             except Exception as e:
-                self.app.log.error("Panelize.on_panelize() --> %s" % str(e))
+                self.app.log.exception("Panelize.on_panelize() --> %s" % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), boxname))
                 return
 
@@ -543,7 +543,7 @@ class Panelize(AppTool):
                         app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Panelize failed"), outname))
                         return
                 except Exception as ee:
-                    self.app.log.error(str(ee))
+                    self.app.log.exception(str(ee))
                     app_obj.collection.promises.discard(outname)
                     app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Panelize failed"), str(ee)))
                     return

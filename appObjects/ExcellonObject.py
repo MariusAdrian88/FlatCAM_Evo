@@ -839,7 +839,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
             return build_dxf(self.dxf_layers(), self.app.app_units, self._app_option('geometry_dxf_format'),
                              fit_arcs=bool(self._app_option('geometry_dxf_arcs', True)))
         except Exception as e:
-            self.app.log.error("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
+            self.app.log.exception("%s.export_dxf() -> %s" % (type(self).__name__, str(e)))
             return None
 
     def export_excellon(self, whole, fract, e_zeros=None, form='dec', factor=1, slot_type='routing'):

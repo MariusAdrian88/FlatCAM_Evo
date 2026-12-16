@@ -29,7 +29,7 @@ def gerber_cutout_geometry(cutout_obj, convex_box, fused_solid_fn=fused_solid):
     try:
         return copper.convex_hull if convex_box else copper
     except Exception as err:
-        log.error("CutOut.on_freeform_cutout().geo_init() --> %s" % str(err))
+        log.exception("CutOut.on_freeform_cutout().geo_init() --> %s" % str(err))
         return copper
 
 
@@ -411,7 +411,7 @@ def freeform_cutout_paths(cutout_obj, kind, cut_dia, margin, gaps, gapsize, conv
         try:
             solid_geo, rest_geo = handler(geo, abs(cut_dia), gaps, gapsize, margin)
         except Exception as err:
-            log.error("Cutout.on_freeform_cutout() -> %s" % str(err))
+            log.exception("Cutout.on_freeform_cutout() -> %s" % str(err))
             result.errors.append(_("Cutout gaps failed: %s") % str(err))
             result.failed = True
             return result

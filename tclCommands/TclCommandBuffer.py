@@ -125,5 +125,5 @@ class TclCommandBuffer(TclCommand):
             obj_to_buff.obj_options['xmax'] = x_max
             obj_to_buff.obj_options['ymax'] = y_max
         except Exception as e:
-            self.app.log.error("TclCommandBuffer -> The object has no bounds properties. %s" % str(e))
+            self.app.log.exception("TclCommandBuffer -> The object has no bounds properties. %s" % str(e))
             return "fail"

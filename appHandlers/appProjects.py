@@ -124,7 +124,7 @@ class ProjectManager(QtCore.QObject):
         app = self.app
         if getattr(app, 'script_state', '') == 'running':
             return True
-        if any(not state['finished'] for state in getattr(app, 'script_pending_work', [])):
+        if any(not h.done() for h in getattr(app, 'script_pending_work', [])):
             return True
         if self.is_editing():
             return True
@@ -586,7 +586,7 @@ class ProjectManager(QtCore.QObject):
         try:
             self.app.plotcanvas.view.camera.rect = rect
         except Exception as err:
-            self.app.log.error("ProjectManager._set_view_rect() --> %s" % str(err))
+            self.app.log.exception("ProjectManager._set_view_rect() --> %s" % str(err))
 
     # ------------------------------------------------------------------------------------------------------------
     # Dialogs. Each dialog is 1 method so a test can replace it.

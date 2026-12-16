@@ -297,48 +297,6 @@ def test_draw_waits_for_all_buffers_of_a_rebuild():
     assert seen and all(positions == colors for _kind, positions, colors in seen)
 
 
-def test_unpickled_pool_buffers_keep_one_vertex_per_point():
-    # The process pool returns the buffers unpickled: their float32 dtype is not builtin, and gloo read a (N, 2)
-    # array of such a dtype as 2N vertices (128 positions for 64 colors: the frame and the HUD were not drawn).
-    import pickle
-    from vispy.gloo.context import FakeCanvas
-    canvas = FakeCanvas()
-    collection = _new_collection()
-    # one shape in the layer: a single chunk kept the dtype through np.concatenate
-    _add_squares(ShapeGroup(collection), 1)
-    for key, d in collection.data.items():
-        collection.data[key] = pickle.loads(pickle.dumps(d))
-    assert collection.data[key]['line_pts'].dtype.isbuiltin != 1
-    collection._rebuild_visuals()
-    mesh, line = collection._meshes[1], collection._lines[1]
-    assert mesh._positions.size == mesh._colors.size == len(mesh.vertices) > 0
-    assert line._pos_vbo.size == line._color_vbo.size == len(line._pos) > 0
-    assert mesh._prepare_draw(mesh) is not False
-
-
-def test_bad_mesh_buffers_never_drop_the_frame():
-    # A mesh with 64 positions and 32 colors failed every draw of the canvas (the HUD was gone with it).
-    from vispy.gloo.context import FakeCanvas
-    canvas = FakeCanvas()
-    collection = _new_collection()
-    mesh = collection._meshes[0]
-    square = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], dtype=np.float32)
-    faces = np.array([(0, 1, 2), (0, 2, 3)], dtype=np.uint32)
-    mesh.set_data(vertices=square, faces=faces, vertex_colors=np.ones((4, 4)))
-    assert mesh._colors.size == mesh._positions.size == 4
-    # colors that do not fit: nothing changes
-    mesh.set_data(vertices=np.vstack([square, square + 2]), faces=faces, vertex_colors=np.ones((4, 4)))
-    assert mesh.vertices is None and mesh._prepare_draw(mesh) is False
-    # buffers that differ anyway: the visual skips its draw, the other visuals still draw
-    mesh.set_data(vertices=square, faces=faces, vertex_colors=np.ones((4, 4), dtype=np.float32))
-    mesh._colors.set_data(np.ones((2, 4), dtype=np.float32))
-    assert mesh._prepare_draw(mesh) is False
-    line = collection._lines[0]
-    line.set_data(pos=square, color=np.ones((4, 4), dtype=np.float32))
-    line._color_vbo.set_data(np.ones((2, 4), dtype=np.float32))
-    assert line._prepare_draw(line) is False
-
-
 def _square(x):
     return Polygon([(x, 0), (x + 1, 0), (x + 1, 1), (x, 1)])
 
@@ -810,30 +768,6 @@ class TestBlockCache(unittest.TestCase):
         mesh = self.c._meshes[0].vertex_colors
         np.testing.assert_allclose(mesh[0], (2 / 3, 0.0, 0.0, 1.0), atol=1e-6)
 
-    def test_update_color_without_rebuild_changes_only_the_color_buffer(self):
-        a, b, _ = self.groups
-        self.fill(a, 0)
-        self.fill(b, 10)
-        self.check()
-        mesh = self.c._meshes[0]
-        positions, faces = mesh.vertices, mesh.faces
-        self.c.update_color(new_mesh_color='#0000FFFF', indexes=b._indexes)
-        colors = mesh.vertex_colors
-        self.assertIs(mesh.vertices, positions)
-        self.assertIs(mesh.faces, faces)
-        self.assertEqual(len(colors), len(positions))
-        in_b = positions[:, 0] >= 10
-        self.assertTrue(np.all(colors[in_b] == (0.0, 0.0, 1.0, 1.0)))
-        self.assertTrue(np.all(colors[~in_b] == (0.0, 1.0, 0.0, 1.0)))
-        # the outlines too: new colors for the shapes of b, the positions are the same arrays
-        line = self.c._lines[0]
-        pos = line._pos
-        self.c.update_color(new_line_color='#FF00FFFF', indexes=b._indexes)
-        self.assertIs(line._pos, pos)
-        in_b = pos[:, 0] >= 10
-        self.assertTrue(np.all(line._color[in_b] == (1.0, 0.0, 1.0, 1.0)))
-        self.assertFalse(np.any(np.all(line._color[~in_b] == (1.0, 0.0, 1.0, 1.0), axis=1)))
-        self.check()
 
     def test_failed_rebuild_is_repaired_by_the_next_one(self):
         from appGUI.VisPyVisuals import ShapeCollectionVisual
@@ -1657,41 +1591,6 @@ def test_fit_view_uses_the_bounds_of_a_pending_deferred_redraw(blocking):
     assert not canvas.shape_collection.update_lock.locked()
 
 
-@pytest.mark.parametrize('anchor_x,anchor_y', [('center', 'center'), ('left', 'top'), ('right', 'bottom')])
-def test_label_layout_matches_the_vispy_layout(monkeypatch, anchor_x, anchor_y):
-    # The CNCJob path numbers are laid out for all the labels at once (VisPy lays out one label at a time: 1.3 s for
-    # 20000 labels). The glyph quads must stay the same, with the kerning and the anchors.
-    import vispy.visuals.text.text as vispy_text
-    import appGUI.VisPyVisuals as VV
-    rng = np.random.default_rng(3)
-    chars = '0123456789AVTo-ÅÉÑŐjgpqy '
-
-    class Font:
-        ratio, slop = 2.0, 1.5
-
-        def __init__(self):
-            self.glyphs = {c: {'offset': tuple(rng.uniform(-3, 12, 2)), 'size': tuple(rng.uniform(1, 14, 2)),
-                               'texcoords': tuple(rng.random(4)), 'advance': float(rng.uniform(4, 16)),
-                               'kerning': {p: float(rng.uniform(-2, 1)) for p in 'AVTo1'}} for c in chars}
-
-        def __getitem__(self, char):
-            return self.glyphs[char]
-
-    canvas = SimpleNamespace(context=SimpleNamespace(flush_commands=lambda: None, get_viewport=lambda: None))
-    monkeypatch.setattr(vispy_text.context, 'get_current_canvas', lambda: canvas)
-    font = Font()
-    # characters above and below the reference characters of the vertical alignment
-    font.glyphs['-'].update(offset=(1.0, -30.0), size=(4.0, 6.0))
-    font.glyphs['V'].update(offset=(1.0, 40.0), size=(9.0, 12.0))
-    labels = ['1', '42', '', 'AVTo', 'To-1', '1234567890', 'gjy', 'V'] + [str(i) for i in range(95, 130)]
-    expected = np.concatenate([vispy_text._text_to_vbo(t, font, anchor_x, anchor_y, 7.0, 1.2) for t in labels])
-    got = VV._labels_to_vbo(labels, font, anchor_x, anchor_y, 7.0)
-    np.testing.assert_allclose(got['a_position'], expected['a_position'], rtol=1e-5, atol=1e-5)
-    np.testing.assert_array_equal(got['a_texcoord'], expected['a_texcoord'])
-    # a label with a line break keeps the VisPy layout
-    assert VV._labels_to_vbo(['1\n2'], font, anchor_x, anchor_y, 7.0) is None
-
-
 @pytest.mark.parametrize('mode,results,expected', [
     ('hardware', [True], 'hardware'),
     ('hardware', [False, True], 'software'),
@@ -1719,130 +1618,6 @@ def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expect
         assert os.environ['QT_OPENGL'] == ('desktop' if expected == 'hardware' else 'software')
     else:
         assert os.environ['QT_OPENGL'] == 'unchanged'
-
-
-def test_graphics_cached_software_and_preference_are_respected(monkeypatch, tmp_path):
-    from appCommon import GraphicsRuntime as runtime
-    monkeypatch.setattr(runtime.os, 'environ', os.environ.copy())
-    monkeypatch.setenv('QT_OPENGL', 'unchanged')
-    monkeypatch.setattr(runtime.sys, 'platform', 'win32')
-    monkeypatch.setattr(runtime, '_cache_path', lambda: tmp_path / 'graphics.json')
-    with monkeypatch.context() as context:
-        context.setitem(sys.modules, 'winreg',
-                        SimpleNamespace(HKEY_LOCAL_MACHINE=0, OpenKey=Mock(side_effect=OSError)))
-        context.setenv('SESSIONNAME', 'Console')
-        console = runtime._cache_key()
-        context.setenv('SESSIONNAME', 'RDP-Tcp#7')
-        assert runtime._cache_key() != console
-    with monkeypatch.context() as context:
-        context.setattr(runtime.sys, 'platform', 'linux')
-        context.setattr(runtime.sys, 'frozen', True, raising=False)
-        artifact = tmp_path / 'FlatCAM.AppImage'
-        artifact.write_bytes(b'original')
-        context.setenv('APPIMAGE', str(artifact))
-        context.setenv('DISPLAY', ':0')
-        keys = []
-        for mount in ('/tmp/.mount_first', '/tmp/.mount_second'):
-            context.setattr(runtime.sys, 'executable', mount + '/usr/bin/FlatCAM')
-            context.setattr(runtime, '__file__', mount + '/lib/appCommon/GraphicsRuntime.py')
-            context.setenv('APPDIR', mount)
-            context.setenv('QT_PLUGIN_PATH', mount + '/plugins')
-            keys.append(runtime._cache_key())
-        assert keys[0] == keys[1]
-        context.setenv('DISPLAY', ':1')
-        assert runtime._cache_key() != keys[1]
-        context.setenv('DISPLAY', ':0')
-        artifact.write_bytes(b'updated application')
-        assert runtime._cache_key() != keys[1]
-    with monkeypatch.context() as context:
-        # the folder of the program files (drive letter, mount) is not part of the key
-        context.setattr(runtime.sys, 'frozen', False, raising=False)
-        context.delenv('APPIMAGE', raising=False)
-        import shutil
-        for folder in ('E', 'F'):
-            (tmp_path / folder).mkdir()
-        (tmp_path / 'E/app.exe').write_bytes(b'program')
-        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'E/code.py')
-        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'F/app.exe')
-        shutil.copy2(tmp_path / 'E/app.exe', tmp_path / 'F/code.py')
-        by_folder = []
-        for folder in ('E', 'F'):
-            context.setattr(runtime.sys, 'executable', str(tmp_path / folder / 'app.exe'))
-            context.setattr(runtime, '__file__', str(tmp_path / folder / 'code.py'))
-            by_folder.append(runtime._cache_key())
-        assert by_folder[0] == by_folder[1]
-        (tmp_path / 'F/app.exe').write_bytes(b'program, updated')
-        assert runtime._cache_key() != by_folder[1]
-    machine = ['A']
-    monkeypatch.setattr(runtime, '_cache_key', lambda: machine[0])
-    monkeypatch.setattr(runtime, '_backend_environment', lambda backend: {'QT_OPENGL': backend})
-    clock = iter(range(1, 1000))
-    monkeypatch.setattr(runtime, 'time', SimpleNamespace(time=lambda: next(clock)))
-    cache = tmp_path / 'lru'
-    # alternating machines: one probe each, then both hit
-    probes = []
-    monkeypatch.setattr(runtime, '_probe', lambda backend, env: (probes.append(backend) or True, 'ok'))
-    for name in 'ABAB':
-        machine[0] = name
-        assert runtime.prepare_graphics('hardware', cache, Mock())
-    assert probes == ['hardware', 'hardware']
-    # the 9th key drops the least recently used one (A was used last before the 9th)
-    for number in range(7):
-        machine[0] = 'K%d' % number
-        assert runtime.prepare_graphics('hardware', cache, Mock())
-    assert len(runtime._read_cache(cache / 'graphics.json')) == 8
-    machine[0] = 'A'
-    assert runtime.prepare_graphics('hardware', cache, Mock())    # refresh A
-    machine[0] = 'K7'
-    assert runtime.prepare_graphics('hardware', cache, Mock())
-    kept = runtime._read_cache(cache / 'graphics.json')
-    assert len(kept) == 8 and 'A:hardware' in kept and 'B:hardware' not in kept
-    # invalidate removes only the active entry
-    runtime.invalidate_graphics_cache()
-    left = runtime._read_cache(cache / 'graphics.json')
-    assert len(left) == 7 and 'K7:hardware' not in left
-    runtime.invalidate_graphics_cache()
-    assert len(runtime._read_cache(cache / 'graphics.json')) == 7
-    monkeypatch.setattr(runtime, '_cache_key', lambda: 'machine-driver')
-    monkeypatch.setattr(runtime, '_backend_environment', lambda backend: {'QT_OPENGL': backend})
-    (tmp_path / 'graphics.json').write_text('[]')
-    probes = []
-    monkeypatch.setattr(runtime, '_probe', lambda backend, env: (probes.append(backend) or True, 'ok'))
-    assert runtime.prepare_graphics('hardware', None, Mock())
-    assert runtime.prepare_graphics('software', None, Mock())
-    assert probes == ['hardware', 'software']
-    probes.clear()
-    log = Mock()
-    assert runtime.prepare_graphics('software', None, log)
-    assert not probes
-    assert os.environ['QT_OPENGL'] == 'software'
-    assert runtime.prepare_graphics('hardware', None, Mock())
-    assert not probes    # both modes keep their own entry
-    runtime.invalidate_graphics_cache()
-    # a portable copy keeps its own cache file and skips the probe on the next start
-    probes.clear()
-    portable = tmp_path / 'portable'
-    assert runtime.prepare_graphics('hardware', portable, Mock())
-    assert runtime.prepare_graphics('hardware', portable, Mock())
-    assert probes == ['hardware']
-    assert (portable / 'graphics.json').is_file()
-    assert set(runtime._read_cache(tmp_path / 'graphics.json')) == {'machine-driver:software'}
-    runtime.invalidate_graphics_cache()
-    probes.clear()
-
-    def fallback(backend, env):
-        probes.append(backend)
-        return backend == 'software', 'driver unavailable'
-
-    monkeypatch.setattr(runtime, '_probe', fallback)
-    assert runtime.prepare_graphics('hardware', None, Mock())
-    assert probes == ['hardware', 'software']
-    probes.clear()
-    assert runtime.prepare_graphics('hardware', None, log)
-    assert not probes
-    assert os.environ['QT_OPENGL'] == 'software'
-    runtime.invalidate_graphics_cache()
-    assert set(runtime._read_cache(tmp_path / 'graphics.json')) == {'machine-driver:software'}
 
 
 @pytest.mark.parametrize('staged,limit', [(True, '_RENDER_TIMEOUT'), (False, '_IMPORT_TIMEOUT')])

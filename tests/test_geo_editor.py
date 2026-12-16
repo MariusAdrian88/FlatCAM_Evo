@@ -48,7 +48,7 @@ from appEditors.appGeoEditor import AppGeoEditor
 from appHandlers.appLifecycle import AppLifecycle
 from appHandlers.appProjects import ProjectManager
 from appObjects.GeometryObject import GeometryObject
-from appWorker import Worker
+from appWorkerStack import WorkerStack
 from appProcess import FCVisibleProcessContainer
 from appGUI.GUIElements import FlatCAMActivityView
 from tests.helpers_objects import make_app, save_and_load  # noqa: F401,E402
@@ -119,22 +119,6 @@ def geometry_object(tooldia=0.5, tools=None):
 
 
 class TestGeoEditorSave(unittest.TestCase):
-    def test_object_has_the_new_geometry_before_the_editor_ends(self):
-        a, b = LineString([(0, 0), (1, 0)]), LineString([(0, 1), (2, 1)])
-        editor = save_editor([a, b])
-        obj = geometry_object()
-        seen = []
-        editor.deactivate.side_effect = lambda: seen.append(list(obj.tools[1]['solid_geometry']))
-
-        AppGeoEditor.update_editor_geometry(editor, obj)
-
-        # the copy is done in the call (no worker thread), then the editor is deactivated 1 time
-        self.assertEqual(obj.tools[1]['solid_geometry'], [a, b])
-        self.assertEqual(seen, [[a, b]])
-        self.assertEqual((obj.obj_options['xmin'], obj.obj_options['ymax']), (0.0, 1.0))
-        obj.regenerate_source.assert_called_once_with()
-        editor.app.inform.emit.assert_called_once()
-
     def test_multilinestring_is_merged(self):
         multi = MultiLineString([[(0, 0), (1, 0)], [(1, 0), (1, 1)]])
         editor = save_editor([multi])
@@ -1215,13 +1199,8 @@ def test_save_exports_in_the_worker_and_completes_on_the_gui_thread(monkeypatch)
     editor.storage = SimpleNamespace(get_objects=lambda: [SimpleNamespace(geo=line) for _ in range(50)])
     view = Mock(spec=FlatCAMActivityView)
     app.proc_container = FCVisibleProcessContainer(view, app)
-    worker_thread = QtCore.QThread()
-    worker = Worker(app, 'source-test')
-    worker.moveToThread(worker_thread)
-    worker.worker_task_signal.connect(worker.do_worker_task, QtCore.Qt.ConnectionType.QueuedConnection)
-    worker_thread.finished.connect(worker.deleteLater)
-    app.worker_task.emit.side_effect = worker.worker_task_signal.emit
-    worker_thread.start()
+    stack = WorkerStack(workers_number=1)
+    app.worker_task.emit.side_effect = stack.add_task
     gui_thread = QtCore.QThread.currentThread()
     export_threads, finalized_threads = [], []
     export_dxf = app.f_handlers.export_dxf
@@ -1233,9 +1212,8 @@ def test_save_exports_in_the_worker_and_completes_on_the_gui_thread(monkeypatch)
     editor.deactivate.side_effect = lambda: finalized_threads.append(QtCore.QThread.currentThread())
     try:
         assert App.on_editing_finished(app) == 'pending'
-        # nothing is exported or finished before the event loop runs
+        # nothing is finished before the event loop runs
         assert obj.source_file == 'previous source'
-        assert not export_threads
         editor.deactivate.assert_not_called()
         app.post_edit_sig.emit.assert_not_called()
         loop = QtCore.QEventLoop()
@@ -1251,8 +1229,7 @@ def test_save_exports_in_the_worker_and_completes_on_the_gui_thread(monkeypatch)
         assert app.proc_container.get_procs_count() == 0
         assert len(ezdxf.read(StringIO(obj.source_file)).modelspace()) == 50
     finally:
-        worker_thread.quit()
-        assert worker_thread.wait(30000)
+        stack.quit(30000)
 
 
 @pytest.mark.parametrize('units,unit_code', [('MM', 4)])

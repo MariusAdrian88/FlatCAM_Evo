@@ -837,7 +837,7 @@ class AppUIActions(QtCore.QObject):
             self.ui.plot_tab_area.addTab(self.app.tools_db_tab, _("Tools Database"))
             self.app.tools_db_tab.setObjectName("database_tab")
         except Exception as e:
-            self.log.error("App.on_tools_database() --> %s" % str(e))
+            self.log.exception("App.on_tools_database() --> %s" % str(e))
             return 'fail'
 
         # delete the absolute and relative position and messages in the infobar
@@ -905,7 +905,7 @@ class AppUIActions(QtCore.QObject):
             self.ui.plot_tab_area.addTab(self.app.area_3d_tab, _("Plot 3D"))
             self.app.area_3d_tab.setObjectName("3D_area_tab")
         except Exception as e:
-            self.log.error("App.on_3d_area() --> %s" % str(e))
+            self.log.exception("App.on_3d_area() --> %s" % str(e))
             return
 
         plot_container_3d = QtWidgets.QVBoxLayout()

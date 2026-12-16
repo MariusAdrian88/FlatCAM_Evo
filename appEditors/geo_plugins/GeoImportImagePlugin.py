@@ -145,7 +145,7 @@ class GeoImportImageTool(ImageImportMixin, AppToolEditor):
             except ImportError as err:
                 signal.emit(token, None, str(err))
             except Exception as err:
-                self.app.log.error("GeoImportImageTool.on_image_import_action() -> %s" % str(err))
+                self.app.log.exception("GeoImportImageTool.on_image_import_action() -> %s" % str(err))
                 signal.emit(token, None, str(err))
 
         self.app.worker_task.emit({'fcn': job, 'params': []})

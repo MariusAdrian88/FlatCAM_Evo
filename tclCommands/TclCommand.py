@@ -6,6 +6,7 @@ import ast
 
 import abc
 import contextlib
+from appWorkerStack import background_timeout_ms
 import collections
 from PyQt6 import QtCore
 
@@ -231,7 +232,7 @@ class TclCommand(object):
 
         # timeout is unique for signaled commands (this is not best oop practice, but much easier for now)
         if isinstance(self, TclCommandSignaled):
-            help_string.append("\t[-timeout <int>: Max wait for job timeout before error.]")
+            help_string.append("\t[-timeout <int>: Max wait for job timeout before error, in milliseconds. 0 = no limit.]")
 
         for example in self.help['examples']:
             help_string.append(get_decorated_example(example))
@@ -320,8 +321,8 @@ class TclCommand(object):
                     named_args[key] = arg_type(options[key])
                     if arg_type is float and not math.isfinite(named_args[key]):
                         raise ValueError('Expected a finite number')
-                if key == 'timeout' and not 0 < named_args[key] <= 2147483647:
-                    raise ValueError('Timeout must be between 1 and 2147483647 milliseconds')
+                if key == 'timeout' and not 0 <= named_args[key] <= 2147483647:
+                    raise ValueError('Timeout must be between 0 and 2147483647 milliseconds')
             except Exception as e:
                 self.raise_tcl_error("Cannot cast argument '-%s' to type '%s' with exception '%s'."
                                      % (key, arg_type, str(e)))
@@ -463,6 +464,43 @@ class TclCommandSignaled(TclCommand):
         return "Not Implemented Error -> Incorrect call."
 
     output = None
+    passes_timeout = False      # True: execute() gets the -timeout of its call as args['timeout'] (None: not given)
+    runs_in_worker = True       # False: execute() runs on the Tcl/GUI thread and waits through Qt events
+
+    def _report_late_failure(self, handle):
+        """
+        The call timed out: when its task fails later, tell the user once (the GUI message of a worker failure
+        and the traceback in the log). A task that ended in time is reported by display_tcl_error instead.
+        """
+        stack = self.app.workers
+        state = {'reported': False}
+
+        def report(ended):
+            if ended is not handle:
+                return
+            # Both the task_finished listener and the immediate call run on the Tcl/GUI thread: one of them reports.
+            if state['reported']:
+                return
+            state['reported'] = True
+            try:
+                stack.task_finished.disconnect(report)
+            except TypeError:
+                pass    # already disconnected
+            error = handle.exception()
+            if error is None:
+                return
+            if handle.exc_info is not None:
+                self.log.error("TCL command '%s' failed after its timeout." % str(self),
+                               exc_info=handle.exc_info)
+            try:
+                error.flatcam_task = handle.name
+            except Exception:
+                pass    # read-only exception object: the message then has no task name
+            stack.thread_exception.emit(error)
+
+        stack.task_finished.connect(report)
+        if handle.done():
+            report(handle)      # ended while the wait ended: its task_finished may be gone already
 
     def execute_wrapper(self, *args):
         """
@@ -474,72 +512,69 @@ class TclCommandSignaled(TclCommand):
         :return: None, output text or exception
         """
 
-        # Each invocation owns its result and completion token, including work that outlives a timeout.
-        state = {'output': None, 'error': None, 'error_info': None, 'finished': False}
+        # Each invocation owns its task handle, also when the work outlives a timeout.
         self.output = self.error = self.error_info = None
         try:
             with self._history_suspended():
                 self.log.debug("TCL command '%s' executed." % str(type(self).__name__))
                 self.original_args = args
                 args, unnamed_args = self.check_args(args)
-                passed_timeout = args.pop('timeout', self._app_option('global_background_timeout'))
-                if passed_timeout is not None:
-                    passed_timeout = int(passed_timeout)
-                    if not 0 < passed_timeout <= 2147483647:
-                        self.raise_tcl_error('Timeout must be between 1 and 2147483647 milliseconds')
+                given_timeout = args.pop('timeout', None)
+                if self.passes_timeout:
+                    args['timeout'] = given_timeout     # bound to this call: open_project uses it for its inner wait
+                if not self.runs_in_worker:
+                    self.app.shell.open_processing(self.get_current_command())
+                    before = self._collection_objects()
+                    try:
+                        self.output = self.check_result(self.execute(args, unnamed_args))
+                    except Exception as error:
+                        self.error = error
+                        self.error_info = sys.exc_info()
+                        raise
+                    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.MetaCall.value)
+                    if not self.returns_value:
+                        self.output = self._report_new_objects(self.output, before)
+                    return self.output
+                if given_timeout is None:
+                    pref_timeout = self._app_option('global_background_timeout')
+                    try:
+                        passed_timeout = background_timeout_ms(pref_timeout)
+                    except (ValueError, TypeError):
+                        self.log.warning("Invalid global_background_timeout %r: using 600000 ms." % (pref_timeout,))
+                        passed_timeout = 600000
+                else:
+                    try:
+                        passed_timeout = background_timeout_ms(given_timeout)
+                    except ValueError as bad:
+                        self.raise_tcl_error(str(bad))
 
                 # set detail for processing, it will be there until next open or close
                 self.app.shell.open_processing(self.get_current_command())
                 before = self._collection_objects()
 
-                loop = QtCore.QEventLoop()
-                timer = QtCore.QTimer()
-                timer.setSingleShot(True)
-                timer.timeout.connect(loop.quit)
-
-                def handle_finished(invocation):
-                    if invocation is state:
-                        loop.quit()
-
-                def execute_call():
-                    try:
-                        state['output'] = self.check_result(self.execute(args, unnamed_args))
-                    except Exception as error:
-                        state['error'] = error
-                        state['error_info'] = sys.exc_info()
-                    finally:
-                        state['finished'] = True
-                        self.app.shell_command_finished.emit(state)
-
-                self.app.shell_command_finished.connect(handle_finished)
-                try:
-                    if passed_timeout is not None:
-                        timer.start(passed_timeout)
-                    self.app.worker_task.emit({'fcn': execute_call, 'params': []})
-                    if not state['finished']:
-                        loop.exec()
-                    if not state['finished']:
-                        pending = getattr(self.app, 'script_pending_work', None)
-                        if pending is None:
-                            pending = self.app.script_pending_work = []
-                        pending.append(state)
-                        self.raise_tcl_error('Operation timed out. Queued or running work has not been cancelled. '
-                                             'Consider increasing -timeout <milliseconds>.')
-                    self.error_info = state['error_info']
-                    self.error = state['error']
-                    if self.error is not None:
-                        raise self.error
-                    # objects made in the worker join the collection by a queued signal, sent before the finished
-                    # one; the state can be set before the loop ran, so deliver the queued calls now
-                    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.MetaCall.value)
-                    self.output = state['output']
-                    if not self.returns_value:
-                        self.output = self._report_new_objects(self.output, before)
-                    return self.output
-                finally:
-                    timer.stop()
-                    self.app.shell_command_finished.disconnect(handle_finished)
-                    timer.timeout.disconnect(loop.quit)
+                # report=False: the failure goes to the Tcl shell below, not to the GUI as a second message
+                handle = self.app.workers.submit(lambda: self.check_result(self.execute(args, unnamed_args)),
+                                                 report=False)
+                # None: no limit
+                if not handle.wait(passed_timeout):
+                    self._report_late_failure(handle)
+                    pending = getattr(self.app, 'script_pending_work', None)
+                    if pending is None:
+                        pending = self.app.script_pending_work = []
+                    pending.append(handle)
+                    self.raise_tcl_error('Operation timed out. Queued or running work has not been cancelled. '
+                                         'Consider increasing -timeout <milliseconds>.')
+                self.error = handle.exception()
+                if self.error is not None:
+                    self.error_info = handle.exc_info
+                    raise self.error
+                # objects made in the worker join the collection by a queued signal, sent before the finished
+                # one; the task can end before the loop ran, so deliver the queued calls now
+                QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.MetaCall.value)
+                self.output = handle.result()
+                if not self.returns_value:
+                    self.output = self._report_new_objects(self.output, before)
+                return self.output
 
         except Exception as unknown:
             # if error happens inside thread execution, then pass correct error_info to display

@@ -885,7 +885,7 @@ class ToolMilling(Geometry, AppTool):
                     self.ui.object_combo.setCurrentIndex(0)
 
         except Exception as err:
-            self.app.log.error("ToolMilling.set_tool_ui() --> %s" % str(err))
+            self.app.log.exception("ToolMilling.set_tool_ui() --> %s" % str(err))
 
         # reset the Geometry preprocessor combo
         self.fill_pp_combo()
@@ -1110,7 +1110,7 @@ class ToolMilling(Geometry, AppTool):
                 new_tools[new_uid] = deepcopy_keep_geometry(self.target_obj.tools[current_uid])
                 new_uid += 1
         except Exception as err:
-            self.app.log.error("ToolMilling.on_geo_rebuild_ui() -> %s" % str(err))
+            self.app.log.exception("ToolMilling.on_geo_rebuild_ui() -> %s" % str(err))
             return
 
         self.target_obj.tools = new_tools
@@ -1129,7 +1129,7 @@ class ToolMilling(Geometry, AppTool):
             self.target_obj = self.app.collection.get_by_name(self.obj_name)
         except Exception as err:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), str(self.obj_name)))
-            self.app.log.error("ToolMilling.build_ui() getting the object --> %s" % str(err))
+            self.app.log.exception("ToolMilling.build_ui() getting the object --> %s" % str(err))
             self.ui_disconnect()
             self.ui_connect()
             return
@@ -1142,7 +1142,7 @@ class ToolMilling(Geometry, AppTool):
                 self.build_ui_exc()
         except Exception as err:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Could not build the Plugin UI"))
-            self.app.log.error("ToolMilling.build_ui() building the UI --> %s" % str(err))
+            self.app.log.exception("ToolMilling.build_ui() building the UI --> %s" % str(err))
             self.ui_connect()
             return
 
@@ -2196,7 +2196,7 @@ class ToolMilling(Geometry, AppTool):
                 self._update_level_visibility(self.ui.level.isChecked())
                 self.on_pp_changed()      # last: a laser preprocessor hides the fields that the level just showed
             except Exception as err:
-                self.app.log.error("ToolMilling.to_form() updating the dependent fields --> %s" % str(err))
+                self.app.log.exception("ToolMilling.to_form() updating the dependent fields --> %s" % str(err))
         finally:
             self.ui_connect()
 
@@ -2904,7 +2904,7 @@ class ToolMilling(Geometry, AppTool):
                     max_uid += 1
                     self.target_obj.tools[max_uid] = temp_tools[tooluid]
             except Exception as e:
-                self.app.log.error("on_tool_copy() --> " + str(e))
+                self.app.log.exception("on_tool_copy() --> " + str(e))
 
         # we do this HACK to make sure the tools attribute to be serialized is updated in the self.ser_attrs list
         try:
@@ -3474,7 +3474,7 @@ class ToolMilling(Geometry, AppTool):
             xmax = geo_obj.obj_options['xmax']
             ymax = geo_obj.obj_options['ymax']
         except Exception as e:
-            self.app.log.error("FlatCAMObj.GeometryObject.mtool_gen_cncjob() --> %s\n" % str(e))
+            self.app.log.exception("FlatCAMObj.GeometryObject.mtool_gen_cncjob() --> %s\n" % str(e))
 
             msg = '[ERROR] %s' % _("An internal error has occurred. See shell.\n")
             msg += '%s' % str(e)

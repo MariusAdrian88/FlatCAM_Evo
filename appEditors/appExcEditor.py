@@ -4669,7 +4669,7 @@ class AppExcEditor(QtCore.QObject):
             for obj in self.storage_dict[selected_dia].get_objects():
                 self.selected.append(obj)
         except Exception as e:
-            self.app.log.error(str(e))
+            self.app.log.exception(str(e))
 
         self.replot()
 

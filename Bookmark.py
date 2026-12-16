@@ -324,7 +324,7 @@ class BookmarkManager(QtWidgets.QWidget):
             except Exception:
                 e = sys.exc_info()[0]
                 self.app.log.error("Could not load the file.")
-                self.app.log.error(str(e))
+                self.app.log.exception(str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Could not load the file."))
                 return
 

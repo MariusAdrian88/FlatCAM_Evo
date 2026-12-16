@@ -1,5 +1,6 @@
 """Headless regressions for Tcl validation and command completion contracts."""
 import collections
+import threading
 import time
 import tkinter
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ import pytest
 from PyQt6 import QtCore, QtWidgets
 
 from appPlugins.ToolShell import FCShell
+from appWorkerStack import TaskHandle, WorkerStack
 from tclCommands.TclCommand import TclCommand, TclCommandSignaled
 from tclCommands.TclCommandAddAperture import TclCommandAddAperture
 from tclCommands.TclCommandSetSys import TclCommandSetSys
@@ -21,7 +23,6 @@ from tclCommands.TclCommandQuit import TclCommandQuit
 
 
 class Signals(QtCore.QObject):
-    shell_command_finished = QtCore.pyqtSignal(object)
     thread_exception = QtCore.pyqtSignal(object)
     worker_task = QtCore.pyqtSignal(object)
 
@@ -41,6 +42,12 @@ def new_tcl(attempts=5):
 # every stub app stays alive until the end: app and app.shell are a reference cycle, and a garbage collection of an
 # old Signals while a new one is in use gives "wrapped C/C++ object of type Signals has been deleted" under xdist
 KEEP_ALIVE = []
+
+
+def start_workers(app, count=1):
+    """A real WorkerStack on the stub app (the signaled commands submit their work to it); the test quits it."""
+    app.workers = WorkerStack(workers_number=count)
+    return app.workers
 
 
 def make_app():
@@ -121,29 +128,100 @@ def qt_app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
-def test_script_timeout_blocks_new_execution_until_late_work_finishes(qt_app):
+def test_signaled_command_timeout_keeps_pending_handle(qt_app):
     from appMain import App
+    from appHandlers.appIO import appIO
+    release = threading.Event()
+
+    class Blocking(BackgroundCommand):
+        def execute(self, args, unnamed_args):
+            release.wait(10)
+            return 'late'
+
     app = make_app()
+    stack = start_workers(app)
     app.ui = SimpleNamespace(shell_dock=Mock())
     app.inform = Mock()
     app.shell.close_processing = Mock()
     app.shell.append_output = Mock()
     app.shell.append_error = Mock()
-    command = BackgroundCommand(app)
-    pending = []
-    app.worker_task.connect(pending.append)
-    app.shell.tcl.createcommand('background', command.execute_wrapper)
-    assert App.script_processing(app, 'background -timeout 1') == 'fail'
-    assert app.script_state == 'timed_out_work'
-    from appHandlers.appIO import appIO
-    io = SimpleNamespace(app=app, log=app.log, inform=app.inform)
-    assert appIO.on_file_new_project(io) == 'fail'
-    assert App.install_tools(app, init_tcl=True) == 'fail'
-    assert App.script_processing(app, 'set changed 1') == 'fail'
-    assert app.shell.tcl.eval('info exists changed') == '0'
-    pending[0]['fcn'](*pending[0]['params'])
-    assert App.script_processing(app, 'set changed 1') == '1'
-    assert app.script_state == 'completed'
+    app.shell.tcl.createcommand('background', Blocking(app).execute_wrapper)
+    try:
+        assert App.script_processing(app, 'background -timeout 50') == 'fail'
+        assert app.script_state == 'timed_out_work'
+        handle = app.script_pending_work[-1]
+        assert isinstance(handle, TaskHandle) and handle.done() is False
+        io = SimpleNamespace(app=app, log=app.log, inform=app.inform)
+        assert appIO.on_file_new_project(io) == 'fail'
+        assert App.install_tools(app, init_tcl=True) == 'fail'
+        assert App.script_processing(app, 'set changed 1') == 'fail'
+        assert app.shell.tcl.eval('info exists changed') == '0'
+        release.set()
+        assert handle.wait(5000)
+        assert App.script_processing(app, 'set changed 1') == '1'
+        assert app.script_state == 'completed'
+
+        # -timeout 0 and global_background_timeout 0 (set_sys) mean no limit: the call waits until the task ends
+        class Slow(BackgroundCommand):
+            def execute(self, args, unnamed_args):
+                time.sleep(0.3)
+                return 'slow value'
+
+        app.shell.tcl.createcommand('slow', Slow(app).execute_wrapper)
+        pending_before = list(app.script_pending_work)
+        assert app.shell.tcl.eval('slow -timeout 0') == 'slow value'
+        app.options['global_background_timeout'] = 0
+        assert app.shell.tcl.eval('slow') == 'slow value'
+        assert app.script_pending_work == pending_before
+        for bad in ('-1', '2147483648'):
+            assert app.shell.tcl.eval('catch {slow -timeout %s} message' % bad) == '1'
+            assert 'Timeout must be between 0 and 2147483647 milliseconds' in app.shell.tcl.eval('set message')
+
+        # a task that fails after its call timed out: the user gets one GUI message, as for a worker failure
+        from tclCommands.TclCommandOpenProject import TclCommandOpenProject
+        app.options['global_background_timeout'] = 5000
+        stack.thread_exception.connect(lambda error: App.on_thread_exception(app, error))
+        release.clear()
+
+        class Failing(BackgroundCommand):
+            def execute(self, args, unnamed_args):
+                release.wait(10)
+                raise ValueError('late boom')
+
+        app.shell.tcl.createcommand('failing', Failing(app).execute_wrapper)
+        app.inform.reset_mock()
+        assert app.shell.tcl.eval('catch {failing -timeout 50} message') == '1'
+        late = app.script_pending_work[-1]
+        release.set()
+        assert late.wait(5000)
+        QtCore.QCoreApplication.processEvents()
+        told = [c for c in app.inform.emit.call_args_list if 'late boom' in str(c)]
+        assert len(told) == 1 and 'The task failed' in str(told[0])
+        app.script_pending_work[:] = []
+
+        # open_project -timeout 0 waits for the project longer than the global timeout
+        class FakeSignal:
+            def __init__(self):
+                self.slots = []
+
+            def connect(self, slot, *_):
+                self.slots.append(slot)
+
+            def disconnect(self, slot):
+                self.slots.remove(slot)
+
+        loaded = FakeSignal()
+        app.f_handlers = SimpleNamespace(
+            project_load_done=loaded,
+            open_project=lambda filename, **kw: threading.Timer(
+                0.5, lambda: [s(True, 'a.FlatPrj', []) for s in list(loaded.slots)]).start() or True)
+        app.options['global_background_timeout'] = 100
+        app.shell.tcl.createcommand('open_project', TclCommandOpenProject(app).execute_wrapper)
+        app.shell.tcl.eval('open_project a.FlatPrj -timeout 0')
+        assert app.shell.tcl.eval('catch {open_project a.FlatPrj} message') == '1'    # the global 100 ms ends it
+    finally:
+        release.set()
+        stack.quit()
 
 
 def object_app(obj):
@@ -169,34 +247,38 @@ def test_aperture_ids_are_integer_unique_and_start_at_ten():
         command.execute({'name': 'g', 'type': 'R', 'width': 1, 'height': 0}, [])
 
 
-def test_real_worker_validation_exception_becomes_tcl_error_without_excepthook(qt_app):
+def test_signaled_command_error_has_original_traceback_and_no_gui_message(qt_app):
+    from unittest.mock import patch
+
     class FailingCommand(BackgroundCommand):
         def execute(self, args, unnamed_args):
-            self.raise_tcl_error('worker validation failed')
-
-    class Worker(QtCore.QObject):
-        @QtCore.pyqtSlot(object)
-        def run(self, task):
-            task['fcn'](*task['params'])
+            raise ValueError('boom')
 
     app = make_app()
-    thread = QtCore.QThread()
-    worker = Worker()
-    worker.moveToThread(thread)
-    thread.finished.connect(worker.deleteLater)
-    app.worker_task.connect(worker.run)
+    stack = start_workers(app)
+    app.inform = Mock()
+    reported = []
+    stack.thread_exception.connect(reported.append)
+    display = app.shell.display_tcl_error = Mock(wraps=app.shell.display_tcl_error)
     app.shell.tcl.createcommand('background', FailingCommand(app).execute_wrapper)
-    thread.start()
     try:
-        from unittest.mock import patch
         with patch('sys.excepthook') as hook:
-            assert app.shell.tcl.eval('catch {background -timeout 1000} message') == '1'
-            assert app.shell.tcl.eval('set message') == 'worker validation failed'
+            assert app.shell.tcl.eval('catch {background -timeout 5000} message') == '1'
+            assert 'boom' in app.shell.tcl.eval('set message')
             hook.assert_not_called()
-        assert app.receivers(app.shell_command_finished) == 0
+        QtCore.QCoreApplication.processEvents()
     finally:
-        thread.quit()
-        assert thread.wait(3000)
+        stack.quit()
+    error, error_info = display.call_args.args
+    assert isinstance(error, ValueError)
+    frames = []
+    tb = error_info[2]
+    while tb is not None:
+        frames.append(tb.tb_frame.f_code.co_name)
+        tb = tb.tb_next
+    assert 'execute' in frames
+    assert reported == []
+    app.inform.emit.assert_not_called()
 
 
 class FakeCollection(QtCore.QObject):
@@ -230,12 +312,6 @@ class MakeObjectsSignaled(TclCommandSignaled, MakeObjects):
         return MakeObjects.execute(self, args, unnamed_args)
 
 
-class Worker(QtCore.QObject):
-    @QtCore.pyqtSlot(object)
-    def run(self, task):
-        task['fcn'](*task['params'])
-
-
 @pytest.mark.parametrize('names,use_worker', [(['with space', 'plain'], False), (['fail'], True)])
 def test_a_command_returns_the_names_of_the_objects_it_created(qt_app, names, use_worker):
     app = make_app()
@@ -244,12 +320,7 @@ def test_a_command_returns_the_names_of_the_objects_it_created(qt_app, names, us
     app.inform = Mock()
     command = (MakeObjectsSignaled if use_worker else MakeObjects)(app)
     command.names = names
-    thread = QtCore.QThread()
-    worker = Worker()
-    if use_worker:
-        worker.moveToThread(thread)
-        app.worker_task.connect(worker.run)
-        thread.start()
+    stack = start_workers(app) if use_worker else None
     app.shell.tcl.createcommand('make', command.execute_wrapper)
     try:
         # a script chains the result: the names come back as a proper Tcl list
@@ -257,8 +328,8 @@ def test_a_command_returns_the_names_of_the_objects_it_created(qt_app, names, us
         assert length == (str(len(names)) if names else '1')  # no object: None, as before
         assert [app.shell.tcl.eval('lindex $g %d' % i) for i in range(len(names))] == names
     finally:
-        thread.quit()
-        assert thread.wait(3000)
+        if stack is not None:
+            stack.quit()
     warned = [call.args[0] for call in app.inform.emit.call_args_list]
     assert bool(warned) == (names == ['fail'])
 

@@ -90,7 +90,7 @@ class appIO(QtCore.QObject):
     # the objects of a board import exist: filename, source kind (a key of PCB_FORMATS)
     pcbdoc_outputs_ready = QtCore.pyqtSignal(str, str)
     project_load_requested = QtCore.pyqtSignal(object, bool, bool, object, bool)
-    project_load_failed = QtCore.pyqtSignal(str)
+    project_load_failed = QtCore.pyqtSignal(str, object)
     project_objects_requested = QtCore.pyqtSignal(object, str, object, bool)
     # emitted exactly once for each open_project() request: success, file name, names of the skipped objects
     project_load_done = QtCore.pyqtSignal(bool, str, list)
@@ -110,6 +110,7 @@ class appIO(QtCore.QObject):
         self.inform = self.app.inform
         # the project load that runs now (see _open_project); one at a time
         self._load = None
+        self._restore_loads = {}        # id(parsed project dict) -> load, from the parse worker to the GUI restore
         self._load_reason = ''
         self.worker_task = self.app.worker_task
         self.options = self.app.options
@@ -1921,7 +1922,7 @@ class appIO(QtCore.QObject):
         pending = getattr(self.app, 'script_pending_work', [])
         if getattr(self.app, '_script_event_pump', False) is True or \
                 (reset_tcl and getattr(self.app, 'script_state', '') == 'running') or \
-                any(not state['finished'] for state in pending):
+                any(not h.done() for h in pending):
             self.inform.emit('[ERROR_NOTCL] %s' % _("Cannot reset Tcl while a script is running."))
             return 'fail'
 
@@ -2227,7 +2228,7 @@ class appIO(QtCore.QObject):
                 if self.app.script_state != 'completed':
                     return 'fail'
             except Exception as e:
-                self.app.log.error("App.on_file_run_cript() -> %s" % str(e))
+                self.app.log.exception("App.on_file_run_cript() -> %s" % str(e))
                 self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to execute script"), str(e)))
                 return 'fail'
 
@@ -2618,7 +2619,7 @@ class appIO(QtCore.QObject):
                 renderPDF.draw(drawing, my_canvas, 0, 0)
                 my_canvas.save()
         except Exception as e:
-            self.log.error("appIO.save_pdf() --> PDF output --> %s" % str(e))
+            self.log.exception("appIO.save_pdf() --> PDF output --> %s" % str(e))
             return 'fail'
 
         self.inform.emit('[success] %s: %s' % (_("PDF file saved to"), file_name))
@@ -2763,7 +2764,7 @@ class appIO(QtCore.QObject):
                                    "Most likely another app is holding the file open and not accessible."))
                 return 'fail'
             except Exception as e:
-                self.log.error("App.export_object_image.make_image() --> %s" % str(e))
+                self.log.exception("App.export_object_image.make_image() --> %s" % str(e))
                 return 'fail'
 
             if app_option(self.app, 'global_open_style') is False:
@@ -3021,7 +3022,7 @@ class appIO(QtCore.QObject):
                         obj.source_file = exported_excellon
                     return exported_excellon
             except Exception as e:
-                self.log.error("App.export_excellon.make_excellon() --> %s" % str(e))
+                self.log.exception("App.export_excellon.make_excellon() --> %s" % str(e))
                 return 'fail'
 
         if use_thread is True:
@@ -3318,7 +3319,7 @@ class appIO(QtCore.QObject):
                         dxf_code.write(stream)
                         return stream.getvalue()
             except Exception as e:
-                self.log.error("App.export_dxf.make_dxf() --> %s" % str(e))
+                self.log.exception("App.export_dxf.make_dxf() --> %s" % str(e))
                 return 'fail'
 
         if use_thread is True:
@@ -3529,7 +3530,7 @@ class appIO(QtCore.QObject):
                 app_obj.log.error(str(parse_err))
                 return "fail"
             except Exception as e:
-                app_obj.log.error("App.open_gerber() --> %s" % str(e))
+                app_obj.log.exception("App.open_gerber() --> %s" % str(e))
                 msg = '[ERROR] %s' % _("An internal error has occurred. See shell.\n")
                 msg += traceback.format_exc()
                 app_obj.inform.emit(msg)
@@ -3909,7 +3910,7 @@ class appIO(QtCore.QObject):
                 app_obj.log.error(str(parse_err))
                 return "fail"
             except Exception as e:
-                app_obj.log.error("App.open_hpgl2() --> %s" % str(e))
+                app_obj.log.exception("App.open_hpgl2() --> %s" % str(e))
                 msg = '[ERROR] %s' % _("An internal error has occurred. See shell.\n")
                 msg += traceback.format_exc()
                 app_obj.inform.emit(msg)
@@ -3981,7 +3982,7 @@ class appIO(QtCore.QObject):
                 app_obj.log.error(str(parse_err))
                 return "fail"
             except Exception as e:
-                app_obj.log.error("App.open_script() -> %s" % str(e))
+                app_obj.log.exception("App.open_script() -> %s" % str(e))
                 msg = '[ERROR] %s' % _("An internal error has occurred. See shell.\n")
                 msg += traceback.format_exc()
                 app_obj.inform.emit(msg)
@@ -4252,8 +4253,20 @@ class appIO(QtCore.QObject):
         self._load_reason = reason
         return False
 
+    def cancel_project_load(self, load):
+        """Cancel a load before its restore starts. False once the restore started or the load ended."""
+        if load is None or load is not self._load or load.done or getattr(load, 'commit_started', False):
+            return False
+        load.cancelled = True
+        load.reason = _('Project load timed out.')
+        self._end_load(load, False)
+        return True
+
     def _on_project_load_failed(self, reason='', load=None):
         load = load if load is not None else self._load
+        if load is not None and (load.done or getattr(load, 'cancelled', False)
+                                 or (self._load is not None and load is not self._load)):
+            return
         filename = load.filename if load is not None else ''
         if load is not None:
             load.reason = reason
@@ -4298,7 +4311,7 @@ class appIO(QtCore.QObject):
 
         interactive = self._is_interactive(cli, from_tcl)
         load = SimpleNamespace(filename=project_filename, interactive=interactive, previous=None, created=None,
-                               skipped=[], done=False)
+                               skipped=[], done=False, cancelled=False, commit_started=False)
         self._load = load
 
         # an open from the GUI, a double-click or a second launch adds a project to the Project tab;
@@ -4338,7 +4351,7 @@ class appIO(QtCore.QObject):
                 try:
                     d = load_project_file(prj_filename, object_hook=dict2obj)
                 except Exception as e:
-                    self.log.error("Failed to open project file: %s with error: %s" % (prj_filename, str(e)))
+                    self.log.exception("Failed to open project file: %s with error: %s" % (prj_filename, str(e)))
                     raise ProjectLoadError(str(e) or e.__class__.__name__)
 
                 if not isinstance(d, dict) or not isinstance(d.get('objs'), list) or \
@@ -4346,6 +4359,9 @@ class appIO(QtCore.QObject):
                         not isinstance(d.get('options'), dict):
                     raise ProjectLoadError(_("Invalid project structure"))
 
+                if load.cancelled or load.done:
+                    return True
+                self._restore_loads[id(d)] = load
                 self.app.restore_project.emit(d, prj_filename, run_from_arg, from_tcl, cli, plot)
                 return True
 
@@ -4361,20 +4377,27 @@ class appIO(QtCore.QObject):
                 reason = str(e) or e.__class__.__name__
             finally:
                 if not handed_off:
-                    self.project_load_failed.emit(reason or _("Unknown error"))
+                    self.project_load_failed.emit(reason or _("Unknown error"), load)
 
         self.app.worker_task.emit({'fcn': parse_task, 'params': [project_filename]})
 
-    def restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot):
+    def restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot, load=None):
+        if load is None:
+            load = self._restore_loads.pop(id(proj_dict), None)
+        if load is None:
+            load = self._load
+        if load is not None and (load.done or load.cancelled
+                                 or (self._load is not None and load is not self._load)):
+            return
         reason = ''
         try:
-            if self._restore_project_handler(proj_dict, filename, run_from_arg, from_tcl, cli, plot):
+            if self._restore_project_handler(proj_dict, filename, run_from_arg, from_tcl, cli, plot, load):
                 return
             reason = self._load_reason
         except Exception as e:
             self.log.error(traceback.format_exc())
             reason = str(e) or e.__class__.__name__
-        self._on_project_load_failed(reason)
+        self._on_project_load_failed(reason, load)
 
     @staticmethod
     def _version_tuple(value):
@@ -4401,13 +4424,16 @@ class appIO(QtCore.QObject):
             refresh_unit_views(self.app)
         self.app.preferencesUiManager.project_changed()
 
-    def _restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot):
+    def _restore_project_handler(self, proj_dict, filename, run_from_arg, from_tcl, cli, plot, load=None):
         """
         Checks the file, clears the active project and applies the options of the file. Runs on the GUI thread.
 
         :return:    True if the restore of the objects is queued. False if the load stops; the reason is in
                     self._load_reason ('' if the user declined).
         """
+        if load is not None and (load.done or load.cancelled
+                                 or (self._load is not None and load is not self._load)):
+            return self._fail('')
         interactive = self._is_interactive(cli, from_tcl)
         if not self.app.preferencesUiManager.resolve_pending_edits(interactive=interactive):
             return self._fail(_('Project load cancelled by pending Preferences edits.'))
@@ -4461,8 +4487,15 @@ class appIO(QtCore.QObject):
         if 'units' in proj_dict['options'] and 'units' not in file_options:
             self.inform.emit('[WARNING_NOTCL] %s' % _("The units of the project are not valid. They are ignored."))
 
+        # A dialog above can process events; a timed-out command may have cancelled this load.
+        if load is not None and (load.done or load.cancelled
+                                 or (self._load is not None and load is not self._load)):
+            return self._fail('')
+
         # Clear the current project. Tcl and the command line replace it without questions; the Tcl shell of the
         # running script is kept.
+        if load is not None:
+            load.commit_started = True
         if self.on_file_new_project(cli=None if interactive else True, reset_tcl=interactive,
                                     keep_scripts=False) == 'fail':
             return self._fail('')
@@ -4735,7 +4768,7 @@ class appIO(QtCore.QObject):
                             obj['tools'][uid] = dict(tool, data={key: value for key, value in data.items()
                                                                 if key not in private_keys})
             except Exception as e:
-                self.log.error("Failed to serialize the objects for: %s because: %s" % (str(filename), str(e)))
+                self.log.exception("Failed to serialize the objects for: %s because: %s" % (str(filename), str(e)))
                 self.inform.emit('[ERROR_NOTCL] %s' % _("Failed."))
                 self.app.save_in_progress = False
                 return False
@@ -4768,7 +4801,7 @@ class appIO(QtCore.QObject):
                 self.app.save_in_progress = False
                 return False
             except Exception as e:
-                self.log.error("Failed to save the project file: %s because: %s" % (str(filename), str(e)))
+                self.log.exception("Failed to save the project file: %s because: %s" % (str(filename), str(e)))
                 self.inform.emit('[ERROR_NOTCL] %s' % _("Failed."))
                 self.app.save_in_progress = False
                 return False
@@ -4807,7 +4840,7 @@ class appIO(QtCore.QObject):
         try:
             return self.save_project(filename, quit_action=quit_action, silent=silent) is True
         except Exception as err:
-            self.log.error("appIO.save_project_checked() --> %s" % str(err))
+            self.log.exception("appIO.save_project_checked() --> %s" % str(err))
             self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to save the project"), str(filename)))
             self.app.save_in_progress = False
             return False

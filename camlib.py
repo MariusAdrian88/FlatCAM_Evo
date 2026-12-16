@@ -738,7 +738,7 @@ class Geometry(object):
         try:
             self._add_shape(new_circle, tool)
         except Exception as e:
-            self.app.log.error("Failed to run union on polygons. %s" % str(e))
+            self.app.log.exception("Failed to run union on polygons. %s" % str(e))
             return "fail"
 
         # calculate bounds
@@ -750,7 +750,7 @@ class Geometry(object):
             self.obj_options['xmax'] = xmax
             self.obj_options['ymax'] = ymax
         except Exception as e:
-            self.app.log.error("Failed. The object has no bounds properties. %s" % str(e))
+            self.app.log.exception("Failed. The object has no bounds properties. %s" % str(e))
 
     def add_polygon(self, points, tool=None):
         """
@@ -767,7 +767,7 @@ class Geometry(object):
         try:
             self._add_shape(new_poly, tool)
         except Exception as e:
-            self.app.log.error("Failed to run union on polygons. %s" % str(e))
+            self.app.log.exception("Failed to run union on polygons. %s" % str(e))
             return "fail"
 
         # calculate bounds
@@ -779,7 +779,7 @@ class Geometry(object):
             self.obj_options['xmax'] = xmax
             self.obj_options['ymax'] = ymax
         except Exception as e:
-            self.app.log.error("Failed. The object has no bounds properties. %s" % str(e))
+            self.app.log.exception("Failed. The object has no bounds properties. %s" % str(e))
 
     def add_polyline(self, points, tool=None):
         """
@@ -796,7 +796,7 @@ class Geometry(object):
         try:
             self._add_shape(new_line, tool)
         except Exception as e:
-            self.app.log.error("Failed to run union on polylines. %s" % str(e))
+            self.app.log.exception("Failed to run union on polylines. %s" % str(e))
             return "fail"
 
         # calculate bounds
@@ -808,7 +808,7 @@ class Geometry(object):
             self.obj_options['xmax'] = xmax
             self.obj_options['ymax'] = ymax
         except Exception as e:
-            self.app.log.error("Failed. The object has no bounds properties. %s" % str(e))
+            self.app.log.exception("Failed. The object has no bounds properties. %s" % str(e))
 
     def is_empty(self):
         if isinstance(self.solid_geometry, BaseGeometry) or isinstance(self.solid_geometry, Polygon) or \
@@ -2995,7 +2995,7 @@ class Geometry(object):
             self.app.inform.emit('[ERROR_NOTCL] %s %s' % (_("Failed."), _("No object is selected.")))
             return 'fail'
         except Exception as err:
-            self.app.log.error("camlib.Geometry.buffer() -> %s" % str(err))
+            self.app.log.exception("camlib.Geometry.buffer() -> %s" % str(err))
             if muted is False:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Failed."))
             return 'fail'
@@ -3598,7 +3598,7 @@ class CNCjob(Geometry):
                     "A cut path crosses an exclusion area. The exclusion areas change only the travel moves: "
                     "the cut goes through the area."))
         except Exception as e:
-            self.app.log.error("camlib.CNCJob.warn_cut_through_exclusion() --> %s" % str(e))
+            self.app.log.exception("camlib.CNCJob.warn_cut_through_exclusion() --> %s" % str(e))
 
     def milling_travels(self, start_point, end_point, tooldia, travel_z=None):
         """
@@ -7139,7 +7139,7 @@ class CNCjob(Geometry):
             obj.annotation.set(text=text, pos=pos, visible=obj.obj_options['plot'], font_size=font_size, color=color)
             obj.annotations_shown = (obj.annotations_dict, key)
         except Exception as e:
-            self.app.log.error("CNCJob.plot2() --> annotations --> %s" % str(e))
+            self.app.log.exception("CNCJob.plot2() --> annotations --> %s" % str(e))
             obj.annotation.clear(update=True)
 
         obj.annotation.redraw()

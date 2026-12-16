@@ -184,7 +184,7 @@ class PaintGen:
             try:
                 self.paint_obj = self.app.collection.get_by_name(str(self.obj_name))
             except Exception as e:
-                self.app.log.error("ToolPaint.on_paint_button_click() --> %s" % str(e))
+                self.app.log.exception("ToolPaint.on_paint_button_click() --> %s" % str(e))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Could not retrieve object"), self.obj_name))
                 return
 
@@ -1154,7 +1154,7 @@ class PaintGen:
             except grace:
                 raise
             except Exception as e:
-                self.app.log.error("ToolPaint.paint_poly_ref() --> %s" % str(e))
+                self.app.log.exception("ToolPaint.paint_poly_ref() --> %s" % str(e))
                 raise PaintSelectionError(_("No object available.")) from e
 
         return self.paint_poly_area_worker(

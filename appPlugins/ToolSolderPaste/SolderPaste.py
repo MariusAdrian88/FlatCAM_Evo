@@ -401,7 +401,7 @@ class SolderPaste(AppTool):
                 if int(tooluid_key) == tooluid:
                     self.set_form(deepcopy(tooluid_value['data']))
         except Exception as e:
-            self.app.log.error("ToolSolderPaste ---> update_ui() " + str(e))
+            self.app.log.exception("ToolSolderPaste ---> update_ui() " + str(e))
 
         self.ui_connect()
 
@@ -757,7 +757,7 @@ class SolderPaste(AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Delete failed. Select a tool to delete."))
             return
         except Exception as e:
-            self.app.log.error(str(e))
+            self.app.log.exception(str(e))
 
         self.app.inform.emit('[success] %s' % _("Tools deleted from Tool Table."))
         self.build_ui()
@@ -945,7 +945,7 @@ class SolderPaste(AppTool):
                 try:
                     self.new_object("geometry", name + "_solderpaste", geo_init, source=obj)
                 except Exception as e:
-                    self.app.log.error("SolderPaste.on_create_geo() --> %s" % str(e))
+                    self.app.log.exception("SolderPaste.on_create_geo() --> %s" % str(e))
                 finally:
                     proc.done()
 
@@ -1009,7 +1009,7 @@ class SolderPaste(AppTool):
             xmax = obj.obj_options['xmax']
             ymax = obj.obj_options['ymax']
         except Exception as e:
-            self.app.log.error("SolderPaste.on_create_gcode() --> %s\n" % str(e))
+            self.app.log.exception("SolderPaste.on_create_gcode() --> %s\n" % str(e))
             msg = '[ERROR] %s' % _("An internal error has occurred. See shell.\n")
             msg += 'SolderPaste.on_create_gcode() --> %s' % str(e)
             msg += traceback.format_exc()
@@ -1158,7 +1158,7 @@ class SolderPaste(AppTool):
             #     self.text_editor_tab.code_editor.append(proc_line)
             self.text_editor_tab.load_text(gcode, move_to_start=True)
         except Exception as e:
-            self.app.log.error('ToolSolderPaste.on_view_gcode() -->%s' % str(e))
+            self.app.log.exception('ToolSolderPaste.on_view_gcode() -->%s' % str(e))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Failed."))
             return
 

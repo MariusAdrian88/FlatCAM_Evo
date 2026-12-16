@@ -1280,7 +1280,7 @@ class PreferencesUIManager(QtCore.QObject):
                         widget.set_value(value)
             except Exception:
                 restored = False
-                self.ui.app.log.exception('Could not restore Preferences field %s after unit rollback', key)
+                self.ui.app.log.error('Could not restore Preferences field %s after unit rollback', key)
         return restored
 
     def defaults_read_form(self, keys=None):
@@ -2016,7 +2016,7 @@ class PreferencesUIManager(QtCore.QObject):
         try:
             self.defaults.write(filename=filename)
         except Exception as e:
-            self.ui.app.log.error("save_defaults() --> Failed to write defaults to file %s" % str(e))
+            self.ui.app.log.exception("save_defaults() --> Failed to write defaults to file %s" % str(e))
             self.inform.emit('[ERROR_NOTCL] %s %s' % (_("Failed to write defaults to file."), str(filename)))
             return False
 

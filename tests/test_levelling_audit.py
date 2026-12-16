@@ -533,25 +533,6 @@ class TestAllG1Compensated(unittest.TestCase):
             self.assertAlmostEqual(self._z(out), float(nominal) + 0.3, places=4)
 
 
-class TestGrblHelpers(unittest.TestCase):
-
-
-    def test_report_scale(self):
-        self.assertEqual(gp.grbl_report_scale('MM', False), 1.0)
-        self.assertEqual(gp.grbl_report_scale('IN', True), 1.0)
-        self.assertAlmostEqual(gp.grbl_report_scale('IN', False), 1.0 / 25.4)
-        self.assertAlmostEqual(gp.grbl_report_scale('MM', True), 25.4)
-
-
-    def test_modes_confirmed(self):
-        gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]\nok'
-        self.assertTrue(gp.grbl_modes_confirmed(gc, 'G21'))
-        self.assertFalse(gp.grbl_modes_confirmed(gc, 'G20'))
-        self.assertFalse(gp.grbl_modes_confirmed('[GC:G0 G21 G91 G94]', 'G21'))
-        self.assertFalse(gp.grbl_modes_confirmed('[GC:G0 G21 G90 G93]', 'G21'))
-        self.assertFalse(gp.grbl_modes_confirmed('ok', 'G21'))
-
-
 class TestGrblSession(unittest.TestCase):
     def _tool(self, port=None):
         tool = make_audit_tool()

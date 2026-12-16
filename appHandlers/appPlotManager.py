@@ -194,7 +194,7 @@ class AppPlotManager(QtCore.QObject):
             try:
                 self.app.delete_selection_shape()
             except Exception as e:
-                self.log.error("App.set_plot_visibility() --> %s" % str(e))
+                self.log.exception("App.set_plot_visibility() --> %s" % str(e))
 
         self.collection.update_view()
 

@@ -472,7 +472,7 @@ class ParseFont:
                 for font in collection.fonts:
                     font.close()
         except Exception as e:
-            log.error("ParseFont._font_faces() --> Could not read the font collection. %s" % str(e))
+            log.exception("ParseFont._font_faces() --> Could not read the font collection. %s" % str(e))
             return [font_path]
         return [FontPath(font_path, index) for index in range(count)]
 
@@ -801,7 +801,7 @@ class ParseFont:
             path_filename = self._font_path(font_name, font_type)
         except Exception as e:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Font not supported, try another one."))
-            log.error("[ERROR_NOTCL] Font Loading: %s" % str(e))
+            log.exception("[ERROR_NOTCL] Font Loading: %s" % str(e))
             return "flatcam font parse failed"
 
         try:

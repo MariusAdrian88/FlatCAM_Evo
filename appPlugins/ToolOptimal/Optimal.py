@@ -297,7 +297,7 @@ class ToolOptimal(AppTool):
 
                 app_obj.inform.emit('[success] %s' % _("Optimal Tool. Finished successfully."))
             except Exception as ee:
-                app_obj.log.error(str(ee))
+                app_obj.log.exception(str(ee))
                 return
             finally:
                 proc.done()

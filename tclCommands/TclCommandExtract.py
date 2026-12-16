@@ -249,7 +249,7 @@ class TclCommandExtract(TclCommand):
                 new_obj.obj_options['xmax'] = c
                 new_obj.obj_options['ymax'] = d
             except Exception as err:
-                log.error("TclCommandExtract bounds error --> %s" % str(err))
+                log.exception("TclCommandExtract bounds error --> %s" % str(err))
             new_obj.regenerate_source(name=outname)
             return None
 

@@ -6042,12 +6042,12 @@ class AppInfoBar(QtWidgets.QWidget):
                 else:
                     self.icon.setPixmap(self.gray_pmap)
             except Exception as e:
-                self.app.log.error("AppInfoBar.set_status() set Icon --> %s" % str(e))
+                self.app.log.exception("AppInfoBar.set_status() set Icon --> %s" % str(e))
 
         try:
             self.set_text_(text)
         except Exception as e:
-            self.app.log.error("AppInfoBar.set_status() set Text --> %s" % str(e))
+            self.app.log.exception("AppInfoBar.set_status() set Text --> %s" % str(e))
 
 
 class CoordsToolbar(QtWidgets.QToolBar):

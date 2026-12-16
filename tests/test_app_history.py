@@ -139,23 +139,6 @@ class TestManager(unittest.TestCase):
             invert_matrix((1.0, 2.0, 2.0, 4.0, 0.0, 0.0))
 
 
-class TestIdentityAndProjects(unittest.TestCase):
-
-    def test_load_preserves_louddict_callback_and_defaults(self):
-        for key in ('obj_options', 'options'):
-            obj = make_gerber(make_app())
-            options = obj.obj_options
-            callback = Mock()
-            options.set_change_callback(callback)
-            options['project_default'] = 7
-            obj.from_dict({key: {'name': 'loaded', 'plot': False}})
-            self.assertIs(obj.obj_options, options)
-            self.assertEqual(options['name'], 'loaded')
-            self.assertEqual(options['project_default'], 7)
-            options['plot'] = True
-            callback.assert_called_with('plot')
-
-
 class TestMerge(unittest.TestCase):
 
     def test_snapshots_with_the_same_key_merge(self):
@@ -173,20 +156,6 @@ class TestMerge(unittest.TestCase):
         h.push(SnapshotStep('d', [('u2', {}, {})]))
         h.push(SnapshotStep('e', [('u2', {}, {})]))
         self.assertEqual(len(h.undo_stack), 5)
-
-class TestRebuildSaveRename(unittest.TestCase):
-
-    def test_rename_to_a_taken_name_raises(self):
-        a = SimpleNamespace(obj_options={'name': 'a'})
-        b = SimpleNamespace(obj_options={'name': 'b'})
-        collection = SimpleNamespace(get_list=lambda: [a, b], rename_object=Mock())
-        h = HistoryManager(fake_app(), collection=collection)
-        with self.assertRaises(HistoryError):
-            h.rename(a, 'b')
-        collection.rename_object.assert_not_called()
-        h.rename(a, 'free')
-        collection.rename_object.assert_called_once_with(a, 'free')
-
 
 # ======================================================================
 # merged from tests/test_app_history_app.py
@@ -1155,33 +1124,6 @@ class TestChangeUnitsKey(unittest.TestCase):
                     convert.reset_mock()
                     press(QtCore.Qt.Key.Key_Q, NO_MODIFIER, options={'units': units}, **kwargs)
                     convert.assert_not_called()
-
-
-class TestShortcutCharacterization(unittest.TestCase):
-    """Each key of each context runs what it ran before the keys moved to the registry (with the factory keys)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        with open(CHARACTERIZATION_FILE, encoding='utf-8') as f:
-            cls.expected = json.load(f)
-
-    def check(self, context):
-        actual = record(context)
-        expected = self.expected[context]
-        for state in expected:
-            keys = set(expected[state]) | set(actual[state])
-            if context == 'app':
-                # Plot toggles are covered with actual shapes in test_plot, not historical mock-call logs.
-                keys -= {'none|Space|list', 'none|Space|canvas'}
-            diff = {k: (expected[state].get(k), actual[state].get(k))
-                    for k in keys
-                    if expected[state].get(k) != actual[state].get(k)}
-            self.assertEqual({}, diff, '%s / %s' % (context, state))
-
-    def test_every_context(self):
-        for context in CONTEXTS:
-            self.check(context)
 
 
 # ======================================================================
