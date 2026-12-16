@@ -20,6 +20,11 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
+def is_laser_preprocessor(name):
+    """True for the laser preprocessors: they hide the Multi-Depth fields and the Cut Z warnings."""
+    return 'laser' in str(name).lower()
+
+
 class MillingUI:
 
     pluginName = _("Milling")
@@ -1334,7 +1339,7 @@ class MillingUI:
             self.feedrate_rapid_label.hide()
             self.feedrate_rapid_entry.hide()
 
-        if 'laser' in current_pp.lower():
+        if is_laser_preprocessor(current_pp):
             self.cutzlabel.hide()
             self.cutz_entry.hide()
 

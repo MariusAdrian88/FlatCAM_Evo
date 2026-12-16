@@ -183,8 +183,8 @@ def test_cncjob_mills_the_holes_of_an_excellon():
     tools = excellon_source(make_app()).tools.values()
     holes = [(p.x, p.y) for tool in tools for p in tool['drills']]
     slot_ends = [(p.x, p.y) for tool in tools for slot in tool['slots'] for p in slot]
-    gcode = milling_cncjob(excellon_source,'-mill_dia', '0.2', '-milling_type', 'drills', '-overlap', '10', '-z_cut', '-1',
-                           '-feedrate', '100')
+    gcode = milling_cncjob(excellon_source,'-mill_dia', '0.2', '-milling_type', 'drills', '-overlap', '10', '-connect', '1',
+                           '-z_cut', '-1', '-feedrate', '100')
     cuts = xy_values(gcode)
     assert cuts
     x0, y0 = holes[0]

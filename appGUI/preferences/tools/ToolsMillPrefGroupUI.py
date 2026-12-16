@@ -662,16 +662,6 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         excellon_mill_grid.addWidget(self.ovlabel, 6, 0)
         excellon_mill_grid.addWidget(self.overlap_entry, 6, 1)
 
-        # Connect lines
-        self.connect_cb = FCCheckBox('%s' % _("Connect"))
-        self.connect_cb.setObjectName('milling_connect')
-        self.connect_cb.setToolTip(
-            _("Draw lines between resulting\n"
-              "segments to minimize tool lifts.")
-        )
-
-        excellon_mill_grid.addWidget(self.connect_cb, 8, 0, 1, 2)
-
         GLay.set_common_column_size([param_grid, adv_grid, area_grid, polish_grid, excellon_mill_grid], 0)
 
         self.layout.addStretch()

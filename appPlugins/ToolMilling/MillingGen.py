@@ -90,28 +90,18 @@ def milling_offset(offset_type, tooldia, custom_offset):
 
 
 def excellon_paint_offset(data, mill_dia=None):
-    """Distance of the clearing boundary from the feature edge: the configured offset."""
+    """Distance of the pocket boundary from the feature edge: the configured offset."""
     if mill_dia is None:
         mill_dia = data['tools_mill_milling_dia']
     offset_type = data['tools_mill_offset_type']
-    if offset_type == 0:
-        return 0.0
-    if offset_type == 1:
-        return -mill_dia / 2.0
-    if offset_type == 2:
-        return mill_dia / 2.0
-    return data['tools_mill_offset_value']
+    if offset_type in (0, 1, 2):
+        return milling_offset(offset_type, mill_dia, 0.0)
+    return milling_offset(offset_type, mill_dia, data['tools_mill_offset_value'])
 
 
-def excellon_paint_margin(tool):
-    """Radius of the area to clear around each feature: hole radius plus the offset.
-
-    A value <= PAINT_MIN_MARGIN means the milling bit is as large as or larger than the hole, so
-    excellon_paint_polygons() returns [] for this tool and the caller should tell the user its tool dia.
-    """
-    data = tool['data']
-    offset = excellon_paint_offset(data)
-    return float(tool['tooldia']) / 2.0 + offset
+def excellon_method(data):
+    """The cut method of an Excellon milling record: a record without the key is a legacy pocket record."""
+    return data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
 
 
 def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circle_steps=None,
@@ -121,9 +111,9 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circl
     kind: 'drill' (center) or 'slot' (start, end). feature_dia is the Excellon tool diameter (the slot width)
     and mill_dia the selected milling bit. offset and compensated_radius use the existing offset semantics:
     compensated_radius = (feature_dia - mill_dia) / 2 + offset. circle_steps are the whole-circle steps of the
-    perimeter and of the clearing paths, polygon_circle_steps those of the buffered feature polygon (the legacy
-    clearing boundary). Overlapping features stay separate records, in tool order (drills then slots).
-    Returns [] when the margin collapses (see excellon_paint_margin()).
+    perimeter and of the pocket paths, polygon_circle_steps those of the buffered feature polygon (the area that
+    a pocket clears). Overlapping features stay separate records, in tool order (drills then slots).
+    Returns [] when the margin collapses (PAINT_MIN_MARGIN).
     """
     from camlib import circle_quad_segs
     data = tool['data']
@@ -156,25 +146,6 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circl
     if mill_type == 'both':
         return drill_records + slot_records
     return drill_records or slot_records
-
-
-def excellon_paint_polygons(tool, line_string=LineString, circle_steps=64):
-    """Build each drill/slot polygon without merging overlapping features.
-
-    circle_steps: circle steps of the whole circle (Shapely quad_segs = steps // 4).
-    Returns [] when the margin collapses (see excellon_paint_margin()).
-    """
-    return [record['polygon'] for record in
-            excellon_feature_records(tool, circle_steps=circle_steps,
-                                     polygon_circle_steps=circle_steps, line_string=line_string)]
-
-
-def clear_excellon_polygon(polygon, mill_dia, overlap, connect, circle_steps, clear_polygon_seed):
-    """Clear one feature using the existing geometry engine supplied by the caller."""
-    return clear_polygon_seed(
-        polygon, seedpoint=polygon.centroid, tooldia=mill_dia,
-        overlap=overlap, steps_per_circle=circle_steps,
-        connect=connect, contour=True, prog_plot=False)
 
 
 def _excellon_perimeter_paths(record):
@@ -347,7 +318,7 @@ def _excellon_slot_paths(record, overlap):
     return [LineString(clean)]
 
 
-def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_polygon_seed=None):
+def mill_feature_paths(record, method, *, overlap=0.0):
     """Dispatch one feature to the selected cut method.
 
     contour: the closed compensated perimeter; helical: the same ordered perimeter, tagged with 'helical': True
@@ -358,8 +329,6 @@ def mill_feature_paths(record, method, *, overlap=0.0, connect=False, clear_poly
     if method in ('contour', 'helical'):
         paths = _excellon_perimeter_paths(record)
     elif method == 'pocket':
-        if clear_polygon_seed is None:
-            raise ValueError('pocket clearing needs clear_polygon_seed')
         if record['kind'] == 'drill':
             paths = _excellon_spiral_paths(record, overlap)
         else:
@@ -418,6 +387,7 @@ def helical_feature_path(paths, cut_z, advance):
                 return path
             z = max(cut_z, -advance * (turn + distances[i] / length))
             path.append((*vertices[i], z))
+    raise AssertionError('the helical terminal split must occur within the perimeter')
 
 
 def polishing_area(bounds, margin, make_box=box):

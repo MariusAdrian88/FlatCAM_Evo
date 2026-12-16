@@ -18,7 +18,6 @@ import sys
 import math
 import traceback
 from contextlib import contextmanager
-from functools import partial
 
 from shapely import LineString, Point, box
 from shapely.affinity import scale
@@ -32,7 +31,7 @@ from camlib import Geometry, app_option, grace, deepcopy_keep_geometry, object_c
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
-from appPlugins.ToolMilling.MillingUI import MillingUI
+from appPlugins.ToolMilling.MillingUI import MillingUI, is_laser_preprocessor
 from appPlugins.ToolMilling import MillingGen
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, resolve_job_facts
 from appCommon.SourceProvenance import source_options
@@ -212,7 +211,7 @@ def tool_setting_problems(data, generation=False, excellon=False):
             return None
 
     problems = []
-    laser = 'laser' in str(data.get('tools_mill_ppname_g', '')).lower()
+    laser = is_laser_preprocessor(data.get('tools_mill_ppname_g', ''))
     cutz, travelz = number('tools_mill_cutz'), number('tools_mill_travelz')
     if not laser and not generation:
         if cutz is not None and cutz > 0:
@@ -226,15 +225,11 @@ def tool_setting_problems(data, generation=False, excellon=False):
         problems.append(('error', ('tools_mill_tooldia', 'tools_mill_milling_dia'),
                          _("The tool diameter must be above zero.")))
     if excellon:
-        method = data.get('tools_mill_milling_method')
+        method = MillingGen.excellon_method(data)
         if method not in ('contour', 'pocket', 'helical'):
-            if method is None and 'tools_mill_milling_method' not in data:
-                # a record without a cut method is a legacy Excellon milling record of the clearing workflow
-                method = 'pocket'
-            else:
-                problems.append(('error', ('tools_mill_milling_method',),
-                                 _("Unknown milling method '%s': use Contour, Pocket or Helical.") % str(method)))
-                method = 'contour'
+            problems.append(('error', ('tools_mill_milling_method',),
+                             _("Unknown milling method '%s': use Contour, Pocket or Helical.") % str(method)))
+            method = 'contour'
         if method == 'pocket':
             overlap = number('tools_mill_milling_overlap')
             if overlap is None or not math.isfinite(overlap):
@@ -929,7 +924,6 @@ class ToolMilling(Geometry, AppTool):
         # Show/Hide Advanced Options
         app_mode = app_option(self.app, 'global_app_level')
         self.change_level(app_mode)
-        self._update_cut_method_visibility()
 
         self.ui.tools_table_mill_geo.drag_drop = True
 
@@ -1002,7 +996,6 @@ class ToolMilling(Geometry, AppTool):
         # after this moment all the changes in the Posprocessor combo will be handled by the activated signal of the
         # pp combobox
         self.on_pp_changed()
-        self._update_cut_method_visibility()
 
     def _update_level_visibility(self, advanced):
         """The fields that the level and the target show: the only place that decides it."""
@@ -1042,7 +1035,7 @@ class ToolMilling(Geometry, AppTool):
         overlap_visible = bool(method_visible and method == 'pocket')
         advance_visible = bool(method_visible and method == 'helical')
         # the laser preprocessors hide the Multi-Depth fields, as MillingUI.on_pp_changed() does
-        laser = 'laser' in str(ui.pp_geo_name_cb.get_value()).lower()
+        laser = is_laser_preprocessor(ui.pp_geo_name_cb.get_value())
         multidepth_visible = bool(advanced and not laser and (not exc or method in ('contour', 'pocket')))
 
         ui.cut_method_label.setVisible(method_visible)
@@ -1581,7 +1574,6 @@ class ToolMilling(Geometry, AppTool):
                 self.general_fields_to_form(obj)
 
         self.on_level_changed(self.ui.level.isChecked())
-        self._update_cut_method_visibility()
         self._sync_toolchange_with_tool_count(getattr(obj, 'tools', None))
 
     def on_object_changed(self):
@@ -2194,7 +2186,6 @@ class ToolMilling(Geometry, AppTool):
                     self._show_v_shape_fields(self.ui.tool_shape_combo.currentText())
                 self._update_level_visibility(self.ui.level.isChecked())
                 self.on_pp_changed()      # last: a laser preprocessor hides the fields that the level just showed
-                self._update_cut_method_visibility()
             except Exception as err:
                 self.app.log.error("ToolMilling.to_form() updating the dependent fields --> %s" % str(err))
         finally:
@@ -3082,7 +3073,7 @@ class ToolMilling(Geometry, AppTool):
             data = deepcopy(source['data'])
             data['tools_mill_tooldia'] = mill_dia
             data['seg_x'], data['seg_y'] = seg_x, seg_y
-            method = data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
+            method = MillingGen.excellon_method(data)
             mill_type = data['tools_mill_milling_type']
             if method == 'pocket' and (
                     (mill_type in ('drills', 'both') and source.get('drills')) or
@@ -3181,10 +3172,8 @@ class ToolMilling(Geometry, AppTool):
             units = working_units or self.app.options.get('units', 'MM')
             hole_steps = object_circle_steps(self.app.options, 'excellon', tool['tooldia'] / 2, units)
             path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, units)
-        over = data['tools_mill_milling_overlap'] / 100
-        conn = data['tools_mill_milling_connect']
-        # a record without a cut method is a legacy Excellon milling record of the clearing workflow
-        method = data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
+        method = MillingGen.excellon_method(data)
+        over = data['tools_mill_milling_overlap'] / 100 if method == 'pocket' else 0.0
         records = MillingGen.excellon_feature_records(
             tool, mill_dia, path_steps, polygon_circle_steps=hole_steps, line_string=LineString)
         if not records:
@@ -3194,14 +3183,10 @@ class ToolMilling(Geometry, AppTool):
         old_disp_number = 0
         total_geometry = []
         has_geometry = False
-        clear_seed = self.clear_polygon_seed
-        if working_units is not None:
-            clear_seed = partial(clear_seed, geometry_units=working_units)
         for pol_nr, record in enumerate(records, 1):
             if self.app.abort_flag:
                 raise grace
-            result = MillingGen.mill_feature_paths(
-                record, method, overlap=over, connect=conn, clear_polygon_seed=clear_seed)
+            result = MillingGen.mill_feature_paths(record, method, overlap=over)
             if result['paths']:
                 has_geometry = True
                 # Retain paths, not every feature's RTree index, until the tool finishes.
@@ -3461,13 +3446,14 @@ class ToolMilling(Geometry, AppTool):
         """Tell the warnings about the tools (once each); False (with the error) when a tool can not make a job."""
         told = set()
         allowed = True
-        for tool in tools_dict.values():
+        for uid, tool in tools_dict.items():
             data = tool['data']
             for level, __, message in tool_setting_problems(data, generation=True, excellon=excellon):
                 if level == 'error':
                     allowed = False
-                    self.app.inform.emit('[ERROR_NOTCL] %s (%s %s)' % (
-                        message, _("tool"), data.get('tools_mill_tooldia', data.get('tools_mill_milling_dia'))))
+                    self.app.inform.emit('[ERROR_NOTCL] %s (%s %s: %s)' % (
+                        message, _("tool"), uid,
+                        data.get('tools_mill_tooldia', data.get('tools_mill_milling_dia'))))
                 elif message not in told:
                     told.add(message)
                     self.app.inform.emit('[WARNING_NOTCL] %s' % message)

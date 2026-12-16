@@ -125,8 +125,8 @@ class TclCommandCncjob(TclCommandSignaled):
             ('tools', 'Excellon only: comma separated tool numbers to mill (default all).'),
             ('mill_dia', 'Excellon only: diameter of the milling tool.'),
             ('milling_type', 'Excellon only: drills, slots or both.'),
-            ('overlap', 'Excellon only: overlap in percent for clearing the holes.'),
-            ('connect', 'Excellon only: connect the clearing paths (1/0).')
+            ('overlap', 'Excellon only: overlap in percent for the pocket cut method.'),
+            ('connect', 'Excellon only: ignored (kept for old scripts; Connect no longer affects the Excellon milling).')
         ]),
         'examples': ['cncjob exc_name -mill_dia 0.8 -milling_type drills -overlap 10 -connect 1 -z_cut -1.8',
                      'cncjob geo_name -offset_type out -job_type polishing -polish_margin 1 -optimization T',
@@ -394,6 +394,7 @@ class TclCommandCncjob(TclCommandSignaled):
         if 'overlap' in args:
             extra['tools_mill_milling_overlap'] = float(args.pop('overlap'))
         if 'connect' in args:
+            # still parsed and stored so old scripts run; it no longer changes the Excellon milling
             extra['tools_mill_milling_connect'] = self.parse_bool(args.pop('connect'))
         return extra
 
