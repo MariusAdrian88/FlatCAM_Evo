@@ -11,6 +11,8 @@ DIA_TOLERANCE = 0.0001
 ALMOST_ZERO = 0.0000001
 # Paint margins below this collapse: the bit fills the whole feature.
 PAINT_MIN_MARGIN = 0.000001
+# Measured 104.5 bytes per helical XYZ sample; keep the list near 20 MiB, leaving room for G-code and preview.
+EXCELLON_POINT_LIMIT = 200_000
 
 
 def _milling_ring_radius(file_dia, tooldia, decimals, units, allowance=0.0):
@@ -139,6 +141,43 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64):
     return drill_records or slot_records
 
 
+def excellon_point_estimate(record, data, seg_x, seg_y):
+    """Conservative feature size, including a finishing turn and any levelling splits."""
+    from camlib import circle_quad_segs
+
+    radius = record['compensated_radius']
+    mill = record['mill_dia']
+    if mill >= record['feature_dia'] - ALMOST_ZERO or radius <= ALMOST_ZERO:
+        return 0
+    length = record['start'].distance(record['end']) if record['kind'] == 'slot' else 0
+    edges = 4 * circle_quad_segs(record['circle_steps']) + (2 if length else 0)
+    method = excellon_method(data)
+    depth = abs(float(data['tools_mill_cutz']))
+    turns = passes = 1
+    if method == 'helical':
+        ratio = depth / float(data['tools_mill_milling_advance'])
+        if not math.isfinite(ratio):
+            return math.inf
+        turns = max(1, math.ceil(ratio)) + 1
+    else:
+        if data['tools_mill_multidepth']:
+            passes = math.ceil(depth / float(data['tools_mill_depthperpass']))
+        if method == 'pocket':
+            step = mill * (1 - data['tools_mill_milling_overlap'] / 100)
+            if step <= ALMOST_ZERO:
+                return 0
+            turns = math.ceil(radius / step) + 1
+            if length:
+                turns += 1  # initial centerline traversal
+                edges += 4  # shared endpoints of the four capsule pieces
+    # Each inserted point consumes at least half a step on one axis. Bound total
+    # variation by a full capsule perimeter plus radial growth per turn.
+    for step in (seg_x, seg_y):
+        if step > 0:
+            edges += math.ceil(2 * (2 * length + (2 * math.pi + 1) * radius) / step)
+    return (edges * turns + 3) * passes
+
+
 def _excellon_perimeter_paths(record):
     """Closed compensated perimeter of one feature: a circle ring for a drill, a capsule for a slot."""
     radius = record['compensated_radius']
@@ -153,7 +192,7 @@ def _excellon_perimeter_paths(record):
     return [geometry.exterior]
 
 
-def _excellon_spiral_paths(record, overlap):
+def _excellon_spiral_paths(record, overlap, check_abort):
     """Continuous outward Archimedean spiral of a circular hole, then one finishing perimeter turn.
 
     S = mill_dia * (1 - overlap) is the radial advance per revolution and R the compensated radius:
@@ -183,6 +222,8 @@ def _excellon_spiral_paths(record, overlap):
     grid_steps = int(math.floor(theta_end / step + 1e-9))
     last_sample = grid_steps if grid_steps * step < theta_end - 1e-9 else grid_steps - 1
     for k in range(1, last_sample + 1):
+        if check_abort and k % 1024 == 0:
+            check_abort()
         theta = k * step
         coords.append(point(advance * theta / (2.0 * math.pi), theta))
     # the exact terminal point instead of overshooting and clipping
@@ -206,7 +247,7 @@ def _excellon_spiral_paths(record, overlap):
     return [LineString(clean)]
 
 
-def _excellon_slot_paths(record, overlap):
+def _excellon_slot_paths(record, overlap, check_abort):
     """Continuous outward capsule spiral of a slot, then one finishing capsule perimeter.
 
     S = mill_dia * (1 - overlap) is the radial advance from the slot centerline per full capsule traversal and R
@@ -224,7 +265,7 @@ def _excellon_slot_paths(record, overlap):
     length = math.hypot(end_x - start_x, end_y - start_y)
     if not math.isfinite(length) or length <= ALMOST_ZERO:
         return _excellon_spiral_paths(dict(record, kind='drill', center=record['start'], start=None, end=None),
-                                      overlap)
+                                      overlap, check_abort)
     mill_dia = record['mill_dia']
     radius = record['compensated_radius']
     if mill_dia <= ALMOST_ZERO or radius <= ALMOST_ZERO or not math.isfinite(overlap):
@@ -265,6 +306,8 @@ def _excellon_slot_paths(record, overlap):
     local_coords = []
     index = 0
     while index * half_pi < u_end - 1e-12:
+        if check_abort:
+            check_abort()
         u0 = index * half_pi
         u1 = min(u0 + half_pi, u_end)
         if index % 4 in (0, 2):
@@ -306,7 +349,7 @@ def _excellon_slot_paths(record, overlap):
     return [LineString(clean)]
 
 
-def mill_feature_paths(record, method, *, overlap=0.0):
+def mill_feature_paths(record, method, *, overlap=0.0, check_abort=None):
     """Dispatch one feature to the selected cut method.
 
     contour: the closed compensated perimeter; helical: the same ordered perimeter, tagged with 'helical': True
@@ -322,14 +365,14 @@ def mill_feature_paths(record, method, *, overlap=0.0):
         paths = _excellon_perimeter_paths(record)
     else:
         if record['kind'] == 'drill':
-            paths = _excellon_spiral_paths(record, overlap)
+            paths = _excellon_spiral_paths(record, overlap, check_abort)
         else:
-            paths = _excellon_slot_paths(record, overlap)
+            paths = _excellon_slot_paths(record, overlap, check_abort)
     return {'method': method, 'kind': record['kind'], 'helical': method == 'helical',
             'paths': [g for g in paths if g and not g.is_empty]}
 
 
-def helical_feature_path(paths, cut_z, advance):
+def helical_feature_path(paths, cut_z, advance, check_abort=None):
     """Convert one helical mill_feature_paths result's paths to surface-to-finish XYZ tuples."""
     if len(paths) != 1 or not math.isfinite(cut_z) or not math.isfinite(advance) or cut_z >= 0 or advance <= 0:
         return []
@@ -365,6 +408,8 @@ def helical_feature_path(paths, cut_z, advance):
     path = [(*vertices[0], 0.0)]
     for turn in range(last_turn + 1):
         for i in range(1, len(vertices)):
+            if check_abort and len(path) % 1024 == 0:
+                check_abort()
             if turn == last_turn and distances[i] >= terminal_distance - snap:
                 # Split the segment and rotate the finishing ring to start at that split.
                 terminal = vertices[i]

@@ -5156,7 +5156,13 @@ class CNCjob(Geometry):
                 # Split long edges before computing Z so levelling vertices follow the same slope.
                 if self.seg_x > 0 or self.seg_y > 0:
                     geo = LineString(self.segment(geo.coords))
-                points = helical_feature_path([geo], self.z_cut, float(data['tools_mill_milling_advance']))
+
+                def check_abort():
+                    if self.app.abort_flag:
+                        raise grace
+
+                points = helical_feature_path([geo], self.z_cut, float(data['tools_mill_milling_advance']),
+                                              check_abort=check_abort)
                 if not points:
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _("Cannot generate a helical path for this feature."))
                     return 'fail'

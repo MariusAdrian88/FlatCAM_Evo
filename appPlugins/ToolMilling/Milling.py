@@ -3102,14 +3102,35 @@ class ToolMilling(Geometry, AppTool):
         def make_paths(job_context):
             """In the job: the paths of every tool; the tools without any are left out (and told)."""
             skipped = []
-            for uid, source in source_tools.items():
+            working_tools = source_tools
+            if inch_job:
+                working_tools = {uid: self._metric_excellon_tool(tool) for uid, tool in source_tools.items()}
+            total = 0
+            factor = 25.4 if inch_job else 1.
+            for uid, tool in working_tools.items():
+                data = tool['data']
+                mill = data['tools_mill_milling_dia']
+                steps = object_circle_steps(self.app.options, 'geometry', mill / 2, 'MM')
+                for record in MillingGen.excellon_feature_records(tool, mill, steps):
+                    if self.app.abort_flag:
+                        raise grace
+                    estimate = MillingGen.excellon_point_estimate(
+                        record, data, job_context['seg_x'] * factor, job_context['seg_y'] * factor)
+                    total += estimate
+                    if total > MillingGen.EXCELLON_POINT_LIMIT:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Tool %s: estimated %s points for this feature, %s in the job (limit %s). "
+                            "Increase Advance or levelling spacing, reduce Overlap or select fewer features."
+                        ) % (uid, estimate, total, MillingGen.EXCELLON_POINT_LIMIT))
+                        return 'fail'
+            for uid, source in working_tools.items():
                 if inch_job:
                     vertices = job_context['excellon_metric_vertices'][uid] = {}
                     geometry = self._inch_excellon_paths(source, vertices)
                 else:
                     geometry = self._paint_excellon_tool_geometry(source)
                 if not geometry:
-                    skipped.append(str(source['tooldia']))
+                    skipped.append(str(source_tools[uid]['tooldia']))
                     del new_obj.tools[uid]
                     job_context['used_tools'].remove(uid)
                 else:
@@ -3140,18 +3161,12 @@ class ToolMilling(Geometry, AppTool):
                 new_obj.obj_options[oname] = app_option(self.app, option)
         return new_obj
 
-    def _inch_excellon_paths(self, source, metric_vertices):
+    def _metric_excellon_tool(self, source):
         # Use MM working coordinates for GEOS's ring connections, which are sensitive to scaling.
         inch_per_mm = 1 / 25.4
 
         def metric_point(point):
             return Point(point.x / inch_per_mm, point.y / inch_per_mm)
-
-        def inch_path(path):
-            result = scale(path, xfact=inch_per_mm, yfact=inch_per_mm, origin=(0, 0))
-            # Retain exact MM coordinates for later simplification, even if CNC reverses the path.
-            metric_vertices.update(zip(result.coords, path.coords))
-            return result
 
         tool = dict(source, tooldia=source['tooldia'] / inch_per_mm, data=dict(source['data']))
         tool['data']['tools_mill_milling_dia'] /= inch_per_mm
@@ -3159,6 +3174,15 @@ class ToolMilling(Geometry, AppTool):
             tool['drills'] = [metric_point(point) for point in source['drills']]
         if 'slots' in source:
             tool['slots'] = [(metric_point(a), metric_point(b)) for a, b in source['slots']]
+        return tool
+
+    def _inch_excellon_paths(self, tool, metric_vertices):
+        def inch_path(path):
+            result = scale(path, xfact=1 / 25.4, yfact=1 / 25.4, origin=(0, 0))
+            # Retain exact MM coordinates for later simplification, even if CNC reverses the path.
+            metric_vertices.update(zip(result.coords, path.coords))
+            return result
+
         paths = self._paint_excellon_tool_geometry(tool, working_units='MM')
         return [inch_path(path) for path in paths] if paths else None
 
@@ -3184,10 +3208,14 @@ class ToolMilling(Geometry, AppTool):
         old_disp_number = 0
         total_geometry = []
         has_geometry = False
-        for pol_nr, record in enumerate(records, 1):
+
+        def check_abort():
             if self.app.abort_flag:
                 raise grace
-            result = MillingGen.mill_feature_paths(record, method, overlap=over)
+
+        for pol_nr, record in enumerate(records, 1):
+            check_abort()
+            result = MillingGen.mill_feature_paths(record, method, overlap=over, check_abort=check_abort)
             if result['paths']:
                 has_geometry = True
                 # Retain paths, not every feature's RTree index, until the tool finishes.

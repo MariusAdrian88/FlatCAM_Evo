@@ -1229,6 +1229,24 @@ def test_excellon_equal_or_oversized_cutters_fail_the_job_for_every_method():
             assert 'as large as the hole or larger' in messages(app)
 
 
+@pytest.mark.parametrize('method, advance, overlap, seg_x, limit', [
+    ('helical', .01, 0, 0, 1000),
+    ('helical', .25, 0, 0, 150),  # two 16-edge holes, four descending turns plus finishing
+    ('helical', .5, 0, .01, 1000),
+    ('pocket', 0, 99, 0, 1000),
+])
+def test_excellon_rejects_excessive_path_expansion(monkeypatch, method, advance, overlap, seg_x, limit):
+    from appPlugins.ToolMilling import MillingGen
+
+    monkeypatch.setattr(MillingGen, 'EXCELLON_POINT_LIMIT', limit, raising=False)
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.,), options=dict(geometry_seg_x=seg_x),
+        settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=advance,
+                      tools_mill_milling_overlap=overlap))
+    assert result == 'fail' and not jobs
+    assert '[ERROR_NOTCL]' in messages(app) and str(limit) in messages(app)
+
+
 def test_excellon_helical_partial_segment_and_finishing_turn():
     from appPlugins.ToolMilling import MillingGen
 
