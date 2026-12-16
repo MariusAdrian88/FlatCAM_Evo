@@ -1191,15 +1191,15 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
     equal = MillingGen.excellon_feature_records(
         tool([Point(0, 0)], [((2, 0), (3, 0))], dia=1.0, mill=1.0), 1.0, 32)
     assert [r['compensated_radius'] for r in equal] == [0.0, 0.0]
-    for method in ('contour', 'helical'):
+    for method in ('contour', 'pocket', 'helical'):
         assert [paths(r, method) for r in equal] == [[], []]
-        with pytest.raises(ValueError):
-            MillingGen.mill_feature_paths(equal[0], 'spiral')
+    with pytest.raises(ValueError):
+        MillingGen.mill_feature_paths(equal[0], 'spiral')
 
     oversized = MillingGen.excellon_feature_records(
         tool([Point(0, 0)], [((2, 0), (3, 0))], dia=0.4, mill=0.5), 0.5, 32)
     assert all(r['compensated_radius'] < 0 for r in oversized)
-    for method in ('contour', 'helical'):
+    for method in ('contour', 'pocket', 'helical'):
         assert all(not paths(r, method) for r in oversized)
 
     # an outward or positive custom offset makes the compensated radius positive: contour/helical must still
@@ -1218,6 +1218,16 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
     record = tool()
     record['data']['tools_mill_milling_method'] = 'contour'
     assert not harness._paint_excellon_tool_geometry(record, 32)
+
+
+def test_excellon_equal_or_oversized_cutters_fail_the_job_for_every_method():
+    for method in ('contour', 'pocket', 'helical'):
+        for size, mill in ((2.0, 2.0), (0.4, 0.5)):
+            app, __, jobs, result = excellon_paint(
+                sizes=(size,), mill_dia=mill,
+                settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=0.4))
+            assert result == 'fail' and not jobs
+            assert 'as large as the hole or larger' in messages(app)
 
 
 def test_excellon_helical_partial_segment_and_finishing_turn():
@@ -1266,6 +1276,25 @@ def test_excellon_helical_no_orbit_or_invalid_depth():
         assert MillingGen.helical_feature_path(paths, -1, 0.5) == []
     for depth, advance in [(-1, 0), (-1, -1), (-1, math.nan), (-math.inf, 1), (0, 1)]:
         assert MillingGen.helical_feature_path([box(0, 0, 1, 1).exterior], depth, advance) == []
+
+
+def test_excellon_zero_length_slot_helical_reuses_the_round_hole_path():
+    from appPlugins.ToolMilling import MillingGen
+
+    def geometry(drills, slots):
+        tool = dict(tooldia=2.0, drills=drills, slots=slots, data=dict(
+            tools_mill_milling_type='both', tools_mill_milling_dia=0.5,
+            tools_mill_offset_type=0, tools_mill_offset_value=0.1,
+            tools_mill_milling_overlap=50.0))
+        record, = MillingGen.excellon_feature_records(tool, 0.5, 32)
+        return record['kind'], MillingGen.mill_feature_paths(record, 'helical')['paths']
+
+    slot_kind, slot_paths = geometry([], [((3.0, 4.0), (3.0, 4.0))])
+    drill_kind, drill_paths = geometry([Point(3.0, 4.0)], [])
+    assert (slot_kind, drill_kind) == ('slot', 'drill')
+    assert [g.wkb for g in slot_paths] == [g.wkb for g in drill_paths]
+    assert MillingGen.helical_feature_path(slot_paths, -1.0, 0.5) == MillingGen.helical_feature_path(
+        drill_paths, -1.0, 0.5)
 
 
 def test_excellon_contour_acceptance_lengths_follow_the_circle_resolution():
@@ -1489,11 +1518,33 @@ def test_excellon_helical_job_emits_one_coordinated_descent_and_finish_per_hole(
     assert 0 < job.routing_time < 10
 
 
-def test_excellon_helical_job_rejects_an_unsupported_preprocessor():
+@pytest.mark.parametrize('post', ['default', 'GRBL_11', 'GRBL_11_no_M6', 'grblHAL', 'Marlin'])
+def test_excellon_helical_job_emits_coordinated_xyz_for_every_supported_preprocessor(post):
+    from appPlugins.ToolMilling import MillingGen
+
     app, __, jobs, result = excellon_paint(sizes=(2.0,), settings=dict(
-        tools_mill_milling_method='helical', tools_mill_milling_advance=0.4, tools_mill_ppname_g='Line_xyz'))
+        tools_mill_milling_method='helical', tools_mill_milling_advance=0.4, tools_mill_ppname_g=post))
+    assert result is None and len(jobs) == 1, messages(app)
+    tool = jobs[0].tools[1]
+    moves = []
+    for line in tool['gcode'].splitlines():
+        if not re.match(r'^G0?1 ', line):
+            continue
+        words = {k: float(v) for k, v in re.findall(r'([XYZ])(-?[\d.]+)', line)}
+        if {'X', 'Y', 'Z'} <= set(words):
+            moves.append((words['X'], words['Y'], words['Z']))
+    expected = sum(len(MillingGen.helical_feature_path([ring], -1.0, 0.4)) - 1
+                   for ring in tool['solid_geometry'])
+    assert len(moves) == expected
+    assert min(z for x, y, z in moves) == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize('post', ['Line_xyz', 'GRBL_laser'])
+def test_excellon_helical_job_rejects_an_unsupported_preprocessor(post):
+    app, __, jobs, result = excellon_paint(sizes=(2.0,), settings=dict(
+        tools_mill_milling_method='helical', tools_mill_milling_advance=0.4, tools_mill_ppname_g=post))
     assert result == 'fail' and not jobs
-    assert 'helical' in messages(app).lower() and 'Line_xyz' in messages(app)
+    assert 'helical' in messages(app).lower() and post in messages(app)
 
 
 def test_excellon_helical_job_rejects_unrepresentable_descent_precision():
@@ -3039,3 +3090,30 @@ def test_laser_preprocessor_still_hides_multi_depth():
     ui.pp_geo_name_cb.set_value('default')
     milling.on_pp_changed()
     assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+
+
+def test_new_excellon_target_starts_with_contour_selected():
+    from appObjects.ExcellonObject import ExcellonObject
+
+    objects = {'E': make_object('E'), 'G': make_object('G')}
+    milling = plugin(objects)
+    options = {key: value for key, value in milling.app.options.items()
+               if key.startswith('tools_mill_milling')}
+    objects['E'].tools[1]['data'] = ExcellonObject._merge_tool_data(options, {})
+    switch_target(milling, 'exc', 'E')
+    set_level(milling, True)
+    assert milling.ui.cut_method_combo.get_value() == 'contour'
+    assert cut_method_shown(milling) == CONTOUR_VISIBLE
+
+
+@pytest.mark.parametrize('levelling, exclusions', [(False, False), (True, False), (False, True), (True, True)])
+def test_levelling_and_exclusion_sections_follow_their_checkboxes(levelling, exclusions):
+    milling = plugin({'G': make_object('G')})
+    select(milling, 'G')
+    set_level(milling, True)
+    ui = milling.ui
+    ui.allow_level_cb.set_value(levelling)
+    ui.exclusion_cb.set_value(exclusions)
+    assert ui.seg_x_entry.isHidden() != levelling
+    assert ui.seg_y_entry.isHidden() != levelling
+    assert ui.exclusion_frame.isHidden() != exclusions
