@@ -1547,6 +1547,20 @@ def test_excellon_helical_job_rejects_an_unsupported_preprocessor(post):
     assert 'helical' in messages(app).lower() and post in messages(app)
 
 
+def test_helical_orbit_requires_distinct_output_positions():
+    for decimals in (2, 4):
+        app, __, jobs, result = excellon_paint(
+            sizes=(0.504,), mill_dia=0.5, options={'cncjob_coords_decimals': decimals},
+            settings=dict(tools_mill_milling_method='helical', tools_mill_milling_advance=0.3))
+        if decimals == 2:
+            assert result == 'fail' and not jobs
+            assert '[ERROR_NOTCL]' in messages(app)
+        else:
+            assert result is None and len(jobs) == 1
+            moves = re.findall(r'X(-?[\d.]+) Y(-?[\d.]+).* Z(-?[\d.]+)', jobs[0].tools[1]['gcode'])
+            assert len({(float(x), float(y)) for x, y, z in moves if abs(float(x)) < 1 and -1 < float(z) < 0}) > 1
+
+
 def test_excellon_helical_job_rejects_unrepresentable_descent_precision():
     app, __, jobs, result = excellon_paint(
         sizes=(2.0,), options={'cncjob_coords_decimals': 0},

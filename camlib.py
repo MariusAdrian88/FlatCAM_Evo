@@ -5165,6 +5165,19 @@ class CNCjob(Geometry):
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                         "Increase the coordinate precision to represent the helical descent."))
                     return 'fail'
+                attrs = AttrDict(self.postdata)
+                start_xy = None
+                for x, y, z in points:
+                    attrs.update(x=x, y=y)
+                    xy = tuple(float(v) for v in re.findall(r'[XY](-?[\d.]+)', self.pp_geometry.position_code(attrs)))
+                    if start_xy is None:
+                        start_xy = xy
+                    elif xy != start_xy:
+                        break
+                    if z == self.z_cut:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Helical orbit collapses at output precision. Increase precision or use a smaller cutter."))
+                        return 'fail'
                 gcode_parts.append(self._helical_gcode(points, current_pt, current_tooldia))
                 current_pt = points[-1][:2]
             # ---------- Single depth/pass --------
