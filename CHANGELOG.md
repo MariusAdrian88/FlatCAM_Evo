@@ -25,7 +25,7 @@ Milling, Excellon cut method:
 - fixed: the custom offset of an inch job is converted as a length
 - fixed: the path preview of a helical cut is one path for each hole or slot, not one for each move
 - updated: the "+ Levelling" and "+ Exclusions" options of the Milling plugin are shown in frames like the Cut Method
-- fixed: in Basic mode the Exclusions frame of the Milling plugin is hidden together with its checkbox
+- fixed: in Basic mode the Exclusions frame of the Milling plugin is hidden together with its checkbox; a Basic job still uses the saved exclusion areas, like the other hidden Advanced values
 
 Helical milling in G-code:
 - added: helical milling works with 29 preprocessors (a coordinated X Y Z move); the laser, plotter (hpgl), Check_points and solder paste preprocessors refuse it with a message
