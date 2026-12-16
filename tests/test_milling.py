@@ -1202,17 +1202,15 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
     for method in ('contour', 'pocket', 'helical'):
         assert all(not paths(r, method) for r in oversized)
 
-    # an outward or positive custom offset makes the compensated radius positive: contour/helical must still
-    # reject a cutter as large as or larger than the feature, while pocket still clears the offset area
+    # A positive compensated radius cannot make an oversized cutter fit.
     for dia, mill, offset_type in ((1.0, 1.0, 2), (0.4, 0.5, 2), (0.4, 0.5, 3), (1.0, 1.0, 3)):
         records = MillingGen.excellon_feature_records(
             tool([Point(0, 0)], [((2, 0), (3, 0))], dia=dia, mill=mill,
                  offset_type=offset_type, offset_value=0.25), mill, 32)
         assert len(records) == 2 and all(r['compensated_radius'] > 0 for r in records)
         for record in records:
-            for method in ('contour', 'helical'):
+            for method in ('contour', 'helical', 'pocket'):
                 assert not paths(record, method)
-            assert paths(record, 'pocket')
 
     assert MillingGen.excellon_feature_records(tool(), 0.5, 32) == []
     record = tool()
@@ -1222,10 +1220,11 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
 
 def test_excellon_equal_or_oversized_cutters_fail_the_job_for_every_method():
     for method in ('contour', 'pocket', 'helical'):
-        for size, mill in ((2.0, 2.0), (0.4, 0.5)):
+        for size, mill, offset in ((2.0, 2.0, 0), (0.4, 0.5, 0), (0.4, 0.5, 2)):
             app, __, jobs, result = excellon_paint(
                 sizes=(size,), mill_dia=mill,
-                settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=0.4))
+                settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=0.4,
+                              tools_mill_offset_type=offset))
             assert result == 'fail' and not jobs
             assert 'as large as the hole or larger' in messages(app)
 

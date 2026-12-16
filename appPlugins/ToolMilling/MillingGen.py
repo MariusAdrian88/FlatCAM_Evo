@@ -141,9 +141,6 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64):
 
 def _excellon_perimeter_paths(record):
     """Closed compensated perimeter of one feature: a circle ring for a drill, a capsule for a slot."""
-    # a cutter as large as or larger than the feature has no orbit to cut, whatever the offset
-    if record['mill_dia'] >= record['feature_dia'] - ALMOST_ZERO:
-        return []
     radius = record['compensated_radius']
     if radius <= ALMOST_ZERO:
         return []
@@ -317,15 +314,17 @@ def mill_feature_paths(record, method, *, overlap=0.0):
     spiral of a slot (a zero-length slot reuses the circular spiral).
     Returns {'method', 'kind', 'helical', 'paths'}: the flat list of the Shapely paths of the feature.
     """
-    if method in ('contour', 'helical'):
+    if method not in ('contour', 'helical', 'pocket'):
+        raise ValueError("Unknown milling method '%s'" % str(method))
+    if record['mill_dia'] >= record['feature_dia'] - ALMOST_ZERO:
+        paths = []
+    elif method in ('contour', 'helical'):
         paths = _excellon_perimeter_paths(record)
-    elif method == 'pocket':
+    else:
         if record['kind'] == 'drill':
             paths = _excellon_spiral_paths(record, overlap)
         else:
             paths = _excellon_slot_paths(record, overlap)
-    else:
-        raise ValueError("Unknown milling method '%s'" % str(method))
     return {'method': method, 'kind': record['kind'], 'helical': method == 'helical',
             'paths': [g for g in paths if g and not g.is_empty]}
 
