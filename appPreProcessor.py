@@ -140,6 +140,9 @@ class PreProc(object, metaclass=ABCPreProcRegister):
     # units change does not touch it, so it does not change the decimals of the job either
     device_units = False
 
+    # True: the controller wants CR LF at the end of every line, so the file gets CR LF on every platform
+    windows_line_endings = False
+
     def convert_comment_units(self, text, factor, to_units, decimals):
         """
         The comment lines of the start code and of the tool bodies that state lengths, feeds and units, written again
@@ -161,6 +164,33 @@ class PreProc(object, metaclass=ABCPreProcRegister):
         :return:        str
         """
         return self.coordinate_format % (p.coords_decimals, float(value))
+
+    # The methods that write the motion text. A subclass that overrides one of them no longer matches the text of
+    # linear_with_z() of its parent.
+    motion_methods = ('linear_code', 'position_code', 'coord', 'bed_xy', 'rapid_code', 'lift_code', 'down_code',
+                      'feedrate_code', 'z_feedrate_code', 'inline_feedrate_code')
+
+    def linear_xyz_code(self, p):
+        """
+        One coordinated straight cut to p.x, p.y, p.z_cut as text, or None when this preprocessor does not support
+        it. Helical milling needs it. The text has no feed word of its own: the feed is the one that the linear move
+        of the preprocessor carries (from p.feedrate) or the modal one of feedrate_code(). A preprocessor opts in by
+        overriding this method (see linear_with_z()); the default is None, so a preprocessor of a user stays safe.
+        """
+        return None
+
+    def linear_with_z(self, p):
+        """
+        The linear move of the preprocessor with a Z word: the text of linear_xyz_code() of the posts that write
+        'G01 X.. Y..' and a Z in absolute coordinates. None when a class between the class of self and the class that
+        declares linear_xyz_code changes the motion text: the declaration was made for the text of the parent.
+        """
+        for klass in type(self).__mro__:
+            if 'linear_xyz_code' in vars(klass):
+                break
+            if any(name in vars(klass) for name in self.motion_methods):
+                return None
+        return self.linear_code(p) + ' Z' + self.coord(p, p.z_cut)
 
     @staticmethod
     def bed_xy(p, x=None, y=None):
@@ -225,6 +255,9 @@ class PreProc(object, metaclass=ABCPreProcRegister):
 
 
 class AppPreProcTools(object, metaclass=ABCPreProcRegister):
+    # as PreProc: the paste posts never force CR LF, only the option cncjob_line_ending does
+    windows_line_endings = False
+
     @abstractmethod
     def start_code(self, p):
         pass

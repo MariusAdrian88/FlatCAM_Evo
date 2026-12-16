@@ -242,6 +242,22 @@ def test_match_tool_data_follows_a_renumbering(subtests):
         assert match_tool_data(tools(thin), tools(math.nextafter(thin, math.inf)), {thin: thin}, 4) == {1: 1}
 
 
+def test_new_excellon_editor_tool_gets_the_cut_method_of_the_options_not_pocket():
+    from appObjects.ExcellonObject import ExcellonObject
+    options = {'tools_mill_milling_method': 'contour', 'tools_mill_milling_overlap': 10.0}
+    old = tools(0.8, 0.9)
+    old[1]['data'] = {'tools_drill_drillz': -1.0, 'tools_mill_milling_method': 'helical'}
+    old[2]['data'] = {'tools_mill_milling_type': 'drills', 'tools_mill_milling_overlap': 20.0}   # an old record
+    defaults = {'tools_drill_drillz': -2.0, 'excellon_plot': True}
+    result = tools_with_data(old, tools(0.8, 0.9, 1.0), {0.8: 0.8, 0.9: 0.9}, defaults, 4)
+    methods = [ExcellonObject._merge_tool_data(options, result[uid]['data'])['tools_mill_milling_method']
+               for uid in (1, 2, 3)]
+    assert methods == ['helical', 'pocket', 'contour']
+    # the options of an old project had no method: the new tool of the editor still gets the option, not pocket
+    assert ExcellonObject._merge_tool_data({'tools_mill_milling_method': 'contour'}, defaults) \
+        ['tools_mill_milling_method'] == 'contour'
+
+
 def test_excellon_in_place_apply_keeps_identity_options_and_tool_data(app):
     source = make_same_diameter_excellon(app, name='holes')
     uid = source.history_uid

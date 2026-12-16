@@ -3008,7 +3008,8 @@ class AttrDict(dict):
 
 
 # G-code read back by CNCjob.codes_split(), compiled once: it is called for every line of the G-code
-GCODE_ROLAND_Z_RE = re.compile(r"^Z(\s*-?\d+\.\d+?),(\s*\s*-?\d+\.\d+?),(\s*\s*-?\d+\.\d+?)*;$")
+GCODE_ISEL_ICP_RE = re.compile(r"^(MOVEABS|FASTABS)((?:\s+[XYZ]-?\d+)+)\s*$")
+GCODE_ROLAND_Z_RE = re.compile(r"^Z\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*;$")
 GCODE_HPGL_PA_RE = re.compile(r"^PA(\s*-?\d+\.\d+?),(\s*\s*-?\d+\.\d+?)*;$")
 GCODE_HPGL_PEN_RE = re.compile(r"^(P[U|D])")
 GCODE_HPGL_SP_RE = re.compile(r"^SP\d*")
@@ -3728,8 +3729,9 @@ class CNCjob(Geometry):
             if code.lstrip().startswith(('G0 ', 'G00 ', 'FASTABS')):
                 rapid = True
             if not rapid and (' F' in code or rml):
-                self._motion_feed = p['z_feedrate'] if name in ('down_code', 'up_to_zero_code') and not rml \
-                    else p['feedrate']
+                # the Roland plunge writes the Z feedrate, its return to Z0 the XY feedrate
+                at_z_feed = name == 'down_code' if rml else name in ('down_code', 'up_to_zero_code')
+                self._motion_feed = p['z_feedrate'] if at_z_feed else p['feedrate']
             self._add_motion((x, y, height), rapid=rapid)
             return
         self._record_motion_block(code, p)
@@ -3759,7 +3761,9 @@ class CNCjob(Geometry):
             words = dict((a, float(v)) for a, v in re.findall(r'([XYZFIJKR])\s*([-+]?\d*\.?\d+)', line))
             factor = (25400 if self.units.upper() == 'IN' else 1000) if pp_name == 'ISEL_ICP_CNC' else 1
             if 'F' in words:
-                self._motion_feed = words['F']
+                # the F word of NCCAD9 is 0.1 mm/s: job units per minute are F * 6 mm/min
+                self._motion_feed = (words['F'] * 6 / (25.4 if self.units.upper() == 'IN' else 1)
+                                     if pp_name == 'NCCAD9' else words['F'])
             if any(a in words for a in 'XYZ'):
                 target = tuple(words[a] / factor if a in words else self._motion_position[i]
                                for i, a in enumerate('XYZ'))
@@ -4265,8 +4269,10 @@ class CNCjob(Geometry):
 
             parts.append(self.doformat(p.lift_code, x=locx, y=locy))
         # Pure vertical sequences are identical for every hole at the same incoming height. Preprocessors emitting
-        # XY (Line_xyz, Roland, laser hole contours) still format and measure every move independently.
-        if not any('X' in part or 'Y' in part for part in parts) and not getattr(self, 'pp_errors_warned', None):
+        # XY (Line_xyz, Roland, laser hole contours) still format and measure every move independently. The device
+        # units posts (Roland 'Z60,90,-28;', HPGL) write the XY without an X or Y word: never cached.
+        if (not any('X' in part or 'Y' in part for part in parts) and not p.device_units
+                and not getattr(self, 'pp_errors_warned', None)):
             self._drill_hole_cache = (key, parts, self.travel_distance - before_distance,
                                       self.routing_time - before_time, self._motion_position[2], self.z_cut,
                                       {kind: counters[kind] - value for kind, value in before_counters.items()})
@@ -4983,9 +4989,9 @@ class CNCjob(Geometry):
         data = tools[tool]['data']
         helical = data.get('tools_mill_excellon_helical') and data.get('tools_mill_milling_method') == 'helical'
         if helical:
-            # Only these milling posts emit one absolute XY feed block that accepts a Z word.
-            if (self.pp_geometry_name not in {'default', 'GRBL_11', 'GRBL_11_no_M6', 'grblHAL', 'Marlin'}
-                    or type(p).__name__ != self.pp_geometry_name or self._app_option('cncjob_coords_type') != 'G90'):
+            # The post must declare one coordinated absolute X Y Z cut (linear_xyz_code) and the job must be absolute.
+            if (self._helical_move_text(self._helical_attrs(), 0.0, 0.0, self.z_cut) is None
+                    or self._app_option('cncjob_coords_type') != 'G90'):
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
                     _("Helical milling requires a supported absolute XYZ preprocessor"), self.pp_geometry_name))
                 return 'fail'
@@ -5166,19 +5172,21 @@ class CNCjob(Geometry):
                 if not points:
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _("Cannot generate a helical path for this feature."))
                     return 'fail'
-                final_z = round(self.z_cut, self.coords_decimals)
-                if not any(final_z < round(z, self.coords_decimals) < 0 for x, y, z in points):
+                # Both guards compare the text of the move that the preprocessor gives, not words found in it.
+                attrs = self._helical_attrs()
+                x0, y0 = points[0][:2]
+                flat = {self._helical_move_text(attrs, x0, y0, z) for z in (self.z_cut, 0.0)}
+                if not any(self._helical_move_text(attrs, x0, y0, z) not in flat
+                           for x, y, z in points if self.z_cut < z < 0):
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                         "Increase the coordinate precision to represent the helical descent."))
                     return 'fail'
-                attrs = AttrDict(self.postdata)
-                start_xy = None
+                start_text = None
                 for x, y, z in points:
-                    attrs.update(x=x, y=y)
-                    xy = tuple(float(v) for v in re.findall(r'[XY](-?[\d.]+)', self.pp_geometry.position_code(attrs)))
-                    if start_xy is None:
-                        start_xy = xy
-                    elif xy != start_xy:
+                    text = self._helical_move_text(attrs, x, y, self.z_cut)
+                    if start_text is None:
+                        start_text = text
+                    elif text != start_text:
                         break
                     if z == self.z_cut:
                         self.app.inform.emit('[ERROR_NOTCL] %s' % _(
@@ -5226,6 +5234,41 @@ class CNCjob(Geometry):
         self.laser_min_power_warning(self.gcode)
         return self.gcode, start_gcode
 
+    def _helical_attrs(self):
+        """The preprocessor parameters of the helical moves of the job."""
+        attrs = AttrDict()
+        attrs.update(self.postdata)
+        attrs['feedrate'] = self.feedrate
+        return attrs
+
+    def _helical_move_text(self, attrs, x, y, z):
+        """
+        The text of one coordinated cut to x, y, z as the preprocessor writes it, to compare (None: the preprocessor
+        does not support it). A negative number that rounds to zero is the same text as zero: -0.00 is 0.00.
+        """
+        attrs.update(x=x, y=y, z_cut=z)
+        text = self.pp_geometry.linear_xyz_code(attrs)
+        return None if text is None else re.sub(r'(?<![\d.])-(?=0+(?:\.0*)?(?![\d.]))', '', text)
+
+    def _helical_descent_feed(self, points):
+        """
+        One feed for all the descending moves of a helical path. The Z part of the speed of a move is the feed times
+        |dz| / length, so the feed of a move is at most z_feedrate * length / |dz|. The result is never above the
+        feedrate, and a shallow ramp keeps the feedrate: only a steep one is slowed down.
+        """
+        feed = self.feedrate
+        z_feed = self.z_feedrate
+        if not (z_feed and math.isfinite(z_feed) and z_feed > 0):
+            return feed
+        for (x0, y0, z0), (x1, y1, z1) in zip(points, points[1:]):
+            drop = z0 - z1
+            if not drop > 0:
+                continue
+            limit = z_feed * math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + drop ** 2) / drop
+            if math.isfinite(limit) and limit > 0:
+                feed = min(feed, limit)
+        return feed
+
     def _helical_gcode(self, points, old_point, diameter):
         """Travel to one feature, feed to its surface, then descend and finish without a retract between turns."""
         p = self.pp_geometry
@@ -5244,9 +5287,10 @@ class CNCjob(Geometry):
         attrs.update(x=x, y=y, z_cut=z)
         parts.append(self._format_motion(p.z_feedrate_code, attrs))
         parts.append(self._format_motion(p.down_code, attrs))
-        # A combined feed no faster than either axis limit also covers steep descents.
-        attrs['feedrate'] = min(self.feedrate, self.z_feedrate)
-        parts.append(self._format_motion(p.feedrate_code, attrs))
+        # One feed for the descent: its Z part is not above z_feedrate. The full feedrate is for the finishing turn.
+        attrs['feedrate'] = self._helical_descent_feed(points)
+        if round(attrs['feedrate'], attrs.fr_decimals) != round(self.z_feedrate, attrs.fr_decimals):
+            parts.append(self._format_motion(p.feedrate_code, attrs))
         for x, y, z in points[1:]:
             if self.app.abort_flag:
                 raise grace
@@ -5254,7 +5298,7 @@ class CNCjob(Geometry):
                 attrs['feedrate'] = self.feedrate
                 parts.append(self._format_motion(p.feedrate_code, attrs))
             attrs.update(x=x, y=y, z_cut=z)
-            line = p.linear_code(attrs) + ' Z' + p.coord(attrs, z)
+            line = p.linear_xyz_code(attrs)
             self._record_motion(p.linear_code, attrs, line)
             parts.append(line + '\n')
         parts.append(self.doformat(p.lift_code, x=x, y=y, z_move=self.z_move))
@@ -6303,6 +6347,26 @@ class CNCjob(Geometry):
         gcode_multi_pass += self.doformat(p.lift_code, x=cur_pt[0], y=cur_pt[1])
         return gcode_multi_pass, geometry
 
+    def _roland_units_per_mm(self):
+        """Device units per mm of the Roland post of the job, found by its name (the objects may be 'default')."""
+        name = self.pp_geometry_name if 'Roland' in self.pp_geometry_name else self.pp_excellon_name
+        post = self.app.preprocessors.get(name)
+        # a post that is not installed: the MDX-20 unit (no warning: this runs for every line)
+        return post.units_per_mm if hasattr(post, 'units_per_mm') else 40
+
+    @staticmethod
+    def _nearest_device_drill(drills, unit, point):
+        """The (position, diameter) of the drill nearest to point, within one device unit on each axis, or None."""
+        kx, ky = round(point[0] * unit), round(point[1] * unit)
+        best = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for position, dia in drills.get((kx + dx, ky + dy), ()):
+                    dist = max(abs(position[0] - point[0]), abs(position[1] - point[1]))
+                    if dist <= 1.0 / unit + 1e-9 and (best is None or dist < best[0]):
+                        best = (dist, position, dia)
+        return None if best is None else (best[1], best[2])
+
     def codes_split(self, gline):
         """
         Parses a line of G-Code such as "G01 X1234 Y987" into
@@ -6328,10 +6392,22 @@ class CNCjob(Geometry):
         if 'Roland' in self.pp_excellon_name or 'Roland' in self.pp_geometry_name:
             match_z = GCODE_ROLAND_Z_RE.search(gline)
             if match_z:
-                command['G'] = 0
-                command['X'] = float(match_z.group(1).replace(" ", "")) * 0.01
-                command['Y'] = float(match_z.group(2).replace(" ", "")) * 0.01
-                command['Z'] = float(match_z.group(3).replace(" ", "")) * 0.025
+                # integer device units of the post (units_per_mm for each axis), written as mm; read in job units
+                scale = self._roland_units_per_mm() * (25.4 if self.units.upper() == 'IN' else 1)
+                command['X'] = float(match_z.group(1)) / scale
+                command['Y'] = float(match_z.group(2)) / scale
+                command['Z'] = float(match_z.group(3)) / scale
+                # a move at or below the surface is a cut, above it a travel
+                command['G'] = 1 if command['Z'] <= 0 else 0
+
+        elif 'ISEL_ICP_CNC' in self.pp_excellon_name or 'ISEL_ICP_CNC' in self.pp_geometry_name:
+            # the coordinates of the ICP language are integer micrometres
+            match_icp = GCODE_ISEL_ICP_RE.match(gline)
+            if match_icp:
+                scale = 25400 if self.units.upper() == 'IN' else 1000
+                command['G'] = 0 if match_icp.group(1) == 'FASTABS' else 1
+                for axis, value in re.findall(r'([XYZ])(-?\d+)', match_icp.group(2)):
+                    command[axis] = float(value) / scale
 
         elif 'hpgl' in self.pp_excellon_name or 'hpgl' in self.pp_geometry_name:
             match_pa = GCODE_HPGL_PA_RE.search(gline)
@@ -6528,6 +6604,21 @@ class CNCjob(Geometry):
                             float('%.*f' % (self.decimals, drill_pt.y))
                         ), tool_dict['tooldia'])
 
+        # Helical milling: its coordinated cuts are one path for each feature, not one for each move
+        helical_join = bool(tool_data and tool_data.get('tools_mill_excellon_helical')
+                            and tool_data.get('tools_mill_milling_method') == 'helical')
+
+        is_roland = 'Roland' in self.pp_excellon_name or 'Roland' in self.pp_geometry_name
+
+        # Roland: the drills by their position in device units (units_per_mm in job units)
+        roland_drills = {}
+        roland_unit = 0.0
+        if is_roland and is_excellon:
+            roland_unit = self._roland_units_per_mm() * (25.4 if self.units.upper() == 'IN' else 1)
+            for point, dia in drill_diameters.items():
+                roland_drills.setdefault((round(point[0] * roland_unit), round(point[1] * roland_unit)),
+                                         []).append((point, dia))
+
         # Process every instruction
         for line in gcode_lines_list:
             if force_parsing is False or force_parsing is None:
@@ -6583,22 +6674,35 @@ class CNCjob(Geometry):
                         self.app.log.warning("Non-orthogonal motion: From %s" % str(current))
                         self.app.log.warning("  To: %s" % str(gobj))
 
+                # A helical cut moves X, Y and Z together below the surface (G1): the whole feature stays one path
+                # (a Roland ramp step rounds to the device unit: a step can end at Z0)
+                helical_cut = (helical_join and ('X' in gobj or 'Y' in gobj)
+                               and (new_z < 0 or (new_z == 0 and is_roland))
+                               and current['Z'] <= 0 and (current['G'] if motion is None else motion) == 1)
+                # a Roland block carries Z in every move: the path goes on while the height stays the same
+                roland_same_z = is_roland and new_z == current['Z']
                 current['Z'] = new_z
                 # Store the path into geometry and reset path
-                if len(path) > 1:
+                if len(path) > 1 and not helical_cut and not roland_same_z:
                     geometry.append({"geom": LineString(path),
                                      "kind": kind})
                     path = [path[-1]]  # Start with the last point of last path.
 
                 # create the geometry for the holes created when drilling Excellon drills
-                if is_excellon and current['Z'] < 0:
+                if is_excellon and current['Z'] < 0 and not roland_same_z:
+                    # (a Roland block has the position of the hole itself)
                     current_drill_point_coords = (
-                        float('%.*f' % (self.decimals, current['X'])),
-                        float('%.*f' % (self.decimals, current['Y']))
+                        float('%.*f' % (self.decimals, gobj['X'] if is_roland and 'X' in gobj else current['X'])),
+                        float('%.*f' % (self.decimals, gobj['Y'] if is_roland and 'Y' in gobj else current['Y']))
                     )
 
                     # the drill diameter knowing the drill coordinates
                     dia = drill_diameters.get(current_drill_point_coords)
+                    if dia is None and roland_drills:
+                        # the device unit rounds the position: the nearest drill within one device unit
+                        near = self._nearest_device_drill(roland_drills, roland_unit, current_drill_point_coords)
+                        if near:
+                            current_drill_point_coords, dia = near
                     if dia is not None:
                         kind = ['C', 'F']
                         geometry.append(
@@ -6632,7 +6736,9 @@ class CNCjob(Geometry):
                     kind[1] = 'S'
 
                 if current['G'] in [0, 1]:  # line
-                    path.append((x, y))
+                    # a Roland block moves X, Y and Z together: a move in Z only is not a line in the plane
+                    if not (is_roland and path[-1] == (x, y)):
+                        path.append((x, y))
 
                 arcdir = [None, None, "cw", "ccw"]
                 if current['G'] in [2, 3]:  # arc
@@ -6721,6 +6827,8 @@ class CNCjob(Geometry):
                                 len(gcode_lines_list))
         )
 
+        is_roland = 'Roland' in self.pp_excellon_name or 'Roland' in self.pp_geometry_name
+
         # Process every instruction
         for line in gcode_lines_list:
             if force_parsing is False or force_parsing is None:
@@ -6753,18 +6861,21 @@ class CNCjob(Geometry):
                         self.app.log.warning("Non-orthogonal motion: From %s" % str(current))
                         self.app.log.warning("  To: %s" % str(gobj))
 
+                # a Roland block carries X, Y and Z in every move: the path goes on while the height stays the same
+                roland_same_z = is_roland and gobj['Z'] == current['Z']
                 current['Z'] = gobj['Z']
                 # Store the path into geometry and reset path
-                if len(path) > 1:
+                if len(path) > 1 and not roland_same_z:
                     geometry.append({"geom": LineString(path),
                                      "kind": kind})
                     path = [path[-1]]  # Start with the last point of last path.
 
                 # create the geometry for the holes created when drilling Excellon drills
-                if current['Z'] < 0:
+                if current['Z'] < 0 and not roland_same_z:
+                    # (a Roland block has the position of the hole itself)
                     current_drill_point_coords = (
-                        float('%.*f' % (self.decimals, current['X'])),
-                        float('%.*f' % (self.decimals, current['Y']))
+                        float('%.*f' % (self.decimals, gobj['X'] if is_roland and 'X' in gobj else current['X'])),
+                        float('%.*f' % (self.decimals, gobj['Y'] if is_roland and 'Y' in gobj else current['Y']))
                     )
 
                     kind = ['C', 'F']
@@ -6789,7 +6900,9 @@ class CNCjob(Geometry):
                 if current['G'] > 0:
                     kind[1] = 'S'
                 if current['G'] in [0, 1]:  # line
-                    path.append((x, y))
+                    # a Roland block moves X, Y and Z together: a move in Z only is not a line in the plane
+                    if not (is_roland and path[-1] == (x, y)):
+                        path.append((x, y))
 
                 arcdir = [None, None, "cw", "ccw"]
                 if current['G'] in [2, 3]:  # arc

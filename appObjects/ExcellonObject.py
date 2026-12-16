@@ -338,10 +338,12 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         """
         The data of an Excellon tool: the object options with the saved values on top.
 
-        A saved record without a cut method is a legacy milling record of the clearing workflow.
+        A saved record that has the milling overlap and no cut method is a legacy milling record of the clearing
+        workflow. Any other data without a method (a tool added in the Excellon Editor or by Tcl) gets the method of
+        the options.
         """
         data = deepcopy(options)
-        if saved and 'tools_mill_milling_method' not in saved:
+        if saved and 'tools_mill_milling_overlap' in saved and 'tools_mill_milling_method' not in saved:
             data['tools_mill_milling_method'] = 'pocket'
         data.update(saved or {})
         return data
@@ -388,6 +390,10 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         new_options = {}
         for opt in self.obj_options:
             new_options[opt] = self.obj_options[opt]
+        # the options of an old project have no cut method: a new tool gets the application option
+        for key in ('tools_mill_milling_method', 'tools_mill_milling_advance'):
+            if key not in new_options and key in self.app.options:
+                new_options[key] = deepcopy(self.app.options[key])
 
         for tool_no in tools:
             try:

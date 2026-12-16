@@ -3045,7 +3045,8 @@ class ToolMilling(Geometry, AppTool):
 
             if not self.ui.level.isChecked():
                 for tool in self.sel_tools.values():
-                    tool['data'].update(tools_mill_milling_method='contour', tools_mill_multidepth=False)
+                    # Basic mode forces only the method; Multi-Depth and Depth per Pass stay as set
+                    tool['data'].update(tools_mill_milling_method='contour')
             self.paint_excellon_cncjpb()
         else:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Failed. No tool selected in the tool table ..."))
@@ -3070,6 +3071,12 @@ class ToolMilling(Geometry, AppTool):
         if use_thread:
             # The worker must build paths from the same selection and settings as the submitted job.
             source_tools = deepcopy_keep_geometry(source_tools)
+        else:
+            # the caller's records stay as they are: only their data is completed below
+            source_tools = {uid: dict(tool, data=dict(tool['data'])) for uid, tool in source_tools.items()}
+        # the cut method of a new tool (no Overlap in the record) is the application option, an old record is Pocket;
+        # resolved here so that the paths and the job use the same method
+        self._complete_milling_tool_data(source_tools, tool_pp_used=from_tcl)
         new_obj = self._prepare_excellon_paint_object()
         seg_x = app_option(self.app, 'geometry_seg_x')
         seg_y = app_option(self.app, 'geometry_seg_y')
@@ -3118,6 +3125,7 @@ class ToolMilling(Geometry, AppTool):
             if not math.isfinite(point_limit) or point_limit <= 0:
                 point_limit = MillingGen.EXCELLON_POINT_LIMIT
             factor = 25.4 if inch_job else 1.
+            methods = []
             for uid, tool in working_tools.items():
                 # Depth and Advance share job units; only feature dimensions and spacing are metric.
                 data = job_context['tools_dict'][uid]['data']
@@ -3125,19 +3133,37 @@ class ToolMilling(Geometry, AppTool):
                     # Only laser jobs allow no Cut Z; the CNC loader uses zero and a single pass.
                     data = dict(data, tools_mill_cutz=0.0, tools_mill_multidepth=False)
                 mill = tool['data']['tools_mill_milling_dia']
-                steps = object_circle_steps(self.app.options, 'geometry', mill / 2, 'MM')
+                # the same steps as the path generation uses: from the radius of the path
+                steps = MillingGen.excellon_circle_steps(self.app.options, tool, mill, 'MM')
+                method = MillingGen.excellon_method(data)
+                if method not in methods:
+                    methods.append(method)
+                # features of the same kind and slot length have the same estimate
+                estimates = {}
                 for record in MillingGen.excellon_feature_records(tool, mill, steps):
                     if self.app.abort_flag:
                         raise grace
-                    estimate = MillingGen.excellon_point_estimate(
-                        record, data, job_context['seg_x'] * factor, job_context['seg_y'] * factor)
-                    total += estimate
-                    if total > point_limit:
-                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                            "Tool %s: estimated %s points for this feature, %s in the job (limit %s). "
-                            "Increase Advance or levelling spacing, reduce Overlap or select fewer features."
-                        ) % (uid, estimate, total, point_limit))
-                        return 'fail'
+                    key = (record['kind'], record['start'].distance(record['end']) if record['kind'] == 'slot' else 0)
+                    if key not in estimates:
+                        estimates[key] = MillingGen.excellon_point_estimate(
+                            record, data, job_context['seg_x'] * factor, job_context['seg_y'] * factor)
+                    total += estimates[key]
+            if total > point_limit:
+                advice = {
+                    'contour': _("Contour: increase Depth per Pass or select fewer features."),
+                    'pocket': _("Pocket: reduce Overlap, increase Depth per Pass or select fewer features."),
+                    'helical': _("Helical: increase Advance or select fewer features."),
+                }
+                if job_context['seg_x'] > 0 or job_context['seg_y'] > 0:
+                    advice['levelling'] = _("Or increase the levelling spacing.")
+                shown = str(int(total)) if math.isfinite(total) else _("an unbounded number of")
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "The whole job needs an estimated %s path points, above the limit of %s. Raise the limit in "
+                    "Preferences > Plugins > Milling Plugin > Excellon Milling > Expansion point limit, "
+                    "or reduce the job. %s"
+                ) % (shown, int(point_limit), ' '.join(
+                    advice[name] for name in methods + ['levelling'] if name in advice)))
+                return 'fail'
             for uid, source in working_tools.items():
                 if inch_job:
                     vertices = job_context['excellon_metric_vertices'][uid] = {}
@@ -3185,6 +3211,13 @@ class ToolMilling(Geometry, AppTool):
 
         tool = dict(source, tooldia=source['tooldia'] / inch_per_mm, data=dict(source['data']))
         tool['data']['tools_mill_milling_dia'] /= inch_per_mm
+        offset = tool['data'].get('tools_mill_offset_value')
+        if offset is not None:
+            # the custom offset is a length: a number, or the text of one
+            try:
+                tool['data']['tools_mill_offset_value'] = float(offset) / inch_per_mm
+            except (TypeError, ValueError):
+                pass
         if 'drills' in source:
             tool['drills'] = [metric_point(point) for point in source['drills']]
         if 'slots' in source:
@@ -3205,14 +3238,14 @@ class ToolMilling(Geometry, AppTool):
         """
         :param tool:            the Excellon tool record
         :param circle_steps:    the segments of a full circle for the tool paths; None: the preferences
-                                "Circles": Geometry for the radius of the bit
+                                "Circles": Geometry for the radius of the path (not of the bit)
         """
         data = tool['data']
         mill_dia = data['tools_mill_milling_dia']
         path_steps = circle_steps
         if circle_steps is None:
             units = working_units or self.app.options.get('units', 'MM')
-            path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, units)
+            path_steps = MillingGen.excellon_circle_steps(self.app.options, tool, mill_dia, units)
         method = MillingGen.excellon_method(data)
         over = data['tools_mill_milling_overlap'] / 100 if method == 'pocket' else 0.0
         records = MillingGen.excellon_feature_records(tool, mill_dia, path_steps)
@@ -3360,6 +3393,9 @@ class ToolMilling(Geometry, AppTool):
         missing_pp = set()
         for tool in tools_dict.values():
             data = tool['data']
+            # only an old Excellon milling record (it holds the Overlap) is a Pocket record; checked before the
+            # loop fills the keys. A record without the Overlap is a new tool and gets the application option.
+            old_record = 'tools_mill_milling_overlap' in data
             for key in list(self.app.options):
                 if not key.startswith('tools_mill_') or key in data:
                     continue
@@ -3374,8 +3410,8 @@ class ToolMilling(Geometry, AppTool):
                         if tool_pp_used:
                             self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
                                 _("The saved preprocessor is not available, the one from Preferences is used"), value))
-                if key == 'tools_mill_milling_method' and not found:
-                    # a record without a cut method is a legacy Excellon milling record of the clearing workflow
+                if key == 'tools_mill_milling_method' and not found and old_record:
+                    # an old record without a cut method is a legacy Excellon milling record of the clearing workflow
                     data[key] = 'pocket'
                 else:
                     data[key] = value if found else deepcopy(app_option(self.app, key))

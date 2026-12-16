@@ -3,7 +3,8 @@ from PyQt6 import QtWidgets, QtCore
 from PyQt6.QtCore import Qt
 
 from appGUI.GUIElements import RadioSet, FCDoubleSpinner, FCComboBox, FCCheckBox, FCSpinner, NumericalEvalTupleEntry, \
-    OptionalInputSection, NumericalEvalEntry, FCLabel, FCComboBox2, FCEntry, GLay, FCFrame
+    OptionalInputSection, NumericalEvalEntry, FCLabel, FCComboBox2, FCEntry, GLay, FCFrame, \
+    FCChoiceComboBox
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 from appDatabase import _database_option
 
@@ -641,10 +642,28 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         excellon_mill_grid.addWidget(self.mill_dia_label, 4, 0)
         excellon_mill_grid.addWidget(self.mill_dia_entry, 4, 1)
 
+        # Cut Method
+        self.cut_method_label = FCLabel('%s:' % _('Cut Method'))
+        self.cut_method_label.setToolTip(
+            _("Contour cuts the perimeter. Pocket clears the entire interior. Helical cuts the perimeter while "
+              "continuously descending.")
+        )
+        self.cut_method_combo = FCChoiceComboBox(
+            [
+                {'label': _('Contour'), 'value': 'contour'},
+                {'label': _('Pocket'), 'value': 'pocket'},
+                {'label': _('Helical'), 'value': 'helical'}
+            ])
+        self.cut_method_combo.setObjectName("milling_method")
+
+        excellon_mill_grid.addWidget(self.cut_method_label, 5, 0)
+        excellon_mill_grid.addWidget(self.cut_method_combo, 5, 1)
+
         # Overlap
         self.ovlabel = FCLabel('%s:' % _('Overlap'))
         self.ovlabel.setToolTip(
-            _("How much (percentage) of the tool width to overlap each tool pass.\n"
+            _("Used by the Pocket method.\n"
+              "How much (percentage) of the tool width to overlap each tool pass.\n"
               "Adjust the value starting with lower values\n"
               "and increasing it if areas that should be processed are still \n"
               "not processed.\n"
@@ -662,6 +681,21 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         excellon_mill_grid.addWidget(self.ovlabel, 6, 0)
         excellon_mill_grid.addWidget(self.overlap_entry, 6, 1)
 
+        # Advance
+        self.advance_label = FCLabel('%s:' % _('Advance'))
+        self.advance_label.setToolTip(
+            _("Used by the Helical method.\n"
+              "Vertical distance travelled per complete revolution or slot perimeter traversal.")
+        )
+        self.advance_entry = FCDoubleSpinner()
+        self.advance_entry.set_precision(self.decimals)
+        self.advance_entry.set_range(0.0000, 10000.0000)
+        self.advance_entry.setSingleStep(0.1)
+        self.advance_entry.setObjectName("milling_advance")
+
+        excellon_mill_grid.addWidget(self.advance_label, 7, 0)
+        excellon_mill_grid.addWidget(self.advance_entry, 7, 1)
+
         self.expansion_point_limit_label = FCLabel('%s:' % _('Expansion point limit'))
         self.expansion_point_limit_label.setToolTip(
             _("Maximum estimated path points in an Excellon milling job.\n"
@@ -672,8 +706,8 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         self.expansion_point_limit_entry.set_step(10000)
         self.expansion_point_limit_entry.setObjectName('mill_expansion_point_limit')
 
-        excellon_mill_grid.addWidget(self.expansion_point_limit_label, 7, 0)
-        excellon_mill_grid.addWidget(self.expansion_point_limit_entry, 7, 1)
+        excellon_mill_grid.addWidget(self.expansion_point_limit_label, 8, 0)
+        excellon_mill_grid.addWidget(self.expansion_point_limit_entry, 8, 1)
 
         GLay.set_common_column_size([param_grid, adv_grid, area_grid, polish_grid, excellon_mill_grid], 0)
 

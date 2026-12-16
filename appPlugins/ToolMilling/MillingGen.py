@@ -11,8 +11,9 @@ DIA_TOLERANCE = 0.0001
 ALMOST_ZERO = 0.0000001
 # Paint margins below this collapse: the bit fills the whole feature.
 PAINT_MIN_MARGIN = 0.000001
-# Measured 104.5 bytes per helical XYZ sample; keep the list near 20 MiB, leaving room for G-code and preview.
-EXCELLON_POINT_LIMIT = 200_000
+# Measured 104.5 bytes per helical XYZ sample: 2 million points are about 210 MB of path samples, plus the G-code and
+# the preview. Ordinary boards (3000 holes) stay below it; extreme input (Advance 0.001 on many holes) is stopped.
+EXCELLON_POINT_LIMIT = 2_000_000
 
 
 def _milling_ring_radius(file_dia, tooldia, decimals, units, allowance=0.0):
@@ -104,6 +105,18 @@ def excellon_paint_offset(data, mill_dia=None):
 def excellon_method(data):
     """The cut method of an Excellon milling record: a record without the key is a legacy pocket record."""
     return data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
+
+
+def excellon_circle_steps(options, tool, mill_dia=None, units='MM'):
+    """Whole-circle steps of the paths of one Excellon tool, from the radius of the PATH (the compensated radius
+    of its features, the same for all of them), not of the cutter. The preflight estimate and the path generation
+    both use it, so they agree. Fixed mode gives its Circle Steps for any radius."""
+    from camlib import object_circle_steps
+    data = tool['data']
+    if mill_dia is None:
+        mill_dia = data['tools_mill_milling_dia']
+    radius = (float(tool['tooldia']) - float(mill_dia)) / 2.0 + excellon_paint_offset(data, mill_dia)
+    return object_circle_steps(options, 'geometry', max(radius, ALMOST_ZERO), units)
 
 
 def excellon_feature_records(tool, mill_dia=None, circle_steps=64):
@@ -216,7 +229,8 @@ def _excellon_spiral_paths(record, overlap, check_abort):
     center_x, center_y = record['center'].x, record['center'].y
 
     def point(r, theta):
-        return (center_x + r * math.cos(theta), center_y + r * math.sin(theta))
+        # theta grows clockwise, the direction of the contour and helical cuts
+        return (center_x + r * math.cos(theta), center_y - r * math.sin(theta))
 
     coords = [(center_x, center_y)]
     grid_steps = int(math.floor(theta_end / step + 1e-9))
@@ -253,7 +267,8 @@ def _excellon_slot_paths(record, overlap, check_abort):
     S = mill_dia * (1 - overlap) is the radial advance from the slot centerline per full capsule traversal and R
     the compensated radius. The capsule level sets around the centerline are parameterized in local coordinates
     (x from the start to the end of the centerline, y to its left) in four pieces: both straight sides and both
-    end semicircles, sampled on the record's circle resolution on the arcs. First one full capsule traversal at
+    end semicircles, sampled on the record's circle resolution on the arcs; the traversal is clockwise (y of the
+    local frame is mirrored to the right of the centerline when the points are made). First one full capsule traversal at
     radius 0 runs the whole centerline (start -> end -> start), so the centerline is covered before any outward
     expansion, even when R is smaller than a quarter stepover; the path then expands monotonically to R, and makes
     one complete capsule traversal at R. A zero-length slot is a circular hole and reuses the circular spiral. One
@@ -298,8 +313,9 @@ def _excellon_slot_paths(record, overlap, check_abort):
         return r * math.cos(phi), r * math.sin(phi)
 
     def to_world(local):
-        return (start_x + local[0] * axis_x + local[1] * normal_x,
-                start_y + local[0] * axis_y + local[1] * normal_y)
+        # the local y points to the right of the centerline: the traversal is clockwise, as contour and helical
+        return (start_x + local[0] * axis_x - local[1] * normal_x,
+                start_y + local[0] * axis_y - local[1] * normal_y)
 
     # the first traversal is at radius 0 (the centerline itself); the expansion to R follows
     u_end = turn + turn * radius / advance

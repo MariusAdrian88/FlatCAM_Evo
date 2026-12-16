@@ -66,7 +66,9 @@ class TclCommandCncjob(TclCommandSignaled):
         ('mill_dia', float),
         ('milling_type', str),
         ('overlap', float),
-        ('connect', str)
+        ('connect', str),
+        ('method', str),
+        ('advance', float)
     ])
 
     # array of mandatory options for current Tcl command: required = {'name','outname'}
@@ -125,10 +127,18 @@ class TclCommandCncjob(TclCommandSignaled):
             ('tools', 'Excellon only: comma separated tool numbers to mill (default all).'),
             ('mill_dia', 'Excellon only: diameter of the milling tool.'),
             ('milling_type', 'Excellon only: drills, slots or both.'),
-            ('overlap', 'Excellon only: overlap in percent for the pocket cut method.'),
-            ('connect', 'Excellon only: ignored (kept for old scripts; Connect no longer affects the Excellon milling).')
+            ('overlap', 'Excellon only: overlap in percent for the pocket cut method. Without -method it selects '
+                        'pocket (clears the hole, as in old scripts).'),
+            ('connect', 'Excellon only: ignored by the milling (kept for old scripts). Without -method it selects '
+                        'pocket.'),
+            ('method', 'Excellon only: cut method of the holes and slots: contour, pocket or helical. Without it, '
+                       '-overlap or -connect select pocket and -advance selects helical; giving both kinds is an '
+                       'error. With none of them every tool keeps its own method.'),
+            ('advance', 'Excellon only: depth of each turn of the helical cut method, in the units of the project. '
+                        'Without -method it selects helical.')
         ]),
-        'examples': ['cncjob exc_name -mill_dia 0.8 -milling_type drills -overlap 10 -connect 1 -z_cut -1.8',
+        'examples': ['cncjob exc_name -mill_dia 0.8 -milling_type drills -method pocket -overlap 10 -z_cut -1.8',
+                     'cncjob exc_name -mill_dia 0.8 -method helical -advance 0.3 -z_cut -1.8',
                      'cncjob geo_name -offset_type out -job_type polishing -polish_margin 1 -optimization T',
                      'cncjob geo_name -dia 0.5 -z_cut -1.8 -dpp 0.6 -z_move 2 -feedrate 120 -pp default',
                      'cncjob geo_name -dpp -toolchangez -dwelltime -extracut_length -startz -spindlespeed']
@@ -396,6 +406,22 @@ class TclCommandCncjob(TclCommandSignaled):
         if 'connect' in args:
             # still parsed and stored so old scripts run; it no longer changes the Excellon milling
             extra['tools_mill_milling_connect'] = self.parse_bool(args.pop('connect'))
+        if 'advance' in args:
+            extra['tools_mill_milling_advance'] = float(args.pop('advance'))
+        if 'method' in args:
+            value = str(args.pop('method')).strip().lower()
+            if value not in ('contour', 'pocket', 'helical'):
+                raise ValueError("The value of -method needs to be one of: contour, pocket, helical.")
+            extra['tools_mill_milling_method'] = value
+        else:
+            # an old script has no -method: -overlap or -connect cleared the hole (pocket), -advance is helical
+            pocket = 'tools_mill_milling_overlap' in extra or 'tools_mill_milling_connect' in extra
+            helical = 'tools_mill_milling_advance' in extra
+            if pocket and helical:
+                raise ValueError("-overlap or -connect (pocket) and -advance (helical) were given together: "
+                                 "add -method contour, pocket or helical.")
+            if pocket or helical:
+                extra['tools_mill_milling_method'] = 'pocket' if pocket else 'helical'
         return extra
 
     @staticmethod
@@ -451,7 +477,10 @@ class TclCommandCncjob(TclCommandSignaled):
             from_tcl=True))
 
     def _excellon_job(self, obj, args, given, extra):
-        """Mill the holes of an Excellon like the Milling plugin does (clearing each hole with the milling tool)."""
+        """
+        Mill the holes of an Excellon like the Milling plugin does (each tool with its cut method: contour, pocket or
+        helical).
+        """
         milling = self.app.milling_tool
         milling.target_obj = obj
         wanted = extra.pop('tools', None)

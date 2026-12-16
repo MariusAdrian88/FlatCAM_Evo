@@ -2108,6 +2108,37 @@ def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch
     assert cutz.get_value() == factory
 
 
+def test_milling_cut_method_and_advance_round_trip_through_the_form(pref_app):
+    manager = pref_app.preferencesUiManager
+    group = pref_app.ui.plugin_pref_form.tools_mill_group
+    manager.defaults_form_fields['tools_mill_milling_method'].set_value('pocket')
+    manager.defaults_form_fields['tools_mill_milling_advance'].set_value(0.75)
+    assert manager.preferences_changed_flag
+    manager.defaults_read_form()
+    assert pref_app.defaults['tools_mill_milling_method'] == 'pocket'
+    assert pref_app.defaults['tools_mill_milling_advance'] == 0.75
+
+    group.cut_method_combo.set_value('contour')
+    group.advance_entry.set_value(0.1)
+    manager.defaults_write_form()
+    assert group.cut_method_combo.get_value() == 'pocket'
+    assert group.advance_entry.get_value() == 0.75
+
+    # a stored value that is not a method shows the first choice and does not raise
+    pref_app.defaults['tools_mill_milling_method'] = 'spiral'
+    manager.defaults_write_form()
+    assert group.cut_method_combo.get_value() == 'contour'
+
+    # inch: 0.0118 in survives the field decimals, and saves back in mm
+    pref_app.options.load_project({'units': 'IN'})
+    pref_app.defaults['tools_mill_milling_method'] = 'helical'
+    pref_app.defaults['tools_mill_milling_advance'] = 0.0118 * 25.4
+    manager.defaults_write_form()
+    assert group.advance_entry.get_value() == pytest.approx(0.0118, abs=1e-9)
+    manager.defaults_read_form()
+    assert pref_app.defaults['tools_mill_milling_advance'] == pytest.approx(0.0118 * 25.4, rel=1e-6)
+
+
 def _preferences_projects(app):
     from tests.test_projects_manager import FakeCollection, make_manager as make_projects
 

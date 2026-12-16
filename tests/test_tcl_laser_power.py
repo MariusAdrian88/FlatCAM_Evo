@@ -2,6 +2,7 @@
 -spindlespeed, which is how scripts for older versions set it: the G-code had 'M03' without S. The tests make the real
 G-code with the GRBL_laser preprocessor."""
 
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -9,6 +10,7 @@ import pytest
 from shapely import LineString
 
 from appObjects.CNCJobObject import CNCJobObject
+from appObjects.ExcellonObject import ExcellonObject
 from appObjects.GeometryObject import GeometryObject
 from camlib import CNCjob
 from preprocessors.GRBL_laser import GRBL_laser
@@ -174,12 +176,18 @@ def test_cncjob_polishing_paints_the_bounding_box_with_margin():
     assert min(y for _, y in paint) < 0 and max(y for _, y in paint) > 10
 
 
-def test_cncjob_mills_the_holes_of_an_excellon():
-    def excellon_source(app):
-        source = make_excellon(app, name='src')
-        source.obj_options.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), source.bounds()))
-        return source
+def excellon_source(app):
+    """An Excellon with the tool data that ExcellonObject.build_ui fills (the cut method of the options)."""
+    source = make_excellon(app, name='src')
+    source.obj_options.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), source.bounds()))
+    options = dict(source.obj_options)
+    options.update({key: value for key, value in app.options.items() if key.startswith('tools_mill_milling')})
+    for tool in source.tools.values():
+        tool['data'] = ExcellonObject._merge_tool_data(options, tool.get('data'))
+    return source
 
+
+def test_cncjob_mills_the_holes_of_an_excellon():
     tools = excellon_source(make_app()).tools.values()
     holes = [(p.x, p.y) for tool in tools for p in tool['drills']]
     slot_ends = [(p.x, p.y) for tool in tools for slot in tool['slots'] for p in slot]
@@ -189,6 +197,29 @@ def test_cncjob_mills_the_holes_of_an_excellon():
     assert cuts
     x0, y0 = holes[0]
     assert all(any(abs(x - hx) < 2 and abs(y - hy) < 2 for hx, hy in holes) for x, y in cuts)
-    assert any(abs(x - x0) < 1 and abs(y - y0) < 1 for x, y in cuts)
+    # an old script with -overlap clears the hole (pocket): the center is cut
+    assert any(abs(x - x0) < 0.05 and abs(y - y0) < 0.05 for x, y in cuts)
     # -milling_type drills: the slots are not milled
     assert not any(abs(x - sx) < 0.3 and abs(y - sy) < 0.3 for x, y in cuts for sx, sy in slot_ends)
+
+
+def test_cncjob_excellon_cut_method_from_the_options():
+    base = ('-mill_dia', '0.2', '-milling_type', 'drills', '-z_cut', '-1', '-feedrate', '100')
+    overlap_10 = milling_cncjob(excellon_source, *base, '-overlap', '10')
+    overlap_60 = milling_cncjob(excellon_source, *base, '-overlap', '60')
+    assert xy_values(overlap_10) != xy_values(overlap_60)
+    contour = milling_cncjob(excellon_source, *base)
+    assert xy_values(contour) != xy_values(overlap_10)
+    assert xy_values(milling_cncjob(excellon_source, *base, '-method', 'contour', '-overlap', '10')) == \
+        xy_values(contour)
+    helical = milling_cncjob(excellon_source, *base, '-advance', '0.3')
+    assert re.search(r'G01 X-?[\d.]+ Y-?[\d.]+ Z-?[\d.]+', helical)
+    assert helical == milling_cncjob(excellon_source, *base, '-method', 'helical', '-advance', '0.3')
+    assert not re.search(r'G01 X-?[\d.]+ Y-?[\d.]+ Z-?[\d.]+', contour)
+
+
+@pytest.mark.parametrize('argv', [('-overlap', '10', '-advance', '0.3'), ('-method', 'spiral')],
+                         ids=['both_kinds', 'wrong_method'])
+def test_cncjob_excellon_method_errors(argv):
+    with pytest.raises(Exception):
+        milling_cncjob(excellon_source, '-mill_dia', '0.2', '-z_cut', '-1', *argv)

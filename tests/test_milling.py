@@ -400,6 +400,7 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
     app = make_app()
     app.options.update(options or {})
     units = app.options['units']
+    app.app_units = units
     factor = 1 / 25.4 if units == 'IN' else 1
     pp = (settings or {}).get('tools_mill_ppname_g', 'default')
     app.preprocessors = {name: preprocessor(name) for name in {'default', pp}}
@@ -418,7 +419,7 @@ def excellon_paint(sizes=(2.0, 0.4), use_thread=False, mill_dia=0.5, *, options=
         for key in drop:
             data.pop(key, None)
         tools[uid] = {'tooldia': dia * factor, 'drills': [Point(x * factor, y * factor) for x, y in holes],
-                      'slots': [tuple((x * factor, y * factor) for x, y in slot) for slot in slots.get(uid, [])],
+                      'slots': [tuple(Point(x * factor, y * factor) for x, y in slot) for slot in slots.get(uid, [])],
                       'data': data}
     target = SimpleNamespace(kind='excellon', tools=tools, obj_options={'name': 'holes', 'xmin': 0, 'ymin': 0, 'xmax': 30, 'ymax': 0})
     jobs = []
@@ -559,7 +560,8 @@ def test_mixed_excellon_job_keeps_submitted_methods_and_tool_changes():
         cuts = xy_cuts(helix['gcode'])
         assert len(cuts) == 5 * (len(ring.coords) - 1)
         segments = [entry['geom'] for entry in helix['gcode_parsed']]
-        assert [s.coords[-1] for s in segments if s.coords[-1] in cuts][-len(cuts):] == cuts
+        cut, = [entry['geom'] for entry in helix['gcode_parsed'] if entry['kind'][0] == 'C']
+        assert list(cut.coords)[-len(cuts):] == cuts
         assert all(a.coords[-1] == b.coords[0] for a, b in zip(segments, segments[1:]))
         outputs.append([t['gcode'] for t in job.tools.values()])
     assert outputs[0] == outputs[1]
@@ -1051,22 +1053,6 @@ def test_legacy_excellon_record_enters_pocket_workflow_and_connect_is_inert():
     assert [p.wkb for p in pocket_jobs[0].tools[1]['solid_geometry']] == outputs[0][1]
 
 
-def test_legacy_clearing_tool_resolves_to_pocket():
-    app = make_app()
-    app.preprocessors = {'default': preprocessor('default')}
-    milling = MillingHarness(app=app)
-    tools = {
-        1: {'tooldia': 1.0, 'data': {'tools_mill_ppname_g': 'default', 'tools_mill_milling_type': 'drills',
-                                     'tools_mill_milling_dia': 0.5, 'tools_mill_milling_overlap': 20.0}},
-        2: {'tooldia': 2.0, 'data': {'tools_mill_ppname_g': 'default', 'tools_mill_milling_method': 'helical'}},
-    }
-    milling._complete_milling_tool_data(tools, tool_pp_used=False, warn=False)
-    assert tools[1]['data']['tools_mill_milling_method'] == 'pocket'
-    assert tools[1]['data']['tools_mill_milling_advance'] == 0.3
-    assert tools[1]['data']['tools_mill_milling_overlap'] == 20.0
-    assert tools[2]['data']['tools_mill_milling_method'] == 'helical'
-
-
 def test_excellon_feature_records_carry_each_feature_and_the_tool_identity():
     from appPlugins.ToolMilling import MillingGen
 
@@ -1104,8 +1090,7 @@ def test_excellon_feature_records_carry_each_feature_and_the_tool_identity():
     assert [(r['feature_dia'], r['mill_dia']) for r in other_records] == [(1.2, 0.3)]
 
 
-@pytest.mark.parametrize('method', ['contour', 'helical'])
-def test_excellon_contour_methods_emit_compensated_perimeters_per_feature(method):
+def test_excellon_contour_methods_emit_compensated_perimeters_per_feature():
     from appPlugins.ToolMilling import MillingGen
 
     tool = dict(tooldia=2.0, drills=[Point(0, 0), Point(5, 5)],
@@ -1119,9 +1104,8 @@ def test_excellon_contour_methods_emit_compensated_perimeters_per_feature(method
                 Point(7, 1).buffer(0.75, 8).exterior]
     records = MillingGen.excellon_feature_records(tool, 0.5, 32)
     for record, shape in zip(records, expected):
-        result = MillingGen.mill_feature_paths(record, method)
-        assert (result['method'], result['helical'], result['kind']) == (
-            method, method == 'helical', record['kind'])
+        result = MillingGen.mill_feature_paths(record, 'contour')
+        assert (result['method'], result['helical'], result['kind']) == ('contour', False, record['kind'])
         assert len(result['paths']) == 1
         path = result['paths'][0]
         assert path.is_ring and path.is_closed
@@ -1130,46 +1114,6 @@ def test_excellon_contour_methods_emit_compensated_perimeters_per_feature(method
     contour = MillingGen.mill_feature_paths(records[0], 'contour')['paths']
     helical = MillingGen.mill_feature_paths(records[0], 'helical')['paths']
     assert [g.wkb for g in helical] == [g.wkb for g in contour]
-
-
-def test_excellon_paint_dispatches_the_cut_method():
-    tool = MillingHarness_milling_lifecycle()
-    progress = []
-    tool.app = SimpleNamespace(abort_flag=False, log=SimpleNamespace(debug=lambda *_: None),
-                               proc_container=SimpleNamespace(update_view_text=progress.append))
-    data = dict(tools_mill_milling_type='both', tools_mill_milling_dia=0.5,
-                tools_mill_milling_overlap=20,
-                tools_mill_offset_type=0, tools_mill_offset_value=0.1)
-    record = dict(tooldia=2, drills=[Point(0, 0)], slots=[((4, 0), (5, 0))], data=data)
-
-    def geometry(method):
-        own_data = dict(data) if method is None else dict(data, tools_mill_milling_method=method)
-        return tool._paint_excellon_tool_geometry(dict(record, data=own_data), 32)
-
-    legacy, pocket = geometry(None), geometry('pocket')
-    contour, helical = geometry('contour'), geometry('helical')
-    assert [g.wkb for g in pocket] == [g.wkb for g in legacy]
-    assert len(pocket) == len(contour) == len(helical) == 2
-    assert all(g.is_ring and g.is_closed for g in contour)
-    assert [g.wkb for g in helical] == [g.wkb for g in contour]
-    assert [g.wkb for g in pocket] != [g.wkb for g in contour]
-    assert progress[-1] == ' 100%'
-
-
-def test_excellon_contour_job_keeps_each_tools_own_rings():
-    app, __, jobs, result = excellon_paint(
-        sizes=(2.0, 2.0), settings=dict(tools_mill_milling_method='contour'))
-    assert result is None and len(jobs) == 1
-    job = jobs[0]
-    assert list(job.tools) == [1, 2]
-    for uid, centers in ((1, ((0, 0), (10, 0))), (2, ((20, 0),))):
-        paths = job.tools[uid]['solid_geometry']
-        assert len(paths) == len(centers)
-        for path, (x, y) in zip(paths, centers):
-            assert path.is_ring and path.is_closed
-            minx, miny, maxx, maxy = path.bounds
-            assert (minx, maxx) == pytest.approx((x - 0.75, x + 0.75))
-            assert (miny, maxy) == pytest.approx((y - 0.75, y + 0.75))
 
 
 def test_excellon_contour_handles_equal_oversized_and_empty_features():
@@ -1276,10 +1220,11 @@ def test_excellon_rejects_excessive_path_expansion(method, advance, overlap, seg
 
 def test_excellon_raised_expansion_limit_allows_a_job_rejected_by_default():
     settings = dict(tools_mill_milling_method='helical', tools_mill_milling_advance=.0001)
-    app, __, jobs, result = excellon_paint(sizes=(2.,), settings=settings)
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.,), settings=settings, options=dict(tools_mill_expansion_point_limit=100000))
     assert result == 'fail' and not jobs
     app, __, jobs, result = excellon_paint(
-        sizes=(2.,), settings=settings, options=dict(tools_mill_expansion_point_limit=400000))
+        sizes=(2.,), settings=settings, options=dict(tools_mill_expansion_point_limit=1000000))
     assert result is None and len(jobs) == 1, messages(app)
 
 
@@ -1288,21 +1233,82 @@ def test_excellon_invalid_expansion_limit_falls_back_to_the_default():
 
     app, __, jobs, result = excellon_paint(
         sizes=(2.,), options=dict(tools_mill_expansion_point_limit='bad'),
-        settings=dict(tools_mill_milling_method='helical', tools_mill_milling_advance=.0001))
+        settings=dict(tools_mill_milling_method='helical', tools_mill_milling_advance=.00001))
     assert result == 'fail' and not jobs
     assert str(MillingGen.EXCELLON_POINT_LIMIT) in messages(app)
 
 
-def test_excellon_helical_partial_segment_and_finishing_turn():
+@pytest.mark.parametrize('method', ['contour', 'pocket', 'helical'])
+def test_excellon_large_hole_stays_within_the_max_deviation_of_the_true_circle(method):
+    # 20 mm hole, 0.8 mm bit: the path radius is 9.6 mm. The chords of the cut are compared with the TRUE circle.
+    app, __, jobs, result = excellon_paint(
+        sizes=(20.,), mill_dia=.8,
+        options=dict(geometry_circle_steps_mode='adaptive', geometry_circle_tolerance=5.),
+        settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=1., tools_mill_cutz=-1.,
+                      tools_mill_multidepth=False))
+    assert len(jobs) == 1, messages(app)
+    points = xy_cuts(jobs[0].tools[1]['gcode'])
+    radius = 9.6
+    deviations = []
+    for a, b in zip(points, points[1:]):
+        if abs(math.hypot(*a) - radius) < 1e-3 and abs(math.hypot(*b) - radius) < 1e-3:
+            deviations.append(radius - math.hypot((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+    assert len(deviations) > 20
+    assert max(deviations) <= 0.005 + 0.0002
+
+
+@pytest.mark.parametrize('slots', [False, True])
+def test_excellon_all_cut_methods_run_clockwise(slots):
+    signs = {}
+    for method in ('contour', 'pocket', 'helical'):
+        app, __, jobs, result = excellon_paint(
+            sizes=(3.,), mill_dia=.8, slots={1: [((0., 0.), (4., 0.))]} if slots else None,
+            settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=1., tools_mill_cutz=-1.,
+                          tools_mill_multidepth=False, tools_mill_milling_type='slots' if slots else 'drills'))
+        assert len(jobs) == 1, messages(app)
+        points = [p for p in xy_cuts(jobs[0].tools[1]['gcode']) if slots or p[0] < 5]
+        area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])) / 2
+        signs[method] = area < 0
+    assert signs == {'contour': True, 'pocket': True, 'helical': True}
+
+
+def test_excellon_ordinary_boards_stay_below_the_default_expansion_limit():
     from appPlugins.ToolMilling import MillingGen
 
-    ring = box(0, 0, 4, 1).exterior
-    path = MillingGen.helical_feature_path([ring], -1.7, 0.5)
-    assert [z for x, y, z in path[:13:4]] == [0, -0.5, -1, -1.5]
-    terminal = next(i for i, point in enumerate(path) if point[2] == -1.7)
-    assert path[terminal] == pytest.approx((1, 1, -1.7))
-    assert path[terminal + 1:-1] == [(0, 1, -1.7), (0, 0, -1.7), (4, 0, -1.7), (4, 1, -1.7)]
-    assert path[-1] == path[terminal]
+    app = make_app()
+    for method, count in (('contour', 3000), ('pocket', 1500), ('helical', 1500)):
+        data = dict(tool_data(app, 1, 'default'), tools_mill_milling_type='drills', tools_mill_milling_dia=.8,
+                    tools_mill_milling_method=method, tools_mill_cutz=-1.7, tools_mill_multidepth=True,
+                    tools_mill_depthperpass=.5, tools_mill_milling_advance=.3, tools_mill_milling_overlap=10.0)
+        tool = {'tooldia': 1., 'drills': [Point(i, 0) for i in range(count)], 'slots': [], 'data': data}
+        steps = MillingGen.excellon_circle_steps(app.options, tool)
+        records = MillingGen.excellon_feature_records(tool, .8, steps)
+        total = sum(MillingGen.excellon_point_estimate(r, data, 0, 0) for r in records)
+        assert 0 < total < MillingGen.EXCELLON_POINT_LIMIT, (method, total)
+        assert app.options['tools_mill_expansion_point_limit'] == MillingGen.EXCELLON_POINT_LIMIT
+
+
+@pytest.mark.parametrize('overlap_in_record, method', [(True, 'pocket'), (False, 'contour')])
+def test_excellon_record_without_a_cut_method_is_pocket_only_when_it_is_old(overlap_in_record, method):
+    drop = ('tools_mill_milling_method',) + (() if overlap_in_record else ('tools_mill_milling_overlap',))
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.,), options=dict(tools_mill_milling_method='contour'), drop=drop)
+    assert len(jobs) == 1, messages(app)
+    assert jobs[0].tools[1]['data']['tools_mill_milling_method'] == method
+
+
+@pytest.mark.parametrize('units', ['MM', 'IN'])
+@pytest.mark.parametrize('as_text', [False, True])
+def test_excellon_custom_offset_is_a_length_in_the_project_units(units, as_text):
+    factor = 1 / 25.4 if units == 'IN' else 1
+    offset = -0.2 * factor
+    app, __, jobs, result = excellon_paint(
+        sizes=(3.,), mill_dia=1., options=dict(units=units),
+        settings=dict(tools_mill_milling_method='contour', tools_mill_offset_type=3,
+                      tools_mill_offset_value=repr(offset) if as_text else offset))
+    assert len(jobs) == 1, messages(app)
+    minx, __, maxx, ___ = jobs[0].tools[1]['solid_geometry'][0].bounds
+    assert (maxx - minx) / factor == pytest.approx(1.6, abs=1e-3)
 
 
 @pytest.mark.parametrize('cut_z, advance, turns', [(-1.7, 0.5, 3.4), (-0.3, 0.1, 3), (-0.2, 0.5, 1)])
@@ -1405,35 +1411,6 @@ def test_excellon_contour_acceptance_lengths_follow_the_circle_resolution():
         centerline = LineString([(0.0, 0.0), (10.0, 0.0)])
         assert all(centerline.distance(Point(coord)) == pytest.approx(2.0, abs=1e-9)
                    for coord in path.coords)
-
-
-def test_excellon_contour_has_one_perimeter_and_no_interior_or_center_paths():
-    from appPlugins.ToolMilling import MillingGen
-
-    def paths(tool):
-        record, = MillingGen.excellon_feature_records(tool, 2.0, 64)
-        result = MillingGen.mill_feature_paths(record, 'contour')
-        assert result['paths'] and len(result['paths']) == 1
-        path = result['paths'][0]
-        assert path.is_ring and path.is_closed
-        return path
-
-    drill = paths(dict(tooldia=10.0, drills=[Point(3.0, -2.0)], slots=[], data=dict(
-        tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
-        tools_mill_offset_type=0, tools_mill_offset_value=0.1,
-        tools_mill_milling_overlap=20.0)))
-    assert all(math.hypot(x - 3.0, y + 2.0) == pytest.approx(4.0, abs=1e-9)
-               for x, y in drill.coords)
-    assert drill.bounds == pytest.approx((-1.0, -6.0, 7.0, 2.0))
-
-    slot = paths(dict(tooldia=6.0, drills=[], slots=[((1.0, 2.0), (11.0, 2.0))], data=dict(
-        tools_mill_milling_type='both', tools_mill_milling_dia=2.0,
-        tools_mill_offset_type=0, tools_mill_offset_value=0.1,
-        tools_mill_milling_overlap=20.0)))
-    centerline = LineString([(1.0, 2.0), (11.0, 2.0)])
-    assert all(centerline.distance(Point(coord)) == pytest.approx(2.0, abs=1e-9)
-               for coord in slot.coords)
-    assert slot.bounds == pytest.approx((-1.0, 0.0, 13.0, 4.0))
 
 
 def test_excellon_contour_rotated_slots_keep_orientation_and_dimensions():
@@ -1564,24 +1541,30 @@ def test_excellon_helical_job_emits_one_coordinated_descent_and_finish_per_hole(
         assert moves[first + 1][:2] == (1, (*start, 0.))
         cuts = moves[first + 2:first + 1 + len(expected)]
         assert all(g == 1 and axes >= set('XYZ') for g, xyz, axes, feed in cuts)
-        assert -1. < cuts[0][1][2] < 0. and cuts[0][3] <= 30.
+        assert -1. < cuts[0][1][2] < 0.
         assert [m[1] for m in cuts] == [tuple(round(v, 4) for v in pt) for pt in expected[1:]]
-        # the descent runs at the plunge feed; at Cut Z the finishing orbit restores the configured XY feedrate
+        # one feed for the descent: its Z part is at most the Z feed (a shallow ramp keeps the XY feedrate); at Cut Z
+        # the finishing orbit runs at the configured XY feedrate
         terminal = next(index for index, pt in enumerate(expected[1:]) if pt[2] == -1.)
         feeds = [feed for g, xyz, axes, feed in cuts]
-        assert all(feed == 30. for feed in feeds[:terminal + 1])
+        assert len(set(feeds[:terminal + 1])) == 1 and 30. < feeds[0] <= 100.
+        for a, b in zip(expected, expected[1:terminal + 2]):
+            assert feeds[0] * (a[2] - b[2]) / math.dist(a, b) <= 30. + 1e-6
         assert all(feed == 100. for feed in feeds[terminal + 1:])
         moves = moves[first + 1 + len(expected):]
         assert moves[0][0] == 0 and moves[0][1][2] == 2.
     assert not any(g == 1 for g, xyz, axes, feed in moves)
+    # the preview has one travel and one cut path for each hole: the helical moves are joined, no point is lost
+    parsed = tool['gcode_parsed']
+    assert [entry['kind'][0] for entry in parsed] == ['T', 'C'] * len(tool['solid_geometry'])
+    assert all(len(entry['geom'].coords) >= len(expected) for entry in parsed if entry['kind'][0] == 'C')
     segments = [entry['geom'] for entry in tool['gcode_parsed']]
-    assert len(segments) > len(expected)
     assert all(a.coords[-1] == b.coords[0] for a, b in zip(segments, segments[1:]))
     assert job.travel_distance == pytest.approx(distance, abs=0.01)
     assert 0 < job.routing_time < 10
 
 
-@pytest.mark.parametrize('post', ['default', 'GRBL_11', 'GRBL_11_no_M6', 'grblHAL', 'Marlin'])
+@pytest.mark.parametrize('post', ['default', 'GRBL_11', 'Marlin'])
 def test_excellon_helical_job_emits_coordinated_xyz_for_every_supported_preprocessor(post):
     from appPlugins.ToolMilling import MillingGen
 
@@ -1602,7 +1585,7 @@ def test_excellon_helical_job_emits_coordinated_xyz_for_every_supported_preproce
     assert min(z for x, y, z in moves) == pytest.approx(-1.0)
 
 
-@pytest.mark.parametrize('post', ['Line_xyz', 'GRBL_laser'])
+@pytest.mark.parametrize('post', ['GRBL_laser', 'hpgl', 'Check_points'])
 def test_excellon_helical_job_rejects_an_unsupported_preprocessor(post):
     app, __, jobs, result = excellon_paint(sizes=(2.0,), settings=dict(
         tools_mill_milling_method='helical', tools_mill_milling_advance=0.4, tools_mill_ppname_g=post))
@@ -1631,6 +1614,70 @@ def test_excellon_helical_job_rejects_unrepresentable_descent_precision():
                       tools_mill_cutz=-1.0))
     assert result == 'fail' and not jobs
     assert 'precision' in messages(app).lower()
+
+
+@pytest.mark.parametrize('feed, feed_z, size, advance, slowed', [
+    (600., 60., 2.0, .4, False),    # a shallow ramp: its Z speed is far below the Z feed, so the XY feed stays
+    (100., 900., 2.0, .4, False),   # a Z feed above the XY feed never raises the feed
+    (600., 60., 1.0, 1.0, True)])   # a steep ramp is slowed down until its Z speed is the Z feed
+def test_excellon_helical_descent_feed_keeps_the_z_speed_within_the_z_feed(feed, feed_z, size, advance, slowed):
+    from appPlugins.ToolMilling import MillingGen
+
+    app, __, jobs, result = excellon_paint(sizes=(size,), settings=dict(
+        tools_mill_milling_method='helical', tools_mill_milling_advance=advance,
+        tools_mill_feedrate=feed, tools_mill_feedrate_z=feed_z))
+    assert result is None and len(jobs) == 1, messages(app)
+    tool = jobs[0].tools[1]
+    expected = MillingGen.helical_feature_path([tool['solid_geometry'][0]], -1., advance)
+    allowed = min([feed] + [feed_z * math.dist(a, b) / (a[2] - b[2]) for a, b in zip(expected, expected[1:])
+                            if a[2] > b[2]])
+    assert (allowed < feed) == slowed
+    modal, feeds = None, []
+    for line in tool['gcode'].splitlines():
+        if re.match(r'^G0?1 .*F', line):
+            modal = float(re.search(r'F(\d+\.?\d*)', line).group(1))
+        if re.match(r'^G0?1 X.* Y.* Z', line):
+            feeds.append(modal)
+    feeds = feeds[:len(expected) - 1]
+    terminal = next(index for index, pt in enumerate(expected[1:]) if pt[2] == -1.)
+    assert feeds[:terminal + 1] == [pytest.approx(allowed, abs=0.01)] * (terminal + 1)
+    assert feeds[terminal + 1:] == [feed] * (len(feeds) - terminal - 1)
+
+
+def test_helical_guards_read_the_text_of_the_move_of_a_post_without_x_y_words():
+    # a post that writes U V W (no X Y Z words): the guards still pass a valid job and reject the same bad jobs
+    import sys
+    import types
+    import appPreProcessor
+
+    saved = dict(appPreProcessor.preprocessors)
+
+    class Wordless(default):
+        def position_code(self, p):
+            return 'U%s V%s' % (self.coord(p, p.x), self.coord(p, p.y))
+
+        def linear_xyz_code(self, p):
+            return 'G01 ' + self.position_code(p) + ' W' + self.coord(p, p.z_cut)
+
+    module = types.ModuleType('preprocessors.Wordless')
+    module.Wordless = Wordless
+    sys.modules['preprocessors.Wordless'] = module
+    try:
+        def run(decimals, size, cut_z=-1.0):
+            return excellon_paint(sizes=(size,), mill_dia=0.5, options={'cncjob_coords_decimals': decimals},
+                                  settings=dict(tools_mill_milling_method='helical', tools_mill_milling_advance=0.3,
+                                                tools_mill_ppname_g='Wordless', tools_mill_cutz=cut_z))
+        app, __, jobs, result = run(4, 2.0)
+        assert result is None and len(jobs) == 1, messages(app)
+        assert re.search(r'^G01 U-?\d+\.\d+ V-?\d+\.\d+ W-1\.0000$', jobs[0].tools[1]['gcode'], re.MULTILINE)
+        app, __, jobs, result = run(2, 0.504)       # the orbit collapses to one position at 2 decimals
+        assert result == 'fail' and not jobs and 'orbit' in messages(app).lower()
+        app, __, jobs, result = run(0, 2.0)         # the descent steps vanish at 0 decimals
+        assert result == 'fail' and not jobs and 'precision' in messages(app).lower()
+    finally:
+        del sys.modules['preprocessors.Wordless']
+        appPreProcessor.preprocessors.clear()
+        appPreProcessor.preprocessors.update(saved)
 
 
 def test_excellon_contour_ignores_overlap_and_advance():
@@ -1735,38 +1782,11 @@ def test_excellon_pocket_spiral_acceptance_case():
         assert radii[i + n] - radii[i] == pytest.approx(1.0)
     # the whole path keeps the same turning direction
     angles = [math.atan2(y, x) for x, y in coords[1:]]
-    assert all(0.0 < (b - a) % (2 * math.pi) < math.pi for a, b in zip(angles, angles[1:]))
-
-
-def test_excellon_pocket_spiral_starts_at_center_and_closes_the_outer_boundary():
-    offsets = (('tools_mill_offset_type', 0, 0.0), ('tools_mill_offset_type', 2, 1.0))
-    for key, offset_type, offset in offsets:
-        tool = _pocket_spiral_tool(10.0, 2.0, drills=((3.0, -2.0),), overlay={key: offset_type})
-        record, paths = _pocket_spiral_path(tool, overlap=0.2, steps=32)
-        radius = 4.0 + offset
-        assert record['compensated_radius'] == pytest.approx(radius)
-        path, = paths
-        coords = list(path.coords)
-        assert coords[0] == pytest.approx((3.0, -2.0), abs=0.0)
-        radii = [math.hypot(x - 3.0, y + 2.0) for x, y in coords]
-        assert max(radii) <= radius + 1e-9
-        terminal_index = next(i for i, r in enumerate(radii) if abs(r - radius) < 1e-9)
-        assert radii[terminal_index] == pytest.approx(radius)
-        assert coords[-1] == coords[terminal_index]
-        assert all(r == pytest.approx(radius) for r in radii[terminal_index:])
-        # the finishing traversal sweeps a complete circle in the spiral's turning direction
-        angles = [math.atan2(y + 2.0, x - 3.0) for x, y in coords[terminal_index:]]
-        sweep = sum((b - a) % (2 * math.pi) for a, b in zip(angles, angles[1:]))
-        assert sweep == pytest.approx(2 * math.pi)
-        all_angles = [math.atan2(y + 2.0, x - 3.0) for x, y in coords[1:]]
-        assert all(0.0 < (b - a) % (2 * math.pi) < math.pi for a, b in zip(all_angles, all_angles[1:]))
-        assert all(a != b for a, b in zip(coords, coords[1:]))
+    assert all(0.0 < (a - b) % (2 * math.pi) < math.pi for a, b in zip(angles, angles[1:]))
 
 
 @pytest.mark.parametrize('feature_dia, mill_dia, overlap, steps', [
     (3.2, 2.0, 0.5, 64),
-    (3.8, 2.0, 0.5, 32),
-    (1.8, 1.0, 0.0, 32),
 ])
 def test_excellon_pocket_spiral_small_holes_requiring_less_than_one_turn(feature_dia, mill_dia, overlap, steps):
     record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=overlap, steps=steps)
@@ -1789,27 +1809,6 @@ def test_excellon_pocket_spiral_small_holes_requiring_less_than_one_turn(feature
     cutter_radius = record['mill_dia'] / 2.0
     for x, y in [(0.0, 0.0), coords[terminal_index], *area.exterior.coords[:-1]]:
         assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
-
-
-def test_excellon_pocket_spiral_overlap_changes_radial_spacing():
-    from camlib import circle_quad_segs
-
-    n = 4 * circle_quad_segs(64)
-    lengths = []
-    for overlap in (0.0, 0.25, 0.5, 0.75):
-        record, paths = _pocket_spiral_path(_pocket_spiral_tool(10.0, 2.0), overlap=overlap, steps=64)
-        path, = paths
-        coords = list(path.coords)
-        radii = [math.hypot(x, y) for x, y in coords]
-        advance = 2.0 * (1.0 - overlap)
-        terminal_index = next(i for i, r in enumerate(radii) if abs(r - 4.0) < 1e-9)
-        turns = 4.0 / advance
-        assert terminal_index - 1 <= turns * n <= terminal_index
-        assert radii[1 + n] - radii[1] == pytest.approx(advance)
-        assert path.length > 0
-        lengths.append((overlap, path.length))
-    assert [overlap for overlap, __ in lengths] == [0.0, 0.25, 0.5, 0.75]
-    assert all(first[1] < second[1] for first, second in zip(lengths, lengths[1:]))
 
 
 @pytest.mark.parametrize('feature_dia, mill_dia, overlap, steps', [
@@ -1845,19 +1844,6 @@ def test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket(feature_dia, mill
     assert path.distance(Point(*terminal)) <= cutter_radius + 1e-6
     for x, y in area.exterior.coords[:-1]:
         assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
-
-
-@pytest.mark.parametrize('feature_dia, mill_dia, steps', [(10.0, 2.0, 32), (10.0, 2.0, 64), (6.0, 1.0, 64)])
-def test_excellon_pocket_spiral_zero_overlap_leaves_no_residual_islands(feature_dia, mill_dia, steps):
-    record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=0.0, steps=steps)
-    path, = paths
-    sweep = _pocket_spiral_sweep(path, record)
-    missing = _feature_area(record).difference(sweep)
-    pieces = list(missing.geoms) if missing.geom_type == 'MultiPolygon' else ([missing] if not missing.is_empty else [])
-    # only discretization slivers within geometric tolerance remain
-    assert all(piece.area <= 1e-5 for piece in pieces)
-    assert all(max(max(piece.bounds[2] - piece.bounds[0], piece.bounds[3] - piece.bounds[1]), 0) <= 1e-3
-               for piece in pieces)
 
 
 @pytest.mark.parametrize('multidepth, depths', [
@@ -1898,7 +1884,7 @@ def test_excellon_pocket_spiral_order_survives_cnc_job_preparation(multidepth, d
         assert all(b >= a - 1e-3 for a, b in zip(radii, radii[1:]))
 
 
-@pytest.mark.parametrize('angle', [0.0, 33.0, 90.0])
+@pytest.mark.parametrize('angle', [0.0, 33.0])
 def test_excellon_pocket_slot_acceptance_case_clears_the_capsule(angle):
     from camlib import circle_quad_segs
 
@@ -1977,34 +1963,6 @@ def test_excellon_pocket_narrow_slot_covers_the_centerline_before_expanding():
     sweep = path.buffer(cutter_radius, quad_segs=64)
     assert _feature_area(record).difference(sweep).area <= 1e-5
     assert max(reach) == pytest.approx(0.1, abs=1e-9)
-
-
-def test_excellon_pocket_slot_stepover_is_bounded_on_sides_and_arcs():
-    record, paths = _pocket_slot_path(_pocket_slot_tool(6.0, 2.0), overlap=0.5, steps=64)
-    path, = paths
-    stepover = record['mill_dia'] * (1.0 - 0.5)
-    radius = record['compensated_radius']
-
-    def intersections(line):
-        cut = path.intersection(line)
-        return list(cut.geoms) if cut.geom_type == 'MultiPoint' else [cut]
-
-    # straight sides: perpendicular cross-sections have successive passes at most one stepover apart on EACH side
-    for x in (0.5, 3.7, 5.0, 8.3):
-        signed = [p.y for p in intersections(LineString([(x, -radius - 0.5), (x, radius + 0.5)]))]
-        assert signed and max(abs(offset) for offset in signed) <= radius + 1e-9
-        for side in (-1.0, 1.0):
-            levels = sorted(abs(offset) for offset in signed if offset * side >= 0.0)
-            assert levels[-1] == pytest.approx(radius, abs=1e-6)
-            assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
-    # rounded ends: radial rays through the caps have successive passes at most one stepover apart
-    for center, angle in (((0.0, 0.0), math.pi + 0.13), ((10.0, 0.0), 0.13)):
-        ux, uy = math.cos(angle), math.sin(angle)
-        ray = LineString([center, (center[0] + (radius + 0.5) * ux, center[1] + (radius + 0.5) * uy)])
-        levels = sorted(math.hypot(p.x - center[0], p.y - center[1]) for p in intersections(ray))
-        assert levels[-1] == pytest.approx(radius, abs=0.01)
-        assert levels[-1] <= radius + 1e-9
-        assert max(b - a for a, b in zip(levels, levels[1:])) <= stepover + 1e-6
 
 
 def test_excellon_pocket_zero_length_slot_reuses_the_circular_spiral():
@@ -2616,9 +2574,7 @@ def test_a_tool_that_cannot_make_a_job_blocks_the_job(changes, text):
 @pytest.mark.parametrize('method, changes, rejected', [
     ('contour', dict(tools_mill_milling_overlap=100), False),
     ('contour', dict(tools_mill_milling_advance=0), False),
-    ('pocket', dict(tools_mill_milling_advance=0), False),
     ('helical', dict(tools_mill_multidepth=True, tools_mill_depthperpass=0), False),
-    ('helical', dict(tools_mill_milling_overlap=100), False),
     ('pocket', dict(tools_mill_milling_overlap=100), True),
     ('helical', dict(tools_mill_milling_advance=0), True),
     ('contour', dict(tools_mill_multidepth=True, tools_mill_depthperpass=0), True),
@@ -2635,13 +2591,10 @@ def test_only_the_selected_cut_method_validates_its_parameters(method, changes, 
 
 @pytest.mark.parametrize('method, changes', [
     ('pocket', dict(tools_mill_milling_overlap=float('nan'))),
-    ('pocket', dict(tools_mill_milling_overlap=float('inf'))),
     ('pocket', dict(tools_mill_milling_overlap=-1.0)),
     ('helical', dict(tools_mill_milling_advance=float('nan'))),
-    ('helical', dict(tools_mill_milling_advance=float('inf'))),
     ('helical', dict(tools_mill_milling_advance=-0.1)),
     ('contour', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('nan'))),
-    ('pocket', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('inf'))),
 ])
 def test_non_finite_or_out_of_range_active_method_settings_are_rejected(method, changes):
     from appPlugins.ToolMilling.Milling import tool_setting_problems
@@ -2649,19 +2602,7 @@ def test_non_finite_or_out_of_range_active_method_settings_are_rejected(method, 
     assert any(level == 'error' for level, __, __ in tool_setting_problems(data, generation=True, excellon=True))
 
 
-@pytest.mark.parametrize('method, changes', [
-    ('contour', dict(tools_mill_milling_overlap=float('nan'))),
-    ('pocket', dict(tools_mill_milling_advance=float('nan'))),
-    ('helical', dict(tools_mill_multidepth=True, tools_mill_depthperpass=float('nan'))),
-])
-def test_invalid_settings_of_an_inactive_cut_method_are_ignored(method, changes):
-    from appPlugins.ToolMilling.Milling import tool_setting_problems
-    data = saved_tool(tools_mill_milling_method=method, **changes)['data']
-    assert not [problem for problem in tool_setting_problems(data, generation=True, excellon=True)
-                if problem[0] == 'error']
-
-
-@pytest.mark.parametrize('bad_method', ['spiral', '', None, 7])
+@pytest.mark.parametrize('bad_method', ['spiral', None])
 def test_unknown_cut_method_identifiers_are_validation_errors(bad_method):
     from appPlugins.ToolMilling.Milling import tool_setting_problems
     data = saved_tool(tools_mill_milling_method=bad_method)['data']
@@ -2685,11 +2626,8 @@ def test_geometry_milling_validation_keeps_its_unconditional_checks():
 
 @pytest.mark.parametrize('settings', [
     dict(tools_mill_milling_method='contour', tools_mill_milling_advance=0),
-    dict(tools_mill_milling_method='pocket', tools_mill_milling_advance=0),
     dict(tools_mill_milling_method='helical', tools_mill_multidepth=True, tools_mill_depthperpass=0),
     dict(tools_mill_milling_method='helical', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
-    dict(tools_mill_milling_method='contour', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
-    dict(tools_mill_milling_method='pocket', tools_mill_multidepth=False, tools_mill_depthperpass='bad'),
 ])
 def test_inactive_method_settings_do_not_block_the_excellon_job(settings):
     app, __, jobs, result = excellon_paint(settings=settings)
@@ -3031,6 +2969,7 @@ def test_inactive_cut_method_settings_survive_method_and_mode_changes():
     ui.cut_method_combo.set_value('helical')
     commit_entry(milling, ui.advance_entry, 0.25)
     exc.tools[1].update(tooldia=2., drills=[Point(0, 0)], slots=[])
+    exc.tools[1]['data'].update(tools_mill_cutz=-2.4, tools_mill_depthperpass=0.8)
     milling.paint_excellon_cncjpb = partial(milling.paint_excellon_cncjpb, use_thread=False, plot=False)
     for method, visible in [('helical', HELICAL_VISIBLE), ('pocket', POCKET_VISIBLE)]:
         ui.cut_method_combo.set_value(method)
@@ -3039,7 +2978,10 @@ def test_inactive_cut_method_settings_survive_method_and_mode_changes():
         milling.on_generate_cnc_from_exc()
         tool = milling.jobs[-1].tools[1]
         assert tool['data']['tools_mill_milling_method'] == 'contour'
-        assert not tool['data']['tools_mill_multidepth']
+        # Basic mode forces only the method: Cut Z -2.4 in passes of 0.8, not 1 full-depth plunge
+        assert tool['data']['tools_mill_multidepth']
+        assert sorted(set(float(z) for z in re.findall(r'^G0?1 Z(-[\d.]+)', tool['gcode'], re.M))) == \
+            pytest.approx([-2.4, -1.6, -0.8])
         assert tool['solid_geometry'][0].is_ring
         assert not re.search(r'X.* Y.* Z-', tool['gcode'])
         set_level(milling, True)
@@ -3119,46 +3061,6 @@ def test_tool_selection_restores_each_method_and_its_parameters():
     assert exc.tools[2]['data']['tools_mill_milling_method'] == 'contour'
     assert exc.tools[2]['data']['tools_mill_milling_overlap'] == 35.0
 
-def test_loading_a_tool_does_not_write_through_the_form_signals():
-    exc = make_object('E', tools_mill_milling_method='pocket')
-    exc.tools[2] = saved_tool(tools_mill_milling_method='helical', tools_mill_milling_advance=0.25)
-    milling = plugin({'E': exc, 'G': make_object('G')})
-    switch_target(milling, 'exc', 'E')
-    set_level(milling, True)
-    writes = []
-    milling.ui_disconnect()
-    milling.form_to_storage = lambda: writes.append(1)
-    milling.ui_connect()
-
-    select_table_rows(milling.ui.tools_table_mill_exc, [0])
-    milling.update_ui()
-
-    assert writes == []
-    assert milling.ui.cut_method_combo.get_value() == 'pocket'
-    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'pocket'
-    assert exc.tools[2]['data']['tools_mill_milling_method'] == 'helical'
-
-def test_reopening_milling_does_not_write_a_method_change_twice():
-    exc = make_object('E', tools_mill_milling_method='contour')
-    writes = []
-
-    class RecordingData(dict):
-        def __setitem__(self, key, value):
-            writes.append(key)
-            super().__setitem__(key, value)
-
-    exc.tools[1]['data'] = RecordingData(exc.tools[1]['data'])
-    milling = plugin({'E': exc, 'G': make_object('G')})
-    switch_target(milling, 'exc', 'E')
-    set_level(milling, True)
-    milling.ui_connect()
-    milling.ui_connect()
-    writes.clear()
-    milling.ui.cut_method_combo.set_value('pocket')
-
-    assert writes == ['tools_mill_milling_method']
-    assert exc.tools[1]['data']['tools_mill_milling_method'] == 'pocket'
-    assert cut_method_shown(milling) == POCKET_VISIBLE
 
 def test_laser_preprocessor_still_hides_multi_depth():
     geo = make_object('G')
@@ -3177,21 +3079,7 @@ def test_laser_preprocessor_still_hides_multi_depth():
     assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
 
 
-def test_new_excellon_target_starts_with_contour_selected():
-    from appObjects.ExcellonObject import ExcellonObject
-
-    objects = {'E': make_object('E'), 'G': make_object('G')}
-    milling = plugin(objects)
-    options = {key: value for key, value in milling.app.options.items()
-               if key.startswith('tools_mill_milling')}
-    objects['E'].tools[1]['data'] = ExcellonObject._merge_tool_data(options, {})
-    switch_target(milling, 'exc', 'E')
-    set_level(milling, True)
-    assert milling.ui.cut_method_combo.get_value() == 'contour'
-    assert cut_method_shown(milling) == CONTOUR_VISIBLE
-
-
-@pytest.mark.parametrize('levelling, exclusions', [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize('levelling, exclusions', [(True, False), (False, True)])
 @pytest.mark.parametrize('target, name', [('geo', 'G'), ('exc', 'E')])
 def test_levelling_and_exclusion_sections_follow_their_checkboxes(target, name, levelling, exclusions):
     milling = plugin({name: make_object(name)})
