@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ElementTree
 from io import StringIO, BytesIO
 
-from shapely import LineString, Point, Polygon, LinearRing
+from shapely import LineString, MultiPoint, Point, Polygon, LinearRing, box
 from shapely.affinity import scale, skew
 from shapely.ops import unary_union
 from camlib import flatten_shapely_geometry, circle_quad_segs
@@ -95,7 +95,9 @@ def create_svg_geometry(geom, scale_stroke_factor):
     return geom.svg(scale_factor=scale_stroke_factor)
 
 
-def create_svg_document(svg_geo, box_bounds, margin, color, opacity, svg_units, background=''):
+def create_svg_document(svg_geo, box_bounds, margin, color, opacity, svg_units, background='', area=None,
+                        overlay=''):
+    """area: (xmin, ymin, xmax, ymax) of the drawing; None = the box plus the margin. overlay: drawn last."""
     new_attr = {
         'fill': ' fill="%s"' % color,
         'stroke': ' stroke="%s"' % color,
@@ -103,15 +105,58 @@ def create_svg_document(svg_geo, box_bounds, margin, color, opacity, svg_units, 
     }
     features = svg_style_re.sub(lambda match: new_attr[match.group(1)], svg_geo)
     features = features.replace('><', '>\n<')
-    xmin, ymin, xmax, ymax = box_bounds
-    svgwidth = (xmax - xmin) + (2 * margin)
-    svgheight = (ymax - ymin) + (2 * margin)
+    if overlay:
+        features += '\n' + overlay
+    if area is None:
+        xmin, ymin, xmax, ymax = box_bounds
+        svgwidth = (xmax - xmin) + (2 * margin)
+        svgheight = (ymax - ymin) + (2 * margin)
+        left, top = xmin - margin, -(ymax + margin)
+    else:
+        svgwidth = area[2] - area[0]
+        svgheight = area[3] - area[1]
+        left, top = area[0], -area[3]
     return '<?xml version="1.0" ?>\n' \
            '<svg xmlns="http://www.w3.org/2000/svg" version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" ' \
            'width="%s%s" height="%s%s" viewBox="%s %s %s %s">\n' \
            '<g transform="scale(1,-1)">\n%s%s\n</g>\n</svg>\n' % (
                svgwidth, svg_units, svgheight, svg_units,
-               xmin - margin, -(ymax + margin), svgwidth, svgheight, background, features)
+               left, top, svgwidth, svgheight, background, features)
+
+
+def svg_fill_path(geometry, color, element_id):
+    """The polygons of the geometry as 1 filled SVG path, without a stroke (holes by the even-odd rule)."""
+    parts = []
+    for polygon in flatten_shapely_geometry(geometry):
+        if not isinstance(polygon, Polygon) or polygon.is_empty:
+            continue
+        for ring in (polygon.exterior, *polygon.interiors):
+            coords = list(ring.coords)[:-1]
+            parts.append('M %s Z' % ' L '.join('%s,%s' % (x, y) for x, y in coords))
+    return '<path id="%s" fill="%s" fill-rule="evenodd" stroke="none" opacity="1.0" d="%s"/>' % (
+        element_id, color, ' '.join(parts))
+
+
+def marker_centers(bounds, location, margin):
+    """The 4 mark centers at the margin from the box bounds: 2 above / 2 below (TB) or 2 left / 2 right (LR)."""
+    xmin, ymin, xmax, ymax = bounds
+    if location == 'LR':
+        return [(xmin - margin, ymin), (xmin - margin, ymax), (xmax + margin, ymin), (xmax + margin, ymax)]
+    return [(xmin, ymax + margin), (xmax, ymax + margin), (xmin, ymin - margin), (xmax, ymin - margin)]
+
+
+def marker_geometry(center, diameter, thickness, circle_steps=32):
+    """A ring (inner diameter = diameter, width = thickness) with a cross inside it (line width = thickness / 2),
+    as 1 polygon."""
+    x, y = center
+    quad_segs = circle_quad_segs(circle_steps)
+    inner = diameter / 2
+    outer = inner + thickness
+    ring = Point(x, y).buffer(outer, quad_segs=quad_segs).difference(Point(x, y).buffer(inner, quad_segs=quad_segs))
+    # the arms end in the middle of the ring: they join it and stay inside its outer edge;
+    # the cross lines are half as wide as the ring
+    arm, half = inner + thickness / 2, thickness / 4
+    return unary_union([ring, box(x - arm, y - half, x + arm, y + half), box(x - half, y - arm, x + half, y + arm)])
 
 
 def get_complementary(color_param):
@@ -318,13 +363,46 @@ def generate_film(snapshot):
                                 holes=snapshot.get('holes'))
         if source is None or source.is_empty:
             raise FilmError('punch_unchanged', 'Punching produced no changed film geometry.')
-    box_geo, source = transform_geometry([snapshot['box'], source], **snapshot['transform'])
+    markers = snapshot.get('markers')
+    geo_list = [snapshot['box'], source]
+    if markers:
+        # the marks are placed from the box before the transformations and get the same ones as the film
+        steps = snapshot.get('circle_steps', 32)
+        centers = marker_centers(snapshot['box'].bounds, markers['location'], markers['margin'])
+        clear_radius = markers['diameter'] / 2 + 2 * markers['thickness']
+        geo_list += [MultiPoint(centers),
+                     unary_union([marker_geometry(center, markers['diameter'], markers['thickness'], steps)
+                                  for center in centers]),
+                     unary_union([Point(center).buffer(clear_radius, quad_segs=circle_quad_segs(steps))
+                                  for center in centers])]
+    transformed = transform_geometry(geo_list, **snapshot['transform'])
+    box_geo, source = transformed[:2]
     if box_geo.is_empty or source.is_empty:
         raise FilmError('empty', 'Film or box geometry is empty.')
     margin, color = snapshot['margin'], snapshot['color']
     svg_geo = create_svg_geometry(source, snapshot['stroke'])
     bounds = source.bounds
-    if snapshot['negative']:
+    x0, y0, x1, y1 = box_geo.bounds
+    area = (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
+    if markers:
+        center_geo, marks, clears = transformed[2:]
+        mx0, my0, mx1, my1 = marks.bounds
+        area = (min(area[0], mx0), min(area[1], my0), max(area[2], mx1), max(area[3], my1))
+        # the marks are always in the film color (positive) and drawn last, without a stroke
+        overlay = svg_fill_path(marks, color, 'film_markers')
+        if snapshot['negative']:
+            # the black area keeps its size; a transparent disc separates each mark from it
+            background = negative_background_geometry(box_geo, snapshot['rounded'], snapshot['convex'],
+                                                      margin).difference(clears)
+            svg = create_svg_document(svg_geo, box_geo.bounds, margin, get_complementary(color), 1.0,
+                                      snapshot['units'].lower(),
+                                      background=svg_fill_path(background, color, 'neg_rect') + '\n',
+                                      area=area, overlay=overlay)
+            bounds = unary_union([source, background]).bounds
+        else:
+            svg = create_svg_document(svg_geo, box_geo.bounds, margin, str(color), 1.0, snapshot['units'].lower(),
+                                      area=area, overlay=overlay)
+    elif snapshot['negative']:
         svg = create_negative_svg(svg_geo, box_geo.bounds, snapshot['rounded'], box_geo,
                                   snapshot['convex'], margin, color, 1.0, snapshot['units'].lower())
         background = negative_background_geometry(box_geo, snapshot['rounded'], snapshot['convex'], margin)
@@ -333,21 +411,26 @@ def generate_film(snapshot):
         svg = create_positive_svg(svg_geo, box_geo.bounds, margin, color, 1.0, snapshot['units'].lower())
     page_size = snapshot['page_size']
     if snapshot['format'] == 'pdf':
+        # the artwork in the coordinates of the drawing; its lower-left corner is at (x0, y0) on a fixed page
         xmin, ymin, xmax, ymax = bounds
         if page_size is None:
-            page_xmax = box_geo.bounds[2] - box_geo.bounds[0] + 2 * margin
-            page_ymax = box_geo.bounds[3] - box_geo.bounds[1] + 2 * margin
-            xmin, xmax = xmin - box_geo.bounds[0] + margin, xmax - box_geo.bounds[0] + margin
-            ymin, ymax = ymin - box_geo.bounds[1] + margin, ymax - box_geo.bounds[1] + margin
+            page_xmax, page_ymax = area[2] - area[0], area[3] - area[1]
+            xmin, xmax, ymin, ymax = xmin - area[0], xmax - area[0], ymin - area[1], ymax - area[1]
         else:
             unit = inch if snapshot['units'].upper() == 'IN' else mm
             page_xmax, page_ymax = page_size[0] / unit, page_size[1] / unit
-            xmin, xmax, ymin, ymax = xmin + margin, xmax + margin, ymin + margin, ymax + margin
+            dx, dy = x0 - area[0], y0 - area[1]
+            xmin, xmax, ymin, ymax = xmin + dx, xmax + dx, ymin + dy, ymax + dy
         if xmax < 0 or ymax < 0 or xmin > page_xmax or ymin > page_ymax:
             raise FilmError('outside_page', 'The artwork must intersect the selected page or box plus border.')
     data = render_film(svg, snapshot['format'], page_size, snapshot['units'], box_geo.bounds, snapshot['dpi'])
     artifact = {'data': data, 'svg': svg, 'format': snapshot['format'], 'dpi': snapshot['dpi'],
                 'name': snapshot['name'] + '_film.' + snapshot['format']}
+    if markers and markers.get('excellon'):
+        # the drills are at the centers of the transformed marks; Scale does not change their diameter
+        artifact['drills'] = {'centers': [(point.x, point.y) for point in center_geo.geoms],
+                              'diameter': markers['diameter'], 'units': snapshot['units'],
+                              'name': snapshot['name'] + '_film_markers'}
     if snapshot['format'] == 'svg':
         artwork = film_paint_geometry(source, snapshot['stroke'], snapshot.get('circle_steps', 32))
         paint_color = get_complementary(color) if snapshot['negative'] else color
@@ -358,6 +441,13 @@ def generate_film(snapshot):
             # Disjoint faces avoid relying on coplanar VisPy mesh draw order.
             geometry.insert(0, background.difference(artwork))
             layers.insert(0, {'color': color})
+            if markers:
+                # the background is already cleared around the marks; the marks are painted over the artwork
+                geometry[1] = artwork.difference(marks)
+                geometry.append(marks)
+                layers.append({'color': color})
+        elif markers:
+            geometry[0] = unary_union([artwork, marks])
         # the project keeps only the colors; the SVG text stays in artifact['data'] for Save
         artifact.update(geometry=geometry, units=snapshot['units'], film={'layers': layers})
     return artifact

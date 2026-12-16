@@ -315,6 +315,88 @@ class TestRetainedFilm(unittest.TestCase):
                 FilmGen.png_dimensions(svg, dpi)
 
 
+def markers_snapshot(file_type='svg', negative=False, margin=1.0, dpi=96, **markers):
+    """A 10 x 10 box around a smaller source, with the default marker values."""
+    snapshot = TestExportFilm.snapshot(box(2, 2, 8, 8), box(0, 0, 10, 10), negative, file_type, margin, dpi)
+    snapshot['markers'] = dict({'location': 'TB', 'margin': 1.0, 'thickness': 0.15, 'diameter': 0.8,
+                                'excellon': True}, **markers)
+    return snapshot
+
+
+def rendered(artifact, dpi):
+    """The RGB pixels of the SVG text or of the PDF page of an artifact."""
+    from PIL import Image
+    import numpy as np
+    if artifact['format'] == 'pdf':
+        import pypdfium2
+        with pypdfium2.PdfDocument(artifact['data']) as document:
+            page = document[0]
+            bitmap = page.render(scale=dpi / 72)
+            image = bitmap.to_pil().convert('RGB')
+            bitmap.close()
+            page.close()
+    else:
+        with Image.open(BytesIO(FilmGen.render_svg_png(artifact['svg'], None, dpi))) as png:
+            image = png.convert('RGB')
+    return np.asarray(image).astype(int)
+
+
+class TestFilmMarkers(unittest.TestCase):
+
+    def test_negative_marks_are_black_in_a_clear_disc_and_drills_are_at_their_centers(self):
+        # Diameter 0.8, Thickness 0.15: ring from 0.4 to 0.55, cross lines 0.075 wide. 40 px/mm;
+        # the default Border puts the mark centers on the edge of the black area
+        dpi = 1016
+        for file_type in ('svg', 'pdf'):
+            with self.subTest(format=file_type):
+                artifact = FilmGen.generate_film(markers_snapshot(file_type, negative=True, dpi=dpi))
+                pixels = rendered(artifact, dpi)
+                # drawing: x -1 .. 11 (box + Border), y -1.55 .. 11.55 (the marks)
+                self.assertAlmostEqual(pixels.shape[0], 524, delta=1)
+                self.assertAlmostEqual(pixels.shape[1], 480, delta=1)
+
+                def pixel(x, y):
+                    return tuple(pixels[int(round((11.55 - y) * 40)), int(round((x + 1) * 40))])
+
+                black, white = (0, 0, 0), (255, 255, 255)
+                self.assertEqual(pixel(0, 11), black, 'cross center')
+                self.assertEqual(pixel(0, 11.475), black, 'ring top, at the edge of the drawing')
+                self.assertEqual(pixel(10, -1.475), black, 'ring bottom, at the edge of the drawing')
+                self.assertEqual(pixel(0.2, 10.8), white, 'inside the ring')
+                self.assertEqual(pixel(0.45, 10.55), white, 'the clear gap in the black area')
+                self.assertEqual(pixel(1, 10.5), black, 'the black area')
+                self.assertEqual(pixel(5, 5), white, 'the artwork')
+                if file_type == 'svg':
+                    background, artwork, marks = artifact['geometry']
+                    self.assertEqual([layer['color'] for layer in artifact['film']['layers']],
+                                     ['#000000', '#FFFFFF', '#000000'])
+                    self.assertTrue(marks.contains(Point(0, 11)))
+                    self.assertFalse(background.intersects(Point(0.45, 10.55)))
+                    self.assertTrue(background.contains(Point(1, 10.5)))
+                    self.assertEqual(background.intersection(marks).area, 0)
+                    centers = [(0, 11), (10, 11), (0, -1), (10, -1)]
+                    self.assertEqual(artifact['drills']['centers'], centers)
+                    self.assertEqual(artifact['drills']['diameter'], 0.8)
+                    for x, y in centers:
+                        self.assertTrue(marks.contains(Point(x + 0.2, y + 0.03)), 'cross line, half of 0.15 wide')
+                        self.assertFalse(marks.intersects(Point(x + 0.2, y + 0.05)), 'off the cross line')
+                        self.assertTrue(marks.contains(Point(x - 0.47, y)), 'ring from 0.4 to 0.55')
+                        self.assertTrue(marks.contains(Point(x + 0.33, y + 0.33)), 'ring at 45 degrees')
+                        self.assertFalse(marks.intersects(Point(x + 0.4, y + 0.4)), 'outside the ring')
+        # Left-Right marks after Scale X and Mirror Y: the drills are at the centers of the transformed marks
+        snapshot = markers_snapshot(negative=True, location='LR')
+        snapshot['transform'] = {'scale_factor_x': 1.1, 'scale_type': 1, 'mirror': 'y'}
+        artifact = FilmGen.generate_film(snapshot)
+        marks = artifact['geometry'][2].geoms
+        centers = sorted((round(mark.centroid.x, 6), round(mark.centroid.y, 6)) for mark in marks)
+        self.assertEqual(centers, [(-1.6, 0.0), (-1.6, 10.0), (11.6, 0.0), (11.6, 10.0)])
+        self.assertEqual(sorted((round(x, 6), round(y, 6)) for x, y in artifact['drills']['centers']), centers)
+        self.assertEqual(artifact['drills']['diameter'], 0.8)
+        # a Border that holds the marks keeps the size of the drawing (10 + 2 x 3)
+        root = ElementTree.fromstring(FilmGen.generate_film(markers_snapshot(negative=True, margin=3))['svg'])
+        self.assertEqual((root.get('width'), root.get('height')), ('16.0mm', '16.0mm'))
+
+
 class TestFilmGeneration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -596,14 +678,18 @@ class TestFilmGeneration(unittest.TestCase):
         from appHandlers.appHistory import HistoryManager
         from appObjects.GeometryObject import GeometryObject
         from appObjects.DocumentObject import DocumentObject
+        from appObjects.ExcellonObject import ExcellonObject
         from tests.helpers_objects import make_app
 
         self.app.history = HistoryManager(self.app, self.app.collection)
 
         def new_object(kind, name, initialize, **kwargs):
-            obj = (DocumentObject if kind == 'document' else GeometryObject)(name, app=make_app())
+            obj = {'document': DocumentObject, 'excellon': ExcellonObject}.get(kind, GeometryObject)(
+                name, app=make_app())
             if kind == 'document':
                 obj.app = self.app
+            elif kind == 'excellon':
+                obj.app.f_handlers = SimpleNamespace(export_excellon=lambda **kwargs: 'M48\nM30\n')
             initialize(obj, self.app)
             candidate, number = name, 1
             while candidate in self.objects:
@@ -884,6 +970,54 @@ class TestFilmGeneration(unittest.TestCase):
         self.assertFalse(self.film.ui.save_button.isEnabled())
         self.assertEqual(independent.document.pageCount(), 1)
         ui.plot_tab_area.closeTab(0)
+
+    def test_marker_drills_are_made_then_updated_in_place_with_the_film_in_one_step(self):
+        self.app.options.update(global_app_level='a', tools_film_markers_cb=True, tools_film_markers_excellon=True)
+        self.svg_project()
+        self.film.set_tool_ui()
+        self.film.ui.file_type_radio.set_value('svg')
+        self.film.on_film_creation()
+        self.finish()
+        drills = self.objects['part_film_markers']
+        self.assertEqual(drills.kind, 'excellon')
+        tool, = drills.tools.values()
+        self.assertEqual(tool['tooldia'], 0.8)
+        self.assertEqual([p.coords[0] for p in tool['drills']], [(0, 11), (20, 11), (0, -1), (20, -1)])
+        self.assertEqual(len(self.app.history.undo_stack), 1)
+        self.film.ui.markers_margin_entry.set_value(2)
+        self.film.on_film_creation()
+        self.finish()
+        self.assertIs(self.objects['part_film_markers'], drills)
+        tool, = drills.tools.values()
+        self.assertEqual([p.coords[0] for p in tool['drills']], [(0, 12), (20, 12), (0, -2), (20, -2)])
+        self.assertEqual(len(self.app.history.undo_stack), 2)
+        self.assertTrue(self.app.history.undo())
+        tool, = drills.tools.values()
+        self.assertEqual([p.coords[0] for p in tool['drills']], [(0, 11), (20, 11), (0, -1), (20, -1)])
+        # a deleted object is made again
+        del self.objects['part_film_markers']
+        self.film.on_film_creation()
+        self.finish()
+        self.assertIsNot(self.objects['part_film_markers'], drills)
+        # a source in inches: the form lengths go to inches, the updated objects come back in the project units
+        drills, film = self.objects['part_film_markers'], self.objects['part_film']
+        self.part.units = 'IN'
+        self.film.ui.film_scale_stroke_entry.set_value(0.254)
+        self.assertAlmostEqual(self.film.capture_snapshot()['stroke'], 0.01)
+        self.film.on_film_creation()
+        self.finish()
+        self.assertIs(self.objects['part_film_markers'], drills)
+        self.assertEqual((drills.units, film.units), ('MM', 'MM'))
+        tool, = drills.tools.values()
+        self.assertAlmostEqual(tool['tooldia'], 0.8)
+        for point, (x, y) in zip(tool['drills'], [(0, 256), (508, 256), (0, -2), (508, -2)]):
+            self.assertAlmostEqual(point.x, x)
+            self.assertAlmostEqual(point.y, y)
+        self.assertAlmostEqual(film.obj_options['xmax'], 508, delta=1)
+        # Beginner Mode hides the section and makes no marks
+        self.film.change_level('b')
+        self.assertTrue(self.film.ui.markers_cb.isHidden() and self.film.ui.markers_frame.isHidden())
+        self.assertIsNone(self.film.capture_snapshot()['markers'])
 
 if __name__ == '__main__':
     unittest.main()

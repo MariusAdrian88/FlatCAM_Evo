@@ -739,6 +739,13 @@ class PreferencesUIManager(QtCore.QObject):
             "tools_film_pagesize": self.ui.plugin_pref_form.tools_film_group.pagesize_combo,
             "tools_film_png_dpi": self.ui.plugin_pref_form.tools_film_group.png_dpi_spinner,
 
+            "tools_film_markers_cb": self.ui.plugin_pref_form.tools_film_group.markers_cb,
+            "tools_film_markers_margin": self.ui.plugin_pref_form.tools_film_group.markers_margin_entry,
+            "tools_film_markers_location": self.ui.plugin_pref_form.tools_film_group.markers_location_combo,
+            "tools_film_markers_thickness": self.ui.plugin_pref_form.tools_film_group.markers_thickness_entry,
+            "tools_film_markers_diameter": self.ui.plugin_pref_form.tools_film_group.markers_diameter_entry,
+            "tools_film_markers_excellon": self.ui.plugin_pref_form.tools_film_group.markers_excellon_cb,
+
             # Panelize Tool
             "tools_panelize_spacing_columns": self.ui.plugin_pref_form.tools_panelize_group.pspacing_columns,
             "tools_panelize_spacing_rows": self.ui.plugin_pref_form.tools_panelize_group.pspacing_rows,

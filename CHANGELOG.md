@@ -13,6 +13,11 @@ Object selectors:
 
 Film:
 - fixed: generating a film of a different source no longer overwrites the earlier PDF Document or SVG Geometry film object and keeps its name. A new object named after the new source is made. Only a regeneration of the same source updates its object
+- added: Pin Markers (Advanced Mode): 4 positive alignment marks, a ring with a cross, at a margin from the Box object bounds (Top-Bottom or Left-Right). Diameter is the inner diameter of the ring, so a centering pin goes through it. The cross lines have half of the ring thickness. The marks follow Scale, Skew and Mirror, extend the film area when they go outside it and sit in a clear disc on a negative film. Defaults in Preferences -> Film
+- added: Pin Markers can also make an Excellon object with a drill at the center of each mark, after all transformations. Generate again updates it in place, in the same Undo step as the film
+- fixed: the film Border and Scale Stroke are converted from the project units when the source object has other units
+- fixed: a film object updated in place is converted to the project units, as a new one
+- fixed: a colored checkbox title keeps its color when the window is not active
 
 16.12.2026
 

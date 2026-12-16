@@ -377,6 +377,62 @@ class ToolsFilmPrefGroupUI(OptionsGroupUI):
         grid_par.addWidget(self.png_dpi_label, 18, 0)
         grid_par.addWidget(self.png_dpi_spinner, 18, 1)
 
+        # #############################################################################################################
+        # Pin Markers Frame
+        # #############################################################################################################
+        self.markers_cb = FCCheckBox('%s' % _("Pin Markers"))
+        self.markers_cb.setToolTip(_("Add 4 alignment marks (a ring with a cross) outside the box."))
+        self.markers_cb.set_font(bold=True)
+        self.layout.addWidget(self.markers_cb)
+
+        # the frame stays visible so that all the default values can be edited
+        markers_frame = FCFrame()
+        self.layout.addWidget(markers_frame)
+
+        # the spacing of the Parameters grid, so that the input column lines up with it
+        grid_markers = GLay()
+        markers_frame.setLayout(grid_markers)
+
+        self.markers_margin_label = FCLabel('%s:' % _("Margin"))
+        self.markers_margin_label.setToolTip(_("Distance from the box bounds to the mark centers."))
+        self.markers_margin_entry = FCDoubleSpinner()
+        self.markers_margin_entry.set_range(0, 10000.0000)
+        self.markers_margin_entry.set_precision(self.decimals)
+        self.markers_margin_entry.setSingleStep(0.1)
+        grid_markers.addWidget(self.markers_margin_label, 0, 0)
+        grid_markers.addWidget(self.markers_margin_entry, 0, 1)
+
+        self.markers_location_label = FCLabel('%s:' % _("Location"))
+        self.markers_location_label.setToolTip(_("TB = Top-Bottom\nLR = Left-Right"))
+        self.markers_location_combo = FCComboBox()
+        self.markers_location_combo.addItems(['TB', 'LR'])
+        self.markers_location_combo.setToolTip(_("TB = Top-Bottom\nLR = Left-Right"))
+        grid_markers.addWidget(self.markers_location_label, 2, 0)
+        grid_markers.addWidget(self.markers_location_combo, 2, 1)
+
+        self.markers_thickness_label = FCLabel('%s:' % _("Thickness"))
+        self.markers_thickness_label.setToolTip(_("Thickness of the ring.\nThe cross lines have half of it."))
+        self.markers_thickness_entry = FCDoubleSpinner()
+        self.markers_thickness_entry.set_range(0, 10000.0000)
+        self.markers_thickness_entry.set_precision(self.decimals)
+        self.markers_thickness_entry.setSingleStep(0.01)
+        grid_markers.addWidget(self.markers_thickness_label, 4, 0)
+        grid_markers.addWidget(self.markers_thickness_entry, 4, 1)
+
+        self.markers_diameter_label = FCLabel('%s:' % _("Diameter"))
+        self.markers_diameter_label.setToolTip(_("Inner diameter of the ring.\nThe thickness is not included."))
+        self.markers_diameter_entry = FCDoubleSpinner()
+        self.markers_diameter_entry.set_range(0, 10000.0000)
+        self.markers_diameter_entry.set_precision(self.decimals)
+        self.markers_diameter_entry.setSingleStep(0.1)
+        grid_markers.addWidget(self.markers_diameter_label, 6, 0)
+        grid_markers.addWidget(self.markers_diameter_entry, 6, 1)
+
+        self.markers_excellon_cb = FCCheckBox(_("Excellon"))
+        self.markers_excellon_cb.setToolTip(_("Also make an Excellon object with a drill\n"
+                                              "of the Diameter in the center of each mark."))
+        grid_markers.addWidget(self.markers_excellon_cb, 8, 0, 1, 2)
+
         # self.layout.addStretch(1)
 
-        GLay.set_common_column_size([adj_grid, grid_par, grid_skew, grid_scale], 0)
+        GLay.set_common_column_size([adj_grid, grid_par, grid_skew, grid_scale, grid_markers], 0)

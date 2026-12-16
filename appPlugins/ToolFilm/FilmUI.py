@@ -283,6 +283,55 @@ class FilmUI:
         self.punch_size_label.hide()
         self.punch_size_spinner.hide()
 
+        # Pin Markers: the title is a checkbox that shows the frame (Advanced Mode only)
+        self.markers_cb = FCCheckBox('%s' % _("Pin Markers"))
+        self.markers_cb.setToolTip(_("Add 4 alignment marks (a ring with a cross) outside the box."))
+        self.markers_cb.set_font(bold=True)
+        # the same theme-safe color as the FCLabel titles
+        self.markers_cb.set_color(QtGui.QColor(self.film_param_label.patching_text_color('purple')))
+        self.tools_box.addWidget(self.markers_cb)
+        self.markers_frame = FCFrame()
+        self.tools_box.addWidget(self.markers_frame)
+        markers_grid = GLay(v_spacing=5, h_spacing=3)
+        self.markers_frame.setLayout(markers_grid)
+        self.markers_margin_label = FCLabel('%s:' % _("Margin"))
+        self.markers_margin_label.setToolTip(_("Distance from the box bounds to the mark centers."))
+        self.markers_margin_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.markers_margin_entry.set_range(0, 10000.0000)
+        self.markers_margin_entry.set_precision(self.decimals)
+        self.markers_margin_entry.setSingleStep(0.1)
+        markers_grid.addWidget(self.markers_margin_label, 0, 0)
+        markers_grid.addWidget(self.markers_margin_entry, 0, 1)
+        self.markers_location_label = FCLabel('%s:' % _("Location"))
+        self.markers_location_label.setToolTip(_("TB = Top-Bottom\nLR = Left-Right"))
+        self.markers_location_combo = FCComboBox()
+        self.markers_location_combo.addItems(['TB', 'LR'])
+        self.markers_location_combo.setToolTip(_("TB = Top-Bottom\nLR = Left-Right"))
+        markers_grid.addWidget(self.markers_location_label, 2, 0)
+        markers_grid.addWidget(self.markers_location_combo, 2, 1)
+        self.markers_thickness_label = FCLabel('%s:' % _("Thickness"))
+        self.markers_thickness_label.setToolTip(_("Thickness of the ring.\nThe cross lines have half of it."))
+        self.markers_thickness_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.markers_thickness_entry.set_range(0, 10000.0000)
+        self.markers_thickness_entry.set_precision(self.decimals)
+        self.markers_thickness_entry.setSingleStep(0.01)
+        markers_grid.addWidget(self.markers_thickness_label, 4, 0)
+        markers_grid.addWidget(self.markers_thickness_entry, 4, 1)
+        self.markers_diameter_label = FCLabel('%s:' % _("Diameter"))
+        self.markers_diameter_label.setToolTip(_("Inner diameter of the ring.\nThe thickness is not included."))
+        self.markers_diameter_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.markers_diameter_entry.set_range(0, 10000.0000)
+        self.markers_diameter_entry.set_precision(self.decimals)
+        self.markers_diameter_entry.setSingleStep(0.1)
+        markers_grid.addWidget(self.markers_diameter_label, 6, 0)
+        markers_grid.addWidget(self.markers_diameter_entry, 6, 1)
+        self.markers_excellon_cb = FCCheckBox(_("Excellon"))
+        self.markers_excellon_cb.setToolTip(_("Also make an Excellon object with a drill\n"
+                                              "of the Diameter in the center of each mark."))
+        markers_grid.addWidget(self.markers_excellon_cb, 8, 0, 1, 2)
+        self.markers_frame.setVisible(False)
+        self.markers_cb.toggled.connect(self.on_markers_toggled)
+
         # Export
         self.export_label = FCLabel('%s' % _("Export"), color='red', bold=True)
         self.tools_box.addWidget(self.export_label)
@@ -345,7 +394,7 @@ class FilmUI:
         export_grid.addWidget(self.png_dpi_spinner, 6, 1)
         self.png_dpi_label.hide()
         self.png_dpi_spinner.hide()
-        GLay.set_common_column_size([adj_grid, param_grid, obj_grid, export_grid, punch_grid], 0)
+        GLay.set_common_column_size([adj_grid, param_grid, obj_grid, export_grid, punch_grid, markers_grid], 0)
         self.film_object_button = FCButton(_("Generate"), bold=True)
         self.film_object_button.setToolTip(
             _("Generate and preview the film without choosing a destination. "
@@ -377,11 +426,19 @@ class FilmUI:
             self.film_skew_cb.set_value(False)
             self.film_mirror_cb.set_value(False)
             self.film_scale_stroke_entry.set_value(0.0)
+            self.markers_cb.set_value(False)
+            self.markers_cb.hide()
         else:
             self.level.setText('%s' % _('Advanced'))
             self.level.setStyleSheet("QToolButton {color: red;}")
             self.film_adj_label.show()
             self.adj_frame.show()
+            self.markers_cb.show()
+        self.on_markers_toggled(self.markers_cb.get_value())
+
+    def on_markers_toggled(self, checked):
+        # the frame is shown only for a visible (Advanced Mode) and checked title
+        self.markers_frame.setVisible(bool(checked) and not self.markers_cb.isHidden())
 
     def on_film_type(self, val):
         if val == 'neg':

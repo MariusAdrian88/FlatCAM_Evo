@@ -15,6 +15,8 @@ from appCommon.units_registry import convert_value, kind_of, unit_factor
 from appHandlers.appHistory import history_of, object_state, restore_object_state
 from appPlugins.ToolFilm.FilmUI import FilmUI
 from appPlugins.ToolFilm import FilmGen
+from shapely import Point
+from shapely.affinity import scale
 from shapely.ops import unary_union
 from reportlab.lib.pagesizes import landscape, portrait
 from vispy.geometry import Rect
@@ -51,6 +53,8 @@ class Film(AppTool):
         self._pdf_state = None
         self._film_source = None
         self._pdf_source = None
+        self._drills_object = None
+        self._drills_source = None
         self._workspace_snapshot = None
         self.decimals = self.app.decimals
         self.units = self.app.app_units
@@ -185,6 +189,7 @@ class Film(AppTool):
         self._input_stamps = ()
         self._film_object = None
         self._film_state = None
+        self._drills_object = None
         if self._pdf_document is not None:
             self.app.pdf_viewer.close_owned_tabs(self._pdf_document)
         self._pdf_document = None
@@ -356,6 +361,11 @@ class Film(AppTool):
         self.ui.png_dpi_spinner.set_value(app_option("tools_film_png_dpi"))
         self.ui.convex_box_cb.set_value(app_option("tools_film_shape"))
         self.ui.rounded_cb.set_value(app_option("tools_film_rounded"))
+        self.ui.markers_margin_entry.set_value(float(app_option("tools_film_markers_margin")))
+        self.ui.markers_location_combo.set_value(app_option("tools_film_markers_location"))
+        self.ui.markers_thickness_entry.set_value(float(app_option("tools_film_markers_thickness")))
+        self.ui.markers_diameter_entry.set_value(float(app_option("tools_film_markers_diameter")))
+        self.ui.markers_excellon_cb.set_value(app_option("tools_film_markers_excellon"))
         obj = self.app.collection.get_active()
         if obj and obj.kind in ['gerber', 'geometry']:
             obj_name = obj.obj_options['name']
@@ -394,6 +404,7 @@ class Film(AppTool):
             self.ui.film_scale_cb.set_value(app_option("tools_film_scale_cb"))
             self.ui.film_skew_cb.set_value(app_option("tools_film_skew_cb"))
             self.ui.film_mirror_cb.set_value(app_option("tools_film_mirror_cb"))
+            self.ui.markers_cb.set_value(app_option("tools_film_markers_cb"))
             scale_stroke_width = app_option("tools_film_scale_stroke") or 0.0
             self.ui.film_scale_stroke_entry.set_value(float(scale_stroke_width))
 
@@ -472,6 +483,22 @@ class Film(AppTool):
         page_size = None if page_size == 'Bounds' else (
             portrait(self.ui.pagesize[page_size]) if self.ui.orientation_radio.get_value() == 'p' else
             landscape(self.ui.pagesize[page_size]))
+        # the lengths of the form are in the project units, the geometry is in the units of the source
+        factor = unit_factor(project_units(self.app), obj.units)
+
+        def length(widget):
+            value = widget.get_value() or 0
+            return convert_value('length', value, factor) if factor is not None else value
+
+        markers = None
+        if self.ui.markers_cb.get_value():
+            markers = {'margin': length(self.ui.markers_margin_entry),
+                       'location': self.ui.markers_location_combo.get_value(),
+                       'thickness': length(self.ui.markers_thickness_entry),
+                       'diameter': length(self.ui.markers_diameter_entry),
+                       'excellon': self.ui.markers_excellon_cb.get_value()}
+            if markers['thickness'] <= 0 or markers['diameter'] <= 0:
+                raise ValueError(_("The pin marker thickness and diameter must be greater than zero."))
         self._inputs = tuple(inputs)
         self._input_stamps = tuple(self.input_stamp(source) for source in inputs)
         return {
@@ -482,8 +509,8 @@ class Film(AppTool):
             'transform': self.read_transform_params(obj.units), 'page_size': page_size, 'format': file_type,
             'dpi': self.ui.png_dpi_spinner.get_value(), 'name': obj.obj_options['name'],
             'negative': self.ui.film_type.get_value() == 'neg',
-            'margin': self.ui.boundary_entry.get_value() or 0,
-            'stroke': self.ui.film_scale_stroke_entry.get_value(),
+            'margin': length(self.ui.boundary_entry), 'markers': markers,
+            'stroke': length(self.ui.film_scale_stroke_entry),
             'color': obj.obj_options.get('tools_film_color') or self.app_option('tools_film_color') or '#000000',
             'rounded': self.ui.rounded_cb.get_value(), 'convex': self.ui.convex_box_cb.get_value(),
         }
@@ -503,34 +530,45 @@ class Film(AppTool):
         if error:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Film generation failed"), self.error_text(error)))
             return
+        drills_error = None
         try:
-            if artifact['format'] == 'svg':
-                self.commit_svg(artifact)
-                self.close_image_preview()
-            elif artifact['format'] == 'pdf':
-                self.commit_pdf(artifact)
-                self.close_image_preview()
-            else:
-                if self._image_preview is None:
-                    preview = ImagePreview(artifact['data'], artifact['name'], artifact['dpi'], self.app)
-                    self.app.ui.plot_tab_area.addTab(preview, artifact['name'])
-                    self._image_preview = preview
+            # the film and its marker drills are 1 Undo step
+            with history_of(self.app).group(_("Film")):
+                if artifact['format'] == 'svg':
+                    self.commit_svg(artifact)
+                    self.close_image_preview()
+                elif artifact['format'] == 'pdf':
+                    self.commit_pdf(artifact)
+                    self.close_image_preview()
                 else:
-                    self._image_preview.set_image(artifact['data'], artifact['name'], artifact['dpi'])
-                area = self.app.ui.plot_tab_area
-                self.app.pdf_viewer.reattach(self._image_preview)
-                area.setTabText(area.indexOf(self._image_preview), artifact['name'])
-                area.setCurrentWidget(self._image_preview)
+                    if self._image_preview is None:
+                        preview = ImagePreview(artifact['data'], artifact['name'], artifact['dpi'], self.app)
+                        self.app.ui.plot_tab_area.addTab(preview, artifact['name'])
+                        self._image_preview = preview
+                    else:
+                        self._image_preview.set_image(artifact['data'], artifact['name'], artifact['dpi'])
+                    area = self.app.ui.plot_tab_area
+                    self.app.pdf_viewer.reattach(self._image_preview)
+                    area.setTabText(area.indexOf(self._image_preview), artifact['name'])
+                    area.setCurrentWidget(self._image_preview)
+                if artifact.get('drills'):
+                    # a failure of the drills keeps the film: the drills object is restored by commit_drills
+                    try:
+                        self.commit_drills(artifact)
+                    except (ValueError, RuntimeError) as error:
+                        drills_error = error
         except (ValueError, RuntimeError) as error:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Film preview failed"), error))
             return
+        if drills_error is not None:
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Pin marker drills failed"), drills_error))
         if token != self._token or not self._active:
             return
         self._artifact = artifact
         self.ui.save_button.setEnabled(True)
         if save_requested:
             self.save_film()
-        else:
+        elif drills_error is None:
             self.app.inform.emit('[success] %s' % _("Film generated. Inspect it, then Save."))
 
     def commit_pdf(self, artifact):
@@ -562,9 +600,22 @@ class Film(AppTool):
         self._pdf_source = self._inputs[0]
         self._pdf_state = (obj.source_file, obj.document_type)
 
+    def object_units(self, units):
+        """The units that new_object gives the project objects, and the factor from ``units`` to them (None: same).
+
+        A result in the units of its source is converted here, so a new object and an object updated in place end
+        in the same units and coordinates (new_object would convert only the new one).
+        """
+        target = str(self.app_option('units') or project_units(self.app)).upper()
+        factor = unit_factor(units, target)
+        return (units, None) if factor is None else (target, factor)
+
     def commit_svg(self, artifact):
         """Commit a completed worker snapshot on the GUI thread, as one history operation."""
+        units, factor = self.object_units(artifact['units'])
         geometry = deepcopy_keep_geometry(artifact['geometry'])
+        if factor is not None:
+            geometry = [scale(face, factor, factor, origin=(0, 0)) for face in geometry]
         film = deepcopy_keep_geometry(artifact['film'])
         bounds = unary_union(geometry).bounds
         if not bounds or len(bounds) != 4:
@@ -573,7 +624,7 @@ class Film(AppTool):
         def initialize(obj, app):
             obj.tools = {1: obj.default_tool()}
             obj.tools[1]['solid_geometry'] = geometry
-            obj.units = artifact['units']
+            obj.units = units
             dict.update(obj.obj_options, film=film, **dict(zip(('xmin', 'ymin', 'xmax', 'ymax'), bounds)))
 
         obj = self._film_object if self._film_source is self._inputs[0] else None
@@ -599,6 +650,46 @@ class Film(AppTool):
         self._film_object = obj
         self._film_source = self._inputs[0]
         self._film_state = self.film_state(obj)
+
+    def commit_drills(self, artifact):
+        """Make or update the Excellon object with the drills at the centers of the film marks."""
+        drills = artifact['drills']
+        units, factor = self.object_units(drills['units'])
+        factor = 1.0 if factor is None else factor
+        diameter = drills['diameter'] * factor
+        centers = [Point(x * factor, y * factor) for x, y in drills['centers']]
+
+        def initialize(obj, app):
+            obj.units = units
+            obj.tools = {}
+            obj.add_tool(diameter, drills=centers, data={})
+            obj.create_geometry()
+            obj.regenerate_source()
+
+        # a regeneration of the same source updates its object; another source or a deleted object makes a new one
+        obj = self._drills_object if self._drills_source is self._inputs[0] else None
+        if obj is not None and not any(obj is current for current in self.app.collection.get_list()):
+            obj = None
+        if obj is not None and any(obj is source for source in self._inputs):
+            raise ValueError(_("Select a source other than the generated pin markers object."))
+        if obj is None:
+            obj = self.app.app_obj.new_object('excellon', drills['name'], initialize, autoselected=False)
+            if obj is None or isinstance(obj, str):
+                raise ValueError(_("Failed."))
+        else:
+            before = object_state(obj)
+            try:
+                with history_of(self.app).snapshot(_("Film"), [obj]):
+                    initialize(obj, self.app)
+                    obj.plot()
+            except Exception:
+                restore_object_state(obj, before)
+                obj.plot()
+                raise
+            self.app.should_we_save = True
+            self.app.app_obj.object_changed.emit(obj)
+        self._drills_object = obj
+        self._drills_source = self._inputs[0]
 
     def save_film(self):
         self.cleanup_if_inactive()

@@ -1974,7 +1974,10 @@ class FCCheckBox(QtWidgets.QCheckBox):
         :rtype:
         """
         palette = self.palette()
-        palette.setColor(QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorRole.WindowText, color)
+        # the text keeps its color in an inactive window, as the colored FCLabel titles do; the Disabled group is
+        # not changed, so a disabled checkbox still looks disabled
+        for group in (QtGui.QPalette.ColorGroup.Active, QtGui.QPalette.ColorGroup.Inactive):
+            palette.setColor(group, QtGui.QPalette.ColorRole.WindowText, color)
         self.setPalette(palette)
 
     def set_font(self, family=None, size=None, bold=False, italic=False):

@@ -892,6 +892,12 @@ class AppDefaults:
         "tools_film_orientation": 'p',
         "tools_film_pagesize": 'A4',
         "tools_film_png_dpi": 300,
+        "tools_film_markers_cb": False,
+        "tools_film_markers_margin": 1.0,
+        "tools_film_markers_location": 'TB',
+        "tools_film_markers_thickness": 0.15,
+        "tools_film_markers_diameter": 0.8,
+        "tools_film_markers_excellon": False,
 
         # Panel Tool
         "tools_panelize_spacing_columns": 0.0,
