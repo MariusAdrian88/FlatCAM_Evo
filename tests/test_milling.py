@@ -3088,6 +3088,5 @@ def test_levelling_and_exclusion_sections_follow_their_checkboxes(target, name, 
     ui = milling.ui
     ui.allow_level_cb.set_value(levelling)
     ui.exclusion_cb.set_value(exclusions)
-    assert ui.seg_x_entry.isHidden() != levelling
-    assert ui.seg_y_entry.isHidden() != levelling
+    assert ui.level_frame.isHidden() != levelling
     assert ui.exclusion_frame.isHidden() != exclusions

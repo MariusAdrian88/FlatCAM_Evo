@@ -1095,6 +1095,13 @@ class MillingUI:
 
         gen_grid.addWidget(self.allow_level_cb, 14, 0)
 
+        # the Levelling fields in a frame, as the Cut Method fields: the checkbox shows and hides it as one unit
+        self.level_frame = FCFrame()
+        gen_grid.addWidget(self.level_frame, 16, 0, 1, 2)
+
+        level_grid = GLay(v_spacing=5, h_spacing=3)
+        self.level_frame.setLayout(level_grid)
+
         # Size of trace segment on X axis
         seg_x_label = FCLabel('%s:' % _("Segment X size"))
         seg_x_label.setToolTip(
@@ -1109,8 +1116,8 @@ class MillingUI:
         self.seg_x_entry.setWrapping(True)
         self.seg_x_entry.setObjectName("mill_seg_x")
 
-        gen_grid.addWidget(seg_x_label, 16, 0)
-        gen_grid.addWidget(self.seg_x_entry, 16, 1)
+        level_grid.addWidget(seg_x_label, 0, 0)
+        level_grid.addWidget(self.seg_x_entry, 0, 1)
 
         # Size of trace segment on Y axis
         seg_y_label = FCLabel('%s:' % _("Segment Y size"))
@@ -1126,11 +1133,10 @@ class MillingUI:
         self.seg_y_entry.setWrapping(True)
         self.seg_y_entry.setObjectName("mill_seg_y")
 
-        gen_grid.addWidget(seg_y_label, 18, 0)
-        gen_grid.addWidget(self.seg_y_entry, 18, 1)
+        level_grid.addWidget(seg_y_label, 1, 0)
+        level_grid.addWidget(self.seg_y_entry, 1, 1)
 
-        self.oih = OptionalHideInputSection(self.allow_level_cb,
-                                            [seg_x_label, self.seg_x_entry, seg_y_label, self.seg_y_entry])
+        self.oih = OptionalHideInputSection(self.allow_level_cb, [self.level_frame])
 
         # ------------------------------------------------------------------------------------------------------------
         # ------------------------- EXCLUSION AREAS ------------------------------------------------------------------
@@ -1149,12 +1155,10 @@ class MillingUI:
 
         gen_grid.addWidget(self.exclusion_cb, 14, 1)
 
-        self.exclusion_frame = QtWidgets.QFrame()
-        self.exclusion_frame.setContentsMargins(0, 0, 0, 0)
+        self.exclusion_frame = FCFrame()
         gen_grid.addWidget(self.exclusion_frame, 20, 0, 1, 2)
 
         self.exclusion_box = QtWidgets.QVBoxLayout()
-        self.exclusion_box.setContentsMargins(0, 0, 0, 0)
         self.exclusion_frame.setLayout(self.exclusion_box)
 
         self.exclusion_table = FCTable()
