@@ -166,6 +166,10 @@ class ISEL_CNC(PreProc):
     def linear_code(self, p):
         return 'G01 ' + self.position_code(p)
 
+    def linear_xyz_code(self, p):
+        # G01 is a linear interpolation of the axes of the block at the modal feed (G94: mm/min or inch/min)
+        return self.linear_code(p) + ' Z' + self.coordinate_format % (p.coords_decimals, p.z_cut)
+
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z
         gcode = self.end_moves_code(p, rapid='G00')

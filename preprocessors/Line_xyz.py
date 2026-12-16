@@ -201,6 +201,11 @@ M0""".format(x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolcha
         g += ' Z' + self.coordinate_format % (p.coords_decimals, p.z_cut)
         return g
 
+    def linear_xyz_code(self, p):
+        # one coordinated G01 X Y Z block (helical milling) with the Z of the point; linear_code holds a Z of its own
+        # (the cut depth), so it is not reused here: the text must hold exactly one Z word. The feed is modal.
+        return 'G01 ' + self.position_code(p) + ' Z' + self.coord(p, p.z_cut)
+
     def end_code(self, p):
         coords_xy = p['xy_end']
         if coords_xy and coords_xy != '':

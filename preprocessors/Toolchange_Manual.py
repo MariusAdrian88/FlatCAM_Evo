@@ -139,6 +139,8 @@ class Toolchange_Manual(PreProc):
             z_toolchange = p.startz
 
         toolC_formatted = '%.*f' % (p.decimals, p.toolC)
+        # the move to the surface is made at the Z feed of the tool, not at the last (XY) feed
+        z_feedrate = self.feedrate_format % (p.fr_decimals, p.z_feedrate)
 
         if str(p['obj_options']['type']) == 'Excellon':
             no_drills = p['tools'][int(p['tool'])]['nr_drills']
@@ -151,7 +153,7 @@ T{tool}
 G00 X{x_toolchange} Y{y_toolchange}
 (MSG, Change to Tool Dia = {toolC} ||| Total drills for tool T{tool} = {t_drills})
 M0
-G01 Z0
+G01 Z0 F{z_feedrate}
 (MSG, Adjust the tool T{tool} to touch the material and then tighten it slightly.)
 M0
 G00 Z{z_toolchange}
@@ -163,7 +165,8 @@ M0
            z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange),
            tool=int(p.tool),
            t_drills=no_drills,
-           toolC=toolC_formatted)
+           toolC=toolC_formatted,
+           z_feedrate=z_feedrate)
 
             else:
                 gcode = """
@@ -172,7 +175,7 @@ G00 Z{z_toolchange}
 T{tool}
 (MSG, Change to Tool Dia = {toolC} ||| Total drills for tool T{tool} = {t_drills})
 M0
-G01 Z0
+G01 Z0 F{z_feedrate}
 (MSG, Adjust the tool T{tool} to touch the material and then tighten it slightly.)
 M0
 G00 Z{z_toolchange}
@@ -183,7 +186,8 @@ M0
            z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange),
            tool=int(p.tool),
            t_drills=no_drills,
-           toolC=toolC_formatted)
+           toolC=toolC_formatted,
+           z_feedrate=z_feedrate)
 
             if f_plunge is True:
                 gcode += '\nG00 Z%.*f' % (p.coords_decimals, p.z_move)
@@ -198,7 +202,7 @@ T{tool}
 G00 X{x_toolchange} Y{y_toolchange}
 (MSG, Change to Tool Dia = {toolC})
 M0
-G01 Z0
+G01 Z0 F{z_feedrate}
 (MSG, Adjust the tool T{tool} to touch the material and then tighten it slightly.)
 M0
 G00 Z{z_toolchange}
@@ -208,7 +212,8 @@ M0
            y_toolchange=self.coordinate_format % (p.coords_decimals, y_toolchange),
            z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange),
            tool=int(p.tool),
-           toolC=toolC_formatted)
+           toolC=toolC_formatted,
+           z_feedrate=z_feedrate)
             else:
                 gcode = """
 M5
@@ -216,14 +221,15 @@ G00 Z{z_toolchange}
 T{tool}
 (MSG, Change to Tool Dia = {toolC})
 M0
-G01 Z0
+G01 Z0 F{z_feedrate}
 (MSG, Adjust the tool T{tool} to touch the material and then tighten it slightly.)
 M0
 G00 Z{z_toolchange}
 (MSG, Now the tool can be tightened more securely.)
 M0
 """.format(z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange), tool=int(p.tool),
-           toolC=toolC_formatted)
+           toolC=toolC_formatted,
+           z_feedrate=z_feedrate)
 
             if f_plunge is True:
                 gcode += '\nG00 Z%.*f' % (p.coords_decimals, p.z_move)
@@ -237,6 +243,10 @@ M0
 
     def linear_code(self, p):
         return 'G01 ' + self.position_code(p)
+
+    def linear_xyz_code(self, p):
+        # one coordinated X Y Z cut in absolute coordinates (helical milling); the feed is the modal one
+        return self.linear_with_z(p)
 
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z

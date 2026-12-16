@@ -16,24 +16,37 @@ import re
 
 
 class NCCAD9(PreProc):
+    # F word: 0.1 mm/s (feed in mm/min / 6, also for inch jobs); the vendor wants F at the end of a moving order, never
+    # alone in a line.
 
     include_header = True
+    # the vendor: each line must be closed by CR LF
+    windows_line_endings = True
     coordinate_format = "%.*f"
     feedrate_format = '%.*f'
     feedrate_rapid_format = feedrate_format
-    feed_word = re.compile(r'(?<![A-Za-z])F(-?\d+\.\d+)')
+    feed_word = re.compile(r'(?<![A-Za-z])[Ff][ \t]*-?(?:\d+\.?\d*|\.\d+)')
 
     def convert_text_units(self, text, factor, to_units, decimals, feed_decimals, state=None, *, expressions='keep'):
-        # every F word is written as str(float), the shortest text of the value (F1800.0, not F1800.00): the standard
-        # rule writes the decimals of the feed, so the feeds of the program (not of the ';' comments) are written again
-        # the way this preprocessor writes them
-        text = super().convert_text_units(text, factor, to_units, decimals, feed_decimals, state,
-                                          expressions=expressions)
+        # the F word is always 0.1 mm/s (see feed_word_text), so a units change must leave it the same: the scale 25.4
+        # cancels the factor, and the F words of the program (not of the ';' comments) are then written back as they
+        # were, so that no digit is lost when feed_decimals is smaller than the decimals of the F word
+        from appParsers.ParseGCode import convert_gcode_units
+        converted = convert_gcode_units(text, factor, to_units, decimals, feed_decimals, state, expressions=expressions,
+                                        inch_feed_scale=25.4)
+        old_lines = text.splitlines()
+        new_lines = converted.splitlines(keepends=True)
+        if len(old_lines) != len(new_lines):
+            return converted
         lines = []
-        for line in text.splitlines(keepends=True):
+        for old, line in zip(old_lines, new_lines):
             code, semicolon, comment = line.partition(';')
-            code = self.feed_word.sub(lambda found: 'F' + str(float(found.group(1))), code)
-            lines.append(code + semicolon + comment)
+            old_words = [m.group(0) for m in self.feed_word.finditer(old.partition(';')[0])]
+            if len(old_words) != len(self.feed_word.findall(code)):
+                lines.append(line)
+                continue
+            words = iter(old_words)
+            lines.append(self.feed_word.sub(lambda found: next(words), code) + semicolon + comment)
         return ''.join(lines)
 
     def start_code(self, p):
@@ -238,6 +251,10 @@ G76 ; Move to reference point to ensure correct coordinates after tool change
     def linear_code(self, p):
         return 'G01 ' + self.position_code(p) + " " + self.inline_feedrate_code(p)
 
+    def linear_xyz_code(self, p):
+        # one coordinated G01 X Y Z block (helical milling): linear_code with the Z word before the F word
+        return 'G01 ' + self.position_code(p) + ' Z' + self.coord(p, p.z_cut) + ' ' + self.inline_feedrate_code(p)
+
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z
         gcode = self.end_moves_code(p, rapid='G0', z_rapid='G00', suffix=" " + self.feedrate_rapid_code(p))
@@ -248,25 +265,39 @@ M10 O6.0 ; Stop spindle
 '''
         return gcode
 
+    def feed_word_text(self, p, feed):
+        # F is 0.1 mm/s, the same for inch jobs (vendor, max-computer.de): F = feed in mm/min / 6. Rounded once, at the
+        # end; a positive feed never becomes F0.0 and the text is never an exponent.
+        feed = float(feed)
+        if p.units.upper() == 'IN':
+            feed *= 25.4
+        value = feed / 6.0
+        decimals = p.fr_decimals
+        rounded = round(value, decimals)
+        while value > 0 and rounded == 0 and decimals < 20:
+            decimals += 1
+            rounded = round(value, decimals)
+        text = str(rounded)
+        if 'e' in text.lower():
+            text = ('%.*f' % (max(decimals, 1), rounded)).rstrip('0')
+            text = text + '0' if text.endswith('.') else text
+        return 'F' + text
+
     def feedrate_code(self, p):
-        corrected_feedrate = float(self.feedrate_format % (p.fr_decimals, p.feedrate)) * 6
-        return 'G01 F' + str(corrected_feedrate)
+        # no separate feed line: every G00/G01 of this post has its own F (the vendor allows no F alone in a line)
+        return ''
 
     def inline_feedrate_code(self, p):
-        corrected_feedrate = float(self.feedrate_format % (p.fr_decimals, p.feedrate)) * 6
-        return 'F' + str(corrected_feedrate)
+        return self.feed_word_text(p, p.feedrate)
 
     def inline_z_feedrate_code(self, p):
-        corrected_feedrate = float(self.feedrate_format % (p.fr_decimals, p.z_feedrate)) * 6
-        return 'F' + str(corrected_feedrate)
+        return self.feed_word_text(p, p.z_feedrate)
 
     def z_feedrate_code(self, p):
-        corrected_feedrate = float(self.feedrate_format % (p.fr_decimals, p.z_feedrate)) * 6
-        return 'G01 F' + str(corrected_feedrate)
+        return ''
 
     def feedrate_rapid_code(self, p):
-        corrected_feedrate = float(self.feedrate_format % (p.fr_decimals, p.feedrate_rapid)) * 6
-        return 'F' + str(corrected_feedrate)
+        return self.feed_word_text(p, p.feedrate_rapid)
 
     def spindle_code(self, p):
         return 'M10 O6.1 ; Start spindle'

@@ -290,6 +290,10 @@ M0
     def linear_code(self, p):
         return 'G01 ' + self.position_code(p)
 
+    def linear_xyz_code(self, p):
+        # one coordinated X Y Z cut in absolute coordinates (helical milling); the feed is the modal one
+        return self.linear_with_z(p)
+
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z
         gcode = self.end_moves_code(p, rapid='G00')

@@ -152,6 +152,10 @@ class Marlin(PreProc):
     def linear_code(self, p):
         return 'G1 ' + self.position_code(p) + " " + self.inline_feedrate_code(p)
 
+    def linear_xyz_code(self, p):
+        # one coordinated X Y Z cut in absolute coordinates (helical milling); the F word is the one of linear_code
+        return self.linear_with_z(p)
+
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z
         gcode = self.end_moves_code(p, rapid='G0', suffix=" " + self.feedrate_rapid_code(p))

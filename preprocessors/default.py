@@ -233,6 +233,10 @@ G00 Z{z_toolchange}
         # It is a horizontal move in the X-Y CNC plane.
         return 'G01 ' + self.position_code(p)
 
+    def linear_xyz_code(self, p):
+        # one coordinated X Y Z cut in absolute coordinates (helical milling); the feed is the modal one
+        return self.linear_with_z(p)
+
     def end_code(self, p):
         # a final move at the end of the CNC job. First it moves to a safe parking Z height followed by an X-Y move
         # to the parking location.

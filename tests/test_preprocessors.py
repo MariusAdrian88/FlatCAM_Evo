@@ -685,6 +685,55 @@ def test_end_xy_move_is_not_made_below_the_travel_z(name):
     # parked at the end position and at End Z
     assert moves[-1][1] == END_XY + (0.5,), gcode
 
+# the 29 posts that write a milling move (the laser, hpgl, Check_points and Paste posts write none)
+HELICAL_POSTS = {'Berta_CNC', 'Buildbotics', 'Default_no_M6', 'Fanuc', 'FluidNC', 'GRBL_11', 'GRBL_11_no_M6', 'Haas',
+                 'Heidenhain_ISO', 'ISEL_CNC', 'ISEL_ICP_CNC', 'Line_xyz', 'LinuxCNC', 'Mach3', 'Mach4', 'Marlin',
+                 'NCCAD9', 'PlanetCNC', 'Repetier', 'Roland_MDX_20', 'Roland_MDX_540', 'Sinumerik', 'TinyG',
+                 'Toolchange_Manual', 'Toolchange_Probe_MACH3', 'UCCNC', 'default', 'grblHAL', 'grblHAL_no_M6'}
+
+
+def test_helical_milling_posts_declare_one_coordinated_xyz_move():
+    # the capability is opt-in: every post that writes a linear move declares it (also the ones with their own text:
+    # Roland RML, ISEL, Heidenhain, Repetier, NCCAD9), laser, plotter and check posts do not; one Z word in each move
+    p = params(x=1.0, y=2.0, z_cut=-1.5)
+    moves = {name: PREPROCESSORS[name].linear_xyz_code(p) for name in GENERAL}
+    assert {name for name, text in moves.items() if text is not None} == HELICAL_POSTS
+    for name in HELICAL_POSTS:
+        assert len(re.findall(r'(?<![A-Za-z])Z', moves[name])) == 1, (name, moves[name])
+    plain, with_feed = 'G01 X1.0000 Y2.0000 Z-1.5000', 'G01 X1.0000 Y2.0000 F100.00 Z-1.5000'
+    assert moves['default'] == moves['Mach3'] == moves['ISEL_CNC'] == plain
+    assert moves['GRBL_11'] == moves['Fanuc'] == moves['grblHAL'] == with_feed
+    assert moves['Marlin'] == 'G1 X1.0000 Y2.0000 F100.00 Z-1.5000'
+    assert moves['Roland_MDX_20'] == 'Z40,80,-60;' and moves['Roland_MDX_540'] == 'Z100,200,-150;'
+    assert moves['ISEL_ICP_CNC'] == 'MOVEABS X1000 Y2000 Z-1500'
+
+
+def test_fanuc_spindle_word_is_the_rounded_speed_and_none_without_a_speed():
+    # Haas and Sinumerik inherit it
+    for name in ('Fanuc', 'Haas', 'Sinumerik'):
+        post = PREPROCESSORS[name]
+        assert post.spindle_code(params(spindlespeed=10000.0, spindledir='CW')) == 'M03 S10000'
+        assert post.spindle_code(params(spindlespeed=1000.6, spindledir='CCW')) == 'M04 S1001'
+        assert post.spindle_code(params(spindlespeed=0, spindledir='CW')) == 'M03'
+
+
+def test_nccad9_feed_is_a_tenth_of_mm_per_second_and_a_units_change_keeps_each_line_its_own_feed():
+    post = PREPROCESSORS['NCCAD9']
+    assert post.inline_feedrate_code(params(units='MM', feedrate=600.0)) == 'F100.0'
+    assert post.inline_feedrate_code(params(units='IN', feedrate=23.622047)) == 'F100.0'
+    # F words that a user types: .5, 100., 50.0, lower case, a space after the F; the comment is not a program word
+    text = 'G01 X1 F.5\nG01 X2 F100.\nG01 X3 F50.0\nG01 X4 f7 ;F9 stay\nG01 X5 F 12\nG01 X6 F3 Y1 F4\n'
+    expected = [[0.5], [100.0], [50.0], [7.0], [12.0], [3.0, 4.0]]
+
+    def feeds(gcode):
+        return [[float(w) for w in re.findall(r'(?<![A-Za-z])[Ff]\s*(-?[\d.]+)', line.partition(';')[0])]
+                for line in gcode.splitlines()]
+    inch = post.convert_text_units(text, 1 / 25.4, 'IN', 4, 2)
+    back = post.convert_text_units(inch, 25.4, 'MM', 4, 2)
+    assert feeds(inch) == feeds(back) == expected
+    assert ';F9 stay' in inch and ';F9 stay' in back
+
+
 def test_line_xyz_without_end_position_goes_down_at_the_end():
     # Excellon jobs call end_code() with x=0, y=0, so Line_xyz moves to X0 Y0 at the end
     gcode = preprocessor('Line_xyz').end_code(params_preprocessor_end_move(z_end=0.5, xy_end=None, x=0.0, y=0.0))

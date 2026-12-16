@@ -47,6 +47,14 @@ class Fanuc(GRBL_11):
         gcode += 'M00'
         return gcode
 
+    def spindle_code(self, p):
+        # S takes no decimal point (FANUC alarm 7, ILLEGAL USE OF DECIMAL POINT; SINUMERIK ISO Dialect: S is a whole
+        # r/min number): a float speed such as 10000.0 is written as 10000.
+        sdir = {'CW': 'M03', 'CCW': 'M04'}[p.spindledir]
+        if p.spindlespeed:
+            return '%s S%d' % (sdir, max(1, round(float(p.spindlespeed))))
+        return sdir
+
     def dwell_code(self, p):
         # FANUC G04 X is a decimal number of seconds; its P form is an internal integer unit.
         if p.dwelltime:

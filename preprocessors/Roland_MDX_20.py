@@ -93,6 +93,11 @@ class Roland_MDX_20(PreProc):
         gcode += self.position_code(p) + ',' + str(self.to_rml(p, p.z_cut)) + ';'
         return gcode
 
+    def linear_xyz_code(self, p):
+        # 'Z x,y,z;' moves the three axes together at the speed of the V command (RML-1 programming guideline, Z
+        # command); the helical caller sets V before the moves, so the text holds no speed
+        return self.position_code(p) + ',' + str(self.to_rml(p, p.z_cut)) + ';'
+
     def end_code(self, p):
         # p.x, p.y is the end position passed by the generator
         gcode = self.feedrate_rapid_code(p) + '\n'

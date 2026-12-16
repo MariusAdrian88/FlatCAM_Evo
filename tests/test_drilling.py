@@ -1059,3 +1059,51 @@ def test_exclusion_areas_steer_the_travels_only_when_the_tool_uses_them(fc_drill
     tool = _open(fc_drilling_ui, 'e_job_on')
     tool.change_level('a')
     assert _generate(fc_drilling_ui, monkeypatch, tool).gcode != plain
+
+
+# the Roland posts write integer device units: a drill job puts each plunge at its own hole, and the reader gives
+# back one circle at each drill (and none at a plunge 0.1 inch from a drill: the tolerance is one device unit)
+ROLAND_HOLES = [(1.5, 2.25), (10.01, 6.013), (20.33, 3.777)]
+
+def roland_drill_job(units, extra_plunges=()):
+    factor = 1 / 25.4 if units == 'IN' else 1.0
+    app = make_app(excellon_search_time=1)
+    app.preprocessors['Roland_MDX_20'] = importlib.import_module('preprocessors.Roland_MDX_20').Roland_MDX_20()
+    job = CNCjob(app, pp_excellon_name='Roland_MDX_20')
+    job.units = units
+    job.obj_options = {'name': 'job', 'type': 'Excellon', 'xmin': 0, 'xmax': 30 * factor, 'ymin': 0,
+                       'ymax': 20 * factor, 'tool_dia': 0.8 * factor}
+    job.coords_decimals, job.fr_decimals = (4 if units == 'MM' else 5), 2
+    job.decimals = job.coords_decimals
+    points = [Point(x * factor, y * factor) for x, y in ROLAND_HOLES]
+    tools = {1: tool_dict(0.8 * factor, [(p.x, p.y) for p in points], tools_drill_cutz=-2.0 * factor,
+                          tools_drill_travelz=2.0 * factor, tools_drill_multidepth=False)}
+    job.tools, job.tool = {1: {'nr_drills': len(points)}}, 1
+    job.multidepth, job.z_depthpercut = False, 0.7 * factor
+    text = job.excellon_tool_gcode_gen(1, points, tools, (0.0, 0.0), is_first=True, is_last=True, opt_type='R',
+                                       toolchange=True)[0]
+    for x, y in extra_plunges:
+        text += 'Z%d,%d,-80;\n' % (round(x * 25.4 * 40), round(y * 25.4 * 40))
+    job.gcode, job.exc_tools, job.steps_per_circle, job.xy_toolchange = text, {1: tools[1]}, 64, '0,0'
+    return job, text, job.gcode_parse(tool_data={})
+
+@pytest.mark.parametrize('units', ['MM', 'IN'])
+def test_roland_drill_job_plunges_each_hole_at_its_own_position_and_reads_back(units):
+    factor = 1 / 25.4 if units == 'IN' else 1.0
+    job, text, parsed = roland_drill_job(units)
+    plunges = [(int(x), int(y)) for x, y in re.findall(r'^Z(\d+),(\d+),-', text, re.MULTILINE)]
+    assert plunges == [(round(x * 40), round(y * 40)) for x, y in ROLAND_HOLES]
+    centres = []
+    for entry in parsed:
+        geom = entry['geom']
+        assert len(set(geom.coords)) > 1
+        if geom.is_ring and len(geom.coords) > 8:
+            bounds = geom.bounds
+            centres.append(((bounds[0] + bounds[2]) / 2 / factor, (bounds[1] + bounds[3]) / 2 / factor))
+    assert centres == [pytest.approx(hole, abs=1e-3) for hole in ROLAND_HOLES]
+
+def test_roland_inch_job_reads_no_circle_at_a_plunge_far_from_every_drill():
+    # 0.1 inch beside the first hole: the device tolerance is a few thousandths of an inch
+    __, __, parsed = roland_drill_job('IN', extra_plunges=[(1.5 / 25.4 + 0.1, 2.25 / 25.4)])
+    circles = [e for e in parsed if e['geom'].is_ring and len(e['geom'].coords) > 8]
+    assert len(circles) == 3

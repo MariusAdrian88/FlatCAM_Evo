@@ -224,6 +224,10 @@ M0""".format(z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolcha
     def linear_code(self, p):
         return 'G01 ' + self.position_code(p)
 
+    def linear_xyz_code(self, p):
+        # one coordinated G01 X Y Z block (helical milling) in absolute coordinates; the feed is modal (feedrate_code)
+        return self.linear_code(p) + ' Z' + self.coord(p, p.z_cut)
+
     def end_code(self, p):
         # End Z and the end position; the X-Y move is not made below the Travel Z
         gcode = self.end_moves_code(p, rapid='G00')

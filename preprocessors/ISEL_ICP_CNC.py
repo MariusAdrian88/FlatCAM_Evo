@@ -161,6 +161,10 @@ class ISEL_ICP_CNC(PreProc):
     def linear_code(self, p):
         return 'MOVEABS ' + self.position_code(p)
 
+    def linear_xyz_code(self, p):
+        # MOVEABS is one linear interpolation of all the axes of the block at the VEL path speed (um/s)
+        return self.linear_code(p) + ' Z' + str(self.um(p, p.z_cut))
+
     def end_code(self, p):
         # End Z and the end position in workpiece coordinates; the X-Y move is not made below the Travel Z
         z_first = self.end_xy_move_z(p) if p['xy_end'] else p.z_end

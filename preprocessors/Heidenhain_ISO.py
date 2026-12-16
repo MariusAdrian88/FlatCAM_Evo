@@ -154,6 +154,12 @@ class Heidenhain_ISO(GRBL_11):
         return 'G01 ' + self.position_code(p) + ' F' + \
                str(self.feedrate_format % (p.fr_decimals, self._feed(p, p.feedrate)))
 
+    def linear_xyz_code(self, p):
+        # one three-axis G01 block (helical milling): the TNC takes X, Y and Z in one straight-line block, the F word
+        # is the one of linear_code (1/10 inch/min in a G70 program)
+        return 'G01 ' + self.position_code(p) + ' Z' + self.coord(p, p.z_cut) + ' F' + \
+               str(self.feedrate_format % (p.fr_decimals, self._feed(p, p.feedrate)))
+
     def down_code(self, p):
         return 'G01 Z' + self.coord(p, p.z_cut) + ' F' + \
                str(self.feedrate_format % (p.fr_decimals, self._feed(p, p.z_feedrate)))
