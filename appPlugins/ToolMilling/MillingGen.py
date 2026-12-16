@@ -104,23 +104,18 @@ def excellon_method(data):
     return data['tools_mill_milling_method'] if 'tools_mill_milling_method' in data else 'pocket'
 
 
-def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circle_steps=None,
-                             line_string=LineString):
+def excellon_feature_records(tool, mill_dia=None, circle_steps=64):
     """Ordered per-feature records of the features selected by tools_mill_milling_type.
 
     kind: 'drill' (center) or 'slot' (start, end). feature_dia is the Excellon tool diameter (the slot width)
     and mill_dia the selected milling bit. offset and compensated_radius use the existing offset semantics:
     compensated_radius = (feature_dia - mill_dia) / 2 + offset. circle_steps are the whole-circle steps of the
-    perimeter and of the pocket paths, polygon_circle_steps those of the buffered feature polygon (the area that
-    a pocket clears). Overlapping features stay separate records, in tool order (drills then slots).
-    Returns [] when the margin collapses (PAINT_MIN_MARGIN).
+    perimeter and of the pocket paths. Overlapping features stay separate records, in tool order (drills then
+    slots). Returns [] when the margin collapses (PAINT_MIN_MARGIN).
     """
-    from camlib import circle_quad_segs
     data = tool['data']
     if mill_dia is None:
         mill_dia = data['tools_mill_milling_dia']
-    if polygon_circle_steps is None:
-        polygon_circle_steps = circle_steps
     feature_dia = float(tool['tooldia'])
     offset = excellon_paint_offset(data, mill_dia)
     buffer_radius = feature_dia / 2.0 + offset
@@ -128,20 +123,16 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64, polygon_circl
         return []
     mill_dia = float(mill_dia)
     compensated_radius = (feature_dia - mill_dia) / 2.0 + offset
-    quad_segs = circle_quad_segs(polygon_circle_steps)
     common = dict(feature_dia=feature_dia, mill_dia=mill_dia, offset=offset,
-                  compensated_radius=compensated_radius, circle_steps=circle_steps,
-                  polygon_circle_steps=polygon_circle_steps)
+                  compensated_radius=compensated_radius, circle_steps=circle_steps)
     mill_type = data['tools_mill_milling_type']
     drill_records = []
     slot_records = []
     if mill_type in ('drills', 'both'):
-        drill_records = [dict(common, kind='drill', center=Point(point), start=None, end=None,
-                              polygon=Point(point).buffer(buffer_radius, quad_segs))
+        drill_records = [dict(common, kind='drill', center=Point(point), start=None, end=None)
                          for point in tool.get('drills', [])]
     if mill_type in ('slots', 'both'):
-        slot_records = [dict(common, kind='slot', center=None, start=Point(slot[0]), end=Point(slot[1]),
-                             polygon=line_string(slot).buffer(buffer_radius, quad_segs))
+        slot_records = [dict(common, kind='slot', center=None, start=Point(slot[0]), end=Point(slot[1]))
                         for slot in tool.get('slots', [])]
     if mill_type == 'both':
         return drill_records + slot_records

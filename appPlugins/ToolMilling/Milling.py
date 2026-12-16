@@ -3162,20 +3162,18 @@ class ToolMilling(Geometry, AppTool):
     def _paint_excellon_tool_geometry(self, tool, circle_steps=None, working_units=None):
         """
         :param tool:            the Excellon tool record
-        :param circle_steps:    the segments of a full circle for the holes and the tool paths; None: the preferences
-                                "Circles": Excellon for the radius of the hole, Geometry for the radius of the bit
+        :param circle_steps:    the segments of a full circle for the tool paths; None: the preferences
+                                "Circles": Geometry for the radius of the bit
         """
         data = tool['data']
         mill_dia = data['tools_mill_milling_dia']
-        hole_steps = path_steps = circle_steps
+        path_steps = circle_steps
         if circle_steps is None:
             units = working_units or self.app.options.get('units', 'MM')
-            hole_steps = object_circle_steps(self.app.options, 'excellon', tool['tooldia'] / 2, units)
             path_steps = object_circle_steps(self.app.options, 'geometry', mill_dia / 2, units)
         method = MillingGen.excellon_method(data)
         over = data['tools_mill_milling_overlap'] / 100 if method == 'pocket' else 0.0
-        records = MillingGen.excellon_feature_records(
-            tool, mill_dia, path_steps, polygon_circle_steps=hole_steps, line_string=LineString)
+        records = MillingGen.excellon_feature_records(tool, mill_dia, path_steps)
         if not records:
             return
 

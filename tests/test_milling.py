@@ -987,7 +987,7 @@ def test_legacy_excellon_milling_project_loads_and_keeps_saved_output(tmp_path):
     assert MillingGen.excellon_method(data) == 'pocket'
     saved = restored_job.tools[1]
     assert saved['gcode'] == 'G01 X1.0000 Y0.0000\n'
-    assert [entry['geom'].wkb for entry in saved['gcode_parsed']] == [saved_geom.wkb]
+    assert [(entry['kind'], entry['geom'].wkb) for entry in saved['gcode_parsed']] == [('G1', saved_geom.wkb)]
     assert [g.wkb for g in saved['solid_geometry']] == [saved_geom.wkb]
 
 
@@ -1053,9 +1053,6 @@ def test_excellon_feature_records_carry_each_feature_and_the_tool_identity():
     # the feature diameter of the Excellon tool and the selected milling bit travel with each feature
     assert all((r['feature_dia'], r['mill_dia']) == (2.0, 0.5) for r in records)
     assert all(r['circle_steps'] == 32 for r in records)
-    assert all(r['polygon'].equals(
-        r['center'].buffer(1.25, 8) if r['kind'] == 'drill'
-        else LineString([r['start'], r['end']]).buffer(1.25, 8)) for r in records)
     # the existing offset semantics apply once: compensated radius = (feature dia - mill dia)/2 + offset
     for offset_type, offset, radius in [(0, 0.0, 0.75), (1, -0.25, 0.5), (2, 0.25, 1.0), (3, 0.1, 0.85)]:
         data['tools_mill_offset_type'] = offset_type
@@ -1518,6 +1515,16 @@ def _pocket_spiral_sweep(path, record):
     return path.buffer(record['mill_dia'] / 2.0, quad_segs=64)
 
 
+def _feature_area(record, quad_segs=None):
+    """The feature area a pocket must clear: the feature buffered by feature_dia / 2 + offset."""
+    from camlib import circle_quad_segs
+    if quad_segs is None:
+        quad_segs = circle_quad_segs(record['circle_steps'])
+    radius = record['feature_dia'] / 2.0 + record['offset']
+    shape = Point(record['center']) if record['kind'] == 'drill' else LineString([record['start'], record['end']])
+    return shape.buffer(radius, quad_segs)
+
+
 def _pocket_spiral_tool(feature_dia=10.0, mill_dia=2.0, drills=((0.0, 0.0),), overlay=None):
     data = dict(tools_mill_milling_type='drills', tools_mill_milling_dia=mill_dia,
                 tools_mill_offset_type=0, tools_mill_offset_value=0.1,
@@ -1617,10 +1624,11 @@ def test_excellon_pocket_spiral_small_holes_requiring_less_than_one_turn(feature
     terminal_index = next(i for i, r in enumerate(radii) if abs(r - radius) < 1e-9)
     assert coords[-1] == coords[terminal_index]
     sweep = _pocket_spiral_sweep(path, record)
-    assert record['polygon'].difference(sweep).area <= 1e-5
+    area = _feature_area(record)
+    assert area.difference(sweep).area <= 1e-5
     # center, transition to the finishing pass and outer boundary are all within the cutter radius of the path
     cutter_radius = record['mill_dia'] / 2.0
-    for x, y in [(0.0, 0.0), coords[terminal_index], *record['polygon'].exterior.coords[:-1]]:
+    for x, y in [(0.0, 0.0), coords[terminal_index], *area.exterior.coords[:-1]]:
         assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
 
 
@@ -1658,7 +1666,8 @@ def test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket(feature_dia, mill
     radius = record['compensated_radius']
     advance = mill_dia * (1.0 - overlap)
     sweep = _pocket_spiral_sweep(path, record)
-    missing = record['polygon'].difference(sweep)
+    area = _feature_area(record)
+    missing = area.difference(sweep)
     assert missing.area <= 1e-5
     cutter_radius = mill_dia / 2.0
     assert path.distance(Point(0.0, 0.0)) <= cutter_radius + 1e-6
@@ -1668,14 +1677,14 @@ def test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket(feature_dia, mill
         r = advance * (k + 0.5)
         for angle in (0.37, 1.91, 3.73, 5.29):
             point = Point(r * math.cos(angle), r * math.sin(angle))
-            if record['polygon'].buffer(1e-9).contains(point):
+            if area.buffer(1e-9).contains(point):
                 assert path.distance(point) <= cutter_radius + 1e-6
         k += 1
     # the transition to the finishing pass and the outer boundary
     coords = list(path.coords)
     terminal = next((x, y) for x, y in coords if math.hypot(x, y) >= radius - 1e-9)
     assert path.distance(Point(*terminal)) <= cutter_radius + 1e-6
-    for x, y in record['polygon'].exterior.coords[:-1]:
+    for x, y in area.exterior.coords[:-1]:
         assert path.distance(Point(x, y)) <= cutter_radius + 1e-6
 
 
@@ -1684,7 +1693,7 @@ def test_excellon_pocket_spiral_zero_overlap_leaves_no_residual_islands(feature_
     record, paths = _pocket_spiral_path(_pocket_spiral_tool(feature_dia, mill_dia), overlap=0.0, steps=steps)
     path, = paths
     sweep = _pocket_spiral_sweep(path, record)
-    missing = record['polygon'].difference(sweep)
+    missing = _feature_area(record).difference(sweep)
     pieces = list(missing.geoms) if missing.geom_type == 'MultiPolygon' else ([missing] if not missing.is_empty else [])
     # only discretization slivers within geometric tolerance remain
     assert all(piece.area <= 1e-5 for piece in pieces)
@@ -1753,7 +1762,7 @@ def test_excellon_pocket_slot_acceptance_case_clears_the_capsule(angle):
     # cutter sweep covers the whole capsule: both straight sides, both ends and the transitions
     cutter_radius = record['mill_dia'] / 2.0
     sweep = path.buffer(cutter_radius, quad_segs=64)
-    assert record['polygon'].difference(sweep).area <= 1e-5
+    assert _feature_area(record).difference(sweep).area <= 1e-5
     half_width = record['feature_dia'] / 2.0
     axis, normal = (dx, dy), (-dy, dx)
     probes = []
@@ -1807,7 +1816,7 @@ def test_excellon_pocket_narrow_slot_covers_the_centerline_before_expanding():
         assert pre_finishing.distance(centerline.interpolate(t, normalized=True)) <= cutter_radius + 1e-6
     # and the complete path still covers the whole compensated capsule
     sweep = path.buffer(cutter_radius, quad_segs=64)
-    assert record['polygon'].difference(sweep).area <= 1e-5
+    assert _feature_area(record).difference(sweep).area <= 1e-5
     assert max(reach) == pytest.approx(0.1, abs=1e-9)
 
 
@@ -1849,7 +1858,7 @@ def test_excellon_pocket_zero_length_slot_reuses_the_circular_spiral():
     assert [p.wkb for p in slot_paths] == [p.wkb for p in drill_paths]
     path, = slot_paths
     assert list(path.coords)[0] == pytest.approx(point, abs=0.0)
-    assert slot_record['polygon'].difference(path.buffer(1.0, quad_segs=64)).area <= 1e-5
+    assert _feature_area(slot_record).difference(path.buffer(1.0, quad_segs=64)).area <= 1e-5
 
 
 @pytest.mark.parametrize('multidepth, depths', [
@@ -1895,7 +1904,8 @@ def test_excellon_pocket_slot_order_survives_cnc_job_preparation(multidepth, dep
             # keep-direction: retract at the end of the pass, then rapid back to the centerline start at travel Z
             between = lines[start + 1:stop]
             rapid_rows = [index for index, line in enumerate(between) if line.startswith('G00')]
-            assert rapid_rows and between[rapid_rows[-2]:rapid_rows[-1] + 1] == [
+            assert len(rapid_rows) >= 2, between
+            assert between[rapid_rows[-2]:rapid_rows[-1] + 1] == [
                 'G00 Z2.0000', 'G00 X0.0000 Y0.0000']
 
 
