@@ -1226,7 +1226,8 @@ def test_excellon_equal_or_oversized_cutters_fail_the_job_for_every_method():
                 settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=0.4,
                               tools_mill_offset_type=offset))
             assert result == 'fail' and not jobs
-            assert 'as large as the hole or larger' in messages(app)
+            assert '[ERROR_NOTCL]' in messages(app)
+            assert str(size) in messages(app)
 
 
 @pytest.mark.parametrize('method, advance, overlap, seg_x, limit', [
@@ -2657,7 +2658,8 @@ def test_inactive_method_settings_do_not_block_the_excellon_job(settings):
 def test_an_invalid_active_method_setting_rejects_the_excellon_job(settings):
     app, __, jobs, result = excellon_paint(settings=settings)
     assert result == 'fail' and not jobs
-    assert 'tool' in messages(app)
+    assert '[ERROR_NOTCL]' in messages(app)
+    assert '1: 0.5' in messages(app)
 
 
 # ==============================================================================================================
