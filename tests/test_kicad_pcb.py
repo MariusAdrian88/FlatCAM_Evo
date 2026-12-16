@@ -602,7 +602,7 @@ def test_native_primitives_survive_object_creation_and_gerber_roundtrip(units, t
 @pytest.mark.slow
 @pytest.mark.parametrize('module,parser_name,fixture', [
     ('ParseKiCadPcb', 'KiCadPcbParser', 'kicad/Easyduino_RP2040.kicad_pcb'),
-    ('ParsePcbDoc', 'PcbDocParser', 'altium/I2C_level_shifter.PcbDoc'),
+    ('ParsePcbDoc', 'PcbDocParser', 'altium/I2C/I2C_level_shifter.PcbDoc'),
     ('ParseCSPcbDoc', 'CSPcbDocParser', 'altium_cs/PCI Express_4-Port_Serial_Interface.CSPcbDoc'),
     ('ParseSprintLayout', 'SprintLayoutParser', 'sprint_layout_6/cata.lay6'),
     ('ParseEagleBrd', 'EagleBrdParser', 'eagle_cad/Pcb39.brd'),

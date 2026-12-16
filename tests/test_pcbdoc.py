@@ -354,7 +354,7 @@ class TestPcbDocParser(unittest.TestCase):
         import olefile
         from appParsers.ParsePcbDoc import _Reader
 
-        fixture = Path(__file__).parent / 'fixtures' / 'boards' / 'altium'
+        fixture = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C'
         references, quantum = reference_linear_strokes(fixture / 'Gerber' / 'I2C_level_shifter.GTO', 0.127)
         parser = PcbDocParser().parse_file(fixture / 'I2C_level_shifter.PcbDoc')
         with olefile.OleFileIO(str(fixture / 'I2C_level_shifter.PcbDoc')) as container:
@@ -413,7 +413,7 @@ class TestPcbDocParser(unittest.TestCase):
 
     def test_fixture_native_content_origin_and_drills(self):
         self.assertIsNotNone(PcbDocParser, 'native PcbDoc parser is not implemented')
-        filename = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C_level_shifter.PcbDoc'
+        filename = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C' / 'I2C_level_shifter.PcbDoc'
         parser = PcbDocParser().parse_file(filename)
         self.assertEqual(parser.record_counts['Tracks6'], 284)
         self.assertEqual(parser.record_counts['Pads6'], 34)
@@ -1093,7 +1093,7 @@ class NativeExcellonObject(ExcellonObject):
 @pytest.mark.boards
 @pytest.mark.slow
 class TestPcbDocE2E(unittest.TestCase):
-    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C_level_shifter.PcbDoc'
+    FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'I2C' / 'I2C_level_shifter.PcbDoc'
     LAYERS = [1, *range(32, 39), 56, 57, *range(69, 72)]
     GERBER_REFERENCES = ('GBL', 'GBO', 'GBS', 'GKO', 'GTL', 'GTO', 'GTS', 'TXT')
 

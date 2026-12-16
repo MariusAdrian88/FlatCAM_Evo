@@ -523,7 +523,7 @@ def _ole_target(name, path, parser_module, parser_name, short_n):
 
 
 def _t_pcbdoc():
-    return _ole_target('pcbdoc', BOARDS / 'altium' / 'I2C_level_shifter.PcbDoc',
+    return _ole_target('pcbdoc', BOARDS / 'altium' / 'I2C' / 'I2C_level_shifter.PcbDoc',
                        'appParsers.ParsePcbDoc', 'PcbDocParser', 24)
 
 
@@ -621,7 +621,7 @@ def _t_gerber():
         gerber.parse_file(str(_temp_file(tmp, content, '.gbr')))
         return gerber
     return Target('gerber', _simple('text', ('kicad', 'Gerbers', 'Easyduino_RP2040-F_Mask.gts'),
-                                    ('altium', 'Gerber', 'I2C_level_shifter.GTL'),
+                                    ('altium', 'I2C', 'Gerber', 'I2C_level_shifter.GTL'),
                                     ('unify', 'unify_macro.gbr'), ('unify', 'unify_mixed.drl')),
                   run, lambda: (), 24)
 
@@ -634,7 +634,7 @@ def _t_excellon():
         excellon.parse_file(str(_temp_file(tmp, content, '.drl')))
         return excellon
     return Target('excellon', _simple('text', ('kicad', 'Gerbers', 'Easyduino_RP2040.drl'),
-                                      ('altium', 'Gerber', 'I2C_level_shifter.TXT'),
+                                      ('altium', 'I2C', 'Gerber', 'I2C_level_shifter.TXT'),
                                       ('sprint_layout_6', 'Gerber', 'cata.DRL')), run, lambda: (), 24)
 
 
