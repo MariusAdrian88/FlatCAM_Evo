@@ -11,6 +11,9 @@ CHANGELOG for FlatCAM Evo
 Object selectors:
 - fixed: Isolation, Film and other object selectors now show the object category icon. The visibility eye appears only in the Project tab
 
+Film:
+- fixed: generating a film of a different source no longer overwrites the earlier PDF Document or SVG Geometry film object and keeps its name. A new object named after the new source is made. Only a regeneration of the same source updates its object
+
 16.12.2026
 
 Text editors and PDF viewer, Print Preview:

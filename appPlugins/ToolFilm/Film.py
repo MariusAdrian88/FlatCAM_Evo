@@ -49,6 +49,8 @@ class Film(AppTool):
         self._film_state = None
         self._pdf_document = None
         self._pdf_state = None
+        self._film_source = None
+        self._pdf_source = None
         self._workspace_snapshot = None
         self.decimals = self.app.decimals
         self.units = self.app.app_units
@@ -536,7 +538,8 @@ class Film(AppTool):
         def initialize(obj, app):
             obj.set_pdf(artifact['data'])
 
-        obj = self._pdf_document
+        # a regeneration of the same source updates its Document; another source gets a Document of its own
+        obj = self._pdf_document if self._pdf_source is self._inputs[0] else None
         if obj is None:
             obj = self.app.app_obj.new_object('document', artifact['name'].removesuffix('.pdf'), initialize,
                                               autoselected=False, plot=False)
@@ -556,6 +559,7 @@ class Film(AppTool):
             self.app.should_we_save = True
             self.app.app_obj.object_changed.emit(obj)
         self._pdf_document = obj
+        self._pdf_source = self._inputs[0]
         self._pdf_state = (obj.source_file, obj.document_type)
 
     def commit_svg(self, artifact):
@@ -572,7 +576,7 @@ class Film(AppTool):
             obj.units = artifact['units']
             dict.update(obj.obj_options, film=film, **dict(zip(('xmin', 'ymin', 'xmax', 'ymax'), bounds)))
 
-        obj = self._film_object
+        obj = self._film_object if self._film_source is self._inputs[0] else None
         if obj is not None and any(obj is source for source in self._inputs):
             raise ValueError(_("Select a source other than the generated film object."))
         if obj is None:
@@ -593,6 +597,7 @@ class Film(AppTool):
             self.app.should_we_save = True
             self.app.app_obj.object_changed.emit(obj)
         self._film_object = obj
+        self._film_source = self._inputs[0]
         self._film_state = self.film_state(obj)
 
     def save_film(self):
