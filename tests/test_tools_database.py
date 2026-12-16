@@ -786,6 +786,7 @@ class ConsumerChecks(DatabaseCase):
         stub = SimpleNamespace(
             app=self.app, excellon_obj=object(), tools_are_object_tools=False,
             history_step=lambda label: nullcontext(),
+            _sync_toolchange_with_tool_count=lambda: None,
             excellon_tools={
                 1: {'tooldia': 0.8, 'drills': [Point(0, 0)], 'slots': [],
                     'solid_geometry': [Point(0, 0).buffer(0.4)], 'data': {}},
