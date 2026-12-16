@@ -612,6 +612,37 @@ def test_inch_excellon_milling_keeps_cnc_path_stages(subtests):
                 assert move == pytest.approx(expected, abs=1.4e-6)
 
 
+@pytest.mark.parametrize('method', ['contour', 'pocket', 'helical'])
+def test_excellon_inch_jobs_keep_the_cut_method_geometry_and_depth(method):
+    from shapely.affinity import scale
+
+    results = {}
+    for units, factor in (('MM', 1.0), ('IN', 1 / 25.4)):
+        app, __, made, result = excellon_paint(
+            sizes=(2.0,), options={'units': units, 'global_tolerance': 0.0, 'cncjob_coords_decimals': 7},
+            settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=0.4 * factor,
+                          tools_mill_milling_overlap=20.0))
+        assert result is None and len(made) == 1, messages(app)
+        tool = made[0].tools[1]
+        paths = tool['solid_geometry']
+        assert len(paths) == len(HOLES_1)
+        if units == 'IN':
+            paths = [scale(path, xfact=1 / factor, yfact=1 / factor, origin=(0, 0)) for path in paths]
+        cuts = [(x / factor, y / factor) for x, y in xy_cuts(tool['gcode'])]
+        depths = [float(z) / factor for z in re.findall(r'^G0?1 .*Z(-?[\d.]+)', tool['gcode'], re.MULTILINE)]
+        results[units] = (paths, cuts, depths)
+    mm_paths, mm_cuts, mm_depths = results['MM']
+    in_paths, in_cuts, in_depths = results['IN']
+    assert min(in_depths) == pytest.approx(-1.0, abs=3e-6)
+    assert len(mm_depths) == len(in_depths)
+    assert mm_depths == pytest.approx(in_depths, abs=3e-6)
+    for mm, inch in zip(mm_paths, in_paths):
+        assert mm.equals_exact(inch, 1e-6)
+    assert len(mm_cuts) == len(in_cuts)
+    for mm, inch in zip(mm_cuts, in_cuts):
+        assert mm == pytest.approx(inch, abs=3e-6)
+
+
 @pytest.mark.parametrize('optimization, last_cut', [('N', (30.0, 10.0)), ('R', (20.0, 0.0))])
 def test_the_optimization_of_the_tool_orders_its_paths(optimization, last_cut):
     app, job = milling_job(1, from_tcl=True, data=dict(tools_mill_optimization_type=optimization))

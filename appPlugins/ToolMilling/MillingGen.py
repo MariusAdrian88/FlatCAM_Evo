@@ -361,13 +361,15 @@ def helical_feature_path(paths, cut_z, advance):
         turns = round(turns)
     last_turn = math.ceil(turns) - 1
     terminal_distance = (turns - last_turn) * length
+    # A split at a perimeter vertex must not become a microscopic segment from the unit rounding of the distances.
+    snap = length * 1e-12
     path = [(*vertices[0], 0.0)]
     for turn in range(last_turn + 1):
         for i in range(1, len(vertices)):
-            if turn == last_turn and distances[i] >= terminal_distance:
+            if turn == last_turn and distances[i] >= terminal_distance - snap:
                 # Split the segment and rotate the finishing ring to start at that split.
                 terminal = vertices[i]
-                if distances[i] > terminal_distance:
+                if distances[i] > terminal_distance + snap:
                     fraction = (terminal_distance - distances[i - 1]) / (distances[i] - distances[i - 1])
                     terminal = tuple(a + fraction * (b - a) for a, b in zip(vertices[i - 1], vertices[i]))
                 path.append((*terminal, cut_z))
