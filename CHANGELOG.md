@@ -6,6 +6,39 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+16.12.2026
+
+Milling, Excellon cut method:
+- added: each Excellon tool of the Milling plugin has a Cut Method: Contour (cuts the perimeter), Pocket (clears the whole interior) or Helical (cuts the perimeter and descends continuously); Overlap is used by Pocket and the new Advance (depth for each turn) by Helical; Connect is no longer used by the Excellon milling
+- added: Preferences > Plugins > Milling Plugin > Excellon Milling: Cut Method and Advance for new tools; the Expansion point limit (the largest estimated number of path points of a job) is now 2000000, and a job above it stops with a message that tells how to lower it
+- added: the Tcl cncjob command takes -method (contour, pocket or helical) and -advance (depth of each turn, in the project units) for an Excellon; without -method, -overlap or -connect select pocket and -advance selects helical, so old scripts give the same job as before; -overlap or -connect together with -advance is an error
+- added: Pocket clears a round hole with a spiral and a slot with a capsule shaped sweep, so the cut covers the whole interior; Helical descends along the perimeter in turns of the Advance depth and ends on a vertex of the hole outline
+- added: a cutter that is too large for the Contour, Pocket or Helical cut of a hole or slot is rejected with a message that names the tool, and a job whose estimated number of path points is above the limit is stopped before it is built; the stop also works while a job is cancelled
+- updated: the Milling plugin options for Excellon are named "+ Levelling" and "+ Exclusions" and are aligned with the Cut Method section; the Cut Method fields follow the Target, Level and Method that are selected
+- fixed: a deferred CNC job keeps the Cut Method strategy that was submitted for each Excellon tool
+- fixed: Basic mode ignores the Depth per Pass value when Multi-Depth is off
+- fixed: large holes are round: the number of circle steps comes from the radius of the cut path, not of the bit
+- fixed: Contour, Pocket and Helical cut in the same direction (clockwise), also for slots
+- fixed: the descent of a helical cut is no faster than the Z feed allows; a shallow turn keeps the XY feed
+- fixed: Basic mode of the Milling plugin sets only the Contour method and keeps Multi-Depth and Depth per Pass as they are set
+- fixed: a saved tool without a cut method is Pocket only when it is an old milling record; a tool added in the Excellon Editor or by Tcl gets the method of the Preferences
+- fixed: the custom offset of an inch job is converted as a length
+- fixed: the path preview of a helical cut is one path for each hole or slot, not one for each move
+
+Helical milling in G-code:
+- added: helical milling works with 29 preprocessors (a coordinated X Y Z move); the laser, plotter (hpgl), Check_points and solder paste preprocessors refuse it with a message
+
+Preprocessors:
+- fixed: Roland MDX-20 and MDX-540 drill jobs drilled every hole at the position of the first hole; each hole is now drilled at its own position. Generate the G-code of the Roland drill jobs again
+- fixed: the preview of Roland MDX-20, MDX-540 and ISEL_ICP_CNC G-code reads the device units correctly (Roland drills show at the holes, ICP files show their moves)
+- fixed: NCCAD9 wrote a feed 36 times too high: its F word is 0.1 mm/s, so F is the feed in mm/min divided by 6 (the old code multiplied by 6); the feed is the same for inch jobs. Generate the G-code of NCCAD9 jobs again, the old files are not safe to run
+- fixed: NCCAD9 writes F at the end of every move and never alone in a line; a change of units keeps the F words as they are; the files have CR LF line endings on every system
+- fixed: Fanuc writes the spindle speed as a whole number (S10000, not S10000.0)
+- fixed: Toolchange_Manual moves to the surface at the Z feed of the tool
+
+G-code line endings:
+- fixed: "Force Windows style line-ending" also works for the save from the Source Editor tab of a CNCJob (not for imported G-code) and for the Solder Paste plugin
+
 15.12.2026
 
 Teardrops plugin:
