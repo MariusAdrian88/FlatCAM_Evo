@@ -2950,7 +2950,9 @@ def test_cut_method_visibility_matrix(target, advanced, method, expected):
     assert cut_method_shown(milling) == expected
 
 def test_inactive_cut_method_settings_survive_method_and_mode_changes():
-    exc = make_object('E')
+    from functools import partial
+
+    exc = make_object('E', tools_mill_milling_dia=0.5, tools_mill_milling_type='drills')
     milling = plugin({'E': exc, 'G': make_object('G')})
     switch_target(milling, 'exc', 'E')
     set_level(milling, True)
@@ -2961,22 +2963,24 @@ def test_inactive_cut_method_settings_survive_method_and_mode_changes():
     ui.mpass_cb.set_value(True)
     ui.cut_method_combo.set_value('helical')
     commit_entry(milling, ui.advance_entry, 0.25)
-    ui.cut_method_combo.set_value('contour')
-    assert cut_method_shown(milling) == CONTOUR_VISIBLE
-
-    # Advanced -> Basic -> Advanced shows and hides the fields without writing or losing the settings
-    set_level(milling, False)
-    assert cut_method_shown(milling) == set()
-    assert ui.cut_method_combo.get_value() == 'contour'
-    assert ui.overlap_entry.get_value() == 35.0
-    assert ui.advance_entry.get_value() == 0.25
-    assert ui.mpass_cb.get_value() is True
-
-    set_level(milling, True)
-    assert cut_method_shown(milling) == CONTOUR_VISIBLE
-    data = exc.tools[1]['data']
-    assert (data['tools_mill_milling_method'], data['tools_mill_milling_overlap'],
-            data['tools_mill_milling_advance'], data['tools_mill_multidepth']) == ('contour', 35.0, 0.25, True)
+    exc.tools[1].update(tooldia=2., drills=[Point(0, 0)], slots=[])
+    milling.paint_excellon_cncjpb = partial(milling.paint_excellon_cncjpb, use_thread=False, plot=False)
+    for method, visible in [('helical', HELICAL_VISIBLE), ('pocket', POCKET_VISIBLE)]:
+        ui.cut_method_combo.set_value(method)
+        set_level(milling, False)
+        assert cut_method_shown(milling) == set()
+        milling.on_generate_cnc_from_exc()
+        tool = milling.jobs[-1].tools[1]
+        assert tool['data']['tools_mill_milling_method'] == 'contour'
+        assert not tool['data']['tools_mill_multidepth']
+        assert tool['solid_geometry'][0].is_ring
+        assert not re.search(r'X.* Y.* Z-', tool['gcode'])
+        set_level(milling, True)
+        assert cut_method_shown(milling) == visible
+        assert ui.cut_method_combo.get_value() == method
+        data = exc.tools[1]['data']
+        assert (data['tools_mill_milling_method'], data['tools_mill_milling_overlap'],
+                data['tools_mill_milling_advance'], data['tools_mill_multidepth']) == (method, 35.0, 0.25, True)
 
     ui.cut_method_combo.set_value('pocket')
     assert cut_method_shown(milling) == POCKET_VISIBLE

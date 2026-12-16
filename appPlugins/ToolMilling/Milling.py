@@ -3039,6 +3039,9 @@ class ToolMilling(Geometry, AppTool):
                             tooluid: deepcopy_keep_geometry(tooluid_value)
                         })
 
+            if not self.ui.level.isChecked():
+                for tool in self.sel_tools.values():
+                    tool['data'].update(tools_mill_milling_method='contour', tools_mill_multidepth=False)
             self.paint_excellon_cncjpb()
         else:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Failed. No tool selected in the tool table ..."))
