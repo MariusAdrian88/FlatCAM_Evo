@@ -1022,6 +1022,11 @@ class ToolMilling(Geometry, AppTool):
         for widget in (ui.endmove_xy_label, ui.endxy_entry, ui.exclusion_cb,
                        ui.opt_algorithm_label, ui.opt_algorithm_combo):
             widget.setVisible(bool(advanced))
+        # the Exclusions frame follows its checkbox in Advanced; Beginner hides both
+        if advanced:
+            ui.ois_exclusion_exc.on_cb_change()
+        else:
+            ui.exclusion_frame.setVisible(False)
         # the search time is for the OR-Tools algorithms only
         ortools = bool(advanced) and ui.opt_algorithm_combo.get_value() in ('M', 'B')
         ui.opt_time_label.setVisible(ortools)

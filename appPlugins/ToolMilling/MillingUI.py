@@ -1238,6 +1238,9 @@ class MillingUI:
         h_lay_1.addWidget(self.delete_sel_area_button)
 
         self.ois_exclusion_exc = OptionalHideInputSection(self.exclusion_cb, [self.exclusion_frame])
+        # Beginner hides the checkbox, so it hides the frame too, whatever the checkbox state does
+        self.exclusion_cb.stateChanged.connect(
+            lambda _state: self.exclusion_frame.setVisible(False) if not self.level.isChecked() else None)
         # -------------------------- EXCLUSION AREAS END -------------------------------------------------------------
         # ------------------------------------------------------------------------------------------------------------
 
