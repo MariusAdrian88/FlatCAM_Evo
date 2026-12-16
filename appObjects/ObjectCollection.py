@@ -248,6 +248,13 @@ class ProjectItemDelegate(QtWidgets.QStyledItemDelegate):
         super().__init__(view)
         self.view = view
 
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        obj = index.internalPointer().obj if index.isValid() else None
+        if obj is not None:
+            model = self.view.model()
+            option.icon = model.eye_icons[obj.kind][0 if model.eye_shown(obj) else 1]
+
     def paint(self, painter, option, index):
         rect = self.view.swatch_rect(index, option.rect)
         if rect is None:
@@ -853,7 +860,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         elif role == Qt.ItemDataRole.DecorationRole:
             obj = index.internalPointer().obj
             if obj is not None:
-                return self.eye_icons[obj.kind][0 if self.eye_shown(obj) else 1]
+                return self.icons[obj.kind]
             icon = index.internalPointer().icon
             if icon:
                 return icon

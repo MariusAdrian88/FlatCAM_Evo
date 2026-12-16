@@ -6,6 +6,11 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+17.12.2026
+
+Object selectors:
+- fixed: Isolation, Film and other object selectors now show the object category icon. The visibility eye appears only in the Project tab
+
 16.12.2026
 
 Text editors and PDF viewer, Print Preview:
