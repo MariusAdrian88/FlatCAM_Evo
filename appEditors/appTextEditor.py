@@ -351,15 +351,22 @@ class AppTextEditor(QtWidgets.QWidget):
         self.callback = callback
 
     def handlePrint(self):
-        dialog = QtPrintSupport.QPrintDialog()
+        from appEditors.text_editor.page_setup import create_printer
+
+        printer = create_printer(getattr(self.app, 'app_units', 'MM'))
+        dialog = QtPrintSupport.QPrintDialog(printer, self.window())
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            # (the print() of the code editor highlights the lines never shown before it prints)
-            self.code_editor.print(dialog.printer())
+            self.render_preview(printer)
+
+    def render_preview(self, printer):
+        from appEditors.text_editor.printing import print_editor
+
+        print_editor(self.code_editor, printer)
 
     def handlePreview(self):
-        dialog = QtPrintSupport.QPrintPreviewDialog()
-        dialog.paintRequested.connect(self.code_editor.print)
-        dialog.exec()
+        from appEditors.text_editor.live_preview import show_preview
+
+        show_preview(self.app, self)
 
     def handleTextChanged(self):
         # enable = not self.ui.code_editor.document().isEmpty()

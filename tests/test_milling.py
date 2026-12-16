@@ -1136,7 +1136,9 @@ def test_excellon_contour_handles_equal_oversized_and_empty_features():
         tool([Point(0, 0)], [((2, 0), (3, 0))], dia=1.0, mill=1.0), 1.0, 32)
     assert [r['compensated_radius'] for r in equal] == [0.0, 0.0]
     for method in ('contour', 'pocket', 'helical'):
-        assert [paths(r, method) for r in equal] == [[], []]
+        assert not paths(equal[0], method)
+        line, = paths(equal[1], method)
+        assert list(line.coords) == [(2, 0), (3, 0)]
     with pytest.raises(ValueError):
         MillingGen.mill_feature_paths(equal[0], 'spiral')
 

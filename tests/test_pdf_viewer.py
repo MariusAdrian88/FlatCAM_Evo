@@ -94,7 +94,7 @@ def test_ctrl_wheel_zooms_from_fit_and_keeps_toolbar_synchronized(viewer_app, ap
         fitted_percent = tab.zoom.value()
         QtWidgets.QApplication.sendEvent(viewport, wheel)
         assert tab.view.zoomMode() == QtPdfWidgets.QPdfView.ZoomMode.Custom
-        assert tab.view.zoomFactor() * 100 == pytest.approx(min(1000, fitted_percent * 1.1), abs=0.01)
+        assert tab.view.zoomFactor() * 100 == pytest.approx(min(5000, fitted_percent * 1.1), abs=0.01)
         assert tab.zoom.value() == pytest.approx(tab.view.zoomFactor() * 100, abs=0.01)
         assert tab.zoom_slider.value() == round(tab.zoom.value())
     QtTest.QTest.keyClick(tab.view, QtCore.Qt.Key.Key_0, QtCore.Qt.KeyboardModifier.ControlModifier)
@@ -103,6 +103,10 @@ def test_ctrl_wheel_zooms_from_fit_and_keeps_toolbar_synchronized(viewer_app, ap
     QtTest.QTest.keyClick(tab.view, QtCore.Qt.Key.Key_Minus, QtCore.Qt.KeyboardModifier.ControlModifier)
     assert tab.view.zoomFactor() == pytest.approx(1 / 1.1)
     assert tab.zoom.value() == pytest.approx(100 / 1.1, abs=0.01)
+    tab.zoom.setValue(4900)
+    QtWidgets.QApplication.sendEvent(viewport, wheel)
+    assert tab.zoom.value() == tab.zoom_slider.value() == 5000
+    assert tab.view.zoomFactor() == 50
     viewer_app.ui.plot_tab_area.closeTab(0)
 
 
@@ -313,6 +317,115 @@ def test_save_cancel_and_failure_leave_retained_pdf_retryable(viewer_app, tmp_pa
     assert tab.data == pdf_bytes()
     assert tab.document.pageCount() == 1
     viewer_app.ui.plot_tab_area.closeTab(0)
+
+
+def test_preview_follows_pdf_and_text_tabs(viewer_app, application):
+    from appPlugins.ToolPDFViewer.PDFViewer import PDFViewer
+    from appEditors.appTextEditor import AppTextEditor
+
+    viewer_app.defaults = SimpleNamespace()
+    viewer_app.options = {'global_theme': 'default'}
+    viewer_app.regFK = SimpleNamespace(myKeywords=[])
+    area = viewer_app.ui.plot_tab_area
+    editor = AppTextEditor(app=viewer_app, plain_text=True)
+    area.addTab(editor, 'Editor')
+    viewer = PDFViewer(viewer_app)
+    pdf = viewer.open_bytes(pdf_bytes(), 'board.pdf')
+    area.show()
+    pdf.preview_button.click()
+    application.processEvents()
+    preview = area.currentWidget()
+    assert preview.preview.pageCount() == pdf.document.pageCount()
+    editor.buttonPreview.click()
+    application.processEvents()
+    assert area.currentWidget() is preview
+    editor.code_editor.setPlainText('line\n' * 400)
+    QtTest.QTest.qWait(600)
+    assert preview.preview.pageCount() > pdf.document.pageCount()
+    other = QtWidgets.QWidget()
+    area.addTab(other, 'Other')
+    area.setCurrentWidget(other)
+    application.processEvents()
+    assert preview.preview.pageCount() > pdf.document.pageCount()
+    area.setCurrentWidget(pdf)
+    assert preview.preview.pageCount() == pdf.document.pageCount()
+    area.setCurrentWidget(other)
+    application.processEvents()
+    assert preview.preview.pageCount() == pdf.document.pageCount()
+    area.closeTab(area.indexOf(other))
+    application.processEvents()
+    area.setCurrentWidget(preview)
+    area.closeTab(area.indexOf(pdf))
+    application.processEvents()
+    assert preview.preview.pageCount() > 1
+    area.closeTab(area.indexOf(preview))
+    application.processEvents()
+    area.closeTab(0)
+
+
+def test_print_preview_zoom_wheel_and_keys_keep_scroll_and_sync_ui(viewer_app, application):
+    from appEditors.appTextEditor import AppTextEditor
+
+    viewer_app.defaults = SimpleNamespace()
+    viewer_app.options = {'global_theme': 'default'}
+    viewer_app.regFK = SimpleNamespace(myKeywords=[])
+    area = viewer_app.ui.plot_tab_area
+    editor = AppTextEditor(app=viewer_app, plain_text=True)
+    editor.code_editor.setPlainText('line\n' * 400)
+    area.addTab(editor, 'Editor')
+    area.show()
+    editor.buttonPreview.click()
+    application.processEvents()
+    preview = area.currentWidget()
+    view = preview.preview.findChild(QtWidgets.QGraphicsView)
+    viewport = view.viewport()
+    preview.zoom.setValue(200)
+    application.processEvents()
+    bar = view.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    before_scroll = bar.value()
+    position = QtCore.QPointF(viewport.rect().center())
+
+    def wheel(delta, modifiers):
+        return QtGui.QWheelEvent(
+            position, QtCore.QPointF(viewport.mapToGlobal(position.toPoint())),
+            QtCore.QPoint(), QtCore.QPoint(0, delta), QtCore.Qt.MouseButton.NoButton,
+            modifiers, QtCore.Qt.ScrollPhase.NoScrollPhase, False)
+
+    QtWidgets.QApplication.sendEvent(viewport, wheel(-120, QtCore.Qt.KeyboardModifier.NoModifier))
+    application.processEvents()
+    assert preview.preview.zoomFactor() == pytest.approx(2)
+    assert bar.value() != before_scroll
+    event = wheel(120, QtCore.Qt.KeyboardModifier.ControlModifier)
+    QtWidgets.QApplication.sendEvent(viewport, event)
+    application.processEvents()
+    assert event.isAccepted()
+    assert preview.preview.zoomFactor() == pytest.approx(2 * 1.1)
+    assert preview.zoom.value() == pytest.approx(preview.preview.zoomFactor() * 100, abs=0.01)
+    assert not preview.width_action.isChecked() and not preview.page_action.isChecked()
+    QtWidgets.QApplication.sendEvent(viewport, wheel(-120, QtCore.Qt.KeyboardModifier.ControlModifier))
+    application.processEvents()
+    assert preview.preview.zoomFactor() == pytest.approx(2)
+    assert preview.zoom.value() == pytest.approx(200, abs=0.01)
+    view.setFocus()
+    QtTest.QTest.keyClick(view, QtCore.Qt.Key.Key_Equal, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert preview.preview.zoomFactor() == pytest.approx(2 * 1.1)
+    assert preview.zoom.value() == pytest.approx(preview.preview.zoomFactor() * 100, abs=0.01)
+    QtTest.QTest.keyClick(view, QtCore.Qt.Key.Key_Plus, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert preview.preview.zoomFactor() == pytest.approx(2 * 1.1 ** 2)
+    assert preview.zoom.value() == pytest.approx(preview.preview.zoomFactor() * 100, abs=0.01)
+    QtTest.QTest.keyClick(view, QtCore.Qt.Key.Key_Minus, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert preview.preview.zoomFactor() == pytest.approx(2 * 1.1)
+    assert preview.zoom.value() == pytest.approx(preview.preview.zoomFactor() * 100, abs=0.01)
+    area.setCurrentWidget(editor)
+    application.processEvents()
+    editor.code_editor.setFocus()
+    zoom = preview.preview.zoomFactor()
+    QtTest.QTest.keyClick(editor.code_editor, QtCore.Qt.Key.Key_Equal, QtCore.Qt.KeyboardModifier.ControlModifier)
+    assert preview.preview.zoomFactor() == pytest.approx(zoom)
+    area.closeTab(area.indexOf(preview))
+    application.processEvents()
+    area.closeTab(0)
 
 
 def test_print_to_pdf_keeps_physical_page_size_and_reports_cancel(viewer_app, tmp_path):

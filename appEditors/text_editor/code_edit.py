@@ -411,8 +411,10 @@ class CodeEdit(FCPlainTextAreaExtended):
                 self.highlighter.editor = self
                 self.highlighting_shown = False
         # every line is printed, the folded ones too
+        from appEditors.text_editor.printing import print_document
+
         with self.fold.all_visible():
-            super().print(printer)
+            print_document(self.document(), printer)
 
     # ------------------------------------------------------------------------------------------------------------
     # load

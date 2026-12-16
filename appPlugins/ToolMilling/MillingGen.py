@@ -7,6 +7,7 @@ from shapely import LineString, Point, box
 
 # Diameter tolerance in mm: a bit up to this much larger than the hole still fits.
 DIA_TOLERANCE = 0.0001
+SLOT_DIA_TOLERANCE_MM = 0.01
 # "Almost zero" ring radius in mm used when the bit has the hole's size.
 ALMOST_ZERO = 0.0000001
 # Paint margins below this collapse: the bit fills the whole feature.
@@ -154,17 +155,30 @@ def excellon_feature_records(tool, mill_dia=None, circle_steps=64):
     return drill_records or slot_records
 
 
+def _slot_centerline(record):
+    """Allow nominal-size cutters on slots rounded down during unit conversion."""
+    width = record['feature_dia']
+    return (record['kind'] == 'slot' and record['offset'] == 0
+            and width - ALMOST_ZERO <= record['mill_dia'] <= width + SLOT_DIA_TOLERANCE_MM
+            and record['start'].distance(record['end']) > ALMOST_ZERO)
+
+
 def excellon_point_estimate(record, data, seg_x, seg_y):
     """Conservative feature size, including a finishing turn and any levelling splits."""
     from camlib import circle_quad_segs
 
     radius = record['compensated_radius']
     mill = record['mill_dia']
-    if mill >= record['feature_dia'] - ALMOST_ZERO or radius <= ALMOST_ZERO:
+    method = excellon_method(data)
+    centerline = _slot_centerline(record)
+    if not centerline and (mill >= record['feature_dia'] - ALMOST_ZERO or radius <= ALMOST_ZERO):
         return 0
     length = record['start'].distance(record['end']) if record['kind'] == 'slot' else 0
-    edges = 4 * circle_quad_segs(record['circle_steps']) + (2 if length else 0)
-    method = excellon_method(data)
+    if centerline:
+        radius = 0.0
+        edges = 1
+    else:
+        edges = 4 * circle_quad_segs(record['circle_steps']) + (2 if length else 0)
     depth = abs(float(data['tools_mill_cutz']))
     turns = passes = 1
     if method == 'helical':
@@ -175,7 +189,7 @@ def excellon_point_estimate(record, data, seg_x, seg_y):
     else:
         if data['tools_mill_multidepth']:
             passes = math.ceil(depth / float(data['tools_mill_depthperpass']))
-        if method == 'pocket':
+        if method == 'pocket' and not centerline:
             step = mill * (1 - data['tools_mill_milling_overlap'] / 100)
             if step <= ALMOST_ZERO:
                 return 0
@@ -375,7 +389,9 @@ def mill_feature_paths(record, method, *, overlap=0.0, check_abort=None):
     """
     if method not in ('contour', 'helical', 'pocket'):
         raise ValueError("Unknown milling method '%s'" % str(method))
-    if record['mill_dia'] >= record['feature_dia'] - ALMOST_ZERO:
+    if _slot_centerline(record):
+        paths = [LineString([record['start'], record['end']])]
+    elif record['mill_dia'] >= record['feature_dia'] - ALMOST_ZERO:
         paths = []
     elif method in ('contour', 'helical'):
         paths = _excellon_perimeter_paths(record)
@@ -393,7 +409,7 @@ def helical_feature_path(paths, cut_z, advance, check_abort=None):
     if len(paths) != 1 or not math.isfinite(cut_z) or not math.isfinite(advance) or cut_z >= 0 or advance <= 0:
         return []
     perimeter, = paths
-    if perimeter.is_empty or not perimeter.is_closed:
+    if perimeter.is_empty:
         return []
 
     vertices = [perimeter.coords[0]]
@@ -409,7 +425,7 @@ def helical_feature_path(paths, cut_z, advance, check_abort=None):
     if not length:
         return []
 
-    # Even a shallow cut descends over one complete orbit. Snap decimal whole turns
+    # Even a shallow cut descends over one complete orbit or slot traversal. Snap decimal whole turns
     # (e.g. 0.3 / 0.1) to avoid a microscopic extra segment at the seam.
     advance = min(advance, -cut_z)
     turns = -cut_z / advance
@@ -418,10 +434,26 @@ def helical_feature_path(paths, cut_z, advance, check_abort=None):
     if abs(turns - round(turns)) <= math.ulp(turns):
         turns = round(turns)
     last_turn = math.ceil(turns) - 1
+    path = [(*vertices[0], 0.0)]
+    if not perimeter.is_closed:
+        # A collapsed slot advances once per traversal. Spread the last partial
+        # drop over the whole line, then traverse it once more at full depth.
+        for turn in range(last_turn + 2):
+            start_z = path[-1][2]
+            end_z = cut_z if turn >= last_turn else -advance * (turn + 1)
+            reverse = turn % 2
+            indices = range(len(vertices) - 2, -1, -1) if reverse else range(1, len(vertices))
+            for i in indices:
+                if check_abort and len(path) % 1024 == 0:
+                    check_abort()
+                distance = length - distances[i] if reverse else distances[i]
+                z = end_z if distance == length else start_z + (end_z - start_z) * (distance / length)
+                path.append((*vertices[i], z))
+        return path
+
     terminal_distance = (turns - last_turn) * length
     # A split at a perimeter vertex must not become a microscopic segment from the unit rounding of the distances.
     snap = length * 1e-12
-    path = [(*vertices[0], 0.0)]
     for turn in range(last_turn + 1):
         for i in range(1, len(vertices)):
             if check_abort and len(path) % 1024 == 0:

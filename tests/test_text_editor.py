@@ -44,6 +44,29 @@ def make_editor():
     return AppTextEditor(app=app, plain_text=True)
 
 
+def test_print_uses_page_margins_without_extra_document_padding(tmp_path):
+    from PyQt6 import QtCore, QtGui, QtPdf, QtPrintSupport
+
+    editor = make_editor()
+    editor.code_editor.setPlainText('Hello\n' * 200)
+    printer = QtPrintSupport.QPrinter()
+    printer.setOutputFileName(str(tmp_path / 'editor.pdf'))
+    printer.setPageSize(QtGui.QPageSize(QtGui.QPageSize.PageSizeId.A4))
+    printer.setPageMargins(QtCore.QMarginsF(9, 14, 18, 24), QtGui.QPageLayout.Unit.Millimeter)
+    editor.render_preview(printer)
+    pdf = QtPdf.QPdfDocument(None)
+    pdf.load(printer.outputFileName())
+    assert pdf.pageCount() > 1
+    for page in (0, 1):
+        image = pdf.render(page, QtCore.QSize(840, 1188))
+        # Four pixels per millimetre. Check the first line and the page number.
+        for left, top, width, height in ((9, 14, 20, 10), (182, 263, 10, 10)):
+            assert any(image.pixelColor(x, y).alpha() and image.pixelColor(x, y).lightness() < 200
+                       for x in range(left * 4, (left + width) * 4)
+                       for y in range(top * 4, (top + height) * 4))
+    pdf.close()
+
+
 class TestGotoLine(unittest.TestCase):
     """Go to Line (Ctrl+G, MainGUI.goto_text_line) goes to the line with that number in the number bar."""
 

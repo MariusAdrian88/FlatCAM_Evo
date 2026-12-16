@@ -59,8 +59,9 @@ def page_layout(document, printer, page, mode):
     points = document.pagePointSize(page)
     layout = QtGui.QPageLayout(printer.pageLayout())
     layout.setMode(QtGui.QPageLayout.Mode.StandardMode)
-    layout.setOrientation(QtGui.QPageLayout.Orientation.Landscape if points.width() > points.height() else
-                          QtGui.QPageLayout.Orientation.Portrait)
+    if not getattr(printer, 'page_orientation_selected', False):
+        layout.setOrientation(QtGui.QPageLayout.Orientation.Landscape if points.width() > points.height() else
+                              QtGui.QPageLayout.Orientation.Portrait)
     dpi = printer.resolution()
     printable = QtCore.QRectF(layout.paintRectPixels(dpi))
     target, clipped = print_target(points, dpi, QtCore.QRectF(layout.fullRectPixels(dpi)), printable, mode)
@@ -154,11 +155,14 @@ class PDFViewer(QtCore.QObject):
         if not self.on_gui_thread('open_bytes', (data, display_name, owner)):
             return None
         try:
-            tab = PDFViewerUI(data, display_name, owner)
+            tab = PDFViewerUI(data, display_name, owner, resource_location=self.app.resource_location)
         except (ValueError, RuntimeError) as error:
             self.app.inform.emit('[ERROR_NOTCL] %s' % error)
             return None
         self.tabs.append(tab)
+        tab.viewer = self
+        tab.preview_button.clicked.connect(lambda: self.show_preview(tab))
+        tab.print_button.clicked.connect(lambda: self.print_document(tab))
         area = self.app.ui.plot_tab_area
         area.addTab(tab, self.tab_label(display_name))
         area.setCurrentWidget(tab)
@@ -260,14 +264,33 @@ class PDFViewer(QtCore.QObject):
         self.app.inform.emit('[success] %s: %s' % (_('PDF saved'), filename))
         return True
 
+    def show_preview(self, tab):
+        from appEditors.text_editor.live_preview import show_preview
+
+        show_preview(self.app, tab)
+
+    def render_preview(self, tab, printer):
+        layout = printer.pageLayout()
+        try:
+            print_pages(tab.document, printer, getattr(tab, 'print_mode', 'actual'), range(tab.document.pageCount()))
+        except (ValueError, OSError, RuntimeError) as error:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % error)
+        finally:
+            printer.setFullPage(False)
+            printer.setPageLayout(layout)
+
     def print_document(self, tab):
+        from appEditors.text_editor.page_setup import restore_page
+
         choices = [_('Actual Size (100%)'), _('Fit to Page')]
         choice, accepted = QtWidgets.QInputDialog.getItem(
-            tab, _('Print PDF'), _('Print scale'), choices, 0, False)
+            tab, _('Print PDF'), _('Print scale'), choices, int(getattr(tab, 'print_mode', '') == 'fit'), False)
         if not accepted:
             return False
         mode = 'actual' if choice == choices[0] else 'fit'
         printer = QtPrintSupport.QPrinter(QtPrintSupport.QPrinter.PrinterMode.HighResolution)
+        restore_page(printer, getattr(self.app, 'app_units', 'MM'))
+        orientation = printer.pageLayout().orientation()
         dialog = QtPrintSupport.QPrintDialog(printer, tab)
         dialog.setWindowTitle(_('Print PDF') + ' - ' + tab.display_name)
         dialog.setMinMax(1, tab.document.pageCount())
@@ -275,6 +298,10 @@ class PDFViewer(QtCore.QObject):
         dialog.setOption(QtPrintSupport.QAbstractPrintDialog.PrintDialogOption.PrintCurrentPage, True)
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return False
+        if printer.pageLayout().orientation() != orientation:
+            printer.page_orientation_selected = True
+        tab.print_mode = mode
+        tab.content_changed.emit()
         pages = selected_pages(tab.document.pageCount(), printer.pageRanges())
         if printer.printRange() == QtPrintSupport.QPrinter.PrintRange.CurrentPage:
             pages = [tab.page.value() - 1]

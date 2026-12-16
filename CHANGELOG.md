@@ -8,14 +8,45 @@ CHANGELOG for FlatCAM Evo
 
 16.12.2026
 
+Text editors and PDF viewer, Print Preview:
+- added: a single Print Preview tab follows the last selected editor or PDF viewer. Switching to the plot or another unrelated tab keeps that document in view. The preview refreshes half a second after editing stops
+- added: toolbar icons for Fit Width, Fit Page, Page Setup and Print. Zoom with Ctrl and the mouse wheel, Ctrl+Plus, Ctrl+= or Ctrl+Minus. On macOS use Command instead of Ctrl
+- changed: Page Setup uses the application units and remembers paper size, orientation and margins between sessions. Switching between millimetres and inches preserves the physical margins
+- fixed: editor output uses the selected margins without extra padding, keeps text readable on white paper in the dark theme and respects the selected page range and reverse order
+- fixed: PDF preview and printing respect the orientation chosen in Page Setup
+
+PDF viewer:
+- added: Print Preview and Print buttons on the right of the toolbar. Fit Page, Fit Width, Print Preview and Print use 64x64 PNG icons in black for the light theme and #9aa0a6 for the dark theme
+- changed: maximum zoom increased from 1000% to 5000%. Above 1000% the viewer renders only the visible part of the page to limit memory use
+
 Background tasks and Tcl:
 - fixed: a task submitted while its worker was starting could be lost
 - fixed: open_project no longer occupies a worker while waiting for the project to load, so it also works with a single worker
 - fixed: if open_project times out before the restore starts, the late result can no longer replace the current project; once the restore starts, the command waits for it to finish
-- changed: a timeout of 0 means no time limit; failures of background commands that finish after a Tcl timeout are now reported
-- added: the log identifies failed tasks and records a stack trace for tasks running longer than 60 seconds
+- changed: the Tcl -timeout option and the saved background timeout use milliseconds; 0 means no time limit. An explicit -timeout outside the range 0 to 2147483647 is rejected
+- fixed: if the saved background timeout is invalid, startup and Tcl commands, including open_project, log a warning and use 600000 milliseconds (10 minutes). A valid -timeout supplied with the command takes precedence over the saved value
+- fixed: a background command that failed after Tcl had stopped waiting for it could leave no indication of the failure. FlatCAM now reports the error once and logs the original traceback, even if the command has already returned a timeout
+
+Worker management and thread priorities:
+- changed: appWorkerStack.py now contains both the workers and the queue that assigns work to them. The separate appWorker.py module was removed. Existing calls through app.worker_task still submit tasks without having to wait for a result
+- added: app.workers.submit() accepts a task from the GUI thread or a background thread and returns a TaskHandle for that particular task. The GUI thread assigns queued tasks to idle workers
+- added: TaskHandle.done() checks whether the task has finished, wait() waits for completion with an optional time limit, result() returns the value or raises the original exception, and exception() gives access to the failure
+- changed: when the GUI thread waits for a task, it continues to process Qt events. Other threads can wait for the same task without running a Qt event loop. Reaching the wait limit does not by itself stop the task
+- changed: worker threads now run at NormalPriority instead of LowPriority. The GUI thread runs at HighPriority so that it has scheduling priority over background work. This is separate from the high, normal and low priorities of tasks in the queue
+
+Plot canvas, VisPy:
+- fixed: if a process failed while preparing a batch of shapes for display, the shapes could be left with empty drawing buffers and never appear on the canvas. FlatCAM now logs the failure and rebuilds the buffers in the calling process for the shapes in that batch that are still present
+- added: if rebuilding the batch locally also fails, the log identifies that second failure separately from the original process error
+
+Error reporting and debugging:
+- updated: about 200 error handlers across the editors, plugins, file import and export, project handling, object operations and Tcl commands now log the Python traceback along with the error message. The log shows where the exception originated and how the operation reached that point
+- updated: when a background task fails, the error message includes the exception type and, when available, the name of the task. The worker records the traceback before notifying the GUI so that the failure is logged even if FlatCAM is closing
+- added: the debug log records the worker name, task name and elapsed time when a task takes more than 2 seconds. Every 10 seconds FlatCAM checks for tasks running longer than 60 seconds and logs one warning per slow task with the worker's current call stack
+- changed: worker threads no longer try to attach the PyCharm or PyDev debugger automatically. To use breakpoints in background tasks, install pydevd and set FLATCAM_PYDEVD=1 before starting FlatCAM. Each worker attempts to attach once
 
 Milling, Excellon cut method:
+- fixed: with zero offset, a cutter matching the slot width or exceeding it by up to 0.01 mm now follows the slot centreline. This accommodates slot widths rounded down during unit conversion
+- fixed: helical milling along the slot centreline descends over each full traversal, including the last partial depth step, then makes a finishing pass at full depth. This also works when a single ramp reaches the requested depth
 - added: each Excellon tool of the Milling plugin has a Cut Method: Contour (cuts the perimeter), Pocket (clears the whole interior) or Helical (cuts the perimeter and descends continuously); Overlap is used by Pocket and the new Advance (depth for each turn) by Helical; Connect is no longer used by the Excellon milling
 - added: Preferences > Plugins > Milling Plugin > Excellon Milling: Cut Method and Advance for new tools; the Expansion point limit (the largest estimated number of path points of a job) is now 2000000, and a job above it stops with a message that tells how to lower it
 - added: the Tcl cncjob command takes -method (contour, pocket or helical) and -advance (depth of each turn, in the project units) for an Excellon; without -method, -overlap or -connect select pocket and -advance selects helical, so old scripts give the same job as before; -overlap or -connect together with -advance is an error

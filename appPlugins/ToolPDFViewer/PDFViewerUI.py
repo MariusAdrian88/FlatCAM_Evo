@@ -1,6 +1,6 @@
 """One PDF document and its navigation controls, owned by a plot-area tab."""
 
-from PyQt6 import QtCore, QtWidgets, QtPdf, QtPdfWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets, QtPdf, QtPdfWidgets
 
 import gettext
 import appTranslation as fcTranslate
@@ -46,7 +46,7 @@ class PDFView(QtPdfWidgets.QPdfView):
         self.update_zoom()
 
     def zoom_by(self, factor):
-        zoom = max(0.05, min(10, self.displayed_zoom() * factor))
+        zoom = max(0.05, min(50, self.displayed_zoom() * factor))
         self.setZoomMode(self.ZoomMode.Custom)
         self.setZoomFactor(zoom)
 
@@ -56,6 +56,29 @@ class PDFView(QtPdfWidgets.QPdfView):
         margins = self.documentMargins()
         x = (max(self.viewport().width(), width + margins.left() + margins.right()) - width) / 2
         return QtCore.QPointF(x, margins.top())
+
+    def paintEvent(self, event):
+        # A full A4 raster at 5000% would require several GB. Render only
+        # the visible part at high zoom, keeping Qt's scrolling and navigation.
+        document = self.document()
+        if (self.zoomMode() != self.ZoomMode.Custom or self.zoomFactor() <= 10
+                or not document or not document.pageCount()):
+            return super().paintEvent(event)
+        page = self.pageNavigator().currentPage()
+        dpi = QtWidgets.QApplication.primaryScreen().logicalDotsPerInch()
+        size = (document.pagePointSize(page) * (dpi / 72 * self.zoomFactor())).toSize()
+        origin = self.page_offset(self.zoomFactor()).toPoint()
+        origin -= QtCore.QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+        visible = self.viewport().rect().intersected(QtCore.QRect(origin, size))
+        painter = QtGui.QPainter(self.viewport())
+        painter.fillRect(event.rect(), self.palette().dark())
+        if not visible.isEmpty():
+            options = QtPdf.QPdfDocumentRenderOptions()
+            options.setScaledSize(size)
+            options.setScaledClipRect(visible.translated(-origin).adjusted(0, 0, 1, 1))
+            painter.fillRect(visible, QtCore.Qt.GlobalColor.white)
+            painter.drawImage(visible.topLeft(), document.render(page, visible.size(), options))
+        painter.end()
 
     def wheelEvent(self, event):
         if event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier:
@@ -130,7 +153,9 @@ class PDFView(QtPdfWidgets.QPdfView):
 
 
 class PDFViewerUI(QtWidgets.QWidget):
-    def __init__(self, data, display_name, owner=None):
+    content_changed = QtCore.pyqtSignal()
+
+    def __init__(self, data, display_name, owner=None, resource_location='assets/resources'):
         super().__init__(None)
         self.setObjectName('pdf_viewer_tab')
         self.owner = owner
@@ -155,7 +180,7 @@ class PDFViewerUI(QtWidgets.QWidget):
         self.fit_page = QtWidgets.QPushButton(_('Fit page'), self)
         self.fit_width = QtWidgets.QPushButton(_('Fit width'), self)
         self.zoom = QtWidgets.QDoubleSpinBox(self)
-        self.zoom.setRange(5, 1000)
+        self.zoom.setRange(5, 5000)
         self.zoom.setValue(100)
         self.zoom.setSuffix('%')
         self.zoom.setAccessibleName(_('Zoom'))
@@ -163,7 +188,7 @@ class PDFViewerUI(QtWidgets.QWidget):
             '<p>Set the zoom percentage or use these PDF navigation controls.</p>'
             '<table cellspacing="4">'
             '<tr><th>Control / gesture</th><th>Action</th></tr>'
-            '<tr><td>Zoom entry / slider</td><td>Set zoom (5–1000%)</td></tr>'
+            '<tr><td>Zoom entry / slider</td><td>Set zoom (5–5000%)</td></tr>'
             '<tr><td>Ctrl+wheel</td><td>Zoom at pointer</td></tr>'
             '<tr><td>Wheel</td><td>Scroll</td></tr>'
             '<tr><td>Right or middle drag</td><td>Pan</td></tr>'
@@ -173,7 +198,7 @@ class PDFViewerUI(QtWidgets.QWidget):
             '<tr><td>Right-click</td><td>Save / Print menu</td></tr>'
             '</table>'))
         self.zoom_slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal, self)
-        self.zoom_slider.setRange(5, 1000)
+        self.zoom_slider.setRange(5, 5000)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setAccessibleName(_('Zoom'))
         self.zoom_slider.setMinimumWidth(100)
@@ -181,6 +206,15 @@ class PDFViewerUI(QtWidgets.QWidget):
         for widget in (self.fit_page, self.fit_width, self.zoom_slider, self.zoom):
             controls.addWidget(widget)
         controls.addStretch()
+        self.preview_button = QtWidgets.QPushButton(_('Print Preview'), self)
+        self.print_button = QtWidgets.QPushButton(_('Print'), self)
+        for button, icon in ((self.fit_page, 'pdf_fit_page64.png'),
+                             (self.fit_width, 'pdf_fit_width64.png'),
+                             (self.preview_button, 'pdf_print_preview64.png'),
+                             (self.print_button, 'pdf_print64.png')):
+            button.setIcon(QtGui.QIcon(resource_location + '/' + icon))
+        controls.addWidget(self.preview_button)
+        controls.addWidget(self.print_button)
         self.view = PDFView(self)
         layout.addWidget(self.view)
         self.view.setPageMode(QtPdfWidgets.QPdfView.PageMode.SinglePage)
@@ -226,6 +260,13 @@ class PDFViewerUI(QtWidgets.QWidget):
         if previous_document is not None:
             previous_document.close()
             previous_document.deleteLater()
+            self.content_changed.emit()
+
+    def render_preview(self, printer):
+        self.viewer.render_preview(self, printer)
+
+    def handlePrint(self):
+        self.viewer.print_document(self)
 
     def go_to_page(self, page):
         self.view.pageNavigator().jump(page - 1, QtCore.QPointF())

@@ -5176,8 +5176,10 @@ class CNCjob(Geometry):
                 attrs = self._helical_attrs()
                 x0, y0 = points[0][:2]
                 flat = {self._helical_move_text(attrs, x0, y0, z) for z in (self.z_cut, 0.0)}
-                if not any(self._helical_move_text(attrs, x0, y0, z) not in flat
-                           for x, y, z in points if self.z_cut < z < 0):
+                # A single slot ramp followed by its finishing pass has no intermediate Z.
+                single_ramp = not geo.is_closed and len(points) == 3 and len(flat) == 2
+                if not single_ramp and not any(self._helical_move_text(attrs, x0, y0, z) not in flat
+                                               for x, y, z in points if self.z_cut < z < 0):
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                         "Increase the coordinate precision to represent the helical descent."))
                     return 'fail'
