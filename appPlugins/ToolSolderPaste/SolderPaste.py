@@ -28,6 +28,7 @@ from appPlugins.ToolSolderPaste.SolderPasteUI import SolderUI
 from appPlugins.ToolSolderPaste.SolderPasteGen import pad_geometry, cnc_tools, gcode_header
 
 from camlib import app_option, grace
+from appObjects.CNCJobObject import gcode_file_options
 from appEditors.appTextEditor import AppTextEditor
 
 from io import StringIO
@@ -1217,9 +1218,9 @@ class SolderPaste(AppTool):
         # ## Write
         if filename is not None:
             try:
-                with open(filename, 'w') as f:
-                    for line in lines:
-                        f.write(line)
+                open_kwargs, text = gcode_file_options(obj, ''.join(lines), obj.pp_solderpaste_name)
+                with open(filename, 'w', **open_kwargs) as f:
+                    f.write(text)
             except FileNotFoundError:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _("No such file or directory"))
                 return

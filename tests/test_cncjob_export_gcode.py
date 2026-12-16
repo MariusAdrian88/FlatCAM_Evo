@@ -16,7 +16,7 @@ import camlib
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from appGUI.ObjectUI import CNCObjectUI
-from appObjects.CNCJobObject import CNCJobObject
+from appObjects.CNCJobObject import CNCJobObject, gcode_file_options
 from hashlib import sha256
 from shapely import LinearRing, LineString
 from shapely.ops import substring
@@ -84,6 +84,25 @@ def _job(kind, ppname):
 
 def _export(job):
     return CNCJobObject.export_gcode(job, to_file=True).getvalue()
+
+@pytest.mark.parametrize('ppname, platform, newline', [
+    ('NCCAD9', 'linux', {'newline': '\r\n'}), ('NCCAD9', 'win32', {}), ('default', 'linux', {})])
+def test_nccad9_file_gets_crlf_with_the_option_off(tmp_path, ppname, platform, newline):
+    job = _job('Geometry', ppname)
+    job.app.inform = Mock()
+    text = 'G1 X1\r\nG1 X2\nM2\n'
+    path = str(tmp_path / 'job.nc')
+    with patch('appObjects.CNCJobObject.sys.platform', platform):
+        # the open() option: this machine is Windows, whose text mode adds CR by itself, so only the option can fail
+        options, out_text = gcode_file_options(job, text)
+        assert CNCJobObject._save_gcode_file(job, path, text) is None
+    assert options == newline
+    assert out_text == (text.replace('\r\n', '\n') if ppname == 'NCCAD9' else text)
+    with open(path, 'rb') as f:
+        data = f.read()
+    # the patched 'win32' case writes through the text mode of the real machine: only Windows adds the CR by itself
+    if ppname == 'NCCAD9' and (platform != 'win32' or os.linesep == '\r\n'):
+        assert data == b'G1 X1\r\nG1 X2\r\nM2\r\n'
 
 @pytest.mark.parametrize('ppname', ['default', 'Roland_MDX_20'])
 def test_export_reads_the_stored_tool_program_not_the_generator_buffer(ppname):
@@ -1702,3 +1721,40 @@ def test_program_scan_does_not_make_an_undo_change(tmp_path):
     job.gcode_flow_blocked('transform')  # fills the program scan cache
     after = object_state(job)
     assert states_equal(before, after) is True
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# posts that write device text or their own feeds: the reader and the milling G-code of the Cut Method jobs
+# ---------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize('field, name, line, expected', [
+    ('pp_geometry_name', 'Roland_MDX_20', 'Z400,800,-40;', (10.0, 20.0, -1.0)),
+    ('pp_excellon_name', 'Roland_MDX_540', 'Z400,800,-40;', (4.0, 8.0, -0.4)),
+    ('pp_excellon_name', 'ISEL_ICP_CNC', 'MOVEABS X750 Y0 Z-250', (0.75, 0.0, -0.25))])
+def test_the_reader_takes_the_device_units_of_a_post_that_is_only_named(field, name, line, expected):
+    job = gcode_job('default')
+    job.app.preprocessors[name] = PREPROCESSORS[name]
+    job.units = 'MM'
+    setattr(job, field, name)
+    command = job.codes_split(line)
+    assert (command['X'], command['Y'], command['Z']) == pytest.approx(expected)
+
+def test_nccad9_milling_job_gives_each_move_its_feed_and_toolchange_manual_each_tool_its_z_feed():
+    # NCCAD9 wants F at the end of a moving order, never in a line of its own
+    job = gcode_job('NCCAD9')
+    job.units = 'MM'
+    __, text = multi_geo_gcode(TWO_LINES, 'NCCAD9', job=job, data=dict(
+        tools_mill_multidepth=True, tools_mill_depthperpass=0.02, tools_mill_cutz=-0.05,
+        tools_mill_feedrate=600.0, tools_mill_feedrate_z=300.0))
+    moves = [line for line in text.splitlines() if re.match(r'G0?[01]\b', line)]
+    assert moves and not any(re.fullmatch(r'G0?[01]\s+F[\d.]+', line) for line in moves)
+    assert all(re.search(r'\bF\d', line) for line in moves if line.startswith('G01'))
+    assert 'G01 X10.0000 Y0.0000 F100.0' in moves and 'G01 Z-0.0200 F50.0' in moves
+    # the Z feeds of two tools are the ones of their own tool
+    for uid, ring_feed in ((1, 111.0), (2, 66.5)):
+        job = gcode_job('Toolchange_Manual')
+        tools = milling_tools(TWO_LINES, tools_mill_ppname_g='Toolchange_Manual', tools_mill_feedrate_z=ring_feed,
+                              tools_mill_toolchange=True, tools_mill_z_toolchange=15.0)
+        tools[uid] = tools.pop(1)
+        text = job.geometry_tool_gcode_gen(uid, tools, (0, 0), (0, 0), 0.005, is_first=uid == 1, is_last=uid == 2,
+                                           toolchange=True)[0]
+        assert 'G01 Z0 F%.2f' % ring_feed in text.splitlines()

@@ -381,5 +381,50 @@ class TestSaveUnderMachineProfile(unittest.TestCase):
         self.assertEqual((saved, asked), (self.TEXT, 0))
 
 
+class TestSaveLineEndingsOfAJob(unittest.TestCase):
+    """The Source Editor of a CNCJob writes the line endings of the job; any other editor writes as it did."""
+
+    def test_job_file_options_reach_the_open_call(self):
+        import builtins
+        import tempfile
+        from unittest.mock import patch
+        from appObjects.CNCJobObject import gcode_file_options
+        real_open = builtins.open
+        # (editor of a job, option, preprocessor) -> the newline option of open() on Linux and macOS
+        cases = [(True, False, 'default', None), (True, True, 'default', '\r\n'), (True, False, 'NCCAD9', '\r\n'),
+                 (False, True, 'default', None)]
+        for is_job, option, pp, expected in cases:
+            with self.subTest(job=is_job, option=option, pp=pp), tempfile.TemporaryDirectory() as folder:
+                job = SimpleNamespace(
+                    app=SimpleNamespace(preprocessors={'default': SimpleNamespace(windows_line_endings=False),
+                                                       'NCCAD9': SimpleNamespace(windows_line_endings=True)}),
+                    text_pp_name=pp, obj_options={}, tools={},
+                    _app_option=lambda key, fallback=None, option=option: option)
+                app = SimpleNamespace(options={'global_theme': 'default'}, defaults=Mock(),
+                                      resource_location='assets/resources', regFK=SimpleNamespace(myKeywords=[]),
+                                      app_units='MM', data_path='', inform=Mock(), file_saved=Mock(),
+                                      file_opened=Mock(), log=Mock())
+                editor = AppTextEditor(app=app, plain_text=True, language='gcode')
+                editor.code_editor.setPlainText('G21\nG90\nM2\n')
+                if is_job:
+                    editor.file_options = lambda text: gcode_file_options(job, text)
+                target = os.path.join(folder, 'out.nc')
+                opened = []
+
+                def spy(path, mode='r', *args, **kwargs):
+                    if path == target:
+                        opened.append(kwargs)
+                    return real_open(path, mode, *args, **kwargs)
+
+                with patch('appEditors.appTextEditor.FCFileSaveDialog.get_saved_filename', return_value=(target, '')), \
+                        patch('appObjects.CNCJobObject.sys.platform', 'linux'), \
+                        patch('builtins.open', spy):
+                    editor.handleSaveGCode(name='code')
+                self.assertEqual([k.get('newline') for k in opened], [expected])
+                with open(target, 'rb') as f:
+                    data = f.read()
+                self.assertNotIn(b'\r\r\n', data)
+
+
 if __name__ == '__main__':
     unittest.main()

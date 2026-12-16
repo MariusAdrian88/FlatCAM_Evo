@@ -80,6 +80,20 @@ def _ask_uncorrected_source(job):
     job.obj_options['uncorrected_source'] = answer == QtWidgets.QMessageBox.StandardButton.Yes
 
 
+def gcode_file_options(job, text, pp_name=None):
+    """
+    How to write a generated G-code file: the open() options and the text. CR LF is forced (on Linux and macOS, where
+    the text mode writes LF) when the option cncjob_line_ending is on or the preprocessor of the job needs it. The text
+    then has no CR LF of its own, so a line never ends with CR CR LF. "pp_name" names the preprocessor when the job
+    does not (a solder paste job: pp_solderpaste_name).
+    """
+    pp = job.app.preprocessors.get(pp_name or text_preprocessor_name(job))
+    if not (job._app_option('cncjob_line_ending') or (pp is not None and pp.windows_line_endings)):
+        return {}, text
+    text = text.replace('\r\n', '\n')
+    return ({} if sys.platform == 'win32' else {'newline': '\r\n'}), text
+
+
 def _warn_missing_preprocessor(job):
     """A saved job names a preprocessor that is not installed: tell which one, the default one is used."""
     names = [job.text_pp_name]
@@ -1448,14 +1462,11 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         :param text:        the G-code text
         :return:            'fail' when the file is not written (the message is shown), else None
         """
-        force_windows_line_endings = self._app_option('cncjob_line_ending')
         if getattr(self, 'gcode_imported', False):
             # the text of the file as it is: no translation of the line endings, the encoding of the file
             file_options = {'newline': '', 'encoding': getattr(self, 'gcode_encoding', 'utf-8'), 'errors': 'replace'}
-        elif force_windows_line_endings and sys.platform != 'win32':
-            file_options = {'newline': '\r\n'}
         else:
-            file_options = {}
+            file_options, text = gcode_file_options(self, text)
 
         temp_filename = filename + '.tmp'
         try:

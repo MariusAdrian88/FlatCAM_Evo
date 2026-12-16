@@ -88,7 +88,8 @@ def save_paste_gcode(tmp_path, **options):
     app.version, app.version_date, app.data_path = 'test', 'test', str(tmp_path)
     app.file_opened, app.file_saved = Mock(), Mock()
     obj = SimpleNamespace(special_group='solder_paste_tool', obj_options={'type': 'Geometry'}, units='MM',
-                          pp_solderpaste_name='Paste_1', tools={1: {'gcode': 'G90\nG0 Z2\nG0 X1 Y1\nG1 X10 Y1 F100\n'}})
+                          pp_solderpaste_name='Paste_1', tools={1: {'gcode': 'G90\nG0 Z2\nG0 X1 Y1\nG1 X10 Y1 F100\n'}},
+                          app=app, text_pp_name=None, _app_option=lambda key, fallback=None: app.options.get(key, fallback))
     app.collection = SimpleNamespace(get_by_name=lambda name: obj)
     app.get_last_save_folder = lambda: str(tmp_path)
     plugin = SimpleNamespace(app=app, ui=SimpleNamespace(cnc_obj_combo=SimpleNamespace(currentText=lambda: 'paste')))
@@ -107,6 +108,27 @@ class SolderPasteSaveTests(unittest.TestCase):
         self.assertTrue(text.endswith('G90\nG0 Z2\nG0 X1 Y1\nG1 X10 Y1 F100\n'))
         self.assertIn('(Name: paste)\n(Type: G-code from Geometry for Solder Paste dispenser)\n(Units: MM)\n', text)
         app.file_saved.emit.assert_called_once()
+
+    def test_save_line_ending_option_reaches_the_open_call(self):
+        import builtins
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        real_open = builtins.open
+        for option, expected in ((False, None), (True, '\r\n')):
+            opened = []
+
+            def spy(path, mode='r', *args, **kwargs):
+                if mode == 'w' and str(path).endswith('paste.nc'):
+                    opened.append(kwargs)
+                return real_open(path, mode, *args, **kwargs)
+
+            with self.subTest(option=option), tempfile.TemporaryDirectory() as folder:
+                with patch('appObjects.CNCJobObject.sys.platform', 'linux'), patch('builtins.open', spy):
+                    save_paste_gcode(Path(folder), cncjob_line_ending=option)
+                self.assertEqual([k.get('newline') for k in opened], [expected])
+                with real_open(Path(folder) / 'paste.nc', 'rb') as f:
+                    self.assertNotIn(b'\r\r\n', f.read())
 
     def test_save_outside_the_bed_of_the_machine_profile_writes_no_file(self):
         import tempfile

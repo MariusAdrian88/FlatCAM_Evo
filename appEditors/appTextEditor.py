@@ -231,6 +231,7 @@ class AppTextEditor(QtWidgets.QWidget):
         self.code_editor.textChanged.connect(self.handleTextChanged)
         self.file_filter = None     # filter of the Open and Save dialogs; None: the G-code files
         self.save_handler = None    # called by the Save button instead of handleSaveGCode()
+        self.file_options = None    # text -> (open() options, text) of the plain file save; None: open(filename, 'w')
         self.open_handler = None    # called with the chosen path by handleOpen() instead of loading it as text
         self.buttonOpen.clicked.connect(self.on_open_clicked)
         self.buttonSave.clicked.connect(self.on_save_clicked)
@@ -552,7 +553,10 @@ class AppTextEditor(QtWidgets.QWidget):
                         story,
                     )
                 else:
-                    with open(filename, 'w') as f:
+                    open_kwargs = {}
+                    if self.file_options is not None:
+                        open_kwargs, my_gcode = self.file_options(my_gcode)
+                    with open(filename, 'w', **open_kwargs) as f:
                         f.write(my_gcode)
                 self.buttonSave.setStyleSheet("")
                 self.buttonSave.setIcon(QtGui.QIcon(self.app.resource_location + '/save_as.png'))

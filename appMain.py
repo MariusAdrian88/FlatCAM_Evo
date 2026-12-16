@@ -115,6 +115,7 @@ from appObjects.ObjectCollection import (
     ScriptObject,
     DocumentObject,
 )
+from appObjects.CNCJobObject import gcode_file_options
 from appHandlers.appProjects import ProjectManager
 from appGUI.ProjectSelector import ProjectSelector
 from appObjects.AppObject import AppObject
@@ -4379,6 +4380,9 @@ class App(QtCore.QObject):
         self.source_editor_tab = AppTextEditor(
             app=self, plain_text=True,
             language={'gerber': 'gerber', 'excellon': 'excellon', 'cncjob': 'gcode'}.get(obj.kind))
+        if obj.kind == 'cncjob' and not obj.gcode_imported:
+            # the save writes the line endings of the job; imported G-code keeps the plain save of the editor text
+            self.source_editor_tab.file_options = lambda text, job=obj: gcode_file_options(job, text)
 
         # add the tab if it was closed
         self.ui.plot_tab_area.addTab(self.source_editor_tab, '%s' % _("Source Editor"))
