@@ -1230,6 +1230,35 @@ def test_excellon_equal_or_oversized_cutters_fail_the_job_for_every_method():
             assert str(size) in messages(app)
 
 
+@pytest.mark.parametrize('method, drop', [
+    ('pocket', ('tools_mill_milling_method', 'tools_mill_multidepth')),
+    ('contour', ('tools_mill_cutz',)),
+    ('helical', ('tools_mill_milling_advance',)),
+])
+def test_excellon_preflight_uses_resolved_job_settings(method, drop):
+    outputs = []
+    for deferred in (False, True):
+        app, __, jobs, result = excellon_paint(
+            sizes=(2.,), use_thread=deferred, settings=dict(tools_mill_milling_method=method), drop=drop)
+        if deferred:
+            assert not jobs
+            task = app.worker_task.emit.call_args.args[0]
+            task['fcn'](*task['params'])
+        assert result is None and len(jobs) == 1, messages(app)
+        tool = jobs[0].tools[1]
+        assert tool['data']['tools_mill_milling_method'] == method
+        outputs.append(tool['gcode'])
+    assert outputs[0] == outputs[1]
+
+
+def test_excellon_preflight_rejects_missing_cut_depth():
+    for deferred in (False, True):
+        app, __, jobs, result = excellon_paint(
+            sizes=(2.,), use_thread=deferred, settings=dict(tools_mill_milling_method='contour', tools_mill_cutz=None))
+        assert result == 'fail' and not jobs
+        assert '[ERROR_NOTCL]' in messages(app)
+
+
 @pytest.mark.parametrize('method, advance, overlap, seg_x, limit', [
     ('helical', .01, 0, 0, 1000),
     ('helical', .25, 0, 0, 150),  # two 16-edge holes, four descending turns plus finishing

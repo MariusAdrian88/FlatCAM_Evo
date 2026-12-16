@@ -225,6 +225,10 @@ def tool_setting_problems(data, generation=False, excellon=False):
         problems.append(('error', ('tools_mill_tooldia', 'tools_mill_milling_dia'),
                          _("The tool diameter must be above zero.")))
     if excellon:
+        if laser and data.get('tools_mill_cutz') is None:
+            cutz = 0.0
+        if generation and (cutz is None or not math.isfinite(cutz)):
+            problems.append(('error', ('tools_mill_cutz',), _("Cut Z must be a finite number.")))
         method = MillingGen.excellon_method(data)
         if method not in ('contour', 'pocket', 'helical'):
             problems.append(('error', ('tools_mill_milling_method',),
@@ -3108,8 +3112,12 @@ class ToolMilling(Geometry, AppTool):
             total = 0
             factor = 25.4 if inch_job else 1.
             for uid, tool in working_tools.items():
-                data = tool['data']
-                mill = data['tools_mill_milling_dia']
+                # Depth and Advance share job units; only feature dimensions and spacing are metric.
+                data = job_context['tools_dict'][uid]['data']
+                if data.get('tools_mill_cutz') is None:
+                    # Only laser jobs allow no Cut Z; the CNC loader uses zero and a single pass.
+                    data = dict(data, tools_mill_cutz=0.0, tools_mill_multidepth=False)
+                mill = tool['data']['tools_mill_milling_dia']
                 steps = object_circle_steps(self.app.options, 'geometry', mill / 2, 'MM')
                 for record in MillingGen.excellon_feature_records(tool, mill, steps):
                     if self.app.abort_flag:
