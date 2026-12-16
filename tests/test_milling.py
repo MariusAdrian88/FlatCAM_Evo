@@ -3145,9 +3145,10 @@ def test_new_excellon_target_starts_with_contour_selected():
 
 
 @pytest.mark.parametrize('levelling, exclusions', [(False, False), (True, False), (False, True), (True, True)])
-def test_levelling_and_exclusion_sections_follow_their_checkboxes(levelling, exclusions):
-    milling = plugin({'G': make_object('G')})
-    select(milling, 'G')
+@pytest.mark.parametrize('target, name', [('geo', 'G'), ('exc', 'E')])
+def test_levelling_and_exclusion_sections_follow_their_checkboxes(target, name, levelling, exclusions):
+    milling = plugin({name: make_object(name)})
+    switch_target(milling, target, name)
     set_level(milling, True)
     ui = milling.ui
     ui.allow_level_cb.set_value(levelling)
