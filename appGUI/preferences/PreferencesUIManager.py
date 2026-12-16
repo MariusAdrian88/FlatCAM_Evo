@@ -519,6 +519,7 @@ class PreferencesUIManager(QtCore.QObject):
             "tools_mill_milling_type": self.ui.plugin_pref_form.tools_mill_group.milling_type_radio,
             "tools_mill_milling_dia": self.ui.plugin_pref_form.tools_mill_group.mill_dia_entry,
             "tools_mill_milling_overlap": self.ui.plugin_pref_form.tools_mill_group.overlap_entry,
+            "tools_mill_expansion_point_limit": self.ui.plugin_pref_form.tools_mill_group.expansion_point_limit_entry,
 
             # Autolevelling Tool
             "tools_al_avoid_exc_holes_size": self.ui.plugin_eng_pref_form.tools_level_group.avoid_exc_holes_size_entry,

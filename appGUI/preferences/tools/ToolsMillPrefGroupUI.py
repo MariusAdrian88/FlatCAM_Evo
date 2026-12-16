@@ -662,6 +662,19 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         excellon_mill_grid.addWidget(self.ovlabel, 6, 0)
         excellon_mill_grid.addWidget(self.overlap_entry, 6, 1)
 
+        self.expansion_point_limit_label = FCLabel('%s:' % _('Expansion point limit'))
+        self.expansion_point_limit_label.setToolTip(
+            _("Maximum estimated path points in an Excellon milling job.\n"
+              "Higher limits require more memory for paths, G-code and preview.")
+        )
+        self.expansion_point_limit_entry = FCSpinner()
+        self.expansion_point_limit_entry.set_range(1, 2147483647)
+        self.expansion_point_limit_entry.set_step(10000)
+        self.expansion_point_limit_entry.setObjectName('mill_expansion_point_limit')
+
+        excellon_mill_grid.addWidget(self.expansion_point_limit_label, 7, 0)
+        excellon_mill_grid.addWidget(self.expansion_point_limit_entry, 7, 1)
+
         GLay.set_common_column_size([param_grid, adv_grid, area_grid, polish_grid, excellon_mill_grid], 0)
 
         self.layout.addStretch()

@@ -1265,16 +1265,32 @@ def test_excellon_preflight_rejects_missing_cut_depth():
     ('helical', .5, 0, .01, 1000),
     ('pocket', 0, 99, 0, 1000),
 ])
-def test_excellon_rejects_excessive_path_expansion(monkeypatch, method, advance, overlap, seg_x, limit):
-    from appPlugins.ToolMilling import MillingGen
-
-    monkeypatch.setattr(MillingGen, 'EXCELLON_POINT_LIMIT', limit, raising=False)
+def test_excellon_rejects_excessive_path_expansion(method, advance, overlap, seg_x, limit):
     app, __, jobs, result = excellon_paint(
-        sizes=(2.,), options=dict(geometry_seg_x=seg_x),
+        sizes=(2.,), options=dict(geometry_seg_x=seg_x, tools_mill_expansion_point_limit=limit),
         settings=dict(tools_mill_milling_method=method, tools_mill_milling_advance=advance,
                       tools_mill_milling_overlap=overlap))
     assert result == 'fail' and not jobs
     assert '[ERROR_NOTCL]' in messages(app) and str(limit) in messages(app)
+
+
+def test_excellon_raised_expansion_limit_allows_a_job_rejected_by_default():
+    settings = dict(tools_mill_milling_method='helical', tools_mill_milling_advance=.0001)
+    app, __, jobs, result = excellon_paint(sizes=(2.,), settings=settings)
+    assert result == 'fail' and not jobs
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.,), settings=settings, options=dict(tools_mill_expansion_point_limit=400000))
+    assert result is None and len(jobs) == 1, messages(app)
+
+
+def test_excellon_invalid_expansion_limit_falls_back_to_the_default():
+    from appPlugins.ToolMilling import MillingGen
+
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.,), options=dict(tools_mill_expansion_point_limit='bad'),
+        settings=dict(tools_mill_milling_method='helical', tools_mill_milling_advance=.0001))
+    assert result == 'fail' and not jobs
+    assert str(MillingGen.EXCELLON_POINT_LIMIT) in messages(app)
 
 
 def test_excellon_helical_partial_segment_and_finishing_turn():

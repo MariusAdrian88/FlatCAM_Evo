@@ -373,6 +373,7 @@ UNIT_KINDS: dict[str, str] = {
     'tools_mill_feedrate_rapid': 'feedrate',
     'tools_mill_feedrate_z': 'feedrate',
     'tools_mill_job_type': 'none',
+    'tools_mill_expansion_point_limit': 'none',
     'tools_mill_laser_on': 'none',
     'tools_mill_milling_advance': 'length',
     'tools_mill_milling_dia': 'length',

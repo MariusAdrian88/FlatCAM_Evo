@@ -692,6 +692,7 @@ class AppDefaults:
         "tools_mill_milling_advance": 0.3,          # in project units
         "tools_mill_milling_dia": 0.1,
         "tools_mill_milling_overlap": 10,   # in percentage
+        "tools_mill_expansion_point_limit": 200000,
         # kept for old projects and stored tool data; it no longer affects the Excellon milling
         "tools_mill_milling_connect": True,
 

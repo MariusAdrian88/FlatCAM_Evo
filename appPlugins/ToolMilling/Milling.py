@@ -3110,6 +3110,13 @@ class ToolMilling(Geometry, AppTool):
             if inch_job:
                 working_tools = {uid: self._metric_excellon_tool(tool) for uid, tool in source_tools.items()}
             total = 0
+            try:
+                point_limit = float(self.app.options.get(
+                    'tools_mill_expansion_point_limit', MillingGen.EXCELLON_POINT_LIMIT))
+            except (TypeError, ValueError, OverflowError):
+                point_limit = MillingGen.EXCELLON_POINT_LIMIT
+            if not math.isfinite(point_limit) or point_limit <= 0:
+                point_limit = MillingGen.EXCELLON_POINT_LIMIT
             factor = 25.4 if inch_job else 1.
             for uid, tool in working_tools.items():
                 # Depth and Advance share job units; only feature dimensions and spacing are metric.
@@ -3125,11 +3132,11 @@ class ToolMilling(Geometry, AppTool):
                     estimate = MillingGen.excellon_point_estimate(
                         record, data, job_context['seg_x'] * factor, job_context['seg_y'] * factor)
                     total += estimate
-                    if total > MillingGen.EXCELLON_POINT_LIMIT:
+                    if total > point_limit:
                         self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                             "Tool %s: estimated %s points for this feature, %s in the job (limit %s). "
                             "Increase Advance or levelling spacing, reduce Overlap or select fewer features."
-                        ) % (uid, estimate, total, MillingGen.EXCELLON_POINT_LIMIT))
+                        ) % (uid, estimate, total, point_limit))
                         return 'fail'
             for uid, source in working_tools.items():
                 if inch_job:
