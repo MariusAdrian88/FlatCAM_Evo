@@ -41,6 +41,16 @@ Preprocessors:
 G-code line endings:
 - fixed: "Force Windows style line-ending" also works for the save from the Source Editor tab of a CNCJob (not for imported G-code) and for the Solder Paste plugin
 
+Altium import:
+- fixed: a region with a hole that Altium saves as a keyhole (a zero-width cut from the outline into the hole) no longer stops the import with "Invalid region topology"; the region keeps its hole
+- fixed: the special string .Layer_Name shows the name of the layer; .Legend (the drill table) is not drawn and gives one warning
+- fixed: AD26 texts that carry the border flag no longer stop the import; plain text is placed at its margin or offset like in the Altium Gerbers
+- added: texts and dimensions in the Altium Sans Serif stroke font are drawn with the real glyphs (Hershey Simplex), lowercase included, with the letter spacing measured on the Altium Gerbers; a character without a glyph is skipped with one warning
+- fixed: dimension text in a stroke font stays at its saved position; only TrueType dimension text is centred on the dimension line
+- fixed: a dimension whose text format has a unit shows the unit (80.00mm)
+- fixed: dimension arrows have the Altium size (ARROWSIZE long, ARROWSIZE/3 wide on each side)
+- fixed: TrueType text has the Altium height (the Windows cell height of the font); Consolas text was 17 % too large
+
 15.12.2026
 
 Teardrops plugin:

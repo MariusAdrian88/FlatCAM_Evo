@@ -19,7 +19,7 @@ from appObjects.ExcellonObject import ExcellonObject
 from appObjects.GerberObject import GerberObject
 from appParsers.ParseExcellon import Excellon
 from appParsers.ParseGerber import Gerber
-from appParsers.ParsePcbDoc import PcbDocParser
+from appParsers.ParsePcbDoc import PcbDocParser, _win_cell_height
 from defaults import AppDefaults
 
 
@@ -194,6 +194,7 @@ class TestPcbDocParser(unittest.TestCase):
 
     def test_regions_cutouts_and_planes(self):
         self.check_regions_preserve_holes_and_nested_islands_for_export()
+        self.check_keyhole_region_keeps_its_hole_and_bowtie_is_refused()
         self.check_cutout_removes_board_and_copper_not_keepout_tracks()
         self.check_negative_plane_is_bounded_and_not_positive_artwork()
         self.check_plane_clearance_and_connected_pad_relief()
@@ -227,6 +228,16 @@ class TestPcbDocParser(unittest.TestCase):
         self.assertAlmostEqual(exported.area, 57)
         self.assertTrue(exported.contains(Point(3.5, 3.5)))
         self.assertFalse(exported.contains(Point(5, 5)))
+
+    def check_keyhole_region_keeps_its_hole_and_bowtie_is_refused(self):
+        # Altium saves a hole as a zero-width cut from the shell into the hole (W5500-EVB-Pico2 board)
+        keyhole = [(0, 0), (6, 0), (6, 6), (0, 6), (0, 3), (0.9, 3), (0.9, 5.1), (5.1, 5.1), (5.1, 0.9),
+                   (0.9, 0.9), (0.9, 3), (0, 3)]
+        geo = unary_union(self.parser({'Regions6': region(keyhole)}).layers[1]['solid_geometry'])
+        self.assertAlmostEqual(geo.area, 36 - 4.2 ** 2)
+        self.assertFalse(geo.contains(Point(3, 3)))
+        with self.assertRaisesRegex(ValueError, 'Invalid region topology'):
+            self.parser({'Regions6': region([(0, 0), (4, 4), (4, 0), (0, 4)])})
 
     def check_cutout_removes_board_and_copper_not_keepout_tracks(self):
         hole = list(box(4, 4, 6, 6).exterior.coords)
@@ -398,6 +409,24 @@ class TestPcbDocParser(unittest.TestCase):
         parser = self.parser({'Dimensions6': b'\x01\0' + properties(dim)})
         self.assertIn(57, parser.layers)
         self.assertGreater(len(parser.layers[57]['follow_geometry']), 2)
+        # a Sans Serif stroke alphabet has its own glyphs (no warning), a Serif one gets the default glyphs and 1 warning
+        dim.update({'USETTFONTS': 'FALSE', 'FONT': 'SANSSERIF'})
+        parser = self.parser({'Dimensions6': b'\x01\0' + properties(dim)})
+        self.assertGreater(len(parser.layers[57]['follow_geometry']), 2)
+        self.assertEqual(sum('SANSSERIF' in w for w in parser.warnings), 0)
+        follows = parser.layers[57]['follow_geometry']
+        # a stroke text stays at its saved position (the baseline at TEXT1Y, not centred on the line at -2 mm), and the
+        # arrows are as long as ARROWSIZE and a third of it wide on each side (W5500-EVB-Pico2 and CircuitMaker Gerbers)
+        self.assertAlmostEqual(min(line.bounds[1] for line in follows), -3.0, places=6)
+        self.assertTrue(any(abs(line.length - math.hypot(0.3, 0.1)) < 1e-6 for line in follows))
+        # a TEXTFORMAT with a unit shows the unit: "10.00mm"
+        dim['TEXTFORMAT'] = '10mil'
+        with_unit = self.parser({'Dimensions6': b'\x01\0' + properties(dim)}).layers[57]['follow_geometry']
+        self.assertGreater(len(with_unit), len(follows))
+        dim['FONT'] = 'SERIF'
+        del dim['TEXTFORMAT']
+        parser = self.parser({'Dimensions6': b'\x01\0' + properties(dim)})
+        self.assertEqual(sum('SERIF' in w for w in parser.warnings), 1)
 
     def test_blind_via_uses_stack_span_and_only_reached_mask_side(self):
         data = bytearray(203)
@@ -1342,12 +1371,46 @@ class TestAltiumRigidFlexAndFonts(unittest.TestCase):
         self.assertEqual(((cut.bounds[0] + cut.bounds[2]) / 2, (cut.bounds[1] + cut.bounds[3]) / 2),
                          pytest.approx((6, 3), abs=0.01))
 
+    def test_layer_name_special_string_and_plain_text_with_frame_flags(self):
+        def geometry(*records):
+            parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': b''.join(records)})
+            return parsed, unary_union(parsed.layers[1]['solid_geometry'])
+
+        parsed, special = geometry(text_record('.LAYER_NAME'), text_record('.Legend', position=(5, 5)))
+        self.assertTrue(special.equals(geometry(text_record('Layer 1'))[1]))
+        self.assertEqual(sum('.Legend' in w for w in parsed.warnings), 1)
+        # AD26 plain text with the border flag: no frame, the glyph ink box starts at position + margin
+        record = bytearray(text_record('HI', position=(1, 2), ad26=True))
+        record[5 + 230], record[5 + 132] = 1, 3
+        struct.pack_into('<i', record, 5 + 111, raw(0.1))
+        plain = geometry(bytes(record))[1]
+        self.assertAlmostEqual(plain.area, geometry(text_record('HI'))[1].area)
+        self.assertEqual(plain.bounds[:2], pytest.approx((1.1, 2.1), abs=1e-6))
+
     def test_stroke_alphabet_2_draws_and_a_glyph_without_shape_is_skipped_with_one_warning(self):
         for alphabet in (1, 2):
             parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': text_record(
-                'Pb~~', position=(1, 2), height=1, alphabet=alphabet)})
+                'Pb\xe9\xe9', position=(1, 2), height=1, alphabet=alphabet)})
             self.assertEqual(sum('missing' in w for w in parsed.warnings), 1)
             self.assertGreater(unary_union(parsed.layers[1]['solid_geometry']).area, 0.1)
+
+    def test_stroke_alphabet_2_draws_the_lowercase_sans_serif_glyphs_at_the_measured_size(self):
+        parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': text_record(
+            'Top Layer', position=(1, 2), height=1.524, width=0.254, alphabet=2)})
+        # The Gerber of "Top Layer" (W5500-EVB-Pico2) has its ink from -0.127 to 10.283 mm of the text position, the
+        # descenders of p and y reach 7 of the 21 height units below the baseline.
+        minx, miny, maxx, maxy = unary_union(parsed.layers[1]['solid_geometry']).bounds
+        self.assertEqual((minx, maxx), pytest.approx((1 - 0.127, 1 + 10.283), abs=0.005))
+        self.assertEqual((miny, maxy), pytest.approx((2 - 7 * 1.524 / 21 - 0.127, 2 + 1.524 + 0.127), abs=0.005))
+        self.assertEqual(parsed.warnings, [])
+        # the parentheses carry a second inner curve; the dots of i, . and : are diamonds (2 + 2 + 1 + 2 + 2 polylines)
+        parsed = PcbDocParser()._parse_streams({'Board6': board(), 'Texts6': text_record(
+            '(i.:)', position=(1, 2), height=1.524, width=0.254, alphabet=2)})
+        self.assertEqual(len(parsed.layers[1]['follow_geometry']), 9)
+        # the height of a TrueType text is the Windows cell height, the OS/2 win ascent plus win descent
+        table = struct.pack('>4sIII', b'OS/2', 0, 12 + 16, 80)
+        font = struct.pack('>IHHHH', 0x10000, 1, 0, 0, 0) + table + bytes(74) + struct.pack('>HH', 1884, 514) + bytes(2)
+        self.assertEqual(_win_cell_height(font), 2398)
 
 
 AD26_FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'altium' / 'AD26' / 'Bluetooth_Sentinel.PcbDoc'

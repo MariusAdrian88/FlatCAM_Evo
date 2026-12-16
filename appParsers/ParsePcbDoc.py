@@ -12,6 +12,7 @@ Coordinates remain Cartesian (Y up). Saved pours, not polygon definitions,
 are the authority for copper. No repour or inferred drills are performed.
 """
 
+import functools
 import io
 import math
 import re
@@ -25,10 +26,31 @@ from shapely.ops import unary_union
 
 from camlib import circle_quad_segs, gerber_circle_steps
 from appParsers.board_primitives import BoardPrimitives
+from appParsers.stroke_font_sans import CAP_HEIGHT as SANS_CAP_HEIGHT, LAYOUT as SANS_LAYOUT, \
+    SPACE_ADVANCE as SANS_SPACE_ADVANCE
 
 
 class PcbDocParseError(ValueError):
     """Malformed data or material geometry that cannot be represented safely."""
+
+
+@functools.lru_cache(maxsize=32)
+def _win_cell_height(font, index=0):
+    """usWinAscent + usWinDescent of the OS/2 table of a font (bytes or file name), or 0 when it has none."""
+    try:
+        if isinstance(font, bytes):
+            data = font
+        else:
+            with open(font, 'rb') as stream:
+                data = stream.read()
+        base = struct.unpack_from('>I', data, 12 + 4 * index)[0] if data[:4] == b'ttcf' else 0
+        for i in range(struct.unpack_from('>H', data, base + 4)[0]):
+            tag, _, offset, length = struct.unpack_from('>4sIII', data, base + 12 + 16 * i)
+            if tag == b'OS/2' and length >= 78:
+                return sum(struct.unpack_from('>HH', data, offset + 74))
+    except (OSError, struct.error):
+        pass
+    return 0
 
 
 class _Reader:
@@ -172,6 +194,7 @@ class PcbDocParser:
         self._overrides = {}
         self._stroke_extrapolated = set()
         self._stroke_missing = set()
+        self._sans_missing = set()
 
     def parse_file(self, filename):
         import olefile
@@ -525,10 +548,29 @@ class PcbDocParser:
                 holes = [PcbDocParser._without_noise(hole) for hole in holes]
                 if len(shell) >= 3 and all(len(hole) >= 3 for hole in holes):
                     geo = Polygon(shell, holes)
+            if not geo.is_empty and not geo.is_valid:
+                geo = PcbDocParser._keyhole_repair(shell, holes, geo)
         except (ValueError, TypeError) as error:
             raise PcbDocParseError('Invalid region vertices') from error
         if geo.is_empty or not geo.is_valid:
             raise PcbDocParseError('Invalid region topology (self-intersection or invalid hole)')
+        return geo
+
+    @staticmethod
+    def _keyhole_repair(shell, holes, geo):
+        """A ring that reaches its holes through zero-width cuts (Altium saves holes so) as a valid polygon.
+
+        The repair is kept only when its area is the shoelace area of the saved rings: a cut has no area,
+        but a crossed ring (figure 8) loses a lobe in buffer(0). Else the invalid polygon is returned.
+        """
+        def ring_area(ring):
+            return 0.5 * sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(ring, ring[1:] + ring[:1]))
+
+        expected = abs(ring_area(shell)) - sum(abs(ring_area(hole)) for hole in holes)
+        repaired = geo.buffer(0)
+        if isinstance(repaired, Polygon) and repaired.is_valid and \
+                abs(repaired.area - expected) <= 1e-6 * max(expected, 1.0):
+            return repaired
         return geo
 
     @staticmethod
@@ -1043,6 +1085,7 @@ class PcbDocParser:
         text = legacy[1:].decode('latin1')
         if len(data) >= 123:
             text = self._wide_strings.get(self._at(data, 'I', 115), text)
+        text = self._special_string(text, layer)
         if not text.strip():
             return
         position = self._xy(*self._at(data, 'ii', 13))
@@ -1054,15 +1097,17 @@ class PcbDocParser:
         if font_type not in (0, 1):
             raise PcbDocParseError('Unsupported barcode text on layer %d' % layer)
         if len(data) >= 252:
-            # AD26: the frame rectangle of an inverted text may carry the border flags 230/231
-            if (data[231] or data[230]) and not (data[110] and data[123]):
+            # AD26: the frame rectangle of an inverted text may carry the border flags 230/231. Plain text
+            # draws no frame, its frame sets only the justification (240/132, checked below).
+            if (data[231] or data[230]) and data[110] and not data[123]:
                 raise PcbDocParseError('Unsupported text frame/offset border geometry')
         elif len(data) >= 240 and (data[231] or (data[230] and not data[110])):
             raise PcbDocParseError('Unsupported text frame/offset border geometry')
         follows = []
         if font_type == 0:
-            # Alphabets other than 1 are drawn with the default stroke glyphs
-            geo, follows = self._stroke_geometry(text, height, self._at(data, 'i', 36) * self.UNIT)
+            # Alphabet 2 is Sans Serif; the others are drawn with the default stroke glyphs
+            geo, follows = self._stroke_geometry(text, height, self._at(data, 'i', 36) * self.UNIT,
+                                                 self._at(data, 'H', 25))
         else:
             font_name = data[46:110].decode('utf-16le').split('\0', 1)[0]
             if not font_name:
@@ -1073,6 +1118,15 @@ class PcbDocParser:
             geo = self._font_geometry(text, font_name, style, height)
         if len(data) >= 252 and data[240] and data[132] not in (3, 5):
             raise PcbDocParseError('Unsupported explicit text justification')
+        if len(data) >= 252 and data[230] and not data[110] and not geo.is_empty:
+            # AD26 plain text with a border: the glyph ink box starts at the position plus the border offset
+            # (231 set: the offset at 133, else the margin at 111). Measured on the Gerber of W5500-EVB-Pico2.
+            if data[132] != 3:
+                raise PcbDocParseError('Unsupported text frame/offset border geometry')
+            offset = self._at(data, 'i', 133 if data[231] else 111) * self.UNIT
+            minx, miny = geo.bounds[:2]
+            geo = translate(geo, xoff=offset - minx, yoff=offset - miny)
+            follows = [translate(line, xoff=offset - minx, yoff=offset - miny) for line in follows]
         if len(data) >= 123 and data[110]:
             if len(data) >= 137 and data[123]:
                 frame_width = self._at(data, 'i', 124) * self.UNIT
@@ -1108,10 +1162,49 @@ class PcbDocParser:
                                              rotation, origin=(0, 0)), xoff=position[0], yoff=position[1])
                     self._primitives.stroke(layer, solid, follow, width)
 
-    def _stroke_geometry(self, text, height, width):
-        """Render original measured/extrapolated line glyphs at the saved stroke width."""
+    def _special_string(self, text, layer):
+        """The value that Altium prints for a special string text; '' for a value made only at output time."""
+        key = text.strip().lower()
+        if key == '.layer_name':
+            return self._names.get(layer, 'Layer %d' % layer)
+        if key == '.legend':
+            # the drill table of the Drill Drawing output
+            warning = 'Altium special string .Legend (drill table) is not drawn'
+            if warning not in self.warnings:
+                self.warnings.append(warning)
+            return ''
+        return text
+
+    def _sans_geometry(self, text, height, width):
+        """Sans Serif stroke alphabet: the Hershey Simplex glyphs, cap height 21 units = the text height."""
+        unit = height / SANS_CAP_HEIGHT
+        pen = 0
+        follows = []
+        for char in text:
+            if char not in SANS_LAYOUT:
+                # No glyph: blank advance, reported once per import
+                self._sans_missing.add(char)
+                pen += SANS_SPACE_ADVANCE * unit
+                continue
+            paths, advance = SANS_LAYOUT[char]
+            follows.extend(LineString([(pen + x * unit, y * unit) for x, y in path]) for path in paths)
+            pen += advance * unit
+        if self._sans_missing:
+            prefix = 'Altium Sans Serif stroke glyphs missing, skipped: '
+            self.warnings[:] = [value for value in self.warnings if not value.startswith(prefix)]
+            self.warnings.append(prefix + repr(''.join(sorted(self._sans_missing))))
+        solid = MultiLineString(follows).buffer(width / 2, quad_segs=self._segs(width / 2))
+        return solid, follows
+
+    def _stroke_geometry(self, text, height, width, alphabet=1):
+        """
+        Render the stroke glyphs at the saved stroke width. Alphabet 2 (Sans Serif) has its own glyphs; the others
+        get the original measured/extrapolated default glyphs.
+        """
         if not all(math.isfinite(value) and value > 0 for value in (height, width)):
             raise PcbDocParseError('Invalid stroke text height or width')
+        if alphabet == 2:
+            return self._sans_geometry(text, height, width)
         cell = height / 6
         pen = 0
         follows = []
@@ -1193,8 +1286,7 @@ class PcbDocParser:
         extra = self._unit(props.get('EXTENSIONOFFSET', '10mil'))
         extension_width = self._unit(props.get('EXTENSIONLINEWIDTH', props.get('LINEWIDTH', '10mil')))
         arrow_size = self._unit(props.get('ARROWSIZE', '60mil'))
-        arrow_length = self._unit(props.get('ARROWLENGTH', '100mil'))
-        if min(gap, extra, arrow_size, arrow_length) < 0 or extension_width <= 0:
+        if min(gap, extra, arrow_size) < 0 or extension_width <= 0:
             raise PcbDocParseError('Invalid dimension annotation size')
         for index, (reference, end) in enumerate(zip(references, ends)):
             distance = math.dist(reference, end)
@@ -1209,8 +1301,10 @@ class PcbDocParser:
             if props.get('ARROWPOSITION', 'Inside') == 'Outside':
                 sign *= -1
             for side in (-1, 1):
-                tip = (end[0] + sign * arrow_length * axis[0] + side * arrow_size / 2 * normal[0],
-                       end[1] + sign * arrow_length * axis[1] + side * arrow_size / 2 * normal[1])
+                # the arrow is as long as ARROWSIZE and a third of it wide on each side (both Gerbers: the
+                # CircuitMaker X2 one and the W5500-EVB-Pico2 one); ARROWLENGTH does not size the drawn arrow
+                tip = (end[0] + sign * arrow_size * axis[0] + side * arrow_size / 3 * normal[0],
+                       end[1] + sign * arrow_size * axis[1] + side * arrow_size / 3 * normal[1])
                 arrow = LineString([end, tip])
                 solid = arrow.buffer(width / 2, quad_segs=self._segs(width / 2))
                 self._add(layer, solid, arrow)
@@ -1218,8 +1312,8 @@ class PcbDocParser:
 
     def _dimension_text(self, props, layer, length, angle, anchor, axis, normal, width, text_gap):
         """
-        Add the value text of a linear dimension. If the text touches the dimension line, the text is centred across
-        the line and the return value is the text span along the line (positions from 'anchor'), for the line gap.
+        Add the value text of a linear dimension. If the text touches the dimension line, a TrueType text is centred
+        across the line and the return value is the text span along the line (positions from 'anchor'), for the line gap.
         Else the return value is None.
         """
         units = props.get('TEXTDIMENSIONUNIT', 'Millimeters')
@@ -1230,7 +1324,16 @@ class PcbDocParser:
         precision = int(props.get('TEXTPRECISION', 2))
         if not 0 <= precision <= 12:
             raise PcbDocParseError('Invalid dimension precision')
-        text = props.get('TEXTPREFIX', '') + ('%.*f' % (precision, value)) + props.get('TEXTSUFFIX', '')
+        unit = ''
+        if not props.get('TEXTFORMAT', '10').isdigit():
+            # a TEXTFORMAT with a unit ("10mil", written by AD21) shows the unit: "80.00mm" on the Gerber of
+            # W5500-EVB-Pico2; a plain "10" (CircuitMaker, I2C, AD26) shows the bare value (CircuitMaker Gerber X2)
+            warning = 'Dimension text with the unit %s: the unit abbreviation is unverified, not drawn' % units
+            if units == 'Millimeters':
+                unit = 'mm'
+            elif warning not in self.warnings:
+                self.warnings.append(warning)
+        text = props.get('TEXTPREFIX', '') + ('%.*f' % (precision, value)) + unit + props.get('TEXTSUFFIX', '')
         text_height = self._unit(props.get('TEXTHEIGHT', '60mil'))
         text_follows = []
         if props.get('USETTFONTS', 'FALSE') == 'TRUE':
@@ -1239,10 +1342,14 @@ class PcbDocParser:
             style = 'Bold Italic' if bold and italic else 'Bold' if bold else 'Italic' if italic else 'Regular'
             geo = self._font_geometry(text, props.get('FONTNAME', 'Arial'), style, text_height)
         else:
-            if props.get('FONT', 'DEFAULT') != 'DEFAULT':
-                raise PcbDocParseError('Unsupported dimension stroke alphabet')
+            # dimensions are on non-material layers: Sans Serif has its glyphs, Serif gets the default stroke glyphs
+            alphabet = props.get('FONT', 'DEFAULT')
+            warning = 'Dimension text in the %s stroke alphabet drawn with the default stroke glyphs' % alphabet
+            if alphabet not in ('DEFAULT', 'SANSSERIF') and warning not in self.warnings:
+                self.warnings.append(warning)
             geo, text_follows = self._stroke_geometry(text, text_height,
-                                                     self._unit(props.get('TEXTLINEWIDTH', '6mil')))
+                                                     self._unit(props.get('TEXTLINEWIDTH', '6mil')),
+                                                     2 if alphabet == 'SANSSERIF' else 1)
         if props.get('TEXT1MIRROR', 'FALSE') == 'TRUE':
             geo = scale(geo, xfact=-1, yfact=1, origin=(0, 0))
             text_follows = [scale(line, xfact=-1, yfact=1, origin=(0, 0)) for line in text_follows]
@@ -1258,8 +1365,11 @@ class PcbDocParser:
             along = [x * axis[0] + y * axis[1] for x, y in points]
             across = [x * normal[0] + y * normal[1] for x, y in points]
             if min(across) - text_gap - width / 2 < 0 < max(across) + text_gap + width / 2:
-                shift = -(min(across) + max(across)) / 2
-                offset = [offset[0] + shift * normal[0], offset[1] + shift * normal[1]]
+                if props.get('USETTFONTS', 'FALSE') == 'TRUE':
+                    # TrueType text is centred across the line (CircuitMaker Gerber X2); a stroke text stays at
+                    # its saved position (Sans Serif dimensions of W5500-EVB-Pico2 on the Gerber)
+                    shift = -(min(across) + max(across)) / 2
+                    offset = [offset[0] + shift * normal[0], offset[1] + shift * normal[1]]
                 span = (min(along), max(along))
         self._add(layer, translate(geo, xoff=offset[0], yoff=offset[1]))
         for line in text_follows:
@@ -1297,9 +1407,10 @@ class PcbDocParser:
             font = mapping[name]
         face = freetype.Face(io.BytesIO(font)) if isinstance(font, bytes) \
             else freetype.Face(font, index=getattr(font, 'face_index', 0))
-        # The text height is the full height of the font, the ascender to the descender (checked against the
-        # Gerber files of CircuitMaker): the cap height is that part of it.
-        full = face.ascender - face.descender
+        # The text height is the full height of the font as Windows (GDI) sees it, the OS/2 win ascent plus win
+        # descent (checked against the Gerber files of CircuitMaker for Arial and of W5500-EVB-Pico2 for Consolas,
+        # where it is 17 % more than the ascender to the descender): the cap height is that part of it.
+        full = _win_cell_height(font, getattr(font, 'face_index', 0)) or face.ascender - face.descender
         face.load_glyph(face.get_char_index('H'), FT_LOAD_FLAGS['FT_LOAD_NO_SCALE'])
         if full > 0:
             height *= face.glyph.metrics.height / full
