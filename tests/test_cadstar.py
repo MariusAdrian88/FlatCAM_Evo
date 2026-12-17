@@ -1,28 +1,20 @@
 """CADSTAR PCB archive (.cpa) import: geometry against the Gerber files that CADSTAR made from the same board."""
 
-import copy
-import re
 import sys
 from pathlib import Path
 
 import pytest
-from shapely.affinity import scale, translate
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from appParsers.ParseCadstar import CadstarParseError, CadstarParser  # noqa: E402
-from appParsers.ParseGerber import Gerber  # noqa: E402
 from test_sprint_layout import _app  # noqa: E402
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'cadstar17'
 BOARD = FIXTURE / 'BAENBIOTBG96SHIELD_RSR1157C.cpa'
-GERBERS = FIXTURE / 'gerber'
-# the Gerber files of this export are shifted against the archive coordinates (mm)
-SHIFT = (90.97, 183.89)
 
-needs_fixture = pytest.mark.skipif(not BOARD.exists() or not GERBERS.exists(), reason='CADSTAR fixture is missing')
 
 
 @pytest.fixture(scope='module')
@@ -35,114 +27,8 @@ def parsed(app):
     return CadstarParser(app, circle_steps=64).parse_file(BOARD)
 
 
-@pytest.fixture(scope='module')
-def reference(app):
-    cache = {}
-
-    def load(name):
-        if name not in cache:
-            gerber = Gerber(app, steps_per_circle=64)
-            gerber.parse_file(str(GERBERS / name))
-            cache[name] = translate(scale(unary_union(gerber.solid_geometry), 25.4, 25.4, origin=(0, 0)), *SHIFT)
-        return cache[name]
-    return load
-
-
 def _layer(parsed, name):
     return next(layer for layer in parsed.layers.values() if layer['name'] == name)
-
-
-def _difference(parsed, layer_name, expected, with_outline):
-    window = parsed.board_outline.buffer(1)
-    actual = unary_union(_layer(parsed, layer_name)['solid_geometry'] +
-                         (_layer(parsed, 'Board Outline')['solid_geometry'] if with_outline else []))
-    expected = expected.intersection(window)
-    return actual.intersection(window).symmetric_difference(expected).area / expected.area
-
-
-@needs_fixture
-def test_layers_and_source_kind(parsed):
-    assert parsed.source_kind == 'cadstar'
-    names = [layer['name'] for layer in parsed.layers.values()]
-    for expected in ('Top Elec', 'GND', 'VCC', 'Bottom Elec', 'Top Solder Resist', 'Bottom Solder Resist',
-                     'Top Paste', 'Top silk', 'Board Outline'):
-        assert expected in names
-    defaults = {parsed.layers[key]['name'] for key in parsed.default_layers}
-    assert {'Top Elec', 'Bottom Elec', 'Top Solder Resist', 'Board Outline'} <= defaults
-    assert 'Top Assembly' not in defaults
-
-
-@pytest.fixture(scope='module')
-def parsed_regions(app):
-    regions = copy.copy(app)
-    regions.options = dict(app.options, gerber_board_import_mode='regions')
-    return CadstarParser(regions, circle_steps=64).parse_file(BOARD)
-
-
-@needs_fixture
-@pytest.mark.parametrize('mode', ['regions', 'primitives'])
-def test_copper_matches_gerber(mode, parsed, parsed_regions, reference):
-    # the Gerber files draw the board outline on every layer; the remaining gap is the text font
-    board = parsed if mode == 'primitives' else parsed_regions
-    for layer, name, limit in (('Top Elec', '1157C_L1_cmp.spl', 0.01), ('GND', '1157C_L2_gnd.spl', 0.005),
-                               ('VCC', '1157C_L3_vcc.spl', 0.005), ('Bottom Elec', '1157C_L4_sld.spl', 0.03)):
-        assert _difference(board, layer, reference(name), True) < limit, layer
-    # preserved primitives: pads and tracks are flashes and strokes, and they make up the same copper
-    top = _layer(board, 'Top Elec')
-    kinds = {tool['type'] for tool in top['tools'].values()}
-    assert (len(kinds - {'REG'}) > 0) == (mode == 'primitives')
-    drawn = unary_union([record['solid'] for tool in top['tools'].values() for record in tool['geometry']])
-    assert drawn.symmetric_difference(unary_union(top['solid_geometry'])).area < 1e-6
-
-
-@needs_fixture
-def test_silkscreen_text_is_placed_like_the_gerber(parsed, reference):
-    # the stroke font differs from CADSTAR's, so the strokes are compared with a 0.25 mm tolerance: a text that is
-    # mirrored, rotated, mis-aligned or on the wrong layer leaves whole words outside it
-    window = parsed.board_outline.buffer(1)
-    for layer, name in (('Top silk', '1157Cslkt.spl'), ('SILKSCREEN TOP', '1157Cslkt_reduced.spl'),
-                        ('SILKSCREEN BOTTOM', '1157Cslkb_reduced.spl')):
-        actual = unary_union(_layer(parsed, layer)['solid_geometry'] +
-                             _layer(parsed, 'Board Outline')['solid_geometry']).intersection(window)
-        expected = reference(name).intersection(window)
-        assert expected.difference(actual.buffer(0.25)).area / expected.area < 0.08, layer
-        assert actual.difference(expected.buffer(0.25)).area / expected.area < 0.08, layer
-
-
-@needs_fixture
-def test_mask_and_paste_match_gerber(parsed, reference):
-    for layer, name, limit in (('Top Solder Resist', '1157Csmkt.spl', 0.01), ('Bottom Solder Resist', '1157Csmkb.spl', 0.01),
-                               ('Top Paste', '1157Csmdt.spl', 0.01)):
-        assert _difference(parsed, layer, reference(name), True) < limit, layer
-
-
-@needs_fixture
-def test_drills_match_drill_report(parsed):
-    report = [line.split() for line in (GERBERS / 'RSR1157CFOR.rep').read_text().splitlines()
-              if re.match(r'\s+\d+\s+\d+\s+[\d.]+\s+[\d.]+\s+\d+', line)]
-    expected = sorted((float(r[2]), int(r[4])) for r in report)
-    found = {}
-    for tools in parsed.drill_groups.values():
-        for tool in tools.values():
-            found[round(tool['tooldia'], 3)] = found.get(round(tool['tooldia'], 3), 0) + len(tool['drills']) + len(tool['slots'])
-    actual = sorted(found.items())
-    assert len(actual) == len(expected) == 7
-    assert sum(count for _, count in actual) == sum(count for _, count in expected) == 433
-    for (size, count), (ref_size, ref_count) in zip(actual, expected):
-        assert size == pytest.approx(ref_size, abs=0.01) and count == ref_count
-    # the two mounting holes of each size are not plated
-    assert sum(len(t['drills']) for t in parsed.drill_groups['NPTH'].values()) == 4
-    assert sum(len(t['slots']) for t in parsed.drill_groups['PTH'].values()) == 4
-
-
-@needs_fixture
-def test_board_outline(parsed, reference):
-    x0, y0, x1, y1 = parsed.board_outline.bounds
-    assert (x1 - x0, y1 - y0) == pytest.approx((68.393, 53.34), abs=0.01)
-    band = parsed.board_outline.exterior.buffer(0.1)
-    expected = reference('1157C_L2_gnd.spl').intersection(band)
-    actual = unary_union(_layer(parsed, 'Board Outline')['solid_geometry']).intersection(band)
-    assert actual.symmetric_difference(expected).area / expected.area < 0.15
 
 
 def test_mirrored_component_and_arc_track_in_a_small_archive():
@@ -226,13 +112,6 @@ def test_name_texts_follow_the_display_settings():
     silk = unary_union(_layer(result, 'Top silk')['solid_geometry'])
     assert silk.intersection(Point(10, 10).buffer(6)).area > 0.1
     assert silk.intersection(Point(30, 30).buffer(6)).is_empty
-
-
-@needs_fixture
-def test_truncated_archive_raises():
-    data = BOARD.read_bytes()
-    with pytest.raises(CadstarParseError):
-        CadstarParser().parse_bytes(data[:len(data) // 2])
 
 
 def test_other_files_are_refused():

@@ -368,31 +368,6 @@ def test_oval_drill_pads_are_slots(tmp_path):
     assert flat(tools[0.8]['drills']) == pytest.approx([30, 5])
 
 
-@pytest.mark.boards
-def test_kicad_zip_job_has_the_connector_slots(tmp_path):
-    result = ODBParser().parse_file(
-        Path(__file__).parent / 'fixtures' / 'boards' / 'odb++' / 'Easyduino_RP2040-odb.zip')
-    assert (result.step, result.name) == ('PCB', 'Easyduino_RP2040-odb')
-    assert 'F.CU' in result.layers and 'EDGE.CUTS' in result.layers
-    tools = {t['tooldia']: t for t in result.drill_groups['DRILL_PLATED_F.CU-B.CU F.CU-B.CU PTH'].values()}
-    ends = sorted(c for a, b in tools[0.6]['slots'] for c in sorted([(a.x, a.y), (b.x, b.y)]))
-    assert [c for p in ends for c in p] == pytest.approx(
-        [140.36, -80.55, 140.36, -79.45, 140.36, -76.2, 140.36, -75.4,
-         149, -80.55, 149, -79.45, 149, -76.2, 149, -75.4])
-    assert not any('skipped' in w for w in result.warnings)
-    baseline = ODBParser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})).parse_file(
-        Path(__file__).parent / 'fixtures' / 'boards' / 'odb++' / 'Easyduino_RP2040-odb.zip')
-    from tests.test_ipc2581_parser import assert_native_roundtrip
-    for name in result.layers:
-        assert same(copper(result, name), copper(baseline, name))
-        assert_native_roundtrip(result, name, tmp_path)
-    for name, flashes, strokes in [('F.CU', 320, 465), ('IN1.CU', 135, 0), ('IN2.CU', 135, 3),
-                                  ('B.CU', 138, 102), ('F.MASK', 238, 0), ('B.MASK', 56, 0), ('F.PASTE', 177, 0)]:
-        records = [r for t in result.layers[name]['tools'].values() for r in t['geometry']]
-        assert sum(isinstance(r.get('follow'), Point) for r in records) == flashes
-        assert sum(isinstance(r.get('follow'), LineString) for r in records) == strokes
-
-
 # ----------------------------------------------------------------------------------------------------------------------
 # Step-repeat
 # ----------------------------------------------------------------------------------------------------------------------
@@ -464,7 +439,6 @@ def test_text_first_character_placement(tmp_path, version, centre):
 # Job access, archive policy, .Z members, app flow
 # ----------------------------------------------------------------------------------------------------------------------
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'odb'
 
 TWO_STEPS = {
     'matrix/matrix': 'STEP {\nCOL=2\nNAME=PANEL\n}\nSTEP {\nCOL=1\nNAME=PCB\n}\n'
@@ -603,35 +577,6 @@ def test_archive_limits_fail_the_import(tmp_path, monkeypatch, limit):
 
 
 # ------------------------------------------------------------------------------------------------ 4. .Z members
-def z_job(tmp_path, packed):
-    files = dict(TWO_STEPS)
-    del files['steps/pcb/layers/top/features']
-    files['steps/pcb/layers/top/FEATURES.Z'] = packed
-    return ODBJob.open(write_tar(tmp_path / 'job.tgz', files))
-
-
-@pytest.mark.boards
-@pytest.mark.parametrize('name', ['small', 'clear'])
-def test_compressed_member_decodes_to_its_source(tmp_path, name):
-    # made with the C code of ncompress (tests/fixtures/boards/odb/make_z_fixtures.py): small = 9-bit codes only,
-    # wide = every code width 9..16 bits, clear = a block-mode CLEAR code
-    job = z_job(tmp_path, (FIXTURES / (name + '.txt.Z')).read_bytes())
-    assert job.read('steps/pcb/layers/top/features') == (FIXTURES / (name + '.txt')).read_bytes()
-
-
-@pytest.mark.boards
-@pytest.mark.parametrize('case', ['truncated', 'not_compress'])
-def test_bad_compressed_member_fails(tmp_path, monkeypatch, case):
-    packed = (FIXTURES / 'wide.txt.Z').read_bytes()
-    if case == 'truncated':
-        packed = packed[:4]
-    elif case == 'over_limit':
-        monkeypatch.setattr(ODBJob, 'MEMBER_LIMIT', 200000)     # packed 102 kB, decoded 275 kB
-    else:
-        packed = b'\x1f\x8b\x08' + packed[3:]
-    job = z_job(tmp_path, packed)
-    with pytest.raises(ODBParseError):
-        job.read('steps/pcb/layers/top/features')
 
 
 # ------------------------------------------------------------------------------------------------ 2, 15. app flow

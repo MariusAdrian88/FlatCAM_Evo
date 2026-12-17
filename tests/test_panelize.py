@@ -733,7 +733,7 @@ def test_gerber_panel_exported_as_regions_has_the_copper_of_the_panel(app, tmp_p
     assert polygon_union(again.solid_geometry).symmetric_difference(want).area < 1e-6 * want.area
     assert 'region_polygons_once' not in vars(pan)      # a later export of a changed panel makes its own union
 
-CLEAR_GBR = 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art'         # dark and clear objects, small
+CLEAR_GBR = 'tests/fixtures/boards/altium/AD26/gerbers_fill/Bluetooth_Sentinel.GBL'   # Altium: flashes and clear pour regions
 
 def flash_count(obj):
     return sum(1 for tool in obj.tools.values() if tool.get('type') != 'REG' for record in tool.get('geometry', ())

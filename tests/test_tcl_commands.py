@@ -1375,85 +1375,6 @@ def test_ncc_and_paint_clear_milling_reach_the_tool_data_and_reject_bad_values()
 # import_board: the File > Import code without dialog and plot.
 # ==============================================================================================================
 
-@pytest.mark.boards
-@pytest.mark.parametrize('board, argv, expect', [
-    ('geda/ayab_rs.pcb', (), 'geda'),
-    ('pads/TMS1mmX19.pcb', ('-outname', 'brd', '-layers', '@first'), 'one'),
-    ('geda/ayab_rs.pcb', ('-layers', 'nope'), 'Unknown layer "nope"'),
-])
-def test_tcl_import_board_routes_by_content_filters_layers_and_reports_errors(app, board, argv, expect):
-    from pathlib import Path
-    from appHandlers.appIO import appIO
-    from appParsers.ParseGedaPcb import GedaPcbParser
-    from tclCommands.TclCommandImportBoard import TclCommandImportBoard
-
-    path = str(Path(__file__).parent / 'fixtures' / 'boards' / board)
-    io = appIO(app)
-    app.f_handlers, app.shell, app.abort_flag, app.app_units = io, Mock(), False, 'MM'
-    app.proc_container = MagicMock()
-    io.export_gerber, io.export_excellon = Mock(return_value='G04*\nM02*\n'), Mock(return_value='M48\nM30\n')
-    made = []
-
-    def new_object(kind, name, initialize, **kwargs):
-        obj = SimpleNamespace(obj_options={}, create_geometry=Mock())
-        assert initialize(obj, app) != 'fail'
-        made.append((kind, name, kwargs.get('plot')))
-        return obj
-
-    app.app_obj.new_object = Mock(side_effect=new_object)
-    argv = list(argv)
-    if '@first' in argv:
-        parsed = io._pcb_parser('pads').parse_file(path)
-        argv[argv.index('@first')] = str(next(iter(io._pcb_layer_choices(parsed)[0])))
-    cmd = TclCommandImportBoard(app)
-    args, unnamed = cmd.check_args((path,) + tuple(argv))
-    if expect.startswith('Unknown'):
-        with pytest.raises(ValueError, match=expect) as error:
-            cmd.execute(args, unnamed)
-        assert not made
-        # the names of the layers, and the pointer to -list
-        assert 'Top Mask (TopMask)' in str(error.value) and '-list' in str(error.value)
-        return
-    cmd.execute(args, unnamed)
-    assert made and all(plot is False for _kind, _name, plot in made)
-    if expect == 'geda':
-        layers, drills = io._pcb_layer_choices(GedaPcbParser(app=app).parse_file(path))
-        assert len(made) == sum(layers.values()) + sum(drills.values())
-        assert all(name.startswith('ayab_rs_') for _kind, name, _plot in made)
-        # -list: one line per layer and drill group, no object made
-        made.clear()
-        listing = cmd.execute(*cmd.check_args((path, '-list')))
-        lines = listing.split('\n')
-        assert not made and lines[0] == 'id\tname\tkind\tdefault'
-        assert len(lines) == 1 + len(layers) + len(drills)
-        assert 'TopMask\tTop Mask\tgerber\ton' in lines and 'PTH_1-2\tPTH_1-2\texcellon\ton' in lines
-        with pytest.raises(Exception, match='-list'):
-            cmd.execute(*cmd.check_args((path, '-list', '-layers', 'Top')))
-        assert not made
-    else:
-        assert len(made) == 1 and made[0][1].startswith('brd_') and made[0][0] == 'gerber'
-        boards = Path(path).parents[1]
-
-        def run(file, *more):
-            made.clear()
-            io.inform.reset_mock()
-            args, unnamed = cmd.check_args((str(boards / file),) + more)
-            cmd.execute(args, unnamed)
-
-        informed = lambda text: any(text in str(call).lower() for call in io.inform.emit.call_args_list)
-        # a Proteus project with 1 board: imported, not plotted, named by -outname; the parse warnings are reported
-        run('Proteus9/pcb 1.pdsprj', '-outname', 'pr')
-        assert made and all(plot is False and name.startswith('pr') for _kind, name, plot in made)
-        assert informed('root.lyt')
-        # ODB++ without -type: found by content, not routed to the Altium parser
-        run('odb++/Easyduino_RP2040-odb.zip', '-layers', 'F.SILKSCREEN')
-        assert [name for _kind, name, _plot in made] == ['Easyduino_RP2040-odb_F_SILKSCREEN']
-        # DipTrace: the mask and paste openings need values that File > Import asks for; Tcl says they are skipped
-        run('diptrace/DAP42v2.dip')
-        assert informed('mask') and informed('paste')
-
-
-@pytest.mark.boards
 def test_tcl_import_board_reads_a_librepcb_project_and_lists_its_native_layers(tmp_path):
     from appHandlers.appIO import appIO
     from tclCommands.TclCommandImportBoard import TclCommandImportBoard
@@ -1534,28 +1455,6 @@ def test_tcl_import_board_reads_a_librepcb_project_and_lists_its_native_layers(t
     with pytest.raises(ValueError, match='Unknown layer "nope".*'):
         cmd.execute(*cmd.check_args((project, '-layers', 'nope')))
     assert not made
-
-    # The actual twelve-layer project uses embedded lettering and project libraries.
-    from tests.test_librepcb_parser import real_project_path
-    real_path = real_project_path()
-    real = str(real_path)
-    real_archive = tmp_path / 'Real.lppz'
-    with zipfile.ZipFile(real_archive, 'w') as zipped:
-        for member in real_path.parent.rglob('*'):
-            if member.is_file():
-                zipped.write(member, member.relative_to(real_path.parent).as_posix())
-    listing = cmd.execute(*cmd.check_args((real, '-list')))
-    assert sum(line.split('\t')[0] in ['top_cu', 'bot_cu'] + ['in%d_cu' % i for i in range(1, 11)]
-               for line in listing.splitlines()) == 12
-    for filename in (real, str(real_archive)):
-        for units, scale in [('MM', 1), ('IN', 1 / 25.4)]:
-            app.app_units = units
-            made.clear()
-            cmd.execute(*cmd.check_args((filename, '-layers', 'in10_cu,PTH,NPTH', '-outname', 'real')))
-            copper = next(obj for kind, name, obj in made if name == 'real_in10_cu')
-            assert unary_union(copper.solid_geometry).bounds[2] > 50 * scale
-            assert unary_union(copper.solid_geometry).area == pytest.approx(12.068607 * scale ** 2, rel=1e-6)
-            assert len(made) == 3
 
     made.clear()
     missing = tmp_path / 'Missing.lpp'

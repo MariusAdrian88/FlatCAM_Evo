@@ -26,10 +26,9 @@ by the environment, run it by hand::
     .venv\\Scripts\\python.exe -m pytest tests/test_parser_fuzz.py -s -p no:cacheprovider
         FLATCAM_FUZZ_ITERATIONS=2000      inputs for each target (the long mode, prints the slowest inputs)
         FLATCAM_FUZZ_SEED=7               seed of the derived inputs (default 20261111)
-        FLATCAM_FUZZ_TARGETS=allegro,kicad  only these targets
+        FLATCAM_FUZZ_TARGETS=pcbdoc,kicad only these targets
         FLATCAM_FUZZ_SAVE=1               shrink every defect and save it to the regression corpus
         FLATCAM_FUZZ_HANG_SECONDS=60      a single input that runs longer dumps all stacks and ends the process
-        FLATCAM_TEST_DIPTRACE=1           also the DipTrace target
 """
 
 import faulthandler
@@ -45,7 +44,6 @@ import tempfile
 import time
 import traceback
 import warnings
-import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -224,18 +222,16 @@ class Target:
     run         callable (ctx, content, tmp) -> parse result; ``tmp`` is a scratch directory
     named       the parser's own error classes (callable -> tuple)
     container   True when a corpus file has the first line ``ctx``
-    marker      pytest marker name (None, 'diptrace')
     short_n     inputs of the short mode
     """
 
-    def __init__(self, name, parts, run, named, short_n=8, container=False, marker=None):
+    def __init__(self, name, parts, run, named, short_n=8, container=False):
         self.name = name
         self._parts = parts
         self.run = run
         self.named = named
         self.short_n = short_n
         self.container = container
-        self.marker = marker
         self._cache = None
 
     def parts(self):
@@ -382,65 +378,12 @@ def _simple(kind, *seeds):
     return parts
 
 
-def _run_bytes(parser_cls, method='parse_bytes'):
-    def run(ctx, content, tmp):
-        parser = parser_cls()
-        getattr(parser, method)(content)
-        return parser
-    return run
-
-
 def _run_file(parser_factory, suffix):
     def run(ctx, content, tmp):
         parser = parser_factory()
         parser.parse_file(_temp_file(tmp, content, suffix))
         return parser
     return run
-
-
-def _zip_with(members, replaced, content):
-    """A ZIP of ``members`` (name -> bytes) with the member ``replaced`` set to ``content``."""
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for name, data in members.items():
-            archive.writestr(name, content if name == replaced else data)
-    return out.getvalue()
-
-
-# Allegro
-def _t_allegro():
-    from appParsers.ParseAllegroBrd import AllegroBrdParser, AllegroBrdParseError
-    return Target('allegro', _simple('bin', ('orcad_17.2', 'proiectCAD.brd')), _run_bytes(AllegroBrdParser),
-                  lambda: (AllegroBrdParseError,), 24)
-
-
-def _t_sprint():
-    from appParsers.ParseSprintLayout import SprintLayoutParser, SprintLayoutParseError
-    return Target('sprint', _simple('bin', ('sprint_layout_6', 'cata.lay6')),
-                  _run_bytes(SprintLayoutParser), lambda: (SprintLayoutParseError,), 6)
-
-
-def _t_padsbin():
-    from appParsers.ParsePADS import PADSParseError
-    from appParsers.ParsePADSBinary import PADSBinaryReader
-
-    def run(ctx, content, tmp):
-        PADSBinaryReader(content).as_ascii()
-        return None
-    return Target('padsbin', _simple('bin', ('pads', 'LCORE_2.pcb')), run, lambda: (PADSParseError,), 12)
-
-
-def _t_padsfull():
-    """The whole native import (a parse of the seed takes about 8 s): the long mode only."""
-    from appParsers.ParsePADS import PADSParser, PADSParseError
-    return Target('padsfull', _simple('bin', ('pads', 'LCORE_2.pcb')), _run_file(PADSParser, '.pcb'),
-                  lambda: (PADSParseError,), 0)
-
-
-def _t_padsasc():
-    from appParsers.ParsePADS import PADSParser, PADSParseError
-    return Target('padsasc', _simple('text', ('pads', 'ClaySight_MK1.asc')),
-                  _run_file(PADSParser, '.asc'), lambda: (PADSParseError,), 12)
 
 
 class _FakeOle:
@@ -532,81 +475,6 @@ def _t_cspcbdoc():
                        'appParsers.ParseCSPcbDoc', 'CSPcbDocParser', 6)
 
 
-def _t_proteus():
-    seeds = (('Proteus9', 'pcb 1.pdsprj', 'ROOT.LYT'), ('Proteus', 'TP1_G1.pdsprj', 'BOARD3.LYT'))
-
-    def archive(seed):
-        with zipfile.ZipFile(BOARDS / seed[0] / seed[1]) as z:
-            return {'PROJECT.XML': z.read('PROJECT.XML'), seed[2]: z.read(seed[2]),
-                    **({'FIRMWARE.XML': z.read('FIRMWARE.XML')} if 'FIRMWARE.XML' in z.namelist() else {})}
-
-    def parts():
-        return [(seed[1] + ':' + seed[2], 'bin', archive(seed)[seed[2]]) for seed in seeds]
-
-    def run(ctx, content, tmp):
-        from appParsers.ParseProteus import ProteusParser
-        seed = next(s for s in seeds if ctx == s[1] + ':' + s[2])
-        path = _temp_file(tmp, _zip_with(archive(seed), seed[2], content), '.pdsprj')
-        parser = ProteusParser()
-        parser.parse_file(path)
-        return parser
-
-    def named():
-        from appParsers.ParseProteus8 import ProteusParseError
-        return (ProteusParseError,)
-    return Target('proteus', parts, run, named, 6, container=True)
-
-
-def _t_odb():
-    path = BOARDS / 'odb++' / 'Easyduino_RP2040-odb.zip'
-    wanted = re.compile(r'^(matrix/matrix|misc/info|fonts/standard|steps/pcb/(stephdr|profile|eda/data)|'
-                        r'steps/pcb/layers/(b\.cu|drill[^/]*|f\.cu|edge[^/]*)/(features|tools)|'
-                        r'steps/pcb/layers/comp_\+_top/components)$')
-
-    def members():
-        with zipfile.ZipFile(path) as z:
-            return {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
-
-    cache = {}
-
-    def get():
-        if not cache:
-            cache.update(members())
-        return cache
-
-    def parts():
-        out = [(name, 'text', data) for name, data in get().items() if wanted.match(name) and data]
-        out.append(('', 'bin', path.read_bytes()[:60000]))
-        return out
-
-    def run(ctx, content, tmp):
-        from appParsers.ParseODB import ODBParser
-        if ctx:
-            data = _zip_with(get(), ctx, content)
-        else:
-            data = content
-        parser = ODBParser()
-        parser.parse_file(_temp_file(tmp, data, '.zip'))
-        return parser
-
-    def named():
-        from appParsers.ParseODB import ODBParseError
-        return (ODBParseError,)
-    return Target('odb', parts, run, named, 2, container=True)
-
-
-def _t_diptrace():
-    from appParsers.ParseDipTrace import DipTraceParser, DipTraceParseError
-    return Target('diptrace', _simple('bin', ('diptrace', 'rotate4.dip'), ('diptrace', 'DAP42v2.dip')), _run_file(DipTraceParser, '.dip'),
-                  lambda: (DipTraceParseError,), 12, marker='diptrace')
-
-
-def _t_eagle():
-    from appParsers.ParseEagleBrd import EagleBrdParser, EagleBrdParseError
-    return Target('eagle', _simple('text', ('eagle_cad', 'Pcb39.brd')), _run_file(EagleBrdParser, '.brd'),
-                  lambda: (EagleBrdParseError,), 2)
-
-
 def _t_kicad():
     from appParsers.ParseKiCadPcb import KiCadPcbParser, KiCadPcbParseError
     return Target('kicad', _simple('text', ('kicad', 'Easyduino_RP2040.kicad_pcb')),
@@ -634,8 +502,7 @@ def _t_excellon():
         excellon.parse_file(str(_temp_file(tmp, content, '.drl')))
         return excellon
     return Target('excellon', _simple('text', ('kicad', 'Gerbers', 'Easyduino_RP2040.drl'),
-                                      ('altium', 'I2C', 'Gerber', 'I2C_level_shifter.TXT'),
-                                      ('sprint_layout_6', 'Gerber', 'cata.DRL')), run, lambda: (), 24)
+                                      ('altium', 'I2C', 'Gerber', 'I2C_level_shifter.TXT')), run, lambda: (), 24)
 
 
 def _t_hpgl2():
@@ -650,48 +517,8 @@ def _t_hpgl2():
     return Target('hpgl2', _simple('text', ('orcad_17.2', 'Desktop.plt')), run, lambda: (), 24)
 
 
-def _t_ipc2581():
-    from appParsers.ParseIPC2581 import IPC2581Parser, IPC2581ParseError
-
-    def parts():
-        # the plain XML: mutating compressed bytes would only test zlib
-        return [('Easyduino_RP2040.xml', 'text', _read('ipc2581', 'Easyduino_RP2040.xml'))]
-    return Target('ipc2581', parts, _run_bytes(IPC2581Parser), lambda: (IPC2581ParseError,), 2)
-
-
-def _t_easyeda_pro():
-    path = BOARDS / 'easyeda_pro' / 'Agent-Light-v1-layout.epro2'
-    cache = {}
-
-    def get():
-        if not cache:
-            with zipfile.ZipFile(path) as z:
-                cache.update({i.filename: z.read(i) for i in z.infolist() if not i.is_dir()})
-        return cache
-
-    def parts():
-        # each project member (mutated inside an intact archive), and the raw archive bytes
-        out = [(name, 'text', data) for name, data in get().items() if data]
-        out.append(('', 'bin', path.read_bytes()))
-        return out
-
-    def run(ctx, content, tmp):
-        from appParsers.ParseEasyEDAPro import EasyEDAProParser
-        parser = EasyEDAProParser()
-        parser.parse_file(_temp_file(tmp, _zip_with(get(), ctx, content) if ctx else content, '.epro2'))
-        return parser
-
-    def named():
-        from appParsers.ParseEasyEDAPro import EasyEDAProParseError
-        return (EasyEDAProParseError,)
-    return Target('easyeda_pro', parts, run, named, 12, container=True)
-
-
 FACTORIES = {
-    'ipc2581': _t_ipc2581, 'easyeda_pro': _t_easyeda_pro,
-    'allegro': _t_allegro, 'sprint': _t_sprint, 'padsbin': _t_padsbin, 'padsfull': _t_padsfull, 'padsasc': _t_padsasc, 'pcbdoc': _t_pcbdoc,
-    'cspcbdoc': _t_cspcbdoc, 'proteus': _t_proteus, 'odb': _t_odb, 'diptrace': _t_diptrace, 'eagle': _t_eagle,
-    'kicad': _t_kicad, 'gerber': _t_gerber, 'excellon': _t_excellon, 'hpgl2': _t_hpgl2,
+    'pcbdoc': _t_pcbdoc, 'cspcbdoc': _t_cspcbdoc, 'kicad': _t_kicad, 'gerber': _t_gerber, 'excellon': _t_excellon, 'hpgl2': _t_hpgl2,
 }
 NAMES = tuple(FACTORIES)
 

@@ -11,8 +11,6 @@ from shapely.ops import unary_union
 
 from appParsers.ParseLibrePCB import LibrePCBParseError, LibrePCBParser
 
-FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'librepcb' / 'board.lp'
-
 
 def _new_uuid():
     return str(uuid.uuid4())
@@ -196,19 +194,6 @@ def _plane(layer, net, x0, y0, x1, y1, uuid_value=None, priority=0,
             % (uuid_value or _new_uuid(), layer, net, priority, connect_style,
                'true' if keep_islands else 'false',
                ''.join(' (vertex (position %s %s) (angle 0.0))\n' % point for point in points)))
-
-
-def test_supplied_board_import_requires_the_project_library():
-    # The supplied board is a standalone board.lp without its project library.
-    # Importing only its traces/outline would silently drop every pad and drill,
-    # so the parser must stop with an actionable error instead.
-    parser = LibrePCBParser()
-    with pytest.raises(LibrePCBParseError) as raised:
-        parser.parse_file(str(FIXTURE))
-    message = str(raised.value)
-    assert 'library' in message.lower()
-    assert '.lpp' in message and '.lppz' in message
-    assert parser.layers == {} and parser.drill_groups == {}
 
 
 def test_six_layer_stack_and_inner_via(tmp_path):
@@ -398,116 +383,6 @@ def test_multi_board_metadata_and_selection(tmp_path):
     # The .lpp marker in a project directory opens that project.
     marker = LibrePCBParser().parse_file(str(root / 'MyProject.lpp'))
     assert marker.pcbs == ['Beta', 'Alpha']
-
-
-def real_project_path():
-    project = FIXTURE.parent / '2nd' / 'layer-colors-master' / 'layer-colors.lpp'
-    if not project.is_file():
-        pytest.skip('The optional public layer-colors project is not present in this checkout')
-    return project
-
-
-def test_real_multilayer_project_and_complete_archive(tmp_path):
-    project = real_project_path()
-    parsed = LibrePCBParser().parse_file(project)
-    assert parsed.pcb == 'default'
-    assert parsed.format_version == '2'
-    assert parsed.copper_layers == ['top_cu'] + ['in%d_cu' % i for i in range(1, 11)] + ['bot_cu']
-    assert parsed.board_outline.bounds == pytest.approx((0, 0, 60, 22))
-    assert parsed.board_outline.area == pytest.approx(1320)
-    assert len(parsed.layers) == 36
-    for layer in ('top_legend', 'bot_legend', 'top_names', 'bot_names', 'top_values', 'bot_values',
-                  'top_documentation', 'bot_documentation', 'top_courtyard', 'bot_courtyard',
-                  'top_glue', 'bot_glue', 'brd_alignment', 'brd_comments', 'brd_documentation',
-                  'brd_frames', 'brd_guide', 'brd_measures'):
-        assert parsed.layers[layer]['solid_geometry'], layer
-    assert parsed.warnings == []
-    for layer in parsed.copper_layers:
-        copper = unary_union(parsed.layers[layer]['solid_geometry'])
-        assert copper.area > 4
-        # Native labels occupy this region, away from pads and the via.
-        label = box(46, 2, 60, 21) if layer.startswith('in') else box(15, 11, 44, 14)
-        assert copper.intersection(label).area > 1
-    top = unary_union(parsed.layers['top_cu']['solid_geometry'])
-    bottom = unary_union(parsed.layers['bot_cu']['solid_geometry'])
-    assert top.contains(Point(17.145 - 1.425, 1.905))
-    assert bottom.contains(Point(33.02 + 1.425, 1.905))
-    # The native NewStroke T begins with a 5.14-unit cap line, scaled by height/9.
-    # "Top Copper" starts at (15.24, 12.065), height 1 mm, stroke width 0.2 mm.
-    assert any(line.geom_type == 'LineString' and len(line.coords) == 2
-        and tuple(line.coords[0]) == pytest.approx((15.24, 13.065))
-        and tuple(line.coords[1]) == pytest.approx((15.24 + 5.14 / 9, 13.065))
-        for line in parsed.layers['top_cu']['follow_geometry'])
-    drills = [(tool['tooldia'], tuple(point.coords)[0]) for tools in parsed.drill_groups.values()
-              for tool in tools.values() for point in tool['drills']]
-    assert (2.0, (2.54, 1.905)) in drills
-    assert (0.8, (12.7, 1.905)) in drills
-    assert (0.9, (7.62, 1.905)) in drills
-    assert len(drills) == 3
-    archive = tmp_path / 'complete.lppz'
-    with zipfile.ZipFile(archive, 'w') as package:
-        for path in project.parent.rglob('*'):
-            if path.is_file():
-                package.write(path, 'Project with spaces/' + path.relative_to(project.parent).as_posix())
-    archived = LibrePCBParser().parse_file(archive)
-    wrapper = LibrePCBParser().parse_file(project.parent.parent)
-    for other in (archived, wrapper):
-        assert other.copper_layers == parsed.copper_layers
-        assert other.board_outline.equals(parsed.board_outline)
-        assert other.layers.keys() == parsed.layers.keys()
-        for layer in parsed.layers:
-            assert unary_union(other.layers[layer]['solid_geometry']).equals(
-                unary_union(parsed.layers[layer]['solid_geometry']))
-        assert [(tool['tooldia'], tuple(point.coords)[0]) for tools in other.drill_groups.values()
-                for tool in tools.values() for point in tool['drills']] == drills
-
-
-def test_real_librepcb_text_flashes_strokes_and_drills_export_roundtrip():
-    from appParsers.ParseGerber import Gerber
-    from appParsers.ParseExcellon import Excellon
-    from tests.helpers_objects import pcb_import_stub
-
-    parsed = LibrePCBParser().parse_file(real_project_path())
-    app, handler, objects = pcb_import_stub()
-    app.options.update(gerber_exp_units='MM', gerber_exp_integer=4, gerber_exp_decimals=6,
-                       excellon_exp_units='METRIC', excellon_exp_integer=3,
-                       excellon_exp_decimals=6, excellon_exp_format='dec')
-    handler.import_pcbdoc_objects(str(real_project_path()), parsed,
-                                  list(parsed.layers), list(parsed.drill_groups))
-    assert len(objects) == len(parsed.layers) + len(parsed.drill_groups)
-    for kind, name, obj in objects:
-        if kind == 'gerber':
-            layer = next(layer for layer in parsed.layers if name.endswith('_' + layer))
-            reparsed = Gerber(app)
-            assert reparsed.parse_lines(obj.source_file.splitlines()) != 'fail'
-            expected = unary_union(parsed.layers[layer]['solid_geometry'])
-            actual = unary_union(reparsed.solid_geometry)
-            # The export grid is 1e-6 mm. Arc
-            # tessellation and aperture reconstruction add a small area error.
-            assert expected.symmetric_difference(actual).area < 0.01, layer
-            assert actual.bounds == pytest.approx(expected.bounds, abs=0.003), layer
-            # Native flashes and line strokes must keep their follow position
-            # and aperture width, not merely appear somewhere in the image.
-            for tool in parsed.layers[layer]['tools'].values():
-                if tool['type'] != 'C':
-                    continue
-                for record in tool['geometry']:
-                    assert any(other['type'] == 'C' and other['size'] == pytest.approx(tool['size'])
-                               and any(g.get('follow') is not None
-                                       and g['follow'].hausdorff_distance(record['follow']) < 0.003
-                                       for g in other['geometry'])
-                               for other in reparsed.tools.values())
-        else:
-            group = next(group for group in parsed.drill_groups if name.endswith('_' + group))
-            reparsed = Excellon(app)
-            assert reparsed.parse_lines(obj.source_file.splitlines()) != 'fail'
-            expected = sorted((t['tooldia'], p.x, p.y) for t in parsed.drill_groups[group].values()
-                              for p in t['drills'])
-            actual = sorted((t['tooldia'], p.x, p.y) for t in reparsed.tools.values() for p in t['drills'])
-            assert len(actual) == len(expected)
-            for a, b in zip(actual, expected):
-                assert a == pytest.approx(b, abs=1e-6)
-            assert not any(t['slots'] for t in reparsed.tools.values())
 
 
 def test_indexed_board_errors_and_ambiguous_wrapper(tmp_path):

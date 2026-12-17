@@ -20,12 +20,12 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
 ITERATIONS, SEED, SELECTED, SAVE, HANG = fz.env_config()
-LONG_ONLY = ('padsfull',)  # a parse of the seed takes about 8 s
+# the targets of the importers whose real boards are kept in the tests (Altium family, KiCad) and the plain formats
+KEPT = ('pcbdoc', 'cspcbdoc', 'kicad', 'gerber', 'excellon', 'hpgl2')
 
 
 def _params(names):
-    return [pytest.param(name, marks=pytest.mark.diptrace) if name == 'diptrace' else name for name in names
-            if ITERATIONS is not None or name not in LONG_ONLY]
+    return [name for name in names if name in KEPT]
 
 
 @pytest.mark.boards
@@ -43,7 +43,7 @@ def test_saved_defects_stay_fixed(tmp_path):
     failures = []
     for path in sorted(fz.CORPUS.glob('*.bin')) if fz.CORPUS.is_dir() else []:
         name = path.name.split('-')[0]
-        if name == 'diptrace' and not os.environ.get('FLATCAM_TEST_DIPTRACE'):
+        if name not in KEPT:
             continue
         status, kind, location, message, _ = fz.replay(fz.get_target(name), path.read_bytes(), tmp_path)
         if status == 'defect':

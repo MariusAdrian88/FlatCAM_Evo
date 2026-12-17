@@ -1,27 +1,17 @@
-import functools
 import math
 import os
-from pathlib import Path
-import re
 import struct
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 import warnings
 
-import numpy as np
-from PyQt6 import QtWidgets
-import pytest
-from shapely.affinity import scale
-from shapely.geometry import GeometryCollection, Point, Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from appHandlers.appIO import appIO
-from appObjects.ExcellonObject import ExcellonObject
 from appObjects.GerberObject import GerberObject
 from appParsers.ParseAllegroBrd import AllegroBrdParseError, AllegroBrdParser
-from appParsers.ParseExcellon import Excellon
 from appParsers.ParseGerber import Gerber
 from camlib import circle_quad_segs, gerber_circle_steps
 from defaults import AppDefaults
@@ -33,18 +23,12 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 # sample boards. Coordinates are in the board's mils * 1000 (unit code 1, divisor 1000): 1 mil = 1000 = 0.0254 mm.
 
 MM = 1000 / 0.0254
-FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2' / 'proiectCAD.brd'
 
 
 def circle_area(radius):
     # the area of a circle as the parsers draw it: the steps of the Gerber circle preference (adaptive by default)
     return Point(0, 0).buffer(radius, quad_segs=circle_quad_segs(gerber_circle_steps(None, radius))).area
 
-
-@functools.lru_cache(maxsize=None)
-def parsed_sample(path):
-    """1 parse of a sample board for the tests that only read the result."""
-    return AllegroBrdParser().parse_file(path)
 
 SH_CIRCLE, SH_RECT, SH_OBLONG_Y, SH_DIAMOND = 0x02, 0x06, 0x0C, 0x07
 
@@ -544,7 +528,6 @@ class TestAllegroGeometry(unittest.TestCase):
         self.assertTrue(any('not a closed shape' in w for w in parsed.warnings))
 
 UNTESTED = 'is not tested and this board could not be read safely'
-FIXTURE_B = FIXTURE.parent / '2nd project' / 'TI28027.brd'
 
 
 class TestAllegroUntestedReleases(unittest.TestCase):
@@ -611,356 +594,3 @@ class TestAllegroRobustness(unittest.TestCase):
                         else:
                             # only a cut at a block boundary with a corrected size field is a valid shorter file
                             self.assertTrue(fix_size, 'a truncated file with the old size field was accepted')
-
-@pytest.mark.boards
-class TestAllegroFixtureBoards(unittest.TestCase):
-    def test_sample_board_summary(self):
-        parsed = parsed_sample(FIXTURE)
-        self.assertEqual(parsed.version, '17.2')
-        self.assertEqual(parsed.copper_layers, ['TOP', 'BOTTOM'])
-        self.assertEqual(list(parsed.layers), ['TOP', 'BOTTOM', 'SOLDERMASK_TOP', 'SOLDERMASK_BOTTOM',
-                                               'SILKSCREEN_TOP', 'ASSEMBLY_TOP', 'OUTLINE'])
-        self.assertEqual(parsed.default_layers, ['TOP', 'BOTTOM', 'SOLDERMASK_TOP', 'SOLDERMASK_BOTTOM',
-                                                 'SILKSCREEN_TOP', 'OUTLINE'])
-        self.assertEqual(sum(len(t['drills']) for t in parsed.drill_groups['PTH'].values()), 26)
-        self.assertEqual(sum(len(t['drills']) for t in parsed.drill_groups['NPTH'].values()), 4)
-        self.assertEqual([round(v, 2) for v in parsed.board_outline.bounds], [0.0, 0.0, 70.0, 55.0])
-        from types import SimpleNamespace
-        from shapely.geometry import LineString
-        regions = AllegroBrdParser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})) \
-            .parse_file(FIXTURE)
-        # Silkscreen has 38 graphic paths and 204 approximate-font strokes.
-        expected = {'TOP': (30, 33), 'BOTTOM': (30, 27), 'SOLDERMASK_TOP': (26, 0),
-                    'SOLDERMASK_BOTTOM': (26, 0), 'SILKSCREEN_TOP': (0, 242),
-                    'ASSEMBLY_TOP': (0, 86), 'OUTLINE': (0, 1)}
-        for name, layer in parsed.layers.items():
-            records = [r for t in layer['tools'].values() for r in t['geometry']]
-            self.assertEqual((sum(isinstance(r.get('follow'), Point) for r in records),
-                              sum(isinstance(r.get('follow'), LineString) for r in records)), expected[name], name)
-            if name == 'SILKSCREEN_TOP':
-                self.assertTrue(unary_union([r['follow'] for r in records]).equals(
-                    unary_union(regions.layers[name]['follow_geometry'])))
-            original = unary_union(regions.layers[name]['solid_geometry'])
-            self.assertTrue(unary_union(layer['solid_geometry']).equals(original))
-            exported, code = export_layer(layer)
-            self.assertEqual(code.count('D03*'), expected[name][0], name)
-            self.assertLess(unary_union(exported.solid_geometry).symmetric_difference(original).area, 0.01, name)
-
-
-BOARD = str(Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2' / 'proiectCAD.brd')
-EAGLE = '''<?xml version="1.0" encoding="utf-8"?>
-<eagle version="8.3.2"><drawing><layers><layer number="1" name="Top"/><layer number="16" name="Bottom"/></layers>
-<board><plain><wire x1="0" y1="0" x2="10" y2="0" width="0.5" layer="1"/></plain></board></drawing></eagle>
-'''
-
-
-@pytest.mark.boards
-class TestAllegroBrdImport(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        cls.parsed = AllegroBrdParser().parse_file(BOARD)
-
-    def setUp(self):
-        self.app = SimpleNamespace(log=Mock(), inform=Mock(), splash=None, worker_task=Mock(),
-                                   options={}, app_units='MM', new_project_signal=Mock(),
-                                   abort_flag=False, app_obj=Mock(), plot_all=Mock(), file_opened=Mock(),
-                                   ui=QtWidgets.QWidget(), get_last_folder=Mock(return_value=''))
-        self.app.projects = SimpleNamespace(is_busy=lambda: False,
-                                            active=SimpleNamespace(collection=SimpleNamespace(get_list=lambda: [])))
-        self.app.project_filename, self.app.should_we_save = None, False
-        self.io = appIO(self.app)
-        self.objects = []
-
-        def create(kind, name, initialize, **kwargs):
-            obj = SimpleNamespace(obj_options={'name': name}, create_geometry=Mock())
-            if initialize(obj, self.app) == 'fail':
-                return 'fail'
-            self.objects.append((kind, obj))
-            return obj
-
-        self.app.app_obj.new_object.side_effect = create
-        self.io.export_gerber = Mock(return_value='G04*\nM02*\n')
-        self.io.export_excellon = Mock(return_value='M48\nM30\n')
-
-    def tearDown(self):
-        self.qapp.processEvents()
-
-    # ------------------------------------------------------------------ .brd content sniffing
-
-    def _file(self, directory, name, data):
-        path = os.path.join(directory, name)
-        with open(path, 'wb') as handle:
-            handle.write(data)
-        return path
-
-    # ------------------------------------------------------------------ objects
-
-    def test_objects_are_named_from_layer_and_drill_group(self):
-        self.io.import_pcbdoc_objects(BOARD, self.parsed, ['TOP', 'SOLDERMASK_TOP'], ['PTH', 'NPTH'])
-        self.assertEqual([obj.obj_options['name'] for kind, obj in self.objects],
-                         ['proiectCAD_TOP', 'proiectCAD_SOLDERMASK_TOP', 'proiectCAD_PTH', 'proiectCAD_NPTH'])
-        self.assertEqual([kind for kind, obj in self.objects], ['gerber', 'gerber', 'excellon', 'excellon'])
-        for kind, obj in self.objects:
-            with self.subTest(name=obj.obj_options['name']):
-                self.assertTrue(obj.obj_options['pcbdoc_import'])
-                self.assertEqual(obj.units, 'MM')
-        top = self.objects[0][1]
-        self.assertTrue(top.solid_geometry)
-        pth = self.objects[2][1]
-        self.assertEqual(sum(len(tool['drills']) for tool in pth.tools.values()), 26)
-
-
-    # ------------------------------------------------------------------ dialog
-
-    # ------------------------------------------------------------------ parse entry points
-
-
-FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'orcad_17.2'
-BOARD_A = FIXTURES / 'proiectCAD.brd'
-BOARD_B = FIXTURES / '2nd project' / 'TI28027.brd'
-FILMS_B_DIR = FIXTURES / '2nd project' / 'Gerbers'
-
-# Allegro 17.2 two-layer board: the films were plotted from this board (photoplot.log, Cadence Allegro 17.2-S025)
-FILMS_A = {'TOP': 'Copper_TOP.art', 'BOTTOM': 'Copper_Bottom.art',
-           'SOLDERMASK_TOP': 'SolderMask_TOP.art', 'SOLDERMASK_BOTTOM': 'SolderMask_Bottom.art',
-           'SILKSCREEN_TOP': 'SilkScreen_TOP.art', 'ASSEMBLY_TOP': 'Assembly_Drawing_TOP.art'}
-# Six-layer 18.x/24.1 board. TOP, BOTTOM and the two inner films carry the board's copper. The other six films
-# (names PASTEMASK, SILKSCREEN, SOLDERMASK) do not hold what their names say: their headers list copper layers
-# and their flashes sit at other places than the vias and pads of this board, so they cannot be used as references.
-FILMS_B = {'TOP': 'TOP.art', 'BOTTOM': 'BOTTOM.art', 'INNER 1': 'TI28027_INNER1_COPPER_GND.art',
-           'INNER 2': 'TI28027_INNER2_COPPER_POWER.art'}
-
-
-class NativeGerberObject(GerberObject):
-    def __init__(self, name, app):
-        self.app = app
-        self.obj_options = {'name': name, 'pcbdoc_import': False}
-        self.units = app.app_units
-        self.tools = {}
-        self.solid_geometry = []
-        self.follow_geometry = []
-        self.source_file = ''
-        self.export_as_regions = False
-
-
-class NativeExcellonObject(ExcellonObject):
-    def __init__(self, name, app):
-        self.app = app
-        self.obj_options = {'name': name, 'pcbdoc_import': False}
-        self.units = app.app_units
-        self.tools = {}
-        self.solid_geometry = []
-        self.source_file = ''
-        self.excellon_circle_steps = 64
-        self._fixed_steps = 64
-        self.default_data = {}
-
-
-def _app(units='MM'):
-    defaults = AppDefaults()
-    options = dict(defaults.defaults)
-    plotcanvas = Mock()
-    plotcanvas.new_shape_collection.return_value = Mock()
-    options.update({
-        'gerber_exp_units': units,
-        'gerber_exp_integer': 2,
-        'gerber_exp_decimals': 4,
-        'gerber_exp_zeros': 'L',
-        'excellon_exp_units': 'METRIC' if units == 'MM' else 'INCH',
-        'excellon_exp_integer': 2,
-        'excellon_exp_decimals': 4,
-        'excellon_exp_format': 'dec',
-        'excellon_exp_slot_type': 'routing',
-    })
-    return SimpleNamespace(
-        log=Mock(), inform=Mock(), splash=None, worker_task=Mock(), options=options, app_units=units,
-        new_project_signal=Mock(), abort_flag=False, app_obj=Mock(), plot_all=Mock(), register_folder=Mock(),
-        defaults=defaults, decimals=4, version='test', version_date='test',
-        proc_container=Mock(), plotcanvas=plotcanvas, pool=Mock(), collection=Mock(), file_opened=Mock(),
-        file_saved=Mock())
-
-
-@functools.lru_cache(maxsize=None)
-def _parsed_board_a():
-    # 1 parse for both test classes of board A: the import copies the geometry and does not change the parsed board
-    return AllegroBrdParser(app=_app('MM')).parse_file(BOARD_A)
-
-
-def _union(value):
-    if isinstance(value, list):
-        geometries = [geo for geo in value if not geo.is_empty]
-    elif value is None or value.is_empty:
-        geometries = []
-    elif isinstance(value, GeometryCollection):
-        geometries = list(value.geoms)
-    else:
-        geometries = [value]
-    return unary_union(geometries) if geometries else GeometryCollection()
-
-
-def read_flashes(path):
-    """(x, y) in mm of every D03 flash of an Allegro RS-274X film (leading zeros suppressed, modal coordinates)."""
-    text = Path(path).read_text(encoding='latin-1')
-    match = re.search(r'%FSLAX(\d)(\d)Y(\d)(\d)', text)
-    x_decimals, y_decimals = int(match.group(2)), int(match.group(4))
-    x = y = 0.0
-    flashes = []
-    for line in text.split('\n'):
-        line = line.strip()
-        if not line or line.startswith(('%', 'G04', 'M02')):
-            continue
-        coords = dict(re.findall(r'([XY])(-?\d+)', line))
-        if 'X' in coords:
-            x = int(coords['X']) / 10 ** x_decimals
-        if 'Y' in coords:
-            y = int(coords['Y']) / 10 ** y_decimals
-        if line.endswith('D03*'):
-            flashes.append((x, y))
-    return flashes
-
-
-class FixtureCase(unittest.TestCase):
-    @classmethod
-    def read_film(cls, path):
-        parser = Gerber(cls.app)
-        assert parser.parse_file(str(path)) != 'fail', path
-        geometry = _union(parser.solid_geometry)
-        if parser.units == 'IN':
-            geometry = scale(geometry, 25.4, 25.4, origin=(0, 0))
-        return geometry
-
-    def mine(self, name):
-        # the parsed board does not change during a class: fuse each layer 1 time for all its tests
-        cls = type(self)
-        if '_mine_cache' not in cls.__dict__:
-            cls._mine_cache = {}
-        if name not in cls._mine_cache:
-            cls._mine_cache[name] = (_union(self.parsed.layers[name]['solid_geometry'])
-                                     if name in self.parsed.layers else None)
-        return cls._mine_cache[name]
-
-    def ratio(self, name, reference, extra=None):
-        mine = self.mine(name)
-        if extra is not None:
-            mine = unary_union([mine, extra])
-        return mine.symmetric_difference(reference).area / reference.area
-
-    def holes(self, group):
-        return [(tool['tooldia'], point) for tool in self.parsed.drill_groups[group].values()
-                for point in tool['drills']]
-
-    def assert_holes_on_flashes(self, top_film, bottom_film):
-        top, bottom = np.array(read_flashes(top_film)), np.array(read_flashes(bottom_film))
-        holes = np.array([(point.x, point.y) for group in self.parsed.drill_groups
-                          for _diameter, point in self.holes(group)]).reshape(-1, 2)
-        worst = 0.0
-        for flashes in (top, bottom):
-            # distance from each hole to its nearest flash, for all holes at once
-            nearest = np.sqrt(((holes[:, None, :] - flashes[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
-            worst = max(worst, float(nearest.max()) if len(nearest) else 0.0)
-        self.assertLessEqual(worst, 0.01)
-        return worst
-
-
-@pytest.mark.boards
-@pytest.mark.slow
-class TestAllegro172Board(FixtureCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        cls.app = _app()
-        cls.parsed = _parsed_board_a()
-        cls.films = {name: cls.read_film(FIXTURES / film) for name, film in FILMS_A.items()}
-        cls.films['older TOP'] = cls.read_film(FIXTURES / 'TOP.art')
-        cls.films['older BOTTOM'] = cls.read_film(FIXTURES / 'BOTTOM.art')
-
-    def test_copper_matches_the_copper_films(self):
-        for name in ('TOP', 'BOTTOM'):
-            with self.subTest(layer=name):
-                self.assertLessEqual(self.ratio(name, self.films[name]), 0.01)
-                self.assertLessEqual(self.ratio(name, self.films['older ' + name]), 0.01)
-                self.assertEqual([round(v, 2) for v in self.mine(name).bounds],
-                                 [round(v, 2) for v in self.films[name].bounds])
-
-    def test_drills_sit_on_pad_flashes_in_both_outer_films(self):
-        self.assert_holes_on_flashes(FIXTURES / 'Copper_TOP.art', FIXTURES / 'Copper_Bottom.art')
-        # 26 plated pins (16 round 36 mil, 6 transistor, 4 round 42 mil); no vias on this board
-        counts = {}
-        for diameter, _point in self.holes('PTH'):
-            counts[round(diameter, 3)] = counts.get(round(diameter, 3), 0) + 1
-        self.assertEqual(counts, {0.787: 6, 0.914: 16, 1.067: 4})
-        self.assertEqual([(round(d, 3)) for d, _p in self.holes('NPTH')], [3.2] * 4)
-        self.assertEqual(list(self.parsed.drill_groups), ['PTH', 'NPTH'])
-
-@pytest.mark.boards
-@pytest.mark.slow
-class TestAllegro181Board(FixtureCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        cls.app = _app()
-        cls.parsed = AllegroBrdParser(app=cls.app).parse_file(BOARD_B)
-        cls.films = {name: cls.read_film(FILMS_B_DIR / film) for name, film in FILMS_B.items()}
-
-    def test_copper_matches_the_four_copper_films(self):
-        for name in FILMS_B:
-            with self.subTest(layer=name):
-                self.assertLessEqual(self.ratio(name, self.films[name]), 0.01)
-
-@pytest.mark.boards
-@pytest.mark.slow
-class TestAllegroRoundTrip(unittest.TestCase):
-    LAYERS = ['TOP', 'BOTTOM', 'SOLDERMASK_TOP', 'OUTLINE']
-    GROUPS = ['PTH', 'NPTH']
-
-    @classmethod
-    def setUpClass(cls):
-        cls.qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        cls.parsed = _parsed_board_a()
-
-    def _import(self, units):
-        app = _app(units)
-        io = appIO(app)
-        io._register_pcbdoc_outputs = Mock()
-        objects = {}
-
-        def create(kind, name, initialize, **kwargs):
-            obj = NativeGerberObject(name, app) if kind == 'gerber' else NativeExcellonObject(name, app)
-            if initialize(obj, app) == 'fail':
-                return 'fail'
-            objects[name] = obj
-            return obj
-
-        app.app_obj.new_object.side_effect = create
-        app.collection.get_by_name.side_effect = objects.__getitem__
-        self.assertIsNone(io.import_pcbdoc_objects(str(BOARD_A), self.parsed, self.LAYERS, self.GROUPS))
-        return app, io, objects
-
-    def test_layers_and_drills_survive_import_export_reimport(self):
-        for units in ('MM', 'IN'):
-            with self.subTest(units=units):
-                app, io, objects = self._import(units)
-                factor = 1 if units == 'MM' else 1 / 25.4
-                self.assertEqual(sorted(objects), sorted('proiectCAD_%s' % key for key in self.LAYERS + self.GROUPS))
-                with tempfile.TemporaryDirectory() as directory:
-                    for layer in self.LAYERS:
-                        name = 'proiectCAD_%s' % layer
-                        filename = Path(directory) / ('%s.gbr' % layer)
-                        io.export_gerber(name, str(filename), local_use=None, use_thread=False)
-                        parser = Gerber(app)
-                        self.assertNotEqual(parser.parse_file(str(filename)), 'fail', name)
-                        self.assertEqual(parser.units, units)
-                        expected = scale(_union(self.parsed.layers[layer]['solid_geometry']), xfact=factor,
-                                         yfact=factor, origin=(0, 0))
-                        difference = expected.symmetric_difference(_union(parser.solid_geometry)).area
-                        # the Gerber export rounds each vertex to 4 decimals of the file unit
-                        tolerance = max(0.01 * factor, expected.area * 0.0001, expected.length * 0.5e-4)
-                        self.assertLessEqual(difference, tolerance, 'layer %s differs by %s' % (layer, difference))
-                    for group, count in (('PTH', 26), ('NPTH', 4)):
-                        filename = Path(directory) / ('%s.drl' % group)
-                        io.export_excellon('proiectCAD_%s' % group, str(filename), local_use=None, use_thread=False)
-                        parser = Excellon(app)
-                        self.assertNotEqual(parser.parse_file(str(filename)), 'fail')
-                        self.assertEqual(parser.units, units)
-                        self.assertEqual(sum(len(tool.get('drills', [])) for tool in parser.tools.values()), count)

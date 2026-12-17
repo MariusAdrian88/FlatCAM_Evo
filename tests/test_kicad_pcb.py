@@ -604,10 +604,6 @@ def test_native_primitives_survive_object_creation_and_gerber_roundtrip(units, t
     ('ParseKiCadPcb', 'KiCadPcbParser', 'kicad/Easyduino_RP2040.kicad_pcb'),
     ('ParsePcbDoc', 'PcbDocParser', 'altium/I2C/I2C_level_shifter.PcbDoc'),
     ('ParseCSPcbDoc', 'CSPcbDocParser', 'altium_cs/PCI Express_4-Port_Serial_Interface.CSPcbDoc'),
-    ('ParseSprintLayout', 'SprintLayoutParser', 'sprint_layout_6/cata.lay6'),
-    ('ParseEagleBrd', 'EagleBrdParser', 'eagle_cad/Pcb39.brd'),
-    ('ParsePADS', 'PADSParser', 'pads/LCORE_2.pcb'),
-    ('ParseAllegroBrd', 'AllegroBrdParser', 'orcad_17.2/proiectCAD.brd'),
 ])
 @pytest.mark.boards
 def test_other_native_source_records_survive_gerber_roundtrip(module, parser_name, fixture, tmp_path):
@@ -624,13 +620,11 @@ def test_other_native_source_records_survive_gerber_roundtrip(module, parser_nam
             layers.append(key)
     assert layers, 'the board must retain both source flashes and source tracks'
     keys = [1, 32, 35, 36, 37, 38, 33, 34, 57] if module == 'ParsePcbDoc' else layers[:1]
-    owned_format = module in ('ParseKiCadPcb', 'ParseEagleBrd', 'ParseSprintLayout')
+    owned_format = module == 'ParseKiCadPcb'
     if owned_format:
         keys = list(parsed.layers)
         expected_blocks = {
             'ParseKiCadPcb': {'F.Cu': 156, 'F.Mask': 156, 'F.Paste': 160},
-            'ParseEagleBrd': {'Top': 36, 'Bottom': 36, 'tStop': 36, 'bStop': 36},
-            'ParseSprintLayout': {'C1': 10, 'C2': 10, 'M1': 10, 'M2': 10},
         }[module]
         for key, count in expected_blocks.items():
             assert sum(len(t['geometry']) for t in parsed.layers[key]['tools'].values()

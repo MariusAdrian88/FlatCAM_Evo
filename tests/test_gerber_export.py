@@ -365,7 +365,7 @@ class TestUntransformedAndMixedFixtures:
         """A parsed file with clear objects keeps its apertures in the export: the records are written in the
         order of the file. Without that order (records made by an editor, a join, an older project) the records are
         still written with their apertures; the export adds at the end what their order can not give."""
-        obj = make_gerber(app, 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art', name='clear')
+        obj = make_gerber(app, 'tests/fixtures/boards/altium/AD26/gerbers_fill/Bluetooth_Sentinel.GBL', name='clear')
         assert obj.needs_region_export() is False
         text = export_gerber_text(app, obj)
         assert '%ADD' in text and '%LPC*%' in text
@@ -580,7 +580,7 @@ class TestLifecycleProject:
         """The project keeps the file order of the objects: the export of the loaded object is the file order. A
         project without that field (an older version) and an object saved after a buffer have no known order: the
         export still writes the flashes and the clear objects, and adds what the order can not give."""
-        source = make_gerber(app, 'tests/fixtures/boards/orcad_17.2/Copper_Bottom.art', name='clear')
+        source = make_gerber(app, 'tests/fixtures/boards/altium/AD26/gerbers_fill/Bluetooth_Sentinel.GBL', name='clear')
         flashes = flash_count(source)
         assert flashes > 0
         loaded = self.save_and_load(app, tmp_path, source)

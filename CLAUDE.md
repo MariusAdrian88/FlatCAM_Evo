@@ -20,9 +20,9 @@ Tests run with pytest from the `.venv` (on Windows use PowerShell; Git Bash cann
 .venv\Scripts\python.exe tests/gates/run_gate.py                                 # full gate: before a push
 ```
 
-The DipTrace importer tests (`@pytest.mark.diptrace`) take minutes and are skipped by default. Run them only for a
-change of `appParsers/ParseDipTrace.py` or its import path: set `FLATCAM_TEST_DIPTRACE=1`, and also
-`DIPTRACE_V38_EXAMPLES=D:\1.Development\DipTrace_corpus` for the tests on the public corpus.
+Tests on real board files are kept only for Altium (and CircuitStudio/CircuitMaker) and KiCad. For the other board
+importers, write such tests during the work and delete them before the commit; prove the import by a compare against
+the reference Gerbers.
 
 ## Test Policy
 

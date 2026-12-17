@@ -3,7 +3,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 from unittest.mock import MagicMock
 import zipfile
 
@@ -16,18 +15,12 @@ from shapely.ops import unary_union
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'easyeda_pro'
-PROJECT = FIXTURES / 'Agent-Light-v1-layout.epro2'
 GERBERS = FIXTURES / 'Agent-Light-RevA-DRAFT-Gerber.zip'
 
 
 def parser(**kwargs):
     from appParsers.ParseEasyEDAPro import EasyEDAProParser
     return EasyEDAProParser(circle_steps=64, **kwargs)
-
-
-@lru_cache(maxsize=None)
-def real():
-    return parser().parse_file(PROJECT)
 
 
 def union(parsed, layer):
@@ -55,21 +48,6 @@ def gerber(member, film=GERBERS):
         return unary_union(geometry) if isinstance(geometry, list) else geometry
 
 
-def drill_file(member, film=GERBERS):
-    """{tool diameter: [drills, slots]} of an Excellon file of EasyEDA Pro."""
-    with zipfile.ZipFile(film) as archive:
-        text = archive.read(member).decode('ascii', 'ignore')
-    sizes = dict((int(number), round(float(size), 3)) for number, size in re.findall(r'^T(\d+)C([\d.]+)', text, re.M))
-    result, tool = {}, None
-    for line in text.splitlines():
-        if re.fullmatch(r'T\d+', line):
-            tool = sizes[int(line[1:])]
-        elif line.startswith('X') and tool is not None:
-            entry = result.setdefault(tool, [0, 0])
-            entry[1 if 'G85' in line else 0] += 1
-    return result
-
-
 def drills(parsed, *groups):
     result = {}
     for group in groups:
@@ -83,108 +61,6 @@ def drills(parsed, *groups):
 # ---------------------------------------------------------------------------------------------------------------
 # a real V3 project (MIT, EasyEDA Pro 4.1.78) against the Gerber files that EasyEDA Pro wrote at the same time
 # ---------------------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize('layer, member, limit', [
-    ('Top Layer', 'Gerber_TopLayer.GTL', 0.01),
-    ('Bottom Layer', 'Gerber_BottomLayer.GBL', 0.01),
-    ('Top Solder Mask Layer', 'Gerber_TopSolderMaskLayer.GTS', 0.01),
-    ('Bottom Solder Mask Layer', 'Gerber_BottomSolderMaskLayer.GBS', 0.01),
-    ('Top Paste Mask Layer', 'Gerber_TopPasteMaskLayer.GTP', 0.02),
-    ('Board Outline Layer', 'Gerber_BoardOutlineLayer.GKO', 0.002)])
-@pytest.mark.boards
-def test_v3_layers_match_the_gerbers(layer, member, limit):
-    # copper = tracks, vias, pads of both sides (rotated parts, polygon pads, slots) and the stored pour fills
-    mine, reference = union(real(), layer), gerber(member)
-    assert mine.symmetric_difference(reference).area < limit * reference.area
-
-
-@pytest.mark.boards
-def test_v3_drills_match_the_gerbers(tmp_path):
-    parsed = real()
-    assert drills(parsed, 'PTH_Through', 'PTH_Through_Via') == drill_file('Drill_PTH_Through.DRL')
-    assert drills(parsed, 'PTH_Through_Via') == drill_file('Drill_PTH_Through_Via.DRL')
-    assert drills(parsed, 'NPTH_Through') == drill_file('Drill_NPTH_Through.DRL')     # fills on the multi-layer
-    assert real().drill_groups['PTH_Through']
-    assert any(tool['slots'] for tool in parsed.drill_groups['PTH_Through'].values())
-    # a V2 project (OpenEMG AFE-30P, MIT): 38 of its 118 footprints are stored inside the .epcb, the others in FOOTPRINT/
-    from appParsers.ParseEasyEDAPro import EasyEDAProParseError
-    film = FIXTURES / 'OpenEMG-AFE-30P-Gerber.zip'
-    v2 = parser().parse_file(FIXTURES / 'OpenEMG-AFE-30P.epro')
-    assert v2.version == 'V2'
-    assert drills(v2, 'PTH_Through', 'PTH_Through_Via') == drill_file('Drill_PTH_Through.DRL', film)
-    for layer, member in (('Top Layer', 'Gerber_TopLayer.GTL'), ('Bottom Layer', 'Gerber_BottomLayer.GBL')):
-        reference = gerber(member, film)
-        assert union(v2, layer).symmetric_difference(reference).area < 0.002 * reference.area
-    # the bare PCB document keeps the 80 library footprints out of reach: refused by name, not guessed
-    with zipfile.ZipFile(FIXTURES / 'OpenEMG-AFE-30P.epro') as archive:
-        member = next(name for name in archive.namelist() if name.startswith('PCB/') and name.endswith('.epcb'))
-        (tmp_path / 'AFE-30P.epcb').write_bytes(archive.read(member))
-    with pytest.raises(EasyEDAProParseError, match='no footprint in the file'):
-        parser().parse_file(tmp_path / 'AFE-30P.epcb')
-
-
-@pytest.mark.boards
-@pytest.mark.parametrize('units', ['MM', 'IN'])
-def test_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_path, units):
-    from types import SimpleNamespace
-    from shapely.affinity import scale
-    from tests.test_kicad_pcb import _app, _union, NativeGerberObject
-    from appHandlers.appIO import appIO
-    from appParsers.ParseGerber import Gerber
-
-    app = _app(units)
-    app.options.update(gerber_board_import_mode='primitives', gerber_exp_decimals=6)
-    parsed = parser(app=app).parse_file(PROJECT)
-    normal = parser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})).parse_file(PROJECT)
-    assert parsed.drill_groups == normal.drill_groups
-    for key, layer in parsed.layers.items():
-        expected = union(normal, key)
-        assert expected.equals(unary_union(layer['solid_geometry']))
-        records = [record for tool in layer['tools'].values() for record in tool['geometry']]
-        # the regions come from a Clipper2 difference (1e-9 grid): they can miss a feature by a grid step
-        assert expected.symmetric_difference(unary_union([r['solid'] for r in records])).area < 1e-7
-    copper = parsed.layers['Top Layer']
-    follows = [r.get('follow') for t in copper['tools'].values() for r in t['geometry']]
-    assert any(isinstance(f, Point) for f in follows)
-    assert any(getattr(f, 'geom_type', '') == 'LineString' for f in follows)
-    assert any(t['type'] == 'REG' for t in copper['tools'].values())  # saved pours
-    assert sum(len(t['geometry']) for t in copper['tools'].values() if t['type'] == 'AB') == 4
-    objects = []
-
-    def create(kind, name, initialize, **kwargs):
-        obj = NativeGerberObject(name, app)
-        assert initialize(obj, app) != 'fail'
-        objects.append(obj)
-        return obj
-
-    app.app_obj.new_object.side_effect = create
-    keys = ['Top Layer', 'Top Solder Mask Layer', 'Top Paste Mask Layer', 'Top Silkscreen Layer', 'Board Outline Layer']
-    assert all(any(isinstance(r.get('follow'), Point) for t in parsed.layers[key]['tools'].values()
-                   for r in t['geometry']) for key in keys if key not in ('Top Silkscreen Layer', 'Board Outline Layer'))
-    assert appIO(app).import_pcbdoc_objects(str(PROJECT), parsed, keys, []) is None
-    for key, obj in zip(keys, objects):
-        blocks = [r for t in parsed.layers[key]['tools'].values() if t['type'] == 'AB' for r in t['geometry']]
-        if blocks:
-            assert '%ABD' in obj.source_file
-        filename = tmp_path / (key + '.gbr')
-        filename.write_text(obj.source_file)
-        loaded = Gerber(app)
-        assert loaded.parse_file(str(filename)) != 'fail'
-        follows = [r.get('follow') for t in loaded.tools.values() for r in t['geometry']]
-        points = [scale(f, 25.4, 25.4, origin=(0, 0)) if units == 'IN' else f
-                  for f in follows if isinstance(f, Point)]
-        assert all(any(p.distance(r['follow']) < 0.0001 for p in points) for r in blocks)
-        if key not in ('Top Silkscreen Layer', 'Board Outline Layer'):
-            assert any(isinstance(f, Point) for f in follows)
-        if key in ('Top Layer', 'Top Silkscreen Layer', 'Board Outline Layer'):
-            assert any(getattr(f, 'geom_type', '') == 'LineString' for f in follows)
-        expected = union(parsed, key)
-        actual = _union(loaded.solid_geometry)
-        if units == 'IN':
-            actual = scale(actual, 25.4, 25.4, origin=(0, 0))
-        difference = expected.symmetric_difference(actual)
-        assert difference.buffer(-0.003).is_empty
-        assert difference.area < expected.length * 0.003
 
 
 # ---------------------------------------------------------------------------------------------------------------

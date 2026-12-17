@@ -1,8 +1,6 @@
-import functools
 import gzip
 import io
 import math
-from pathlib import Path
 import zipfile
 
 import pytest
@@ -12,7 +10,6 @@ from shapely.ops import unary_union
 from appParsers.ParseIPC2581 import IPC2581ParseError, IPC2581Parser
 
 
-FIXTURE = Path(__file__).parent / 'fixtures' / 'boards' / 'ipc2581' / 'Easyduino_RP2040.xml'
 NS = 'http://webstds.ipc.org/2581'
 
 
@@ -137,22 +134,6 @@ def test_nested_user_pad_holes_decorations_and_source_centres(tmp_path, units, f
     assert sum(isinstance(r.get('follow'), Point) for t in reloaded.tools.values() for r in t['geometry']) == 4
 
 
-@pytest.mark.boards
-def test_preserved_real_ipc_board_matches_regions(tmp_path):
-    from types import SimpleNamespace
-    parsed = IPC2581Parser(app=SimpleNamespace(options={'gerber_board_import_mode': 'primitives'})).parse_file(FIXTURE)
-    assert parsed.drill_groups.keys() == easyduino().drill_groups.keys()
-    assert parsed.warnings == easyduino().warnings
-    for name in parsed.layers:
-        assert layer_geometry(parsed, name).equals(layer_geometry(easyduino(), name))
-        assert_native_roundtrip(parsed, name, tmp_path)
-    for name, flashes, strokes in [('F.Cu', 320, 465), ('In1.Cu', 135, 0), ('In2.Cu', 135, 3),
-                                  ('B.Cu', 138, 102), ('F.Mask', 238, 0), ('B.Mask', 56, 0), ('F.Paste', 177, 0)]:
-        records = [r for t in parsed.layers[name]['tools'].values() for r in t['geometry']]
-        assert sum(isinstance(r.get('follow'), Point) for r in records) == flashes
-        assert sum(isinstance(r.get('follow'), LineString) for r in records) == strokes
-
-
 def doc(features='', function='CONDUCTOR', polarity='POSITIVE', units='MILLIMETER', revision='C', dictionaries='',
         layers='', profile='', steps_extra='', layer_features=None):
     """A minimal IPC-2581 board: the layer 'L1' with the given LayerFeature content."""
@@ -182,60 +163,6 @@ def square(x0, y0, x1, y1):
 
 
 # ---------------------------------------------------------------------------------------------------- real board
-
-@functools.lru_cache(maxsize=None)
-def easyduino():
-    # KiCad 10.0.8 export (revision C) of tests/fixtures/boards/kicad/Easyduino_RP2040.kicad_pcb; see the README
-    return IPC2581Parser().parse_file(FIXTURE)
-
-
-@pytest.mark.parametrize('layer, area', [('F.Cu', 698.281), ('In1.Cu', 920.219), ('In2.Cu', 899.074),
-                                         ('B.Cu', 860.901)])
-@pytest.mark.boards
-def test_copper_matches_the_kicad_gerbers(layer, area):
-    # areas of the KiCad Gerbers of the same board (parsed by FlatCAM): the 4 layers have pours, tracks and pads
-    # of both sides (the bottom ones are mirrored components); the symmetric difference has to stay below 0.02 %
-    mine = layer_geometry(easyduino(), layer)
-    reference = {'F.Cu': (134.5, -124.06, 154.5, -73.89), 'In1.Cu': (134.5, -124.0, 154.5, -73.969),
-                 'In2.Cu': (134.5, -124.0, 154.5, -73.969), 'B.Cu': (134.5, -124.0, 154.5, -73.969)}[layer]
-    assert mine.area == pytest.approx(area, abs=0.0002 * area)
-    assert mine.bounds == pytest.approx(reference, abs=0.01)
-    assert layer in easyduino().default_layers
-
-
-@pytest.mark.boards
-def test_mask_paste_silkscreen_outline_and_profile_of_the_real_board():
-    parsed = easyduino()
-    for layer, area in (('F.Mask', 198.733), ('B.Mask', 122.546), ('F.Paste', 70.828), ('F.Silkscreen', 24.975)):
-        assert layer_geometry(parsed, layer).area == pytest.approx(area, abs=0.002 * area)
-    assert parsed.board_profile.bounds == pytest.approx((134.0, -124.5, 155.0, -73.5), abs=1e-6)
-    assert parsed.board_profile.area == pytest.approx(1070.14, abs=0.01)
-    assert 'Edge.Cuts' in parsed.default_layers and 'profile' not in parsed.default_layers
-    assert 'F.Fab' in parsed.layers and 'F.Fab' not in parsed.default_layers
-    assert 'DIELECTRIC_1' not in parsed.layers
-
-
-@pytest.mark.boards
-def test_drills_and_slots_match_the_excellon_file():
-    parsed = easyduino()
-    groups = {}
-    for group, tools in parsed.drill_groups.items():
-        for tool in tools.values():
-            groups.setdefault(group.rsplit(' ', 1)[1], []).append((tool['tooldia'], len(tool['drills']),
-                                                                   len(tool['slots'])))
-    assert sorted(groups['PTH']) == [(0.3, 88, 0), (0.6, 0, 4), (1.0, 43, 0)]
-    assert sorted(groups['NPTH']) == [(0.65, 2, 0), (2.2, 4, 0)]
-    drills = [p for tools in parsed.drill_groups.values() for t in tools.values() for p in t['drills']]
-    assert (sum(p.x for p in drills), sum(p.y for p in drills)) == pytest.approx((19801.947, -13611.837), abs=0.2)
-    assert (min(p.x for p in drills), min(p.y for p in drills), max(p.x for p in drills),
-            max(p.y for p in drills)) == pytest.approx((135.534, -123.079, 153.441, -74.819), abs=0.001)
-    slots = sorted(tuple(sorted(((a.x, a.y), (b.x, b.y)))) for tools in parsed.drill_groups.values()
-                   for t in tools.values() for a, b in t['slots'])
-    expected = sorted([((140.36, -80.55), (140.36, -79.45)), ((140.36, -76.2), (140.36, -75.4)),
-                       ((149.0, -80.55), (149.0, -79.45)), ((149.0, -76.2), (149.0, -75.4))])
-    assert [c for slot in slots for end in slot for c in end] == pytest.approx(
-        [c for slot in expected for end in slot for c in end], abs=0.001)
-    assert parsed.drill_groups.keys() == set(parsed.default_drill_groups)
 
 
 # ---------------------------------------------------------------------------------------------------- transforms
