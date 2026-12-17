@@ -6,8 +6,8 @@
 # #################################################################################################
 # This file contains python only requirements to be installed with pip
 
-# Python packages that cannot be installed with pip (e.g. GDAL) are not included.
-# For Windows, GDAL wheel can be found here: https://github.com/cgohlke/geospatial-wheels
+# The GDAL Python package (osgeo) is not needed: the rasterio wheels and the conda-forge rasterio
+# package bring their own GDAL library.
 
 # Usage: pip install -r requirements.txt
 # #################################################################################################
@@ -65,5 +65,5 @@ darkdetect
 pytest>=9.0
 pytest-xdist>=3.8
 
-gdal
+# Image import plugin
 rasterio>=1.4.0

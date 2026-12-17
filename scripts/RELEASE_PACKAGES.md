@@ -40,7 +40,9 @@ An unknown release/tag fails rather than creating a new release. Duplicate runs 
 `make_freeze.py` is not required. It follows that script's `lib/` resource layout and includes the dynamically
 loaded OpenGL and OR-Tools modules and the in-app update-checking package. It doesn't build the Windows updater.
 
-Builds use Python 3.13 and conda-forge for GDAL, Rasterio (1.4.0 or newer), FreeType, Tcl/Tk and NumPy 2. Conda
+Builds use Python 3.13 and conda-forge for Rasterio (1.4.0 or newer, it brings the GDAL library), FreeType, Tcl/Tk
+and NumPy 2. `requirements.txt` must not list the GDAL Python package (`gdal`): pip builds it from source, and the
+build fails when its version is newer than the conda-forge GDAL library. Conda
 installs NumPy, so pip doesn't replace the NumPy that the native libraries are built against. The Python requirements
 come from `requirements.txt`. OR-Tools is pinned to 9.14.6206 and cx_Freeze to 8.7.3.
 

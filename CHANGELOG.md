@@ -42,6 +42,9 @@ Automatic Tool Changer (ATC), issue #106:
 Translations:
 - updated: German, Spanish, Italian, Brazilian Portuguese and Romanian
 
+Release and dependencies:
+- fixed: the Linux AppImage build failed: requirements.txt still listed the GDAL Python package, and pip built GDAL 3.13.4 from source against the conda-forge GDAL 3.13.3 library. The package is removed, because FlatCAM does not import it and Rasterio brings its own GDAL library
+
 - updated the app version string and splash images
 - RELEASE 1.15
 
