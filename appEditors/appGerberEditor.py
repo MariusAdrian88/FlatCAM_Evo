@@ -6144,7 +6144,11 @@ class AppGerberEditor(QtCore.QObject):
             if not native:
                 region_records.sort(key=lambda record: Polygon(record['solid'].exterior).area, reverse=True)
             # The native writer reserves integer 0 for regions; renamed REG apertures otherwise flatten the board.
-            native_tools[0 if 0 not in native_tools else region_key] = dict(region_meta, geometry=region_records)
+            # the region aperture can already hold native records (the dark and clear regions of the source): the
+            # damaged material is added to them, it does not replace them
+            region_target = 0 if 0 not in native_tools else region_key
+            kept = native_tools[region_target]['geometry'] if region_target in native_tools else []
+            native_tools[region_target] = dict(region_meta, geometry=kept + region_records)
 
         grb_obj.tools = native_tools
         grb_obj.aperture_macros = deepcopy(self.gerber_obj.aperture_macros)
