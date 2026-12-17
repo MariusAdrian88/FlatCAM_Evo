@@ -131,10 +131,10 @@ class DipTraceParser:
                     'Cutout', 'Placement Keepout', None, 'Top Dimension', 'Bottom Dimension',
                     'Non-Signal', 'Top Courtyard', 'Bottom Courtyard', 'Top Outline',
                     'Bottom Outline', 'Top Terminals', 'Bottom Terminals')
-    VERSIONS = (37, 38, 39, 40, 41, 44, 45, 46, 49, 50, 53, 54, 58, 60)
+    VERSIONS = (37, 38, 39, 40, 41, 44, 45, 46, 49, 50, 53, 54, 58, 60, 62)
     # v54 placement/marking/pad-mode/extension records. v49 (official BGA_autorouter,
     # Differential_Pairs, BeagleBone_Black) has them too; v46 boards have none.
-    MODERN = (49, 50, 53, 54, 58, 60)
+    MODERN = (49, 50, 53, 54, 58, 60, 62)
     OPENINGS = (45, 46) + MODERN        # global mask/paste offset frame
     PICTURE_PIXELS = 16000000           # larger raster pictures aren't drawn
 
@@ -187,6 +187,10 @@ class DipTraceParser:
         self._marking_font = None
         self._marking_globals = []
         self.documentation_tables = []
+        # LineWidth Silk of the board settings (mm), None if the record is not decodable
+        self.silk_width = None
+        self.table_width = None
+        self._deferred_silk = []
         self.differential_pairs = []
         self.pours = []
         self.teardrops = {}
@@ -224,6 +228,16 @@ class DipTraceParser:
             yield pos
             start = pos + len(pattern)
 
+    def _draw_with_width(self, layer, width, draw):
+        # A silk graphic saved without a width takes the board's LineWidth Silk, which is
+        # saved after the graphics: its drawing waits until the end of the parse.
+        if width > 0:
+            draw(width)
+        elif layer in ('Top Silk', 'Bottom Silk'):
+            self._deferred_silk.append(draw)
+        else:
+            draw(0.1524)
+
     def _add(self, layer, shape, follow=None):
         if not shape.is_empty:
             self._solids.setdefault(layer, []).append(shape)
@@ -245,6 +259,12 @@ class DipTraceParser:
                                          % data[1:12].decode('latin-1'))
             raise DipTraceParseError('Not a native DipTrace PCB board (bad DTBOARD signature)')
         self.version = reader.number()
+        if self.version > self.VERSIONS[-1]:
+            # Newer than any tested file: read it with the newest known layout (v62 matched v60
+            # byte for byte). A wrong guess raises DipTraceParseError from parse_bytes().
+            self.warnings.append('DipTrace format version %s is newer than the newest tested version %s; '
+                                 'the import may be incomplete.' % (self.version, self.VERSIONS[-1]))
+            self.version = self.VERSIONS[-1]
         if self.version not in self.VERSIONS:
             raise DipTraceParseError('Unsupported DipTrace format version %s; supported versions: %s'
                                      % (self.version, ', '.join(map(str, self.VERSIONS))))
@@ -327,8 +347,15 @@ class DipTraceParser:
             opening_settings = self._mask_defaults(data, font, end)
             if self.version in self.MODERN:
                 self._pad_modes(data, opening_settings, end, components)
+        previous = None
         for component in components:
+            if previous is not None and self.version in self.MODERN:
+                stored = self._side_record(data, previous['geometry_end'], component['pos'])
+                if stored is not None:
+                    component['premirrored'] = stored
+                    component['bottom'] = component['flag_bottom'] or stored
             self._component_geometry(data, component)
+            previous = component
         self._read_nets(data, components[-1]['geometry_end'], font)
         route_end = self._routing(data, components[-1]['geometry_end'], font)
         records = self._board_graphics_table(data, route_end or components[-1]['geometry_end'], font)
@@ -336,6 +363,8 @@ class DipTraceParser:
         if self.version in self.MODERN:
             self._board_extensions(data, max(placements, default=font), records)
         self._pours(data, font)
+        for draw in self._deferred_silk:
+            draw(self.silk_width or 0.1524)
         self._pair_metadata(data, font)
         if self.version in self.MODERN:
             # Only decode errors: _teardrops() adds copper after the whole frame
@@ -514,6 +543,66 @@ class DipTraceParser:
             raise DipTraceParseError('Ambiguous DipTrace differential-pair metadata')
         self.differential_pairs = next(iter(candidates.values()), [])
 
+    SIDE_METADATA = re.compile(rb'([\x00\x01])\x0f\x42[\x3f\x40]([\x00\x01])\x0f..\x3b...\x3b...\x00\x00',
+                               re.S)
+
+    @classmethod
+    def _stored_side(cls, data, begin, pos):
+        # Two equal booleans around a layer/group number in the metadata before the header;
+        # the component's field strings may follow (Banana_Pi J4, BGA_autorouter C1 and L2).
+        match = None
+        for match in cls.SIDE_METADATA.finditer(data, begin, pos):
+            pass
+        return bool(match and match.group(1)[0] and match.group(2)[0])
+
+    @staticmethod
+    def _side_record(data, begin, pos):
+        # v49+: the bytes between the previous component's last record (its geometry_end) and
+        # this component's header are one fixed record, verified on CNC_controller (v54),
+        # Banana_Pi, BeagleBone_Black and BGA_autorouter: 2 bytes, four 4-byte numbers,
+        # a boolean, a 3D-model path string with its 4-byte transform numbers (nine), four
+        # flag bytes, seven 3-byte numbers, a boolean, four 3-byte and four 4-byte numbers,
+        # then the SIDE record: boolean, number 0, boolean, id, two 4-byte numbers, two
+        # bytes, a count of (key, value, number) user fields. The last field's number is
+        # the header's first number, so the record must end exactly 3 bytes into the header.
+        # Both side booleans are 1 for a bottom part (CNC_controller C18/C23). Returns the
+        # side, or None when the record does not parse to the header (first component of a
+        # board, vias and pads with another layout).
+        try:
+            reader = _Reader(data, begin, pos + 3)
+            reader.take(2)
+            for _ in range(4):
+                reader.number(4)
+            reader.take(1)
+            reader.number()
+            reader.string()
+            for _ in range(9):
+                reader.number(4)
+            reader.take(4)
+            for _ in range(7):
+                reader.number()
+            reader.take(1)
+            for _ in range(4):
+                reader.number()
+            for _ in range(4):
+                reader.number(4)
+            first = reader.take(1)[0]
+            reader.number()
+            second = reader.take(1)[0]
+            reader.number()
+            reader.number(4)
+            reader.number(4)
+            reader.take(2)
+            for _ in range(reader.count(4)):
+                reader.string()
+                reader.string()
+                reader.number()
+        except (DipTraceParseError, UnicodeError):
+            return None
+        if reader.pos != pos + 3 or first > 1 or second > 1:
+            return None
+        return bool(first and second)
+
     def _components(self, data, start, end):
         components = []
         for marker in self._positions(data, self.BOUNDARY[3:], start + 3, end):
@@ -542,7 +631,13 @@ class DipTraceParser:
             reader.take(19)               # default pad dimensions and field state
             reader.take(reader.count(3) * 3)  # counted field IDs, including v41 lists of two or three
             display, ref, value, extra = [reader.string() for _ in range(4)]
-            component = {'pos': pos, 'xy': xy, 'bottom': bool(flags[1]), 'ref': ref,
+            # v49+ keep the side in the metadata before the header and store a bottom
+            # part's pads and graphics already mirrored (CNC_controller C18/C23). The side
+            # record is decoded in _parse (_side_record) once the previous component is read;
+            # this byte scan only serves the first component and unparsable records.
+            stored_bottom = self.version in self.MODERN and self._stored_side(data, components[-1]['header_end'] if components else start, pos)
+            component = {'pos': pos, 'xy': xy, 'bottom': bool(flags[1]) or stored_bottom,
+                         'flag_bottom': bool(flags[1]), 'premirrored': stored_bottom, 'ref': ref,
                          'pattern': pattern, 'display': display, 'value': value,
                          'dimensions': dimensions, 'header_end': reader.pos}
             components.append(component)
@@ -857,7 +952,7 @@ class DipTraceParser:
     @staticmethod
     def _place(geometry, component):
         geometry = rotate(geometry, component['angle'], origin=(0, 0))
-        if component['bottom']:
+        if component['bottom'] and not component.get('premirrored'):
             geometry = scale(geometry, xfact=-1, yfact=1, origin=(0, 0))
         return translate(geometry, *component['xy'])
 
@@ -1026,7 +1121,9 @@ class DipTraceParser:
                     or any(layer != -1 and layer not in self._copper_layers
                            for layer, _, _, _ in plane['thermal'])):
                 raise DipTraceParseError('Unresolved DipTrace per-layer plane pad settings in %s' % component['ref'])
-            span = tuple(layer for layer in self._copper_layers if not plane['blind'] or layer in plane['blind'])
+            # BlindLay lists the copper layers the pad is NOT drawn on (BGA_autorouter v49:
+            # blind 3..7 is the 1-3 via of the exported Top-SIG1 drill file).
+            span = tuple(layer for layer in self._copper_layers if layer not in plane['blind'])
             if plane['blind'] and (not span or span != self._copper_layers[
                     self._copper_layers.index(span[0]):self._copper_layers.index(span[-1]) + 1]):
                 raise DipTraceParseError('Noncontiguous DipTrace blind pad span in %s' % component['ref'])
@@ -1049,7 +1146,7 @@ class DipTraceParser:
                 flash_shape = 'block'
             outer = self._copper_layers[-1 if bool(component['bottom']) ^ bool(pad_side) else 0]
             for layer in ([outer] if mount else self._copper_layers):
-                if layer in plane['hidden'] or (plane['blind'] and layer not in plane['blind']):
+                if layer in plane['hidden'] or layer in plane['blind']:
                     continue
                 copper = shape
                 copper_shape, copper_width, copper_height, copper_center = flash_shape, width, height, flash_center
@@ -1148,9 +1245,9 @@ class DipTraceParser:
                                                    'rect' if abs(flash_angle - round(flash_angle / 90) * 90) <= 1e-8 else 'block',
                                                    w, h, flash_angle)
             if not mount and drill > 0:
-                group = 'PTH' if span == self._copper_layers else 'PTH_%d-%d' % (span[0], span[-1])
+                group = 'PTH' if span == self._copper_layers else 'PTH_%d-%d' % (span[0] + 1, span[-1] + 1)
                 self._hole(center, drill, slot if hole_type else drill,
-                           (-component['angle'] - angle) if component['bottom'] else component['angle'] + angle,
+                           (-component['angle'] - angle) if component['bottom'] and not component['premirrored'] else component['angle'] + angle,
                            group=group)
         self._component_graphics(reader, component)
         self._mount_holes(reader, component)
@@ -1287,11 +1384,13 @@ class DipTraceParser:
                                angle=angle, component=component, font=font, vector=vector,
                                spacing=spacing, align=align)
             else:
-                line_width = line_width if line_width > 0 else 0.1524
-                shape, follow = self._graphic(kind, points, line_width)
-                shape, follow = self._place(shape, component), self._place(follow, component)
-                self._add(layer, shape, follow)
-                self._record_graphic(layer, kind, points, shape, follow, line_width, component)
+                def draw(width, layer=layer, kind=kind, points=points):
+                    shape, follow = self._graphic(kind, points, width)
+                    shape, follow = self._place(shape, component), self._place(follow, component)
+                    self._add(layer, shape, follow)
+                    self._record_graphic(layer, kind, points, shape, follow, width, component)
+
+                self._draw_with_width(layer, line_width, draw)
 
     def _component_text(self, data, component, records):
         if not records or component['placement'] is None:
@@ -1581,10 +1680,12 @@ class DipTraceParser:
             kind, layer, points, width = record['kind'], record['layer'], record['points'], record['width']
             if kind not in (6, 7):
                 mapping = {0: 1, 1: 6, 2: 2, 3: 4, 4: 3, 5: 5, 8: 8, 9: 9}
-                shape, follow = self._graphic(mapping.get(kind, -1), points, width if width > 0 else 0.1524)
-                self._add(layer, shape, follow)
-                self._record_graphic(layer, mapping.get(kind, -1), points, shape, follow,
-                                     width if width > 0 else 0.1524)
+                def draw(width, layer=layer, kind=mapping.get(kind, -1), points=points):
+                    shape, follow = self._graphic(kind, points, width)
+                    self._add(layer, shape, follow)
+                    self._record_graphic(layer, kind, points, shape, follow, width)
+
+                self._draw_with_width(layer, width, draw)
             elif self.version not in self.MODERN:
                 if kind == 6 and points:
                     self._text(layer, record['text'], points[0], record['size'], record['aspect'],
@@ -1929,7 +2030,7 @@ class DipTraceParser:
                     solid = translate(pad, *xy)
                     self._add(copper, solid, Point(xy))
                     self._primitives.flash(copper, solid, xy, 'circle', diameter, diameter)
-                group = 'PTH' if span == self._copper_layers else 'PTH_%d-%d' % (span[0], span[-1])
+                group = 'PTH' if span == self._copper_layers else 'PTH_%d-%d' % (span[0] + 1, span[-1] + 1)
                 self._hole(Point(xy), drill, group=group)
                 # A route point has no mask state (Habitat, SJTwo): the import's via choice.
                 self.missing_opening_defaults.add('vias')
@@ -2007,19 +2108,29 @@ class DipTraceParser:
                 self._stroke('Unfilled Copper %s' % layer, outline + [outline[0]], width)
                 self.warnings.append('A DipTrace copper pour has no saved fill. Its boundary is imported '
                                      'as unchecked documentation, not manufactured copper.')
+        # The counted list after the pours (text-style entries: 64 bytes, a flag byte, a font
+        # name, 31 bytes; re-arm v41 8 entries, GPSDO v54 6) is followed by 29 bytes and the
+        # LineWidth Silk/Table/Titles/BoardOutline values (XML order).
+        start = reader.pos
+        try:
+            for _ in range(reader.count(1)):
+                reader.take(65)
+                reader.string()
+                reader.take(31)
+            reader.take(29)
+            widths = [reader.number(4) / 30000 for _ in range(4)]
+            if all(0 < value < 100 for value in widths):
+                self.silk_width, self.table_width = widths[0], widths[1]
+        except (DipTraceParseError, ValueError, IndexError):
+            pass
+        reader.pos = start
         if self.documentation_tables:
             self._draw_documentation_tables(reader)
 
     def _draw_documentation_tables(self, reader):
-        # The pour list is followed by a counted list, then 29 bytes and the
-        # LineWidth Silk/Table/Titles/BoardOutline values (XML order). With an
-        # empty list: Marking 12556, Quick_Start 72283, Habitat_V3 515125, all
-        # 0.25/0.25/0.25/0.14 mm (0.14 = Habitat's BoardOutline.gbr aperture).
-        # GPSDO v54 has 6 list entries of undecoded size: no width is read.
-        width = None
-        if reader.count(1) == 0:
-            reader.take(29)
-            width = [reader.number(4) / 30000 for _ in range(4)][1]
+        # The LineWidth values are decoded in _pours. Marking 12556, Quick_Start 72283,
+        # Habitat_V3 515125: all 0.25/0.25/0.25/0.14 mm (0.14 = Habitat's BoardOutline.gbr aperture).
+        width = self.table_width
         for table in self.documentation_tables:
             # Habitat_V3 TopAssembly.gbr proves p0 = p1 = p3 = 0 is Top Assembly.
             # Which of them holds the layer is unproved, so other values stay out.

@@ -643,6 +643,52 @@ class TestDipTraceBoard(unittest.TestCase):
                     blocks = [r for t in tools.values() if t['type'] == 'AB' for r in t['geometry']]
                     self.assertEqual(len(blocks), 2)
 
+        # DipTrace 5.3 (v62) board: Through.drl has 2 + 6 + 2 + 8 holes spread over 50.165 x 28.575 mm
+        v62 = self.FIXTURE.parent / 'Diptrace1' / 'test.dip'
+        parsed = DipTraceParser().parse_file(v62)
+        self.assertEqual(parsed.version, 62)
+        self.assertTrue(all(parsed.layers[name]['solid_geometry'] for name in (0, 1, 'Top Silk', 'Top Mask')))
+        tools = parsed.drill_groups['PTH']
+        self.assertEqual([len(tool['drills']) for tool in tools.values()], [2, 6, 2, 8])
+        drills = [p for tool in tools.values() for p in tool['drills']]
+        self.assertAlmostEqual(max(p.x for p in drills) - min(p.x for p in drills), 50.165, places=2)
+        self.assertAlmostEqual(max(p.y for p in drills) - min(p.y for p in drills), 28.575, places=2)
+        # Component outlines saved without a width use the board's LineWidth Silk (0.25 mm);
+        # DipTrace's own TopSilk.gbr covers 41.904 mm2
+        self.assertAlmostEqual(unary_union(parsed.layers['Top Silk']['solid_geometry']).area, 41.904, delta=0.42)
+        # A newer version is read with a warning; a gap between known versions stays refused
+        data = bytearray(v62.read_bytes())
+        data[8:11] = (1000000 + 70).to_bytes(3, 'big')
+        newer = DipTraceParser().parse_bytes(bytes(data))
+        self.assertEqual(len(newer.drill_groups['PTH']), 4)
+        self.assertTrue(any('newer' in warning for warning in newer.warnings))
+        data[8:11] = (1000000 + 43).to_bytes(3, 'big')
+        with self.assertRaises(ValueError):
+            DipTraceParser().parse_bytes(bytes(data))
+
+        # v49 blind/buried vias: DipTrace's own drill files name the spans 1-3 and 1-6; the pad
+        # exists on those layers (BlindLay lists the others)
+        bga = self.FIXTURE.parent / 'BGA_autorouter' / 'BGA_autorouter.dip'
+        if bga.exists():
+            parsed = DipTraceParser().parse_file(bga)
+            groups = parsed.drill_groups
+            self.assertEqual({name: sum(len(tool['drills']) for tool in tools.values())
+                              for name, tools in groups.items() if name.startswith('PTH_')},
+                             {'PTH_1-3': 332, 'PTH_1-6': 374})
+            via = next(iter(groups['PTH_1-3'].values()))['drills'][0]
+            self.assertTrue(unary_union(parsed.layers[2]['solid_geometry']).intersects(via))
+            self.assertFalse(unary_union(parsed.layers[6]['solid_geometry']).intersects(via))
+        # v49 stores a bottom part mirrored with its side in the metadata before the header:
+        # CNC_controller C23 (a capacitor) is soldered on the bottom
+        cnc = self.FIXTURE.parent / 'CNC_controller' / 'CNC_controller.dip'
+        if cnc.exists():
+            parsed = DipTraceParser().parse_file(cnc)
+            for pad in (Point(20.75, 28.0), Point(20.75, 29.5)):
+                for layer in (1, 'Bottom Mask', 'Bottom Paste'):
+                    self.assertTrue(unary_union(parsed.layers[layer]['solid_geometry']).intersects(pad), layer)
+            # the board has two bottom parts (C18, C23) and DipTrace's BottomPaste.gbr covers 3.2 mm2
+            self.assertAlmostEqual(unary_union(parsed.layers['Bottom Paste']['solid_geometry']).area, 3.2, delta=0.05)
+
     def test_legacy_string_layouts_preserve_outer_layer_pads_and_mechanical_holes(self):
         from appParsers.ParseDipTrace import DipTraceParser
 
@@ -1052,7 +1098,10 @@ def test_diptrace_source_primitives_preserve_geometry_and_gerber_roundtrip(tmp_p
         expected = unary_union(normal.layers[key]['solid_geometry'])
         assert expected.equals(unary_union(layer['solid_geometry']))
         represented = unary_union([r['solid'] for t in layer['tools'].values() for r in t['geometry']])
-        assert expected.symmetric_difference(represented).area < 1e-8
+        # Clipper2 rounds to a 1e-9 grid: edge slivers up to ~1e-8 wide are noise; anything wider is a real change
+        difference = expected.symmetric_difference(represented)
+        assert difference.buffer(-1e-7).is_empty
+        assert difference.area < expected.length * 1e-8
     copper = parsed.layers[0]
     follows = [r.get('follow') for t in copper['tools'].values() for r in t['geometry']]
     assert any(isinstance(f, Point) for f in follows)
