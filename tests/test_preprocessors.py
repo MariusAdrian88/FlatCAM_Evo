@@ -580,6 +580,12 @@ def test_atc_automatic_number_taken_by_another_tool_moves_on_with_the_right_dril
     warnings = [str(c.args[0]) for c in app.inform.emit.call_args_list if '[WARNING_NOTCL]' in str(c.args[0])]
     assert any('1 -> T2' in w for w in warnings)
 
+def test_atc_automatic_number_after_the_last_one_starts_again_from_1():
+    from appCommon.atc import job_numbers
+    # row 9999 is automatic but its row ID is taken: no T10000, the lowest free number
+    tools = {9999: {'data': {}}, 1: {'data': {'atc_tool_number': 9999}}, 2: {'data': {'atc_tool_number': 1}}}
+    assert job_numbers(tools) == {1: 9999, 2: 1, 9999: 2}
+
 def test_atc_header_lists_the_tools_by_their_numbers_also_when_swapped():
     __, header, __ = atc_drill_job('GRBL_11', {1: 2, 2: 1})
     assert '(Tool: 2 -> Dia: 0.8)' in header and '(Tool: 1 -> Dia: 1.0)' in header

@@ -35,6 +35,7 @@ from camlib import deepcopy_keep_geometry, Geometry, grace, flatten_shapely_geom
     area_outline_paths, boundary_passes_message, isolation_leftover_paths, milling_orient, pass_covers_area
 from appCommon.SafeEval import safe_eval
 from appCommon.tool_diameter import table_diameter, same_tool_diameter, same_tool_properties
+from appCommon.atc import cutter
 from appPlugins.Common.clearing.selection import AreaSelector
 from appPlugins.Common.clearing.ui_sections import show_exclusion_section
 from appCommon.ExclusionZones import distinct_zones
@@ -1094,6 +1095,10 @@ class ToolIsolation(Geometry, AppTool):
             warned = False
             for row, tool_uid, data in candidates:
                 tool = self.iso_tools[tool_uid]
+                # ATC: a new V-tip diameter or angle is another cutter (its number is automatic again); a new Cut Z
+                # is the same V cutter at another depth
+                if data.get('atc_tool_number') and cutter(dict(tool, data=data)) != cutter(tool):
+                    data['atc_tool_number'] = 0
                 new_tooldia = self.v_effective_diameter(data)
                 if new_tooldia is None:
                     tool['data'] = data
@@ -1255,11 +1260,15 @@ class ToolIsolation(Geometry, AppTool):
             for tooluid_key, tooluid_val in self.iso_tools.items():
                 if int(tooluid_key) == tooluid_item:
                     new_option_value = self.form_fields[option_changed].get_value()
+                    old_cutter = cutter(tooluid_val)
                     if option_changed in tooluid_val:
                         tooluid_val[option_changed] = new_option_value
                     if option_changed in tooluid_val['data'] or option_changed in (
                             'tools_iso_strategy', 'tools_iso_voronoi_spacing', 'tools_iso_voronoi_pads'):
                         tooluid_val['data'][option_changed] = new_option_value
+                    # ATC: another tool shape (or V-tip) is another cutter: its number is automatic again
+                    if tooluid_val['data'].get('atc_tool_number') and cutter(tooluid_val) != old_cutter:
+                        tooluid_val['data']['atc_tool_number'] = 0
 
         self.blockSignals(False)
 
@@ -1297,7 +1306,11 @@ class ToolIsolation(Geometry, AppTool):
                 continue
             own_dia = tooluid_val['tooldia']
             own_atc = tooluid_val['data'].get('atc_tool_number')
+            old_cutter = cutter(tooluid_val)
             tooluid_val['data'] = deepcopy(temp_tool_data)
+            # ATC: the copied shape or V-tip made another cutter of this row: its number is automatic again
+            if own_atc and cutter(dict(tooluid_val, tooldia=own_dia)) != old_cutter:
+                own_atc = 0
             # the ATC number belongs to the cutter of each row: it is not a parameter to copy
             tooluid_val['data'].pop('atc_tool_number', None)
             if own_atc is not None:

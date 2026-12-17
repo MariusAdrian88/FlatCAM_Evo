@@ -26,6 +26,12 @@ Automatic Tool Changer (ATC), issue #106:
 - added: ATC Tool number (0 = automatic) for each tool in Milling, Drilling and the Tools Database, shown only with ATC On. An automatic tool uses its row number, or the next free number when another tool has that number. A message lists the automatic tools and the tools of different diameters that share a number
 - added: a tool from the Tools Database brings its ATC Tool number to Milling, Drilling, Isolation, NCC, Paint and Cutout. A new diameter in the job or in the Geometry and Excellon editors sets the number to 0, and so does a copy of a tool in the Tools Database
 - added: with ATC On, the merge and the join of tools (also in the Tcl commands) keep tools with different ATC Tool numbers separate
+- changed: with ATC On, different cutters of a job with tool changes can no longer share an ATC Tool number. An error names the number and the cutters, and no G-code is made. The same V tool at two depths can share one
+- added: milling an Excellon object uses an ATC Tool number of its own, separate from the number of the drill. A new milling diameter sets it to 0
+- fixed: with more tools selected, an ATC Tool number is stored only when all of them are the same cutter. Before, all the selected tools got the number
+- fixed: a new tool shape, V-Tip diameter or V-Tip angle sets the ATC Tool number to 0. A new depth keeps it
+- fixed: an automatic ATC number is never higher than 9999
+- fixed: the join of Geometry objects into an Excellon object keeps tools with different ATC Tool numbers separate when ATC is On
 
 Translations:
 - updated: German, Spanish, Italian, Brazilian Portuguese and Romanian

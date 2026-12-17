@@ -9,6 +9,8 @@ import re
 
 ATC_MAX = 9999
 KEYWORD = 'ATC'
+# tools_mill_tool_shape of a V-shape milling tool
+V_SHAPE = 5
 
 # M6 / M06 (any number of leading zeros), not M60 or M61
 _M6_RE = re.compile(r'(?<![A-Z_])M0*6(?![0-9.])', re.IGNORECASE)
@@ -81,6 +83,11 @@ def job_numbers(tools):
         number = _row_id(key) + 1
         while number in taken:
             number += 1
+        if number > ATC_MAX:
+            # above the range of the ATC numbers: the lowest free number from 1
+            number = 1
+            while number in taken:
+                number += 1
         numbers[key] = number
         taken.add(number)
     return numbers
@@ -100,13 +107,60 @@ def _diameter(record):
         return None
 
 
-def shared_number_conflicts(tools, numbers):
-    """The numbers (sorted) held by 2 or more tools of different diameters."""
-    diameters = {}
-    for key, number in numbers.items():
-        if key in tools:
-            diameters.setdefault(number, set()).add(_diameter(tools[key]))
-    return sorted(number for number, dias in diameters.items() if len(dias) > 1)
+def _rounded(value):
+    try:
+        return round(float(value), 6)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def cutter(record, milling=True):
+    """
+    The physical cutter of a tool record: 2 records with the same value are the same cutter.
+
+    A V-shape milling tool (tools_mill_tool_shape == V_SHAPE) is its V-tip diameter and V-tip angle: its effective
+    diameter changes with the depth. Any other tool (and every tool of a drilling job: milling=False) is its diameter.
+    A V tool and a non-V tool are never the same cutter.
+    """
+    data = record.get('data') if isinstance(record, dict) else None
+    if milling and isinstance(data, dict) and data.get('tools_mill_tool_shape') == V_SHAPE:
+        return 'V', _rounded(data.get('tools_mill_vtipdia')), _rounded(data.get('tools_mill_vtipangle'))
+    return 'D', _diameter(record), None
+
+
+def excellon_mill_cutter(data):
+    """The cutter of the Milling job of an Excellon tool (its milling bit, not the drill), from the tool data."""
+    data = data if isinstance(data, dict) else {}
+    return cutter({'tooldia': data.get('tools_mill_milling_dia'), 'data': data})
+
+
+def same_cutter(records, milling=True):
+    """True when all the tool records are the same physical cutter (see cutter())."""
+    return len({cutter(record, milling) for record in records}) <= 1
+
+
+def cutter_text(value):
+    """The cutter (a value of cutter()) for a message: '0.8' or 'V 0.2 / 60'."""
+    kind, size, angle = value
+    if kind == 'V':
+        return 'V %s / %s' % (size, angle)
+    return str(size)
+
+
+def shared_cutter_conflicts(tools, used=None, milling=True):
+    """
+    The ATC numbers that 2 or more different cutters of a job share: [(number, [cutter, ...]), ...], sorted. Such a job
+    would change to the wrong cutter.
+
+    :param tools:   the tools ({key: record})
+    :param used:    the keys of the tools that the job uses; None = all the tools
+    :param milling: False for a drilling job (only the diameter is the cutter)
+    """
+    job_tools = tools if used is None else {key: tools[key] for key in used if key in tools}
+    cutters = {}
+    for key, number in job_numbers(job_tools).items():
+        cutters.setdefault(number, set()).add(cutter(job_tools[key], milling))
+    return [(number, sorted(values, key=str)) for number, values in sorted(cutters.items()) if len(values) > 1]
 
 
 def header_text(text, numbers):

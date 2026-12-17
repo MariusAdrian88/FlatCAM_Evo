@@ -569,6 +569,30 @@ def test_mixed_excellon_job_keeps_submitted_methods_and_tool_changes():
 def messages(app):
     return ' '.join(str(c.args[0]) for c in app.inform.emit.call_args_list if c.args)
 
+def t_numbers(gcode):
+    return {int(n) for n in re.findall(r'\bT(\d+)\b', gcode)}
+
+@pytest.mark.parametrize('shape, refused', [
+    ({}, True),                                                     # 0.1 and 0.2 mm end mills
+    ({'tools_mill_tool_shape': 5, 'tools_mill_vtipdia': 0.1, 'tools_mill_vtipangle': 30}, False),  # 1 V-bit, 2 depths
+])
+def test_atc_shared_number_of_two_cutters_makes_no_job(shape, refused):
+    app, job = milling_job(2, data=dict(shape, atc_tool_number=5), options={'cncjob_atc': True},
+                           ui=SimpleNamespace(toolchange_cb=SimpleNamespace(get_value=lambda: True)))
+    if refused:
+        assert job == 'fail'
+        assert 'T5: 0.1, 0.2' in messages(app)
+    else:
+        assert job != 'fail', messages(app)
+        assert t_numbers(job.source_file) == {5}
+
+def test_atc_excellon_milling_uses_the_number_of_the_milling_bit_not_of_the_drill():
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.0, 1.5), options={'cncjob_atc': True, 'tools_mill_toolchange': True},
+        per_tool={1: {'atc_tool_number': 5}, 2: {'atc_tool_number': 6, 'atc_mill_tool_number': 7}})
+    assert result is None and len(jobs) == 1, messages(app)
+    assert t_numbers(jobs[0].source_file) == {1, 7}
+
 def test_excellon_paint_job_clears_the_holes_and_names_the_skipped_tools():
     app, __, jobs, result = excellon_paint(settings=dict(tools_mill_milling_method='pocket'))
     assert result is None and len(jobs) == 1

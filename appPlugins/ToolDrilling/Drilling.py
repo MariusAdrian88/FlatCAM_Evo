@@ -7,7 +7,8 @@
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
-from camlib import app_option
+from camlib import app_option, atc_job_refused
+from appCommon.atc import excellon_mill_cutter, same_cutter
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry, NumericalEvalEntry, FCTable, \
     OptionalInputSection, OptionalHideInputSection
@@ -1812,13 +1813,25 @@ class ToolDrilling(Geometry, AppTool):
             # update tool parameters: only the selected tools. A key that the tool lacks (an old object) is added.
             if option_changed in self.tool_form_fields:
                 new_option_value = self._read_field(self.tool_form_fields[option_changed])
+                selected = []
                 for row in self._selected_tool_rows():
                     item = self.ui.tools_table.item(row, 3)
                     if item is None:
                         continue
                     tool = self.excellon_tools.get(int(item.text()))
                     if tool is not None:
-                        tool.setdefault('data', {})[option_changed] = new_option_value
+                        selected.append(tool)
+                # an ATC number is one drill: it goes to more tools only when they are the same drill (0 = automatic
+                # is always allowed). Else nothing is stored and the field shows the number of the shown tool again.
+                if option_changed == 'atc_tool_number' and new_option_value and len(selected) > 1 and \
+                        not same_cutter(selected, milling=False):
+                    self._set_field(self.tool_form_fields[option_changed],
+                                    selected[0].get('data', {}).get('atc_tool_number', 0))
+                    self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                        "ATC: an ATC number is one cutter. Select one tool, or tools of the same cutter."))
+                    selected = []
+                for tool in selected:
+                    tool.setdefault('data', {})[option_changed] = new_option_value
 
             # update general parameters
             # they are updated for all tools
@@ -1901,6 +1914,12 @@ class ToolDrilling(Geometry, AppTool):
                     tooluid_val['data'].pop('atc_tool_number', None)
                     if 'atc_tool_number' in old_data:
                         tooluid_val['data']['atc_tool_number'] = old_data['atc_tool_number']
+                    # the number of the milling bit (Milling plugin) is not copied either; it is automatic again
+                    # when the copied data changes the milling bit of this tool
+                    tooluid_val['data'].pop('atc_mill_tool_number', None)
+                    if old_data.get('atc_mill_tool_number'):
+                        same_bit = excellon_mill_cutter(old_data) == excellon_mill_cutter(tooluid_val['data'])
+                        tooluid_val['data']['atc_mill_tool_number'] = old_data['atc_mill_tool_number'] if same_bit else 0
         finally:
             self.blockSignals(False)
 
@@ -2379,6 +2398,9 @@ class ToolDrilling(Geometry, AppTool):
                 refused = True
                 self.app.inform.emit('[ERROR_NOTCL] %s (%s %s)' % (message, _("tool"), t_id))
         if refused:
+            return
+        # ATC: 2 different drills of the job with one ATC number would drill with the wrong drill
+        if atc_job_refused(self.app, gen_tools, gen_ids, toolchange=has_toolchange, milling=False):
             return
 
         # #############################################################################################################

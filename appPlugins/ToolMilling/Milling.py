@@ -27,7 +27,8 @@ import appTranslation as fcTranslate
 import builtins
 
 from appDatabase import load_tools_database, tools_database_error_message
-from camlib import Geometry, app_option, grace, deepcopy_keep_geometry, object_circle_steps
+from camlib import Geometry, app_option, atc_job_refused, grace, deepcopy_keep_geometry, object_circle_steps
+from appCommon.atc import cutter, excellon_mill_cutter
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
@@ -2264,10 +2265,25 @@ class ToolMilling(Geometry, AppTool):
                         "ToolMilling.storage_to_form() for key: %s with value: %s--> %s" %
                         (str(storage_key), str(dict_storage[storage_key]), str(e))
                     )
-        # a tool without an ATC number is automatic (0): the field must not keep the number of the previous tool
-        if 'atc_tool_number' not in dict_storage:
-            self.ui.atc_tool_entry.set_value(0)
+        # a tool without an ATC number is automatic (0): the field must not keep the number of the previous tool.
+        # An Excellon target shows the number of its milling bit; the number of the drill belongs to Drilling.
+        atc_key = self._atc_key()
+        if atc_key != 'atc_tool_number' or 'atc_tool_number' not in dict_storage:
+            self.ui.atc_tool_entry.set_value(dict_storage.get(atc_key) or 0)
         show_locked_fields(self)
+
+    def _atc_key(self):
+        """The tool data key of the ATC number that the form edits: the milling bit of an Excellon target has its own."""
+        return 'atc_mill_tool_number' if self.ui.target_radio.get_value() == 'exc' else 'atc_tool_number'
+
+    def _mill_cutter(self, tool, excellon):
+        """
+        The physical cutter of a tool of the target: the milling bit of an Excellon tool, else the tool with the
+        diameter that the job cuts with (its data).
+        """
+        if excellon:
+            return excellon_mill_cutter(tool['data'])
+        return cutter({'tooldia': tool['data'].get('tools_mill_tooldia', tool.get('tooldia')), 'data': tool['data']})
 
     def form_to_storage(self):
         """A parameter edited by the user: 1 Undo step. The programmatic loads of the form have their signals off."""
@@ -2327,16 +2343,34 @@ class ToolMilling(Geometry, AppTool):
 
             if option_changed in self.form_fields and selected_tools:
                 new_option_value = self.form_fields[option_changed].get_value()
-                for tooluid_key, tooluid_val in self.target_obj.tools.items():
-                    if int(tooluid_key) in selected_tools:
-                        try:
-                            tooluid_val['data'][option_changed] = new_option_value
-                            edited.append(tooluid_val['data'])
-                        except Exception as e:
-                            self.app.log.error(
-                                "ToolMilling.form_to_storage() for key: %s with value: %s --> %s" %
-                                (str(option_changed), str(new_option_value), str(e))
-                            )
+                excellon = self.ui.target_radio.get_value() == 'exc'
+                # the ATC number of an Excellon target is the number of the milling bit, not of the drill
+                atc_key = self._atc_key()
+                storage_key = atc_key if option_changed == 'atc_tool_number' else option_changed
+                targets = [tool for key, tool in self.target_obj.tools.items() if int(key) in selected_tools]
+                if storage_key == atc_key and new_option_value and len(targets) > 1 and \
+                        len({self._mill_cutter(tool, excellon) for tool in targets}) > 1:
+                    # an ATC number is one cutter: nothing is stored, the field shows the shown tool again
+                    self.ui.atc_tool_entry.set_value(targets[0]['data'].get(atc_key, 0))
+                    self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                        "ATC: an ATC number is one cutter. Select one tool, or tools of the same cutter."))
+                    targets = []
+                for tooluid_val in targets:
+                    try:
+                        before = self._mill_cutter(tooluid_val, excellon)
+                        tooluid_val['data'][storage_key] = new_option_value
+                        edited.append(tooluid_val['data'])
+                        # another cutter (shape, V-tip, milling bit): its ATC number is automatic again. A new
+                        # Cut Z keeps it: a V tool at another depth is the same cutter.
+                        if storage_key != atc_key and tooluid_val['data'].get(atc_key) and \
+                                self._mill_cutter(tooluid_val, excellon) != before:
+                            tooluid_val['data'][atc_key] = 0
+                            self.ui.atc_tool_entry.set_value(0)
+                    except Exception as e:
+                        self.app.log.error(
+                            "ToolMilling.form_to_storage() for key: %s with value: %s --> %s" %
+                            (str(option_changed), str(new_option_value), str(e))
+                        )
 
             # update the general parameters in all tools
             if option_changed in self.general_form_fields and self.target_obj.tools:
@@ -2532,14 +2566,23 @@ class ToolMilling(Geometry, AppTool):
 
         self.ui_disconnect()
 
+        excellon = self.ui.target_radio.get_value() == 'exc'
+        atc_key = self._atc_key()
         temp_tool_data = deepcopy(temp_tool_data)
         temp_tool_data.pop('atc_tool_number', None)
+        temp_tool_data.pop('atc_mill_tool_number', None)
         for tooluid_key, tooluid_val in self.target_obj.tools.items():
-            # the ATC number is the cutter of each tool: it is not copied
+            # the ATC numbers (of the tool and of the milling bit of an Excellon tool) are the cutter of each tool: they
+            # are not copied
             old_data = tooluid_val.get('data') or {}
             new_data = deepcopy(temp_tool_data)
-            if 'atc_tool_number' in old_data:
-                new_data['atc_tool_number'] = old_data['atc_tool_number']
+            for key in ('atc_tool_number', 'atc_mill_tool_number'):
+                if key in old_data:
+                    new_data[key] = old_data[key]
+            # the copied parameters made another cutter of this tool (shape, V-tip, milling bit): automatic again
+            if new_data.get(atc_key) and self._mill_cutter(dict(tooluid_val, data=old_data), excellon) != \
+                    self._mill_cutter(dict(tooluid_val, data=new_data), excellon):
+                new_data[atc_key] = 0
             tooluid_val['data'] = new_data
 
         self.app.inform.emit('[success] %s' % _("Current Tool parameters were applied to all tools."))
@@ -3121,6 +3164,8 @@ class ToolMilling(Geometry, AppTool):
             mill_dia = source['data']['tools_mill_milling_dia']
             data = deepcopy(source['data'])
             data['tools_mill_tooldia'] = mill_dia
+            # ATC: the job cuts with the milling bit, its own number; the number of the drill never reaches the job
+            data['atc_tool_number'] = data.pop('atc_mill_tool_number', 0)
             data['seg_x'], data['seg_y'] = seg_x, seg_y
             method = MillingGen.excellon_method(data)
             mill_type = data['tools_mill_milling_type']
@@ -3519,6 +3564,12 @@ class ToolMilling(Geometry, AppTool):
 
         if toolchange is None:
             toolchange = options['tools_mill_toolchange'] if from_tcl else self.ui.toolchange_cb.get_value()
+        # ATC: 2 different cutters of the job with one ATC number would cut with the wrong cutter. The tools of the job
+        # (Geometry, the milling bits of an Excellon, Photo Carve, the Tcl commands) are all the tools of tools_dict.
+        job_cutters = {uid: {'tooldia': tool['data'].get('tools_mill_tooldia', tool.get('tooldia')),
+                             'data': tool['data']} for uid, tool in tools_dict.items()}
+        if atc_job_refused(self.app, job_cutters, toolchange=bool(toolchange)):
+            return None
         overrides = {}
         if not from_tcl:
             # not the custom offset: the form shows only the value of the selected row, each tool keeps its own value

@@ -10,7 +10,7 @@ import camlib
 import os
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from shapely.geometry import Point, Polygon
 from appObjects.ExcellonObject import ExcellonObject
 from appParsers.ParseExcellon import Excellon
@@ -1035,6 +1035,32 @@ def test_atc_number_stays_with_its_tool(fc_drilling_ui):
     tool.on_apply_param_to_all_clicked()
     assert exc.tools[uid_a]['data']['atc_tool_number'] == 6
     assert exc.tools[uid_b]['data'].get('atc_tool_number', 0) == 0
+
+def test_atc_number_goes_to_many_selected_tools_only_for_one_drill(fc_drilling_ui, monkeypatch):
+    exc = _load(fc_drilling_ui, 'e_ui_atc_many')
+    tool = _open(fc_drilling_ui, 'e_ui_atc_many')       # all the tools are selected
+    monkeypatch.setattr(tool.app, 'inform', MagicMock())
+    entry = tool.ui.atc_tool_entry
+    first = int(tool.ui.tools_table.item(0, 3).text())
+    assert len({t['tooldia'] for t in exc.tools.values()}) > 1
+    exc.tools[first]['data']['atc_tool_number'] = 3
+
+    def numbers():
+        return [t['data'].get('atc_tool_number', 0) for t in exc.tools.values()]
+
+    # drills of different diameters: nothing is stored, the field shows the number of the shown tool again
+    before = numbers()
+    _edit(entry, 7)
+    assert numbers() == before and entry.get_value() == 3
+    assert any('[WARNING_NOTCL] ATC' in str(c) for c in tool.app.inform.emit.call_args_list)
+    # automatic (0) goes to all the selected tools
+    _edit(entry, 0)
+    assert set(numbers()) == {0}
+    # tools of one drill share the number
+    for t in exc.tools.values():
+        t['tooldia'] = 0.8
+    _edit(entry, 7)
+    assert set(numbers()) == {7}
 
 def _add_areas(fc_drilling_ui, tool, areas):
     fc_drilling_ui.exc_areas.exclusion_areas_storage.extend(areas)

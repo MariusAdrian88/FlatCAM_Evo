@@ -111,12 +111,14 @@ class HoleTools:
     """The tools of an Excellon source, 1 tool for each diameter.
 
     ``exact`` groups explicit tool identities by physical diameter; the default keeps the historical rounded
-    grouping of inferred holes (the drill markers of an SVG file).
+    grouping of inferred holes (the drill markers of an SVG file). ``atc``: the ATC option (cncjob_atc) is On, tools
+    with different ATC numbers stay separate.
     """
 
-    def __init__(self, decimals, exact=False, units=None):
+    def __init__(self, decimals, exact=False, units=None, atc=False):
         self.decimals = decimals
         self.units = units or ('IN' if exact else 'MM')
+        self.atc = atc
         self.tools = {}
 
     def tool(self, dia, record=None):
@@ -124,7 +126,8 @@ class HoleTools:
         dia = table_diameter(dia, **precision)
         record = record or {}
         for tool in self.tools.values():
-            if same_tool_diameter(tool['tooldia'], dia, **precision) and same_tool_properties(tool, record):
+            if same_tool_diameter(tool['tooldia'], dia, **precision) and \
+                    same_tool_properties(tool, record, atc=self.atc):
                 return tool
         tool = {'tooldia': dia, 'drills': [], 'slots': [], 'solid_geometry': []}
         for key in ('data', 'plated', 'attributes'):
@@ -288,9 +291,10 @@ def geometry_source(shapes, geo_tools):
     return SimpleNamespace(kind='geometry', obj_options={}, tools=tools)
 
 
-def join_sources(objs, kind, decimals=4, quad_segs=16, geo_tools=None):
+def join_sources(objs, kind, decimals=4, quad_segs=16, geo_tools=None, atc=False):
     """
     :param objs:        the selected Gerber, Excellon and Geometry objects
+    :param atc:         the ATC option (cncjob_atc) is On: converted tools with different ATC numbers stay separate
     :param kind:        'gerber', 'excellon' or 'geometry': the kind of the joined object
     :param decimals:    the decimals of the tool and aperture diameters
     :param quad_segs:   the segments in a quarter of a circle of a Gerber flash or track
@@ -309,7 +313,7 @@ def join_sources(objs, kind, decimals=4, quad_segs=16, geo_tools=None):
             if shapes:
                 sources.append(source)
         elif kind == 'excellon':
-            holes = HoleTools(decimals, units=getattr(obj, 'units', None) or 'MM')
+            holes = HoleTools(decimals, units=getattr(obj, 'units', None) or 'MM', atc=atc)
             convert = gerber_to_excellon if obj.kind == 'gerber' else geometry_to_excellon
             skipped += convert(obj, holes)
             if holes.tools:

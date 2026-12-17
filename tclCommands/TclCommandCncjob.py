@@ -4,6 +4,7 @@ import collections
 from copy import deepcopy
 
 from camlib import deepcopy_keep_geometry
+from appCommon.atc import cutter, excellon_mill_cutter
 
 
 class TclCommandCncjob(TclCommandSignaled):
@@ -340,7 +341,12 @@ class TclCommandCncjob(TclCommandSignaled):
         for tool in local_tools_dict.values():
             self._apply_to_tool(tool['data'], args, given)
             if 'dia' in given and single_tool:
+                before = cutter({'tooldia': tool['data'].get('tools_mill_tooldia', tool.get('tooldia')),
+                                 'data': tool['data']})
                 tool['data']['tools_mill_tooldia'] = args["dia"]
+                # ATC: another diameter is another cutter: its stored number is not this cutter's (automatic)
+                if cutter({'tooldia': args["dia"], 'data': tool['data']}) != before:
+                    tool['data']['atc_tool_number'] = 0
         for tool in local_tools_dict.values():
             tool['data'].update(extra)
 
@@ -493,6 +499,9 @@ class TclCommandCncjob(TclCommandSignaled):
             milling._complete_milling_tool_data({uid: tool}, tool_pp_used=False, warn=False)
             self._apply_to_tool(data, args, given)
             data.update(extra)
+            # ATC: -mill_dia makes another milling bit: the stored number of the bit is not its number (automatic)
+            if excellon_mill_cutter(data) != excellon_mill_cutter(source.get('data')):
+                data['atc_mill_tool_number'] = 0
             tools[uid] = tool
         if not tools:
             self.raise_tcl_error("No tool of %s has a geometry that can be milled." % obj.obj_options.get('name'))

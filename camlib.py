@@ -14,7 +14,8 @@ from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
-from appCommon.atc import automatic_tools, header_text, job_numbers, shared_number_conflicts, toolchange_text
+from appCommon.atc import automatic_tools, cutter_text, header_text, job_numbers, shared_cutter_conflicts, \
+    toolchange_text
 from appCommon.units_registry import CONDITIONAL, CONVERTED_KINDS, UNIT_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
@@ -3872,11 +3873,7 @@ class CNCjob(Geometry):
                 self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
                     _("ATC: tools without an ATC number use an automatic number"),
                     ', '.join('%s -> T%d' % (key, numbers[key]) for key in automatic)))
-            shared = shared_number_conflicts(job_tools, numbers)
-            if shared:
-                self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
-                    _("ATC: tools with different diameters share the ATC number"),
-                    ', '.join('T%d' % number for number in shared)))
+        # 2 different cutters with one number: atc_job_refused() refuses such a job before it starts
         return numbers
 
     def atc_tool(self, tool, numbers):
@@ -5724,6 +5721,10 @@ class CNCjob(Geometry):
                 tools = [spot_id] + tools
                 self.spot_tool_id = spot_id
 
+        # ATC: 2 different drills with one number refuse the job (the tools are known only here, for the Tcl command)
+        if atc_job_refused(self.app, self.exc_tools, [t for t in tools if points.get(t)],
+                           toolchange=bool(self.toolchange), milling=False):
+            return 'fail'
         # ATC: the T numbers of the drilled tools (with the spot drill)
         atc_numbers = self.atc_numbers(self.exc_tools, [t for t in tools if points.get(t)],
                                        warn=bool(is_first and self.toolchange))
@@ -9350,6 +9351,29 @@ def factory_fallback(key, factory=None):
         log.warning("The key '%s' is missing from the project options and the Preferences, using its factory value",
                     key)
     return value
+
+
+def atc_job_refused(app, tools, used=None, toolchange=True, milling=True):
+    """
+    ATC On, a job with tool changes: True (and an error for the user) when 2 different cutters of the job share an ATC
+    number; the machine would take the wrong cutter, without a pause. The job must not be made.
+
+    :param app:         the application (its options and inform signal)
+    :param tools:       the tools of the job ({key: record})
+    :param used:        the keys of the tools that the job uses; None = all the tools
+    :param toolchange:  the job has tool changes
+    :param milling:     False for a drilling job (only the diameter is the cutter)
+    """
+    if not toolchange or app_option(app, 'cncjob_atc') is not True:
+        return False
+    conflicts = shared_cutter_conflicts(tools, used, milling)
+    if not conflicts:
+        return False
+    app.inform.emit('[ERROR_NOTCL] %s %s' % (
+        _("ATC: different cutters share an ATC number. No G-code is made. Give each cutter its own number:"),
+        '; '.join('T%d: %s' % (number, ', '.join(cutter_text(value) for value in values))
+                  for number, values in conflicts)))
+    return True
 
 
 def app_option(app, key, fallback=None, *, units=None, copy_factory=False):

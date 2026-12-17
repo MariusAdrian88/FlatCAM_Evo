@@ -609,7 +609,7 @@ class appEditor(QtCore.QObject):
 
         sources, skipped = join_sources(objs, kind, decimals=self.decimals,
                                                   quad_segs=max(1, int(option("gerber_circle_steps")) // 4),
-                                                  geo_tools=geo_tools)
+                                                  geo_tools=geo_tools, atc=option('cncjob_atc') is True)
 
         if skipped:
             self.inform.emit('[WARNING_NOTCL] %s: %d' % (_("Shapes that can not be converted and are not joined"),

@@ -53,6 +53,9 @@ def tool_properties(record, atc=False):
             properties[key] = value
     if atc:
         properties['atc_tool_number'] = atc_number(record)
+        # the number of the milling bit of an Excellon tool (Milling plugin) is a property of its own
+        properties['atc_mill_tool_number'] = atc_number(
+            {'data': {'atc_tool_number': record.get('data', {}).get('atc_mill_tool_number')}})
     return properties
 
 
