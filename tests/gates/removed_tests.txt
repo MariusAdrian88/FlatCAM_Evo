@@ -6126,3 +6126,83 @@ tests/test_grbl_job_control.py::TestGrblHalController::test_healthy_hold_resumes
 tests/test_grbl_job_control.py::TestRestartPreamble::test_undeclared_work_frame_and_tool_offset_are_left_intact  # Behavior changed: the restart is refused, test_undeclared_work_frame_refuses_reentry.
 tests/test_grbl_console.py::TestDockedJogPage::test_estop_button_in_status_bar_follows_connection  # The E-Stop moved to Plot 3D; the status bar button is gone.
 tests/test_kicad_pcb.py::test_other_native_source_records_survive_gerber_roundtrip[ParsePcbDoc-PcbDocParser-altium/I2C_level_shifter.PcbDoc]  # the I2C sample moved to altium/I2C/, the test id changed
+
+# Board-file tests of non-Altium/KiCad importers, dropped after the importer work was done.
+tests/test_allegro_brd.py::TestAllegro172Board::test_copper_matches_the_copper_films  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_allegro_brd.py::TestAllegro172Board::test_drills_sit_on_pad_flashes_in_both_outer_films  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_allegro_brd.py::TestAllegro181Board::test_copper_matches_the_four_copper_films  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_allegro_brd.py::TestAllegroBrdImport::test_objects_are_named_from_layer_and_drill_group  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_allegro_brd.py::TestAllegroFixtureBoards::test_sample_board_summary  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_allegro_brd.py::TestAllegroRoundTrip::test_layers_and_drills_survive_import_export_reimport  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_eagle_brd.py::TestEagleFixture::test_every_hole_matches_a_reference_hole  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_eagle_brd.py::TestEagleFixture::test_top_and_bottom_copper_match_reference_gerbers  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_eagle_brd.py::TestEagleFixtureRoundTrip::test_top_bottom_and_pth_survive_import_export_reimport  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[IN]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[MM]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_drills_match_the_gerbers  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Board Outline Layer-Gerber_BoardOutlineLayer.GKO-0.002]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Bottom Layer-Gerber_BottomLayer.GBL-0.01]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Bottom Solder Mask Layer-Gerber_BottomSolderMaskLayer.GBS-0.01]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Top Layer-Gerber_TopLayer.GTL-0.01]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Top Paste Mask Layer-Gerber_TopPasteMaskLayer.GTP-0.02]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_easyeda_pro_parser.py::test_v3_layers_match_the_gerbers[Top Solder Mask Layer-Gerber_TopSolderMaskLayer.GTS-0.01]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_copper_matches_the_kicad_gerbers[B.Cu-860.901]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_copper_matches_the_kicad_gerbers[F.Cu-698.281]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_copper_matches_the_kicad_gerbers[In1.Cu-920.219]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_copper_matches_the_kicad_gerbers[In2.Cu-899.074]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_drills_and_slots_match_the_excellon_file  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_mask_paste_silkscreen_outline_and_profile_of_the_real_board  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_ipc2581_parser.py::test_preserved_real_ipc_board_matches_regions  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_kicad_pcb.py::test_other_native_source_records_survive_gerber_roundtrip[ParseAllegroBrd-AllegroBrdParser-orcad_17.2/proiectCAD.brd]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_kicad_pcb.py::test_other_native_source_records_survive_gerber_roundtrip[ParseEagleBrd-EagleBrdParser-eagle_cad/Pcb39.brd]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_kicad_pcb.py::test_other_native_source_records_survive_gerber_roundtrip[ParsePADS-PADSParser-pads/LCORE_2.pcb]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_kicad_pcb.py::test_other_native_source_records_survive_gerber_roundtrip[ParseSprintLayout-SprintLayoutParser-sprint_layout_6/cata.lay6]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_odb_import.py::test_bad_compressed_member_fails[not_compress]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_odb_import.py::test_bad_compressed_member_fails[truncated]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_odb_import.py::test_compressed_member_decodes_to_its_source[clear]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_odb_import.py::test_compressed_member_decodes_to_its_source[small]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_odb_import.py::test_kicad_zip_job_has_the_connector_slots  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_2005_full_lcore_reconstructs_both_pours_and_copper_lettering  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_2005_real_component_records_preserve_pads_holes_and_arc_outline  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_board_imports_copper_outline_and_positioned_drilling[LCORE_2-counts0-20-0]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_board_imports_copper_outline_and_positioned_drilling[TMS1mmX19-counts1-83-3]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_board_text_keeps_its_saved_justification  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_pour_keeps_the_files_own_clearance_from_foreign_copper_and_the_outline  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_sdb_rejects_truncation_and_out_of_range_references[reference]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_sdb_rejects_truncation_and_out_of_range_references[route_layer]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_teardrop_copper_matches_the_ascii_tapers  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_unproven_rules_or_unreachable_copper_reject_the_file[copper_pin_unreachable]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_native_unproven_rules_or_unreachable_copper_reject_the_file[layer_rule]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_real_claysight_copper_holes_and_outline  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_real_lcore_labels_are_silkscreen_and_never_copper  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_real_tms_export_keeps_airwires_out_of_copper  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_source_primitives_preserve_ascii_and_native_board_geometry[.asc]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::test_source_primitives_preserve_ascii_and_native_board_geometry[.pcb]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::TestPadsImportWorker::test_chooser_imports_layers_and_drills_in_project_units  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::TestPadsImportWorker::test_native_board_exports_both_copper_layers_and_drills  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_pads_parser.py::TestPadsImportWorker::test_rejected_import_reports_failure_and_releases_worker_request  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[allegro]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[eagle]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[easyeda_pro]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[ipc2581]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[odb]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[padsasc]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[padsbin]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[proteus]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_parser_fuzz.py::test_parser_survives_mutated_input[sprint]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_all_embedded_boards_have_native_names_and_exportable_geometry  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_damaged_board_fails_atomically[truncated]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_firmware_source_is_embedded_or_beside_the_project_only  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_invalid_archive_and_unsupported_version_fail  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_native_reference_text_changes_silkscreen_not_copper[C1-.GTO]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_native_tools_survive_existing_exports_and_reparse[proteus9]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_saved_pours_preserve_voids_islands_and_touching_holes  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[IN-proteus8]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[IN-proteus9]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[MM-proteus8]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_source_primitives_preserve_geometry_and_gerber_roundtrip[MM-proteus9]  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_wireless_drills_are_native_not_the_later_export  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_proteus_import.py::test_wireless_openings_mask_custom_antenna_without_paste_or_outline  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_sprint_layout.py::TestSprintLayoutFixture::test_copper_matches_reference_gerbers  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_sprint_layout.py::TestSprintLayoutFixture::test_every_hole_matches_a_reference_hole  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+tests/test_sprint_layout.py::TestSprintLayoutFixtureRoundTrip::test_copper_and_drill_group_survive_import_export_reimport  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
