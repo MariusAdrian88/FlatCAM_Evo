@@ -33,10 +33,12 @@ def diameter_text(app, dia):
 
 
 def duplicate_row(app, rows, candidate, edited=None):
-    from camlib import project_units
+    from camlib import app_option, project_units
+    # with the ATC option on, the physical number distinguishes a database cutter from the automatic one
+    atc = app_option(app, 'cncjob_atc') is True
     return any(uid != edited and same_tool_diameter(row['tooldia'], candidate['tooldia'],
                                                     units=project_units(app), decimals=4)
-               and same_tool_properties(row, candidate) for uid, row in rows.items())
+               and same_tool_properties(row, candidate, atc=atc) for uid, row in rows.items())
 
 
 def distinct_sizes(app, sizes):

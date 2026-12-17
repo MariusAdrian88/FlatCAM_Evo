@@ -316,6 +316,13 @@ def check_golden(case, tools, metrics):
             continue
         row['data_keys'] = [k for k in row['data_keys'] if is_project_key(k) or k in
                             ('name', 'plot', 'seg_x', 'seg_y', 'tooldia', 'output_object_name')]
+        # Only tools seeded with the full project options inherit both sets of depth controls.
+        keys = row['data_keys']
+        if 'tools_cutout_depthperpass' in keys and 'tools_mill_depthperpass' in keys:
+            depth_keys = ('tools_cutout_advance', 'tools_cutout_depth_strategy', 'tools_cutout_ramp_angle',
+                          'tools_mill_advance', 'tools_mill_depth_strategy', 'tools_mill_ramp_angle')
+            keys.extend(key for key in depth_keys if key not in keys)
+            keys.sort()
     assert [t['dia'] for t in tools] == [t['dia'] for t in golden['tools']], 'order of the output tools'
     assert tools == golden['tools'], first_difference(tools, golden['tools'])
     compare_metrics(metrics, golden['metrics'], case)

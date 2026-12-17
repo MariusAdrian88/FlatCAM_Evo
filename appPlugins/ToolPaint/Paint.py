@@ -571,6 +571,7 @@ class ToolPaint(Geometry, ClearingToolBase):
             # ATC: another shape is another cutter: its number is automatic again
             if tool['data'].get('atc_tool_number') and cutter(tool) != old_cutter:
                 tool['data']['atc_tool_number'] = 0
+            self._update_atc_visibility()
 
     def on_order_changed(self, order):
         self.build_ui()
@@ -658,6 +659,8 @@ class ToolPaint(Geometry, ClearingToolBase):
             self.ui.tool_data_label.setText(
                 "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools"))
             )
+
+        self._update_atc_visibility()
 
         # the table rebuild resets the selected tools and drop-down rows: the area to paint may have changed
         self.clear_preview()

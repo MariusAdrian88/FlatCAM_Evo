@@ -782,6 +782,7 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         self.app.inform.emit('[success] %s' % _("Current Tool parameters were applied to all tools."))
 
+        self._update_atc_visibility()
         self.blockSignals(False)
 
     def build_ui(self):
@@ -871,6 +872,8 @@ class ToolNcc(Geometry, ClearingToolBase):
             self.ui.tool_data_label.setText(
                 "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools"))
             )
+
+        self._update_atc_visibility()
 
     def ui_connect(self):
         self.ui.tools_table.itemChanged.connect(self.on_tool_edit)
@@ -996,6 +999,7 @@ class ToolNcc(Geometry, ClearingToolBase):
             # ATC: another shape is another cutter: its number is automatic again
             if tool['data'].get('atc_tool_number') and cutter(tool) != old_cutter:
                 tool['data']['atc_tool_number'] = 0
+            self._update_atc_visibility()
 
     def on_find_optimal_tooldia(self):
         self.find_safe_tooldia_worker()

@@ -59,7 +59,8 @@ def test_every_ring_is_cut_in_the_direction_at_every_depth(direction, method, co
     kernel_rings = [ring for ring in rings(fill(method, direction, False)) if role(ring) is not None]
     assert len(kernel_rings) >= 2
     __, gcode = multi_geo_gcode(paths, data=dict(
-        tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depthperpass=0.1, tools_mill_cutz=-0.2))
+        tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
+        tools_mill_depthperpass=0.1, tools_mill_cutz=-0.2))
     tokens, cuts, low_rapids = gcode_tokens(gcode)
     assert low_rapids == []
     found = 0

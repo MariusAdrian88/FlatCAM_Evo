@@ -975,8 +975,8 @@ def test_final_cleanup_rings_have_the_direction_in_the_gcode(direction):
 
     # the final G-code: the cleanup rings keep the direction at both depths
     __, gcode = multi_geo_gcode(cleaned[2]['solid_geometry'], data=dict(
-        tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depthperpass=0.1,
-        tools_mill_cutz=-0.2))
+        tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
+        tools_mill_depthperpass=0.1, tools_mill_cutz=-0.2))
     cuts = gcode_tokens(gcode)[1]
     for ring in rings:
         runs = [run for cut in cuts for run in ring_runs(np.asarray(cut), ring)]

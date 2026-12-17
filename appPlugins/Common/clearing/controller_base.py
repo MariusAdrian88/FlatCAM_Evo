@@ -38,6 +38,7 @@ import builtins
 import appTranslation as fcTranslate
 
 from appTool import AppTool
+from appGUI.ATC import atc_tool_label, set_atc_column
 from appGUI.GUIElements import VerticalScrollArea
 from camlib import app_option, deepcopy_keep_geometry
 from appPlugins.Common.clearing.params import clearing_diameter, duplicate_row, project_tool_data
@@ -375,6 +376,52 @@ class ClearingToolBase(AppTool):
         if len(sel_rows) == 1:
             self.update_ui()
 
+    def _atc_number(self, uid):
+        """The physical ATC number stored with the tool *uid* (None when automatic or missing)."""
+        try:
+            for key, value in list(self.tool_store.items()):
+                if int(key) == uid and isinstance(value, dict):
+                    data = value.get('data')
+                    return data.get('atc_tool_number') if isinstance(data, dict) else None
+        except (TypeError, ValueError, AttributeError):
+            return None
+        return None
+
+    def _update_atc_visibility(self):
+        """Show the physical ATC numbers in the Tools table when the ATC option is on.
+
+        Display only: the numbers are read through the hidden uid column, so neither the tool data
+        nor the selection changes. Called when the table is built and when the option toggles live.
+        """
+        table = self.ui.tools_table
+        enabled = app_option(self.app, 'cncjob_atc') is True
+        numbers = []
+        for row in range(table.rowCount()):
+            uid_item = table.item(row, 3)
+            try:
+                numbers.append(self._atc_number(int(uid_item.text())) if uid_item is not None else None)
+            except (TypeError, ValueError):
+                numbers.append(None)
+        set_atc_column(table, enabled, numbers)
+
+        # the heading of a single selected tool follows; multiple / no selection stays untouched
+        sel_rows = {item.row() for item in table.selectedItems()}
+        if len(sel_rows) != 1:
+            return
+        row = next(iter(sel_rows))
+        seq_item, uid_item = table.item(row, 0), table.item(row, 3)
+        if seq_item is None or uid_item is None:
+            return
+        cr = seq_item.text()
+        if enabled:
+            try:
+                cr = atc_tool_label(cr, self._atc_number(int(uid_item.text())))
+            except (TypeError, ValueError):
+                pass
+        self.ui.tool_data_label.setText(
+            "<b>%s: <font color='#0000FF'>%s %s</font></b>" % (_('Parameters for'), _("Tool"), cr)
+        )
+
     def on_object_selection_changed(self, current):
         found_idx = None
         for tab_idx in range(self.app.ui.notebook.count()):
@@ -428,6 +475,8 @@ class ClearingToolBase(AppTool):
                 # update the QLabel that shows for which Tool we have the parameters in the UI form
                 if len(sel_rows) == 1:
                     cr = self.ui.tools_table.item(current_row, 0).text()
+                    if app_option(self.app, 'cncjob_atc') is True:
+                        cr = atc_tool_label(cr, self._atc_number(tooluid))
                     self.ui.tool_data_label.setText(
                         "<b>%s: <font color='#0000FF'>%s %s</font></b>" % (_('Parameters for'), _("Tool"), cr)
                     )

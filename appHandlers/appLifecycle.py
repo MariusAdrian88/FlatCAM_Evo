@@ -13,7 +13,7 @@ import gettext
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
-from PyQt6 import QtCore
+from PyQt6 import QtCore, sip
 from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
 from appGUI.VisPyVisuals import stop_deferred_updates
@@ -85,21 +85,20 @@ class AppLifecycle(QtCore.QObject):
             self.inform.emit(_("New projects use: %s") % self.app.options[key_changed])
 
     def update_atc_fields(self):
-        """The ATC option changed: the open Milling, Drilling and Tools Database show or hide their ATC Tool field."""
-        for plugin in (getattr(self.app, 'milling_tool', None), getattr(self.app, 'drilling_tool', None)):
-            # a plugin that was never opened has no UI yet: it reads the option when its UI is built
+        """The ATC option changed: the open Milling, Drilling, Isolation, NCC, Paint, CutOut and Tools Database show or hide their ATC Tool field."""
+        for plugin in (getattr(self.app, 'milling_tool', None), getattr(self.app, 'drilling_tool', None),
+                       getattr(self.app, 'isolation_tool', None), getattr(self.app, 'ncclear_tool', None),
+                       getattr(self.app, 'paint_tool', None), getattr(self.app, 'cutout_tool', None)):
+            # a plugin that was never opened has no UI yet; a deleted plugin's widgets are gone:
+            # both read the option when their UI is built
             if plugin is None or plugin.ui is None:
                 continue
-            try:
-                plugin._update_atc_visibility()
-            except RuntimeError:
-                pass    # the widgets of a closed plugin are deleted; the next opening sets them
+            if isinstance(plugin, QtCore.QObject) and sip.isdeleted(plugin):
+                continue
+            plugin._update_atc_visibility()
         database = getattr(self.app, 'tools_db_tab', None)
-        if database is not None:
-            try:
-                database.update_atc_visibility()
-            except RuntimeError:
-                pass    # the tab was closed and its widgets deleted; the next opening calls set_context()
+        if database is not None and not (isinstance(database, QtCore.QObject) and sip.isdeleted(database)):
+            database.update_atc_visibility()
 
     # --------------------------------------------------------------------------
     # Method 2: on_app_restart

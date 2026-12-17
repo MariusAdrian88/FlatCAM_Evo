@@ -12,6 +12,7 @@ from defaults import AppDefaults  # re-exported by appPlugins.ToolIsolation
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, FCInputDialogSpinnerButton, FCTable, \
     OptionalInputSection
+from appGUI.ATC import set_atc_column, atc_tool_label
 
 import logging
 from copy import deepcopy
@@ -768,6 +769,50 @@ class ToolIsolation(Geometry, AppTool):
 
         self.zones.refresh()
 
+    def _atc_number_for_uid(self, uid):
+        tool = self.iso_tools.get(uid)
+        if tool is None:
+            tool = self.iso_tools.get(str(uid))
+        if not isinstance(tool, dict):
+            return None
+        data = tool.get('data')
+        return data.get('atc_tool_number') if isinstance(data, dict) else None
+
+    def _displayed_atc_numbers(self):
+        # one number per displayed row, through the hidden UID column: the
+        # order of iso_tools alone does not say which row a tool is shown in
+        numbers = []
+        for row in range(self.ui.tools_table.rowCount()):
+            item = self.ui.tools_table.item(row, 3)
+            numbers.append(self._atc_number_for_uid(int(item.text())) if item is not None else None)
+        return numbers
+
+    def _set_tool_data_label(self, sel_rows):
+        if not sel_rows:
+            self.ui.tool_data_label.setText(
+                "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("No Tool Selected")))
+            return
+        if len(sel_rows) > 1:
+            self.ui.tool_data_label.setText(
+                "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools")))
+            return
+        row = next(iter(sel_rows))
+        cr = row + 1
+        if app_option(self.app, 'cncjob_atc', False) is True:    # the same check as the G-code
+            uid_item = self.ui.tools_table.item(row, 3)
+            number = self._atc_number_for_uid(int(uid_item.text())) if uid_item is not None else None
+            cr = atc_tool_label(cr, number)
+        self.ui.tool_data_label.setText(
+            "<b>%s: <font color='#0000FF'>%s %s</font></b>" % (_('Parameters for'), _("Tool"), cr))
+
+    def _update_atc_visibility(self):
+        """Show the ATC numbers in column 0 and in the selected tool heading only when ATC is on; the data is not changed."""
+        enabled = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+        # set_atc_column restores the column when ATC goes off live and leaves it alone when it was never on
+        set_atc_column(self.ui.tools_table, enabled,
+                       self._displayed_atc_numbers() if enabled else [], column=0)
+        self._set_tool_data_label({item.row() for item in self.ui.tools_table.selectedItems()})
+
     def rebuild_ui(self):
         # read the table tools uid
         currenuid_list = []
@@ -786,6 +831,8 @@ class ToolIsolation(Geometry, AppTool):
             self.ui_disconnect()
             self.ui.iso_order_combo.set_value(0)  # "Default"
             self.ui_connect()
+
+        self._update_atc_visibility()
 
         # the tools table changed therefore we need to rebuild it
         QtCore.QTimer.singleShot(20, self.build_ui)
@@ -853,6 +900,8 @@ class ToolIsolation(Geometry, AppTool):
         self.ui.tools_table.setMinimumHeight(self.ui.tools_table.getHeight())
         self.ui.tools_table.setMaximumHeight(self.ui.tools_table.getHeight())
 
+        self._update_atc_visibility()
+
         self.ui_connect()
 
         # set the text on tool_data_label after loading the object
@@ -860,10 +909,7 @@ class ToolIsolation(Geometry, AppTool):
         sel_items = self.ui.tools_table.selectedItems()
         for it in sel_items:
             sel_rows.add(it.row())
-        if len(sel_rows) > 1:
-            self.ui.tool_data_label.setText(
-                "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools"))
-            )
+        self._set_tool_data_label(sel_rows)
 
     def ui_connect(self):
         # connect each signal exactly once, whatever the previous state
@@ -1120,6 +1166,7 @@ class ToolIsolation(Geometry, AppTool):
                 tool_dia_item = self.ui.tools_table.item(row, 1)
                 if tool_dia_item is not None:
                     tool_dia_item.setText(str(self.app.dec_format(f_new_tool_dia, self.decimals)))
+            self._update_atc_visibility()
         finally:
             self.ui_connect()
 
@@ -1198,10 +1245,7 @@ class ToolIsolation(Geometry, AppTool):
 
             # update the QLabel that shows for which Tool we have the parameters in the UI form
             if len(sel_rows) == 1:
-                cr = current_row + 1
-                self.ui.tool_data_label.setText(
-                    "<b>%s: <font color='#0000FF'>%s %d</font></b>" % (_('Parameters for'), _("Tool"), cr)
-                )
+                self._set_tool_data_label(sel_rows)
                 try:
                     # set the form with data from the newly selected tool
                     for tooluid_key, tooluid_value in list(self.iso_tools.items()):
@@ -1277,6 +1321,8 @@ class ToolIsolation(Geometry, AppTool):
                               'tools_mill_cutz') and self.ui.tool_shape_combo.get_value() == self.V_SHAPE_INDEX:
             self.on_update_tool_dia()
 
+        self._update_atc_visibility()
+
     def on_apply_param_to_all_clicked(self):
         if self.ui.tools_table.rowCount() == 0:
             # there is no tool in tool table so we can't save the GUI elements values to storage
@@ -1327,6 +1373,8 @@ class ToolIsolation(Geometry, AppTool):
 
         if v_changed:
             self.build_ui()
+        else:
+            self._update_atc_visibility()
 
         self.app.inform.emit('[success] %s' % _("Current Tool parameters were applied to all tools."))
         self.blockSignals(False)
@@ -1645,9 +1693,11 @@ class ToolIsolation(Geometry, AppTool):
         return None
 
     def _duplicate(self, candidate, except_uid=None):
+        # with ATC On the ATC tool number distinguishes otherwise identical tools (absent is 0)
+        atc = app_option(self.app, 'cncjob_atc') is True
         return any(
             same_tool_diameter(tool['tooldia'], candidate['tooldia'], units=getattr(self.app, 'app_units', 'MM'),
-                               decimals=self.decimals) and same_tool_properties(tool, candidate)
+                               decimals=self.decimals) and same_tool_properties(tool, candidate, atc=atc)
             for uid, tool in self.iso_tools.items() if 'tooldia' in tool and uid != except_uid)
 
     def on_tool_add(self, custom_dia=None):

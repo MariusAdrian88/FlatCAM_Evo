@@ -1110,6 +1110,31 @@ def test_tool_duplicate_detection_uses_the_physical_precision(painter):
     assert len(painter.paint_tools) == 2
 
 
+@pytest.mark.parametrize('kind', ['paint', 'ncc'])
+def test_atc_number_distinguishes_a_database_tool_only_with_atc_on(kind, qapp, tmp_path):
+    from unittest.mock import patch
+    from helpers_objects import make_app, reparse_gerber
+    from test_clearing_golden import Plugin
+    with patch('appObjects.AppObjectTemplate.ShapeCollection'):
+        board = reparse_gerber(make_app(), '%FSLAX24Y24*%\n%MOIN*%\n%ADD10R,0.1X0.08*%\n'
+                               'D10*\nX001000Y001000D03*\nM02*\n', tmp_path, 'board')
+    panel = Plugin(qapp, tmp_path, kind, board, [0.4])
+    try:
+        tool, target = panel.tool, 4 if kind == 'paint' else 5
+        tool.app.options['cncjob_atc'] = True
+        db_tool = {'tooldia': 0.4, 'data': {'tool_target': target, 'atc_tool_number': 9}}
+        uid = tool.on_tool_from_db_inserted(db_tool)
+        assert uid != 'fail' and panel.tools[uid]['data']['atc_tool_number'] == 9
+        assert tool.on_tool_from_db_inserted(db_tool) == 'fail'  # same number again
+        if kind == 'paint':  # NCC DB rows carry their own flag, so an Auto pick is new there
+            assert tool.on_tool_from_db_inserted({'tooldia': 0.4, 'data': {'tool_target': target}}) == 'fail'
+        tool.app.options['cncjob_atc'] = False  # off ignores the number again
+        assert tool.on_tool_from_db_inserted(
+            {'tooldia': 0.4, 'data': {'tool_target': target, 'atc_tool_number': 8}}) == 'fail'
+    finally:
+        panel.close()
+
+
 def test_metric_default_tools_use_table_precision_and_properties():
     stub = _stub({}, default_data={'tools_mill_cutz': -.1}, update_ui=MagicMock())
     stub.app.app_units = 'MM'

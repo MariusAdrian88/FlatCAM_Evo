@@ -1672,7 +1672,32 @@ def test_database_tool_gives_its_atc_number_to_the_isolation_geometry(plain, too
         assert 'atc_tool_number' not in out[2]['data']
 
 
+def test_atc_number_alone_distinguishes_a_database_tool_only_with_atc_on(plain):
+    plain.app.options['cncjob_atc'] = True
+    plain.on_tool_default_add(dia=0.4)
+    auto_uid = selected_uids(plain)[0]
+    # explicit 0 is the automatic tool: absent and 0 are the same number
+    plain.iso_tools[auto_uid]['data']['atc_tool_number'] = 0
+    before = deepcopy(plain.iso_tools[auto_uid]['data'])
+
+    db_tool = {'tooldia': 0.4, 'data': {'tool_target': 3, 'atc_tool_number': 9}}
+    uid = plain.on_tool_from_db_inserted(db_tool)
+    assert uid != 'fail'
+    assert plain.iso_tools[uid]['data']['atc_tool_number'] == 9
+    assert plain.iso_tools[auto_uid]['data'] == before
+
+    # the same number again, and an automatic candidate, are duplicates of a row that is already there
+    assert plain.on_tool_from_db_inserted(db_tool) == 'fail'
+    assert plain.on_tool_from_db_inserted({'tooldia': 0.4, 'data': {'tool_target': 3}}) == 'fail'
+
+    # ATC Off ignores the number, as before: another number no longer distinguishes the tool
+    plain.app.options['cncjob_atc'] = False
+    assert plain.on_tool_from_db_inserted({'tooldia': 0.4, 'data': {'tool_target': 3, 'atc_tool_number': 8}}) == 'fail'
+    assert len(plain.iso_tools) == 2
+
+
 def test_diameter_edit_after_a_database_pick_clears_the_atc_number(plain):
+    plain.app.options['cncjob_atc'] = True
     uid = plain.on_tool_from_db_inserted({'tooldia': 0.4, 'data': {'tool_target': 3, 'atc_tool_number': 6}})
     assert plain.iso_tools[uid]['data']['atc_tool_number'] == 6
     plain.ui.tools_table.item(select_uid(plain, uid), 1).setText('0.45')
