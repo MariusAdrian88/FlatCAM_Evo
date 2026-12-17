@@ -284,8 +284,8 @@ class App(QtCore.QObject):
 
     # ################################### Version and VERSION DATE ##################################################
     # version = "Unstable"
-    version = "1.14"
-    version_date = "2026/12/11"
+    version = "1.15"
+    version_date = "2026/12/17"
     beta = False
 
     # current date now

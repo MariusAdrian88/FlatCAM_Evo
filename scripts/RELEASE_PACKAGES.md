@@ -44,6 +44,30 @@ Builds use Python 3.13 and conda-forge for GDAL, Rasterio (1.4.0 or newer), Free
 installs NumPy, so pip doesn't replace the NumPy that the native libraries are built against. The Python requirements
 come from `requirements.txt`. OR-Tools is pinned to 9.14.6206 and cx_Freeze to 8.7.3.
 
+### Windows package contents
+
+`PRUNE_PATTERNS` in `make_freeze.py` removes the parts that FlatCAM does not load. The list was checked on
+2026-12-17 against the Python 3.15 build:
+
+- **OR-Tools**: FlatCAM uses only the routing solver (`appCommon/RouteSolver.py`). The build keeps
+  `constraint_solver`, `sat/sat_parameters_pb2` and `util/optional_boolean_pb2`. It removes the other solver
+  subpackages and their Python dependencies `absl`, `immutabledict` and `pybind11_abseil`. All DLLs in
+  `ortools/.libs` stay, because `ortools.dll` links each of them.
+- **Rasterio**: the Image Import tool reads only the pixel bands. It does not use a CRS or a reprojection. The build
+  removes the PROJ data and most of the GDAL data. It keeps the licence files and the `.xsd` schemas of
+  `gdal_data`. Rasterio sets `GDAL_DATA` only when `gdal_data/gdalvrt.xsd` exists. Without that file, GDAL prints
+  `Warning 3: Cannot find gdalvrt.xsd (GDAL_DATA is not defined)` at startup.
+- **VisPy**: the stray `python313.dll` and the `_sdf_cpu` modules for other Python versions in `vispy/visuals/text`.
+- **Python**: `profiling/sampling` (the sampling profiler). `cProfile` uses only `profiling/tracing`.
+
+The Qt runtime is trimmed by `trim_qt_runtime`. `QtTest` stays because the VisPy Qt backend imports it.
+`QtNetwork` stays for the single-instance server and the release notes in the update dialog.
+`opengl32sw.dll` stays as the software OpenGL fallback.
+
+The FFmpeg multimedia plugin and its `av*`/`sw*` DLLs (about 19 MB) stay for the Sender camera. The Windows Media
+Foundation backend (`QT_MEDIA_BACKEND=windows`) gave a preview from an integrated YUYV camera on 2026-12-17. It is
+not checked with a USB camera that sends only MJPEG. Do not remove FFmpeg before that check passes.
+
 Linux builds run on Ubuntu 22.04. This doesn't guarantee compatibility with every Linux distribution: native
 library requirements and host graphics drivers still matter. The AppImage tool and runtime are downloaded by
 cx_Freeze. The build uses extraction mode so FUSE isn't required on the runner.

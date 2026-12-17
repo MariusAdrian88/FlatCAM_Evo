@@ -8,6 +8,9 @@ CHANGELOG for FlatCAM Evo
 
 17.12.2026
 
+Windows package:
+- changed: the package is about 28 MB smaller. It no longer includes the OR-Tools solvers that FlatCAM does not use (only the routing solver of the path optimization stays), the PROJ and most of the GDAL data of the Image Import tool (it reads only the pixel values), and stray VisPy and Python profiler files
+
 Object selectors:
 - fixed: Isolation, Film and other object selectors now show the object category icon. The visibility eye appears only in the Project tab
 
@@ -38,6 +41,9 @@ Automatic Tool Changer (ATC), issue #106:
 
 Translations:
 - updated: German, Spanish, Italian, Brazilian Portuguese and Romanian
+
+- updated the app version string and splash images
+- RELEASE 1.15
 
 16.12.2026
 
