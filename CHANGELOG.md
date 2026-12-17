@@ -6,6 +6,46 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+18.12.2026
+
+DipTrace import:
+- added: DipTrace format version 62 (the latest DipTrace) is supported. It uses the same file layout as version 60
+- changed: a PCB file saved by a DipTrace version newer than the newest one tested here is no longer refused. It is imported with a warning that the result may be incomplete. Older and unknown versions are still refused
+- fixed: silk screen strokes saved with width 0 used a fixed 0.1524 mm width. They now use the LineWidth Silk setting of the board, as DipTrace does, so the silk lines have the width of the board
+- fixed: the copper layers of blind and buried vias and pads were inverted. The saved layer list names the layers that do not have the pad, and it was read as the layers that have it. The vias and pads now land on the right copper layers
+- fixed: the drill groups of blind and buried vias are numbered from 1, as in DipTrace (PTH_1-3), not from 0
+- fixed: components placed on the bottom side are now placed on the bottom layers (copper, solder mask, paste, silk screen and assembly) and are not mirrored twice. The side is read from the record before each component header
+- changed: the copper, solder mask and paste layers of the imported boards now match the Gerber files that DipTrace exports itself (within 0.5 % of the area)
+
+Geometry and CutOut, Depth Strategy:
+- added: Milling (Geometry target) and CutOut have a Depth Strategy drop-down with Single Pass, Multi-Depth, Helical and Ramp Entry. It replaces the Multi-Depth check box. Single Pass cuts to the full depth in one pass, Multi-Depth cuts in steps of Depth per Pass
+- added: Helical cuts the depth with a spiral along the path: Advance is the vertical distance travelled per complete revolution or path traversal. A closed contour is cut as a helix, an open one as a back and forth path, and a final lap at the cut depth finishes the feature
+- added: Ramp Entry descends along the path with a Ramp Angle (above 0 and below 90 degrees), uses Depth per Pass for the layers and finishes each layer with a flat pass before the next descent
+- added: the fields Depth per Pass, Advance and Ramp Angle are shown only for the strategies that use them, in the Milling and CutOut plugins and in their Preferences pages
+- added: new options in Preferences -> Milling: Depth Strategy (default Single Pass), Advance (default 0.5, in project units) and Ramp Angle (default 3 degrees). Preferences -> CutOut: Depth Strategy (default Multi-Depth), Advance (default 0.5) and Ramp Angle (default 3 degrees). They are converted when the units change
+- added: the Tools Database has the Depth Strategy, Advance and Ramp Angle fields for the Milling and CutOut tools. A database that holds a CutOut tool with only some of the depth settings imports them into the Milling tool
+- changed: a project, preferences file or Tools Database saved with the Multi-Depth check box opens with the matching strategy (Multi-Depth or Single Pass). The check box value is kept in step with the strategy for older versions
+- changed: a helical or ramped cut moves X, Y and Z together below the surface. Each feature stays one path in the G-code and in the plot, not one path for each move. The Roland ramp steps are rounded to the device unit
+- added: errors are shown when the Depth per Pass is not a number or not finite, when a ramp or a helix cannot fit in the point limit of one path, and when the preprocessor does not support absolute XYZ moves for these strategies. A laser tool always cuts at one height, whatever the stored strategy
+- fixed: milling an Excellon object (drills and slots) keeps its own cut method (Drill or Helical) and never reads the Geometry depth strategy. A CNC Job made from an Excellon remembers it in the project, and an older helical Excellon job is recognized from its tool data
+- fixed: the Photo Carve tool jobs use the Single Pass strategy
+
+Tcl:
+- added: cncjob has the options -depth_strategy (single, multi, helical or ramp) and -ramp_angle for a Geometry object. -depth_strategy takes precedence over -dpp. -advance now also sets the helical Advance of a Geometry object
+- changed: -dpp on a Geometry object selects Multi-Depth unless the tool uses Ramp Entry. The options -depth_strategy and -ramp_angle give an error for an Excellon object
+
+Automatic Tool Changer (ATC), external positioning:
+- added: Preferences -> CNC Job -> External ATC positioning (default Off, shown only with ATC On). The external controller does the XY positioning at the automatic tool change (M6). Z still retracts before the change. The XY toolchange settings are kept for the manual tool changes
+- added: with it On the header, the first move and the travel after each automatic tool change do not use the toolchange XY. It works with the default, GRBL_11, grblHAL, FluidNC, Berta_CNC, LinuxCNC, Mach3, Mach4, PlanetCNC, UCCNC, ISEL_CNC, ISEL_ICP_CNC and Line_xyz preprocessors, in Milling, Drilling and Photo Carve. The other preprocessors are not changed
+- changed: Line_xyz and ISEL_ICP_CNC move only in Z before M6 (GETTOOL for ISEL_ICP_CNC) when the external positioning is On, with and without the plunge feedrate. Without it the G-code is the same as before
+
+Automatic Tool Changer (ATC), tool numbers display:
+- added: with ATC On, the Tools tables of Isolation, NCC and Paint show the ATC Tool numbers in the # column, and the heading of a selected tool shows its number. The numbers appear and disappear at once when the ATC option is changed, without changing the tools
+- added: the CutOut tool shows ATC next to its Tool Dia (the number, or Auto) with ATC On, with a tool tip
+- added: the Drilling tool shows the ATC number in its # column and in the heading of the selected tool, and Milling in its tables and in the heading of the selected tool. The number of the drill and the number of the milling bit are kept apart
+- changed: with ATC On, tools of the same diameter that differ in the ATC Tool number are different tools in the Isolation, NCC and Paint tables, so a tool from the database is not dropped as a duplicate of an automatic one
+- fixed: changing the ATC option while the Isolation, NCC, Paint or CutOut plugin was deleted or closed could raise an error. The closed plugins are skipped and read the option when they open again
+
 17.12.2026
 
 Windows package:
