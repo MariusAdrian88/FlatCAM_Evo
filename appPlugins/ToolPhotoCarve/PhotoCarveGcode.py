@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from camlib import AttrDict, grace, deepcopy_keep_geometry
 from appParsers.ParseGCode import parse_gcode
+from appCommon.atc import toolchange_text
 
 from .PhotoCarveModel import PhotoCarveError, xy_budget, _
 from .PhotoCarveObject import validate_tools
@@ -52,6 +53,8 @@ def write_tool_gcode(cnc, tool, tools, first_pt, last_pt, tolerance, is_first, i
                 raise PhotoCarveError(_('Photo laser engraving needs the dynamic laser power. In the Milling plugin, '
                                        'set the Laser ON code to M04.'))
             format_power(0, cnc.laser_min_power, cnc.spindlespeed)
+        # ATC: the T number of the tool (before the attributes are copied: they carry it)
+        atc = cnc.atc_tool(tool, cnc.atc_numbers(tools, warn=is_first and toolchange and not laser))
         attrs = AttrDict(cnc.postdata)
         attrs.update(x=first_pt[0], y=first_pt[1])
         parts = []
@@ -73,8 +76,12 @@ def write_tool_gcode(cnc, tool, tools, first_pt, last_pt, tolerance, is_first, i
             emit('M4 S0')
         else:
             if toolchange:
+                if atc is None:
+                    change = p.toolchange_code(attrs)
+                else:
+                    change = toolchange_text(p.toolchange_code(AttrDict(attrs, tools=atc['tools'])))
                 # the lifts sit inside the fixed sequence of the Machine Profile markers
-                emit(cnc.fixed_sequence('toolchange', block(p.lift_code(attrs)) + block(p.toolchange_code(attrs)) +
+                emit(cnc.fixed_sequence('toolchange', block(p.lift_code(attrs)) + block(change) +
                                         block(p.lift_code(attrs))))
             else:
                 emit(p.lift_code(attrs))

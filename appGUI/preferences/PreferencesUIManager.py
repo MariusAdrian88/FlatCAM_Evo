@@ -396,6 +396,7 @@ class PreferencesUIManager(QtCore.QObject):
             "cncjob_fr_decimals":       self.ui.cncjob_pref_form.cncjob_gen_group.fr_dec_entry,
             "cncjob_steps_per_circle":  self.ui.cncjob_pref_form.cncjob_gen_group.steps_per_circle_entry,
             "cncjob_line_ending":       self.ui.cncjob_pref_form.cncjob_gen_group.line_ending_cb,
+            "cncjob_atc":               self.ui.cncjob_pref_form.cncjob_gen_group.atc_cb,
             "cncjob_plot_line":         self.ui.cncjob_pref_form.cncjob_gen_group.line_color_entry,
             "cncjob_plot_fill":         self.ui.cncjob_pref_form.cncjob_gen_group.fill_color_entry,
             "cncjob_travel_line":       self.ui.cncjob_pref_form.cncjob_gen_group.tline_color_entry,

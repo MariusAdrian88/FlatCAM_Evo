@@ -527,6 +527,72 @@ def test_probe_tool_change(xy):
         g = pp.toolchange_code(params(kind=kind, xy_toolchange=xy)).splitlines()   # a job without the attribute
         assert g.count('G92 Z0') == 2 and 'G00 Z1.0000' in g
 
+def atc_drill_job(pp_name, numbers, atc=True):
+    """
+    The Drilling G-code (header, tool G-code) of 2 tools with tool change: row 1 (dia 0.8, 3 drills) and row 2 (dia 1.0,
+    4 drills), with the ATC numbers {row: number} and the option cncjob_atc.
+    """
+    from shapely.geometry import Point
+    app = make_app(cncjob_atc=atc)
+    app.preprocessors = PREPROCESSORS
+    app.dec_format = round
+    app.pool = None
+    app.exc_areas = SimpleNamespace(exclusion_areas_storage=[],
+                                    travel_coordinates=lambda **kw: [(None, kw['end_point'])])
+    job = CNCjob(app, pp_excellon_name=pp_name)
+    job.obj_options = {'name': 'job', 'type': 'Excellon', 'xmin': 0, 'xmax': 30, 'ymin': 0, 'ymax': 20}
+    job.coords_decimals, job.fr_decimals, job.use_ui = 4, 2, True
+    tools = {}
+    for row, dia in ((1, 0.8), (2, 1.0)):
+        data = dict(AppDefaults.factory_defaults)
+        if row in numbers:
+            data['atc_tool_number'] = numbers[row]
+        tools[row] = {'tooldia': dia, 'drills': [Point(row * 5.0, 0.0)], 'slots': [], 'solid_geometry': [],
+                      'data': data}
+    job.tools = {row: dict(tools[row], nr_drills=row + 2) for row in tools}
+    header, gcode = '', ''
+    for row in (1, 2):
+        code, __, start = job.excellon_tool_gcode_gen(row, [Point(row * 5.0, 0.0)], tools, (0.0, 0.0),
+                                                      is_first=row == 1, is_last=row == 2, opt_type='R',
+                                                      toolchange=True)
+        header += start
+        gcode += code
+    return app, header, gcode
+
+def test_atc_off_keeps_the_gcode_of_a_tool_that_holds_a_number():
+    assert atc_drill_job('GRBL_11', {1: 6}, atc=False)[1:] == atc_drill_job('GRBL_11', {}, atc=False)[1:]
+
+def test_atc_on_writes_the_number_and_the_keyword_and_drops_the_pause_of_m6():
+    __, __, gcode = atc_drill_job('GRBL_11', {1: 6})
+    lines = gcode.splitlines()
+    assert 'T6' in lines and 'T2' in lines and 'T1' not in lines
+    assert '(MSG, ATC Change to Tool Dia = 0.8000 ||| Total drills for tool T6 = 3)' in lines
+    assert 'M0' not in lines
+    # a preprocessor without M6: a manual change keeps its pause and gets no keyword
+    __, __, manual = atc_drill_job('GRBL_11_no_M6', {1: 6})
+    assert 'T6' in manual.splitlines() and manual.splitlines().count('M0') == 2 and 'ATC' not in manual
+
+def test_atc_automatic_number_taken_by_another_tool_moves_on_with_the_right_drill_count():
+    # row 2 holds the number 1: row 1 (automatic) gets the next free number; each comment counts its own drills
+    app, __, gcode = atc_drill_job('GRBL_11', {2: 1})
+    assert 'Total drills for tool T2 = 3)' in gcode and 'Total drills for tool T1 = 4)' in gcode
+    assert gcode.splitlines().index('T2') < gcode.splitlines().index('T1')
+    warnings = [str(c.args[0]) for c in app.inform.emit.call_args_list if '[WARNING_NOTCL]' in str(c.args[0])]
+    assert any('1 -> T2' in w for w in warnings)
+
+def test_atc_header_lists_the_tools_by_their_numbers_also_when_swapped():
+    __, header, __ = atc_drill_job('GRBL_11', {1: 2, 2: 1})
+    assert '(Tool: 2 -> Dia: 0.8)' in header and '(Tool: 1 -> Dia: 1.0)' in header
+
+def test_atc_probe_tool_change_keeps_the_probe_and_all_its_pauses():
+    # the pause after M6 is "CONNECT THE PROBE": without it the probe move starts with no probe connected
+    __, __, gcode = atc_drill_job('Toolchange_Probe_MACH3', {1: 6})
+    block = gcode.split('T6\nM6\n', 1)[1].split('T2\n', 1)[0].splitlines()
+    assert block[0].startswith('(MSG, ATC Change to Tool Dia = 0.8000 ||| CONNECT THE PROBE')
+    assert block[1] == 'M0' and 'G31 Z-' in ' '.join(block)
+    assert block.index('(MSG, Remove any clips or other devices used for probing. CNC work is resuming ...)') + 1 == \
+        len(block) - 1 - block[::-1].index('M0')
+
 def test_dwell_fan_and_laser_power_values():
     # dwell: Marlin S is seconds, P is milliseconds; GRBL P is seconds; no time, no line
     for name, time, expected in (('Marlin', 1.0, 'G4 S1'), ('Marlin', 0.5, 'G4 P500'), ('Repetier', 0.5, 'G4 P500'),

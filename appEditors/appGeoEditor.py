@@ -3551,6 +3551,10 @@ class AppGeoEditor(QtCore.QObject):
                 new_geometry = flatten_shapely_geometry(new_geometry)
 
                 tool = fcgeometry.tools[self.edited_tool]
+                # the ATC number belongs to one physical cutter: a tool with a new diameter is automatic again
+                if tool.get('data', {}).get('atc_tool_number') and \
+                        round(float(new_dia), self.decimals) != round(float(tool['tooldia']), self.decimals):
+                    tool['data']['atc_tool_number'] = 0
                 tool['tooldia'] = new_dia
                 tool.setdefault('data', {})['tools_mill_tooldia'] = new_dia
                 tool['solid_geometry'] = list(new_geometry)

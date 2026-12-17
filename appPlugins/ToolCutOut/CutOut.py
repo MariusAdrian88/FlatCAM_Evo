@@ -38,7 +38,7 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
-from appCommon.tool_diameter import table_diameter
+from appCommon.tool_diameter import same_tool_diameter, table_diameter
 
 
 def _cutter_diameter(entry, stored, units='MM', decimals=4):
@@ -46,6 +46,24 @@ def _cutter_diameter(entry, stored, units='MM', decimals=4):
     if units == 'IN' and stored is not None and hasattr(entry, 'decimals') and displayed == round(float(stored), entry.decimals()):
         return float(stored)
     return table_diameter(displayed, units=units, decimals=decimals)
+
+
+def _run_cut_tool(cut_tool, diameter, units='MM', decimals=4):
+    """
+    A copy of the cut tool for a generation. The ATC number belongs to the cutter of the Tools Database record: when
+    the diameter of the generation is not the one of that record, the copy has the number 0 (automatic).
+    """
+    tool = deepcopy(cut_tool)
+    data = tool.get('data')
+    if data and 'atc_tool_number' in data:
+        try:
+            same = same_tool_diameter(abs(float(diameter)), abs(float(tool['tooldia'])), units=units,
+                                      decimals=decimals)
+        except (KeyError, TypeError, ValueError):
+            same = False
+        if not same:
+            data['atc_tool_number'] = 0
+    return tool
 
 
 def _complete_db_settings(app, data, selected):
@@ -598,6 +616,11 @@ class CutOut(AppTool):
     def _generation_diameter(self):
         return _cutter_diameter(self.ui.dia, self.cut_tool_dict.get('tooldia'), self.app.app_units, self.app.decimals)
 
+    def _run_cut_tool(self):
+        """A copy of the cut tool for a generation (see _run_cut_tool())."""
+        return _run_cut_tool(self.cut_tool_dict, CutOut._generation_diameter(self), self.app.app_units,
+                             self.app.decimals)
+
     def on_freeform_cutout(self):
         self.app.log.debug("CutOut.on_freeform_cutout() is running....")
         name = self.ui.obj_combo.currentText()
@@ -649,7 +672,7 @@ class CutOut(AppTool):
         cutz = self.ui.cutz_entry.get_value()
         multidepth = self.ui.mpass_cb.get_value()
         depthperpass = self.ui.maxdepth_entry.get_value()
-        cut_tool_dict = deepcopy(self.cut_tool_dict)
+        cut_tool_dict = CutOut._run_cut_tool(self)
         has_mouse_bites = gap_type == 2     # "mouse bytes"
         try:
             _validate_thin_depth(gap_type, gaps, cutz, thin_entry)
@@ -840,7 +863,7 @@ class CutOut(AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' %
                                  _("Mouse bite diameter and spacing must produce a positive finite step."))
             return
-        cut_tool_dict = deepcopy(self.cut_tool_dict)
+        cut_tool_dict = CutOut._run_cut_tool(self)
         cutz = self.ui.cutz_entry.get_value()
         multidepth = self.ui.mpass_cb.get_value()
         depthperpass = self.ui.maxdepth_entry.get_value()
@@ -1221,7 +1244,7 @@ class CutOut(AppTool):
             if gaps_solid_geo:
                 if 99 not in self.man_cutout_obj.tools:
                     self.man_cutout_obj.tools.update({
-                        99: deepcopy(self.cut_tool_dict)
+                        99: CutOut._run_cut_tool(self)
                     })
                     self.man_cutout_obj.tools[99]['tooldia'] = str(dia)
                     self.man_cutout_obj.tools[99]['data']['tools_mill_tooldia'] = str(dia)
@@ -1309,7 +1332,7 @@ class CutOut(AppTool):
             })
             if self.ui.gaptype_combo.get_value() == 1 and self.ui.thin_depth_entry.get_value() != 0:
                 if 99 not in tools:
-                    tools[99] = deepcopy(self.cut_tool_dict)
+                    tools[99] = CutOut._run_cut_tool(self)
                     tools[99]['tooldia'] = str(abs(self._generation_diameter()))
                     tools[99]['data']['tools_mill_tooldia'] = tools[99]['tooldia']
                     tools[99]['solid_geometry'] = []
@@ -1405,7 +1428,7 @@ class CutOut(AppTool):
         cutz = self.ui.cutz_entry.get_value()
         multidepth = self.ui.mpass_cb.get_value()
         depthperpass = self.ui.maxdepth_entry.get_value()
-        cut_tool_dict = deepcopy(self.cut_tool_dict)
+        cut_tool_dict = CutOut._run_cut_tool(self)
         inner_active = self.inner_active()
 
         def geo_init(geo_obj, app_obj):

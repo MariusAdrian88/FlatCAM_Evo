@@ -729,7 +729,12 @@ class ToolNcc(Geometry, ClearingToolBase):
                 break
 
         for tooluid_key, tooluid_val in self.ncc_tools.items():
+            own_atc = tooluid_val['data'].get('atc_tool_number')
             tooluid_val['data'] = deepcopy(temp_tool_data)
+            # the ATC number belongs to the cutter of each row: it is not a parameter to copy
+            tooluid_val['data'].pop('atc_tool_number', None)
+            if own_atc is not None:
+                tooluid_val['data']['atc_tool_number'] = own_atc
 
         # store all the data associated with the row parameter to the self.tools storage
         # tooldia_item = float(self.ui.tools_table.item(row, 1).text())

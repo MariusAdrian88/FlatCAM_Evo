@@ -42,7 +42,7 @@ def _padded_ids(tool, kind):
     return ids + [0] * (count - len(ids))
 
 
-def fuse_tool_records(tools, *, units, decimals, full_precision=False):
+def fuse_tool_records(tools, *, units, decimals, full_precision=False, atc=False):
     """
     Tools with the same diameter and the same settings become one record, the first owner's (its number, its raw
     diameter), with the drills and slots of all of them. Per-hole arrays stay in step. The sources are not changed;
@@ -50,6 +50,7 @@ def fuse_tool_records(tools, *, units, decimals, full_precision=False):
 
     :param full_precision:  compare the diameters at full float precision (a machine job), not at the table
                             precision of the units
+    :param atc:             the ATC option is On: tools with different ATC tool numbers stay apart
     """
     compare = {'units': 'IN' if full_precision else units, 'decimals': decimals}
     with_ids = any(k + '_to' in t for t in tools.values() for k in ('drills', 'slots'))
@@ -64,7 +65,7 @@ def fuse_tool_records(tools, *, units, decimals, full_precision=False):
         target = None
         if numeric:
             target = next((n for n in mergeable if same_tool_diameter(tools[n]['tooldia'], diameter, **compare)
-                           and same_tool_properties(tools[n], tool)), None)
+                           and same_tool_properties(tools[n], tool, atc)), None)
             if target is None:
                 mergeable.append(number)
         members.setdefault(number if target is None else target, []).append(number)

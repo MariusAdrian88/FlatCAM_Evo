@@ -72,6 +72,8 @@ class AppLifecycle(QtCore.QObject):
             sender = getattr(self.app, 'grbl_sender_tool', None)
             if sender is not None:
                 sender._toolchange_settings_changed()
+        if key_changed == 'cncjob_atc':
+            self.update_atc_fields()
         # when changing those properties the associated keys change, so we get an updated Properties default Tab
         if key_changed in [
             "global_grid_lines", "global_grid_snap", "global_axis", "global_workspace", "global_workspaceT",
@@ -81,6 +83,23 @@ class AppLifecycle(QtCore.QObject):
 
         if key_changed == 'global_default_units':
             self.inform.emit(_("New projects use: %s") % self.app.options[key_changed])
+
+    def update_atc_fields(self):
+        """The ATC option changed: the open Milling, Drilling and Tools Database show or hide their ATC Tool field."""
+        for plugin in (getattr(self.app, 'milling_tool', None), getattr(self.app, 'drilling_tool', None)):
+            # a plugin that was never opened has no UI yet: it reads the option when its UI is built
+            if plugin is None or plugin.ui is None:
+                continue
+            try:
+                plugin._update_atc_visibility()
+            except RuntimeError:
+                pass    # the widgets of a closed plugin are deleted; the next opening sets them
+        database = getattr(self.app, 'tools_db_tab', None)
+        if database is not None:
+            try:
+                database.update_atc_visibility()
+            except RuntimeError:
+                pass    # the tab was closed and its widgets deleted; the next opening calls set_context()
 
     # --------------------------------------------------------------------------
     # Method 2: on_app_restart

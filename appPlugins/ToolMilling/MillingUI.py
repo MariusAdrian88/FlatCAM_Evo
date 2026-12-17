@@ -921,6 +921,23 @@ class MillingUI:
 
         self.ois_dwell = OptionalInputSection(self.dwell_cb, [self.dwelltime_entry])
 
+        # ATC tool number: shown only when the ATC option of the application is on
+        self.atc_tool_label = FCLabel('%s:' % _("ATC Tool"))
+        self.atc_tool_label.setToolTip(
+            _("The T number of the tool in the automatic tool changer.\n"
+              "0 = automatic.")
+        )
+        self.atc_tool_entry = FCSpinner(callback=self.confirmation_message_int)
+        self.atc_tool_entry.set_range(0, 9999)
+        self.atc_tool_entry.set_step(1)
+        self.atc_tool_entry.setObjectName("mill_atc_tool_number")
+        self.atc_tool_entry.setToolTip(self.atc_tool_label.toolTip())
+
+        param_grid.addWidget(self.atc_tool_label, 52, 0)
+        param_grid.addWidget(self.atc_tool_entry, 52, 1)
+        self.atc_tool_label.hide()
+        self.atc_tool_entry.hide()
+
         # ##############################################################################################################
         # Apply to All Parameters Button
         # ##############################################################################################################

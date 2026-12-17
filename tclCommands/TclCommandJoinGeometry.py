@@ -68,7 +68,8 @@ class TclCommandJoinGeometry(TclCommand):
         fuse_tools = self._app_option("geometry_merge_fuse_tools")
 
         def initialize(obj_, app):
-            return GeometryObject.merge(objs, obj_, fuse_tools=fuse_tools, log=app.log)
+            return GeometryObject.merge(objs, obj_, fuse_tools=fuse_tools, log=app.log,
+                                        atc=self._app_option('cncjob_atc') is True)
 
         if objs and len(objs) >= 2:
             self.check_result(self.app.app_obj.new_object("geometry", outname, initialize, plot=False))

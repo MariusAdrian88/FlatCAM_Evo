@@ -135,6 +135,18 @@ class CNCJobGenPrefGroupUI(OptionsGroupUI):
 
         dec_grid.addWidget(self.line_ending_cb, 6, 0, 1, 3)
 
+        # Automatic Tool Changer
+        self.atc_cb = FCCheckBox(_("ATC"))
+        self.atc_cb.setToolTip(
+            _("The machine has an automatic tool changer (ATC).\n"
+              "The tools use their ATC Tool numbers as T numbers and\n"
+              "the pause (M0) after the M6 tool change is removed from the G-code.\n"
+              "WARNING: do not enable it for a machine without an automatic tool changer,\n"
+              "because the job continues immediately after M6 with the wrong cutter.")
+        )
+
+        dec_grid.addWidget(self.atc_cb, 8, 0, 1, 3)
+
         # separator_line = QtWidgets.QFrame()
         # separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         # separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)

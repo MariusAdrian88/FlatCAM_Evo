@@ -23,6 +23,7 @@ from camlib import (voronoi_path_signature, Geometry, flatten_shapely_geometry, 
                     affine_scale_matrix, affine_translate_matrix, merge_zones, deepcopy_keep_geometry, first_tool_dia, list_total_bounds,
                     buffer_geometry_many, scale_geometries_by_center)
 from appCommon.SafeEval import safe_eval
+from appCommon.atc import atc_number
 from appCommon.ExclusionZones import copy_zones
 from appCommon.SourceProvenance import OBJECT_UID, SOURCE_KEYS, ensure_object_uid, resolve_source, source_options
 from defaults import is_project_key
@@ -1296,7 +1297,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         self.plot()
 
     @staticmethod
-    def merge(geo_list, geo_final, fuse_tools=None, log=None):
+    def merge(geo_list, geo_final, fuse_tools=None, log=None, atc=False):
         """
         Merges the geometry of objects in grb_list into the geometry of geo_final.
 
@@ -1304,6 +1305,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
         :param geo_final:   Destination GerberObject object.
         :param fuse_tools:  If True will try to fuse tools of the same type and with equal tool parameters
         :param log:         A logging object
+        :param atc:         the cncjob_atc option is On: tools with different ATC tool numbers are not fused
         :return: None
         """
 
@@ -1406,6 +1408,8 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
                                     k: v for k, v in new_tools[tool_uid]['data'].items()
                                     if str(k).startswith('tools_')
                                 }
+                                if atc:
+                                    parameters['atc_tool_number'] = atc_number(new_tools[tool_uid])
                                 for group_parameters, tool_group in parameter_groups:
                                     try:
                                         equal = bool(parameters == group_parameters)

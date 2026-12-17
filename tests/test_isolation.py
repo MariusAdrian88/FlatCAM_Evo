@@ -1655,6 +1655,32 @@ def test_added_tools_are_selected_under_a_sorted_table_and_duplicates_are_refuse
     assert len(plain.iso_tools) == 4
 
 
+def test_database_tool_gives_its_atc_number_to_the_isolation_geometry(plain, tool, app):
+    db_data = dict(tools_storage(1)[1]['data'], tool_target=3, atc_tool_number=6)
+    uid = plain.on_tool_from_db_inserted({'tooldia': DIA_isolation_separate_passes, 'data': db_data})
+    assert uid != 'fail'
+    storage = {1: deepcopy(plain.iso_tools[uid])}
+    # a tool added by diameter has no number: the key stays absent
+    storage[2] = deepcopy(storage[1])
+    storage[2]['tooldia'] = 0.5
+    storage[2]['data'].pop('atc_tool_number')
+    for combine in (False, True):
+        created = run_isolate_isolation_separate_passes(tool, app, make_gerber(app, name='g'), 1, storage=storage,
+                                                        sel_tools=[1, 2], combine=combine)
+        out = {t_uid: t for obj in created.values() for t_uid, t in obj.tools.items()}
+        assert out[1]['data']['atc_tool_number'] == 6
+        assert 'atc_tool_number' not in out[2]['data']
+
+
+def test_diameter_edit_after_a_database_pick_clears_the_atc_number(plain):
+    uid = plain.on_tool_from_db_inserted({'tooldia': 0.4, 'data': {'tool_target': 3, 'atc_tool_number': 6}})
+    assert plain.iso_tools[uid]['data']['atc_tool_number'] == 6
+    plain.ui.tools_table.item(select_uid(plain, uid), 1).setText('0.45')
+    assert plain.iso_tools[uid]['tooldia'] == 0.45
+    # another diameter is another cutter: the number of the database tool must not load it
+    assert plain.iso_tools[uid]['data']['atc_tool_number'] == 0
+
+
 def test_tool_duplicate_detection_uses_the_physical_precision(plain):
     # two metric tools that display as the same four decimal inch value are different tools
     plain.app.app_units = 'IN'

@@ -503,6 +503,50 @@ class EditorChecks(DatabaseCase):
         self.assertAlmostEqual(12.7, added['seg_x'], delta=1e-12)
         self.assertAlmostEqual(6.35, added['seg_y'], delta=1e-12)
 
+    def test_atc_tool_number_survives_save_reload_and_unit_conversion(self):
+        destination = self.path.with_suffix('.sqlite3')
+        source = {'7': record(2, 0.8)}
+        source['7']['data']['atc_tool_number'] = 12
+        appDatabase.write_tools_database(destination, source, units='MM')
+        for units in ('MM', 'IN'):
+            with self.subTest(units=units):
+                tool = appDatabase.load_tools_database(destination, self.app.options, units=units)['7']
+                self.assertEqual(12, tool['data']['atc_tool_number'])
+                self.assertIs(int, type(tool['data']['atc_tool_number']))
+        # a copy is another cutter: automatic (0) in the storage and in the shown form; the original keeps its number
+        db = self.database(source)
+        db.select_tool('7')
+        db.on_tool_copy()
+        self.assertEqual((0, 0, 12), (db.ui.atc_tool_entry.get_value(),
+                                      db.db_tool_dict[str(db.current_toolid)]['data']['atc_tool_number'],
+                                      db.db_tool_dict['7']['data']['atc_tool_number']))
+
+    def test_old_record_without_atc_tool_number_shows_automatic_and_keeps_an_edit(self):
+        numbered, old = record(2, 0.8), record(2, 1.0)
+        numbered['data']['atc_tool_number'] = 12
+        db = self.database({'7': numbered, '8': old})
+        db.select_tool('7')
+        db.select_tool('8')
+        # the old record shows automatic (0), not the number of the tool shown before it
+        self.assertEqual(0, db.ui.atc_tool_entry.get_value())
+        db.ui.atc_tool_entry.set_value(5)
+        self.assertTrue(db.on_save_tools_db())
+        saved = appDatabase.load_tools_database(self.path, self.app.options)
+        self.assertEqual((12, 5), (saved['7']['data']['atc_tool_number'], saved['8']['data']['atc_tool_number']))
+        self.assertEqual([], self.slot_errors)
+
+    def test_invalid_atc_tool_number_becomes_automatic_and_keeps_the_tool(self):
+        for value in ('5', -1, 10000, True, 2.5):
+            with self.subTest(value=value):
+                source = {'7': record(2, 0.8)}
+                source['7']['data']['atc_tool_number'] = value
+                skipped, warnings = {}, []
+                tools = appDatabase.normalize_tools_database(
+                    source, self.app.options, skipped=skipped, warnings=warnings)
+                self.assertEqual({}, skipped)
+                self.assertEqual(0, tools['7']['data']['atc_tool_number'])
+                self.assertEqual(1, len(warnings))
+
     def test_unsupported_explicit_library_units_are_rejected_not_treated_as_unlabelled(self):
         tool = dict(record(1, .8), units='MM')
         tool['data']['tools_mill_cutz'] = -.1

@@ -1466,7 +1466,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                 tool['slots'] = [tuple(slot) for slot in tool['slots']]
 
     @staticmethod
-    def merge(exc_list, exc_final, decimals=None, fuse_tools=True, log=None, inform=None):
+    def merge(exc_list, exc_final, decimals=None, fuse_tools=True, log=None, inform=None, atc=False):
         """
         Merge Excellon objects found in exc_list parameter into exc_final object.
         Options are always copied from source .
@@ -1492,6 +1492,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
         :type fuse_tools:   bool
         :param log:         the logging object used
         :param inform:      optional callable that gets the shell message of the duplicate and overlap check
+        :param atc:         the cncjob_atc option is On: tools with different ATC tool numbers are not fused
+        :type atc:          bool
         :return:            None
         """
 
@@ -1605,7 +1607,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                     inform('[WARNING_NOTCL] %s' % msg)
 
         if exc_final.tools and fuse_tools:
-            fused = fuse_tool_records(exc_final.tools, units=exc_final.units or 'MM', decimals=decimals)
+            fused = fuse_tool_records(exc_final.tools, units=exc_final.units or 'MM', decimals=decimals, atc=atc)
             exc_final.tools = dict(enumerate(fused.values(), 1))
 
         # create the geometry for the exc_final object

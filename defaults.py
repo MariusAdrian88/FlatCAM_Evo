@@ -487,6 +487,8 @@ class AppDefaults:
         "cncjob_coords_type": "G90",
         "cncjob_coords_decimals": 4,
         "cncjob_fr_decimals": 2,
+        # Automatic Tool Changer: the T numbers are the ATC numbers of the tools (atc_tool_number of the tool data)
+        "cncjob_atc": False,
 
         # bed square compensation
         "cncjob_bed_max_x": 300,

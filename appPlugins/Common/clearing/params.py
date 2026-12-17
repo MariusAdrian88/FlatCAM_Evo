@@ -54,8 +54,9 @@ def distinct_sizes(app, sizes):
 
 def project_tool_data(data):
     from defaults import is_project_key
+    # atc_tool_number: the ATC slot of a Tools Database cutter, read by Milling (absent for a tool without one)
     return {k: v for k, v in data.items() if is_project_key(k) or k in (
-        'name', 'plot', 'seg_x', 'seg_y', 'tooldia', 'output_object_name')}
+        'name', 'plot', 'seg_x', 'seg_y', 'tooldia', 'output_object_name', 'atc_tool_number')}
 
 
 @dataclass(frozen=True)

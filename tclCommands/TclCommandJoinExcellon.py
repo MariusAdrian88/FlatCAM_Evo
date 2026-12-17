@@ -72,7 +72,7 @@ class TclCommandJoinExcellon(TclCommand):
 
         def initialize(obj_, app):
             return ExcellonObject.merge(objs, obj_, decimals=self.app.decimals, log=app.log,
-                                         inform=app.inform.emit)
+                                         inform=app.inform.emit, atc=self._app_option('cncjob_atc') is True)
 
         if objs and len(objs) >= 2:
             self.check_result(self.app.app_obj.new_object("excellon", outname, initialize, plot=False))

@@ -771,7 +771,10 @@ class ToolMilling(Geometry, AppTool):
             "tools_mill_dwell": self.ui.dwell_cb,
             "tools_mill_dwelltime": self.ui.dwelltime_entry,
             "tools_mill_min_power": self.ui.las_min_pwr_entry,
-            "tools_mill_laser_on": self.ui.laser_turn_on_combo
+            "tools_mill_laser_on": self.ui.laser_turn_on_combo,
+
+            # the ATC number of the cutter: no 'tools_mill_' prefix (see storage_to_form())
+            "atc_tool_number": self.ui.atc_tool_entry,
         }
 
         self.general_form_fields = {
@@ -835,6 +838,7 @@ class ToolMilling(Geometry, AppTool):
             "mill_dwelltime": "tools_mill_dwelltime",
             "mill_minpower": "tools_mill_min_power",
             "mill_laser_turn_on": "tools_mill_laser_on",
+            "mill_atc_tool_number": "atc_tool_number",
 
             # General Parameters
             "mill_toolchange": "tools_mill_toolchange",
@@ -1032,6 +1036,13 @@ class ToolMilling(Geometry, AppTool):
         ui.opt_time_label.setVisible(ortools)
         ui.opt_time_entry.setVisible(ortools)
         self._update_cut_method_visibility()
+        self._update_atc_visibility()
+
+    def _update_atc_visibility(self):
+        """The ATC Tool field is shown only when the ATC option of the application is on; the data is not changed."""
+        atc = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+        self.ui.atc_tool_label.setVisible(atc)
+        self.ui.atc_tool_entry.setVisible(atc)
 
     def _update_cut_method_visibility(self):
         """The Cut Method fields that the target, the level and the method show: the only place that decides it."""
@@ -2162,6 +2173,7 @@ class ToolMilling(Geometry, AppTool):
         if self.ui.target_radio.get_value() == 'geo':
             self._show_v_shape_fields(self.ui.tool_shape_combo.currentText())
         self._update_cut_method_visibility()
+        self._update_atc_visibility()
 
     def to_form(self, storage=None):
         if storage is None:
@@ -2252,6 +2264,9 @@ class ToolMilling(Geometry, AppTool):
                         "ToolMilling.storage_to_form() for key: %s with value: %s--> %s" %
                         (str(storage_key), str(dict_storage[storage_key]), str(e))
                     )
+        # a tool without an ATC number is automatic (0): the field must not keep the number of the previous tool
+        if 'atc_tool_number' not in dict_storage:
+            self.ui.atc_tool_entry.set_value(0)
         show_locked_fields(self)
 
     def form_to_storage(self):
@@ -2517,8 +2532,15 @@ class ToolMilling(Geometry, AppTool):
 
         self.ui_disconnect()
 
+        temp_tool_data = deepcopy(temp_tool_data)
+        temp_tool_data.pop('atc_tool_number', None)
         for tooluid_key, tooluid_val in self.target_obj.tools.items():
-            tooluid_val['data'] = deepcopy(temp_tool_data)
+            # the ATC number is the cutter of each tool: it is not copied
+            old_data = tooluid_val.get('data') or {}
+            new_data = deepcopy(temp_tool_data)
+            if 'atc_tool_number' in old_data:
+                new_data['atc_tool_number'] = old_data['atc_tool_number']
+            tooluid_val['data'] = new_data
 
         self.app.inform.emit('[success] %s' % _("Current Tool parameters were applied to all tools."))
         self.ui_connect()
@@ -2617,7 +2639,9 @@ class ToolMilling(Geometry, AppTool):
         for key, value in record['data'].items():
             if not key.startswith('tools_') or key.startswith('tools_mill_'):
                 new_tools_dict[key] = deepcopy(value)
-        new_tools_dict.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=new_tdia)
+        # the ATC number of the database cutter; a database tool without one is automatic (0)
+        new_tools_dict.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=new_tdia,
+                              atc_tool_number=record['data'].get('atc_tool_number', 0))
         candidate = {'tooldia': new_tdia, 'data': new_tools_dict, 'solid_geometry':
                      deepcopy_keep_geometry(self.target_obj.solid_geometry if new_geo is None else new_geo)}
         if not ToolMilling._accept_candidate(self, candidate):
@@ -2681,7 +2705,8 @@ class ToolMilling(Geometry, AppTool):
             last_data = self.default_data
             last_solid_geometry = self.target_obj.solid_geometry if new_geo is None else new_geo
         data = deepcopy(last_data)
-        data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia)
+        # a new cutter: the ATC number of the tool that it copies is not its number
+        data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia, atc_tool_number=0)
         candidate = {'tooldia': tooldia, 'data': data, 'solid_geometry': deepcopy_keep_geometry(last_solid_geometry)}
         if not ToolMilling._accept_candidate(self, candidate):
             self.ui_connect()
@@ -2774,7 +2799,9 @@ class ToolMilling(Geometry, AppTool):
         # the DB data over the defaults: a key that the DB tool does not have is still there for the CNC job
         new_data = deepcopy(self.default_data)
         new_data.update(deepcopy(tool['data']))
-        new_data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia)
+        # the ATC number of the database cutter; a database tool without one is automatic (0)
+        new_data.update(name=self.target_obj.obj_options['name'], tools_mill_tooldia=tooldia,
+                        atc_tool_number=tool['data'].get('atc_tool_number', 0))
         candidate = {'tooldia': tooldia, 'data': new_data,
                      'solid_geometry': deepcopy_keep_geometry(self.target_obj.solid_geometry)}
         if not ToolMilling._accept_candidate(self, candidate):
@@ -2843,7 +2870,9 @@ class ToolMilling(Geometry, AppTool):
             self.ui_connect()
             self.build_ui_sig.emit()  # the cell shows the stored value, not the typed text
             return
-        candidate = dict(current, tooldia=tool_dia, data=dict(current['data'], tools_mill_tooldia=tool_dia))
+        # the ATC number belongs to the old cutter: a new diameter is another cutter, automatic until the user sets it
+        candidate = dict(current, tooldia=tool_dia, data=dict(current['data'], tools_mill_tooldia=tool_dia,
+                                                              atc_tool_number=0))
         is_v_tool = self._form_tool_data(self.target_obj, tooluid).get('tools_mill_tool_shape') == 5
         if is_v_tool:
             candidate['data']['tools_mill_cutz'] = ToolMilling._v_cutz(self, tool_dia)
@@ -2856,6 +2885,7 @@ class ToolMilling(Geometry, AppTool):
         self.target_obj.tools[tooluid] = candidate
         if is_v_tool:
             self.ui.cutz_entry.set_value(candidate['data']['tools_mill_cutz'])
+        self.ui.atc_tool_entry.set_value(0)
 
         try:
             self.target_obj.ser_attrs.remove('tools')

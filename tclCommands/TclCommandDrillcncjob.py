@@ -270,7 +270,7 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             src_tools, merged_to_attributes = DrillingGen.merge_object_tools(
                 obj.tools, [extra.tools for extra in extra_objs], vars(obj).get('to_attributes'),
                 [vars(extra).get('to_attributes') for extra in extra_objs], units=obj.units, decimals=obj.decimals,
-                messages=merge_messages)
+                messages=merge_messages, atc=self._app_option('cncjob_atc') is True)
             for message in merge_messages:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % message)
         job_objs = [obj] + extra_objs

@@ -30,6 +30,9 @@ if '_' not in builtins.__dict__:
 
 log = logging.getLogger('base')
 
+# the highest T number that a tool of the automatic tool changer can hold
+ATC_TOOL_NUMBER_MAX = 9999
+
 
 def _database_enum(value, labels, field):
     if type(value) is int and 0 <= value < len(labels):
@@ -259,6 +262,17 @@ def normalize_tools_database(records, defaults, skipped=None, warnings=None):
                 data[bound] = _finite_database_number(value, bound)
             if data['tol_min'] < 0 or data['tol_min'] > data['tol_max']:
                 raise ValueError('tol_min/tol_max: expected 0 <= min <= max')
+            # the T number of the cutter in the automatic tool changer; 0 (or no key) = automatic. A record without
+            # the key stays as it is.
+            atc_number = data.get('atc_tool_number', 0)
+            if type(atc_number) is not int or not 0 <= atc_number <= ATC_TOOL_NUMBER_MAX:
+                message = _("Tool %s (%s): %s is %r, which is not a valid ATC tool number; "
+                            "it was set to 0 (automatic).") % (
+                                tool['name'], tool_id, 'atc_tool_number', str(atc_number)[:40])
+                if warnings is not None:
+                    warnings.append(message)
+                log.warning('Tools DB record %s: %s', tool_id, message)
+                data['atc_tool_number'] = 0
 
             enum_options = {
                 'tools_mill_tool_shape', 'tools_mill_job_type',
@@ -705,6 +719,19 @@ class ToolsDB2UI:
 
         self.grid_tool.addWidget(self.max_limit_label, 6, 0)
         self.grid_tool.addWidget(self.tol_max_entry, 6, 1)
+
+        # ATC Tool number; shown only when the Preferences enable the automatic tool changer
+        self.atc_tool_label = FCLabel('%s:' % _("ATC Tool"))
+        self.atc_tool_label.setToolTip(
+            _("The T number of the tool in the automatic tool changer.\n"
+              "0 = automatic.")
+        )
+        self.atc_tool_entry = FCSpinner(callback=self.confirmation_message_int)
+        self.atc_tool_entry.set_range(0, ATC_TOOL_NUMBER_MAX)
+        self.atc_tool_entry.setObjectName("gdb_atc_tool_number")
+
+        self.grid_tool.addWidget(self.atc_tool_label, 7, 0)
+        self.grid_tool.addWidget(self.atc_tool_entry, 7, 1)
 
         # Tool Object Type
         self.tool_op_label = FCLabel('%s:' % _('Operation'), bold=True)
@@ -2097,6 +2124,7 @@ class ToolsDB2(QtWidgets.QWidget):
             "tool_target":      self.ui.tool_op_combo,
             "tol_min":          self.ui.tol_min_entry,
             "tol_max":          self.ui.tol_max_entry,
+            "atc_tool_number":  self.ui.atc_tool_entry,
             "name":             self.ui.name_entry,
             "tooldia":          self.ui.dia_entry,
 
@@ -2195,6 +2223,7 @@ class ToolsDB2(QtWidgets.QWidget):
             "gdb_tool_target":      "tool_target",
             "gdb_tol_min":          "tol_min",
             "gdb_tol_max":          "tol_max",
+            "gdb_atc_tool_number":  "atc_tool_number",
 
             "gdb_name":             "name",
             "gdb_dia":              "tooldia",
@@ -2520,7 +2549,7 @@ class ToolsDB2(QtWidgets.QWidget):
     def _show_target_defaults(self, target):
         # no tool is shown: the disabled panel shows the defaults of the chosen operation, not the last tool
         data = {key: deepcopy(value) for key, value in self.library_defaults.items()}
-        data.update(tool_target=target, tol_min=0.0, tol_max=0.0)
+        data.update(tool_target=target, tol_min=0.0, tol_max=0.0, atc_tool_number=0)
         # no tool is current: an edit of the shown defaults must not reach the tool that was shown before
         self.current_toolid = None
         diameter = self.form_fields['tooldia'].get_value()
@@ -2550,6 +2579,13 @@ class ToolsDB2(QtWidgets.QWidget):
                 _("Select tools for %s") % operation_names()[self.context_target]
                 if self.context_target is not None else _("Tool library"))
 
+    def update_atc_visibility(self):
+        # only the visibility changes: a hidden field keeps the stored ATC Tool number of each tool
+        # the same check as the G-code (CNCjob.atc_numbers): never a shown field that the G-code ignores
+        visible = _database_option(self.app, 'cncjob_atc') is True
+        self.ui.atc_tool_label.setVisible(visible)
+        self.ui.atc_tool_entry.setVisible(visible)
+
     def set_context(self, source='app'):
         targets = {'app': None, 'milling': 1, 'drill': 2, 'iso': 3, 'paint': 4, 'ncc': 5, 'cutout': 6}
         self.context_target = targets[source]
@@ -2568,6 +2604,7 @@ class ToolsDB2(QtWidgets.QWidget):
         with QtCore.QSignalBlocker(self.ui.filter_combo):
             self.ui.filter_combo.setCurrentIndex(self.ui.filter_combo.findData(self.context_target))
         self.ui.search_entry.clear()
+        self.update_atc_visibility()
         self.apply_filters()
         self.on_tool_target_changed()
         if self._db_load_valid:
@@ -2646,6 +2683,8 @@ class ToolsDB2(QtWidgets.QWidget):
         values.setdefault('tools_iso_strategy', 'offset')
         values.setdefault('tools_iso_voronoi_spacing', 0.05)
         values.setdefault('tools_iso_voronoi_pads', False)
+        # a record without an ATC number is automatic: the field must not keep the number of the previous tool
+        values.setdefault('atc_tool_number', 0)
         values.update(name=dict_storage['name'], tooldia=dict_storage['tooldia'])
         for key, widget in self.form_fields.items():
             if key in values:
@@ -2667,7 +2706,7 @@ class ToolsDB2(QtWidgets.QWidget):
                     tooluid_val[option_changed] = new_option_value
                 if option_changed in tooluid_val['data'] or option_changed in (
                         'tools_iso_strategy', 'tools_iso_voronoi_spacing', 'tools_iso_voronoi_pads',
-                        'tools_ncc_crosshatch_angle', 'tools_paint_crosshatch_angle'):
+                        'tools_ncc_crosshatch_angle', 'tools_paint_crosshatch_angle', 'atc_tool_number'):
                     tooluid_val['data'][option_changed] = new_option_value
         self.ui_connect()
 
@@ -2746,7 +2785,7 @@ class ToolsDB2(QtWidgets.QWidget):
         target = self.ui.filter_combo.currentData() or 0
         default_data = {key: deepcopy(value) for key, value in self.library_defaults.items()
                         if key.startswith(OPERATION_PREFIXES[target])}
-        default_data.update(plot=True, tool_target=target, tol_min=0.0, tol_max=0.0,
+        default_data.update(plot=True, tool_target=target, tol_min=0.0, tol_max=0.0, atc_tool_number=0,
                             seg_x=app_option(self.app, 'geometry_seg_x', units=self.library_units),
                             seg_y=app_option(self.app, 'geometry_seg_y', units=self.library_units))
 
@@ -2825,7 +2864,12 @@ class ToolsDB2(QtWidgets.QWidget):
             if old_tool_id not in self._loaded_ids:
                 continue
             new_tool_id += 1
-            self.db_tool_dict[str(new_tool_id)] = deepcopy(self.db_tool_dict[old_tool_id])
+            new_record = deepcopy(self.db_tool_dict[old_tool_id])
+            # the ATC number belongs to one physical cutter: the copy is another cutter, automatic until the user
+            # gives it a slot (a record without the key is already automatic)
+            if 'atc_tool_number' in new_record['data']:
+                new_record['data']['atc_tool_number'] = 0
+            self.db_tool_dict[str(new_tool_id)] = new_record
             self._loaded_ids.add(str(new_tool_id))
             copied = True
 

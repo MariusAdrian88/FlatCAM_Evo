@@ -508,6 +508,22 @@ class DrillingUI:
         self.fretract_cb.setObjectName("e_f_retract")
         param_grid.addWidget(self.fretract_cb, 44, 0, 1, 2)
 
+        # ATC tool number: shown only when the ATC option of the application is on
+        self.atc_tool_label = FCLabel('%s:' % _("ATC Tool"))
+        self.atc_tool_label.setToolTip(
+            _("The T number of the tool in the automatic tool changer.\n"
+              "0 = automatic.")
+        )
+        self.atc_tool_entry = FCSpinner(callback=self.confirmation_message_int)
+        self.atc_tool_entry.set_range(0, 9999)
+        self.atc_tool_entry.set_step(1)
+        self.atc_tool_entry.setObjectName("e_atc_tool_number")
+        self.atc_tool_entry.setToolTip(self.atc_tool_label.toolTip())
+        param_grid.addWidget(self.atc_tool_label, 46, 0)
+        param_grid.addWidget(self.atc_tool_entry, 46, 1)
+        self.atc_tool_label.hide()
+        self.atc_tool_entry.hide()
+
         # the controls of the Advanced level; the peck, the bottom dwell and the spindle direction do not apply to a
         # laser preprocessor
         self.advanced_drill_widgets = [self.dwell_bottom_cb, self.peck_cb, self.peck_depth_entry,

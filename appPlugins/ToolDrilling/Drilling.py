@@ -49,17 +49,19 @@ log = logging.getLogger('base')
 EXCLUSION_OWNER = 'drilling'
 
 
-def merge_same_diameter_tools(tools):
+def merge_same_diameter_tools(tools, atc=False):
     """
     Merges the Excellon tools that have the same diameter and the same settings; tools with different settings
     stay separate. The first tool keeps its data and gets the drills, slots and solid geometry of the others.
 
     :param tools:   Excellon tools, {tool_id: {'tooldia': float, 'drills': list, 'slots': list, ...}}
     :type tools:    dict
+    :param atc:     the cncjob_atc option is On: tools with different ATC tool numbers stay separate
+    :type atc:      bool
     :return:        a new dict keyed by the tool id of the first tool of each group; the sources are not changed
     :rtype:         dict
     """
-    return DrillingGen.merge_same_diameter_tools(tools)
+    return DrillingGen.merge_same_diameter_tools(tools, atc)
 
 
 class ToolDrilling(Geometry, AppTool):
@@ -447,6 +449,8 @@ class ToolDrilling(Geometry, AppTool):
             "tools_drill_drill_slots": self.ui.drill_slots_cb,
             "tools_drill_drill_overlap": self.ui.drill_overlap_entry,
             "tools_drill_last_drill": self.ui.last_drill_cb,
+
+            "atc_tool_number": self.ui.atc_tool_entry,
         })
 
         self.general_form_fields.update({
@@ -509,6 +513,8 @@ class ToolDrilling(Geometry, AppTool):
             "e_drill_slots": "tools_drill_drill_slots",
             "e_drill_slots_overlap": "tools_drill_drill_overlap",
             "e_drill_last_drill": "tools_drill_last_drill",
+
+            "e_atc_tool_number": "atc_tool_number",
 
             # General Parameters
             "e_toolchange": "tools_drill_toolchange",
@@ -636,9 +642,18 @@ class ToolDrilling(Geometry, AppTool):
 
     def _default(self, key):
         """The default of a form field: the object's options, else the App options, the Preferences, then the factory value."""
+        if key == 'atc_tool_number':
+            # the ATC number belongs to one cutter: a tool without one is automatic (0), never a default
+            return 0
         if key in self.default_data:
             return self.default_data[key]
         return app_option(self.app, key)
+
+    def _update_atc_visibility(self):
+        """The ATC Tool field is shown only when the ATC option of the application is on; the data is not changed."""
+        atc = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+        self.ui.atc_tool_label.setVisible(atc)
+        self.ui.atc_tool_entry.setVisible(atc)
 
     @staticmethod
     def _set_field(widget, value):
@@ -797,6 +812,8 @@ class ToolDrilling(Geometry, AppTool):
             for tool in self.excellon_tools.values():
                 data = tool.setdefault('data', {})
                 for key in list(self.tool_form_fields) + list(self.general_form_fields):
+                    if key == 'atc_tool_number':
+                        continue    # the ATC number is the cutter of the tool, not a parameter with a default
                     data[key] = deepcopy(self._default(key))
         self.set_tool_ui()
 
@@ -1314,7 +1331,8 @@ class ToolDrilling(Geometry, AppTool):
             self.excellon_tools, self.merged_to_attributes = DrillingGen.merge_object_tools(
                 obj.tools, [extra.tools for extra in extras], vars(obj).get('to_attributes'),
                 [vars(extra).get('to_attributes') for extra in extras], units=self.units,
-                decimals=self.app.decimals, messages=messages)
+                decimals=self.app.decimals, messages=messages,
+                atc=app_option(self.app, 'cncjob_atc', False) is True)
             for message in messages:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % message)
             self.tools_are_object_tools = False
@@ -1610,8 +1628,11 @@ class ToolDrilling(Geometry, AppTool):
                             continue
                         if key.startswith('tools_drill_') or not key.startswith('tools_'):
                             new_tools_dict[orig_tool]['data'][key] = deepcopy(value)
+                    # the ATC number of the database cutter; a database tool without one is automatic (0)
+                    new_tools_dict[orig_tool]['data']['atc_tool_number'] = record['data'].get('atc_tool_number', 0)
 
-            new_tools_dict = merge_same_diameter_tools(new_tools_dict)
+            new_tools_dict = merge_same_diameter_tools(
+                new_tools_dict, app_option(self.app, 'cncjob_atc', False) is True)
             with self.history_step(_("Drilling: load tools from database")):
                 if self.tools_are_object_tools:
                     # Keep database settings and subsequent form edits in the object that project saving serializes.
@@ -1874,7 +1895,12 @@ class ToolDrilling(Geometry, AppTool):
         try:
             with self.history_step(_("Drilling: apply the parameters to all tools")):
                 for tooluid_val in self.excellon_tools.values():
+                    # the ATC number is the cutter of each tool: it is not copied
+                    old_data = tooluid_val.get('data') or {}
                     tooluid_val['data'] = deepcopy(temp_tool_data)
+                    tooluid_val['data'].pop('atc_tool_number', None)
+                    if 'atc_tool_number' in old_data:
+                        tooluid_val['data']['atc_tool_number'] = old_data['atc_tool_number']
         finally:
             self.blockSignals(False)
 
@@ -1910,6 +1936,8 @@ class ToolDrilling(Geometry, AppTool):
     def on_pp_changed(self):
         current_pp = self.ui.pp_excellon_name_cb.get_value()
         self.ui.on_pp_changed(current_pp, self.ui.level.isChecked())
+        # last: the level and the preprocessor code never decide the ATC field
+        self._update_atc_visibility()
 
     def on_key_press(self, event):
         # modifiers = QtWidgets.QApplication.keyboardModifiers()
@@ -2255,7 +2283,7 @@ class ToolDrilling(Geometry, AppTool):
         for tool in gen_tools.values():
             tool['data'] = resolve_job_facts('drill', tool['data'], profile)
         machine_profile = job_provenance('drill', profile, self.app.options.get)
-        gen_tools = merge_same_diameter_tools(gen_tools)
+        gen_tools = merge_same_diameter_tools(gen_tools, app_option(self.app, 'cncjob_atc', False) is True)
         job_to_attributes = deepcopy(self.merged_to_attributes if self._merged_extras else
                                      vars(self.excellon_obj).get('to_attributes', {}))
         # a hole that is more than once in the selected tools is drilled once; partial overlaps are only reported

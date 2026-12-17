@@ -2531,6 +2531,28 @@ def test_clicking_a_row_keeps_the_cut_z_of_every_tool():
     assert milling.ui.cutz_entry.get_value() == -1.0
     assert milling.ui.tipdia_entry.isHidden()
 
+def test_atc_number_belongs_to_one_tool_row():
+    from unittest.mock import MagicMock
+    milling, obj = tools_milling(2)
+    milling.app.inform = MagicMock()     # the spinner's limit message uses the overloaded inform[str, bool] signal
+    milling.form_fields['atc_tool_number'] = milling.ui.atc_tool_entry
+    obj.tools[1]['data']['atc_tool_number'] = 6
+    click_row(milling, 0)
+    assert milling.ui.atc_tool_entry.get_value() == 6
+    # a tool without a number shows 0, not the number of the row shown before; showing it changes no tool
+    click_row(milling, 1)
+    assert milling.ui.atc_tool_entry.get_value() == 0
+    assert obj.tools[1]['data']['atc_tool_number'] == 6
+    assert 'atc_tool_number' not in obj.tools[2]['data']
+    # a new diameter is another cutter: its number goes to 0
+    click_row(milling, 0)
+    milling.ui_disconnect()
+    item = milling.ui.tools_table_mill_geo.item(0, 1)
+    item.setText('1.5')
+    milling.on_tool_edit(item)
+    assert obj.tools[1]['tooldia'] == 1.5
+    assert obj.tools[1]['data']['atc_tool_number'] == 0
+
 def test_v_tip_edit_recomputes_the_cut_z_of_all_selected_v_tools():
     milling, obj = tools_milling(3)
     for uid in (1, 2):
@@ -2697,8 +2719,13 @@ def test_geometry_target_uses_the_geometry_tools_table(qapp_milling_apply_param_
     geo_table = tools_table([1, 2, 3])
     geo_table.setCurrentCell(1, 0)
     milling, events, calls = harness('geo', geo_table, tools_table(exc_uids, totals=True), [1, 2, 3])
+    tools = milling.target_obj.tools
+    tools[1]['data']['atc_tool_number'] = 11
+    tools[2]['data']['atc_tool_number'] = 7
     milling.on_apply_param_to_all_clicked()
     assert feedrates(milling) == [200.0, 200.0, 200.0]
+    # each tool keeps its own ATC number: the number of the current tool is not copied
+    assert [tools[uid]['data'].get('atc_tool_number') for uid in (1, 2, 3)] == [11, 7, None]
     assert calls == ['disconnect', 'connect']
     assert any('applied to all tools' in str(msg) for msg in events)
 

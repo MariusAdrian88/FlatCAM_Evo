@@ -64,6 +64,8 @@ def signals_blocked(obj):
 def table_record(panel, defaults, diameter, target, match=None):
     """Construct the actual stored row, including the database cutter's physical size."""
     data = dict(defaults)
+    # the ATC number belongs to one database cutter: only the match gives it, never the defaults of the row
+    data.pop('atc_tool_number', None)
     options = getattr(panel.app, 'options', {})
     for key in data:
         if key.startswith('tools_') and key in options:
@@ -114,6 +116,9 @@ def edited_record(panel, rows, uid, diameter, target, lookup):
         candidate = {**deepcopy(current), 'tooldia': diameter, 'solid_geometry': []}
         candidate['data'] = {k: (diameter if k.endswith('_tooldia') and isinstance(v, (int, float)) else v)
                              for k, v in candidate['data'].items()}
+        # another diameter is another cutter: the ATC number of the database tool does not apply any more
+        if 'atc_tool_number' in candidate['data']:
+            candidate['data']['atc_tool_number'] = 0
     if candidate['tooldia'] is None:
         panel.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
         return None

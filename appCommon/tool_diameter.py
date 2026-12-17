@@ -11,6 +11,8 @@ No Qt and no plugin package here: the handlers and the objects import it without
 
 import math
 
+from appCommon.atc import atc_number
+
 
 def same_diameter(a, b):
     """Two tool diameters are the same physical size; a float 1 ULP apart is still the same tool."""
@@ -33,8 +35,13 @@ def same_tool_diameter(a, b, *, units, decimals):
     return same_diameter(a, b)
 
 
-def tool_properties(record):
-    """Select the path settings and manufacturing metadata of a whole tool record."""
+def tool_properties(record, atc=False):
+    """
+    Select the path settings and manufacturing metadata of a whole tool record.
+
+    :param atc: the ATC option (cncjob_atc) is On: the ATC tool number is a property too (a missing number is 0).
+                Off: the number is ignored, as before.
+    """
     # defaults imports the Excellon parser, which imports this module.
     from defaults import is_project_key
 
@@ -44,12 +51,14 @@ def tool_properties(record):
             continue  # per-row diameter copies go stale; the diameter is compared separately
         if key in ('seg_x', 'seg_y') or (isinstance(key, str) and key.startswith('tools_') and is_project_key(key)):
             properties[key] = value
+    if atc:
+        properties['atc_tool_number'] = atc_number(record)
     return properties
 
 
-def same_tool_properties(record_a, record_b):
+def same_tool_properties(record_a, record_b, atc=False):
     """Treat records as distinct if their manufacturing properties cannot be compared."""
     try:
-        return tool_properties(record_a) == tool_properties(record_b)
+        return tool_properties(record_a, atc) == tool_properties(record_b, atc)
     except Exception:
         return False

@@ -545,6 +545,17 @@ def test_merge_same_diameter_tools_compares_physical_diameter():
     assert [(p.x, p.y) for p in merged[1]['drills']] == [(0, 0), (1, 1)]
 
 
+def test_merge_keeps_tools_with_different_atc_numbers_apart_only_with_atc_on():
+    def tools():
+        return {1: tool_dict(0.8, [(0, 0)], atc_tool_number=5), 2: tool_dict(0.8, [(1, 1)], atc_tool_number=6)}
+
+    # ATC On: 2 physical cutters in 2 pockets of the changer stay 2 tools
+    assert sorted(DrillingGen.merge_same_diameter_tools(tools(), atc=True)) == [1, 2]
+    # ATC Off: merged as before
+    merged = DrillingGen.merge_same_diameter_tools(tools())
+    assert sorted(merged) == [1] and len(merged[1]['drills']) == 2
+
+
 def test_merge_same_diameter_tools_keeps_a_tool_without_a_numeric_diameter():
     tools = {1: tool_dict(0.8, [(0, 0)]), 2: tool_dict(0.8, [(1, 1)]), 3: tool_dict(0.8, [(2, 2)])}
     tools[3]['tooldia'] = None
@@ -1003,6 +1014,27 @@ def test_apply_to_all_with_a_totals_row_current_never_blanks_the_tools(fc_drilli
     after = {k: v['data'] for k, v in exc.tools.items()}
     assert all(d for d in after.values())
     assert set(after[1]) == set(before[1])
+
+def test_atc_number_stays_with_its_tool(fc_drilling_ui):
+    exc = _load(fc_drilling_ui, 'e_ui_atc')
+    tool = _open(fc_drilling_ui, 'e_ui_atc')
+    table = tool.ui.tools_table
+    uid_a, uid_b = (int(table.item(row, 3).text()) for row in (0, 1))
+    exc.tools[uid_a]['data']['atc_tool_number'] = 6
+    exc.tools[uid_b]['data'].pop('atc_tool_number', None)
+    table.clearSelection()
+    table.selectRow(0)
+    assert tool.ui.atc_tool_entry.get_value() == 6
+    # a tool without a number shows 0, not the number of the tool shown before
+    table.clearSelection()
+    table.selectRow(1)
+    assert tool.ui.atc_tool_entry.get_value() == 0
+    assert exc.tools[uid_a]['data']['atc_tool_number'] == 6
+    # Apply parameters to all copies the parameters of the current tool, not its ATC number
+    table.setCurrentCell(0, 1)
+    tool.on_apply_param_to_all_clicked()
+    assert exc.tools[uid_a]['data']['atc_tool_number'] == 6
+    assert exc.tools[uid_b]['data'].get('atc_tool_number', 0) == 0
 
 def _add_areas(fc_drilling_ui, tool, areas):
     fc_drilling_ui.exc_areas.exclusion_areas_storage.extend(areas)

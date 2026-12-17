@@ -521,6 +521,21 @@ def test_generated_cutout_uses_selected_or_edited_diameter(cutout_app, rectangul
                 _check_manual_library_cutter(make_tool(units), tmp_path, units, library, dia, depth)
 
 
+@pytest.mark.parametrize('rectangular', [False, True], ids=['freeform', 'rectangular'])
+def test_thin_gap_cutout_keeps_the_atc_number_of_the_database_cutter(cutout_app, rectangular):
+    # the full depth and the thin gap tools are the same cutter: both get its ATC number, and another
+    # diameter typed after the pick is another cutter (0 = automatic)
+    tool = cutout_app
+    source = make_geometry(tool.test_app, 'outline', [box(0, 0, 50, 30).exterior])
+    tool.default_data = dict(tool.app.options)
+    tool.on_cutout_tool_add_from_db_executed({'tooldia': 2.4, 'data': {'tool_target': 6, 'atc_tool_number': 6}})
+    for dia, number in ((2.4, 6), (2.5, 0)):
+        _configure(tool, source, rectangular=rectangular, gap_type=1, thin=-0.8, dia=dia)
+        _generate(tool, rectangular)
+        tools = _geometry(tool).tools
+        assert [tools[uid]['data']['atc_tool_number'] for uid in (1, 99)] == [number, number]
+
+
 @pytest.mark.parametrize('rectangular, inner', [(False, False), (False, True), (True, False)])
 def test_recut_uses_the_full_depth_tool_not_the_thin_gap_tool(cutout_app, rectangular, inner):
     recut_source = make_geometry(cutout_app.test_app, 'previous_cutout', [box(0, 0, 50, 30).exterior])

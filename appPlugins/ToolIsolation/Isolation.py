@@ -1296,7 +1296,12 @@ class ToolIsolation(Geometry, AppTool):
             if int(tooluid_key) == tooluid_item:
                 continue
             own_dia = tooluid_val['tooldia']
+            own_atc = tooluid_val['data'].get('atc_tool_number')
             tooluid_val['data'] = deepcopy(temp_tool_data)
+            # the ATC number belongs to the cutter of each row: it is not a parameter to copy
+            tooluid_val['data'].pop('atc_tool_number', None)
+            if own_atc is not None:
+                tooluid_val['data']['atc_tool_number'] = own_atc
             if self.is_v_shape_data(tooluid_val['data']):
                 # the diameter of a V tool comes from its V parameters
                 v_dia = self.v_effective_diameter(tooluid_val['data'])
@@ -1818,6 +1823,9 @@ class ToolIsolation(Geometry, AppTool):
 
         self.iso_tools[editeduid]['tooldia'] = deepcopy(new_tool_dia)
         self.iso_tools[editeduid]['data']['tools_iso_tooldia'] = deepcopy(new_tool_dia)
+        # another diameter is another cutter: the ATC number of the database tool does not apply any more
+        if 'atc_tool_number' in self.iso_tools[editeduid]['data']:
+            self.iso_tools[editeduid]['data']['atc_tool_number'] = 0
 
         self.app.inform.emit('[success] %s' % _("Tool from Tool Table was edited."))
         self.build_ui()

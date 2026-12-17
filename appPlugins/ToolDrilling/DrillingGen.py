@@ -19,9 +19,12 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
-def merge_same_diameter_tools(tools):
-    """Tools with the same diameter (full float precision) and the same settings become one; the others stay."""
-    return fuse_tool_records(tools, units='MM', decimals=6, full_precision=True)
+def merge_same_diameter_tools(tools, atc=False):
+    """
+    Tools with the same diameter (full float precision) and the same settings become one; the others stay.
+    With atc (the cncjob_atc option On) tools with different ATC tool numbers stay apart.
+    """
+    return fuse_tool_records(tools, units='MM', decimals=6, full_precision=True, atc=atc)
 
 
 def next_tool_id(tools):
@@ -52,6 +55,8 @@ def spot_tool(data, spot_dia=None, spot_cutz=None, spot_feedrate_z=None, *, app=
         'tools_drill_dwell_bottom': False,
         'tools_drill_offset': 0.0,
     })
+    # the spot drill is another cutter: it does not take the ATC number of the drill (it gets an automatic one)
+    spot_data.pop('atc_tool_number', None)
     return {'tooldia': float(option('tools_drill_spot_dia', spot_dia)), 'drills': [], 'slots': [],
             'solid_geometry': [], 'data': spot_data}
 
@@ -115,10 +120,11 @@ def job_duplicate_messages(tools, *, units, decimals, to_table=None, tool_ids=No
 
 
 def merge_object_tools(main_tools, extra_tools_list, main_to_table=None, extra_to_tables=None, *,
-                       units='MM', decimals=4, messages=None):
+                       units='MM', decimals=4, messages=None, atc=False):
     """
     Return job-local operations and the shared table that resolves their per-hole TO ids. A hole that is in more than
     one object (or twice in one) is kept once; the warnings about the copies with other values are added to `messages`.
+    With atc (the cncjob_atc option On) tools with different ATC tool numbers are not merged.
     """
     table = {}
     combined = {}
@@ -131,7 +137,7 @@ def merge_object_tools(main_tools, extra_tools_list, main_to_table=None, extra_t
                 if key in record:
                     record[key] = [mapping.get(int(i), 0) for i in record[key]]
             combined[number if index == 0 else next_tool_id(combined)] = record
-    merged = merge_same_diameter_tools(combined)
+    merged = merge_same_diameter_tools(combined, atc)
     found = job_duplicate_messages(merged, units=units, decimals=decimals, to_table=table)
     if messages is not None:
         messages.extend(found)

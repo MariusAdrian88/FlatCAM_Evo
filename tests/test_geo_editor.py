@@ -131,10 +131,16 @@ class TestGeoEditorSave(unittest.TestCase):
 
     def test_selected_tool_gets_the_geometry(self):
         a = LineString([(0, 0), (1, 0)])
-        tools = {1: {'tooldia': 0.5, 'data': {'tools_mill_tooldia': 0.5}, 'solid_geometry': []}}
-        editor = save_editor([a], tooldia=0.6, edited_tool=1)
+        tools = {1: {'tooldia': 0.5, 'data': {'tools_mill_tooldia': 0.5, 'atc_tool_number': 5}, 'solid_geometry': []}}
+        editor = save_editor([a], tooldia=0.5, edited_tool=1)
+        editor.decimals = 4
         obj = geometry_object(tools=tools)
+        # a save with the same diameter keeps the ATC number; a new diameter is another cutter: automatic (0)
         AppGeoEditor.update_editor_geometry(editor, obj)
+        kept = tools[1]['data']['atc_tool_number']
+        editor.ui.tooldia_entry.get_value = lambda: 0.6
+        AppGeoEditor.update_editor_geometry(editor, obj)
+        self.assertEqual((5, 0), (kept, tools[1]['data']['atc_tool_number']))
         self.assertEqual(tools[1]['solid_geometry'], [a])
         self.assertEqual(tools[1]['tooldia'], 0.6)
         self.assertEqual(tools[1]['data']['tools_mill_tooldia'], 0.6)

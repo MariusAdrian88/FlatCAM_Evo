@@ -18,6 +18,17 @@ Film:
 - fixed: the film Border and Scale Stroke are converted from the project units when the source object has other units
 - fixed: a film object updated in place is converted to the project units, as a new one
 - fixed: a colored checkbox title keeps its color when the window is not active
+- added: a warning when a PDF with a fixed page size cuts one or more pin marks. The film is still generated
+
+Automatic Tool Changer (ATC), issue #106:
+- added: Preferences -> CNC Job -> ATC (default Off). When it is Off the G-code does not change. When it is On, the tools use their ATC Tool numbers as T numbers in the header and in the tool changes, the tool change comment gets the ATC keyword and the M0 pause after M6 is removed
+- added: with ATC On, a tool change without M6 stays a manual change and keeps its pause. A tool change with a probe move (Toolchange_Probe_MACH3) keeps all its pauses. The preprocessor files are not changed, so custom preprocessors work too
+- added: ATC Tool number (0 = automatic) for each tool in Milling, Drilling and the Tools Database, shown only with ATC On. An automatic tool uses its row number, or the next free number when another tool has that number. A message lists the automatic tools and the tools of different diameters that share a number
+- added: a tool from the Tools Database brings its ATC Tool number to Milling, Drilling, Isolation, NCC, Paint and Cutout. A new diameter in the job or in the Geometry and Excellon editors sets the number to 0, and so does a copy of a tool in the Tools Database
+- added: with ATC On, the merge and the join of tools (also in the Tcl commands) keep tools with different ATC Tool numbers separate
+
+Translations:
+- updated: German, Spanish, Italian, Brazilian Portuguese and Romanian
 
 16.12.2026
 

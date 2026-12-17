@@ -483,6 +483,7 @@ class appEditor(QtCore.QObject):
             return 'fail'
 
         fuse_tools = app_option(self, "geometry_merge_fuse_tools")
+        atc = app_option(self, "cncjob_atc") is True
 
         # Define initialize function once
         def initialize(geo_obj, app):
@@ -490,7 +491,8 @@ class appEditor(QtCore.QObject):
                 geo_list=objs,
                 geo_final=geo_obj,
                 fuse_tools=fuse_tools,
-                log=app.log
+                log=app.log,
+                atc=atc
             )
             app.inform.emit('[success] %s.' % _("Geometry merging finished"))
 
@@ -530,10 +532,11 @@ class appEditor(QtCore.QObject):
             return 'fail'
 
         fuse_tools = app_option(self, "excellon_merge_fuse_tools")
+        atc = app_option(self, "cncjob_atc") is True
 
         def initialize(exc_obj, app):
             ExcellonObject.merge(exc_list=objs, exc_final=exc_obj, decimals=self.decimals, fuse_tools=fuse_tools,
-                                 log=app.log, inform=app.inform.emit)
+                                 log=app.log, inform=app.inform.emit, atc=atc)
             app.inform.emit('[success] %s.' % _("Excellon merging finished"))
 
         self.app_obj.new_object("excellon", 'Combo_Excellon', initialize)
@@ -631,14 +634,15 @@ class appEditor(QtCore.QObject):
                         source.units = new_obj.units
                 ExcellonObject.merge(exc_list=sources, exc_final=new_obj, decimals=self.decimals,
                                      fuse_tools=option("excellon_merge_fuse_tools"), log=app.log,
-                                     inform=app.inform.emit)
+                                     inform=app.inform.emit, atc=option("cncjob_atc") is True)
         else:
             name = 'Combo_Geometry'
 
             def initialize(new_obj, app):
                 new_obj.obj_options.update(deepcopy(default_data))
                 GeometryObject.merge(geo_list=sources, geo_final=new_obj,
-                                     fuse_tools=option("geometry_merge_fuse_tools"), log=app.log)
+                                     fuse_tools=option("geometry_merge_fuse_tools"), log=app.log,
+                                     atc=option("cncjob_atc") is True)
                 for tool_data in new_obj.tools.values():
                     if isinstance(tool_data.get('data'), dict):
                         tool_data['data']['name'] = name

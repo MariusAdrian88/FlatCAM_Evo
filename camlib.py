@@ -14,6 +14,7 @@ from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
+from appCommon.atc import automatic_tools, header_text, job_numbers, shared_number_conflicts, toolchange_text
 from appCommon.units_registry import CONDITIONAL, CONVERTED_KINDS, UNIT_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
@@ -3852,6 +3853,69 @@ class CNCjob(Geometry):
             text += '\n'
         return '(MP:FIXED BEGIN %s)\n%s(MP:FIXED END)\n' % (role, text)
 
+    def atc_numbers(self, tools, used=None, warn=False):
+        """
+        The T numbers of the tools of the job for an Automatic Tool Changer: {tool key: number}. None when the option
+        'cncjob_atc' is Off: the G-code is made as before.
+
+        :param tools:   the tools ({key: record}); the number is in record['data']['atc_tool_number']
+        :param used:    the keys of the tools that the job uses; None = all the tools
+        :param warn:    show the warnings of the job (once per job: with its first tool, only if it has a tool change)
+        """
+        if self._app_option('cncjob_atc') is not True:
+            return None
+        job_tools = tools if used is None else {key: tools[key] for key in used if key in tools}
+        numbers = job_numbers(job_tools)
+        if warn:
+            automatic = automatic_tools(job_tools)
+            if automatic:
+                self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
+                    _("ATC: tools without an ATC number use an automatic number"),
+                    ', '.join('%s -> T%d' % (key, numbers[key]) for key in automatic)))
+            shared = shared_number_conflicts(job_tools, numbers)
+            if shared:
+                self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (
+                    _("ATC: tools with different diameters share the ATC number"),
+                    ', '.join('T%d' % number for number in shared)))
+        return numbers
+
+    def atc_tool(self, tool, numbers):
+        """
+        ATC On (numbers from atc_numbers()): self.tool, the T number of the preprocessors, becomes the number of the tool.
+        Returns the ATC state of the tool change of this tool for toolchange_gcode(); None with ATC Off.
+        """
+        if numbers is None:
+            return None
+        # the key of the tool can be an int or a str (a tool id of a project file or of a Tcl command)
+        number = numbers.get(tool)
+        if number is None:
+            number = next((n for key, n in numbers.items() if str(key) == str(tool)), None)
+        if number is None:
+            raise KeyError(tool)
+        self.tool = str(number)
+        # The preprocessors read the drill count of the tool as p['tools'][int(p['tool'])]: under the number goes the
+        # record of this tool, also when 2 tools share the number or the number is the row ID of another tool.
+        # self.tools itself is not changed.
+        tc_tools = dict(self.tools)
+        tc_tools.pop(number, None)
+        record = next((self.tools[key] for key in self.tools if str(key) == str(tool)), None)
+        if record is not None:
+            tc_tools[number] = record
+        return {'tools': tc_tools}
+
+    def toolchange_gcode(self, p, atc, **kwargs):
+        """The tool change block of the preprocessor p. With the ATC state of atc_tool(): the block for an ATC machine
+        (the keyword in its comment, no pause after M6); None: as before."""
+        if atc is None:
+            return self.doformat(p.toolchange_code, **kwargs)
+        return toolchange_text(self.doformat(p.toolchange_code, tools=atc['tools'], **kwargs))
+
+    @staticmethod
+    def atc_header(text, numbers):
+        """The header (start code) with the T numbers (from atc_numbers()) in its 'Tool: <id> ->' lines; unchanged with
+        ATC Off (numbers None)."""
+        return text if numbers is None else header_text(text, numbers)
+
     def parse_custom_toolchange_code(self, data):
         """
         Will parse a text and get a toolchange sequence in text format suitable to be included in a Gcode file.
@@ -4466,16 +4530,23 @@ class CNCjob(Geometry):
             # graceful abort requested by the user
             raise grace
 
+        # ATC: the T number of the tool (the numbers are made from the tools of the job, self.tools)
+        used = [key for key in self.tools if key in tools]
+        if tool not in used:
+            used.append(tool)
+        numbers = self.atc_numbers(tools, used, warn=is_first and toolchange)
+        atc = self.atc_tool(tool, numbers)
+
         start_gcode = ''
         if is_first:
-            start_gcode = self.doformat(p.start_code)
+            start_gcode = self.atc_header(self.doformat(p.start_code), numbers)
             # t_gcode += start_gcode
 
         # do the ToolChange event
         t_gcode += self.doformat(p.z_feedrate_code)
         if toolchange:
             t_gcode += self.fixed_sequence('toolchange',
-                                           self.doformat(p.toolchange_code, toolchangexy=(temp_locx, temp_locy)))
+                                           self.toolchange_gcode(p, atc, toolchangexy=(temp_locx, temp_locy)))
             t_gcode += self.doformat(p.z_feedrate_code)
         else:
             if self.startz is None or 'laser' in self.pp_excellon_name.lower():
@@ -5092,16 +5163,20 @@ class CNCjob(Geometry):
         else:
             self.app.log.debug("camlib.CNCJob.geometry_tool_gcode_gen() -> Multidepth ON -> Multiple Pass")
 
+        # ATC: the T number of the tool
+        numbers = self.atc_numbers(tools, warn=is_first and toolchange)
+        atc = self.atc_tool(tool, numbers)
+
         # Start GCode
         start_gcode = ''
         if is_first:
-            start_gcode = self.doformat(p.start_code)
+            start_gcode = self.atc_header(self.doformat(p.start_code), numbers)
             # t_gcode += start_gcode
 
         # ToolChange code
         t_gcode += self.doformat(p.feedrate_code)  # sets the feed rate
         if toolchange:
-            t_gcode += self.fixed_sequence('toolchange', self.doformat(p.toolchange_code))
+            t_gcode += self.fixed_sequence('toolchange', self.toolchange_gcode(p, atc))
         else:
             if self.startz is None or 'laser' in self.pp_geometry_name.lower():
                 t_gcode += self.doformat(p.lift_code, x=0, y=0)
@@ -5649,8 +5724,12 @@ class CNCjob(Geometry):
                 tools = [spot_id] + tools
                 self.spot_tool_id = spot_id
 
+        # ATC: the T numbers of the drilled tools (with the spot drill)
+        atc_numbers = self.atc_numbers(self.exc_tools, [t for t in tools if points.get(t)],
+                                       warn=bool(is_first and self.toolchange))
+
         if is_first:
-            start_gcode = self.doformat(p.start_code)
+            start_gcode = self.atc_header(self.doformat(p.start_code), atc_numbers)
             start_gcode += self.doformat(p.z_feedrate_code)
 
             if self.toolchange is False:
@@ -5759,10 +5838,13 @@ class CNCjob(Geometry):
                 # the first tool that has G-code is the first of the job
                 self.is_first_tool = last_gcode_tool is None
 
+                # ATC: the T number of the tool
+                atc = self.atc_tool(tool, atc_numbers)
+
                 # Tool change sequence (optional)
                 if self.toolchange:
                     tool_gcode += self.fixed_sequence(
-                        'toolchange', self.doformat(p.toolchange_code, toolchangexy=(self.oldx, self.oldy)))
+                        'toolchange', self.toolchange_gcode(p, atc, toolchangexy=(self.oldx, self.oldy)))
 
                 tool_gcode += self.doformat(p.z_feedrate_code)
 
@@ -5832,6 +5914,8 @@ class CNCjob(Geometry):
                 raise grace
 
             self.tool = one_tool
+            # ATC: the T number of the tool (no tool change: only the preprocessors that show it use it)
+            self.atc_tool(one_tool, atc_numbers)
             self.tooldia = self.exc_tools[one_tool]["tooldia"]
             self.postdata['toolC'] = self.tooldia
 
