@@ -34,6 +34,7 @@ from appParsers.ParseGerber import Gerber
 from appDatabase import load_tools_database, tools_database_error_message
 from camlib import app_option
 from appCommon.SafeEval import safe_eval
+from appCommon.atc import cutter
 from appPlugins.Common.clearing.controller_base import ClearingToolBase, edited_record, signals_blocked, table_record
 from appPlugins.Common.clearing.methods import PAINT_METHODS
 from appPlugins.Common.clearing.params import clearing_diameter, diameter_text, duplicate_row, project_tool_data
@@ -564,7 +565,12 @@ class ToolPaint(Geometry, ClearingToolBase):
                 'tool_type': tt,
             })
             # build_ui() and the output read the tool shape from the tool data
-            self.paint_tools[current_uid]['data']['tools_mill_tool_shape'] = cw.currentIndex()
+            tool = self.paint_tools[current_uid]
+            old_cutter = cutter(tool)
+            tool['data']['tools_mill_tool_shape'] = cw.currentIndex()
+            # ATC: another shape is another cutter: its number is automatic again
+            if tool['data'].get('atc_tool_number') and cutter(tool) != old_cutter:
+                tool['data']['atc_tool_number'] = 0
 
     def on_order_changed(self, order):
         self.build_ui()

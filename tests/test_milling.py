@@ -90,10 +90,11 @@ def tool_data(app, uid, pp, min_power=0):
 
 def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, per_tool=None,
                 attrs=None, separate_selection=False, ui=None, travels=None, drop=(), options=None, pps=(),
-                router=None, target=None):
+                router=None, target=None, dias=None):
     """The job of the real Milling code. data / per_tool: tool data of every tool / of the tool uid; attrs: methods
     of the plugin to replace; separate_selection: the selected tools are a copy of the tools of the object, as in the
-    plugin; travels: receives the start point of every travel. A job that fails comes back as 'fail'."""
+    plugin; travels: receives the start point of every travel; dias: the tool diameters (else 0.1 mm * uid). A job
+    that fails comes back as 'fail'."""
     app = target.app if target is not None else make_app()
     app.preprocessors = {name: preprocessor(name) for name in ('default', pp, *pps)}
     app.options.update(options or {})
@@ -111,12 +112,14 @@ def milling_job(n_tools, pp='default', min_power=(), from_tcl=False, data=None, 
     if target is None:
         app.ui = Mock()
     tools = {uid: {'tooldia': 0.1 * uid, 'solid_geometry': list(PATHS),
-                   'data': dict(tool_data(app, uid, pp, min_power[uid - 1] if min_power else 0),
-                                **(data or {}), **(per_tool or {}).get(uid, {}))}
+                   'data': {**tool_data(app, uid, pp, min_power[uid - 1] if min_power else 0),
+                            **(data or {}), **(per_tool or {}).get(uid, {})}}
              for uid in range(1, n_tools + 1)}
-    for tool in tools.values():
+    for uid, tool in tools.items():
         for key in drop:
             tool["data"].pop(key, None)
+        if dias:
+            tool['tooldia'] = tool['data']['tools_mill_tooldia'] = dias[uid - 1]
     source = target if target is not None else SimpleNamespace(
         tools=tools, solid_geometry=list(PATHS),
         obj_options=dict(tools[1]['data'], name='board', xmin=0, ymin=0, xmax=30, ymax=10))
@@ -572,16 +575,19 @@ def messages(app):
 def t_numbers(gcode):
     return {int(n) for n in re.findall(r'\bT(\d+)\b', gcode)}
 
-@pytest.mark.parametrize('shape, refused', [
-    ({}, True),                                                     # 0.1 and 0.2 mm end mills
-    ({'tools_mill_tool_shape': 5, 'tools_mill_vtipdia': 0.1, 'tools_mill_vtipangle': 30}, False),  # 1 V-bit, 2 depths
+@pytest.mark.parametrize('shape, second, dias, refused', [
+    ({}, {}, None, 'T5: 0.1, 0.2'),                                 # 0.1 and 0.2 mm end mills
+    ({'tools_mill_tool_shape': 5, 'tools_mill_vtipdia': 0.1, 'tools_mill_vtipangle': 30}, {}, None, None),  # 1 V-bit
+    ({'tools_mill_tool_shape': 0}, {'tools_mill_tool_shape': 4}, (0.1, 0.1), 'T5: B 0.1, 0.1'),  # flat + ball
+    ({'tools_mill_tool_shape': 0}, {'tools_mill_tool_shape': 1}, (0.1, 0.1), None),  # C1 + C2: 1 flat end mill
 ])
-def test_atc_shared_number_of_two_cutters_makes_no_job(shape, refused):
-    app, job = milling_job(2, data=dict(shape, atc_tool_number=5), options={'cncjob_atc': True},
+def test_atc_shared_number_of_two_cutters_makes_no_job(shape, second, dias, refused):
+    app, job = milling_job(2, data=dict(shape, atc_tool_number=5), per_tool={2: second}, dias=dias,
+                           options={'cncjob_atc': True},
                            ui=SimpleNamespace(toolchange_cb=SimpleNamespace(get_value=lambda: True)))
     if refused:
         assert job == 'fail'
-        assert 'T5: 0.1, 0.2' in messages(app)
+        assert refused in messages(app)
     else:
         assert job != 'fail', messages(app)
         assert t_numbers(job.source_file) == {5}

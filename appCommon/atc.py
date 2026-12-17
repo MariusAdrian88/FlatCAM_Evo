@@ -9,8 +9,10 @@ import re
 
 ATC_MAX = 9999
 KEYWORD = 'ATC'
-# tools_mill_tool_shape of a V-shape milling tool
+# tools_mill_tool_shape of a ball, a V-shape and a laser tool (0 ... 3 = C1 ... C4: flat)
+B_SHAPE = 4
 V_SHAPE = 5
+L_SHAPE = 6
 
 # M6 / M06 (any number of leading zeros), not M60 or M61
 _M6_RE = re.compile(r'(?<![A-Z_])M0*6(?![0-9.])', re.IGNORECASE)
@@ -119,12 +121,18 @@ def cutter(record, milling=True):
     The physical cutter of a tool record: 2 records with the same value are the same cutter.
 
     A V-shape milling tool (tools_mill_tool_shape == V_SHAPE) is its V-tip diameter and V-tip angle: its effective
-    diameter changes with the depth. Any other tool (and every tool of a drilling job: milling=False) is its diameter.
-    A V tool and a non-V tool are never the same cutter.
+    diameter changes with the depth. Any other milling tool is its shape group and its diameter: flat (C1 ... C4, also
+    a missing or unknown shape), ball (B) or laser (L). The flutes (C1 ... C4) are not compared. Every tool of a
+    drilling job (milling=False) is its diameter only. Tools of 2 shape groups are never the same cutter.
     """
     data = record.get('data') if isinstance(record, dict) else None
-    if milling and isinstance(data, dict) and data.get('tools_mill_tool_shape') == V_SHAPE:
+    shape = data.get('tools_mill_tool_shape') if milling and isinstance(data, dict) else None
+    if shape == V_SHAPE:
         return 'V', _rounded(data.get('tools_mill_vtipdia')), _rounded(data.get('tools_mill_vtipangle'))
+    if shape == B_SHAPE:
+        return 'B', _diameter(record), None
+    if shape == L_SHAPE:
+        return 'L', _diameter(record), None
     return 'D', _diameter(record), None
 
 
@@ -140,10 +148,12 @@ def same_cutter(records, milling=True):
 
 
 def cutter_text(value):
-    """The cutter (a value of cutter()) for a message: '0.8' or 'V 0.2 / 60'."""
+    """The cutter (a value of cutter()) for a message: '0.8', 'B 1.0', 'L 0.1' or 'V 0.2 / 60'."""
     kind, size, angle = value
     if kind == 'V':
         return 'V %s / %s' % (size, angle)
+    if kind in ('B', 'L'):
+        return '%s %s' % (kind, size)
     return str(size)
 
 

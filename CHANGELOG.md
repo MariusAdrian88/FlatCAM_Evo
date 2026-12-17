@@ -32,6 +32,9 @@ Automatic Tool Changer (ATC), issue #106:
 - fixed: a new tool shape, V-Tip diameter or V-Tip angle sets the ATC Tool number to 0. A new depth keeps it
 - fixed: an automatic ATC number is never higher than 9999
 - fixed: the join of Geometry objects into an Excellon object keeps tools with different ATC Tool numbers separate when ATC is On
+- fixed: a flat, a ball and a laser tool of one diameter are different cutters and can no longer share an ATC Tool number. C1 to C4 stay one flat cutter. The error shows a ball tool as 'B 1.0' and a laser tool as 'L 0.1'
+- fixed: a new tool shape in the NCC and Paint tool tables, or copied by Apply to All in NCC, sets the ATC Tool number to 0 when the cutter changes
+- added: with ATC On, an edit of the diameter, shape, V-Tip diameter or V-Tip angle of a Tools Database tool with an ATC Tool number warns that the cutter changed. The tool keeps its number
 
 Translations:
 - updated: German, Spanish, Italian, Brazilian Portuguese and Romanian

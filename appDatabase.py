@@ -4,6 +4,7 @@ from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, F
     FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
+from appCommon.atc import atc_number, cutter
 from appCommon.ToolDatabase import read_database, read_library, write_database, matching_tools, OPERATION_PREFIXES, \
     UnitsMismatchError, read_state, convert_tool_record, EXACT_WINDOW, SEGMENT_LENGTHS, LEGACY_MILL_KEYS
 from appCommon.units_registry import convert_options, unit_factor
@@ -3224,6 +3225,9 @@ class ToolsDB2(QtWidgets.QWidget):
 
         value = wdg.get_value()
         if storage.get(option) != value:
+            # a drilling tool (target 2) is its diameter only
+            milling = tool['data'].get('tool_target') != 2
+            old_cutter = cutter(tool, milling)
             storage[option] = value
             if option == 'tool_target':
                 for key, default in self.library_defaults.items():
@@ -3233,6 +3237,12 @@ class ToolsDB2(QtWidgets.QWidget):
             if option not in ('name', 'tooldia'):
                 self.model.update_tool(tool_id)
             self.on_tools_db_edited()
+            # ATC: the tool keeps its number after a cutter edit; the user checks that the slot still holds it
+            number = atc_number(tool)
+            if number and option != 'tool_target' and cutter(tool, milling) != old_cutter and \
+                    _database_option(self.app, 'cncjob_atc') is True:
+                self.app.inform.emit('[WARNING_NOTCL] %s: T%d' % (
+                    _("The cutter changed. Check its ATC Tool number."), number))
 
     def _close_database_container(self):
         try:

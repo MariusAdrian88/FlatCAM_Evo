@@ -32,6 +32,7 @@ from camlib import app_option
 from camlib import Geometry, grace, flatten_shapely_geometry, object_circle_steps
 from appCommon.SafeEval import safe_eval
 from appCommon.ToolDatabase import EXACT_WINDOW, matching_tools
+from appCommon.atc import cutter
 from appPlugins.ToolNCC import NccModel
 from appPlugins.Common.clearing.controller_base import ClearingToolBase, edited_record, table_record
 from appPlugins.Common.clearing.methods import NCC_METHODS
@@ -730,7 +731,11 @@ class ToolNcc(Geometry, ClearingToolBase):
 
         for tooluid_key, tooluid_val in self.ncc_tools.items():
             own_atc = tooluid_val['data'].get('atc_tool_number')
+            old_cutter = cutter(tooluid_val)
             tooluid_val['data'] = deepcopy(temp_tool_data)
+            # ATC: the copied shape made another cutter of this row: its number is automatic again
+            if own_atc and cutter(tooluid_val) != old_cutter:
+                own_atc = 0
             # the ATC number belongs to the cutter of each row: it is not a parameter to copy
             tooluid_val['data'].pop('atc_tool_number', None)
             if own_atc is not None:
@@ -985,7 +990,12 @@ class ToolNcc(Geometry, ClearingToolBase):
                 'tool_type': tt,
             })
             # build_ui() shows the shape from here
-            self.ncc_tools[current_uid]['data']['tools_mill_tool_shape'] = cw.currentIndex()
+            tool = self.ncc_tools[current_uid]
+            old_cutter = cutter(tool)
+            tool['data']['tools_mill_tool_shape'] = cw.currentIndex()
+            # ATC: another shape is another cutter: its number is automatic again
+            if tool['data'].get('atc_tool_number') and cutter(tool) != old_cutter:
+                tool['data']['atc_tool_number'] = 0
 
     def on_find_optimal_tooldia(self):
         self.find_safe_tooldia_worker()

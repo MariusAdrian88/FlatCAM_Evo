@@ -535,6 +535,25 @@ class EditorChecks(DatabaseCase):
         self.assertEqual((12, 5), (saved['7']['data']['atc_tool_number'], saved['8']['data']['atc_tool_number']))
         self.assertEqual([], self.slot_errors)
 
+    def test_cutter_edit_keeps_the_atc_number_and_warns_once(self):
+        numbered, automatic = record(1, 0.8), record(1, 1.0)
+        numbered['data']['atc_tool_number'] = 12
+        db = self.database({'7': numbered, '8': automatic})
+        self.app.options = dict(self.app.options, cncjob_atc=True)
+        for tool_id, number, warnings in (('7', 12, 1), ('8', 0, 0)):
+            with self.subTest(tool=tool_id):
+                db.select_tool(tool_id)
+                self.app.inform.reset_mock()
+                db.ui.dia_entry.set_value(1.2)
+                self.assertEqual(1.2, db.db_tool_dict[tool_id]['tooldia'])
+                self.assertEqual(number, db.db_tool_dict[tool_id]['data'].get('atc_tool_number', 0))
+                warned = [call.args[0] for call in self.app.inform.emit.call_args_list
+                          if 'ATC Tool number' in call.args[0]]
+                self.assertEqual(warnings, len(warned))
+                if warned:
+                    self.assertIn('T12', warned[0])
+        self.assertEqual([], self.slot_errors)
+
     def test_invalid_atc_tool_number_becomes_automatic_and_keeps_the_tool(self):
         for value in ('5', -1, 10000, True, 2.5):
             with self.subTest(value=value):
