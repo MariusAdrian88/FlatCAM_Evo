@@ -16,6 +16,10 @@ DipTrace import:
 - fixed: the drill groups of blind and buried vias are numbered from 1, as in DipTrace (PTH_1-3), not from 0
 - fixed: components placed on the bottom side are now placed on the bottom layers (copper, solder mask, paste, silk screen and assembly) and are not mirrored twice. The side is read from the record before each component header
 - changed: the copper, solder mask and paste layers of the imported boards now match the Gerber files that DipTrace exports itself (within 0.5 % of the area)
+- fixed: a board with a QR code (DipTrace 5.3 and newer) could not be imported at all and failed with "Missing or ambiguous DipTrace board-graphics table". The QR codes are now imported on the silk screen and on the copper layers, top and bottom, with their rotation. The code is built from the module squares that DipTrace stores in the file, and the adjacent modules are merged into polygons. The code on the bottom side is stored mirrored in the file and is not flipped again. A QR record that cannot be read gives a warning and is skipped, and the rest of the board is imported
+
+Gerber Editor, Native load mode:
+- fixed: saving a Gerber object loaded in the Native mode dropped all the original region records when the file used clear polarity (LPC) in regions, as the copper pours of Altium do. Every clear region was lost, so the saved copper was wrong (1-2 % of the copper area changed on Altium boards). The original region records are now kept and the rewritten regions are added after them, so the clear regions and the clear polarity survive the save
 
 Geometry and CutOut, Depth Strategy:
 - added: Milling (Geometry target) and CutOut have a Depth Strategy drop-down with Single Pass, Multi-Depth, Helical and Ramp Entry. It replaces the Multi-Depth check box. Single Pass cuts to the full depth in one pass, Multi-Depth cuts in steps of Depth per Pass
