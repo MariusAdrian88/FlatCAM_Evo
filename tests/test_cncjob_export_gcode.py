@@ -488,8 +488,8 @@ def test_heidenhain_iso_generated_milling_restarts_and_keeps_motion_feeds(units,
         [LinearRing([(1, 1), (2, 1), (2, 2), (1, 1)])], tools_mill_ppname_g='Heidenhain_ISO', tools_mill_cutz=-0.2,
         tools_mill_travelz=2, tools_mill_feedrate=30, tools_mill_feedrate_z=6, tools_mill_feedrate_rapid=100,
         tools_mill_spindlespeed=10000, tools_mill_toolchangez=15, tools_mill_toolchangexy='5, 7',
-        tools_mill_multidepth=multidepth, tools_mill_depthperpass=0.1, tools_mill_extracut=extracut,
-        tools_mill_extracut_length=0.1, tools_mill_endz=1)
+        tools_mill_multidepth=multidepth, tools_mill_depth_strategy='multi' if multidepth else 'single',
+        tools_mill_depthperpass=0.1, tools_mill_extracut=extracut, tools_mill_extracut_length=0.1, tools_mill_endz=1)
     body, start = job.geometry_tool_gcode_gen(1, tools, (0, 0), (8, 9), 0.005, is_first=True, is_last=True,
                                                  toolchange=True)
     exported = _job('Geometry', 'Heidenhain_ISO')
@@ -951,8 +951,10 @@ def gcode_job(pp_name, app=None):
     job.z_move = 2.0
     return job
 
-def milling_tools(paths, **data_changes):
+def milling_tools(paths, missing=(), **data_changes):
     data = dict(AppDefaults.factory_defaults)
+    for key in missing:
+        data.pop(key, None)
     data.update(tools_mill_tooldia=0.1, tools_mill_offset_value=0.0, tools_mill_optimization_type='R',
                 tools_mill_multidepth=False, tools_mill_extracut=False, tools_mill_cutz=-0.05,
                 tools_mill_travelz=2.0, tools_mill_feedrate=300.0, tools_mill_spindlespeed=1000.0)
@@ -979,9 +981,9 @@ def recording_exclusion(job, areas=()):
 def messages(job):
     return [str(call.args[0]) for call in job.app.inform.emit.call_args_list]
 
-def multi_geo_gcode(paths, pp_name='default', job=None, uid=1, data=None, **kwargs):
+def multi_geo_gcode(paths, pp_name='default', job=None, uid=1, data=None, missing=(), **kwargs):
     job = job or gcode_job(pp_name)
-    tools = milling_tools(paths, tools_mill_ppname_g=pp_name, **(data or {}))
+    tools = milling_tools(paths, missing=missing, tools_mill_ppname_g=pp_name, **(data or {}))
     tools[uid] = tools.pop(1)
     kwargs.setdefault('is_first', True)
     kwargs.setdefault('is_last', True)
@@ -1053,14 +1055,15 @@ class TestMillingGcodeFixes:
 
     def test_negative_travel_z_lifts_up(self):
         __, gcode = multi_geo_gcode(TWO_LINES, data=dict(
-            tools_mill_travelz=-2.0, tools_mill_multidepth=True, tools_mill_depthperpass=0.05))
+            tools_mill_travelz=-2.0, tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
+            tools_mill_depthperpass=0.05))
         assert 'Z-2.0' not in gcode
         assert 'G00 Z2.0000' in gcode
 
     def test_multi_depth_with_zero_step_cuts_in_one_pass(self):
         __, gcode = run_with_deadline(lambda: multi_geo_gcode(
-            [TWO_LINES[0]], data=dict(tools_mill_multidepth=True, tools_mill_depthperpass=0.0,
-                                      tools_mill_cutz=-0.3)))
+            [TWO_LINES[0]], missing=('tools_mill_depth_strategy',),
+            data=dict(tools_mill_multidepth=True, tools_mill_depthperpass=0.0, tools_mill_cutz=-0.3)))
         assert 'Z-0.3000' in gcode
 
     @pytest.mark.parametrize('step', [0])
@@ -1074,7 +1077,8 @@ class TestMillingGcodeFixes:
 
     def test_multi_depth_job_can_be_saved_and_loaded(self, tmp_path):
         job, gcode = multi_geo_gcode(TWO_LINES, data=dict(
-            tools_mill_multidepth=True, tools_mill_depthperpass=0.7, tools_mill_cutz=-2.0))
+            tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
+            tools_mill_depthperpass=0.7, tools_mill_cutz=-2.0))
         assert re.findall(r'G01 Z(-?[\d.]+)', gcode) == ['-0.7000', '-1.4000', '-2.0000'] * 2
         data = {'objs': [job.to_dict()]}
         filename = str(tmp_path / 'multi_depth.FlatPrj')
@@ -1169,8 +1173,8 @@ class TestMillingGcodeFixes:
             cuts = gcode_tokens(gcode)[1]
             assert cuts == [[(0, 0), (5, 0)], second]
         __, gcode = multi_geo_gcode(paths, data=dict(
-            tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depthperpass=0.1,
-            tools_mill_cutz=-0.3))
+            tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
+            tools_mill_depthperpass=0.1, tools_mill_cutz=-0.3))
         tokens, cuts, low_rapids = gcode_tokens(gcode)
         assert cuts == [[(0, 0), (5, 0)]] * 3 + [[(10, 0), (6, 0)]] * 3
         assert low_rapids == []
@@ -1184,6 +1188,7 @@ class TestMillingGcodeFixes:
         assert ring.is_ccw == ccw
         __, gcode = multi_geo_gcode([ring], data=dict(
             tools_mill_keep_direction=True, tools_mill_offset_value=offset, tools_mill_multidepth=multidepth,
+            tools_mill_depth_strategy='multi' if multidepth else 'single',
             tools_mill_depthperpass=0.1, tools_mill_cutz=-0.3 if multidepth else -0.05))
         cuts = gcode_tokens(gcode)[1]
         assert len(cuts) == (3 if multidepth else 1)
@@ -1308,7 +1313,7 @@ def test_voronoi_rejects_output_with_an_uncertified_coordinate_grid():
     assert result == 'fail'
 
 @pytest.mark.parametrize('data', [
-    dict(VALIDATED, tools_mill_multidepth=True, tools_mill_depthperpass=0.01),
+    dict(VALIDATED, tools_mill_multidepth=True, tools_mill_depth_strategy='multi', tools_mill_depthperpass=0.01),
     dict(VALIDATED, tools_mill_extracut=True, tools_mill_extracut_length=0.0),
 ], ids=['multidepth', 'extra-cut'])
 def test_validated_paths_are_not_simplified_in_multidepth_and_extra_cut(data):
@@ -1743,8 +1748,8 @@ def test_nccad9_milling_job_gives_each_move_its_feed_and_toolchange_manual_each_
     job = gcode_job('NCCAD9')
     job.units = 'MM'
     __, text = multi_geo_gcode(TWO_LINES, 'NCCAD9', job=job, data=dict(
-        tools_mill_multidepth=True, tools_mill_depthperpass=0.02, tools_mill_cutz=-0.05,
-        tools_mill_feedrate=600.0, tools_mill_feedrate_z=300.0))
+        tools_mill_multidepth=True, tools_mill_depth_strategy='multi', tools_mill_depthperpass=0.02,
+        tools_mill_cutz=-0.05, tools_mill_feedrate=600.0, tools_mill_feedrate_z=300.0))
     moves = [line for line in text.splitlines() if re.match(r'G0?[01]\b', line)]
     assert moves and not any(re.fullmatch(r'G0?[01]\s+F[\d.]+', line) for line in moves)
     assert all(re.search(r'\bF\d', line) for line in moves if line.startswith('G01'))

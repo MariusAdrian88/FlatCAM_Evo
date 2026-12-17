@@ -6,8 +6,9 @@
 # ##########################################################
 
 from PyQt6 import QtWidgets, QtGui, QtCore
+from appGUI.CutoutDepth import bind_cutout_depth_fields
 from appGUI.GUIElements import FCLabel, FCButton, FCFrame, GLay, FCComboBox, RadioSet, \
-    FCDoubleSpinner, FCComboBox2, OptionalInputSection, FCCheckBox
+    FCDoubleSpinner, FCComboBox2, FCCheckBox, FCChoiceComboBox
 
 import gettext
 import appTranslation as fcTranslate
@@ -218,26 +219,74 @@ class CutoutUI:
         param_grid.addWidget(cutzlabel, 2, 0)
         param_grid.addWidget(self.cutz_entry, 2, 1)
 
-        # Multi-pass
-        self.mpass_cb = FCCheckBox('%s:' % _("Multi-Depth"))
-        self.mpass_cb.setToolTip(
-            _("Use multiple passes to limit\n"
-              "the cut depth in each pass. Will\n"
-              "cut multiple times until Cut Z is\n"
-              "reached.")
+        # Depth Strategy
+        self.depth_strategy_label = FCLabel('%s:' % _('Depth Strategy'))
+        self.depth_strategy_label.setToolTip(
+            _(
+                "How the tool reaches Cut Z:\n"
+                "- Single Pass: one pass at Cut Z.\n"
+                "- Multi-Depth: successive passes, Depth per Pass deep each.\n"
+                "- Helical: continuously descending while following the path, Advance per traversal.\n"
+                "- Ramp Entry: descending at the Ramp Angle until each Depth per Pass step is reached."
+            )
         )
+        self.depth_strategy_combo = FCChoiceComboBox(
+            [
+                {'label': _('Single Pass'), 'value': 'single'},
+                {'label': _('Multi-Depth'), 'value': 'multi'},
+                {'label': _('Helical'), 'value': 'helical'},
+                {'label': _('Ramp Entry'), 'value': 'ramp'}
+            ])
+        self.depth_strategy_combo.setObjectName("cutout_depth_strategy")
+
+        param_grid.addWidget(self.depth_strategy_label, 4, 0)
+        param_grid.addWidget(self.depth_strategy_combo, 4, 1)
+
+        # Depth per Pass (Multi-Depth and Ramp Entry)
+        self.maxdepth_label = FCLabel('%s:' % _('Depth per Pass'))
+        self.maxdepth_label.setToolTip(_("Depth of each pass (positive)."))
 
         self.maxdepth_entry = FCDoubleSpinner(callback=self.confirmation_message)
         self.maxdepth_entry.set_precision(self.decimals)
         self.maxdepth_entry.setRange(0, 10000.0000)
         self.maxdepth_entry.setSingleStep(0.1)
+        self.maxdepth_entry.setObjectName("cutout_depthperpass")
 
         self.maxdepth_entry.setToolTip(_("Depth of each pass (positive)."))
 
-        param_grid.addWidget(self.mpass_cb, 4, 0)
-        param_grid.addWidget(self.maxdepth_entry, 4, 1)
+        param_grid.addWidget(self.maxdepth_label, 6, 0)
+        param_grid.addWidget(self.maxdepth_entry, 6, 1)
 
-        self.ois_mpass_geo = OptionalInputSection(self.mpass_cb, [self.maxdepth_entry])
+        # Advance (Helical)
+        self.advance_label = FCLabel('%s:' % _('Advance'))
+        self.advance_label.setToolTip(
+            _("Vertical distance travelled per complete revolution or path traversal.")
+        )
+        self.advance_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.advance_entry.set_precision(self.decimals)
+        self.advance_entry.set_range(0.0000, 10000.0000)
+        self.advance_entry.setSingleStep(0.1)
+        self.advance_entry.setObjectName("cutout_advance")
+
+        param_grid.addWidget(self.advance_label, 8, 0)
+        param_grid.addWidget(self.advance_entry, 8, 1)
+
+        # Ramp Angle (Ramp Entry): strictly between 0 and 90, at the spinner precision
+        self.ramp_angle_label = FCLabel('%s:' % _('Ramp Angle'))
+        self.ramp_angle_label.setToolTip(
+            _("Angle of the descending ramp, in degrees: above zero and below 90.")
+        )
+        self.ramp_angle_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.ramp_angle_entry.set_precision(self.decimals)
+        angle_step = 10 ** -self.decimals
+        self.ramp_angle_entry.set_range(angle_step, 90.0 - angle_step)
+        self.ramp_angle_entry.setSingleStep(0.1)
+        self.ramp_angle_entry.setObjectName("cutout_ramp_angle")
+
+        param_grid.addWidget(self.ramp_angle_label, 10, 0)
+        param_grid.addWidget(self.ramp_angle_entry, 10, 1)
+
+        bind_cutout_depth_fields(self)
 
         # Margin
         self.margin = FCDoubleSpinner(callback=self.confirmation_message)
@@ -251,8 +300,8 @@ class CutoutUI:
               "will make the cutout of the PCB further from\n"
               "the actual PCB border")
         )
-        param_grid.addWidget(self.margin_label, 6, 0)
-        param_grid.addWidget(self.margin, 6, 1)
+        param_grid.addWidget(self.margin_label, 12, 0)
+        param_grid.addWidget(self.margin, 12, 1)
 
         # Board outline: cut the inner contours too
         self.is_outline_cb = FCCheckBox('%s' % _("Source is board outline"))
@@ -261,21 +310,21 @@ class CutoutUI:
               "Every hole and every inner closed contour in it is cut as a cutout.\n"
               "Not saved: it is unchecked again when the object changes.")
         )
-        param_grid.addWidget(self.is_outline_cb, 8, 0, 1, 2)
+        param_grid.addWidget(self.is_outline_cb, 14, 0, 1, 2)
 
         self.inner_cb = FCCheckBox('%s' % _("Cut inside contours"))
         self.inner_cb.setToolTip(
             _("Cut the slots and the inner contours of the board outline as well as the outer edge.\n"
               "Active only when the source is a board outline and the shape is 'Any'.")
         )
-        param_grid.addWidget(self.inner_cb, 10, 0, 1, 2)
+        param_grid.addWidget(self.inner_cb, 16, 0, 1, 2)
 
         self.inner_gaps_cb = FCCheckBox('%s' % _("Gaps on inner contours"))
         self.inner_gaps_cb.setToolTip(
             _("Add the gaps, thin gaps and mouse bites also to the inner contours.\n"
               "Off: the inner contours are cut without gaps.")
         )
-        param_grid.addWidget(self.inner_gaps_cb, 12, 0, 1, 2)
+        param_grid.addWidget(self.inner_gaps_cb, 18, 0, 1, 2)
 
         self.gaps_label = FCLabel('%s' % _("Gaps"), color='green', bold=True)
         self.tools_box.addWidget(self.gaps_label)

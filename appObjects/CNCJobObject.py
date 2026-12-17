@@ -282,13 +282,15 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         self.gcode_imported = False
         # the encoding of that file: the file is written back with it
         self.gcode_encoding = 'utf-8'
+        # True for a job made from an Excellon (the Milling plugin): the native reparse needs the Excellon parser
+        self.mill_excellon = False
 
         # Attributes to be included in serialization
         # Always append to it because it carries contents
         # from predecessors.
         self.ser_attrs += [
             'obj_options', 'append_snippet', 'prepend_snippet', 'gc_header', 'gc_start',
-            'used_tools', 'gcode_imported', 'gcode_encoding', 'edited_source_file'
+            'used_tools', 'gcode_imported', 'gcode_encoding', 'edited_source_file', 'mill_excellon'
         ]
 
         # this is used, so we don't recreate the GCode for loaded objects in set_ui(), it is already there
@@ -357,6 +359,13 @@ class CNCJobObject(PropertiesPanelMixin, FlatCAMObj, CNCjob):
         selected = d.get('used_tools')
         self.used_tools = list(self.tools) if selected is None else list(dict.fromkeys(
             keys[str(uid)] for uid in selected if str(uid) in keys))
+        if d.get('mill_excellon') is None:
+            # an old helical Excellon job did not save the flag: its tool data marks it
+            self.mill_excellon = any(
+                isinstance(tool, dict) and isinstance(tool.get('data'), dict)
+                and tool['data'].get('tools_mill_excellon_helical')
+                and tool['data'].get('tools_mill_milling_method') == 'helical'
+                for tool in (self.tools or {}).values())
 
     def build_ui(self):
         # during a project load the Properties tab is built for the selected object when the load ends

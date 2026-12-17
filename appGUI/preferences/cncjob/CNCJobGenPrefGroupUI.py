@@ -147,6 +147,17 @@ class CNCJobGenPrefGroupUI(OptionsGroupUI):
 
         dec_grid.addWidget(self.atc_cb, 8, 0, 1, 3)
 
+        # External ATC positioning: only with ATC (see update_atc_external_xy_visibility)
+        self.atc_external_xy_cb = FCCheckBox(_("External ATC positioning"))
+        self.atc_external_xy_cb.setToolTip(
+            _("The external controller handles the XY positioning\n"
+              "at the automatic tool change (M6); Z still retracts\n"
+              "before the change.\n"
+              "The existing XY settings are kept for manual tool changes.")
+        )
+
+        dec_grid.addWidget(self.atc_external_xy_cb, 9, 0, 1, 3)
+
         # separator_line = QtWidgets.QFrame()
         # separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         # separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
@@ -247,6 +258,13 @@ class CNCJobGenPrefGroupUI(OptionsGroupUI):
 
         self.line_color_entry.editingFinished.connect(self.on_line_color_entry)
         self.fill_color_entry.editingFinished.connect(self.on_fill_color_entry)
+
+        self.atc_cb.toggled.connect(self.update_atc_external_xy_visibility)
+        self.update_atc_external_xy_visibility()
+
+    def update_atc_external_xy_visibility(self, *args):
+        # shown only with ATC on; the stored choice is kept while it is hidden
+        self.atc_external_xy_cb.setVisible(self.atc_cb.isChecked())
 
     # ------------------------------------------------------
     # Setting travel colors handlers

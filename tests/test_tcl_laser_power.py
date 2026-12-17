@@ -23,6 +23,7 @@ from tests.helpers_objects import _headless_qt, make_app, make_excellon  # noqa:
 
 def laser_app():
     app = make_app()
+    app.shell = Mock()
     app.preprocessors = {'default': default(), 'GRBL_laser': GRBL_laser()}
     app.dec_format = lambda value, decimals: round(value, decimals)
     app.exc_areas = SimpleNamespace(exclusion_areas_storage=[],
@@ -169,6 +170,33 @@ def test_cncjob_offset_type_moves_the_path_by_half_the_tool():
     assert min(y for _, y in path) == 0 and abs(min(y for _, y in out)) == pytest.approx(0.5, abs=0.01)
 
 
+def test_cncjob_dpp_keeps_ramp_but_enables_multi_for_single():
+    def source(app):
+        app.options['tools_mill_depthperpass'] = 0.4
+        geo = line_source(app)
+        geo.tools[1]['data'].update(tools_mill_depth_strategy='ramp', tools_mill_depthperpass=0.3,
+                                    tools_mill_ramp_angle=45.0)
+        return geo
+
+    args = ('-z_cut', '-1', '-dpp', '0.5', '-feedrate', '100')
+    assert (0.5, 0.0) in xy_values(milling_cncjob(source, *args))
+    assert (0.4, 0.0) in xy_values(milling_cncjob(source, '-z_cut', '-1', '-dpp', '-feedrate', '100'))
+    gcode = milling_cncjob(line_source, *args)
+    z_values = sorted({float(z) for z in re.findall(r'Z(-?[\d.]+)', gcode) if float(z) < 0})
+    assert z_values == [-1.0, -0.5]
+    assert (0.5, 0.0) not in xy_values(gcode)
+
+
+def test_cncjob_explicit_ramp_and_helical_motion():
+    args = ('-z_cut', '-1', '-dpp', '0.5', '-feedrate', '100', '-depth_strategy')
+    ramp = milling_cncjob(line_source, *args, 'ramp', '-ramp_angle', '45')
+    assert (0.5, 0.0) in xy_values(ramp)
+    helix = milling_cncjob(line_source, *args, 'helical', '-advance', '0.4')
+    assert re.search(r'G01 X10\.0+ Y0\.0+ Z-0\.20+', helix)
+    single = milling_cncjob(line_source, *args, 'single')
+    assert [float(z) for z in re.findall(r'G01 Z(-[\d.]+)', single)] == [-1.0]
+
+
 def test_cncjob_polishing_paints_the_bounding_box_with_margin():
     paint = xy_values(milling_cncjob(line_source,'-dia', '1', '-z_cut', '-0.1', '-feedrate', '100',
                                      '-job_type', 'polishing', '-polish_margin', '2', '-polish_method', 'standard'))
@@ -218,8 +246,15 @@ def test_cncjob_excellon_cut_method_from_the_options():
     assert not re.search(r'G01 X-?[\d.]+ Y-?[\d.]+ Z-?[\d.]+', contour)
 
 
-@pytest.mark.parametrize('argv', [('-overlap', '10', '-advance', '0.3'), ('-method', 'spiral')],
-                         ids=['both_kinds', 'wrong_method'])
-def test_cncjob_excellon_method_errors(argv):
-    with pytest.raises(Exception):
+@pytest.mark.parametrize('argv, flags', [
+    (('-overlap', '10', '-advance', '0.3'), ('-overlap',)),
+    (('-method', 'spiral'), ('-method',)),
+    (('-depth_strategy', 'ramp', '-ramp_angle', '45'), ('-depth_strategy', '-ramp_angle')),
+], ids=['both_kinds', 'wrong_method', 'depth_strategy_ramp_angle'])
+def test_cncjob_excellon_method_errors(argv, flags):
+    with pytest.raises(ValueError) as err:
         milling_cncjob(excellon_source, '-mill_dia', '0.2', '-z_cut', '-1', *argv)
+    for flag in flags:
+        assert flag in str(err.value)
+    if '-depth_strategy' in flags:
+        assert 'Geometry' in str(err.value)

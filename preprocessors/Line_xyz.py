@@ -126,6 +126,9 @@ class Line_xyz(PreProc):
         z_toolchange = p.z_toolchange
         xy_toolchange = p.xy_toolchange
         f_plunge = p.f_plunge
+        # external ATC XY (the flag is passed to this block only): the machine positions XY itself for the
+        # automatic change, so the moves before and after M6 are in Z only; without it, as before
+        external_xy = getattr(p, 'atc_external_xy', False) is True
 
         if xy_toolchange is not None:
             x_toolchange = xy_toolchange[0]
@@ -148,7 +151,19 @@ class Line_xyz(PreProc):
         if str(p['obj_options']['type']) == 'Excellon':
             no_drills = p['tools'][int(p['tool'])]['nr_drills']
 
-            gcode = """
+            if external_xy:
+                gcode = """
+M5
+G00 Z{z_toolchange}
+T{tool}
+M6
+(MSG, Change to Tool Dia = {toolC} ||| Total drills for tool T{tool} = {t_drills})
+M0""".format(z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange),
+             tool=int(p.tool),
+             t_drills=no_drills,
+             toolC=toolC_formatted)
+            else:
+                gcode = """
 M5
 G00 X{x_toolchange} Y{y_toolchange} Z{z_toolchange}
 T{tool}
@@ -162,13 +177,28 @@ M0""".format(x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolcha
              toolC=toolC_formatted)
 
             if f_plunge is True:
-                gcode += """\nG00 X{x_toolchange} Y{y_toolchange} Z{z_move}""".format(
-                    x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolchange),
-                    y_toolchange=self.coordinate_format % (p.coords_decimals, y_toolchange),
-                    z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
+                if external_xy:
+                    gcode += """\nG00 Z{z_move}""".format(
+                        z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
+                else:
+                    gcode += """\nG00 X{x_toolchange} Y{y_toolchange} Z{z_move}""".format(
+                        x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolchange),
+                        y_toolchange=self.coordinate_format % (p.coords_decimals, y_toolchange),
+                        z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
             return gcode
         else:
-            gcode = """
+            if external_xy:
+                gcode = """
+M5
+G00 Z{z_toolchange}
+T{tool}
+M6
+(MSG, Change to Tool Dia = {toolC})
+M0""".format(z_toolchange=self.coordinate_format % (p.coords_decimals, z_toolchange),
+             tool=int(p.tool),
+             toolC=toolC_formatted)
+            else:
+                gcode = """
 M5
 G00 X{x_toolchange} Y{y_toolchange} Z{z_toolchange}
 T{tool}
@@ -181,10 +211,14 @@ M0""".format(x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolcha
              toolC=toolC_formatted)
 
             if f_plunge is True:
-                gcode += """\nG00 X{x_toolchange} Y{y_toolchange} Z{z_move}""".format(
-                    x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolchange),
-                    y_toolchange=self.coordinate_format % (p.coords_decimals, y_toolchange),
-                    z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
+                if external_xy:
+                    gcode += """\nG00 Z{z_move}""".format(
+                        z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
+                else:
+                    gcode += """\nG00 X{x_toolchange} Y{y_toolchange} Z{z_move}""".format(
+                        x_toolchange=self.coordinate_format % (p.coords_decimals, x_toolchange),
+                        y_toolchange=self.coordinate_format % (p.coords_decimals, y_toolchange),
+                        z_move=self.coordinate_format % (p.coords_decimals, p.z_move))
             return gcode
 
     def up_to_zero_code(self, p):

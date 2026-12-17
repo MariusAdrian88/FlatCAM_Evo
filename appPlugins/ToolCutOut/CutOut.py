@@ -38,6 +38,7 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
+from appCommon.atc import atc_number
 from appCommon.tool_diameter import same_tool_diameter, table_diameter
 
 
@@ -71,11 +72,19 @@ def _complete_db_settings(app, data, selected):
     # CutOut depth with a preference when a sparse record omits the milling key.
     for cutout, mill in (('tools_cutout_z', 'tools_mill_cutz'),
                          ('tools_cutout_mdepth', 'tools_mill_multidepth'),
-                         ('tools_cutout_depthperpass', 'tools_mill_depthperpass')):
+                         ('tools_cutout_depthperpass', 'tools_mill_depthperpass'),
+                         ('tools_cutout_advance', 'tools_mill_advance'),
+                         ('tools_cutout_ramp_angle', 'tools_mill_ramp_angle')):
         if mill in selected:
             data[cutout] = data[mill]
         elif cutout not in selected:
             data[cutout] = data[mill] if mill in data else app_option(app, mill)
+
+    # a Milling depth strategy bridges over the legacy checkbox derivation; an explicit CutOut one is kept
+    if 'tools_cutout_depth_strategy' not in selected and 'tools_mill_depth_strategy' in selected:
+        data['tools_cutout_depth_strategy'] = data['tools_mill_depth_strategy']
+    elif 'tools_cutout_depth_strategy' not in selected:
+        data['tools_cutout_depth_strategy'] = 'multi' if data['tools_cutout_mdepth'] else 'single'
 
     for key in AppDefaults.factory_defaults:
         if key.startswith('tools_cutout_') and key not in data:
@@ -286,6 +295,7 @@ class CutOut(AppTool):
         # adding tools
         self.ui.add_newtool_button.clicked.connect(lambda: self.on_tool_add())
         self.ui.addtool_from_db_btn.clicked.connect(self.on_tool_add_from_db_clicked)
+        self.ui.dia.valueChanged.connect(self._update_atc_visibility)
 
         self.ui.type_obj_radio.activated_custom.connect(self.on_type_obj_changed)
         self.ui.cutout_shape_cb.stateChanged.connect(self.on_cutout_shape_changed)
@@ -433,8 +443,38 @@ class CutOut(AppTool):
         self.ui.gaps.set_value(tool_dict["tools_cutout_gaps_ff"])
 
         self.ui.cutz_entry.set_value(float(tool_dict["tools_cutout_z"]))
-        self.ui.mpass_cb.set_value(bool(tool_dict["tools_cutout_mdepth"]))
         self.ui.maxdepth_entry.set_value(float(tool_dict["tools_cutout_depthperpass"]))
+        self.ui.advance_entry.set_value(float(tool_dict.get("tools_cutout_advance",
+                                                            app_option(self.app, 'tools_cutout_advance'))))
+        self.ui.ramp_angle_entry.set_value(float(tool_dict.get("tools_cutout_ramp_angle",
+                                                               app_option(self.app, 'tools_cutout_ramp_angle'))))
+        # an old record without a strategy shows it from the legacy Multi-Depth checkbox
+        strategy = tool_dict.get("tools_cutout_depth_strategy")
+        if strategy not in ('single', 'multi', 'helical', 'ramp'):
+            strategy = 'multi' if tool_dict.get("tools_cutout_mdepth") else 'single'
+        self.ui.depth_strategy_combo.set_value(strategy)
+        self._update_atc_visibility()
+
+    def _update_atc_visibility(self, *args):
+        """The main cutter heading shows the ATC assignment only when the ATC option is on; the data is not changed."""
+        label = self.ui.dia_label
+        dia_tooltip = _("Diameter of the tool used to cutout\n"
+                        "the PCB shape out of the surrounding material.")
+        if app_option(self.app, 'cncjob_atc', False) is not True:    # the same check as the G-code
+            label.setText('%s:' % _("Tool Dia"))
+            label.setToolTip(dia_tooltip)
+            return
+        # the number of the generation: an edited diameter is another cutter (see _run_cut_tool())
+        try:
+            number = atc_number(self._run_cut_tool())
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            number = atc_number(getattr(self, 'cut_tool_dict', {}))
+        if number:
+            label.setText('%s [%s]:' % (_("Tool Dia"), 'ATC %d' % number))
+            label.setToolTip(dia_tooltip + "\n" + _("ATC %d: physical tool changer slot.") % number)
+        else:
+            label.setText('%s [%s]:' % (_("Tool Dia"), _("Auto")))
+            label.setToolTip(dia_tooltip + "\n" + _("ATC: automatic tool number assignment."))
 
     def on_cutout_type(self, val):
         self.ui.on_cutout_type(val)
@@ -621,6 +661,17 @@ class CutOut(AppTool):
         return _run_cut_tool(self.cut_tool_dict, CutOut._generation_diameter(self), self.app.app_units,
                              self.app.decimals)
 
+    def _depth_strategy_data(self):
+        """The Milling depth settings of the Cutout controls; the legacy Multi-Depth follows the strategy."""
+        strategy = self.ui.depth_strategy_combo.get_value()
+        return {
+            'tools_mill_depth_strategy': strategy,
+            'tools_mill_multidepth': strategy == 'multi',
+            'tools_mill_depthperpass': self.ui.maxdepth_entry.get_value(),
+            'tools_mill_advance': self.ui.advance_entry.get_value(),
+            'tools_mill_ramp_angle': self.ui.ramp_angle_entry.get_value(),
+        }
+
     def on_freeform_cutout(self):
         self.app.log.debug("CutOut.on_freeform_cutout() is running....")
         name = self.ui.obj_combo.currentText()
@@ -670,8 +721,7 @@ class CutOut(AppTool):
         mb_dia = self.ui.mb_dia_entry.get_value()
         mb_spacing = self.ui.mb_spacing_entry.get_value()
         cutz = self.ui.cutz_entry.get_value()
-        multidepth = self.ui.mpass_cb.get_value()
-        depthperpass = self.ui.maxdepth_entry.get_value()
+        depth_data = self._depth_strategy_data()
         cut_tool_dict = CutOut._run_cut_tool(self)
         has_mouse_bites = gap_type == 2     # "mouse bytes"
         try:
@@ -727,9 +777,7 @@ class CutOut(AppTool):
                         geo_obj.tools[1]['data']['name'] = outname
                         geo_obj.tools[1]['data']['tools_mill_tooldia'] = str(abs(cut_dia))
                         geo_obj.tools[1]['data']['tools_mill_cutz'] = cutz
-
-                        geo_obj.tools[1]['data']['tools_mill_multidepth'] = multidepth
-                        geo_obj.tools[1]['data']['tools_mill_depthperpass'] = depthperpass
+                        geo_obj.tools[1]['data'].update(depth_data)
 
                         # if there are "thin gaps"
                         if gaps_solid_geo:
@@ -740,8 +788,7 @@ class CutOut(AppTool):
                             geo_obj.tools[99]['data']['name'] = outname
                             geo_obj.tools[99]['data']['tools_mill_tooldia'] = str(abs(cut_dia))
                             geo_obj.tools[99]['data']['tools_mill_cutz'] = thin_entry
-                            geo_obj.tools[99]['data']['tools_mill_multidepth'] = multidepth
-                            geo_obj.tools[99]['data']['tools_mill_depthperpass'] = depthperpass
+                            geo_obj.tools[99]['data'].update(depth_data)
                             # plot this tool in a different color
                             geo_obj.tools[99]['data']['override_color'] = "#29a3a3fa"
 
@@ -753,8 +800,7 @@ class CutOut(AppTool):
 
                         geo_obj.obj_options['tools_mill_tooldia'] = str(abs(cut_dia))
                         geo_obj.obj_options['tools_mill_cutz'] = cutz
-                        geo_obj.obj_options['tools_mill_multidepth'] = multidepth
-                        geo_obj.obj_options['tools_mill_depthperpass'] = depthperpass
+                        geo_obj.obj_options.update(depth_data)
 
                     def excellon_init(exc_obj, app_o):
                         if not holes:
@@ -865,8 +911,7 @@ class CutOut(AppTool):
             return
         cut_tool_dict = CutOut._run_cut_tool(self)
         cutz = self.ui.cutz_entry.get_value()
-        multidepth = self.ui.mpass_cb.get_value()
-        depthperpass = self.ui.maxdepth_entry.get_value()
+        depth_data = self._depth_strategy_data()
         try:
             _validate_thin_depth(gap_type_val, gaps_val, cutz, thin_entry_val)
         except ValueError as err:
@@ -909,8 +954,7 @@ class CutOut(AppTool):
                         geo_obj.tools[1]['data']['name'] = outname
                         geo_obj.tools[1]['data']['tools_mill_tooldia'] = str(abs(cut_dia))
                         geo_obj.tools[1]['data']['tools_mill_cutz'] = cutz
-                        geo_obj.tools[1]['data']['tools_mill_multidepth'] = multidepth
-                        geo_obj.tools[1]['data']['tools_mill_depthperpass'] = depthperpass
+                        geo_obj.tools[1]['data'].update(depth_data)
 
                         if gaps_solid_geo:
                             geo_obj.tools[99] = deepcopy(cut_tool_dict)
@@ -920,8 +964,7 @@ class CutOut(AppTool):
                             geo_obj.tools[99]['data']['name'] = outname
                             geo_obj.tools[99]['data']['tools_mill_tooldia'] = str(abs(cut_dia))
                             geo_obj.tools[99]['data']['tools_mill_cutz'] = thin_entry
-                            geo_obj.tools[99]['data']['tools_mill_multidepth'] = multidepth
-                            geo_obj.tools[99]['data']['tools_mill_depthperpass'] = depthperpass
+                            geo_obj.tools[99]['data'].update(depth_data)
                             geo_obj.tools[99]['data']['override_color'] = "#29a3a3fa"
 
                         xmin, ymin, xmax, ymax = CutOut.recursive_bounds(geo_obj.solid_geometry)
@@ -932,8 +975,7 @@ class CutOut(AppTool):
 
                         geo_obj.obj_options['tools_mill_tooldia'] = str(abs(cut_dia))
                         geo_obj.obj_options['tools_mill_cutz'] = cutz
-                        geo_obj.obj_options['tools_mill_multidepth'] = multidepth
-                        geo_obj.obj_options['tools_mill_depthperpass'] = depthperpass
+                        geo_obj.obj_options.update(depth_data)
 
                     def excellon_init(exc_obj, app_o):
                         if not holes:
@@ -1234,8 +1276,7 @@ class CutOut(AppTool):
                 self.man_cutout_obj.tools[1]['solid_geometry'] = new_solid_geometry
                 self.man_cutout_obj.tools[1]['data']['name'] = self.man_cutout_obj.obj_options['name'] + '_cutout'
                 self.man_cutout_obj.tools[1]['data']['tools_mill_cutz'] = self.ui.cutz_entry.get_value()
-                self.man_cutout_obj.tools[1]['data']['tools_mill_multidepth'] = self.ui.mpass_cb.get_value()
-                self.man_cutout_obj.tools[1]['data']['tools_mill_depthperpass'] = self.ui.maxdepth_entry.get_value()
+                self.man_cutout_obj.tools[1]['data'].update(self._depth_strategy_data())
             except KeyError:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("No tool in the Geometry object."))
                 return
@@ -1252,10 +1293,13 @@ class CutOut(AppTool):
 
                     self.man_cutout_obj.tools[99]['data']['name'] = self.man_cutout_obj.obj_options['name'] + '_cutout'
                     self.man_cutout_obj.tools[99]['data']['tools_mill_cutz'] = self.ui.thin_depth_entry.get_value()
-                    self.man_cutout_obj.tools[99]['data']['tools_mill_multidepth'] = self.ui.mpass_cb.get_value()
-                    self.man_cutout_obj.tools[99]['data']['tools_mill_depthperpass'] = self.ui.maxdepth_entry.get_value()
+                    self.man_cutout_obj.tools[99]['data'].update(self._depth_strategy_data())
                     self.man_cutout_obj.tools[99]['data']['override_color'] = "#29a3a3fa"
                 else:
+                    self.man_cutout_obj.tools[99]['data']['name'] = self.man_cutout_obj.obj_options['name'] + '_cutout'
+                    self.man_cutout_obj.tools[99]['data']['tools_mill_cutz'] = self.ui.thin_depth_entry.get_value()
+                    self.man_cutout_obj.tools[99]['data'].update(self._depth_strategy_data())
+                    self.man_cutout_obj.tools[99]['data']['override_color'] = "#29a3a3fa"
                     self.man_cutout_obj.tools[99]['solid_geometry'].append(gaps_solid_geo)
 
         self.man_cutout_obj.plot(plot_tool=1)
@@ -1327,8 +1371,7 @@ class CutOut(AppTool):
             tools[1]['data'].update({
                 'name': obj.obj_options['name'] + '_cutout',
                 'tools_mill_cutz': self.ui.cutz_entry.get_value(),
-                'tools_mill_multidepth': self.ui.mpass_cb.get_value(),
-                'tools_mill_depthperpass': self.ui.maxdepth_entry.get_value()
+                **self._depth_strategy_data()
             })
             if self.ui.gaptype_combo.get_value() == 1 and self.ui.thin_depth_entry.get_value() != 0:
                 if 99 not in tools:
@@ -1336,13 +1379,13 @@ class CutOut(AppTool):
                     tools[99]['tooldia'] = str(abs(self._generation_diameter()))
                     tools[99]['data']['tools_mill_tooldia'] = tools[99]['tooldia']
                     tools[99]['solid_geometry'] = []
-                    tools[99]['data'].update({
-                        'name': obj.obj_options['name'] + '_cutout',
-                        'tools_mill_cutz': self.ui.thin_depth_entry.get_value(),
-                        'tools_mill_multidepth': self.ui.mpass_cb.get_value(),
-                        'tools_mill_depthperpass': self.ui.maxdepth_entry.get_value(),
-                        'override_color': '#29a3a3fa'
-                    })
+                # a reused tool 99 (restored from the session snapshot) keeps the current thin depth settings
+                tools[99]['data'].update({
+                    'name': obj.obj_options['name'] + '_cutout',
+                    'tools_mill_cutz': self.ui.thin_depth_entry.get_value(),
+                    **self._depth_strategy_data(),
+                    'override_color': '#29a3a3fa'
+                })
                 tools[99]['solid_geometry'] = _cutout_paths(unary_union(
                     _cutout_paths(tools[99].get('solid_geometry', [])) + [bridge[1] for bridge in bridges]))
         obj.tools = tools
@@ -1426,8 +1469,7 @@ class CutOut(AppTool):
         convex_box = self.ui.convex_box_cb.get_value()
         shape_type = self.ui.cutout_shape_cb.get_value()
         cutz = self.ui.cutz_entry.get_value()
-        multidepth = self.ui.mpass_cb.get_value()
-        depthperpass = self.ui.maxdepth_entry.get_value()
+        depth_data = self._depth_strategy_data()
         cut_tool_dict = CutOut._run_cut_tool(self)
         inner_active = self.inner_active()
 
@@ -1462,8 +1504,7 @@ class CutOut(AppTool):
             geo_obj.tools[1]['data']['name'] = outname
             geo_obj.tools[1]['data']['tools_mill_tooldia'] = str(dia)
             geo_obj.tools[1]['data']['tools_mill_cutz'] = cutz
-            geo_obj.tools[1]['data']['tools_mill_multidepth'] = multidepth
-            geo_obj.tools[1]['data']['tools_mill_depthperpass'] = depthperpass
+            geo_obj.tools[1]['data'].update(depth_data)
 
         outname = cutout_obj.obj_options["name"] + "_cutout"
         self.new_object('geometry', outname, geo_init, source=cutout_obj, autoselected=False)

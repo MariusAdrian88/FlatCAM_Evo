@@ -317,6 +317,41 @@ class TestVersionIndependentPreferences:
         assert defaults["tools_sub_delete_subtractors"] is True
         assert defaults["tools_film_png_dpi"] == 300
 
+    @pytest.mark.parametrize("mill_multidepth, cutout_mdepth", [
+        (True, False), (False, True),
+    ])
+    def test_old_depth_checkboxes_migrate_to_depth_strategies(self, tmp_path, mill_multidepth, cutout_mdepth):
+        filename = tmp_path / "current_defaults.FlatConfig"
+        filename.write_text(json.dumps({"tools_mill_multidepth": mill_multidepth,
+                                        "tools_cutout_mdepth": cutout_mdepth}))
+
+        defaults = AppDefaults(beta=False, version="2.0")
+        defaults.load(str(filename), FakeSignal())
+
+        assert defaults["tools_mill_depth_strategy"] == ("multi" if mill_multidepth else "single")
+        assert defaults["tools_cutout_depth_strategy"] == ("multi" if cutout_mdepth else "single")
+        assert defaults["tools_mill_multidepth"] is mill_multidepth
+        assert defaults["tools_cutout_mdepth"] is cutout_mdepth
+        assert defaults["tools_mill_advance"] == pytest.approx(0.5)
+        assert defaults["tools_cutout_advance"] == pytest.approx(0.5)
+        assert defaults["tools_mill_ramp_angle"] == pytest.approx(3.0)
+        assert defaults["tools_cutout_ramp_angle"] == pytest.approx(3.0)
+
+    def test_explicit_depth_strategy_survives_with_legacy_checkboxes(self, tmp_path):
+        filename = tmp_path / "current_defaults.FlatConfig"
+        filename.write_text(json.dumps({
+            "tools_mill_multidepth": True, "tools_mill_depth_strategy": "ramp",
+            "tools_cutout_mdepth": True, "tools_cutout_depth_strategy": "single",
+        }))
+
+        defaults = AppDefaults(beta=False, version="2.0")
+        defaults.load(str(filename), FakeSignal())
+
+        assert defaults["tools_mill_depth_strategy"] == "ramp"
+        assert defaults["tools_cutout_depth_strategy"] == "single"
+        assert defaults["tools_mill_multidepth"] is True
+        assert defaults["tools_cutout_mdepth"] is True
+
 
 class TestStartupDefaultsIsolation:
     @staticmethod
@@ -959,6 +994,35 @@ class TestAppOptionsMergedView(unittest.TestCase):
         assert options['tools_custom_board'] == 7
         options.load_project({'units': 'MM'})
         assert 'tools_custom_board' not in options
+
+    def test_old_project_depth_checkboxes_migrate_to_depth_strategies(self):
+        defaults, options, _calls = self.make()
+        options.load_project({'units': 'MM', 'tools_mill_multidepth': True,
+                              'tools_cutout_mdepth': False})
+        assert options['tools_mill_depth_strategy'] == 'multi'
+        assert options['tools_cutout_depth_strategy'] == 'single'
+        assert options['tools_mill_multidepth'] is True
+        assert options['tools_cutout_mdepth'] is False
+
+        options.load_project({'units': 'MM', 'tools_mill_multidepth': True,
+                              'tools_mill_depth_strategy': 'helical',
+                              'tools_cutout_mdepth': False,
+                              'tools_cutout_depth_strategy': 'ramp'})
+        assert options['tools_mill_depth_strategy'] == 'helical'
+        assert options['tools_cutout_depth_strategy'] == 'ramp'
+
+    def test_depth_strategy_lengths_and_angles_convert_with_project_units(self):
+        defaults, options, _calls = self.make()
+        defaults.update({'tools_mill_advance': 1.0, 'tools_cutout_advance': 2.0,
+                         'tools_mill_ramp_angle': 3.0, 'tools_cutout_ramp_angle': 4.0})
+        options.reset_from_defaults('IN')
+        assert options['tools_mill_advance'] == pytest.approx(1.0 / 25.4, rel=1e-12)
+        assert options['tools_cutout_advance'] == pytest.approx(2.0 / 25.4, rel=1e-12)
+        assert options['tools_mill_ramp_angle'] == 3.0
+        assert options['tools_cutout_ramp_angle'] == 4.0
+        options.load_project({'units': 'MM'})
+        assert options['tools_mill_advance'] == 1.0
+        assert options['tools_cutout_advance'] == 2.0
 
     def test_load_project_converts_default_lengths_the_file_lacks(self):
         defaults, options, _calls = self.make()
@@ -1703,7 +1767,9 @@ def make_manager():
     QtCore.QObject.__init__(manager)
     manager.defaults = defaults
     manager.ui = SimpleNamespace(preferences_window=None, app=SimpleNamespace(
-        options=options, log=Mock(), projects=None, settings_changed=False, should_we_save=False, headless=False))
+        options=options, log=Mock(), projects=None, settings_changed=False, should_we_save=False, headless=False),
+        cncjob_pref_form=SimpleNamespace(cncjob_gen_group=SimpleNamespace(
+            update_atc_external_xy_visibility=lambda: None)))
     manager.preferences_changed_flag = False
     manager.defaults_form_fields = {
         'gerber_bboxmargin': Field(), 'gerber_bboxrounded': Field(), 'global_gridx': Field()}
@@ -2025,6 +2091,19 @@ def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
     manager.defaults_read_form()
     assert {key: pref_app.defaults.get(key) for key in fields} == shown
 
+    # the external ATC positioning choice survives turning ATC off and reloading
+    group = pref_app.ui.cncjob_pref_form.cncjob_gen_group
+    manager.defaults_write_form()
+    group.atc_cb.set_value(True)
+    group.atc_external_xy_cb.set_value(True)
+    manager.defaults_read_form()
+    assert pref_app.defaults['cncjob_atc_external_xy'] is True
+    group.atc_cb.set_value(False)
+    manager.defaults_read_form()
+    assert pref_app.defaults['cncjob_atc_external_xy'] is True
+    manager.defaults_write_form()
+    assert group.atc_external_xy_cb.get_value() is True
+
 
 def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch):
     pref_app.ui.show()
@@ -2080,6 +2159,63 @@ def test_milling_cut_method_and_advance_round_trip_through_the_form(pref_app):
     assert group.advance_entry.get_value() == pytest.approx(0.0118, abs=1e-9)
     manager.defaults_read_form()
     assert pref_app.defaults['tools_mill_milling_advance'] == pytest.approx(0.0118 * 25.4, rel=1e-6)
+
+
+def test_milling_and_cutout_depth_preferences_round_trip_independently(pref_app):
+    manager = pref_app.preferencesUiManager
+    group = pref_app.ui.plugin_pref_form.tools_mill_group
+    cutout = pref_app.ui.plugin_pref_form.tools_cutout_group
+    manager.defaults_write_form()
+
+    cutout.depth_strategy_combo.set_value('helical')
+    cutout.advance_entry.set_value(0.5)
+    cutout.ramp_angle_entry.set_value(8.5)
+    cutout.maxdepth_entry.set_value(0.2)
+    group.depth_strategy_combo.set_value('ramp')
+    group.depth_advance_entry.set_value(0.75)
+    group.ramp_angle_entry.set_value(12.5)
+    group.depthperpass_entry.set_value(0.4)
+    manager.defaults_read_form()
+    assert pref_app.defaults['tools_mill_depth_strategy'] == 'ramp'
+    assert pref_app.defaults['tools_mill_advance'] == pytest.approx(0.75)
+    assert pref_app.defaults['tools_mill_ramp_angle'] == pytest.approx(12.5)
+    assert pref_app.defaults['tools_mill_depthperpass'] == pytest.approx(0.4)
+    assert pref_app.defaults['tools_cutout_depth_strategy'] == 'helical'
+    assert pref_app.defaults['tools_cutout_advance'] == pytest.approx(0.5)
+    assert pref_app.defaults['tools_cutout_ramp_angle'] == pytest.approx(8.5)
+    assert pref_app.defaults['tools_cutout_depthperpass'] == pytest.approx(0.2)
+    assert pref_app.defaults['tools_cutout_mdepth'] is False
+
+    # Multi-Depth syncs the legacy checkbox on; Helical leaves it (the Excellon default stays independent);
+    # Single Pass turns it off.
+    group.depth_strategy_combo.set_value('multi')
+    assert group.multidepth_cb.get_value() is True
+    group.depth_strategy_combo.set_value('helical')
+    assert group.multidepth_cb.get_value() is True
+    # the legacy checkbox stays editable under Helical: Depth per Pass follows it, the strategy does not
+    group.multidepth_cb.set_value(False)
+    assert group.depth_strategy_combo.get_value() == 'helical'
+    group.multidepth_cb.set_value(True)
+    assert group.depth_strategy_combo.get_value() == 'helical'
+    group.depth_strategy_combo.set_value('single')
+    assert group.multidepth_cb.get_value() is False
+
+    # the legacy checkbox drives Single Pass <-> Multi-Depth
+    group.multidepth_cb.set_value(True)
+    assert group.depth_strategy_combo.get_value() == 'multi'
+
+    cutout.depth_strategy_combo.set_value('multi')
+    manager.defaults_read_form()
+    assert pref_app.defaults['tools_cutout_mdepth'] is True
+
+    # Reloading the same strategy with a stale legacy flag must not revive Multi-Depth.
+    cutout.depth_strategy_combo.set_value('ramp')
+    manager.defaults_read_form()
+    pref_app.defaults['tools_cutout_mdepth'] = True
+    manager.defaults_write_form()
+    manager.defaults_read_form()
+    assert cutout.depth_strategy_combo.get_value() == 'ramp'
+    assert pref_app.defaults['tools_cutout_mdepth'] is False
 
 
 def _preferences_projects(app):

@@ -14,8 +14,8 @@ from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
-from appCommon.atc import automatic_tools, cutter_text, header_text, job_numbers, shared_cutter_conflicts, \
-    toolchange_text
+from appCommon.atc import automatic_tools, cutter_text, external_atc_xy, header_text, job_numbers, \
+    shared_cutter_conflicts, toolchange_text
 from appCommon.units_registry import CONDITIONAL, CONVERTED_KINDS, UNIT_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
@@ -3902,9 +3902,16 @@ class CNCjob(Geometry):
 
     def toolchange_gcode(self, p, atc, **kwargs):
         """The tool change block of the preprocessor p. With the ATC state of atc_tool(): the block for an ATC machine
-        (the keyword in its comment, no pause after M6); None: as before."""
+        (the keyword in its comment, no pause after M6); None: as before.
+
+        With external ATC XY (external_atc_xy()): the machine does its own XY positioning for the automatic
+        change, so this block only is made with xy_toolchange=None and the flag atc_external_xy=True (Line_xyz
+        moves in Z only with it). The post is called once, as before."""
         if atc is None:
             return self.doformat(p.toolchange_code, **kwargs)
+        if external_atc_xy(self.app, type(p).__name__):
+            kwargs['xy_toolchange'] = None
+            kwargs['atc_external_xy'] = True
         return toolchange_text(self.doformat(p.toolchange_code, tools=atc['tools'], **kwargs))
 
     @staticmethod
@@ -4473,6 +4480,11 @@ class CNCjob(Geometry):
             self.app.log.error("camlib.CNCJob.tcl_gcode_from_excellon_by_tool() xy_toolchange --> %s" % str(e))
             self.xy_toolchange = [0, 0]
 
+        # external ATC XY: the machine positions XY itself, so from here (header and travel start) the effective
+        # XY is None; the saved tool data is not changed (this attribute is reloaded from it for every tool)
+        if toolchange and external_atc_xy(self.app, self.pp_excellon_name):
+            self.xy_toolchange = None
+
         # the machine is at the toolchange position after the toolchange: the travel starts from there
         if toolchange and self.xy_toolchange:
             temp_locx, temp_locy = self.xy_toolchange
@@ -4760,6 +4772,12 @@ class CNCjob(Geometry):
         if self.load_mill_tool_params(tool, tools, last_pt, tolerance, is_first, use_ui) == 'fail':
             return 'fail'
 
+        # external ATC XY: the machine positions XY itself, so from here (header and travel) the effective XY is
+        # None; the saved tool data is not changed (load_mill_tool_params reloads this attribute for every tool).
+        # PhotoCarve loads the parameters itself and does not go through here.
+        if toolchange and external_atc_xy(self.app, self.pp_geometry_name):
+            self.xy_toolchange = None
+
         # Optimization type. Can be: 'M', 'B', 'T', 'R', 'No'
         opt_type = tool_dict['tools_mill_optimization_type']
         if not HAS_ORTOOLS:
@@ -4912,10 +4930,72 @@ class CNCjob(Geometry):
         self.pp_geometry = get_preprocessor(self.app, self.pp_geometry_name)
         self.text_pp_name = self.pp_geometry_name
         # Depth parameters for the current tool must be loaded before validation.
+        strategy = self._mill_depth_strategy(tool_dict)
+        explicit_strategy = (not getattr(self, 'mill_excellon', False)
+                             and tool_dict.get('tools_mill_depth_strategy') is not None)
+        if strategy not in ('single', 'multi', 'helical', 'ramp', 'excellon_helical'):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "Unknown depth strategy '%s': use Single, Multi, Helical or Ramp.") % str(strategy))
+            return 'fail'
+        self.mill_depth_strategy = strategy
+        self.mill_advance = None
+        self.mill_depthperpass = None
+        self.mill_ramp_angle = None
+        self._explicit_depthperpass = None
+        if strategy == 'helical':
+            try:
+                advance = float(tool_dict['tools_mill_advance'])
+            except (KeyError, TypeError, ValueError):
+                advance = None
+            if advance is None or not math.isfinite(advance) or advance <= 0:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "The helical Advance must be a finite value above zero."))
+                return 'fail'
+            self.mill_advance = advance
+        elif strategy == 'ramp':
+            try:
+                depthperpass = float(tool_dict['tools_mill_depthperpass'])
+                angle = float(tool_dict['tools_mill_ramp_angle'])
+            except (KeyError, TypeError, ValueError):
+                depthperpass = angle = None
+            if depthperpass is None or not math.isfinite(depthperpass) or depthperpass <= 0:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "The ramp Depth per Pass must be a finite value above zero."))
+                return 'fail'
+            if angle is None or not math.isfinite(angle) or not 0 < angle < 90:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "The Ramp Angle must be above zero and below 90 degrees."))
+                return 'fail'
+            self.mill_depthperpass = depthperpass
+            self.mill_ramp_angle = angle
+        elif strategy == 'multi' and explicit_strategy:
+            try:
+                depthperpass = float(tool_dict['tools_mill_depthperpass'])
+            except (KeyError, TypeError, ValueError):
+                depthperpass = None
+            if depthperpass is None or not math.isfinite(depthperpass) or depthperpass <= 0:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "Depth per Pass must be a finite value above zero when Multi-Depth is on."))
+                return 'fail'
+            self._explicit_depthperpass = depthperpass
         self.z_cut = float(tool_dict['tools_mill_cutz']) if tool_dict['tools_mill_cutz'] is not None else None
-        # a laser cuts at one height: multi-depth does not apply (old data can still have it on)
-        self.multidepth = tool_dict['tools_mill_multidepth'] and 'laser' not in str(self.pp_geometry_name).lower()
-        self.z_depthpercut = float(tool_dict['tools_mill_depthperpass']) if self.multidepth else 0.0
+        self.multidepth = strategy == 'multi'
+        if self.multidepth:
+            if self._explicit_depthperpass is not None:
+                self.z_depthpercut = self._explicit_depthperpass
+            else:
+                try:
+                    self.z_depthpercut = float(tool_dict['tools_mill_depthperpass'])
+                except (KeyError, TypeError, ValueError):
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Depth per Pass must be a number."))
+                    return 'fail'
+                if not math.isfinite(self.z_depthpercut):
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Depth per Pass must be a finite value."))
+                    return 'fail'
+        elif strategy == 'ramp':
+            self.z_depthpercut = self.mill_depthperpass
+        else:
+            self.z_depthpercut = 0.0
         self.z_move = float(tool_dict['tools_mill_travelz']) if tool_dict['tools_mill_travelz'] is not None else None
 
         if self.z_cut is None:
@@ -5048,6 +5128,76 @@ class CNCjob(Geometry):
 
         return self.pp_geometry
 
+    def _mill_depth_strategy(self, data):
+        """The depth strategy of a tool: an Excellon job uses its cut method, Geometry its own strategy."""
+        if not data:
+            return 'single'
+        if getattr(self, 'mill_excellon', False):
+            if data.get('tools_mill_excellon_helical') and data.get('tools_mill_milling_method') == 'helical':
+                return 'excellon_helical'
+        # A laser cuts at one height regardless of the stored Geometry depth strategy.
+        if 'laser' in str(self.pp_geometry_name).lower():
+            return 'single'
+        if getattr(self, 'mill_excellon', False):
+            return 'multi' if data.get('tools_mill_multidepth') else 'single'
+        explicit = data.get('tools_mill_depth_strategy')
+        if explicit is not None:
+            return explicit
+        return 'multi' if data.get('tools_mill_multidepth') else 'single'
+
+    def _geometry_point_limit(self):
+        """The point limit of one generated path: the configured limit, at most the built-in guard."""
+        from appPlugins.ToolMilling import MillingGen
+        limit = MillingGen.EXCELLON_POINT_LIMIT
+        try:
+            option = float(self._app_option('tools_mill_expansion_point_limit'))
+        except (TypeError, ValueError, OverflowError):
+            option = limit
+        if math.isfinite(option) and option > 0:
+            limit = min(limit, option)
+        return limit
+
+    def _helical_point_estimate(self, geo, cut_z, advance):
+        """The number of points helical_feature_path() makes for one path (None: no usable length)."""
+        coords = list(geo.coords)
+        if len(coords) < 2:
+            return 0
+        vertices = [coords[0]]
+        distances = [0.0]
+        for point in coords[1:]:
+            distance = distances[-1] + math.dist(vertices[-1], point)
+            if not math.isfinite(distance):
+                return None
+            if distance > distances[-1]:
+                vertices.append(point)
+                distances.append(distance)
+        length = distances[-1]
+        if not length:
+            return 0
+        cut_z = float(cut_z)
+        advance = float(advance)
+        if not math.isfinite(cut_z) or not math.isfinite(advance) or cut_z >= 0 or advance <= 0:
+            return 0
+        advance = min(advance, -cut_z)
+        turns = -cut_z / advance
+        if not math.isfinite(turns):
+            return math.inf
+        if abs(turns - round(turns)) <= math.ulp(turns):
+            turns = round(turns)
+        last_turn = math.ceil(turns) - 1
+        segments = len(vertices) - 1
+        if not geo.is_closed:
+            return 1 + (last_turn + 2) * segments
+        terminal_distance = (turns - last_turn) * length
+        snap = length * 1e-12
+        index = len(vertices) - 1
+        for i in range(1, len(vertices)):
+            if distances[i] >= terminal_distance - snap:
+                index = i
+                break
+        branch = segments + (1 if distances[index] > terminal_distance + snap else 0) + 1
+        return 1 + last_turn * segments + (index - 1) + branch
+
     def _mill_geometry_paths(self, tool, tools, first_pt, flat_geometry, temp_solid_geometry,
                              opt_type, opt_time, is_first, is_last, toolchange):
         p = self.pp_geometry
@@ -5055,13 +5205,21 @@ class CNCjob(Geometry):
         # the clearing keeps its cut direction (climb / conventional): no path is reversed
         keep_direction = bool(tools[tool]['data'].get('tools_mill_keep_direction', False))
         data = tools[tool]['data']
-        helical = data.get('tools_mill_excellon_helical') and data.get('tools_mill_milling_method') == 'helical'
-        if helical:
+        strategy = getattr(self, 'mill_depth_strategy', None)
+        if strategy is None:
+            strategy = self._mill_depth_strategy(data)
+        if strategy not in ('single', 'multi', 'helical', 'ramp', 'excellon_helical'):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "Unknown depth strategy '%s': use Single, Multi, Helical or Ramp.") % str(strategy))
+            return 'fail'
+        coordinated = strategy in ('helical', 'ramp', 'excellon_helical')
+        if coordinated:
             # The post must declare one coordinated absolute X Y Z cut (linear_xyz_code) and the job must be absolute.
             if (self._helical_move_text(self._helical_attrs(), 0.0, 0.0, self.z_cut) is None
                     or self._app_option('cncjob_coords_type') != 'G90'):
+                label = 'Ramp' if strategy == 'ramp' else 'Helical'
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                    _("Helical milling requires a supported absolute XYZ preprocessor"), self.pp_geometry_name))
+                    _("%s milling requires a supported absolute XYZ preprocessor") % label, self.pp_geometry_name))
                 return 'fail'
             self.tolerance = 0.0
 
@@ -5229,8 +5387,8 @@ class CNCjob(Geometry):
 
             path_count += 1
 
-            if helical:
-                from appPlugins.ToolMilling.MillingGen import helical_feature_path
+            if coordinated:
+                from appPlugins.ToolMilling import MillingGen
                 # Split long edges before computing Z so levelling vertices follow the same slope.
                 if self.seg_x > 0 or self.seg_y > 0:
                     geo = LineString(self.segment(geo.coords))
@@ -5239,37 +5397,86 @@ class CNCjob(Geometry):
                     if self.app.abort_flag:
                         raise grace
 
-                points = helical_feature_path([geo], self.z_cut, float(data['tools_mill_milling_advance']),
-                                              check_abort=check_abort)
-                if not points:
-                    self.app.inform.emit('[ERROR_NOTCL] %s' % _("Cannot generate a helical path for this feature."))
-                    return 'fail'
+                limit = self._geometry_point_limit()
+                if strategy == 'ramp':
+                    try:
+                        points = MillingGen.ramp_feature_path(
+                            [geo], self.z_cut, self.mill_depthperpass, self.mill_ramp_angle,
+                            check_abort=check_abort, point_limit=limit)
+                    except MillingGen.RampPointLimitError:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "The toolpath needs more points than the limit of %s. Increase Depth per Pass or "
+                            "the Ramp Angle, or use a simpler Geometry.") % str(int(limit)))
+                        return 'fail'
+                    if not points:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Cannot generate a ramp path for this feature."))
+                        return 'fail'
+                else:
+                    if strategy == 'helical':
+                        advance = self.mill_advance
+                        try:
+                            estimate = self._helical_point_estimate(geo, self.z_cut, advance)
+                        except (OverflowError, ValueError):
+                            estimate = None
+                        if estimate is not None and estimate > limit:
+                            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                                "The toolpath needs more points than the limit of %s. Increase Advance or "
+                                "use a simpler Geometry.") % str(int(limit)))
+                            return 'fail'
+                    else:
+                        advance = float(data['tools_mill_milling_advance'])
+                    points = MillingGen.helical_feature_path([geo], self.z_cut, advance, check_abort=check_abort)
+                    if not points:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Cannot generate a helical path for this feature."))
+                        return 'fail'
+                if strategy in ('helical', 'ramp') and self.extracut:
+                    points = MillingGen.extend_finish_overlap(points, geo, self.z_cut, self.extracut_length,
+                                                              check_abort=check_abort)
+                    if not points:
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Cannot generate the Extra Cut overlap for this feature."))
+                        return 'fail'
                 # Both guards compare the text of the move that the preprocessor gives, not words found in it.
                 attrs = self._helical_attrs()
                 x0, y0 = points[0][:2]
                 flat = {self._helical_move_text(attrs, x0, y0, z) for z in (self.z_cut, 0.0)}
-                # A single slot ramp followed by its finishing pass has no intermediate Z.
-                single_ramp = not geo.is_closed and len(points) == 3 and len(flat) == 2
-                if not single_ramp and not any(self._helical_move_text(attrs, x0, y0, z) not in flat
-                                               for x, y, z in points if self.z_cut < z < 0):
+                if len(flat) < 2:
                     self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                        "Increase the coordinate precision to represent the helical descent."))
+                        "Increase the coordinate precision to represent the cutting depth."))
                     return 'fail'
-                start_text = None
-                for x, y, z in points:
-                    text = self._helical_move_text(attrs, x, y, self.z_cut)
-                    if start_text is None:
-                        start_text = text
-                    elif text != start_text:
-                        break
-                    if z == self.z_cut:
+                if strategy == 'ramp':
+                    descent = [pt for pt in points if self.z_cut < pt[2] < 0]
+                    if descent and not any(self._helical_move_text(attrs, x0, y0, z) not in flat
+                                           for x, y, z in descent):
                         self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                            "Helical orbit collapses at output precision. Increase precision or use a smaller cutter."))
+                            "Increase the coordinate precision to represent the ramped descent."))
+                        return 'fail'
+                else:
+                    # A single slot ramp followed by its finishing pass has no intermediate Z.
+                    single_ramp = not geo.is_closed and len(points) == 3
+                    if not single_ramp and not any(self._helical_move_text(attrs, x0, y0, z) not in flat
+                                                   for x, y, z in points if self.z_cut < z < 0):
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "Increase the coordinate precision to represent the helical descent."))
+                        return 'fail'
+                label = 'Ramp' if strategy == 'ramp' else 'Helical'
+                # Compare at the same Z to isolate XY, then exclude moves that round to no Z change either.
+                for (x0, y0, z0), (x, y, z) in zip(points, points[1:]):
+                    if z >= z0:
+                        continue
+                    text = self._helical_move_text(attrs, x, y, z)
+                    if (text == self._helical_move_text(attrs, x0, y0, z)
+                            and text != self._helical_move_text(attrs, x0, y0, z0)):
+                        self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                            "%s orbit collapses at output precision. Increase precision or use a smaller cutter.")
+                            % label)
                         return 'fail'
                 gcode_parts.append(self._helical_gcode(points, current_pt, current_tooldia))
                 current_pt = points[-1][:2]
             # ---------- Single depth/pass --------
-            elif not self.multidepth:
+            elif strategy == 'single':
                 if simplified is None:
                     gcode_parts.append(self.create_gcode_single_pass(geo, current_tooldia, self.extracut,
                                                                      self.extracut_length, self.tolerance,
@@ -5287,7 +5494,7 @@ class CNCjob(Geometry):
                                                        keep_direction=keep_direction)
                 gcode_parts.append(gc)
 
-            if not helical:
+            if not coordinated:
                 current_pt = geo.coords[-1]
 
             disp_number = int(np.interp(path_count, [0, geo_len], [0, 100]))
@@ -5361,15 +5568,17 @@ class CNCjob(Geometry):
         attrs.update(x=x, y=y, z_cut=z)
         parts.append(self._format_motion(p.z_feedrate_code, attrs))
         parts.append(self._format_motion(p.down_code, attrs))
-        # One feed for the descent: its Z part is not above z_feedrate. The full feedrate is for the finishing turn.
-        attrs['feedrate'] = self._helical_descent_feed(points)
+        # Each ramp has its own flat pass before the next descent.
+        descent_feed = self._helical_descent_feed(points)
+        attrs['feedrate'] = descent_feed
         if round(attrs['feedrate'], attrs.fr_decimals) != round(self.z_feedrate, attrs.fr_decimals):
             parts.append(self._format_motion(p.feedrate_code, attrs))
         for x, y, z in points[1:]:
             if self.app.abort_flag:
                 raise grace
-            if attrs.z_cut == self.z_cut and attrs.feedrate != self.feedrate:
-                attrs['feedrate'] = self.feedrate
+            feed = descent_feed if z < attrs.z_cut else self.feedrate
+            if attrs.feedrate != feed:
+                attrs['feedrate'] = feed
                 parts.append(self._format_motion(p.feedrate_code, attrs))
             attrs.update(x=x, y=y, z_cut=z)
             line = p.linear_xyz_code(attrs)
@@ -5466,6 +5675,12 @@ class CNCjob(Geometry):
         except Exception as e:
             self.app.log.error("camlib.CNCJob.tcl_gcode_from_excellon_by_tool() --> %s" % str(e))
             pass
+
+        # external ATC XY: the machine positions XY itself, so the effective XY (header, travel starts and
+        # counters below) is None; it stays a local, self.xy_toolchange keeps the configured value on every
+        # return above and below (the toolchange block itself is made with None by toolchange_gcode())
+        effective_xy = None if (getattr(self, 'toolchange', False)
+                                and external_atc_xy(self.app, self.pp_excellon_name)) else self.xy_toolchange
 
         # XY_end parameter
         self.xy_end = re.sub(r'[()\[\]]', '', str(self.xy_end)) if self.xy_end else None
@@ -5730,21 +5945,21 @@ class CNCjob(Geometry):
                                        warn=bool(is_first and self.toolchange))
 
         if is_first:
-            start_gcode = self.atc_header(self.doformat(p.start_code), atc_numbers)
+            start_gcode = self.atc_header(self.doformat(p.start_code, xy_toolchange=effective_xy), atc_numbers)
             start_gcode += self.doformat(p.z_feedrate_code)
 
             if self.toolchange is False:
-                if self.xy_toolchange is not None:
-                    start_gcode += self.doformat(p.lift_code, x=self.xy_toolchange[0], y=self.xy_toolchange[1])
+                if effective_xy is not None:
+                    start_gcode += self.doformat(p.lift_code, x=effective_xy[0], y=effective_xy[1])
                     start_gcode += self.fixed_sequence(
-                        'toolchange', self.doformat(p.startz_code, x=self.xy_toolchange[0], y=self.xy_toolchange[1]))
+                        'toolchange', self.doformat(p.startz_code, x=effective_xy[0], y=effective_xy[1]))
                 else:
                     start_gcode += self.doformat(p.lift_code, x=0.0, y=0.0)
                     start_gcode += self.fixed_sequence('toolchange', self.doformat(p.startz_code, x=0.0, y=0.0))
 
-        if self.xy_toolchange is not None:
-            self.oldx = self.xy_toolchange[0]
-            self.oldy = self.xy_toolchange[1]
+        if effective_xy is not None:
+            self.oldx = effective_xy[0]
+            self.oldy = effective_xy[1]
         else:
             self.oldx = 0.0
             self.oldy = 0.0
@@ -5818,11 +6033,11 @@ class CNCjob(Geometry):
                 base_z_move = self.z_move
 
                 # the machine goes to the toolchange position for the toolchange and drills from there
-                if self.xy_toolchange is not None:
-                    counters['distance'] += abs(distance_euclidian(self.xy_toolchange[0], self.xy_toolchange[1],
+                if effective_xy is not None:
+                    counters['distance'] += abs(distance_euclidian(effective_xy[0], effective_xy[1],
                                                                    self.oldx, self.oldy))
-                    self.oldx = self.xy_toolchange[0]
-                    self.oldy = self.xy_toolchange[1]
+                    self.oldx = effective_xy[0]
+                    self.oldy = effective_xy[1]
 
                 optimized_path = self.drill_order(points[tool], used_excellon_optimization_type,
                                                   start=(self.oldx, self.oldy))
@@ -6691,9 +6906,9 @@ class CNCjob(Geometry):
                             float('%.*f' % (self.decimals, drill_pt.y))
                         ), tool_dict['tooldia'])
 
-        # Helical milling: its coordinated cuts are one path for each feature, not one for each move
-        helical_join = bool(tool_data and tool_data.get('tools_mill_excellon_helical')
-                            and tool_data.get('tools_mill_milling_method') == 'helical')
+        # A helical or ramped cut moves X, Y and Z together below the surface: one path for each feature, not each move
+        mill_strategy = self._mill_depth_strategy(tool_data) if tool_data else None
+        helical_join = mill_strategy in ('helical', 'ramp', 'excellon_helical')
 
         is_roland = 'Roland' in self.pp_excellon_name or 'Roland' in self.pp_geometry_name
 
@@ -6755,14 +6970,14 @@ class CNCjob(Geometry):
                     pass
                 elif ('X' in gobj or 'Y' in gobj) and new_z != current['Z']:
                     if (self.pp_geometry_name == 'Line_xyz' or self.pp_excellon_name == 'Line_xyz'
-                            or (tool_data and tool_data.get('tools_mill_excellon_helical'))):
+                            or helical_join):
                         pass
                     else:
                         self.app.log.warning("Non-orthogonal motion: From %s" % str(current))
                         self.app.log.warning("  To: %s" % str(gobj))
 
-                # A helical cut moves X, Y and Z together below the surface (G1): the whole feature stays one path
-                # (a Roland ramp step rounds to the device unit: a step can end at Z0)
+                # A helical or ramped cut moves X, Y and Z together below the surface (G1): the whole feature stays
+                # one path (a Roland ramp step rounds to the device unit: a step can end at Z0)
                 helical_cut = (helical_join and ('X' in gobj or 'Y' in gobj)
                                and (new_z < 0 or (new_z == 0 and is_roland))
                                and current['Z'] <= 0 and (current['G'] if motion is None else motion) == 1)

@@ -6,7 +6,7 @@ from copy import deepcopy
 
 from camlib import AttrDict, grace, deepcopy_keep_geometry
 from appParsers.ParseGCode import parse_gcode
-from appCommon.atc import toolchange_text
+from appCommon.atc import external_atc_xy, toolchange_text
 
 from .PhotoCarveModel import PhotoCarveError, xy_budget, _
 from .PhotoCarveObject import validate_tools
@@ -56,6 +56,10 @@ def write_tool_gcode(cnc, tool, tools, first_pt, last_pt, tolerance, is_first, i
         # ATC: the T number of the tool (before the attributes are copied: they carry it)
         atc = cnc.atc_tool(tool, cnc.atc_numbers(tools, warn=is_first and toolchange and not laser))
         attrs = AttrDict(cnc.postdata)
+        # external ATC XY: the machine positions XY itself at the automatic change, so the effective
+        # attrs (header and change alike) carry no toolchange XY; cnc.postdata is not changed
+        if not laser and toolchange and atc is not None and external_atc_xy(cnc.app, name):
+            attrs['xy_toolchange'] = None
         attrs.update(x=first_pt[0], y=first_pt[1])
         parts = []
 
@@ -79,7 +83,8 @@ def write_tool_gcode(cnc, tool, tools, first_pt, last_pt, tolerance, is_first, i
                 if atc is None:
                     change = p.toolchange_code(attrs)
                 else:
-                    change = toolchange_text(p.toolchange_code(AttrDict(attrs, tools=atc['tools'])))
+                    tc_attrs = AttrDict(attrs, tools=atc['tools'])
+                    change = toolchange_text(p.toolchange_code(tc_attrs))
                 # the lifts sit inside the fixed sequence of the Machine Profile markers
                 emit(cnc.fixed_sequence('toolchange', block(p.lift_code(attrs)) + block(change) +
                                         block(p.lift_code(attrs))))

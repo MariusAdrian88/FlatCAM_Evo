@@ -877,3 +877,116 @@ def test_mouse_bites_follow_margin_rows_and_keep_spacing(cutout_app, rectangular
             values = sorted(point.y if index < 2 else point.x for point in group)
             assert len(values) == 6
             assert all(b - a == pytest.approx(0.9) for a, b in zip(values, values[1:]))
+
+
+def _set_depth_strategy(tool, strategy):
+    ui = tool.ui
+    ui.depth_strategy_combo.set_value(strategy)
+    ui.maxdepth_entry.set_value(0.4)
+    ui.advance_entry.set_value(0.75)
+    ui.ramp_angle_entry.set_value(12.5)
+    return ui
+
+
+def _assert_depth_data(data, strategy):
+    assert data['tools_mill_depth_strategy'] == strategy
+    assert data['tools_mill_multidepth'] is (strategy == 'multi')
+    assert data['tools_mill_depthperpass'] == pytest.approx(0.4)
+    assert data['tools_mill_advance'] == pytest.approx(0.75)
+    assert data['tools_mill_ramp_angle'] == pytest.approx(12.5)
+
+
+def _assert_cutout_gcode(code, paths, depth):
+    import re
+
+    # The default post rounds XY to four decimal places.
+    corridors = [path.buffer(0.0001) for path in paths]
+    finish = []
+    x = y = z = 0.0
+    descending = False
+    for line in code.splitlines():
+        motion = re.match(r'^G0?([01]) ', line)
+        if not motion:
+            continue
+        words = {axis: float(value) for axis, value in re.findall(r'([XYZ])(-?[\d.]+)', line)}
+        start, start_z = (x, y), z
+        x, y, z = words.get('X', x), words.get('Y', y), words.get('Z', z)
+        assert z >= depth, line
+        if not ('X' in words or 'Y' in words):
+            continue
+        if motion[1] == '0':
+            assert min(start_z, z) > 0, line
+        elif min(start_z, z) <= 0 and start != (x, y):
+            segment = shapely.LineString([start, (x, y)])
+            assert any(area.covers(segment) for area in corridors), line
+            descending |= z < start_z and z < 0
+            if start_z == z == depth:
+                finish.append(segment)
+    assert descending
+    covered = shapely.union_all(finish).buffer(0.0001)
+    assert all(covered.covers(path) for path in paths)
+
+
+@pytest.mark.parametrize('rectangular, strategy', [(False, 'helical'), (True, 'ramp')])
+def test_generated_cutout_transfers_depth_strategy_and_keeps_thin_tool(cutout_app, rectangular, strategy):
+    from tests.test_cncjob_export_gcode import gcode_job, milling_tools
+
+    tool = cutout_app
+    source = make_geometry(tool.test_app, 'depth_outline', [box(0, 0, 50, 30).exterior])
+    # thin gaps: gapsize 4 with gap_type 1 creates the shallow tool 99, which keeps its own cut depth
+    _configure(tool, source, rectangular=rectangular, gap_type=1)
+    _set_depth_strategy(tool, strategy)
+    _generate(tool, rectangular)
+    generated = _geometry(tool)
+    _assert_depth_data(generated.tools[1]['data'], strategy)
+    assert float(generated.tools[1]['data']['tools_mill_cutz']) == pytest.approx(-1.6)
+    assert generated.tools[99]['data']['tools_mill_cutz'] == pytest.approx(-1.0)
+    _assert_depth_data(generated.tools[99]['data'], strategy)
+
+    job = gcode_job('default')
+    tools = {}
+    for uid, record in generated.tools.items():
+        paths = list(shapely.get_parts(record['solid_geometry']))
+        data = milling_tools(paths)[1]['data']
+        data.update(record['data'])
+        assert not data['tools_mill_extracut']
+        tools[uid] = dict(record, data=data, solid_geometry=paths)
+    for uid, depth in ((1, -1.6), (99, -1.0)):
+        code, _ = job.geometry_tool_gcode_gen(uid, tools, (0, 0), (0, 0), 0,
+                                             is_first=uid == 1, is_last=uid == 99, toolchange=False)
+        _assert_cutout_gcode(code, tools[uid]['solid_geometry'], depth)
+
+
+def test_manual_cutout_transfers_depth_strategy(cutout_app):
+    tool = cutout_app
+    source = load_source(tool.test_app, 'outline_slot')
+    _configure(tool, source, margin=0, gaps='None')
+    _set_depth_strategy(tool, 'helical')
+    tool.on_manual_geo()
+    cutter = _geometry(tool).tools[1]
+    _assert_depth_data(cutter['data'], 'helical')
+
+    outer = box(0, 0, 50, 30).exterior
+    target = _manual_target(tool, [outer])
+    _set_depth_strategy(tool, 'ramp')
+    tool.ui.gapsize.set_value(4)
+    tool.ui.gaptype_combo.set_value(1)
+    tool.ui.big_cursor_cb.set_value(False)
+    tool.ui.thin_depth_entry.set_value(-0.2)
+    tool.app.ui.keyPressEvent = Mock()
+    tool.app.ui.notebook = Mock()
+    tool.app.plotcanvas.translate_coords = lambda pos: pos
+    tool.on_manual_gap_click()
+    tool.on_mouse_click_release(SimpleNamespace(pos=(20, 0), button=1))
+    _assert_depth_data(target.tools[1]['data'], 'ramp')
+    assert target.tools[99]['data']['tools_mill_cutz'] == pytest.approx(-0.2)
+    _assert_depth_data(target.tools[99]['data'], 'ramp')
+
+    # a legacy record without a strategy takes it from the Multi-Depth checkbox; an explicit one wins
+    tool._load_default_data()
+    legacy = dict(tool.default_data, tools_cutout_mdepth=True)
+    legacy.pop('tools_cutout_depth_strategy', None)
+    tool.update_ui(legacy)
+    assert tool.ui.depth_strategy_combo.get_value() == 'multi'
+    tool.update_ui(dict(legacy, tools_cutout_depth_strategy='single', tools_cutout_mdepth=True))
+    assert tool.ui.depth_strategy_combo.get_value() == 'single'

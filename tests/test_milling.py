@@ -936,7 +936,8 @@ def test_milling_drills_equal_bit_tolerance_small_hole_and_circle_steps():
 def test_milling_slots_circle_steps_and_multidepth_key():
     tools = {1: {'tooldia': 2.0, 'drills': [], 'slots': [((0, 0), (5, 0))]},
              2: {'tooldia': 1.0, 'drills': [], 'slots': []}}
-    exc, created, _, _ = _excellon_stub(tools, options={'tools_mill_multidepth': True}, steps=32)
+    exc, created, _, _ = _excellon_stub(tools, options={'tools_mill_multidepth': True,
+                                                        'tools_mill_depth_strategy': 'single'}, steps=32)
 
     assert exc.generate_milling_slots(tools=[1, 2], tooldia=1.0) == (True, '')
     geometry = created['object'].solid_geometry
@@ -944,8 +945,10 @@ def test_milling_slots_circle_steps_and_multidepth_key():
     expected = LineString([(0, 0), (5, 0)]).buffer(0.5001, 8).exterior
     assert geometry[0].equals_exact(expected, 1e-9)
     assert len(geometry[0].coords) == len(expected.coords) < 50
-    # the CNC job reads tools_mill_multidepth
+    # the CNC job reads tools_mill_multidepth and its depth strategy
     assert created['object'].obj_options['tools_mill_multidepth'] is True
+    assert created['object'].obj_options['tools_mill_depth_strategy'] == 'multi'
+    assert created['object'].tools[1]['data']['tools_mill_depth_strategy'] == 'multi'
     assert 'multidepth' not in created['object'].obj_options
 
     # nothing to mill (only slotless tool) -> failure, not success
@@ -1368,6 +1371,410 @@ def test_excellon_helical_distance_on_holes_and_slots(cut_z, advance, turns):
                 assert point == path[-1]
         assert path[-1][2] == cut_z
         assert distance / ring.length == pytest.approx(turns + 1)
+
+
+def test_helical_feature_path_covers_irregular_outlines_and_open_cutouts():
+    from appPlugins.ToolMilling import MillingGen
+
+    outline = Polygon([(0, 0), (6, 0), (6, 1), (2, 1), (2, 4), (4, 4), (4, 5), (0, 5)]).exterior
+    cutout = LineString([(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (0, 3)])
+    cut_z, advance = -1.0, 0.3
+    tol = 1e-9
+    for source, closed, travel_turns in ((outline, True, 1 / advance + 1), (cutout, False, 5)):
+        path = MillingGen.helical_feature_path([source], cut_z, advance)
+        assert path and path[0][2] == 0 and path[-1][2] == cut_z
+        assert all(a[2] >= b[2] >= cut_z for a, b in zip(path, path[1:]))
+        corridor = source.buffer(tol)
+        moves = [LineString([a[:2], b[:2]]) for a, b in zip(path, path[1:])]
+        assert all(move.length > 0 for move in moves)
+        assert all(abs(a[2] - b[2]) <= advance * move.length / source.length + tol
+                   for a, b, move in zip(path, path[1:], moves))
+        # every move follows the outline or cutout: no chord across corners or the open gap
+        assert all(corridor.covers(move) for move in moves)
+        full = LineString([(x, y) for x, y, z in path if z == cut_z])
+        assert full.length == pytest.approx(source.length, rel=1e-9)
+        assert all(Point(x, y).distance(full) <= tol for x, y in source.coords)
+        assert sum(move.length for move in moves) == pytest.approx(travel_turns * source.length, rel=1e-9)
+        if closed:
+            assert full.is_closed
+        else:
+            assert {tuple(full.coords[0]), tuple(full.coords[-1])} == {tuple(source.coords[0]),
+                                                                       tuple(source.coords[-1])}
+
+
+def test_ramp_feature_path_covers_outlines_and_open_cutouts():
+    from appPlugins.ToolMilling import MillingGen
+
+    outline = Polygon([(0, 0), (6, 0), (6, 1), (2, 1), (2, 4), (4, 4), (4, 5), (0, 5)]).exterior
+    cutout = LineString([(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (0, 3)])
+    long_line = LineString([(0, 0), (100, 0)])
+    tol = 1e-9
+    for source, depths, angle in (
+        (outline, [-0.3, -0.6, -0.9, -1.0], 30.0),
+        (cutout, [-0.3, -0.6, -0.9, -1.0], 30.0),
+        (LineString([(0, 0), (1, 0), (1, 1), (0, 0)]), [-1.0], 10.0),
+        (LineString([(0, 0), (1, 0), (1, 1)]), [-1.0], 10.0),
+        (long_line, [-0.6, -1.2, -1.8], 3.0),
+    ):
+        cut_z, depthperpass = depths[-1], -depths[0]
+        slope = math.tan(math.radians(angle))
+        path = MillingGen.ramp_feature_path([source], cut_z, depthperpass, angle)
+        assert path and path[0] == (*source.coords[0], 0.0) and path[-1][2] == cut_z
+        assert all(a[2] >= b[2] >= cut_z for a, b in zip(path, path[1:]))
+        corridor = source.buffer(tol)
+        moves = [LineString([a[:2], b[:2]]) for a, b in zip(path, path[1:])]
+        assert all(move.length > 0 for move in moves)
+        assert all(abs(a[2] - b[2]) <= slope * move.length + tol
+                   for a, b, move in zip(path, path[1:], moves))
+        # every move follows the outline or cutout: no chord across corners or the open gap
+        assert all(corridor.covers(move) for move in moves)
+        expected_travel = 0.0
+        previous = 0.0
+        end = source.coords[0]
+        span = source.length
+        for depth in depths:
+            ramp = (previous - depth) / slope
+            full = LineString([(x, y) for x, y, z in path if abs(z - depth) <= tol])
+            assert source.difference(full.buffer(tol)).is_empty
+            if source.is_closed:
+                assert full.is_closed
+                phase = -depth / slope % span
+                approach = 0.0
+            else:
+                # On short paths the ramp can bounce repeatedly before reaching depth.
+                phase = ramp % (2 * span)
+                phase = min(phase, 2 * span - phase)
+                approach = min(phase, span - phase)
+                if end == source.coords[-1]:
+                    phase = span - phase
+                end = source.coords[-1] if phase < span / 2 else source.coords[0]
+                assert full.coords[-1] == pytest.approx(end, abs=tol)
+            assert full.coords[0] == pytest.approx(source.interpolate(phase).coords[0], abs=tol)
+            assert full.length == pytest.approx(span + approach, rel=1e-9)
+            expected_travel += ramp + span + approach
+            previous = depth
+        travel = sum(move.length for move in moves)
+        assert travel == pytest.approx(expected_travel, rel=1e-9)
+        if source is long_line:
+            assert travel <= 369.0
+
+
+def test_ramp_feature_path_invalid_abort_and_pathological_output(monkeypatch):
+    from appPlugins.ToolMilling import MillingGen
+
+    source = box(0, 0, 1, 1).exterior
+    for paths in ([], [LineString()], [LineString([(0, 0), (0, 0)])], [source, source]):
+        assert MillingGen.ramp_feature_path(paths, -1, .5, 30) == []
+    for cut_z, depthperpass, angle in [
+        (0, .5, 30), (1, .5, 30), (math.nan, .5, 30), (-math.inf, .5, 30),
+        (-1, 0, 30), (-1, -.5, 30), (-1, math.nan, 30), (-1, math.inf, 30),
+        (-1, .5, 0), (-1, .5, 90), (-1, .5, -10), (-1, .5, 100), (-1, .5, math.nan),
+    ]:
+        assert MillingGen.ramp_feature_path([source], cut_z, depthperpass, angle) == []
+    assert MillingGen.ramp_feature_path([source], -1, 1, 1e-9) == []
+    assert MillingGen.ramp_feature_path([source], -1, 1e-9, 30) == []
+
+    def abort():
+        raise RuntimeError('abort')
+
+    with pytest.raises(RuntimeError, match='abort'):
+        MillingGen.ramp_feature_path([source], -1, .5, 30, check_abort=abort)
+    complete = MillingGen.ramp_feature_path([source], -1, .5, 30)
+    assert complete and complete[-1][2] == -1
+    monkeypatch.setattr(MillingGen, 'EXCELLON_POINT_LIMIT', len(complete) - 1)
+    assert MillingGen.ramp_feature_path([source], -1, .5, 30) == []
+
+
+@pytest.mark.parametrize('settings, levels, drop', [
+    (dict(tools_mill_multidepth=False), [-1.0], ('tools_mill_depth_strategy',)),
+    (dict(tools_mill_multidepth=True), [-1.0, -0.9, -0.6, -0.3], ('tools_mill_depth_strategy',)),
+    (dict(), [-1.0], ()),
+    (dict(tools_mill_depth_strategy='single', tools_mill_multidepth=True), [-1.0], ()),
+    (dict(tools_mill_depth_strategy='multi', tools_mill_multidepth=False), [-1.0, -0.9, -0.6, -0.3], ()),
+])
+def test_geometry_depth_strategy_legacy_and_explicit_single_multi(settings, levels, drop):
+    app, job = milling_job(1, from_tcl=True, drop=drop, data=dict(
+        tools_mill_cutz=-1.0, tools_mill_depthperpass=.3, **settings))
+    assert job != 'fail', messages(app)
+    z_values = sorted({float(z) for z in re.findall(r'Z(-?[0-9.]+)', job.tools[1]['gcode']) if float(z) < 0})
+    assert z_values == levels
+
+
+@pytest.mark.parametrize('strategy, params', [
+    ('helical', dict(tools_mill_advance=0.4)),
+    ('ramp', dict(tools_mill_depthperpass=0.5, tools_mill_ramp_angle=80.0)),
+])
+def test_geometry_coordinated_strategy_emits_full_depth_safe_gcode(strategy, params):
+    plain = _coordinated_final_travel(strategy, params, extra=False)
+    extended = _coordinated_final_travel(strategy, params, extra=True)
+    for path, before, after in zip(PATHS, plain, extended):
+        if path.is_closed:
+            assert before == pytest.approx(30.0)
+            assert after == pytest.approx(31.5)
+        else:
+            assert before >= path.length
+            assert after == pytest.approx(before)
+
+
+def _coordinated_final_travel(strategy, params, extra):
+    app, job = milling_job(1, from_tcl=True, data=dict(
+        tools_mill_extracut=extra, tools_mill_extracut_length=1.5,
+        tools_mill_cutz=-1.0, tools_mill_travelz=2.0, tools_mill_feedrate=100.0,
+        tools_mill_feedrate_z=10.0, tools_mill_depth_strategy=strategy, **params))
+    assert job != 'fail', messages(app)
+    tool = job.tools[1]
+    parsed = tool['gcode_parsed']
+    assert [entry['kind'][0] for entry in parsed] == ['T', 'C'] * len(PATHS)
+    segments = [entry['geom'] for entry in parsed]
+    assert all(a.coords[-1] == b.coords[0] for a, b in zip(segments, segments[1:]))
+    assert all(len(entry['geom'].coords) > 2 for entry in parsed if entry['kind'][0] == 'C')
+
+    corridors = [path.buffer(1e-6) for path in PATHS]
+    final_travel = [0.0] * len(PATHS)
+    position = dict(X=0.0, Y=0.0, Z=0.0)
+    cut_z_values = []
+    feed = None
+    for line in tool['gcode'].splitlines():
+        if match := re.search(r'F([0-9.]+)', line):
+            feed = float(match.group(1))
+        match = re.match(r'^G0?([01]) ', line)
+        if not match:
+            continue
+        words = {key: float(value) for key, value in re.findall(r'([XYZ])(-?[0-9.]+)', line)}
+        if not words:
+            continue
+        before = dict(position)
+        position.update(words)
+        move = (before['X'], before['Y'], position['X'], position['Y'])
+        if 'X' in words or 'Y' in words:
+            if match.group(1) == '0':
+                assert position['Z'] > 0.0 and before['Z'] > 0.0, line
+            elif position['Z'] <= 0.0:
+                assert {'X', 'Y', 'Z'} <= set(words), line
+                if strategy == 'ramp':
+                    if position['Z'] < before['Z']:
+                        assert feed == pytest.approx(10 / math.sin(math.radians(80)), abs=0.01)
+                    else:
+                        assert feed == 100
+                segment = LineString([move[:2], move[2:]])
+                index = next((i for i, corridor in enumerate(corridors) if corridor.covers(segment)), None)
+                assert index is not None, line
+                if before['Z'] == position['Z'] == -1.0:
+                    final_travel[index] += segment.length
+        if 'Z' in words and position['Z'] <= 0.0:
+            cut_z_values.append(position['Z'])
+    assert cut_z_values and min(cut_z_values) == -1.0
+    assert all(z >= -1.0 for z in cut_z_values)
+    assert tool['gcode'].count('Z-1.0000') >= len(PATHS)
+    return final_travel
+
+
+def test_geometry_depth_strategy_rejects_invalid_settings_and_posts():
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+
+    invalid = [
+        dict(tools_mill_depth_strategy='spiral'),
+        dict(tools_mill_depth_strategy='helical', tools_mill_advance=0.0),
+        dict(tools_mill_depth_strategy='helical', tools_mill_advance=-0.5),
+        dict(tools_mill_depth_strategy='helical', tools_mill_advance=float('nan')),
+        dict(tools_mill_depth_strategy='ramp', tools_mill_depthperpass=0.0, tools_mill_ramp_angle=30.0),
+        dict(tools_mill_depth_strategy='ramp', tools_mill_depthperpass=0.3, tools_mill_ramp_angle=90.0),
+        dict(tools_mill_depth_strategy='ramp', tools_mill_depthperpass=0.3, tools_mill_ramp_angle=float('nan')),
+        dict(tools_mill_depth_strategy='multi', tools_mill_depthperpass=0.0),
+    ]
+    for data in invalid:
+        app, job = milling_job(1, from_tcl=True, data=dict(tools_mill_cutz=-1.0, **data))
+        assert job == 'fail' and '[ERROR' in messages(app)
+    # A laser ignores even invalid values in the hidden depth controls.
+    laser = dict(tools_mill_ppname_g='GRBL_laser', tools_mill_depth_strategy='single')
+    _, single = milling_job(1, pp='GRBL_laser', from_tcl=True, data=laser)
+    for strategy in ('helical', 'ramp'):
+        data = dict(laser, tools_mill_depth_strategy=strategy, tools_mill_advance=0.0,
+                    tools_mill_depthperpass=0.0, tools_mill_ramp_angle=90.0)
+        assert not tool_setting_problems(data, generation=True)
+        app, job = milling_job(1, pp='GRBL_laser', from_tcl=True, data=data)
+        assert job != 'fail', messages(app)
+        assert job.tools[1]['gcode'] == single.tools[1]['gcode']
+
+    for strategy, params in (('helical', dict(tools_mill_advance=0.4)),
+                             ('ramp', dict(tools_mill_depthperpass=0.3, tools_mill_ramp_angle=30.0))):
+        for post in ('hpgl', 'Check_points'):
+            app, job = milling_job(1, pp=post, from_tcl=True, data=dict(
+                tools_mill_cutz=-1.0, tools_mill_ppname_g=post, tools_mill_depth_strategy=strategy, **params))
+            assert job == 'fail' and '[ERROR_NOTCL]' in messages(app)
+            text = messages(app).lower()
+            assert strategy in text and post.lower() in text
+
+
+def test_tool_setting_problems_honors_unprefixed_depth_strategy():
+    from appPlugins.ToolMilling.Milling import tool_setting_problems
+
+    base = saved_tool()['data']
+    for key in ('tools_mill_depth_strategy', 'tools_mill_advance', 'tools_mill_ramp_angle',
+                'tools_mill_depthperpass', 'tools_mill_multidepth'):
+        base.pop(key, None)
+    cases = [
+        dict(depth_strategy='spiral'),
+        dict(depth_strategy='helical', advance=0.0),
+        dict(depth_strategy='ramp', depthperpass=0.3, ramp_angle=90.0),
+        dict(depth_strategy='multi', depthperpass=0.0),
+        dict(depth_strategy='ramp', tools_mill_depthperpass=0.3, tools_mill_ramp_angle=0.0),
+    ]
+    for changes in cases:
+        data = dict(base, **changes)
+        problems = tool_setting_problems(data)
+        assert any(level == 'error' for level, _keys, _msg in problems), changes
+
+
+def test_geometry_depth_strategy_guards_output_size_and_precision(monkeypatch):
+    for depth, step, angle in [(-0.004, 0.1, 3), (-0.9, 0.3, 89)]:
+        app, job = milling_job(1, from_tcl=True, options={'cncjob_coords_decimals': 2}, data=dict(
+            tools_mill_cutz=depth, tools_mill_depth_strategy='ramp', tools_mill_depthperpass=step,
+            tools_mill_ramp_angle=angle))
+        assert job == 'fail' and 'precision' in messages(app).lower(), (depth, messages(app))
+
+    from appPlugins.ToolMilling import MillingGen
+
+    # The ramp reaches the far endpoint, so only the return traversal is needed.
+    with monkeypatch.context() as patch:
+        patch.setitem(globals(), 'PATHS', [LineString([(0, 0), (1, 0)])])
+        ramp = dict(tools_mill_cutz=-1.0, tools_mill_depth_strategy='ramp',
+                    tools_mill_depthperpass=1.0, tools_mill_ramp_angle=45.0)
+        app, job = milling_job(1, from_tcl=True, data=ramp, options=dict(tools_mill_expansion_point_limit=3))
+        assert job != 'fail', messages(app)
+        app, job = milling_job(1, from_tcl=True, data=ramp, options=dict(tools_mill_expansion_point_limit=2))
+        assert job == 'fail' and 'limit of 2' in messages(app).lower()
+
+    cases = [('helical', dict(tools_mill_advance=0.4)),
+             ('ramp', dict(tools_mill_depthperpass=0.3, tools_mill_ramp_angle=30.0))]
+    old_limit = MillingGen.EXCELLON_POINT_LIMIT
+    try:
+        MillingGen.EXCELLON_POINT_LIMIT = 5
+        for strategy, params in cases:
+            app, job = milling_job(1, from_tcl=True, data=dict(
+                tools_mill_cutz=-1.0, tools_mill_depth_strategy=strategy, **params))
+            assert job == 'fail' and 'limit' in messages(app).lower()
+        # a shallow cut clamps Advance like the generator: 9 points per ring (not 7 unclamped)
+        MillingGen.EXCELLON_POINT_LIMIT = 8
+        app, job = milling_job(1, from_tcl=True, data=dict(
+            tools_mill_cutz=-0.1, tools_mill_depth_strategy='helical', tools_mill_advance=0.4))
+        assert job == 'fail' and 'limit' in messages(app).lower()
+    finally:
+        MillingGen.EXCELLON_POINT_LIMIT = old_limit
+    for strategy, params in cases:
+        app, job = milling_job(1, from_tcl=True, options={'cncjob_coords_decimals': 0}, data=dict(
+            tools_mill_cutz=-1.0, tools_mill_depth_strategy=strategy, **params))
+        assert job == 'fail'
+        assert 'precision' in messages(app).lower() or 'orbit' in messages(app).lower()
+
+
+def test_geometry_and_excellon_depth_settings_do_not_leak_into_each_other():
+    stale_excellon = dict(tools_mill_excellon_helical=True, tools_mill_milling_method='helical',
+                          tools_mill_milling_advance=0.05, tools_mill_keep_direction=True,
+                          tools_mill_multidepth=True, tools_mill_depthperpass=0.5)
+    for explicit, levels in (('single', [-1.0]), (None, [-1.0, -0.5])):
+        data = dict(tools_mill_cutz=-1.0, **stale_excellon)
+        if explicit is not None:
+            data['tools_mill_depth_strategy'] = explicit
+        app, job = milling_job(1, from_tcl=True, data=data,
+                               drop=('tools_mill_depth_strategy',) if explicit is None else ())
+        assert job != 'fail', messages(app)
+        z_values = sorted({float(z) for z in re.findall(r'Z(-?[0-9.]+)', job.tools[1]['gcode'])
+                           if float(z) < 0})
+        assert z_values == levels
+
+    stale = dict(tools_mill_depth_strategy='ramp', tools_mill_advance='bad', tools_mill_ramp_angle=999.0,
+                 tools_mill_depthperpass=0.2, tools_mill_multidepth=True)
+    for method, extra in (('pocket', {}), ('contour', {}), ('helical', dict(tools_mill_milling_advance=0.4))):
+        app, __, jobs, result = excellon_paint(
+            sizes=(2.0,), options=dict(tools_mill_depth_strategy='ramp'),
+            settings=dict(stale, tools_mill_milling_method=method, **extra))
+        assert result is None and len(jobs) == 1, messages(app)
+        assert jobs[0].tools[1]['gcode'] and 'Z-1.0000' in jobs[0].tools[1]['gcode']
+        assert 'tools_mill_depth_strategy' not in jobs[0].tools[1]['data']
+        assert 'tools_mill_advance' not in jobs[0].tools[1]['data']
+        assert 'tools_mill_ramp_angle' not in jobs[0].tools[1]['data']
+
+
+def test_complete_milling_tool_data_migrates_legacy_depth_strategy():
+    milling, _jobs = milling_harness(flatcam_8_994_cutout_tool())
+    cases = [
+        ({'multidepth': True}, 'multi'),
+        ({'multidepth': False}, 'single'),
+        ({'tools_mill_multidepth': True}, 'multi'),
+        ({'tools_mill_multidepth': False}, 'single'),
+        ({'multidepth': True, 'depth_strategy': 'ramp'}, 'ramp'),
+        ({'tools_mill_multidepth': True, 'tools_mill_depth_strategy': 'helical'}, 'helical'),
+    ]
+    tools = {uid: {'data': deepcopy(legacy), 'tooldia': 1.0, 'solid_geometry': []}
+             for uid, (legacy, _) in enumerate(cases, 1)}
+
+    milling._complete_milling_tool_data(tools, tool_pp_used=False)
+
+    for uid, (legacy, expected) in enumerate(cases, 1):
+        data = tools[uid]['data']
+        assert data['tools_mill_depth_strategy'] == expected
+        assert data['tools_mill_advance'] == 0.5
+        assert data['tools_mill_ramp_angle'] == 3.0
+        for key, value in legacy.items():
+            assert data[key] == value
+
+
+def test_excellon_tool_data_excludes_geometry_depth_settings():
+    milling, _jobs = milling_harness(flatcam_8_994_cutout_tool())
+    tool = {'data': {'tools_mill_milling_method': 'helical', 'tools_mill_milling_advance': 0.4,
+                     'tools_mill_depth_strategy': 'ramp', 'tools_mill_advance': 0.5,
+                     'tools_mill_ramp_angle': 15.0},
+            'tooldia': 1.0, 'solid_geometry': []}
+
+    milling._complete_milling_tool_data({1: tool}, tool_pp_used=False, excellon=True)
+
+    assert 'tools_mill_depth_strategy' not in tool['data']
+    assert 'tools_mill_advance' not in tool['data']
+    assert 'tools_mill_ramp_angle' not in tool['data']
+    assert tool['data']['tools_mill_milling_method'] == 'helical'
+    assert tool['data']['tools_mill_milling_advance'] == 0.4
+
+
+def test_cncjob_mill_excellon_persists_and_infers_existing_helical_jobs():
+    import json
+    from camlib import dict2obj, to_dict
+
+    app, __, jobs, result = excellon_paint(
+        sizes=(2.0,), settings={'tools_mill_milling_method': 'helical',
+                                'tools_mill_milling_advance': 0.5})
+    assert result is None and len(jobs) == 1, messages(app)
+    job = jobs[0]
+    assert job.mill_excellon is True
+    saved = json.loads(json.dumps(job.to_dict(), default=to_dict), object_hook=dict2obj)
+    assert saved['mill_excellon'] is True
+
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        reloaded = CNCJobObject('reloaded', app)
+    reloaded.from_dict(saved)
+    assert reloaded.mill_excellon is True
+    assert reloaded._mill_depth_strategy(next(iter(reloaded.tools.values()))['data']) == 'excellon_helical'
+
+    old = json.loads(json.dumps(job.to_dict(), default=to_dict), object_hook=dict2obj)
+    old.pop('mill_excellon', None)
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        old_job = CNCJobObject('old', app)
+    old_job.from_dict(old)
+    assert old_job.mill_excellon is True
+    assert old_job._mill_depth_strategy(next(iter(old_job.tools.values()))['data']) == 'excellon_helical'
+
+    app2, geo_job = milling_job(1, from_tcl=True, data=dict(
+        tools_mill_cutz=-1.0, tools_mill_depth_strategy='helical', tools_mill_advance=0.4))
+    assert geo_job != 'fail', messages(app2)
+    assert geo_job.mill_excellon is False
+    geo_saved = json.loads(json.dumps(geo_job.to_dict(), default=to_dict), object_hook=dict2obj)
+    assert geo_saved['mill_excellon'] is False
+    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+        geo_reloaded = CNCJobObject('geo_reloaded', app2)
+    geo_reloaded.from_dict(geo_saved)
+    assert geo_reloaded.mill_excellon is False
+    assert geo_reloaded._mill_depth_strategy(
+        next(iter(geo_reloaded.tools.values()))['data']) == 'helical'
 
 
 def test_excellon_helical_no_orbit_or_invalid_depth():
@@ -2129,7 +2536,7 @@ def milling_harness(tool, **options):
         return job
 
     milling = MillingHarness_milling_old_tool_data(app=app, target_obj=source, sel_tools=tools, units='MM', decimals=4, circle_steps=16,
-                             new_object=new_object)
+                             new_object=new_object, _atc_display_on=False)
     return milling, jobs
 
 def make_cnc_job(tool, **options):
@@ -2179,6 +2586,8 @@ def load_plugin_target(milling):
     milling.ui.target_radio = FormField('geo')
     milling.ui.tools_table_mill_geo = FCTable()
     milling.ui.tools_table_mill_geo.setColumnCount(5)
+    milling.ui.tools_table_mill_exc = FCTable()
+    milling.ui.tools_table_mill_exc.setColumnCount(5)
     milling.ui.param_frame = QtWidgets.QFrame()
     milling.ui.plot_cb = QtWidgets.QCheckBox()
     milling.ui.generate_cnc_button = QtWidgets.QPushButton()
@@ -2446,11 +2855,14 @@ def plugin(objects, **options):
         "tools_mill_offset_type": ui.offset_type_combo, "tools_mill_offset_value": ui.offset_entry,
         "tools_mill_tool_shape": ui.tool_shape_combo, "tools_mill_job_type": ui.job_type_combo,
         "tools_mill_cutz": ui.cutz_entry, "tools_mill_multidepth": ui.mpass_cb,
-        "tools_mill_depthperpass": ui.maxdepth_entry, "tools_mill_travelz": ui.travelz_entry,
+        "tools_mill_depth_strategy": ui.depth_strategy_combo,
+        "tools_mill_depthperpass": ui.maxdepth_entry, "tools_mill_advance": ui.geo_advance_entry,
+        "tools_mill_ramp_angle": ui.ramp_angle_entry, "tools_mill_travelz": ui.travelz_entry,
         "tools_mill_feedrate": ui.xyfeedrate_entry, "tools_mill_feedrate_z": ui.feedrate_z_entry,
         "tools_mill_feedrate_rapid": ui.feedrate_rapid_entry, "tools_mill_spindlespeed": ui.spindlespeed_entry,
         "tools_mill_milling_overlap": ui.overlap_entry, "tools_mill_milling_method": ui.cut_method_combo,
         "tools_mill_milling_advance": ui.advance_entry,
+        "atc_tool_number": ui.atc_tool_entry,
     }
     milling.general_form_fields = {
         "tools_mill_toolchange": ui.toolchange_cb, "tools_mill_toolchangez": ui.toolchangez_entry,
@@ -2565,8 +2977,14 @@ def test_atc_number_belongs_to_one_tool_row():
     from unittest.mock import MagicMock
     milling, obj = tools_milling(2)
     milling.app.inform = MagicMock()     # the spinner's limit message uses the overloaded inform[str, bool] signal
-    milling.form_fields['atc_tool_number'] = milling.ui.atc_tool_entry
+    # a numbered candidate is a duplicate only of the same number, and only with ATC on
+    candidate = {'tooldia': 1.0, 'data': saved_tool(atc_tool_number=6)['data'], 'solid_geometry': []}
+    assert milling._accept_candidate(candidate) is False
+    milling.app.options['cncjob_atc'] = True
+    milling._update_atc_visibility()
+    assert milling._accept_candidate(candidate) is True
     obj.tools[1]['data']['atc_tool_number'] = 6
+    assert milling._accept_candidate(candidate) is False
     click_row(milling, 0)
     assert milling.ui.atc_tool_entry.get_value() == 6
     # a tool without a number shows 0, not the number of the row shown before; showing it changes no tool
@@ -2582,6 +3000,89 @@ def test_atc_number_belongs_to_one_tool_row():
     milling.on_tool_edit(item)
     assert obj.tools[1]['tooldia'] == 1.5
     assert obj.tools[1]['data']['atc_tool_number'] == 0
+
+def test_atc_display_shows_the_tool_number_and_follows_toggle_and_target():
+    from unittest.mock import MagicMock
+    # sparse UIDs behind the rows: the field and the ATC number follow the tool behind the row; the heading shows
+    # the displayed number unless a pocket is assigned
+    sparse = make_object('S')
+    sparse.tools = {5: saved_tool(atc_tool_number=5), 9: saved_tool(tools_mill_tooldia=2.0)}
+    sparse.tools[9]['tooldia'] = 2.0
+    milling = plugin({'S': sparse, 'G': make_object('G', atc_tool_number=9),
+                      'E': make_object('E', atc_tool_number=5, atc_mill_tool_number=7)}, cncjob_atc=True)
+    milling.app.inform = MagicMock()
+    select(milling, 'S')
+    click_row(milling, 0)
+    assert milling.ui.atc_tool_entry.get_value() == 5
+    assert 'Tool 5 [ATC]' in milling.ui.tool_data_label.text()
+    # editing the number updates the tool and the heading at once
+    milling.ui.atc_tool_entry.set_value(7)
+    milling.ui.atc_tool_entry.returnPressed.emit()
+    assert sparse.tools[5]['data']['atc_tool_number'] == 7
+    assert 'Tool 7 [ATC]' in milling.ui.tool_data_label.text()
+    click_row(milling, 1)
+    assert milling.ui.atc_tool_entry.get_value() == 0
+    assert 'Tool 2 [Auto]' in milling.ui.tool_data_label.text()
+    assert milling.ui.tools_table_mill_geo.item(1, 0).toolTip() == '2 [Auto]'
+    assert [milling.ui.tools_table_mill_geo.item(row, 0).text() for row in (0, 1)] == ['1', '2']
+    # ATC off shows the displayed number, keeps the selection and writes no hidden field on clicks
+    milling.app.options['cncjob_atc'] = False
+    milling._update_atc_visibility()
+    assert milling.ui.atc_tool_entry.isHidden()
+    heading = milling.ui.tool_data_label.text()
+    assert 'Tool 2' in heading and '[ATC]' not in heading and '[Auto]' not in heading
+    assert milling.ui.tools_table_mill_geo.horizontalHeaderItem(0).text() == '#'
+    click_row(milling, 0)
+    assert milling.ui.atc_tool_entry.get_value() == 0
+    assert 'Tool 1' in milling.ui.tool_data_label.text()
+    # loading another target with ATC off shows its displayed number too
+    select(milling, 'G')
+    heading = milling.ui.tool_data_label.text()
+    assert 'Tool 1' in heading and '[ATC]' not in heading and '[Auto]' not in heading
+    select(milling, 'S')
+    click_row(milling, 0)
+    # enabling ATC live shows the number of the tool loaded while it was off
+    milling.app.options['cncjob_atc'] = True
+    milling._update_atc_visibility()
+    assert not milling.ui.atc_tool_entry.isHidden()
+    assert milling.ui.atc_tool_entry.get_value() == 7
+    assert 'Tool 7 [ATC]' in milling.ui.tool_data_label.text()
+    assert milling.ui.tools_table_mill_geo.horizontalHeaderItem(0).text() == '# [ATC]'
+    # multiple and no selection keep their headings
+    table = milling.ui.tools_table_mill_geo
+    select_table_rows(table, [0, 1])
+    milling.update_ui()
+    assert 'Multiple Tools' in milling.ui.tool_data_label.text()
+    table.clearSelection()
+    milling.update_ui()
+    assert 'No Tool Selected' in milling.ui.tool_data_label.text()
+    # the first select of a target with ATC on already shows its number; an Excellon target shows its milling bit
+    select(milling, 'G')
+    assert milling.ui.atc_tool_entry.get_value() == 9
+    assert 'Tool 9 [ATC]' in milling.ui.tool_data_label.text()
+    switch_target(milling, 'exc', 'E')
+    exc_table = milling.ui.tools_table_mill_exc
+    assert exc_table.horizontalHeaderItem(0).text() == '# [ATC]'
+    assert exc_table.item(0, 0).text() == '1' and exc_table.item(1, 0).text() == '' == exc_table.item(2, 0).text()
+    select_table_rows(exc_table, [0])
+    milling.update_ui()
+    assert milling.ui.atc_tool_entry.get_value() == 7
+    assert 'Tool 7 [ATC]' in milling.ui.tool_data_label.text()
+    # live disable and enable also restore and paint the Excellon table and heading
+    milling.app.options['cncjob_atc'] = False
+    milling._update_atc_visibility()
+    assert milling.ui.atc_tool_entry.isHidden()
+    heading = milling.ui.tool_data_label.text()
+    assert 'Tool 1' in heading and '[ATC]' not in heading and '[Auto]' not in heading
+    assert exc_table.horizontalHeaderItem(0).text() == '#'
+    milling.app.options['cncjob_atc'] = True
+    milling._update_atc_visibility()
+    assert not milling.ui.atc_tool_entry.isHidden()
+    assert milling.ui.atc_tool_entry.get_value() == 7
+    assert 'Tool 7 [ATC]' in milling.ui.tool_data_label.text()
+    assert exc_table.horizontalHeaderItem(0).text() == '# [ATC]'
+    switch_target(milling, 'geo', 'G')
+    assert milling.ui.atc_tool_entry.get_value() == 9
 
 def test_v_tip_edit_recomputes_the_cut_z_of_all_selected_v_tools():
     milling, obj = tools_milling(3)
@@ -2611,7 +3112,8 @@ def told(milling, level):
 
 @pytest.mark.parametrize('changes, text', [
     (dict(tools_mill_tooldia=0.0), 'diameter must be above zero'),
-    (dict(tools_mill_multidepth=True, tools_mill_depthperpass=0.0), 'Depth per Pass must be above zero'),
+    (dict(tools_mill_depth_strategy='multi', tools_mill_multidepth=True,
+          tools_mill_depthperpass=0.0), 'Depth per Pass must be above zero'),
 ])
 def test_a_tool_that_cannot_make_a_job_blocks_the_job(changes, text):
     objects = {'A': make_object('A', **changes)}
@@ -2672,10 +3174,10 @@ def test_geometry_milling_validation_keeps_its_unconditional_checks():
     assert ('warning', ('tools_mill_milling_overlap',)) in problems
     assert not any(level == 'error' for level, __ in problems)
 
-    data = saved_tool(tools_mill_milling_method='helical', tools_mill_multidepth=True,
-                      tools_mill_depthperpass=0)['data']
+    data = saved_tool(tools_mill_milling_method='helical', tools_mill_depth_strategy='multi',
+                      tools_mill_multidepth=True, tools_mill_depthperpass=0)['data']
     problems = [(level, keys) for level, keys, __ in tool_setting_problems(data)]
-    assert ('error', ('tools_mill_depthperpass', 'tools_mill_multidepth')) in problems
+    assert ('error', ('tools_mill_depthperpass', 'tools_mill_depth_strategy')) in problems
 
 
 @pytest.mark.parametrize('settings', [
@@ -2728,11 +3230,12 @@ def tools_table(uids, totals=False):
 
 def harness(target, geo_table, exc_table, tool_uids):
     events, calls = [], []
-    milling = MillingHarness_milling_apply_param_to_all()
+    milling = MillingHarness_milling_apply_param_to_all(_atc_display_on=False)
     milling.app = SimpleNamespace(log=SimpleNamespace(debug=lambda *_: None),
                                   inform=SimpleNamespace(emit=events.append))
     milling.ui = SimpleNamespace(target_radio=SimpleNamespace(get_value=lambda: target),
-                                 tools_table_mill_geo=geo_table, tools_table_mill_exc=exc_table)
+                                 tools_table_mill_geo=geo_table, tools_table_mill_exc=exc_table,
+                                 tool_data_label=QtWidgets.QLabel())
     milling.target_obj = SimpleNamespace(tools={uid: {'data': {'tools_mill_feedrate': 100.0 * uid}}
                                                 for uid in tool_uids})
     milling.ui_disconnect = lambda: calls.append('disconnect')
@@ -2963,13 +3466,16 @@ def test_toolchange_checkbox_follows_more_than_one_tool():
 # ==============================================================================================================
 
 CUT_METHOD_WIDGETS = ('cut_method_label', 'cut_method_combo', 'ovlabel', 'overlap_entry',
-                      'mpass_cb', 'maxdepth_entry', 'advance_label', 'advance_entry', 'cut_method_frame')
+                      'mpass_cb', 'maxdepth_entry', 'advance_label', 'advance_entry', 'cut_method_frame',
+                      'depth_strategy_label', 'depth_strategy_combo', 'maxdepth_label',
+                      'geo_advance_label', 'geo_advance_entry', 'ramp_angle_label', 'ramp_angle_entry')
 
 METHOD_VISIBLE = {'cut_method_label', 'cut_method_combo', 'cut_method_frame'}
 CONTOUR_VISIBLE = METHOD_VISIBLE | {'mpass_cb', 'maxdepth_entry'}
 POCKET_VISIBLE = CONTOUR_VISIBLE | {'ovlabel', 'overlap_entry'}
 HELICAL_VISIBLE = METHOD_VISIBLE | {'advance_label', 'advance_entry'}
-GEO_MULTIDEPTH_VISIBLE = {'mpass_cb', 'maxdepth_entry', 'cut_method_frame'}
+GEO_STRATEGY_VISIBLE = {'depth_strategy_label', 'depth_strategy_combo', 'cut_method_frame'}
+GEO_SINGLE_VISIBLE = GEO_STRATEGY_VISIBLE
 
 def cut_method_shown(milling):
     return {name for name in CUT_METHOD_WIDGETS if not getattr(milling.ui, name).isHidden()}
@@ -3000,7 +3506,7 @@ def select_table_rows(table, rows):
     ('exc', True, 'pocket', POCKET_VISIBLE),
     ('exc', True, 'helical', HELICAL_VISIBLE),
     ('geo', False, 'pocket', set()),
-    ('geo', True, 'pocket', GEO_MULTIDEPTH_VISIBLE),
+    ('geo', True, 'pocket', GEO_SINGLE_VISIBLE),
 ])
 def test_cut_method_visibility_matrix(target, advanced, method, expected):
     exc = make_object('E', tools_mill_milling_method=method)
@@ -3069,7 +3575,7 @@ def test_switching_target_keeps_the_excellon_method_and_hides_it_for_geometry():
 
     switch_target(milling, 'geo', 'G')
     set_level(milling, True)
-    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+    assert cut_method_shown(milling) == GEO_SINGLE_VISIBLE
     assert ui.overlap_entry.get_value() == 10.0
 
     switch_target(milling, 'exc', 'E')
@@ -3127,7 +3633,7 @@ def test_laser_preprocessor_still_hides_multi_depth():
     select(milling, 'G')
     set_level(milling, True)
     ui = milling.ui
-    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+    assert cut_method_shown(milling) == GEO_SINGLE_VISIBLE
 
     ui.pp_geo_name_cb.set_value('GRBL_laser')
     milling.on_pp_changed()
@@ -3135,7 +3641,17 @@ def test_laser_preprocessor_still_hides_multi_depth():
 
     ui.pp_geo_name_cb.set_value('default')
     milling.on_pp_changed()
-    assert cut_method_shown(milling) == GEO_MULTIDEPTH_VISIBLE
+    assert cut_method_shown(milling) == GEO_SINGLE_VISIBLE
+
+def test_legacy_multi_depth_zero_step_completes_to_one_pass():
+    app, job = milling_job(1, from_tcl=True, drop=('tools_mill_depth_strategy',), data=dict(
+        tools_mill_cutz=-1.0, tools_mill_multidepth=True, tools_mill_depthperpass=0.0))
+    assert job != 'fail', messages(app)
+    z_values = sorted({float(z) for z in re.findall(r'Z(-?[0-9.]+)', job.tools[1]['gcode']) if float(z) < 0})
+    assert z_values == [-1.0]
+    # the completed legacy record keeps its checkbox and gains no explicit strategy
+    assert job.tools[1]['data']['tools_mill_multidepth'] is True
+    assert 'tools_mill_depth_strategy' not in job.tools[1]['data']
 
 
 @pytest.mark.parametrize('levelling, exclusions', [(True, False), (False, True)])

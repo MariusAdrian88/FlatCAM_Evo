@@ -139,7 +139,10 @@ class ISEL_ICP_CNC(PreProc):
         toolC_formatted = '%.*f' % (p.decimals, p.toolC)
 
         gcode = 'SPINDLE OFF\n'
-        if toolchangexy is not None:
+        if p.get('atc_external_xy') is True:
+            # external ATC XY: the machine positions XY itself, but Z still retracts before GETTOOL
+            gcode += 'FASTABS Z' + str(self.um(p, z_toolchange)) + '\n'
+        elif toolchangexy is not None:
             gcode += 'FASTABS Z' + str(self.um(p, z_toolchange)) + '\n'
             gcode += 'FASTABS X' + str(self.um(p, toolchangexy[0])) + ' Y' + str(self.um(p, toolchangexy[1])) + '\n'
         gcode += "GETTOOL {tool}\n; Changed to Tool Dia = {toolC}".format(tool=int(p.tool), toolC=toolC_formatted)

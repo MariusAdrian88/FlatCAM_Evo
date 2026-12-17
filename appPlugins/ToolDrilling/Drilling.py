@@ -8,7 +8,7 @@
 from PyQt6 import QtWidgets, QtCore, QtGui
 from appTool import AppTool
 from camlib import app_option, atc_job_refused
-from appCommon.atc import excellon_mill_cutter, same_cutter
+from appCommon.atc import excellon_mill_cutter, same_cutter, external_atc_xy
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCComboBox, FCCheckBox, \
     FCComboBox2, RadioSet, FCDoubleSpinner, FCSpinner, NumericalEvalTupleEntry, NumericalEvalEntry, FCTable, \
     OptionalInputSection, OptionalHideInputSection
@@ -20,6 +20,7 @@ from appCommon.Common import ExclusionAreas
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, profile_facts, \
     resolve_job_facts
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
+from appGUI.ATC import atc_tool_label, set_atc_column
 from appPlugins.ToolDrilling import DrillingGen
 from appPlugins.ToolDrilling.DrillingUI import DrillingUI
 
@@ -650,11 +651,65 @@ class ToolDrilling(Geometry, AppTool):
             return self.default_data[key]
         return app_option(self.app, key)
 
+    def _atc_enabled(self):
+        return app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+
+    def _tool_atc_number(self, tooluid, tool_data=None):
+        # the drilling ATC number of a tool (never the milling bit number)
+        if tool_data is None:
+            tools = self.excellon_tools or {}
+            tool = tools.get(tooluid)
+            if tool is None:
+                tool = tools.get(str(tooluid), {})
+            tool_data = tool.get('data') if isinstance(tool, dict) else None
+        return tool_data.get('atc_tool_number', 0) if isinstance(tool_data, dict) else 0
+
+    def _single_tool_label(self, tooluid, tool_data=None):
+        if self._atc_enabled():
+            return '%s %s' % (_("Tool"), atc_tool_label(tooluid, self._tool_atc_number(tooluid, tool_data)))
+        return '%s %d' % (_("Tool"), tooluid)
+
+    def _refresh_atc_display(self):
+        """Live ATC numbers in the '#' column, in the order of the visible rows (the last 2 rows are totals)."""
+        table = self.ui.tools_table
+        enabled = self._atc_enabled()
+        numbers = []
+        if enabled:
+            for row in range(max(table.rowCount() - 2, 0)):
+                item = table.item(row, 3)
+                number = None
+                if item is not None:
+                    try:
+                        number = self._tool_atc_number(int(item.text()))
+                    except (TypeError, ValueError):
+                        number = None
+                numbers.append(number)
+        set_atc_column(table, enabled, numbers, column=0)
+
+    def _refresh_selected_tool_label(self):
+        """The Parameters-for label of the current selection, with the ATC number when ATC is on."""
+        sel_rows = self._selected_tool_rows()
+        if len(sel_rows) == 1:
+            item = self.ui.tools_table.item(sel_rows[0], 3)
+            if item is None:
+                return
+            try:
+                tooluid = int(item.text())
+            except (TypeError, ValueError):
+                return
+            self.ui.tool_data_label.setText(
+                "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), self._single_tool_label(tooluid)))
+        elif len(sel_rows) > 1:
+            self.ui.tool_data_label.setText(
+                "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools")))
+
     def _update_atc_visibility(self):
         """The ATC Tool field is shown only when the ATC option of the application is on; the data is not changed."""
-        atc = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+        atc = self._atc_enabled()
         self.ui.atc_tool_label.setVisible(atc)
         self.ui.atc_tool_entry.setVisible(atc)
+        self._refresh_atc_display()
+        self._refresh_selected_tool_label()
 
     @staticmethod
     def _set_field(widget, value):
@@ -1202,20 +1257,25 @@ class ToolDrilling(Geometry, AppTool):
         self.ui_connect()
 
         # set the text on tool_data_label after loading the object
-        sel_rows = set()
-        sel_items = self.ui.tools_table.selectedItems()
-        for it in sel_items:
-            sel_rows.add(it.row())
+        self._refresh_atc_display()
+        sel_rows = self._selected_tool_rows()
         if len(sel_rows) > 1:
             self.ui.tool_data_label.setText(
                 "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools"))
             )
         elif len(sel_rows) == 1:
             # update the QLabel that shows for which Tool we have the parameters in the UI form
-            toolnr = int(self.ui.tools_table.item(list(sel_rows)[0], 0).text())
-            self.ui.tool_data_label.setText(
-                "<b>%s: <font color='#0000FF'>%s %d</font></b>" % (_('Parameters for'), _("Tool"), toolnr)
-            )
+            item = self.ui.tools_table.item(sel_rows[0], 3)
+            if item is not None:
+                try:
+                    toolnr = int(item.text())
+                except (TypeError, ValueError):
+                    toolnr = None
+                if toolnr is not None:
+                    self.ui.tool_data_label.setText(
+                        "<b>%s: <font color='#0000FF'>%s</font></b>" % (
+                            _('Parameters for'), self._single_tool_label(toolnr))
+                    )
 
     def on_object_changed(self):
         self.app.log.debug("ToolDrilling.on_object_changed()")
@@ -1721,7 +1781,8 @@ class ToolDrilling(Geometry, AppTool):
             if len(sel_rows) == 1:
                 # update the QLabel that shows for which Tool we have the parameters in the UI form
                 self.ui.tool_data_label.setText(
-                    "<b>%s: <font color='#0000FF'>%s %d</font></b>" % (_('Parameters for'), _("Tool"), tooluid)
+                    "<b>%s: <font color='#0000FF'>%s</font></b>" % (
+                        _('Parameters for'), self._single_tool_label(tooluid, tool_data))
                 )
             else:
                 self.ui.tool_data_label.setText(
@@ -1841,6 +1902,10 @@ class ToolDrilling(Geometry, AppTool):
                     tool.setdefault('data', {})[option_changed] = new_option_value
         finally:
             self.ui_connect()
+
+        if option_changed == 'atc_tool_number':
+            self._refresh_atc_display()
+            self._refresh_selected_tool_label()
 
     def get_selected_tools_table_items(self):
         """
@@ -2513,8 +2578,13 @@ class ToolDrilling(Geometry, AppTool):
 
             # first drill point
             # I can read the toolchange x,y point from any tool since it is the same for all, so I read it
-            # from the first tool that is available
-            cnc_job_obj.xy_toolchange = gen_tools[gen_ids[0]]['data'].get("tools_drill_toolchangexy")
+            # from the first tool that is available; with external ATC XY and a toolchange the machine positions
+            # XY itself at the change, so the job starts as if no toolchange XY were set (the tool data is not
+            # changed); without a toolchange the external choice changes nothing (order, first drill point)
+            if has_toolchange and external_atc_xy(self.app, pp_name):
+                cnc_job_obj.xy_toolchange = None
+            else:
+                cnc_job_obj.xy_toolchange = gen_tools[gen_ids[0]]['data'].get("tools_drill_toolchangexy")
 
             x_tc, y_tc = [0, 0]
             if cnc_job_obj.xy_toolchange not in (None, ''):

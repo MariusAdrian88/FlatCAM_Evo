@@ -271,6 +271,7 @@ class GeometryObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Geometry):
             "tools_mill_dwell": True,
             "tools_mill_dwelltime": 1000,
             "tools_mill_multidepth": False,
+            "tools_mill_depth_strategy": 'single',
             "tools_mill_depthperpass": 0.002,
             "tools_mill_extracut": False,
             "tools_mill_extracut_length": 0.1,

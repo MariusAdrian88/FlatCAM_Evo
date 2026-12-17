@@ -28,10 +28,11 @@ import builtins
 
 from appDatabase import load_tools_database, tools_database_error_message
 from camlib import Geometry, app_option, atc_job_refused, grace, deepcopy_keep_geometry, object_circle_steps
-from appCommon.atc import cutter, excellon_mill_cutter
+from appCommon.atc import cutter, excellon_mill_cutter, external_atc_xy
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
+from appGUI.ATC import set_atc_column, atc_tool_label
 from appPlugins.ToolMilling.MillingUI import MillingUI, is_laser_preprocessor
 from appPlugins.ToolMilling import MillingGen
 from appCommon.machine_profile.facts import active_profile_of, job_provenance, permanent_areas, resolve_job_facts
@@ -53,6 +54,9 @@ LEGACY_MILL_DATA_KEYS = {
     'tools_mill_vtipdia': ('vtipdia',),
     'tools_mill_vtipangle': ('vtipangle',),
     'tools_mill_multidepth': ('multidepth',),
+    'tools_mill_depth_strategy': ('depth_strategy',),
+    'tools_mill_advance': ('advance',),
+    'tools_mill_ramp_angle': ('ramp_angle',),
     'tools_mill_depthperpass': ('depthperpass',),
     'tools_mill_travelz': ('travelz',),
     'tools_mill_toolchange': ('toolchange',),
@@ -86,6 +90,9 @@ LEGACY_MILL_DATA_KEYS = {
     'tools_mill_optimization_type': ('optimization_type',),
     'tools_mill_search_time': ('search_time',),
 }
+
+# Geometry depth settings that never belong to an Excellon milling record.
+GEOMETRY_DEPTH_KEYS = ('tools_mill_depth_strategy', 'tools_mill_advance', 'tools_mill_ramp_angle')
 
 # The older value of these settings in the tool data can be the text of a combo box: the development builds of
 # 21-28.10.2020 (0b94eef84 to eb7de1173, before the FlatCAM 8.994 release) saved the polish method as 'Standard', 'Seed'
@@ -149,6 +156,10 @@ def legacy_mill_value(tool, key):
                 if value is None:
                     return False, None
             return True, value
+    if key == 'tools_mill_depth_strategy':
+        for old_key in ('tools_mill_multidepth', 'multidepth'):
+            if old_key in data:
+                return True, 'multi' if data[old_key] else 'single'
     if key in LEGACY_MILL_TOOL_KEYS:
         old_key, values = LEGACY_MILL_TOOL_KEYS[key]
         if old_key in tool:
@@ -266,11 +277,51 @@ def tool_setting_problems(data, generation=False, excellon=False):
             if overlap is not None and overlap >= 100 and (key != 'tools_mill_polish_overlap' or
                                                            data.get('tools_mill_job_type') == 3):
                 problems.append(('warning', (key,), _("The overlap must be less than 100%: the tool passes do not advance.")))
-        if data.get('tools_mill_multidepth'):
+        # the Geometry depth strategy: an explicit one (also under its unprefixed legacy key), else the
+        # legacy Multi-Depth checkbox
+        explicit_strategy = data.get('tools_mill_depth_strategy') is not None \
+            or data.get('depth_strategy') is not None
+        strategy = 'single' if laser else data.get('tools_mill_depth_strategy')
+        if strategy is None:
+            strategy = data.get('depth_strategy')
+        if strategy is None:
+            multidepth = data.get('tools_mill_multidepth')
+            if multidepth is None:
+                multidepth = data.get('multidepth')
+            strategy = 'multi' if multidepth else 'single'
+        if strategy not in ('single', 'multi', 'helical', 'ramp'):
+            problems.append(('error', ('tools_mill_depth_strategy',),
+                             _("Unknown depth strategy '%s': use Single Pass, Multi-Depth, Helical or Ramp Entry.")
+                             % str(strategy)))
+        elif strategy in ('multi', 'ramp'):
             depth = number('tools_mill_depthperpass')
-            if depth is not None and depth <= 0:
-                problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_multidepth'),
-                                 _("Depth per Pass must be above zero when Multi-Depth is on.")))
+            if 'tools_mill_depthperpass' not in data and 'depthperpass' in data:
+                depth = number('depthperpass')
+            if depth is None or not math.isfinite(depth):
+                problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_depth_strategy'),
+                                 _("Depth per Pass must be a finite value above zero when Multi-Depth is on.")
+                                 if strategy == 'multi' else
+                                 _("The ramp Depth per Pass must be a finite value above zero.")))
+            elif depth < 0 or (depth == 0 and explicit_strategy):
+                # a legacy Multi-Depth record with a zero step cuts in one pass, as it always did
+                problems.append(('error', ('tools_mill_depthperpass', 'tools_mill_depth_strategy'),
+                                 _("Depth per Pass must be above zero when Multi-Depth is on.")
+                                 if strategy == 'multi' else
+                                 _("The ramp Depth per Pass must be a finite value above zero.")))
+            if strategy == 'ramp':
+                angle = number('tools_mill_ramp_angle')
+                if 'tools_mill_ramp_angle' not in data and 'ramp_angle' in data:
+                    angle = number('ramp_angle')
+                if angle is None or not math.isfinite(angle) or not 0 < angle < 90:
+                    problems.append(('error', ('tools_mill_ramp_angle', 'tools_mill_depth_strategy'),
+                                     _("The Ramp Angle must be above zero and below 90 degrees.")))
+        elif strategy == 'helical':
+            advance = number('tools_mill_advance')
+            if 'tools_mill_advance' not in data and 'advance' in data:
+                advance = number('advance')
+            if advance is None or not math.isfinite(advance) or advance <= 0:
+                problems.append(('error', ('tools_mill_advance', 'tools_mill_depth_strategy'),
+                                 _("The helical Advance must be a finite value above zero.")))
     return problems
 
 
@@ -383,6 +434,7 @@ class ToolMilling(Geometry, AppTool):
 
         self.obj_name = ""
         self.target_obj = None
+        self._atc_display_on = False
 
         self.first_click = False
         self.cursor_pos = None
@@ -758,7 +810,10 @@ class ToolMilling(Geometry, AppTool):
 
             "tools_mill_cutz": self.ui.cutz_entry,
             "tools_mill_multidepth": self.ui.mpass_cb,
+            "tools_mill_depth_strategy": self.ui.depth_strategy_combo,
             "tools_mill_depthperpass": self.ui.maxdepth_entry,
+            "tools_mill_advance": self.ui.geo_advance_entry,
+            "tools_mill_ramp_angle": self.ui.ramp_angle_entry,
 
             "tools_mill_travelz": self.ui.travelz_entry,
             "tools_mill_feedrate": self.ui.xyfeedrate_entry,
@@ -824,7 +879,10 @@ class ToolMilling(Geometry, AppTool):
 
             "mill_cutz":    "tools_mill_cutz",
             "mill_multidepth":       "tools_mill_multidepth",
+            "mill_depth_strategy":   "tools_mill_depth_strategy",
             "mill_depthperpass":       "tools_mill_depthperpass",
+            "mill_advance":          "tools_mill_advance",
+            "mill_ramp_angle":       "tools_mill_ramp_angle",
 
             "mill_travelz": "tools_mill_travelz",
             "mill_feedratexy": "tools_mill_feedrate",
@@ -1041,9 +1099,82 @@ class ToolMilling(Geometry, AppTool):
 
     def _update_atc_visibility(self):
         """The ATC Tool field is shown only when the ATC option of the application is on; the data is not changed."""
+        if self.ui is None:
+            return
         atc = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
         self.ui.atc_tool_label.setVisible(atc)
         self.ui.atc_tool_entry.setVisible(atc)
+        self._refresh_atc_display()
+
+    def _refresh_atc_display(self):
+        """Show the ATC numbers in the tools tables and in the heading of the one selected tool.
+
+        Only the display changes: the '#' column keeps its sequential text, the selection is not touched and no
+        tool data is written. The number of a row is read through the tool UID hidden in column 3, so a sorted
+        or sparse table shows each tool's own number; the Excellon table shows the number of its milling bit
+        and its totals rows are not tool rows. With ATC off the heading shows the displayed number of the '#'
+        column; the tables are only cleared when the ATC display was showing before.
+        """
+        if self.ui is None:
+            return
+        atc = app_option(self.app, 'cncjob_atc', False) is True    # the same check as the G-code
+        was_atc = self._atc_display_on
+        self._atc_display_on = atc
+        geo_table = self.ui.tools_table_mill_geo
+        exc_table = self.ui.tools_table_mill_exc
+        exc = self.ui.target_radio.get_value() == 'exc'
+        table, totals = (exc_table, 2) if exc else (geo_table, 0)
+        tables = ((geo_table, 'atc_tool_number', 0), (exc_table, 'atc_mill_tool_number', 2))
+        rows = sorted({item.row() for item in table.selectedItems()})
+
+        uids = numbers = None
+        if atc:
+            tools = self.target_obj.tools if self.target_obj else {}
+            for tbl, atc_key, tbl_totals in tables:
+                tbl_uids, tbl_numbers = [], []
+                for row in range(max(tbl.rowCount() - tbl_totals, 0)):
+                    uid_item = tbl.item(row, 3)
+                    uid = number = None
+                    if uid_item is not None:
+                        try:
+                            uid = int(uid_item.text())
+                        except (TypeError, ValueError):
+                            uid = None
+                        record = tools.get(uid_item.text())
+                        if record is None and uid is not None:
+                            record = tools.get(uid)
+                        if record is not None:
+                            number = (record.get('data') or {}).get(atc_key)
+                    tbl_uids.append(uid)
+                    tbl_numbers.append(number)
+                set_atc_column(tbl, True, tbl_numbers)
+                if tbl is table:
+                    uids, numbers = tbl_uids, tbl_numbers
+        elif was_atc:
+            for tbl, __, __ in tables:
+                set_atc_column(tbl, False, [])
+
+        label = self.ui.tool_data_label
+        if len(rows) > 1:
+            label.setText("<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools")))
+            return
+        if len(rows) != 1 or not 0 <= rows[0] < max(table.rowCount() - totals, 0):
+            return
+        row = rows[0]
+        seq_item = table.item(row, 0)
+        sequential = seq_item.text().strip() if seq_item is not None else ''
+        if not sequential:
+            return
+        if atc:
+            if uids[row] is None:
+                return
+            # showing the number of the tool loaded while ATC was off: the field was not written while hidden
+            with QtCore.QSignalBlocker(self.ui.atc_tool_entry):
+                self.ui.atc_tool_entry.set_value(numbers[row] or 0)
+            heading = '%s %s' % (_("Tool"), atc_tool_label(sequential, numbers[row]))
+        else:
+            heading = '%s %s' % (_("Tool"), sequential)
+        label.setText("<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), heading))
 
     def _update_cut_method_visibility(self):
         """The Cut Method fields that the target, the level and the method show: the only place that decides it."""
@@ -1057,7 +1188,14 @@ class ToolMilling(Geometry, AppTool):
         advance_visible = bool(method_visible and method == 'helical')
         # the laser preprocessors hide the Multi-Depth fields, as MillingUI.on_pp_changed() does
         laser = is_laser_preprocessor(ui.pp_geo_name_cb.get_value())
-        multidepth_visible = bool(advanced and not laser and (not exc or method in ('contour', 'pocket')))
+        # Excellon keeps its Multi-Depth checkbox; Geometry has the depth strategy combo instead
+        exc_multidepth_visible = bool(advanced and not laser and exc and method in ('contour', 'pocket'))
+        strategy = ui.depth_strategy_combo.get_value()
+        geo_strategy_visible = bool(advanced and not laser and not exc)
+        geo_depth_visible = bool(geo_strategy_visible and strategy in ('multi', 'ramp'))
+        geo_advance_visible = bool(geo_strategy_visible and strategy == 'helical')
+        ramp_angle_visible = bool(geo_strategy_visible and strategy == 'ramp')
+        depthperpass_visible = bool(exc_multidepth_visible or geo_depth_visible)
 
         ui.cut_method_label.setVisible(method_visible)
         ui.cut_method_combo.setVisible(method_visible)
@@ -1065,12 +1203,24 @@ class ToolMilling(Geometry, AppTool):
         ui.overlap_entry.setVisible(overlap_visible)
         ui.advance_label.setVisible(advance_visible)
         ui.advance_entry.setVisible(advance_visible)
-        ui.mpass_cb.setVisible(multidepth_visible)
-        ui.maxdepth_entry.setVisible(multidepth_visible)
-        # the frame also holds the Multi-Depth fields of a Geometry target: hide it only when it has nothing to show
-        ui.cut_method_frame.setVisible(method_visible or multidepth_visible)
+        ui.depth_strategy_label.setVisible(geo_strategy_visible)
+        ui.depth_strategy_combo.setVisible(geo_strategy_visible)
+        ui.mpass_cb.setVisible(exc_multidepth_visible)
+        ui.maxdepth_label.setVisible(geo_depth_visible)
+        ui.maxdepth_entry.setVisible(depthperpass_visible)
+        # the Excellon checkbox drives the entry there; a Geometry strategy keeps it enabled on its own
+        ui.maxdepth_entry.setEnabled(bool(ui.mpass_cb.isChecked()) if exc else geo_depth_visible)
+        ui.geo_advance_label.setVisible(geo_advance_visible)
+        ui.geo_advance_entry.setVisible(geo_advance_visible)
+        ui.ramp_angle_label.setVisible(ramp_angle_visible)
+        ui.ramp_angle_entry.setVisible(ramp_angle_visible)
+        # the frame also holds the depth fields of a Geometry target: hide it only when it has nothing to show
+        ui.cut_method_frame.setVisible(method_visible or exc_multidepth_visible or geo_strategy_visible)
 
     def _on_cut_method_changed(self):
+        self._update_cut_method_visibility()
+
+    def _on_depth_strategy_changed(self):
         self._update_cut_method_visibility()
 
     def on_exc_rebuild_ui(self):
@@ -1360,6 +1510,7 @@ class ToolMilling(Geometry, AppTool):
             self.ui.tool_data_label.setText(
                 "<b>%s: <font color='#0000FF'>%s</font></b>" % (_('Parameters for'), _("Multiple Tools"))
             )
+        self._refresh_atc_display()
 
     def build_ui_exc(self):
         # updated units
@@ -1511,6 +1662,7 @@ class ToolMilling(Geometry, AppTool):
 
         # all the tools are selected by default
         self.ui.tools_table_mill_exc.selectAll()
+        self._refresh_atc_display()
 
     def on_target_changed(self, val):
         # handle the Plot checkbox
@@ -1596,6 +1748,7 @@ class ToolMilling(Geometry, AppTool):
 
         self.on_level_changed(self.ui.level.isChecked())
         self._sync_toolchange_with_tool_count(getattr(obj, 'tools', None))
+        self._refresh_atc_display()
 
     def on_object_changed(self):
         # print(self.app.ui.notebook.currentWidget().objectName() != 'plugin_tab')
@@ -1647,6 +1800,7 @@ class ToolMilling(Geometry, AppTool):
 
         self._sync_toolchange_with_tool_count()
         self.set_photocarve_ui()
+        self._refresh_atc_display()
 
     GENERAL_FIELDS = ('tools_mill_toolchange', 'tools_mill_toolchangez', 'tools_mill_toolchangexy',
                       'tools_mill_endxy', 'tools_mill_endz', 'tools_mill_ppname_g', 'tools_mill_area_exclusion',
@@ -1731,6 +1885,7 @@ class ToolMilling(Geometry, AppTool):
         self.ui._photocarve_locked = marked
         self.update_pp_choices()
         for name in ('offset_type_combo', 'offset_entry', 'mpass_cb', 'maxdepth_entry',
+                     'depth_strategy_combo', 'geo_advance_entry', 'ramp_angle_entry',
                      'extracut_cb', 'e_cut_entry', 'cutz_entry', 'startz_entry', 'exclusion_cb',
                      'area_shape_radio', 'strategy_radio', 'over_z_entry', 'add_area_button',
                      'job_type_combo', 'polish_margin_entry', 'polish_over_entry', 'polish_method_combo',
@@ -1858,6 +2013,8 @@ class ToolMilling(Geometry, AppTool):
 
         # the Cut Method combo shows the fields of the chosen method; it is connected before form_to_storage()
         self.ui.cut_method_combo.currentIndexChanged.connect(self._on_cut_method_changed)
+        # the Geometry depth strategy combo shows its own fields, likewise before form_to_storage()
+        self.ui.depth_strategy_combo.currentIndexChanged.connect(self._on_depth_strategy_changed)
 
         # V tool shape params changed
         self.ui.tipdia_entry.valueChanged.connect(self.on_vtip_changed)
@@ -1986,6 +2143,10 @@ class ToolMilling(Geometry, AppTool):
             self.ui.cut_method_combo.currentIndexChanged.disconnect(self._on_cut_method_changed)
         except (TypeError, ValueError, RuntimeError):
             pass
+        try:
+            self.ui.depth_strategy_combo.currentIndexChanged.disconnect(self._on_depth_strategy_changed)
+        except (TypeError, ValueError, RuntimeError):
+            pass
 
         # General Parameters
         for opt in getattr(self, 'general_form_fields', {}):
@@ -2086,6 +2247,7 @@ class ToolMilling(Geometry, AppTool):
             self.ui.param_frame.setDisabled(True)
             self.ui.generate_cnc_button.setDisabled(True)
 
+        self._update_atc_visibility()
         self.ui_connect()
 
     def on_row_selection_change(self):
@@ -2236,6 +2398,20 @@ class ToolMilling(Geometry, AppTool):
                         except Exception:
                             # it may fail for form fields found in the tools tables if there are no rows
                             pass
+        # an old Geometry storage without a strategy shows it from the legacy Multi-Depth checkbox
+        if 'tools_mill_depth_strategy' in self.form_fields and 'tools_mill_depth_strategy' not in storage \
+                and 'tools_mill_multidepth' in storage:
+            self.form_fields['tools_mill_depth_strategy'].set_value(
+                'multi' if storage['tools_mill_multidepth'] else 'single')
+        # the ATC number has no 'tools_mill_' prefix, so the loop above never shows it: a tool without one is
+        # automatic (0), not the number of the tool or target shown before. An Excellon target shows only the
+        # number of its milling bit. While ATC is off the hidden field is not written at all: enabling it later
+        # shows the current tool through _refresh_atc_display(). A storage with only the job-wide fields
+        # (general_fields_to_form) is not a tool and must not hide the number of the tool that was just shown.
+        # Showing it is not editing: its signals stay blocked while it is set.
+        if set(storage) > set(self.GENERAL_FIELDS) and app_option(self.app, 'cncjob_atc', False) is True:
+            with QtCore.QSignalBlocker(self.ui.atc_tool_entry):
+                self.ui.atc_tool_entry.set_value(storage.get(self._atc_key()) or 0)
         show_locked_fields(self)
 
     def storage_to_form(self, dict_storage):
@@ -2256,7 +2432,8 @@ class ToolMilling(Geometry, AppTool):
         self.current_row = t_table.currentRow()
 
         for storage_key in dict_storage:
-            if storage_key in self.form_fields and storage_key not in self.GENERAL_FIELDS:
+            if storage_key in self.form_fields and storage_key not in self.GENERAL_FIELDS \
+                    and storage_key != 'atc_tool_number':
 
                 try:
                     self.form_fields[storage_key].set_value(dict_storage[storage_key])
@@ -2265,11 +2442,24 @@ class ToolMilling(Geometry, AppTool):
                         "ToolMilling.storage_to_form() for key: %s with value: %s--> %s" %
                         (str(storage_key), str(dict_storage[storage_key]), str(e))
                     )
+        # a Geometry tool without a strategy shows it from the legacy Multi-Depth checkbox, not the previous tool's
+        if self.ui.target_radio.get_value() == 'geo' and 'tools_mill_depth_strategy' in self.form_fields \
+                and 'tools_mill_depth_strategy' not in dict_storage and 'tools_mill_multidepth' in dict_storage:
+            try:
+                self.form_fields['tools_mill_depth_strategy'].set_value(
+                    'multi' if dict_storage['tools_mill_multidepth'] else 'single')
+            except Exception as e:
+                self.app.log.error(
+                    "ToolMilling.storage_to_form() for key: tools_mill_depth_strategy --> %s" % str(e))
+        # the strategy (or a legacy checkbox) decides which depth fields the shown tool has
+        self._update_cut_method_visibility()
         # a tool without an ATC number is automatic (0): the field must not keep the number of the previous tool.
         # An Excellon target shows the number of its milling bit; the number of the drill belongs to Drilling.
-        atc_key = self._atc_key()
-        if atc_key != 'atc_tool_number' or 'atc_tool_number' not in dict_storage:
-            self.ui.atc_tool_entry.set_value(dict_storage.get(atc_key) or 0)
+        # While ATC is off the hidden field is not written at all: enabling it later shows the current tool
+        # through _refresh_atc_display(). Showing it is not editing: its signals stay blocked while it is set.
+        if app_option(self.app, 'cncjob_atc', False) is True:
+            with QtCore.QSignalBlocker(self.ui.atc_tool_entry):
+                self.ui.atc_tool_entry.set_value(dict_storage.get(self._atc_key()) or 0)
         show_locked_fields(self)
 
     def _atc_key(self):
@@ -2331,6 +2521,7 @@ class ToolMilling(Geometry, AppTool):
         if self.target_obj.obj_options.get('photocarve') and option_changed in {
                 'tools_mill_tooldia', 'tools_mill_tool_shape', 'tools_mill_vtipdia', 'tools_mill_vtipangle',
                 'tools_mill_offset_type', 'tools_mill_offset_value', 'tools_mill_multidepth',
+                'tools_mill_depth_strategy', 'tools_mill_advance', 'tools_mill_ramp_angle',
                 'tools_mill_depthperpass', 'tools_mill_extracut', 'tools_mill_extracut_length',
                 'tools_mill_cutz', 'tools_mill_startz', 'tools_mill_area_exclusion', 'tools_mill_job_type'}:
             return 'fail'
@@ -2359,6 +2550,12 @@ class ToolMilling(Geometry, AppTool):
                     try:
                         before = self._mill_cutter(tooluid_val, excellon)
                         tooluid_val['data'][storage_key] = new_option_value
+                        # the legacy checkbox follows the Geometry strategy (an Excellon tool keeps its own)
+                        if storage_key == 'tools_mill_depth_strategy' and not excellon:
+                            tooluid_val['data']['tools_mill_multidepth'] = new_option_value == 'multi'
+                        elif storage_key == 'tools_mill_multidepth' and not excellon:
+                            tooluid_val['data']['tools_mill_depth_strategy'] = \
+                                'multi' if new_option_value else 'single'
                         edited.append(tooluid_val['data'])
                         # another cutter (shape, V-tip, milling bit): its ATC number is automatic again. A new
                         # Cut Z keeps it: a V tool at another depth is the same cutter.
@@ -2388,6 +2585,10 @@ class ToolMilling(Geometry, AppTool):
         if option_changed == 'tools_mill_optimization_type':
             self._update_level_visibility(self.ui.level.isChecked())
 
+        # the depth fields follow the chosen Geometry strategy (the combo handler ran before the storage)
+        if option_changed == 'tools_mill_depth_strategy':
+            self._update_cut_method_visibility()
+
         # a value that is most likely a mistake is stored, and told
         told = set()
         for data in edited:
@@ -2395,6 +2596,9 @@ class ToolMilling(Geometry, AppTool):
                 if option_changed in keys and message not in told:
                     told.add(message)
                     self.app.inform.emit('[WARNING_NOTCL] %s' % message)
+
+        # an edited ATC number (or a cutter edit that reset it) shows in the table and in the heading at once
+        self._refresh_atc_display()
 
     def on_tt_change(self):
         cw = self.sender()
@@ -2587,6 +2791,7 @@ class ToolMilling(Geometry, AppTool):
 
         self.app.inform.emit('[success] %s' % _("Current Tool parameters were applied to all tools."))
         self.ui_connect()
+        self._refresh_atc_display()
 
     def on_order_changed(self, order):
         # the order only sorts the rows of the table: the tools of the object stay as they are
@@ -2603,10 +2808,13 @@ class ToolMilling(Geometry, AppTool):
         return None
 
     def _accept_candidate(self, candidate, except_uid=None):
+        # with ATC on the ATC number distinguishes otherwise identical tools (a missing number is automatic);
+        # with ATC off it is ignored, as before
+        atc = app_option(self.app, 'cncjob_atc', False) is True
         for uid, record in self.target_obj.tools.items():
             if uid != except_uid and same_tool_diameter(
                     record['tooldia'], candidate['tooldia'], units=getattr(self.app, 'app_units', 'MM'),
-                    decimals=self.decimals) and same_tool_properties(record, candidate):
+                    decimals=self.decimals) and same_tool_properties(record, candidate, atc=atc):
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled. Tool already in Tool Table."))
                 return False
         return True
@@ -2940,6 +3148,7 @@ class ToolMilling(Geometry, AppTool):
         self.ui_connect()
         self.build_ui_sig.emit()
         self.target_obj.build_ui()
+        self._refresh_atc_display()
 
     def on_tool_copy(self, all_tools=None):
         if self.target_obj and self.target_obj.obj_options.get('photocarve'):
@@ -3152,9 +3361,13 @@ class ToolMilling(Geometry, AppTool):
         else:
             # the caller's records stay as they are: only their data is completed below
             source_tools = {uid: dict(tool, data=dict(tool['data'])) for uid, tool in source_tools.items()}
+        # a Geometry depth strategy never belongs to an Excellon milling record
+        for tool in source_tools.values():
+            for key in GEOMETRY_DEPTH_KEYS:
+                tool['data'].pop(key, None)
         # the cut method of a new tool (no Overlap in the record) is the application option, an old record is Pocket;
         # resolved here so that the paths and the job use the same method
-        self._complete_milling_tool_data(source_tools, tool_pp_used=from_tcl)
+        self._complete_milling_tool_data(source_tools, tool_pp_used=from_tcl, excellon=True)
         new_obj = self._prepare_excellon_paint_object()
         seg_x = app_option(self.app, 'geometry_seg_x')
         seg_y = app_option(self.app, 'geometry_seg_y')
@@ -3468,16 +3681,24 @@ class ToolMilling(Geometry, AppTool):
         self._complete_milling_tool_data({tooluid: tool}, tool_pp_used=False, warn=False)
         return tool['data']
 
-    def _complete_milling_tool_data(self, tools_dict, tool_pp_used, warn=True):
+    def _complete_milling_tool_data(self, tools_dict, tool_pp_used, warn=True, excellon=False):
         """Resolve missing legacy settings before the CNC job reads the tool data."""
         missing_pp = set()
         for tool in tools_dict.values():
             data = tool['data']
+            if excellon:
+                for key in GEOMETRY_DEPTH_KEYS:
+                    data.pop(key, None)
             # only an old Excellon milling record (it holds the Overlap) is a Pocket record; checked before the
             # loop fills the keys. A record without the Overlap is a new tool and gets the application option.
             old_record = 'tools_mill_milling_overlap' in data
+            # a strategy derived from the legacy checkbox only: an explicit strategy (also under its old key) is kept
+            legacy_depth = 'tools_mill_depth_strategy' not in data and 'depth_strategy' not in data and \
+                ('tools_mill_multidepth' in data or 'multidepth' in data)
             for key in list(self.app.options):
                 if not key.startswith('tools_mill_') or key in data:
+                    continue
+                if excellon and key in GEOMETRY_DEPTH_KEYS:
                     continue
                 found, value = legacy_mill_value(tool, key)
                 if found and key == 'tools_mill_ppname_g' and value not in self.app.preprocessors:
@@ -3495,6 +3716,15 @@ class ToolMilling(Geometry, AppTool):
                     data[key] = 'pocket'
                 else:
                     data[key] = value if found else deepcopy(app_option(self.app, key))
+            if not excellon and legacy_depth and data.get('tools_mill_depth_strategy') == 'multi':
+                # a legacy Multi-Depth record with a zero step cuts in one pass, as it always did: keep the
+                # checkbox record (no explicit strategy) so the job does not reject the zero step
+                try:
+                    step = float(data['tools_mill_depthperpass'])
+                except (KeyError, TypeError, ValueError):
+                    step = None
+                if step == 0:
+                    data.pop('tools_mill_depth_strategy', None)
 
     def _capture_cnc_job_context(self, geo_obj, outname, tools_dict, seg_x, seg_y,
                                  toolchange, disable_offset, from_tcl):
@@ -3509,8 +3739,8 @@ class ToolMilling(Geometry, AppTool):
         tools_dict = self.sel_tools if tools_dict is None else tools_dict
         # Tcl jobs can reach this entry without opening the plugin. Multi-geometry plugin jobs use the form's
         # preprocessor, so only warn here when the resolved tool preprocessor will be used.
-        self._complete_milling_tool_data(tools_dict, tool_pp_used=from_tcl)
         excellon = isinstance(geo_obj, HybridGeoExc) or getattr(source_obj, 'kind', None) == 'excellon'
+        self._complete_milling_tool_data(tools_dict, tool_pp_used=from_tcl, excellon=excellon)
         if not self._tool_settings_allow_a_job(tools_dict, excellon=excellon):
             return None
 
@@ -3599,7 +3829,7 @@ class ToolMilling(Geometry, AppTool):
             'machine_profile': machine_profile,
             'permanent_areas': permanent_areas(profile, self.units),
             'geo_obj': geo_obj, 'source_obj': source_obj, 'outname': outname, 'tools_dict': tools_dict,
-            'used_tools': list(tools_dict),
+            'used_tools': list(tools_dict), 'excellon': excellon,
             'bounds': {'xmin': xmin, 'ymin': ymin, 'xmax': xmax, 'ymax': ymax},
             'seg_x': seg_x, 'seg_y': seg_y, 'toolchange': toolchange,
             'disable_offset': disable_offset, 'from_tcl': from_tcl,
@@ -3664,6 +3894,7 @@ class ToolMilling(Geometry, AppTool):
             new_cncjob_obj.apply_machine_profile()
         new_cncjob_obj.permanent_areas = context.get('permanent_areas') or []
         new_cncjob_obj.tools.clear()
+        new_cncjob_obj.mill_excellon = context['excellon']
         new_cncjob_obj.seg_x = context['seg_x']
         new_cncjob_obj.seg_y = context['seg_y']
         new_cncjob_obj.z_p_depth = float(context['geo_options']['tools_mill_z_p_depth'])
@@ -3746,8 +3977,10 @@ class ToolMilling(Geometry, AppTool):
             tol = float(context['options']['global_tolerance'])
             metric_vertices = context.get('excellon_metric_vertices', {}).get(tool_uid_key)
             first_pt = previous_end
-            if context['toolchange'] and tool_uid_key != used_tools[0]:
-                # the toolchange moves the tool to the toolchange position
+            if context['toolchange'] and tool_uid_key != used_tools[0] \
+                    and not external_atc_xy(self.app, data.get('tools_mill_ppname_g')):
+                # the toolchange moves the tool to the toolchange position; with external ATC XY the machine
+                # positions XY itself at the change, so the travel starts where the previous tool ended
                 first_pt = MillingGen.xy_pair(data.get('tools_mill_toolchangexy')) or previous_end
             new_cncjob_obj.excellon_metric_vertices = metric_vertices
             try:

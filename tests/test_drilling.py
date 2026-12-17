@@ -1035,6 +1035,12 @@ def test_atc_number_stays_with_its_tool(fc_drilling_ui):
     tool.on_apply_param_to_all_clicked()
     assert exc.tools[uid_a]['data']['atc_tool_number'] == 6
     assert exc.tools[uid_b]['data'].get('atc_tool_number', 0) == 0
+    # an edit of the ATC field stores the number with the one selected tool only
+    table.clearSelection()
+    table.selectRow(0)
+    _edit(tool.ui.atc_tool_entry, 8)
+    assert exc.tools[uid_a]['data']['atc_tool_number'] == 8
+    assert exc.tools[uid_b]['data'].get('atc_tool_number', 0) == 0
 
 def test_atc_number_goes_to_many_selected_tools_only_for_one_drill(fc_drilling_ui, monkeypatch):
     exc = _load(fc_drilling_ui, 'e_ui_atc_many')

@@ -1502,12 +1502,15 @@ def _cutout_stub(fc, geo):
         gaptype_combo=SimpleNamespace(get_value=lambda: 1),          # thin gaps -> tool 99
         cutz_entry=SimpleNamespace(get_value=lambda: -1.0),
         thin_depth_entry=SimpleNamespace(get_value=lambda: -0.5),
-        mpass_cb=SimpleNamespace(get_value=lambda: False),
+        depth_strategy_combo=SimpleNamespace(get_value=lambda: 'single'),
+        advance_entry=SimpleNamespace(get_value=lambda: 0.5),
+        ramp_angle_entry=SimpleNamespace(get_value=lambda: 3.0),
         maxdepth_entry=SimpleNamespace(get_value=lambda: 0.5))
     fc.geo_editor = SimpleNamespace(snap=lambda x, y: (x, y))
     tool_dict = {'tooldia': 1.0, 'data': {}, 'solid_geometry': []}
     stub = SimpleNamespace(app=fc, ui=ui, man_cutout_obj=geo, cut_tool_dict=tool_dict, mb_manual_solid_geo=None,
                            mb_manual_cuts=[])
+    stub._depth_strategy_data = CutOut._depth_strategy_data.__get__(stub)
     return CutOut, stub
 
 

@@ -140,6 +140,117 @@ class EditorChecks(DatabaseCase):
         self.assertFalse(db.ui.iso_voronoi_pads_cb.get_value())
         self.assertEqual([], self.slot_errors)
 
+    def test_milling_depth_strategy_fields_visibility_sync_and_save(self):
+        db = self.database({'7': record(0)})
+        db.select_tool('7')
+        self.assertEqual('single', db.ui.mill_depth_strategy_combo.get_value())
+        self.assertFalse(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        self.assertFalse(db.ui.mill_advance_entry.isVisibleTo(db.ui.milling_box))
+        self.assertFalse(db.ui.mill_ramp_angle_entry.isVisibleTo(db.ui.milling_box))
+
+        db.ui.mill_depth_strategy_combo.set_value('ramp')
+        self.assertEqual('ramp', db.db_tool_dict['7']['data']['tools_mill_depth_strategy'])
+        self.assertFalse(db.db_tool_dict['7']['data']['tools_mill_multidepth'])
+        self.assertTrue(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        self.assertTrue(db.ui.mill_ramp_angle_entry.isVisibleTo(db.ui.milling_box))
+        self.assertFalse(db.ui.mill_advance_entry.isVisibleTo(db.ui.milling_box))
+        db.ui.mill_ramp_angle_entry.set_value(12.5)
+        db.ui.mill_ramp_angle_entry.returnPressed.emit()
+        db.ui.mill_advance_entry.set_value(0.75)
+        db.ui.mill_advance_entry.returnPressed.emit()
+
+        db.ui.mill_depth_strategy_combo.set_value('multi')
+        self.assertTrue(db.db_tool_dict['7']['data']['tools_mill_multidepth'])
+        db.ui.mill_depth_strategy_combo.set_value('helical')
+        self.assertTrue(db.db_tool_dict['7']['data']['tools_mill_multidepth'])
+        self.assertTrue(db.ui.mill_advance_entry.isVisibleTo(db.ui.milling_box))
+        self.assertTrue(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        self.assertFalse(db.ui.mill_ramp_angle_entry.isVisibleTo(db.ui.milling_box))
+
+        # toggling the legacy checkbox keeps the Helical strategy and drives the Excellon depth visibility
+        db.ui.mill_multidepth_cb.set_value(False)
+        self.assertEqual('helical', db.db_tool_dict['7']['data']['tools_mill_depth_strategy'])
+        self.assertFalse(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        db.ui.mill_multidepth_cb.set_value(True)
+        self.assertEqual('helical', db.db_tool_dict['7']['data']['tools_mill_depth_strategy'])
+        self.assertTrue(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        db.ui.mill_multidepth_entry.set_value(0.25)
+        db.ui.mill_multidepth_entry.returnPressed.emit()
+
+        # a legacy record without a strategy shows it from the Multi-Depth checkbox
+        legacy = record(0)
+        legacy['data'].pop('tools_mill_depth_strategy')
+        legacy['data']['tools_mill_multidepth'] = True
+        db.storage_to_form(legacy)
+        self.assertEqual('multi', db.ui.mill_depth_strategy_combo.get_value())
+
+        # the Ramp Angle spinner is strictly inside (0, 90) at its own precision
+        entry = db.ui.mill_ramp_angle_entry
+        self.assertTrue(0 < entry.minimum() < 0.01)
+        self.assertTrue(89.99 < entry.maximum() < 90)
+
+        # the same guard for Ramp Entry, then back to Helical for the saved round-trip
+        db.ui.mill_depth_strategy_combo.set_value('ramp')
+        db.ui.mill_multidepth_cb.set_value(False)
+        self.assertEqual('ramp', db.db_tool_dict['7']['data']['tools_mill_depth_strategy'])
+        db.ui.mill_multidepth_cb.set_value(True)
+        self.assertEqual('ramp', db.db_tool_dict['7']['data']['tools_mill_depth_strategy'])
+        self.assertTrue(db.ui.mill_multidepth_entry.isVisibleTo(db.ui.milling_box))
+        db.ui.mill_depth_strategy_combo.set_value('helical')
+        self.assertTrue(db.on_save_tools_db())
+        saved = appDatabase.load_tools_database(self.path, self.app.options)
+        self.assertEqual('helical', saved['7']['data']['tools_mill_depth_strategy'])
+        self.assertTrue(saved['7']['data']['tools_mill_multidepth'])
+        self.assertEqual(0.25, saved['7']['data']['tools_mill_depthperpass'])
+        self.assertEqual(0.75, saved['7']['data']['tools_mill_advance'])
+        self.assertEqual(12.5, saved['7']['data']['tools_mill_ramp_angle'])
+        self.assertEqual([], self.slot_errors)
+
+    def test_cutout_db_bridge_uses_milling_depth_strategy_and_params(self):
+        from appPlugins.ToolCutOut.CutOut import CutOut, _complete_db_settings
+
+        cutout = SimpleNamespace(app=self.app, decimals=4, default_data={}, cut_tool_dict={}, update_ui=MagicMock())
+        general, dedicated = record(0), record(6)
+        general['data'].update(tools_mill_depth_strategy='helical', tools_cutout_depth_strategy='multi')
+        dedicated['data'].update(tools_cutout_depth_strategy='multi')
+        db = self.database({'7': general, '8': dedicated})
+        for key, strategy in (('7', 'helical'), ('8', 'ramp'), ('8', 'single')):
+            db.select_tool(key)
+            db.ui.mill_depth_strategy_combo.set_value(strategy)
+            self.assertTrue(db.on_save_tools_db())
+            saved = load_tools_database(self.path, self.app.options)[key]
+            self.assertTrue(CutOut.on_cutout_tool_add_from_db_executed(cutout, saved))
+            self.assertEqual(strategy, cutout.update_ui.call_args.args[0]['tools_cutout_depth_strategy'])
+
+        legacy = record(6)
+        legacy['data'] = {'tool_target': 6, 'tools_cutout_mdepth': True, 'tools_cutout_depthperpass': 0.35}
+        self.path.write_text(json.dumps({'9': legacy}), encoding='utf-8')
+        saved = load_tools_database(self.path, self.app.options)['9']
+        self.assertTrue(CutOut.on_cutout_tool_add_from_db_executed(cutout, saved))
+        transferred = cutout.update_ui.call_args.args[0]
+        self.assertEqual('multi', transferred['tools_cutout_depth_strategy'])
+        self.assertEqual(0.35, transferred['tools_cutout_depthperpass'])
+
+        app = SimpleNamespace(options=deepcopy(AppDefaults().defaults))
+        selected = {'tools_mill_depth_strategy': 'ramp', 'tools_mill_advance': 0.7,
+                    'tools_mill_ramp_angle': 12.0, 'tools_mill_multidepth': False,
+                    'tools_mill_cutz': -2.0, 'tools_mill_depthperpass': 0.4}
+        data = dict(selected)
+        _complete_db_settings(app, data, selected)
+        self.assertEqual('ramp', data['tools_cutout_depth_strategy'])
+        self.assertEqual(0.7, data['tools_cutout_advance'])
+        self.assertEqual(12.0, data['tools_cutout_ramp_angle'])
+
+        # an explicit CutOut strategy/Advance is kept when the record has no Milling Advance;
+        # the Ramp Angle still bridges from Milling
+        selected = dict(selected, tools_cutout_depth_strategy='single', tools_cutout_advance=0.2)
+        selected.pop('tools_mill_advance')
+        data = dict(selected)
+        _complete_db_settings(app, data, selected)
+        self.assertEqual('single', data['tools_cutout_depth_strategy'])
+        self.assertEqual(0.2, data['tools_cutout_advance'])
+        self.assertEqual(12.0, data['tools_cutout_ramp_angle'])
+
     def test_clearing_direction_is_saved_loaded_and_defaults_to_none_for_old_records(self):
         for target, key, radio in ((5, 'tools_ncc_clear_milling', 'ncc_clear_dir_radio'),
                                    (4, 'tools_paint_clear_milling', 'paint_clear_dir_radio')):
@@ -552,6 +663,13 @@ class EditorChecks(DatabaseCase):
                 self.assertEqual(warnings, len(warned))
                 if warned:
                     self.assertIn('T12', warned[0])
+        db.select_tool('7')
+        db.ui.atc_tool_entry.set_value(3)
+        db.ui.name_entry.set_value('Renamed cutter')
+        self.assertEqual('Renamed cutter', db.db_tool_dict['7']['name'])
+        self.assertTrue(db.on_save_tools_db())
+        saved = appDatabase.load_tools_database(self.path, self.app.options)
+        self.assertEqual(('Renamed cutter', 3), (saved['7']['name'], saved['7']['data']['atc_tool_number']))
         self.assertEqual([], self.slot_errors)
 
     def test_invalid_atc_tool_number_becomes_automatic_and_keeps_the_tool(self):

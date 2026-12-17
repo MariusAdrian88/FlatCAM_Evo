@@ -527,13 +527,13 @@ def test_probe_tool_change(xy):
         g = pp.toolchange_code(params(kind=kind, xy_toolchange=xy)).splitlines()   # a job without the attribute
         assert g.count('G92 Z0') == 2 and 'G00 Z1.0000' in g
 
-def atc_drill_job(pp_name, numbers, atc=True):
+def atc_drill_job(pp_name, numbers, atc=True, external_xy=False, toolchange_xy=None):
     """
     The Drilling G-code (header, tool G-code) of 2 tools with tool change: row 1 (dia 0.8, 3 drills) and row 2 (dia 1.0,
     4 drills), with the ATC numbers {row: number} and the option cncjob_atc.
     """
     from shapely.geometry import Point
-    app = make_app(cncjob_atc=atc)
+    app = make_app(cncjob_atc=atc, cncjob_atc_external_xy=external_xy)
     app.preprocessors = PREPROCESSORS
     app.dec_format = round
     app.pool = None
@@ -545,6 +545,8 @@ def atc_drill_job(pp_name, numbers, atc=True):
     tools = {}
     for row, dia in ((1, 0.8), (2, 1.0)):
         data = dict(AppDefaults.factory_defaults)
+        if toolchange_xy is not None:
+            data['tools_drill_toolchangexy'] = toolchange_xy
         if row in numbers:
             data['atc_tool_number'] = numbers[row]
         tools[row] = {'tooldia': dia, 'drills': [Point(row * 5.0, 0.0)], 'slots': [], 'solid_geometry': [],
@@ -598,6 +600,47 @@ def test_atc_probe_tool_change_keeps_the_probe_and_all_its_pauses():
     assert block[1] == 'M0' and 'G31 Z-' in ' '.join(block)
     assert block.index('(MSG, Remove any clips or other devices used for probing. CNC work is resuming ...)') + 1 == \
         len(block) - 1 - block[::-1].index('M0')
+
+def test_atc_external_xy_omits_only_the_automatic_toolchange_xy():
+    # Drilled, external XY: both changes retract in Z before the tool line, the configured XY move is
+    # gone, and the drilling after each change is intact
+    cases = (
+        ('ISEL_ICP_CNC', 'SPINDLE OFF', 'FASTABS Z381000', 'GETTOOL 9', 'GETTOOL 2', 'MOVEABS Z-43180',
+         ('1701800', '2260600')),
+        ('GRBL_11', 'M5', 'G00 Z15.0000', 'T9', 'T2', 'Z-1.7000', ('67.0000', '89.0000')),
+        ('Line_xyz', 'M5', 'G00 Z15.0000', 'T9', 'T2', 'Z-1.7000', ('67.0000', '89.0000')),
+    )
+    for pp_name, stop, z, tool1, tool2, cut, xy in cases:
+        __, __, gcode = atc_drill_job(pp_name, {1: 9}, external_xy=True, toolchange_xy='67.0, 89.0')
+        assert_in_order(gcode, [stop, z, tool1, cut])
+        assert_in_order(gcode.split(tool1, 1)[1].split(cut, 1)[1], [stop, z, tool2])
+        assert all(value not in gcode for value in xy), (pp_name, gcode)
+    # Milled, external XY: the first change retracts to the start Z, the second to the toolchange Z
+    app, job = _job('Geometry', 'ISEL_ICP_CNC', toolchange_xy='67.0,89.0')
+    app.options['cncjob_atc'] = app.options['cncjob_atc_external_xy'] = True
+    tools = {}
+    for row, number in ((1, 9), (2, 3)):
+        data = dict(AppDefaults.factory_defaults)
+        data.update(tools_mill_ppname_g='ISEL_ICP_CNC', tools_mill_spindlespeed=500, tools_mill_startz=20.0,
+                    tools_mill_toolchangexy='67.0,89.0', tools_mill_optimization_type='R', atc_tool_number=number)
+        tools[row] = {'data': data, 'tooldia': 0.8 if row == 1 else 1.0,
+                      'solid_geometry': [LineString([(0, 0), (2, 1)])]}
+    job.tools = tools
+    for row, z, tool in ((1, 'FASTABS Z20000', 'GETTOOL 9'), (2, 'FASTABS Z15000', 'GETTOOL 3')):
+        code, *_ = job.geometry_tool_gcode_gen(row, tools, (0, 0), (0, 0), 0.001, is_first=row == 1,
+                                               is_last=row == 2, toolchange=True)
+        assert_in_order(code, ['SPINDLE OFF', z, tool, 'MOVEABS Z-2400'])
+        assert '67000' not in code and '89000' not in code, code
+    # Unchanged: a non-external ISEL change, ATC off / on without external XY, and the manual and probe posts
+    __, __, isel = atc_drill_job('ISEL_ICP_CNC', {1: 9}, toolchange_xy='67.0, 89.0')
+    assert_in_order(isel, ['SPINDLE OFF', 'FASTABS Z381000', 'FASTABS X1701800 Y2260600', 'GETTOOL 9'])
+    for atc, external_xy in ((False, True), (True, False)):
+        __, __, gcode = atc_drill_job('GRBL_11', {1: 9}, atc=atc, external_xy=external_xy, toolchange_xy='67.0, 89.0')
+        assert 'G00 X67.0000 Y89.0000' in gcode and ('M0' in gcode.splitlines()) == (not atc), gcode
+    __, __, manual = atc_drill_job('GRBL_11_no_M6', {1: 9}, external_xy=True, toolchange_xy='67.0, 89.0')
+    assert 'G00 X67.0000 Y89.0000' in manual and manual.splitlines().count('M0') == 2 and 'ATC' not in manual
+    __, __, probe = atc_drill_job('Toolchange_Probe_MACH3', {1: 9}, external_xy=True, toolchange_xy='67.0, 89.0')
+    assert 'G00 X67.0000 Y89.0000' in probe and 'G31 Z-' in probe and probe.splitlines().count('M0') == 4, probe
 
 def test_dwell_fan_and_laser_power_values():
     # dwell: Marlin S is seconds, P is milliseconds; GRBL P is seconds; no time, no line

@@ -99,7 +99,30 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         param_grid.addWidget(cutzlabel, 6, 0)
         param_grid.addWidget(self.cutz_entry, 6, 1)
 
-        # Multidepth CheckBox
+        # Depth Strategy (Geometry tools; the legacy Multi-Depth checkbox below stays for Excellon milling)
+        self.depth_strategy_label = FCLabel('%s:' % _('Depth Strategy'))
+        self.depth_strategy_label.setToolTip(
+            _(
+                "How the tool reaches Cut Z:\n"
+                "- Single Pass: one pass at Cut Z.\n"
+                "- Multi-Depth: successive passes, Depth per Pass deep each.\n"
+                "- Helical: continuously descending while following the path, Advance per traversal.\n"
+                "- Ramp Entry: descending at the Ramp Angle until each Depth per Pass step is reached."
+            )
+        )
+        self.depth_strategy_combo = FCChoiceComboBox(
+            [
+                {'label': _('Single Pass'), 'value': 'single'},
+                {'label': _('Multi-Depth'), 'value': 'multi'},
+                {'label': _('Helical'), 'value': 'helical'},
+                {'label': _('Ramp Entry'), 'value': 'ramp'}
+            ])
+        self.depth_strategy_combo.setObjectName("mill_depth_strategy")
+
+        param_grid.addWidget(self.depth_strategy_label, 8, 0)
+        param_grid.addWidget(self.depth_strategy_combo, 8, 1)
+
+        # Multidepth CheckBox (legacy: Excellon milling, and the Single/Multi axis of the strategy above)
         self.multidepth_cb = FCCheckBox(label=_('Multi-Depth'))
         self.multidepth_cb.setToolTip(
             _(
@@ -109,7 +132,7 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
                 "reached."
             )
         )
-        param_grid.addWidget(self.multidepth_cb, 8, 0)
+        param_grid.addWidget(self.multidepth_cb, 9, 0)
 
         # Depth/pass
         self.depthperpass_entry = FCDoubleSpinner()
@@ -121,9 +144,40 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         self.depthperpass_entry.setSingleStep(0.1)
         self.depthperpass_entry.setWrapping(True)
 
-        param_grid.addWidget(self.depthperpass_entry, 8, 1)
+        param_grid.addWidget(self.depthperpass_entry, 9, 1)
 
-        self.ois_multidepth = OptionalInputSection(self.multidepth_cb, [self.depthperpass_entry])
+        # Advance (Geometry helical strategy)
+        self.depth_advance_label = FCLabel('%s:' % _('Advance'))
+        self.depth_advance_label.setToolTip(
+            _("Vertical distance travelled per complete revolution or path traversal.")
+        )
+        self.depth_advance_entry = FCDoubleSpinner()
+        self.depth_advance_entry.set_range(0.0000, 10000.0000)
+        self.depth_advance_entry.set_precision(self.decimals)
+        self.depth_advance_entry.setSingleStep(0.1)
+        self.depth_advance_entry.setObjectName("mill_advance")
+
+        param_grid.addWidget(self.depth_advance_label, 10, 0)
+        param_grid.addWidget(self.depth_advance_entry, 10, 1)
+
+        # Ramp Angle (Geometry ramp strategy): strictly between 0 and 90, at the spinner precision
+        self.ramp_angle_label = FCLabel('%s:' % _('Ramp Angle'))
+        self.ramp_angle_label.setToolTip(
+            _("Angle of the descending ramp, in degrees: above zero and below 90.")
+        )
+        self.ramp_angle_entry = FCDoubleSpinner()
+        self.ramp_angle_entry.set_precision(self.decimals)
+        angle_step = 10 ** -self.decimals
+        self.ramp_angle_entry.set_range(angle_step, 90.0 - angle_step)
+        self.ramp_angle_entry.setSingleStep(0.1)
+        self.ramp_angle_entry.setObjectName("mill_ramp_angle")
+
+        param_grid.addWidget(self.ramp_angle_label, 11, 0)
+        param_grid.addWidget(self.ramp_angle_entry, 11, 1)
+
+        self.depth_strategy_combo.currentIndexChanged.connect(self._on_depth_strategy_changed)
+        self.multidepth_cb.toggled.connect(self._on_multidepth_toggled)
+        self.update_depth_strategy_visibility()
 
         # Travel Z
         travelzlabel = FCLabel('%s:' % _('Travel Z'))
@@ -138,8 +192,8 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         self.travelz_entry.setSingleStep(0.1)
         self.travelz_entry.setWrapping(True)
 
-        param_grid.addWidget(travelzlabel, 10, 0)
-        param_grid.addWidget(self.travelz_entry, 10, 1)
+        param_grid.addWidget(travelzlabel, 12, 0)
+        param_grid.addWidget(self.travelz_entry, 12, 1)
 
         # Tool change:
         self.toolchange_cb = FCCheckBox('%s' % _("Tool change"))
@@ -149,7 +203,7 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
                 "in the Machine Code (Pause for tool change)."
             )
         )
-        param_grid.addWidget(self.toolchange_cb, 12, 0, 1, 2)
+        param_grid.addWidget(self.toolchange_cb, 13, 0, 1, 2)
 
         # Toolchange Z
         toolchangezlabel = FCLabel('%s:' % _('Toolchange Z'))
@@ -712,3 +766,33 @@ class ToolsMillPrefGroupUI(OptionsGroupUI):
         GLay.set_common_column_size([param_grid, adv_grid, area_grid, polish_grid, excellon_mill_grid], 0)
 
         self.layout.addStretch()
+
+    def update_depth_strategy_visibility(self):
+        """The depth parameters of the chosen Geometry strategy: none, Depth per Pass, Advance, or both.
+
+        Depth per Pass also shows for the legacy Excellon Multi-Depth checkbox, so the Excellon
+        depth stays editable under a Helical or Ramp Entry Geometry strategy."""
+        strategy = self.depth_strategy_combo.get_value()
+        self.depthperpass_entry.setVisible(strategy in ('multi', 'ramp') or self.multidepth_cb.isChecked())
+        self.depth_advance_label.setVisible(strategy == 'helical')
+        self.depth_advance_entry.setVisible(strategy == 'helical')
+        self.ramp_angle_label.setVisible(strategy == 'ramp')
+        self.ramp_angle_entry.setVisible(strategy == 'ramp')
+
+    def _on_depth_strategy_changed(self, *args):
+        # Single Pass and Multi-Depth follow the legacy checkbox; Helical and Ramp Entry leave it, so the
+        # Excellon milling default stays independent of the Geometry strategy.
+        strategy = self.depth_strategy_combo.get_value()
+        if strategy == 'multi':
+            self.multidepth_cb.setChecked(True)
+        elif strategy == 'single':
+            self.multidepth_cb.setChecked(False)
+        self.update_depth_strategy_visibility()
+
+    def _on_multidepth_toggled(self, checked):
+        strategy = self.depth_strategy_combo.get_value()
+        if checked and strategy == 'single':
+            self.depth_strategy_combo.set_value('multi')
+        elif not checked and strategy == 'multi':
+            self.depth_strategy_combo.set_value('single')
+        self.update_depth_strategy_visibility()

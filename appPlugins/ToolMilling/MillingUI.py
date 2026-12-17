@@ -697,7 +697,31 @@ class MillingUI:
         cut_method_grid.addWidget(self.ovlabel, 0, 0)
         cut_method_grid.addWidget(self.overlap_entry, 0, 1)
 
-        # Multi-Depth
+        # Depth Strategy (Geometry only: an Excellon target keeps the Multi-Depth checkbox)
+        self.depth_strategy_label = FCLabel('%s:' % _('Depth Strategy'))
+        self.depth_strategy_label.setToolTip(
+            _(
+                "How the tool reaches Cut Z:\n"
+                "- Single Pass: one pass at Cut Z.\n"
+                "- Multi-Depth: successive passes, Depth per Pass deep each.\n"
+                "- Helical: continuously descending while following the path, Advance per traversal.\n"
+                "- Ramp Entry: descending at the Ramp Angle until each Depth per Pass step is reached."
+            )
+        )
+
+        self.depth_strategy_combo = FCChoiceComboBox(
+            [
+                {'label': _('Single Pass'), 'value': 'single'},
+                {'label': _('Multi-Depth'), 'value': 'multi'},
+                {'label': _('Helical'), 'value': 'helical'},
+                {'label': _('Ramp Entry'), 'value': 'ramp'}
+            ])
+        self.depth_strategy_combo.setObjectName("mill_depth_strategy")
+
+        cut_method_grid.addWidget(self.depth_strategy_label, 1, 0)
+        cut_method_grid.addWidget(self.depth_strategy_combo, 1, 1)
+
+        # Multi-Depth (Excellon: the checkbox; Geometry: the Depth per Pass of the strategy, same entry)
         self.mpass_cb = FCCheckBox('%s:' % _("Multi-Depth"))
         self.mpass_cb.setToolTip(
             _(
@@ -719,10 +743,15 @@ class MillingUI:
 
         self.mis_mpass_geo = OptionalInputSection(self.mpass_cb, [self.maxdepth_entry])
 
-        cut_method_grid.addWidget(self.mpass_cb, 1, 0)
-        cut_method_grid.addWidget(self.maxdepth_entry, 1, 1)
+        # the label of the Geometry Depth per Pass: it shares the cell of the Excellon checkbox, never shown together
+        self.maxdepth_label = FCLabel('%s:' % _('Depth per Pass'))
+        self.maxdepth_label.setToolTip(_("Depth of each pass (positive)."))
 
-        # Advance
+        cut_method_grid.addWidget(self.mpass_cb, 2, 0)
+        cut_method_grid.addWidget(self.maxdepth_label, 2, 0)
+        cut_method_grid.addWidget(self.maxdepth_entry, 2, 1)
+
+        # Advance (Excellon helical method)
         self.advance_label = FCLabel('%s:' % _('Advance'))
         self.advance_label.setToolTip(
             _("Vertical distance travelled per complete revolution or slot perimeter traversal.")
@@ -734,8 +763,40 @@ class MillingUI:
         self.advance_entry.setSingleStep(0.1)
         self.advance_entry.setObjectName("mill_milling_advance")
 
-        cut_method_grid.addWidget(self.advance_label, 2, 0)
-        cut_method_grid.addWidget(self.advance_entry, 2, 1)
+        cut_method_grid.addWidget(self.advance_label, 3, 0)
+        cut_method_grid.addWidget(self.advance_entry, 3, 1)
+
+        # Advance (Geometry helical strategy)
+        self.geo_advance_label = FCLabel('%s:' % _('Advance'))
+        self.geo_advance_label.setToolTip(
+            _("Vertical distance travelled per complete revolution or path traversal.")
+        )
+
+        self.geo_advance_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.geo_advance_entry.set_precision(self.decimals)
+        self.geo_advance_entry.set_range(0.0000, 10000.0000)
+        self.geo_advance_entry.setSingleStep(0.1)
+        self.geo_advance_entry.setObjectName("mill_advance")
+
+        cut_method_grid.addWidget(self.geo_advance_label, 4, 0)
+        cut_method_grid.addWidget(self.geo_advance_entry, 4, 1)
+
+        # Ramp Angle (Geometry ramp strategy)
+        self.ramp_angle_label = FCLabel('%s:' % _('Ramp Angle'))
+        self.ramp_angle_label.setToolTip(
+            _("Angle of the descending ramp, in degrees: above zero and below 90.")
+        )
+
+        self.ramp_angle_entry = FCDoubleSpinner(callback=self.confirmation_message)
+        self.ramp_angle_entry.set_precision(self.decimals)
+        # strictly between 0 and 90, at the spinner precision
+        angle_step = 10 ** -self.decimals
+        self.ramp_angle_entry.set_range(angle_step, 90.0 - angle_step)
+        self.ramp_angle_entry.setSingleStep(0.1)
+        self.ramp_angle_entry.setObjectName("mill_ramp_angle")
+
+        cut_method_grid.addWidget(self.ramp_angle_label, 5, 0)
+        cut_method_grid.addWidget(self.ramp_angle_entry, 5, 1)
 
         self.cut_method_label.hide()
         self.cut_method_combo.hide()
@@ -743,6 +804,13 @@ class MillingUI:
         self.overlap_entry.hide()
         self.advance_label.hide()
         self.advance_entry.hide()
+        self.depth_strategy_label.hide()
+        self.depth_strategy_combo.hide()
+        self.maxdepth_label.hide()
+        self.geo_advance_label.hide()
+        self.geo_advance_entry.hide()
+        self.ramp_angle_label.hide()
+        self.ramp_angle_entry.hide()
 
         # Travel Z (z_move)
         self.travelzlabel = FCLabel('%s:' % _('Travel Z'))

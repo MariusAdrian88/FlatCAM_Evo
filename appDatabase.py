@@ -1,7 +1,7 @@
 
 from PyQt6 import QtGui, QtCore, QtWidgets
 from appGUI.GUIElements import FCEntry, FCButton, FCDoubleSpinner, FCComboBox, FCCheckBox, FCSpinner, \
-    FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay
+    FCTree, RadioSet, FCFileSaveDialog, FCLabel, FCComboBox2, FCMessageBox, GLay, FCChoiceComboBox
 from camlib import app_option, to_dict
 from appCommon.SafeEval import safe_eval
 from appCommon.atc import atc_number, cutter
@@ -213,10 +213,25 @@ def normalize_tools_database(records, defaults, skipped=None, warnings=None):
                 laser_on = {'cw': 'M03', 'ccw': 'M04'}.get(data['spindledir'].strip().lower())
                 if laser_on is not None:
                     data['tools_mill_laser_on'] = laser_on
+            if 'tools_mill_depth_strategy' not in data and 'tools_mill_multidepth' in data:
+                data['tools_mill_depth_strategy'] = 'multi' if data['tools_mill_multidepth'] else 'single'
+            if 'tools_cutout_depth_strategy' not in data and 'tools_cutout_mdepth' in data:
+                data['tools_cutout_depth_strategy'] = 'multi' if data['tools_cutout_mdepth'] else 'single'
+            if data['tool_target'] in (0, 6):
+                # Import sparse CutOut settings before milling defaults mask them.
+                for suffix in ('depth_strategy', 'advance', 'ramp_angle', 'depthperpass'):
+                    if 'tools_cutout_' + suffix in data:
+                        data.setdefault('tools_mill_' + suffix, data['tools_cutout_' + suffix])
+                if 'tools_cutout_z' in data:
+                    data.setdefault('tools_mill_cutz', data['tools_cutout_z'])
 
             for option, default in default_values.items():
                 if option.startswith(OPERATION_PREFIXES[data['tool_target']]):
                     data.setdefault(option, deepcopy(default))
+
+            # The editor exposes one strategy. Replace stale CutOut defaults on every save and selection.
+            if data['tool_target'] in (0, 6) and 'tools_mill_depth_strategy' in data:
+                data['tools_cutout_depth_strategy'] = data['tools_mill_depth_strategy']
 
             for option in ('tools_mill_tool_shape', 'tools_mill_job_type', 'tools_mill_offset_type',
                            'tools_mill_offset_value', 'tools_cutout_gap_type'):
@@ -882,6 +897,27 @@ class ToolsDB2UI:
         self.grid0.addWidget(self.cutz_label, 18, 0)
         self.grid0.addWidget(self.mill_cutz_entry, 18, 1)
 
+        # Depth Strategy
+        self.depth_strategy_label = FCLabel('%s:' % _("Depth Strategy"))
+        self.depth_strategy_label.setToolTip(
+            _("How the tool reaches Cut Z.\n"
+              "Single Pass: one pass at Cut Z.\n"
+              "Multi-Depth: successive passes, Depth per Pass deep each.\n"
+              "Helical: continuously descending while following the path, Advance per traversal.\n"
+              "Ramp Entry: descending at the Ramp Angle until each Depth per Pass step is reached."))
+
+        self.mill_depth_strategy_combo = FCChoiceComboBox(
+            [
+                {'label': _("Single Pass"), 'value': 'single'},
+                {'label': _("Multi-Depth"), 'value': 'multi'},
+                {'label': _("Helical"), 'value': 'helical'},
+                {'label': _("Ramp Entry"), 'value': 'ramp'}
+            ])
+        self.mill_depth_strategy_combo.setObjectName('gdb_depth_strategy')
+
+        self.grid0.addWidget(self.depth_strategy_label, 19, 0)
+        self.grid0.addWidget(self.mill_depth_strategy_combo, 19, 1)
+
         # Multi Depth
         self.multidepth_label = FCLabel('%s:' % _("MultiDepth"))
         self.multidepth_label.setToolTip(
@@ -909,6 +945,33 @@ class ToolsDB2UI:
         self.grid0.addWidget(self.dpp_label, 22, 0)
         self.grid0.addWidget(self.mill_multidepth_entry, 22, 1)
 
+        # Advance (helical strategy)
+        self.mill_advance_label = FCLabel('%s:' % _("Advance"))
+        self.mill_advance_label.setToolTip(
+            _("Vertical distance travelled per complete revolution or path traversal."))
+
+        self.mill_advance_entry = FCDoubleSpinner()
+        self.mill_advance_entry.set_range(0.0000, 10000.0000)
+        self.mill_advance_entry.set_precision(self.decimals)
+        self.mill_advance_entry.setObjectName('gdb_advance')
+
+        self.grid0.addWidget(self.mill_advance_label, 23, 0)
+        self.grid0.addWidget(self.mill_advance_entry, 23, 1)
+
+        # Ramp Angle (ramp strategy): strictly between 0 and 90, at the spinner precision
+        self.mill_ramp_angle_label = FCLabel('%s:' % _("Ramp Angle"))
+        self.mill_ramp_angle_label.setToolTip(
+            _("Angle of the descending ramp, in degrees: above zero and below 90."))
+
+        self.mill_ramp_angle_entry = FCDoubleSpinner()
+        self.mill_ramp_angle_entry.set_precision(self.decimals)
+        angle_step = 10 ** -self.decimals
+        self.mill_ramp_angle_entry.set_range(angle_step, 90.0 - angle_step)
+        self.mill_ramp_angle_entry.setObjectName('gdb_ramp_angle')
+
+        self.grid0.addWidget(self.mill_ramp_angle_label, 24, 0)
+        self.grid0.addWidget(self.mill_ramp_angle_entry, 24, 1)
+
         # Travel Z
         self.travelz_label = FCLabel('%s:' % _("Travel Z"))
         self.travelz_label.setToolTip(
@@ -921,8 +984,8 @@ class ToolsDB2UI:
         self.mill_travelz_entry.set_precision(self.decimals)
         self.mill_travelz_entry.setObjectName('gdb_travelz')
 
-        self.grid0.addWidget(self.travelz_label, 24, 0)
-        self.grid0.addWidget(self.mill_travelz_entry, 24, 1)
+        self.grid0.addWidget(self.travelz_label, 25, 0)
+        self.grid0.addWidget(self.mill_travelz_entry, 25, 1)
 
         # Extra Cut
         self.ecut_label = FCLabel('%s:' % _("ExtraCut"))
@@ -2073,6 +2136,56 @@ class ToolsDB2UI:
             self.app.inform[str, bool].emit('[success] %s' % _("Edited value is within limits."), False)
         
 
+class _AtcToolNameDelegate(QtWidgets.QStyledItemDelegate):
+    # Shows the ATC pocket next to the tool name (Name column) while the ATC option is on. The stored
+    # name, the search text and the sort key stay the raw name: only the painted text and the tooltip change.
+    def __init__(self, app, parent=None):
+        super().__init__(parent)
+        self.app = app
+
+    def _atc_visible(self):
+        # the same check as the G-code (CNCjob.atc_numbers) and update_atc_visibility()
+        return _database_option(self.app, 'cncjob_atc') is True
+
+    def _record(self, index):
+        model = index.model()
+        source_index = index
+        if hasattr(model, 'mapToSource'):
+            source_index = model.mapToSource(index)
+            model = model.sourceModel()
+        if not isinstance(model, ToolLibraryModel) or not source_index.isValid() or \
+                source_index.row() >= len(model.ids):
+            return None, None
+        key = model.ids[source_index.row()]
+        return key, model.records.get(key)
+
+    def initStyleOption(self, option, index):
+        # super() first: it fills option.text from the model, and paint() re-initialises the
+        # option from it, so the pocket must be appended here (a paint() override loses it)
+        super().initStyleOption(option, index)
+        if index.column() != 1 or not self._atc_visible():
+            return
+        key, record = self._record(index)
+        if record is None:
+            return
+        number = atc_number(record)
+        pocket = ('ATC %d' % number) if number else _('Auto')
+        option.text = '%s [%s]' % (option.text or '', pocket)
+
+    def helpEvent(self, event, view, option, index):
+        if index.column() == 1 and self._atc_visible():
+            key, record = self._record(index)
+            if record is not None:
+                number = atc_number(record)
+                pocket = ('ATC %d' % number) if number else _('Auto')
+                detail = _("Tool ID: %s\n%s") % (key, pocket)
+                base = index.data(QtCore.Qt.ItemDataRole.ToolTipRole)
+                text = '%s\n%s' % (base, detail) if base and base != record.get('name') else detail
+                QtWidgets.QToolTip.showText(event.globalPos(), text, view.viewport())
+                return True
+        return super().helpEvent(event, view, option, index)
+
+
 class ToolsDB2(QtWidgets.QWidget):
 
     mark_tools_rows = QtCore.pyqtSignal()
@@ -2133,7 +2246,10 @@ class ToolsDB2(QtWidgets.QWidget):
             "tools_mill_tool_shape":       self.ui.mill_shape_combo,
             "tools_mill_cutz":             self.ui.mill_cutz_entry,
             "tools_mill_multidepth":       self.ui.mill_multidepth_cb,
+            "tools_mill_depth_strategy":   self.ui.mill_depth_strategy_combo,
             "tools_mill_depthperpass":     self.ui.mill_multidepth_entry,
+            "tools_mill_advance":          self.ui.mill_advance_entry,
+            "tools_mill_ramp_angle":       self.ui.mill_ramp_angle_entry,
             "tools_mill_travelz":          self.ui.mill_travelz_entry,
             "tools_mill_feedrate":         self.ui.mill_frxy_entry,
             "tools_mill_feedrate_z":       self.ui.mill_frz_entry,
@@ -2233,7 +2349,10 @@ class ToolsDB2(QtWidgets.QWidget):
             "gdb_shape":            "tools_mill_tool_shape",
             "gdb_cutz":             "tools_mill_cutz",
             "gdb_multidepth":       "tools_mill_multidepth",
+            "gdb_depth_strategy":   "tools_mill_depth_strategy",
             "gdb_multidepth_entry": "tools_mill_depthperpass",
+            "gdb_advance":          "tools_mill_advance",
+            "gdb_ramp_angle":       "tools_mill_ramp_angle",
             "gdb_travelz":          "tools_mill_travelz",
             "gdb_frxy":             "tools_mill_feedrate",
             "gdb_frz":              "tools_mill_feedrate_z",
@@ -2329,6 +2448,8 @@ class ToolsDB2(QtWidgets.QWidget):
         self.proxy = ToolLibraryFilter(self)
         self.proxy.setSourceModel(self.model)
         self.ui.tree_widget.setModel(self.proxy)
+        self._atc_name_delegate = _AtcToolNameDelegate(self.app, self.ui.tree_widget)
+        self.ui.tree_widget.setItemDelegateForColumn(1, self._atc_name_delegate)
         self.ui.tree_widget.setColumnHidden(0, True)
         self.ui.tree_widget.setSortingEnabled(True)
         self.ui.tree_widget.sortByColumn(1, QtCore.Qt.SortOrder.AscendingOrder)
@@ -2379,7 +2500,7 @@ class ToolsDB2(QtWidgets.QWidget):
     def _apply_unit_suffixes(self):
         units = self.library_units.lower()
         self.ui.ncc_offset_spinner.setSingleStep(0.1 if units == 'mm' else 0.01)
-        lengths = ('tooldia', 'tol_min', 'tol_max', 'tools_mill_cutz', 'tools_mill_depthperpass',
+        lengths = ('tooldia', 'tol_min', 'tol_max', 'tools_mill_cutz', 'tools_mill_depthperpass', 'tools_mill_advance',
                    'tools_mill_travelz', 'tools_mill_offset_value', 'tools_mill_vtipdia',
                    'tools_mill_extracut_length', 'tools_drill_cutz', 'tools_drill_depthperpass',
                    'tools_drill_travelz', 'tools_drill_offset', 'tools_ncc_margin',
@@ -2434,7 +2555,8 @@ class ToolsDB2(QtWidgets.QWidget):
 
         groups = (self.ui.tool_description_box, self.ui.milling_box, self.ui.drill_box)
         for key in advanced | {'tools_mill_vtipdia', 'tools_mill_vtipangle',
-                               'tools_mill_depthperpass', 'tools_drill_depthperpass'}:
+                               'tools_mill_depthperpass', 'tools_mill_advance', 'tools_mill_ramp_angle',
+                               'tools_drill_depthperpass'}:
             widget = self.form_fields[key]
             for box in groups:
                 row_widgets = find_row(box.layout(), widget)
@@ -2444,6 +2566,7 @@ class ToolsDB2(QtWidgets.QWidget):
         self.ui.advanced_cb.toggled.connect(self.update_property_visibility)
         self.ui.mill_shape_combo.currentIndexChanged.connect(self.update_property_visibility)
         self.ui.mill_multidepth_cb.toggled.connect(self.update_property_visibility)
+        self.ui.mill_depth_strategy_combo.currentIndexChanged.connect(self.update_property_visibility)
         self.ui.drill_mpass_cb.toggled.connect(self.update_property_visibility)
         for box in groups:
             for frame in box.findChildren(QtWidgets.QFrame):
@@ -2468,7 +2591,12 @@ class ToolsDB2(QtWidgets.QWidget):
             if key in ('tools_mill_vtipdia', 'tools_mill_vtipangle'):
                 visible = self.ui.mill_shape_combo.get_value() == 5
             elif key == 'tools_mill_depthperpass':
-                visible = self.ui.mill_multidepth_cb.isChecked()
+                visible = self.ui.mill_depth_strategy_combo.get_value() in ('multi', 'ramp') or \
+                    self.ui.mill_multidepth_cb.isChecked()
+            elif key == 'tools_mill_advance':
+                visible = self.ui.mill_depth_strategy_combo.get_value() == 'helical'
+            elif key == 'tools_mill_ramp_angle':
+                visible = self.ui.mill_depth_strategy_combo.get_value() == 'ramp'
             elif key == 'tools_drill_depthperpass':
                 visible = self.ui.drill_mpass_cb.isChecked()
             else:
@@ -2586,6 +2714,10 @@ class ToolsDB2(QtWidgets.QWidget):
         visible = _database_option(self.app, 'cncjob_atc') is True
         self.ui.atc_tool_label.setVisible(visible)
         self.ui.atc_tool_entry.setVisible(visible)
+        # repaint the Name column: the delegate shows '[ATC <number>]' / '[Auto]' only while ATC is on
+        model = getattr(self, 'model', None)
+        if model is not None and model.rowCount():
+            model.dataChanged.emit(model.index(0, 1), model.index(model.rowCount() - 1, 1))
 
     def set_context(self, source='app'):
         targets = {'app': None, 'milling': 1, 'drill': 2, 'iso': 3, 'paint': 4, 'ncc': 5, 'cutout': 6}
@@ -2686,10 +2818,16 @@ class ToolsDB2(QtWidgets.QWidget):
         values.setdefault('tools_iso_voronoi_pads', False)
         # a record without an ATC number is automatic: the field must not keep the number of the previous tool
         values.setdefault('atc_tool_number', 0)
+        # a legacy record without a strategy shows it from the Multi-Depth checkbox, not the previous tool's
+        if 'tools_mill_depth_strategy' not in values:
+            values['tools_mill_depth_strategy'] = 'multi' if values.get('tools_mill_multidepth') else 'single'
+        values.setdefault('tools_mill_advance', self.library_defaults.get('tools_mill_advance', 0.5))
+        values.setdefault('tools_mill_ramp_angle', self.library_defaults.get('tools_mill_ramp_angle', 3.0))
         values.update(name=dict_storage['name'], tooldia=dict_storage['tooldia'])
         for key, widget in self.form_fields.items():
             if key in values:
                 widget.set_value(values[key])
+        self.update_property_visibility()
         self.ui_connect()
 
     def form_to_storage(self, tool):
@@ -3229,6 +3367,19 @@ class ToolsDB2(QtWidgets.QWidget):
             milling = tool['data'].get('tool_target') != 2
             old_cutter = cutter(tool, milling)
             storage[option] = value
+            # Single Pass / Multi-Depth follow the legacy checkbox; Helical and Ramp Entry leave it, so the
+            # Excellon milling default stays independent of the Geometry strategy (as in Preferences).
+            if option == 'tools_mill_depth_strategy':
+                if value in ('multi', 'single'):
+                    storage['tools_mill_multidepth'] = value == 'multi'
+                    with QtCore.QSignalBlocker(self.form_fields['tools_mill_multidepth']):
+                        self.form_fields['tools_mill_multidepth'].set_value(value == 'multi')
+            elif option == 'tools_mill_multidepth':
+                if storage.get('tools_mill_depth_strategy') not in ('helical', 'ramp'):
+                    storage['tools_mill_depth_strategy'] = 'multi' if value else 'single'
+                    with QtCore.QSignalBlocker(self.form_fields['tools_mill_depth_strategy']):
+                        self.form_fields['tools_mill_depth_strategy'].set_value(storage['tools_mill_depth_strategy'])
+            self.update_property_visibility()
             if option == 'tool_target':
                 for key, default in self.library_defaults.items():
                     if key.startswith(OPERATION_PREFIXES[value]):

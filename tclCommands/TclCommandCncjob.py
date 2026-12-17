@@ -42,6 +42,8 @@ class TclCommandCncjob(TclCommandSignaled):
         ('feedrate_rapid', float),
         ('extracut_length', float),
         ('dpp', float),
+        ('depth_strategy', str),
+        ('ramp_angle', float),
         ('toolchangez', float),
         ('toolchangexy', str),
         ('startz', float),
@@ -89,8 +91,10 @@ class TclCommandCncjob(TclCommandSignaled):
             ('feedrate_rapid', 'Rapid moving at speed when cutting.'),
             ('extracut_length', 'Extra cut length past the first point of the path. Enables extra cutting; '
                                'bare -extracut_length uses 0.0, not the configured extra length.'),
-            ('dpp', 'Positive depth per pass. Enables multidepth cutting; bare -dpp uses application '
-                    'tools_mill_depthperpass.'),
+            ('dpp', 'Positive depth per pass. Bare -dpp uses application tools_mill_depthperpass. '
+                    'Enables multi unless the Geometry tool uses ramp or -depth_strategy is given.'),
+            ('depth_strategy', 'Geometry only: single, multi, helical or ramp. Takes precedence over -dpp.'),
+            ('ramp_angle', 'Geometry only: ramp descent angle in degrees.'),
             ('toolchangez', 'Z distance for toolchange (example: 30.0). Enables toolchange; '
                             'bare -toolchangez uses application tools_mill_toolchangez.'),
             ('toolchangexy', 'The X,Y coordinates at Toolchange event in format (x, y) (example: (30.0, 15.2) or '
@@ -135,13 +139,14 @@ class TclCommandCncjob(TclCommandSignaled):
             ('method', 'Excellon only: cut method of the holes and slots: contour, pocket or helical. Without it, '
                        '-overlap or -connect select pocket and -advance selects helical; giving both kinds is an '
                        'error. With none of them every tool keeps its own method.'),
-            ('advance', 'Excellon only: depth of each turn of the helical cut method, in the units of the project. '
-                        'Without -method it selects helical.')
+            ('advance', 'Depth per helical turn in project units. For Excellon without -method it selects helical.')
         ]),
         'examples': ['cncjob exc_name -mill_dia 0.8 -milling_type drills -method pocket -overlap 10 -z_cut -1.8',
                      'cncjob exc_name -mill_dia 0.8 -method helical -advance 0.3 -z_cut -1.8',
                      'cncjob geo_name -offset_type out -job_type polishing -polish_margin 1 -optimization T',
                      'cncjob geo_name -dia 0.5 -z_cut -1.8 -dpp 0.6 -z_move 2 -feedrate 120 -pp default',
+                     'cncjob geo_name -z_cut -1.8 -depth_strategy ramp -dpp 0.6 -ramp_angle 5',
+                     'cncjob geo_name -z_cut -1.8 -depth_strategy helical -advance 0.3',
                      'cncjob geo_name -dpp -toolchangez -dwelltime -extracut_length -startz -spindlespeed']
     }
 
@@ -197,7 +202,7 @@ class TclCommandCncjob(TclCommandSignaled):
         # the options that the user gave: the others keep the settings of the tools
         given = set(args)
         try:
-            extra = self._parse_milling_options(args)
+            extra = self._parse_milling_options(args, geometry=obj.kind == 'geometry')
         except ValueError as err:
             if muted is False:
                 self.raise_tcl_error(str(err))
@@ -357,7 +362,7 @@ class TclCommandCncjob(TclCommandSignaled):
     _JOB_TYPES = {'roughing': 0, 'finishing': 1, 'isolation': 2, 'polishing': 3}
     _POLISH_METHODS = {'standard': 0, 'seed': 1, 'lines': 2}
 
-    def _parse_milling_options(self, args):
+    def _parse_milling_options(self, args, geometry=False):
         """Remove the milling options from args, return them as tools_mill_* keys. Raises ValueError."""
         def choice(name, names, count):
             value = str(args.pop(name)).strip().lower()
@@ -369,6 +374,24 @@ class TclCommandCncjob(TclCommandSignaled):
                 name, ', '.join(list(names) + [str(i) for i in range(count)])))
 
         extra = {}
+        if not geometry:
+            unsupported = [option for option in ('depth_strategy', 'ramp_angle') if option in args]
+            if unsupported:
+                raise ValueError("Unsupported option(s) for Excellon: %s. These options are Geometry only." %
+                                 ', '.join('-' + option for option in unsupported))
+        if 'depth_strategy' in args:
+            strategy = str(args.pop('depth_strategy')).strip().lower()
+            if strategy not in ('single', 'multi', 'helical', 'ramp'):
+                raise ValueError("The value of -depth_strategy needs to be one of: single, multi, helical, ramp.")
+            if geometry:
+                extra['tools_mill_depth_strategy'] = strategy
+                extra['tools_mill_multidepth'] = strategy == 'multi'
+        if 'ramp_angle' in args:
+            angle = float(args.pop('ramp_angle'))
+            if geometry:
+                extra['tools_mill_ramp_angle'] = angle
+        if geometry and 'advance' in args:
+            extra['tools_mill_advance'] = float(args.pop('advance'))
         if 'offset_type' in args:
             extra['tools_mill_offset_type'] = choice('offset_type', self._OFFSET_TYPES, 4)
         if 'offset_value' in args:
@@ -431,7 +454,7 @@ class TclCommandCncjob(TclCommandSignaled):
         return extra
 
     @staticmethod
-    def _mill_data(args, given):
+    def _mill_data(args, given, geometry=True):
         """The tools_mill_* settings of the arguments in `given`."""
         data = {}
         for option, key in (('z_cut', 'tools_mill_cutz'), ('z_move', 'tools_mill_travelz'),
@@ -446,7 +469,8 @@ class TclCommandCncjob(TclCommandSignaled):
             data['tools_mill_extracut'] = args["extracut"]
             data['tools_mill_extracut_length'] = args["extracut_length"]
         if 'dpp' in given:
-            data['tools_mill_multidepth'] = args["multidepth"]
+            if not geometry:
+                data['tools_mill_multidepth'] = args["multidepth"]
             data['tools_mill_depthperpass'] = args["dpp"]
         if 'toolchangez' in given:
             data['tools_mill_toolchange'] = args["toolchange"]
@@ -456,11 +480,16 @@ class TclCommandCncjob(TclCommandSignaled):
             data['tools_mill_dwelltime'] = args["dwelltime"]
         return data
 
-    def _apply_to_tool(self, data, args, given):
+    def _apply_to_tool(self, data, args, given, geometry=True):
         """Write the arguments that the user gave into the data of one tool; the rest of the tool is kept."""
         data.setdefault('seg_x', self._app_option('geometry_seg_x'))
         data.setdefault('seg_y', self._app_option('geometry_seg_y'))
-        new = self._mill_data(args, given)
+        new = self._mill_data(args, given, geometry)
+        if geometry and 'dpp' in given and 'depth_strategy' not in given:
+            strategy = data.get('tools_mill_depth_strategy', data.get('depth_strategy'))
+            if strategy != 'ramp':
+                new['tools_mill_depth_strategy'] = 'multi'
+                new['tools_mill_multidepth'] = True
         data.update(new)
         pp = str(data.get('tools_mill_ppname_g', args["pp"]))
         laser = 'laser' in pp
@@ -496,8 +525,8 @@ class TclCommandCncjob(TclCommandSignaled):
                 continue
             tool = deepcopy(source)
             data = tool.setdefault('data', {})
-            milling._complete_milling_tool_data({uid: tool}, tool_pp_used=False, warn=False)
-            self._apply_to_tool(data, args, given)
+            milling._complete_milling_tool_data({uid: tool}, tool_pp_used=False, warn=False, excellon=True)
+            self._apply_to_tool(data, args, given, geometry=False)
             data.update(extra)
             # ATC: -mill_dia makes another milling bit: the stored number of the bit is not its number (automatic)
             if excellon_mill_cutter(data) != excellon_mill_cutter(source.get('data')):

@@ -1080,11 +1080,14 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
 
             geo_obj.obj_options['type'] = 'Excellon Geometry'
             geo_obj.obj_options["tools_mill_tooldia"] = str(tooldia)
-            # the CNC job reads tools_mill_multidepth
-            geo_obj.obj_options["tools_mill_multidepth"] = self._milling_multidepth(app_obj)
+            # the CNC job reads tools_mill_multidepth and its depth strategy
+            multidepth = self._milling_multidepth(app_obj)
+            strategy = 'multi' if multidepth else 'single'
+            geo_obj.obj_options["tools_mill_multidepth"] = multidepth
+            geo_obj.obj_options["tools_mill_depth_strategy"] = strategy
             geo_obj.tools[1]['tooldia'] = tooldia
-            geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia,
-                                          tools_mill_multidepth=geo_obj.obj_options["tools_mill_multidepth"])
+            geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia, tools_mill_multidepth=multidepth,
+                                          tools_mill_depth_strategy=strategy)
             geo_obj.tools[1]['solid_geometry'] = MillingGen.milling_drills_geometry(
                 self.tools, tools, tooldia, steps=self._milling_steps, decimals=self.decimals, units=self.units)
 
@@ -1138,10 +1141,13 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
 
             geo_obj.obj_options['type'] = 'Excellon Geometry'
             geo_obj.obj_options["tools_mill_tooldia"] = str(tooldia)
-            geo_obj.obj_options["tools_mill_multidepth"] = self._milling_multidepth(app_obj)
+            multidepth = self._milling_multidepth(app_obj)
+            strategy = 'multi' if multidepth else 'single'
+            geo_obj.obj_options["tools_mill_multidepth"] = multidepth
+            geo_obj.obj_options["tools_mill_depth_strategy"] = strategy
             geo_obj.tools[1]['tooldia'] = tooldia
-            geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia,
-                                          tools_mill_multidepth=geo_obj.obj_options["tools_mill_multidepth"])
+            geo_obj.tools[1]['data'].update(tools_mill_tooldia=tooldia, tools_mill_multidepth=multidepth,
+                                          tools_mill_depth_strategy=strategy)
             geo_obj.tools[1]['solid_geometry'] = MillingGen.milling_slots_geometry(
                 self.tools, use_tools, tooldia, self.decimals, self._milling_steps, line_string=LineString,
                 units=self.units)

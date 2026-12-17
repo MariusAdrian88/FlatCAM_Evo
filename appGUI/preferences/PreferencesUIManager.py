@@ -397,6 +397,7 @@ class PreferencesUIManager(QtCore.QObject):
             "cncjob_steps_per_circle":  self.ui.cncjob_pref_form.cncjob_gen_group.steps_per_circle_entry,
             "cncjob_line_ending":       self.ui.cncjob_pref_form.cncjob_gen_group.line_ending_cb,
             "cncjob_atc":               self.ui.cncjob_pref_form.cncjob_gen_group.atc_cb,
+            "cncjob_atc_external_xy":   self.ui.cncjob_pref_form.cncjob_gen_group.atc_external_xy_cb,
             "cncjob_plot_line":         self.ui.cncjob_pref_form.cncjob_gen_group.line_color_entry,
             "cncjob_plot_fill":         self.ui.cncjob_pref_form.cncjob_gen_group.fill_color_entry,
             "cncjob_travel_line":       self.ui.cncjob_pref_form.cncjob_gen_group.tline_color_entry,
@@ -486,6 +487,9 @@ class PreferencesUIManager(QtCore.QObject):
             "tools_mill_endxy": self.ui.plugin_pref_form.tools_mill_group.endxy_entry,
             "tools_mill_depthperpass": self.ui.plugin_pref_form.tools_mill_group.depthperpass_entry,
             "tools_mill_multidepth": self.ui.plugin_pref_form.tools_mill_group.multidepth_cb,
+            "tools_mill_depth_strategy": self.ui.plugin_pref_form.tools_mill_group.depth_strategy_combo,
+            "tools_mill_advance": self.ui.plugin_pref_form.tools_mill_group.depth_advance_entry,
+            "tools_mill_ramp_angle": self.ui.plugin_pref_form.tools_mill_group.ramp_angle_entry,
 
             # Miiling Plugin Advanced Options
             "tools_mill_toolchangexy": self.ui.plugin_pref_form.tools_mill_group.toolchangexy_entry,
@@ -665,7 +669,9 @@ class PreferencesUIManager(QtCore.QObject):
             "tools_cutout_margin":          self.ui.plugin_pref_form.tools_cutout_group.cutout_margin_entry,
             "tools_cutout_z":               self.ui.plugin_pref_form.tools_cutout_group.cutz_entry,
             "tools_cutout_depthperpass":    self.ui.plugin_pref_form.tools_cutout_group.maxdepth_entry,
-            "tools_cutout_mdepth":          self.ui.plugin_pref_form.tools_cutout_group.mpass_cb,
+            "tools_cutout_depth_strategy":  self.ui.plugin_pref_form.tools_cutout_group.depth_strategy_combo,
+            "tools_cutout_advance":         self.ui.plugin_pref_form.tools_cutout_group.advance_entry,
+            "tools_cutout_ramp_angle":      self.ui.plugin_pref_form.tools_cutout_group.ramp_angle_entry,
             "tools_cutout_gapsize":         self.ui.plugin_pref_form.tools_cutout_group.cutout_gap_entry,
             "tools_cutout_gaps_ff":         self.ui.plugin_pref_form.tools_cutout_group.gaps_combo,
             "tools_cutout_convexshape":     self.ui.plugin_pref_form.tools_cutout_group.convex_box,
@@ -1383,6 +1389,11 @@ class PreferencesUIManager(QtCore.QObject):
             except Exception as e:
                 self.ui.app.log.error("App.defaults_read_form() --> %s" % str(e))
                 raise
+        # Older versions read this flag. A reload can leave it stale even without a combo edit.
+        if (keys is None or 'tools_cutout_depth_strategy' in edited) and 'tools_cutout_depth_strategy' not in self.locked:
+            strategy = options.get('tools_cutout_depth_strategy')
+            if strategy is not None and options.get('tools_cutout_mdepth') != (strategy == 'multi'):
+                options['tools_cutout_mdepth'] = strategy == 'multi'
         self._locked_drafts = drafts
         if project_before is not None and dict(self.ui.app.options.options) != project_before:
             if self.ui.app.projects is not None:
@@ -1426,6 +1437,8 @@ class PreferencesUIManager(QtCore.QObject):
                     self.ui.app.log.debug("Preferences: could not snapshot %s: %s", option, err)
         finally:
             self._writing_form = False
+        # the external ATC positioning choice is shown only while ATC is on (a reload may not toggle it)
+        self.ui.cncjob_pref_form.cncjob_gen_group.update_atc_external_xy_visibility()
         window = self._window()
         if window is not None:
             window.update_scope()

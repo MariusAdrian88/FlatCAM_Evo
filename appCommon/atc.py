@@ -2,7 +2,7 @@
 Automatic Tool Changer (ATC) support of the G-code: the T numbers of the tools and the text of the tool change.
 
 A tool can hold a fixed ATC number in tool['data']['atc_tool_number'] (1 ... 9999); 0, a missing key or an invalid value
-means automatic. The functions here are pure: no Qt, no application.
+means automatic. The functions here are pure except external_atc_xy(), which reads the two ATC options of the app.
 """
 
 import re
@@ -198,6 +198,26 @@ def _split_comment(line):
 
 def _is_toolchange(code):
     return bool(_M6_RE.search(code) or _GETTOOL_RE.match(code))
+
+
+# the automatic posts whose tool change block, made with xy_toolchange=None, moves in Z only before its
+# M6 / GETTOOL line (Line_xyz does so with the atc_external_xy flag of its block): the machine does its own
+# XY positioning for the change. Every other post (manual, probe, laser, no M6) is not listed and is unchanged.
+EXTERNAL_ATC_XY_POSTS = frozenset((
+    'default', 'GRBL_11', 'grblHAL', 'FluidNC', 'Berta_CNC', 'LinuxCNC', 'Mach3', 'Mach4', 'PlanetCNC',
+    'UCCNC', 'ISEL_CNC', 'ISEL_ICP_CNC', 'Line_xyz'))
+
+
+def external_atc_xy(app, pp_name):
+    """
+    True when the machine does its own XY positioning for the automatic tool change of the post pp_name: the
+    options 'cncjob_atc' and 'cncjob_atc_external_xy' are both On (strictly True, by the project option lookup)
+    and pp_name is one of EXTERNAL_ATC_XY_POSTS. The lookup is imported here: camlib imports this module.
+    """
+    if app is None or pp_name not in EXTERNAL_ATC_XY_POSTS:
+        return False
+    from camlib import app_option
+    return app_option(app, 'cncjob_atc') is True and app_option(app, 'cncjob_atc_external_xy') is True
 
 
 def _with_keyword(comment):

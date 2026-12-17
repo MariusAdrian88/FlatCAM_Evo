@@ -634,7 +634,9 @@ def test_convert_project_units_failure_changes_nothing(unit_conversion_project, 
     job.ui.tooldia_entry.set_value(0.975)
     manager = PreferencesUIManager.__new__(PreferencesUIManager)
     app.headless = False  # This case exercises GUI rollback, including the pending Preferences form.
-    manager.ui = SimpleNamespace(app=app)
+    manager.ui = SimpleNamespace(app=app,
+                                 cncjob_pref_form=SimpleNamespace(cncjob_gen_group=SimpleNamespace(
+                                     update_atc_external_xy_visibility=lambda: None)))
     manager.defaults = app.defaults
     manager.locked = manager.locked_values = {}
     manager.defaults_form_fields = {key: FCDoubleSpinner() for key in ('tools_cutout_z', 'global_gridx')}

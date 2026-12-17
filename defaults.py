@@ -69,6 +69,15 @@ def project_options(options):
     return {k: v for k, v in options.items() if is_project_key(k)}
 
 
+def _migrate_depth_strategy(options):
+    """Fill a missing depth strategy from the legacy Multi-Depth checkbox."""
+    for strategy, checkbox in (('tools_mill_depth_strategy', 'tools_mill_multidepth'),
+                               ('tools_cutout_depth_strategy', 'tools_cutout_mdepth')):
+        if strategy not in options and checkbox in options:
+            options[strategy] = 'multi' if options[checkbox] else 'single'
+    return options
+
+
 def clean_project_options(options):
     """
     Return the project keys of the options of a project file, ready to be applied: the application keys are left out
@@ -83,7 +92,7 @@ def clean_project_options(options):
             if value is None:
                 continue
         clean[key] = value
-    return clean
+    return _migrate_depth_strategy(clean)
 
 
 class AppDefaults:
@@ -489,6 +498,8 @@ class AppDefaults:
         "cncjob_fr_decimals": 2,
         # Automatic Tool Changer: the T numbers are the ATC numbers of the tools (atc_tool_number of the tool data)
         "cncjob_atc": False,
+        # With ATC: the external controller positions XY at the automatic tool change (M6)
+        "cncjob_atc_external_xy": False,
 
         # bed square compensation
         "cncjob_bed_max_x": 300,
@@ -645,7 +656,10 @@ class AppDefaults:
         "tools_mill_vtipdia": 0.1,
         "tools_mill_vtipangle": 30,
         "tools_mill_multidepth": False,
+        "tools_mill_depth_strategy": 'single',   # Multi-Depth off
         "tools_mill_depthperpass": 0.8,
+        "tools_mill_advance": 0.5,               # helical Advance, in project units
+        "tools_mill_ramp_angle": 3.0,            # Ramp Angle, in degrees
         "tools_mill_travelz": 2,
 
         "tools_mill_toolchange": False,
@@ -822,6 +836,9 @@ class AppDefaults:
         "tools_cutout_z": -1.8,
         "tools_cutout_depthperpass": 0.6,
         "tools_cutout_mdepth": True,
+        "tools_cutout_depth_strategy": 'multi',  # Multi-Depth on
+        "tools_cutout_advance": 0.5,             # helical Advance, in project units
+        "tools_cutout_ramp_angle": 3.0,          # Ramp Angle, in degrees
         "tools_cutout_gapsize": 4,
         "tools_cutout_gaps_ff": "4",
         "tools_cutout_convexshape": False,
@@ -1564,6 +1581,7 @@ class AppDefaults:
         defaults.pop('global_graphic_engine', None)
         defaults.pop('global_autosave', None)
         defaults.pop('global_autosave_timeout', None)
+        _migrate_depth_strategy(defaults)
 
         # Migrate before merging: the old appearance also selected the stylesheet.
         if 'global_styling' not in defaults:
@@ -1912,6 +1930,7 @@ class AppOptions:
             inform.emit('[ERROR] %s' % _("Preferences must be a JSON object."))
             return False
 
+        _migrate_depth_strategy(options)
         options.pop('global_graphic_engine', None)
         if keep_project_units and self.app_defaults is not None:
             return self._load_import(options, include_app_keys)

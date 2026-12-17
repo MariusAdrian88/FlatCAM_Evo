@@ -1013,7 +1013,7 @@ class TestLocalizedGeometryFixes(unittest.TestCase):
         data.update(tools_mill_tooldia=1, tools_mill_offset_value=0,
                     tools_mill_optimization_type='R', tools_mill_cutz=0.8,
                     tools_mill_travelz=-2, tools_mill_depthperpass=2,
-                    tools_mill_multidepth=True)
+                    tools_mill_multidepth=True, tools_mill_depth_strategy='multi')
         tools = {1: {'data': data, 'solid_geometry': [LineString([(0, 0), (2, 0)])]}}
 
         def generate(tool=1):

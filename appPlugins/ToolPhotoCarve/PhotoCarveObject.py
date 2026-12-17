@@ -186,7 +186,8 @@ def build_geometry(result, params, milldefaults, source=None):
                   'role': part.role}
         data = deepcopy(milldefaults)
         data.update(tools_mill_tooldia=cutter['diameter'], tools_mill_cutz=0.0 if laser else minimum,
-                    tools_mill_multidepth=False, tools_mill_offset_type=0, tools_mill_offset_value=0.0,
+                    tools_mill_multidepth=False, tools_mill_depth_strategy='single',
+                    tools_mill_offset_type=0, tools_mill_offset_value=0.0,
                     tools_mill_extracut=False, tools_mill_area_exclusion=False, tools_mill_polish=False,
                     tools_mill_tool_shape=6 if laser else MILL_SHAPES[cutter['kind']],
                     tools_mill_vtipdia=cutter['tip_diameter'], tools_mill_vtipangle=cutter['angle_deg'])

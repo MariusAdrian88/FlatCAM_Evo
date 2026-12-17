@@ -1,6 +1,7 @@
 """Explicit-data geometry and tool calculations for Milling."""
 
 import math
+from bisect import bisect_left, bisect_right
 
 from shapely import LineString, Point, box
 
@@ -473,6 +474,239 @@ def helical_feature_path(paths, cut_z, advance, check_abort=None):
             z = max(cut_z, -advance * (turn + distances[i] / length))
             path.append((*vertices[i], z))
     raise AssertionError('the helical terminal split must occur within the perimeter')
+
+
+class RampPointLimitError(ValueError):
+    """The ramp cannot fit within the requested point limit."""
+
+
+def ramp_feature_path(paths, cut_z, depthperpass, angle, check_abort=None, *, point_limit=None):
+    """Return surface-to-finish XYZ tuples. An explicit limit reports overflow via RampPointLimitError."""
+    if (len(paths) != 1 or not math.isfinite(cut_z) or not math.isfinite(depthperpass)
+            or not math.isfinite(angle) or cut_z >= 0 or depthperpass <= 0 or not 0 < angle < 90):
+        return []
+    perimeter, = paths
+    if perimeter.is_empty:
+        return []
+
+    vertices = [perimeter.coords[0]]
+    distances = [0.0]
+    for point in perimeter.coords[1:]:
+        distance = distances[-1] + math.dist(vertices[-1], point)
+        if not math.isfinite(distance):
+            return []
+        if distance > distances[-1]:
+            vertices.append(point)
+            distances.append(distance)
+    length = distances[-1]
+    if not length:
+        return []
+
+    tangent = math.tan(math.radians(angle))
+    if not math.isfinite(tangent) or tangent <= 0:
+        return []
+    total_depth = -cut_z
+    try:
+        ratio = total_depth / depthperpass
+        total_ramp = total_depth / tangent
+        laps = total_ramp / length
+    except OverflowError:
+        return []
+    if not math.isfinite(ratio) or not math.isfinite(total_ramp) or not math.isfinite(laps):
+        return []
+    if abs(ratio - round(ratio)) <= math.ulp(ratio):
+        ratio = round(ratio)
+    steps = max(1, math.ceil(ratio))
+
+    closed = perimeter.is_closed
+    segments = len(vertices) - 1
+    lower_edge = segments if closed else 1
+    ramp_laps = max(0, math.floor(laps) - (steps - 1))
+    # Each layer finishes with at least one full traversal.
+    lower_points = 1 + max(steps, ramp_laps * lower_edge) + steps * segments
+    limit = EXCELLON_POINT_LIMIT if point_limit is None else min(point_limit, EXCELLON_POINT_LIMIT)
+
+    def exceeds_limit(count):
+        if count <= limit:
+            return False
+        if point_limit is not None:
+            raise RampPointLimitError(limit)
+        return True
+
+    if exceeds_limit(lower_points):
+        return []
+    if check_abort:
+        check_abort()
+
+    path = [(*vertices[0], 0.0)]
+    count = len(vertices)
+    snap = length * 1e-12
+    u = 0.0
+    direction = 1
+
+    def append(point):
+        if exceeds_limit(len(path) + 1):
+            return False
+        if check_abort and len(path) % 1024 == 0:
+            check_abort()
+        path.append(point)
+        return True
+
+    def advance(distance, end_z):
+        nonlocal u, direction
+        start_x, start_y, start_z = path[-1]
+        start_u, start_direction = u, direction
+        period = length if closed else 2.0 * length
+        whole_laps = round(distance / period)
+        whole_period = whole_laps > 0 and abs(distance - whole_laps * period) <= snap
+        remaining = distance
+        traveled = 0.0
+        while True:
+            if closed:
+                if u >= length:
+                    u = 0.0
+            elif direction > 0:
+                if u >= length:
+                    u = length
+                    direction = -1
+            elif u <= 0.0:
+                u = 0.0
+                direction = 1
+            if direction > 0:
+                idx = bisect_right(distances, u) - 1
+                if idx < 0:
+                    idx = 0
+                elif idx > count - 2:
+                    idx = count - 2
+                available = distances[idx + 1] - u
+                next_u = distances[idx + 1]
+            else:
+                idx = bisect_left(distances, u) - 1
+                if idx < 0:
+                    idx = 0
+                elif idx > count - 2:
+                    idx = count - 2
+                available = u - distances[idx]
+                next_u = distances[idx]
+            if available <= 0:
+                return False
+            if remaining <= available + snap:
+                target_u = next_u if remaining >= available else u + direction * remaining
+                fraction = (target_u - distances[idx]) / (distances[idx + 1] - distances[idx])
+                x = vertices[idx][0] + fraction * (vertices[idx + 1][0] - vertices[idx][0])
+                y = vertices[idx][1] + fraction * (vertices[idx + 1][1] - vertices[idx][1])
+                if whole_period:
+                    x, y = start_x, start_y
+                    target_u = start_u
+                    direction = start_direction
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    return False
+                if (x, y) == (path[-1][0], path[-1][1]):
+                    return end_z == path[-1][2]
+                u = target_u
+                return append((x, y, end_z))
+            next_index = idx + 1 if direction > 0 else idx
+            x, y = vertices[next_index]
+            traveled += available
+            remaining -= available
+            z = start_z + (end_z - start_z) * (traveled / distance)
+            if not math.isfinite(z):
+                return False
+            if (x, y) != (path[-1][0], path[-1][1]):
+                if not append((x, y, z)):
+                    return False
+            u = next_u
+            if remaining <= 0:
+                return True
+
+    for step in range(steps):
+        target_z = cut_z if step == steps - 1 else max(cut_z, -depthperpass * (step + 1))
+        start_z = path[-1][2]
+        if target_z >= start_z:
+            continue
+        drop = start_z - target_z
+        try:
+            ramp_distance = drop / tangent
+        except OverflowError:
+            return []
+        if not math.isfinite(ramp_distance) or ramp_distance <= 0:
+            return []
+        if not advance(ramp_distance, target_z):
+            return []
+        if closed:
+            if not advance(length, target_z):
+                return []
+            continue
+
+        # Finish via the nearer end along the contour, then cut the entire span.
+        if u <= length - u:
+            to_end = range(bisect_left(distances, u) - 1, -1, -1)
+            across = range(1, count)
+        else:
+            to_end = range(bisect_right(distances, u), count)
+            across = range(count - 2, -1, -1)
+        for indices in (to_end, across):
+            for idx in indices:
+                if vertices[idx] != path[-1][:2] and not append((*vertices[idx], target_z)):
+                    return []
+        u = distances[across[-1]]
+        direction = 1 if u == 0.0 else -1
+    if path[-1][2] != cut_z:
+        return []
+    return path
+
+
+def extend_finish_overlap(points, geo, cut_z, extra_length, check_abort=None):
+    """Continue a closed helix or ramp along at most one final-depth lap."""
+    if check_abort:
+        check_abort()
+    if (not points or len(points) > EXCELLON_POINT_LIMIT or geo.is_empty
+            or not math.isfinite(cut_z) or cut_z >= 0
+            or not math.isfinite(extra_length) or extra_length < 0):
+        return []
+    length = geo.length
+    if not math.isfinite(length) or length <= 0:
+        return []
+
+    start = 0
+    for i, point in enumerate(points):
+        if check_abort and i and i % 1024 == 0:
+            check_abort()
+        if len(point) != 3 or not all(map(math.isfinite, point)):
+            return []
+        if point[2] != cut_z:
+            start = i + 1
+    if start >= len(points) - 1:
+        return []
+    result = list(points)
+    if not geo.is_closed:
+        return result
+    # Ramp interpolation can round the two copies of the seam differently.
+    if math.dist(points[start], points[-1]) > length * 1e-12:
+        return []
+
+    remaining = extra_length
+    for i in range(start + 1, len(points)):
+        if check_abort and i % 1024 == 0:
+            check_abort()
+        previous = result[-1]
+        end = points[i]
+        distance = math.dist(previous, end)
+        if not distance:
+            continue
+        if not math.isfinite(distance) or len(result) >= EXCELLON_POINT_LIMIT:
+            return []
+        if 0 < remaining < distance:
+            fraction = remaining / distance
+            x = previous[0] + fraction * (end[0] - previous[0])
+            y = previous[1] + fraction * (end[1] - previous[1])
+            result.append((x, y, cut_z))
+            break
+        result.append(end)
+        remaining -= distance
+        if remaining <= 0:
+            break
+    return result
 
 
 def polishing_area(bounds, margin, make_box=box):
