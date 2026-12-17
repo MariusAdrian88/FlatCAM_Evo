@@ -1612,7 +1612,7 @@ class DipTraceParser:
             identity = reader.number()
             reader.take(1)
             if (max(flags) > 1 or not 0 <= layer_id < len(self.BOARD_LAYERS)
-                    or kind not in range(10) or identity != index):
+                    or kind not in range(11) or identity != index):
                 raise DipTraceParseError('Invalid DipTrace board graphic')
             layer = copper if layer_id == 3 else self.BOARD_LAYERS[layer_id]
             records.append({'kind': kind, 'layer': layer, 'points': points, 'text': text,
@@ -1678,7 +1678,7 @@ class DipTraceParser:
             if not record['enabled'] or record['layer'] is None:
                 continue
             kind, layer, points, width = record['kind'], record['layer'], record['points'], record['width']
-            if kind not in (6, 7):
+            if kind not in (6, 7, 10):
                 mapping = {0: 1, 1: 6, 2: 2, 3: 4, 4: 3, 5: 5, 8: 8, 9: 9}
                 def draw(width, layer=layer, kind=mapping.get(kind, -1), points=points):
                     shape, follow = self._graphic(kind, points, width)
@@ -1743,6 +1743,23 @@ class DipTraceParser:
         self.warnings.append('DipTrace picture %d on %s is drawn from the dark pixels of %s; verify it '
                              'before fabrication.' % (number, layer, os.path.basename(name)))
 
+    def _barcode(self, layer, anchor, contours, angle, size):
+        # A DipTrace QR code is saved as its module squares (one closed contour each, x 0..W,
+        # y -H..0 from the anchor, the top-left corner; a bottom code is stored already mirrored,
+        # so it isn't flipped again), so no encoder is needed. A record
+        # whose contours can't be used is skipped with a warning, never a parse failure.
+        width, height, vector_width, vector_height = size
+        polygons = [Polygon(contour) for contour in contours if len(contour) >= 3]
+        if not polygons or min(width, height, vector_width, vector_height) <= 0:
+            self.warnings.append('A DipTrace barcode has no usable saved module geometry; it is not imported.')
+            return
+        image = unary_union([polygon for polygon in polygons if polygon.is_valid])
+        if image.is_empty:
+            self.warnings.append('A DipTrace barcode has no usable saved module geometry; it is not imported.')
+            return
+        image = scale(image, xfact=width / vector_width, yfact=height / vector_height, origin=(0, 0))
+        self._add(layer, translate(rotate(image, angle, origin=(0, 0)), *anchor))
+
     def _board_extensions(self, data, start, records):
         if not records:
             return
@@ -1791,9 +1808,11 @@ class DipTraceParser:
             if not record['enabled'] or record['layer'] is None:
                 continue
             layer, points, kind = record['layer'], record['points'], record['kind']
-            if kind not in (6, 7) or not points:
+            if kind not in (6, 7, 10) or not points:
                 continue
-            if contours:
+            if kind == 10:
+                self._barcode(layer, points[0], contours, angle, (width, height, vw, vh))
+            elif contours:
                 if min(width, height, vw, vh) <= 0:
                     raise DipTraceParseError('Invalid DipTrace vector picture scale')
                 image = Polygon()
