@@ -560,9 +560,21 @@ class Film(AppTool):
         except (ValueError, RuntimeError) as error:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Film preview failed"), error))
             return
+        marks_warning = None
+        if artifact.get('marks_cut'):
+            marks_warning = '[WARNING_NOTCL] %s' % _(
+                "The page cuts one or more pin marks. Use a larger page, the other orientation, a smaller margin "
+                "or the 'Bounds' page size.")
         if drills_error is not None:
+            # the error of the drills stays the last message
+            if marks_warning:
+                self.app.inform.emit(marks_warning)
+                marks_warning = None
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Pin marker drills failed"), drills_error))
         if token != self._token or not self._active:
+            # the film is already in the project
+            if marks_warning:
+                self.app.inform.emit(marks_warning)
             return
         self._artifact = artifact
         self.ui.save_button.setEnabled(True)
@@ -570,6 +582,9 @@ class Film(AppTool):
             self.save_film()
         elif drills_error is None:
             self.app.inform.emit('[success] %s' % _("Film generated. Inspect it, then Save."))
+        # after the success text, so that the warning stays in the status bar
+        if marks_warning:
+            self.app.inform.emit(marks_warning)
 
     def commit_pdf(self, artifact):
         """Keep the generated PDF in the project; its viewer belongs to the Document, not the tool."""

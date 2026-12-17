@@ -410,6 +410,7 @@ def generate_film(snapshot):
     else:
         svg = create_positive_svg(svg_geo, box_geo.bounds, margin, color, 1.0, snapshot['units'].lower())
     page_size = snapshot['page_size']
+    marks_cut = False
     if snapshot['format'] == 'pdf':
         # the artwork in the coordinates of the drawing; its lower-left corner is at (x0, y0) on a fixed page
         xmin, ymin, xmax, ymax = bounds
@@ -421,11 +422,19 @@ def generate_film(snapshot):
             page_xmax, page_ymax = page_size[0] / unit, page_size[1] / unit
             dx, dy = x0 - area[0], y0 - area[1]
             xmin, xmax, ymin, ymax = xmin + dx, xmax + dx, ymin + dy, ymax + dy
+            if markers:
+                # the page cuts a mark that is fully or partly off it; 1 um tolerance for a mark at the edge
+                tolerance = 0.001 / 25.4 if snapshot['units'].upper() == 'IN' else 0.001
+                mx0, my0, mx1, my1 = marks.bounds
+                marks_cut = mx0 + dx < -tolerance or my0 + dy < -tolerance or \
+                    mx1 + dx > page_xmax + tolerance or my1 + dy > page_ymax + tolerance
         if xmax < 0 or ymax < 0 or xmin > page_xmax or ymin > page_ymax:
             raise FilmError('outside_page', 'The artwork must intersect the selected page or box plus border.')
     data = render_film(svg, snapshot['format'], page_size, snapshot['units'], box_geo.bounds, snapshot['dpi'])
     artifact = {'data': data, 'svg': svg, 'format': snapshot['format'], 'dpi': snapshot['dpi'],
                 'name': snapshot['name'] + '_film.' + snapshot['format']}
+    if marks_cut:
+        artifact['marks_cut'] = True
     if markers and markers.get('excellon'):
         # the drills are at the centers of the transformed marks; Scale does not change their diameter
         artifact['drills'] = {'centers': [(point.x, point.y) for point in center_geo.geoms],

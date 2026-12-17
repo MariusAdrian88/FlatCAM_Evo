@@ -396,6 +396,16 @@ class TestFilmMarkers(unittest.TestCase):
         root = ElementTree.fromstring(FilmGen.generate_film(markers_snapshot(negative=True, margin=3))['svg'])
         self.assertEqual((root.get('width'), root.get('height')), ('16.0mm', '16.0mm'))
 
+    def test_a_fixed_pdf_page_that_cuts_a_mark_still_gives_the_film_with_a_flag(self):
+        # on the page the marks span x 0 .. 11.55, y 0 .. 13.1 (the drawing starts at the box corner)
+        for width, height, cut in ((12, 12, True), (11.55, 13.1, False), (20, 20, False)):
+            with self.subTest(page=(width, height)):
+                snapshot = markers_snapshot('pdf')
+                snapshot['page_size'] = (width * mm, height * mm)
+                artifact = FilmGen.generate_film(snapshot)
+                self.assertTrue(artifact['data'].startswith(b'%PDF'))
+                self.assertEqual(bool(artifact.get('marks_cut')), cut)
+
 
 class TestFilmGeneration(unittest.TestCase):
     @classmethod
