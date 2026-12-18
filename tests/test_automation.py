@@ -19,6 +19,19 @@ def example(session):
             ]}
 
 
+def _pump_until(predicate):
+    # Queued events are delivered before timers and a round delivers only a
+    # snapshot, so pump until the condition holds instead of waiting by wall
+    # clock, which can expire while the backlog is still draining.
+    app = QtCore.QCoreApplication.instance()
+    for _ in range(1000):
+        if predicate():
+            return True
+        app.processEvents()
+        QTest.qWait(1)
+    return bool(predicate())
+
+
 def check_draw_frames(editor, runner, subtests):
     from vispy.util.event import EventEmitter
 
@@ -38,14 +51,15 @@ def check_draw_frames(editor, runner, subtests):
         if advance != 'live':
             runner.pause()
             if advance == 'step and resume':
-                QTest.qWait(60)
+                # Wait for the paint itself: a backlog can delay it past the watchdog.
+                _pump_until(lambda: bool(frames))
             runner.step()
             if advance == 'two rapid steps':
                 runner.step()
             else:
                 runner.resume()
         with subtests.test(advance):
-            assert completed or completed.wait(1000)
+            assert _pump_until(lambda: bool(completed))
             assert frames == [2, 3, 4]
             assert len(results) == 3
         runner.rollback(session)
@@ -65,7 +79,7 @@ def check_draw_frames(editor, runner, subtests):
 
     runner.finished.connect(continue_live)
     runner.execute(session, first)
-    QTest.qWait(180)
+    _pump_until(lambda: len(frames) >= 3)
     with subtests.test('finished starts another Live batch after final paint'):
         assert frames == [2, 3, 4]
     runner.rollback(session)
@@ -283,7 +297,7 @@ def test_panel_session_controls(subtests):
         placed = editor.app.ui.plugin_scroll_area.setWidget.call_args
         assert placed is not None and placed.args[0] is tool
         assert tool.step_button.isEnabled()
-        assert 'top' in tool.target_label.text()
+        assert 'top' in tool.ui.info_button.toolTip()
     tool.step_button.click()
     with subtests.test('first step executes exactly one operation'):
         assert runner.revision == 1 and len(results) == 1 and len(tool.activity) == 1
@@ -1090,7 +1104,7 @@ def test_panel_lifecycle_and_replay(subtests):
         assert not tool.step_button.isEnabled()
     session = runner.begin('top')
     with subtests.test('session start enables the idle panel'):
-        assert tool.step_button.isEnabled() and 'top' in tool.target_label.text()
+        assert tool.step_button.isEnabled() and 'top' in tool.ui.info_button.toolTip()
     runner.mode = 'animated'
     runner.interval = 60000
     results = runner.execute(session, example(session))
@@ -2061,3 +2075,523 @@ def test_completed_log_is_lightweight_and_session_bounded(subtests):
     with subtests.test('a new session starts with an empty log and no retained preview'):
         assert runner.completed_log == [] and runner.latest_capture is None
     runner.rollback(session)
+
+
+class _FakeMCP(QtCore.QObject):
+    identity = QtCore.pyqtSignal(str)
+    error = QtCore.pyqtSignal(str)
+    stopped = QtCore.pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.listening = False
+        self.listener = SimpleNamespace(isListening=lambda: self.listening)
+        self.token = ''
+        self.streamable_url = ''
+        self.client = SimpleNamespace(session=None)
+        self.disconnects = 0
+        self.started_port = None
+        self._connected = False
+
+    @property
+    def connected(self):
+        return self._connected
+
+    @connected.setter
+    def connected(self, value):
+        self._connected = bool(value)
+
+    def start(self, port=0):
+        self.started_port = port
+        self.listening = True
+        self.token = 'secret-token'
+        self.streamable_url = 'http://127.0.0.1:%s/mcp' % port
+
+    def stop(self):
+        self.listening = False
+        self.token = ''
+        self.stopped.emit()
+
+    def disconnect_client(self):
+        self.disconnects += 1
+        self._connected = False
+
+
+class _FakeClipboard:
+    def __init__(self):
+        self.text_value = 'sentinel'
+
+    def setText(self, text):
+        self.text_value = text
+
+    def text(self):
+        return self.text_value
+
+    def clear(self):
+        self.text_value = ''
+
+
+def test_automation_status_tooltip_port_and_disconnect(subtests, tmp_path, monkeypatch):
+    import json
+
+    from PyQt6 import QtGui, QtWidgets
+
+    import importlib
+
+    tool_module = importlib.import_module('appPlugins.ToolAutomation.Tool')
+    ToolAutomation = tool_module.ToolAutomation
+
+    def rendered(widget):
+        document = QtGui.QTextDocument()
+        document.setHtml(widget.toolTip())
+        return document.toPlainText()
+
+    data_dir = tmp_path / 'data'
+    (data_dir / 'mcp').mkdir(parents=True)
+    descriptor = data_dir / 'mcp' / 'connection.json'
+    descriptor.write_text(json.dumps({'port': 9877, 'endpoint': 'http://evil.example:1111/mcp'}),
+                          encoding='utf-8')
+    monkeypatch.setenv('FLATCAM_DATA_PATH', str(data_dir))
+    clipboard = _FakeClipboard()
+    monkeypatch.setattr(QtWidgets.QApplication, 'clipboard', staticmethod(lambda: clipboard))
+    monkeypatch.setattr(QtWidgets.QInputDialog, 'getInt', staticmethod(lambda *args: (9876, True)))
+
+    editor, runner = panel_editor()
+    tool = ToolAutomation(editor.app)
+    fake = _FakeMCP()
+    tool.mcp = fake
+    session = runner.begin('top')
+    tool.run(toggle=False)
+    tool._client_changed('<script>evil</script>')
+
+    with subtests.test('the rendered tooltip shows values literally, breaks lines and ignores the descriptor host'):
+        plain = rendered(tool.ui.info_button)
+        assert 'Target: top' in plain and '<script>evil</script>' in plain
+        assert 'http://127.0.0.1:9877/mcp' in plain and 'evil.example' not in plain
+        assert '<br>' in tool.ui.info_button.toolTip()
+        assert 'Click to change the MCP port' in plain
+        assert 'Click to change' not in rendered(tool.ui.title_label)
+        assert 'Click to change' in tool.ui.info_button.accessibleDescription()
+
+    import builtins
+
+    original_gettext = builtins._
+    monkeypatch.setattr(builtins, '_', lambda text: '<b>%s</b>' % text)
+    tool.refresh()
+    with subtests.test('translated markup is escaped too'):
+        assert '<b>Target</b>: top' in rendered(tool.ui.info_button)
+    monkeypatch.setattr(builtins, '_', original_gettext)
+    tool.refresh()
+
+    tool.ui.info_button.click()
+    tool.ui.mcp_button.click()
+    with subtests.test('starting uses the chosen port; while running the hint and description change'):
+        assert fake.started_port == 9876 and json.loads(descriptor.read_text(encoding='utf-8'))['port'] == 9876
+        assert 'secret-token' not in descriptor.read_text(encoding='utf-8')
+        assert 'Click to change' not in rendered(tool.ui.info_button)
+        assert 'Stop MCP' in tool.ui.info_button.accessibleDescription()
+        assert fake.streamable_url in rendered(tool.ui.info_button)
+
+    fake.connected = True
+    tool.ui.inspect_cb.setChecked(True)
+    tool.ui.inspect_cb.setChecked(False)
+    with subtests.test('revoking a permission disconnects the client'):
+        assert fake.disconnects == 1 and not fake.connected
+
+    fake.connected = True
+    fake.client.session = session
+    tool._stop()
+    with subtests.test('stopping a session owned by the client disconnects it'):
+        assert fake.disconnects == 2
+
+    tool.ui.copy_ai_button.click()
+    fake.stop()
+    with subtests.test('the server stopped signal clears the identical copied setup'):
+        assert clipboard.text() == ''
+    runner.rollback(session)
+
+
+def _streamable_wait(predicate, rounds=300):
+    for _ in range(rounds):
+        if predicate():
+            return True
+        QTest.qWait(10)
+    return predicate()
+
+
+def _streamable_request(server, method='POST', path='/mcp', body=None, raw=None, token=None,
+                        session=None, extra=(), host=None):
+    import json
+
+    from PyQt6.QtNetwork import QTcpSocket
+
+    socket = QTcpSocket()
+    socket.connectToHost('127.0.0.1', server.port)
+    assert _streamable_wait(lambda: socket.state() == QTcpSocket.SocketState.ConnectedState)
+    payload = raw if raw is not None else (json.dumps(body).encode() if body is not None else b'')
+    lines = ['%s %s HTTP/1.1' % (method, path),
+             'Host: %s' % (host or '127.0.0.1:%d' % server.port),
+             'Authorization: Bearer %s' % (server.token if token is None else token),
+             'Accept: application/json, text/event-stream',
+             'Content-Length: %d' % len(payload)]
+    if session is not None:
+        lines.append('Mcp-Session-Id: %s' % session)
+    lines.extend('%s: %s' % header for header in extra)
+    socket.write(('\r\n'.join(lines) + '\r\n\r\n').encode() + payload)
+    data = b''
+    for _ in range(300):
+        data += bytes(socket.readAll())
+        if socket.state() != QTcpSocket.SocketState.ConnectedState:
+            break
+        head, separator, rest = data.partition(b'\r\n\r\n')
+        if separator:
+            lengths = [line.split(b':', 1)[1].strip() for line in head.split(b'\r\n')
+                       if line.lower().startswith(b'content-length:')]
+            if lengths and len(rest) >= int(lengths[0]):
+                break
+        QTest.qWait(10)
+    data += bytes(socket.readAll())
+    socket.close()
+    socket.deleteLater()
+    head, _, rest = data.partition(b'\r\n\r\n')
+    headers = {}
+    for line in head.split(b'\r\n')[1:]:
+        if b':' in line:
+            key, value = line.split(b':', 1)
+            headers[key.strip().lower().decode()] = value.strip().decode()
+    return int(head.split()[1]), headers, rest
+
+
+def _streamable_open_get(server, session=None, path='/mcp'):
+    from PyQt6.QtNetwork import QTcpSocket
+
+    socket = QTcpSocket()
+    socket.connectToHost('127.0.0.1', server.port)
+    assert _streamable_wait(lambda: socket.state() == QTcpSocket.SocketState.ConnectedState)
+    lines = ['GET %s HTTP/1.1' % path, 'Host: 127.0.0.1:%d' % server.port,
+             'Authorization: Bearer %s' % server.token, 'Accept: text/event-stream',
+             'Content-Length: 0']
+    if session is not None:
+        lines.append('Mcp-Session-Id: %s' % session)
+    socket.write(('\r\n'.join(lines) + '\r\n\r\n').encode())
+    assert _streamable_wait(socket.bytesAvailable)
+    return socket, bytes(socket.readAll())
+
+
+def test_streamable_http_raw_protocol(subtests):
+    import json
+
+    from PyQt6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
+
+    from appMCP.Server import Server
+
+    editor, runner = panel_editor()
+    editor.gerber_obj.kind = 'gerber'
+    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])
+    editor.app.call_source = 'app'
+    runner.permissions['inspect'] = False
+
+    blocker = QTcpServer()
+    assert blocker.listen(QHostAddress.SpecialAddress.LocalHost, 0)
+    busy_port = blocker.serverPort()
+    other = Server(editor.app)
+    with subtests.test('a busy chosen port fails to bind instead of falling back'):
+        with pytest.raises(RuntimeError):
+            other.start(port=busy_port)
+        assert not other.listener.isListening()
+        with pytest.raises(ValueError):
+            other.start(port=70000)
+    blocker.close()
+    with subtests.test('the chosen localhost port is used when it is free'):
+        other.start(port=busy_port)
+        assert other.port == busy_port
+        assert other.url == 'http://127.0.0.1:%d/sse' % busy_port
+        assert other.streamable_url == 'http://127.0.0.1:%d/mcp' % busy_port
+        other.stop()
+
+    server = Server(editor.app)
+    server.start()
+    stream_socket = None
+    try:
+        with subtests.test('ephemeral start keeps the legacy URL and adds the streamable URL'):
+            assert not server.connected
+            assert server.port > 0
+            assert server.url == 'http://127.0.0.1:%d/sse' % server.port
+            assert server.streamable_url == 'http://127.0.0.1:%d/mcp' % server.port
+
+        def rpc(method, params=None, session=None, request_id=1, **kwargs):
+            body = dict(jsonrpc='2.0', method=method, params=params or {})
+            if request_id is not None:
+                body['id'] = request_id
+            return _streamable_request(server, body=body, session=session, **kwargs)
+
+        with subtests.test('every streamable request needs the bearer token, loopback Host and no Origin'):
+            initialize = dict(protocolVersion='2025-11-25', capabilities={}, clientInfo=dict(name='raw', version='1'))
+            status, headers, _ = rpc('initialize', initialize, token='wrong')
+            assert status == 401 and headers.get('www-authenticate') == 'Bearer'
+            assert rpc('initialize', initialize, host='evil.example:%d' % server.port)[0] == 400
+            assert rpc('initialize', initialize, extra=(('Origin', 'http://127.0.0.1'),))[0] == 403
+
+        with subtests.test('an invalid initialize is rejected without leaking the sole session'):
+            status, headers, body = rpc('initialize', dict(protocolVersion='2025-11-25', capabilities={},
+                                                           clientInfo=dict(name='', version='1')))
+            assert status == 200 and 'mcp-session-id' not in headers and not server.connected
+            assert json.loads(body)['error']['code'] == -32602
+
+        status, headers, body = rpc('initialize', dict(protocolVersion='2025-11-25', capabilities={},
+                                                       clientInfo=dict(name='raw', version='1')))
+        session = headers.get('mcp-session-id', '')
+        with subtests.test('initialize returns one JSON response carrying the session id'):
+            assert server.connected
+            assert status == 200 and headers.get('content-type') == 'application/json'
+            assert session
+            result = json.loads(body)['result']
+            assert result['protocolVersion'] == '2025-11-25'
+            assert result['capabilities']['tools']['listChanged'] is True
+            assert result['serverInfo'] == dict(name='FlatCAM', version='1')
+
+        with subtests.test('a second client is refused while the streamable session owns the server'):
+            again = dict(protocolVersion='2025-11-25', capabilities={}, clientInfo=dict(name='raw2', version='1'))
+            assert rpc('initialize', again)[0] == 409
+            assert _streamable_request(server, method='GET', path='/sse')[0] == 409
+
+        with subtests.test('notifications are accepted with 202 and no body'):
+            status, _, body = rpc('notifications/initialized', session=session, request_id=None)
+            assert status == 202 and body == b''
+
+        with subtests.test('session ids and the protocol version header are validated'):
+            assert rpc('tools/list', session=None)[0] == 400
+            assert rpc('tools/list', session='0' * 48)[0] == 404
+            assert rpc('tools/list', session=session,
+                       extra=(('MCP-Protocol-Version', '1999-01-01'),))[0] == 400
+            assert rpc('tools/list', session=session,
+                       extra=(('MCP-Protocol-Version', '2024-11-05'),))[0] == 400
+            assert _streamable_request(server, method='GET', path='/mcp')[0] == 400
+            assert _streamable_request(server, method='GET', path='/mcp', session='0' * 48)[0] == 404
+            assert _streamable_request(server, method='DELETE', path='/mcp', session='0' * 48)[0] == 404
+
+        with subtests.test('malformed and duplicate-header bodies are rejected'):
+            assert _streamable_request(server, raw=b'{nope', session=session)[0] == 400
+            assert _streamable_request(server, body=dict(jsonrpc='2.0', id=9, method='ping'),
+                                       session=session, extra=(('X-Dup', 'a'), ('X-Dup', 'b')))[0] == 400
+
+        status, _, body = rpc('tools/list', dict(cursor=None), session=session,
+                              extra=(('MCP-Protocol-Version', '2025-11-25'),))
+        with subtests.test('tools/list answers over the POST response'):
+            assert status == 200
+            names = {tool['name'] for tool in json.loads(body)['result']['tools']}
+            assert 'flatcam_list_objects' in names and 'flatcam_create_object' in names
+
+        with subtests.test('permissions are rechecked on every tool call'):
+            call = dict(name='flatcam_list_objects', arguments={})
+            denied = json.loads(rpc('tools/call', call, session=session)[2])['result']
+            assert denied['isError'] and denied['structuredContent']['code'] == 'permission_denied'
+            runner.permissions['inspect'] = True
+            granted = json.loads(rpc('tools/call', call, session=session)[2])['result']
+            assert not granted['isError']
+            assert granted['structuredContent']['objects'] == [dict(name='top', kind='gerber')]
+            runner.permissions['inspect'] = False
+            revoked = json.loads(rpc('tools/call', call, session=session)[2])['result']
+            assert revoked['isError'] and revoked['structuredContent']['code'] == 'permission_denied'
+            runner.permissions['inspect'] = True
+
+        stream_socket, greeting = _streamable_open_get(server, session)
+        with subtests.test('GET opens one SSE stream for server notifications'):
+            assert b'200' in greeting and b'text/event-stream' in greeting
+            assert _streamable_request(server, method='GET', path='/mcp', session=session)[0] == 409
+
+        with subtests.test('local tool changes reach the GET stream exactly once'):
+            editor.app.call_source = 'geo_editor'
+            assert _streamable_wait(stream_socket.bytesAvailable, rounds=1000)
+            assert bytes(stream_socket.readAll()).count(b'notifications/tools/list_changed') == 1
+            QTest.qWait(450)
+            assert not stream_socket.bytesAvailable()
+            editor.app.call_source = 'app'
+            assert _streamable_wait(stream_socket.bytesAvailable, rounds=1000)
+            assert bytes(stream_socket.readAll()).count(b'notifications/tools/list_changed') == 1
+
+        with subtests.test('DELETE terminates the session and its GET stream'):
+            assert _streamable_request(server, method='DELETE', path='/mcp', session=session)[0] == 200
+            assert _streamable_wait(lambda: stream_socket.state() != QTcpSocket.SocketState.ConnectedState)
+            stream_socket.deleteLater()
+            stream_socket = None
+            assert rpc('tools/list', session=session)[0] == 404
+            assert _streamable_request(server, method='GET', path='/mcp', session=session)[0] == 404
+
+        status, headers, body = rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={},
+                                                       clientInfo=dict(name='raw', version='1')))
+        with subtests.test('a fresh initialize reconnects negotiating the latest supported HTTP version'):
+            assert status == 200
+            session = headers.get('mcp-session-id', '')
+            assert session and session != '0' * 48
+            assert json.loads(body)['result']['protocolVersion'] == '2025-11-25'
+            assert rpc('notifications/initialized', session=session, request_id=None)[0] == 202
+
+        with subtests.test('disconnect_client ends either transport, pending included, and a new client reconnects'):
+            stream_socket, _ = _streamable_open_get(server, session)
+            editor.app.call_source = 'grb_editor'
+            begun = json.loads(rpc('tools/call', dict(name='automation_begin', arguments=dict(target='top')),
+                                   session=session)[2])['result']
+            runner.mode, runner.interval = 'animated', 60000
+            runner.permissions['create'] = True
+            pending_socket = QTcpSocket()
+            pending_socket.connectToHost('127.0.0.1', server.port)
+            assert _streamable_wait(lambda: pending_socket.state() == QTcpSocket.SocketState.ConnectedState)
+            payload = json.dumps(dict(jsonrpc='2.0', id=7, method='tools/call', params=dict(
+                name='automation_execute_batch',
+                arguments=example(begun['structuredContent']['session'])))).encode()
+            pending_socket.write(('POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n'
+                                  'Content-Type: application/json\r\nMcp-Session-Id: %s\r\n'
+                                  'Content-Length: %d\r\n\r\n'
+                                  % (server.port, server.token, session, len(payload))).encode() + payload)
+            assert _streamable_wait(lambda: runner.running)
+            server.http_idle_timeout = 0.2
+            QTest.qWait(800)
+            server.http_idle_timeout = 60.0
+            assert server.connected and runner.running
+            pending_socket.abort()
+            assert _streamable_wait(lambda: not runner.running)
+            assert not server.connected
+            token = server.token
+            server.disconnect_client()
+            assert not server.connected and server.listener.isListening() and server.token == token
+            assert not runner.running
+            assert _streamable_wait(lambda: stream_socket.state() != QTcpSocket.SocketState.ConnectedState)
+            assert _streamable_wait(lambda: pending_socket.state() != QTcpSocket.SocketState.ConnectedState)
+            stream_socket.deleteLater()
+            pending_socket.deleteLater()
+            stream_socket = None
+            assert rpc('tools/list', session=session)[0] == 404
+            runner.cancel()
+            runner.mode, runner.permissions['create'] = 'instant', False
+            editor.app.call_source = 'app'
+            legacy_socket, greeting = _streamable_open_get(server, path='/sse')
+            assert b'event: endpoint' in greeting and server.connected
+            server.disconnect_client()
+            assert not server.connected and server.listener.isListening()
+            assert _streamable_wait(lambda: legacy_socket.state() != QTcpSocket.SocketState.ConnectedState)
+            legacy_socket.deleteLater()
+            status, headers, _ = rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
+                                                        clientInfo=dict(name='raw', version='1')))
+            session = headers.get('mcp-session-id', '')
+            assert status == 200 and session and server.connected
+            assert rpc('notifications/initialized', session=session, request_id=None)[0] == 202
+
+        with subtests.test('idle expiry spares active editor work without a GET stream, then expires it at end'):
+            editor.app.call_source = 'grb_editor'
+            begun = json.loads(rpc('tools/call', dict(name='automation_begin', arguments=dict(target='top')),
+                                   session=session)[2])['result']
+            work = dict(session=begun['structuredContent']['session'], target='top',
+                        expected_revision=0, units='mm')
+            server.http_idle_timeout = 0.3
+            QTest.qWait(800)
+            server.http_idle_timeout = 60.0
+            assert server.connected
+            stream_socket, _ = _streamable_open_get(server, session)
+            stream_socket.close()
+            assert _streamable_wait(lambda: server.http_stream is None)
+            stream_socket.deleteLater()
+            stream_socket = None
+            server.http_idle_timeout = 0.3
+            QTest.qWait(800)
+            server.http_idle_timeout = 60.0
+            assert server.connected
+            rolled = json.loads(rpc('tools/call', dict(name='automation_rollback', arguments=work),
+                                    session=session)[2])['result']
+            assert not rolled['isError']
+            editor.app.call_source = 'app'
+            server.http_idle_timeout = 0.3
+            expired = _streamable_wait(lambda: not server.connected)
+            server.http_idle_timeout = 60.0
+            assert expired and server.listener.isListening()
+            status, headers, _ = rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
+                                                        clientInfo=dict(name='raw', version='1')))
+            session = headers.get('mcp-session-id', '')
+            assert status == 200 and session and server.connected
+            assert rpc('notifications/initialized', session=session, request_id=None)[0] == 202
+
+        with subtests.test('stop revokes the token, the session and idle connections; restart mints a new token'):
+            stream_socket, greeting = _streamable_open_get(server, session)
+            idle = QTcpSocket()
+            idle.connectToHost('127.0.0.1', server.port)
+            assert _streamable_wait(lambda: idle.state() == QTcpSocket.SocketState.ConnectedState)
+            old_token, old_session = server.token, session
+            stopped = QSignalSpy(server.stopped)
+            server.stop()
+            assert len(stopped) == 1 and not server.connected
+            assert server.token == '' and not server.listener.isListening()
+            assert _streamable_wait(lambda: stream_socket.state() != QTcpSocket.SocketState.ConnectedState)
+            assert _streamable_wait(lambda: idle.state() != QTcpSocket.SocketState.ConnectedState)
+            stream_socket.deleteLater()
+            idle.deleteLater()
+            stream_socket = None
+            server.start()
+            assert server.token and server.token != old_token
+            initialize = dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='raw', version='1'))
+            assert rpc('initialize', initialize, token=old_token)[0] == 401
+            status, headers, _ = rpc('initialize', initialize)
+            assert status == 200 and headers.get('mcp-session-id')
+            assert _streamable_request(server, method='DELETE', path='/mcp',
+                                       session=headers['mcp-session-id'])[0] == 200
+    finally:
+        if stream_socket is not None:
+            stream_socket.deleteLater()
+        server.stop()
+
+
+def test_automation_copy_setup_text(subtests, tmp_path, monkeypatch):
+    from PyQt6 import QtWidgets
+
+    from appPlugins.ToolAutomation.Tool import ToolAutomation
+
+    monkeypatch.setenv('FLATCAM_DATA_PATH', str(tmp_path / 'data'))
+    clipboard = _FakeClipboard()
+    monkeypatch.setattr(QtWidgets.QApplication, 'clipboard', staticmethod(lambda: clipboard))
+
+    editor, runner = panel_editor()
+    tool = ToolAutomation(editor.app)
+    fake = _FakeMCP()
+    tool.mcp = fake
+    session = runner.begin('top')
+    tool.run(toggle=False)
+    tool.ui.mcp_button.click()
+
+    # Only app.defaults is the source; a project option with the same key is ignored.
+    defaults = {}
+    editor.app.defaults = defaults
+    editor.app.options = {'global_automation_ai_instructions': 'PROJECT-CONTROLLED'}
+    tool.ui.copy_ai_button.click()
+    with subtests.test('the prompt uses the Streamable HTTP endpoint and bearer token'):
+        copied = clipboard.text()
+        assert fake.streamable_url in copied and 'Authorization: Bearer secret-token' in copied
+        assert 'tools/list' in copied and 'project objects' in copied
+        assert 'Working instructions for subsequent tasks' not in copied
+        assert 'PROJECT-CONTROLLED' not in copied
+
+    instructions = 'Ask {before} drilling.\nKeep %s verbatim.'
+    defaults['global_automation_ai_instructions'] = instructions
+    tool.ui.copy_ai_button.click()
+    with subtests.test('configured instructions are appended verbatim at the end'):
+        assert clipboard.text().endswith(instructions)
+        assert clipboard.text().index('Working instructions for subsequent tasks') < \
+            clipboard.text().index(instructions[:10])
+
+    fake.streamable_url = ''
+    fake.url = 'http://127.0.0.1:8765/sse'
+    clipboard.setText('sentinel')
+    tool.ui.copy_ai_button.click()
+    with subtests.test('without a Streamable HTTP endpoint nothing is copied (no legacy fallback)'):
+        assert clipboard.text() == 'sentinel'
+    runner.rollback(session)
+
+
+def test_automation_instructions_field_shows_nontext_as_blank():
+    from appGUI.preferences.general.GeneralAppPrefGroupUI import AutomationInstructionsTextArea
+
+    field = AutomationInstructionsTextArea()
+    field.set_value(123)
+    assert field.get_value() == ''
+    field.set_value(['text'])
+    assert field.get_value() == ''
+    field.set_value('keep\nme')
+    assert field.get_value() == 'keep\nme'

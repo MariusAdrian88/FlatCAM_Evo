@@ -258,6 +258,9 @@ if __name__ == '__main__':
     if App.cmd_line_headless and os.environ.get('FLATCAM_RELEASE_VIRTUAL_SMOKE') == '1':
         from appCommon.ReleaseSmoke import virtual_controller_smoke
         virtual_controller_smoke()
+    if App.cmd_line_headless and os.environ.get('FLATCAM_RELEASE_TERMINAL_SMOKE') == '1':
+        from appCommon.ReleaseSmoke import terminal_smoke
+        terminal_smoke()
     # Qt takes the LC_NUMERIC of the system on Unix; C libraries (protobuf, OR-Tools) then fail on a decimal comma.
     # The pool is made later, so its children get "C" too. RouteSolver.solve_route resets it again for other paths.
     locale.setlocale(locale.LC_NUMERIC, "C")

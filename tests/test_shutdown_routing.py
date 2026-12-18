@@ -190,3 +190,66 @@ def test_close_during_a_failed_save_keeps_the_app_open(shutdown, tmp_path):
     assert s.window.isVisible()
 
 
+class _RunningTerminal(QtWidgets.QWidget):
+    def __init__(self, running):
+        super().__init__()
+        self._running = running
+
+    def is_running(self):
+        return self._running
+
+
+@pytest.mark.parametrize('running, answer', [
+    (True, QtWidgets.QMessageBox.StandardButton.No),
+    (True, QtWidgets.QMessageBox.StandardButton.Yes),
+    (False, None),
+])
+def test_quit_asks_before_stopping_a_running_system_terminal(qt_app, monkeypatch, running, answer):
+    terminal = _RunningTerminal(running)
+    app = SimpleNamespace(shell=SimpleNamespace(_system_terminal=terminal), ui=QtWidgets.QWidget(), log=Mock(),
+                          inform=Mock(), defaults=Mock(), options={})
+    lifecycle = AppLifecycle(app)
+    asked = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        staticmethod(lambda *a, **k: asked.append(a) or answer))
+    expected = running is False or answer == QtWidgets.QMessageBox.StandardButton.Yes
+    assert lifecycle._confirm_system_terminal() is expected
+    assert bool(asked) is running                  # a stopped terminal never asks, a running one always does
+    terminal.deleteLater()
+
+
+def test_updater_quit_does_not_ask_about_the_system_terminal_twice(qt_app):
+    from unittest.mock import patch
+
+    app = Mock()
+    app.headless = False
+    app.options = {}
+    lifecycle = AppLifecycle(app=app)
+    lifecycle._confirm_tools_database = Mock(return_value=True)
+    lifecycle._confirm_system_terminal = Mock(return_value=False)   # would refuse: the preflight already asked
+    with patch('appHandlers.appLifecycle.sys.platform', 'linux'), \
+            patch('PyQt6.QtCore.QSettings'), \
+            patch('PyQt6.QtWidgets.QApplication.quit'), \
+            patch('PyQt6.QtCore.QTimer.singleShot'):
+        assert lifecycle.quit_application(silent=True, mode='updater') is True
+    lifecycle._confirm_system_terminal.assert_not_called()
+
+
+def test_preconfirmed_quit_does_not_ask_about_the_system_terminal_twice(qt_app, monkeypatch):
+    from unittest.mock import patch
+
+    monkeypatch.setattr('appHandlers.appLifecycle.confirm_job_exit', lambda *a, **k: True)
+    app = Mock()
+    app.headless = False
+    app.options = {}
+    lifecycle = AppLifecycle(app=app)
+    lifecycle._confirm_tools_database = Mock(return_value=True)
+    lifecycle._confirm_system_terminal = Mock(return_value=False)   # would refuse: the preflight already asked
+    with patch('appHandlers.appLifecycle.sys.platform', 'linux'), \
+            patch('PyQt6.QtCore.QSettings'), \
+            patch('PyQt6.QtWidgets.QApplication.quit'), \
+            patch('PyQt6.QtCore.QTimer.singleShot'):
+        assert lifecycle.quit_application(silent=True, terminal_preconfirmed=True) is True
+    lifecycle._confirm_system_terminal.assert_not_called()
+
+

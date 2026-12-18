@@ -17,6 +17,14 @@ def check_release(executable):
     catalogs = sorted((lib_dir / 'locale').glob('*/LC_MESSAGES/strings.mo'))
     if not catalogs:
         raise RuntimeError(f'Bundled translations are missing from {lib_dir}')
+    # The Automation MCP start/stop icons ride along with the assets folder in both themes.
+    icons = [lib_dir / 'assets' / 'resources' / name for name in
+             ('mcp_start64.png', 'mcp_stop64.png')]
+    icons += [lib_dir / 'assets' / 'resources' / 'dark_resources' / name for name in
+              ('mcp_start64.png', 'mcp_stop64.png')]
+    missing_icons = [str(icon.relative_to(lib_dir)) for icon in icons if not icon.is_file()]
+    if missing_icons:
+        raise RuntimeError(f'Bundled MCP icons are missing from {lib_dir}: {", ".join(missing_icons)}')
     for catalog in catalogs:
         try:
             with catalog.open('rb') as stream:
@@ -40,6 +48,7 @@ def check_release(executable):
         env['FLATCAM_DATA_PATH'] = str(Path(folder) / 'settings')
         env['FLATCAM_RELEASE_PDF_SMOKE'] = '1'
         env['FLATCAM_RELEASE_VIRTUAL_SMOKE'] = '1'
+        env['FLATCAM_RELEASE_TERMINAL_SMOKE'] = '1'
         result = subprocess.run(
             [executable, '--headless', f'--command={command}'],
             cwd=folder, env=env, capture_output=True, text=True, timeout=180,
@@ -47,9 +56,11 @@ def check_release(executable):
         print(result.stdout)
         print(result.stderr, file=sys.stderr)
         # FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK: the 3 virtual ports answer a job in RAM;
-        # FLATCAM_SENDER_DRO_PANEL_SMOKE_OK: the DRO panel shows the final virtual machine position
+        # FLATCAM_SENDER_DRO_PANEL_SMOKE_OK: the DRO panel shows the final virtual machine position;
+        # FLATCAM_TERMINAL_SMOKE_OK: the lazy terminal screen and MCP modules load (no shell spawned)
         markers = ('FLATCAM_RELEASE_SMOKE_OK', 'FLATCAM_PDF_RUNTIME_SMOKE_OK', 'FLATCAM_FILM_PREVIEW_SMOKE_OK',
-                   'FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK', 'FLATCAM_SENDER_DRO_PANEL_SMOKE_OK')
+                   'FLATCAM_VIRTUAL_CONTROLLER_SMOKE_OK', 'FLATCAM_SENDER_DRO_PANEL_SMOKE_OK',
+                   'FLATCAM_TERMINAL_SMOKE_OK')
         missing = [marker for marker in markers if marker not in result.stdout]
         if result.returncode or missing:
             raise RuntimeError(f'Frozen FlatCAM startup failed (exit code {result.returncode}); missing markers: '

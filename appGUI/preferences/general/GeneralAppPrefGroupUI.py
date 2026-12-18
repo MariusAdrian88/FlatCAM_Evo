@@ -1,10 +1,10 @@
 
 import sys
 
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, Qt, pyqtSignal
 
 from appGUI.GUIElements import RadioSet, FCSpinner, FCCheckBox, FCComboBox, FCButton, OptionalInputSection, \
-    FCDoubleSpinner, FCLabel, GLay, RadioSetDefaults, FCFrame, FCComboBox2, FCEntry, FCMicronSpinner
+    FCDoubleSpinner, FCLabel, GLay, RadioSetDefaults, FCFrame, FCComboBox2, FCEntry, FCMicronSpinner, FCTextArea
 from appGUI.preferences.OptionsGroupUI import OptionsGroupUI
 from appDatabase import _database_option
 
@@ -39,6 +39,32 @@ class GraphicsRendererCombo(FCComboBox):
     def set_value(self, val):
         idx = self.findData(str(val))
         self.setCurrentIndex(idx if idx != -1 else 0)
+
+
+class AutomationInstructionsTextArea(FCTextArea):
+    """Multiline instructions field of the Preferences form.
+
+    A missing or non-text stored value shows as empty text. Typing emits textEdited (the edit signal the form
+    tracks for line edits); a value written by the form does not.
+    """
+
+    textEdited = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._writing = False
+        self.textChanged.connect(self._on_text_changed)
+
+    def set_value(self, val):
+        self._writing = True
+        try:
+            super().set_value(val if isinstance(val, str) else '')
+        finally:
+            self._writing = False
+
+    def _on_text_changed(self):
+        if not self._writing:
+            self.textEdited.emit()
 
 
 class GeneralAppPrefGroupUI(OptionsGroupUI):
@@ -514,9 +540,32 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         grid7.addWidget(self.rmargin_label, 6, 0)
         grid7.addWidget(self.rmargin_entry, 6, 1)
 
+        # Automation
+        self.automation_label = FCLabel('%s' % _("Automation"), bold=True)
+        self.layout.addWidget(self.automation_label)
+
+        automation_frame = FCFrame()
+        self.layout.addWidget(automation_frame)
+
+        automation_grid = GLay(v_spacing=5, h_spacing=3)
+        automation_frame.setLayout(automation_grid)
+
+        tooltip = _("Appended verbatim to the end of the AI setup instructions copied from Automation.\n"
+                    "Leave empty to append nothing.")
+        self.ai_instructions_label = FCLabel('%s:' % _('AI working instructions'))
+        self.ai_instructions_label.setToolTip(tooltip)
+        self.ai_instructions_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.ai_instructions_entry = AutomationInstructionsTextArea()
+        self.ai_instructions_entry.setToolTip(tooltip)
+        self.ai_instructions_entry.setMinimumHeight(64)
+        self.ai_instructions_entry.setMaximumHeight(96)
+
+        automation_grid.addWidget(self.ai_instructions_label, 0, 0)
+        automation_grid.addWidget(self.ai_instructions_entry, 0, 1, 1, 2)
+
         self.layout.addStretch()
 
-        GLay.set_common_column_size([grid0, grid1, grid6, grid7], 0)
+        GLay.set_common_column_size([grid0, grid1, grid6, grid7, automation_grid], 0)
 
         if sys.platform != 'win32':
             self.portability_cb.hide()
@@ -544,7 +593,10 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         """
 
         if state is True:
-            if not self.app.ui.shell_dock.isVisible():
+            show_tcl = getattr(getattr(self.app, 'shell', None), 'show_tcl_in_dock', None)
+            if callable(show_tcl):
+                show_tcl()      # enabling the Tcl shell in Preferences reveals the Tcl page
+            elif not self.app.ui.shell_dock.isVisible():
                 self.app.ui.shell_dock.show()
         else:
             if self.app.ui.shell_dock.isVisible():

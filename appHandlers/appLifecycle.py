@@ -429,7 +429,31 @@ class AppLifecycle(QtCore.QObject):
             return False
         return True
 
-    def quit_application(self, silent=False, mode=None):
+    def _confirm_system_terminal(self):
+        """Ask before quitting stops a running System Shell terminal; its shutdown happens only after this."""
+        from PyQt6 import QtWidgets
+
+        shell = getattr(self.app, 'shell', None)
+        terminal = getattr(shell, '_system_terminal', None)
+        if terminal is None or not isinstance(terminal, QtWidgets.QWidget):
+            return True
+
+        try:
+            if not terminal.is_running():
+                return True
+            answer = QtWidgets.QMessageBox.question(
+                getattr(self.app, 'ui', None), _("Quit FlatCAM?"),
+                _("The System Shell terminal is running. Quit and stop the terminal?"),
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                QtWidgets.QMessageBox.StandardButton.No)
+            return answer == QtWidgets.QMessageBox.StandardButton.Yes
+        except RuntimeError:
+            return True
+        except Exception as error:
+            self.log.error("AppLifecycle._confirm_system_terminal() --> %s" % str(error))
+            return False
+
+    def quit_application(self, silent=False, mode=None, terminal_preconfirmed=False):
         """
         Called (as a pyslot or not) when the application is quit.
         Direct implementation - does NOT delegate back to App to avoid circular call.
@@ -461,6 +485,14 @@ class AppLifecycle(QtCore.QObject):
             return False
 
         if not self._confirm_tools_database():
+            return False
+
+        # stopping the system terminal at aboutToQuit must not silently kill its running work; the updater
+        # path already asked in _updater_shutdown_preflight, before the updater was launched -- asking again
+        # here would prompt after the launch. The update dialog's Exit passes terminal_preconfirmed for the
+        # same reason (its preflight just asked). getattr/callable as there: a namespace double may lack it
+        confirm_terminal = getattr(self, '_confirm_system_terminal', None)
+        if mode != "updater" and not terminal_preconfirmed and callable(confirm_terminal) and not confirm_terminal():
             return False
 
         # Tools DB confirmation can process a geometry Save request in its modal event loop.

@@ -1,6 +1,44 @@
 """Runtime checks run by the release check inside the frozen build."""
 
 
+def terminal_smoke():
+    """Load the lazy native-terminal and MCP modules and render into a pyte screen in RAM.
+
+    Never spawns a shell and never instantiates the terminal widget: this runs unattended
+    in the release check. It proves the frozen build bundles the SystemTerminal widget
+    class, the pyte screen, and each platform pseudo-terminal backend: winpty's Backend
+    and PTY (extension included) on Windows, or the stdlib pty/termios modules on Unix.
+    """
+    import sys
+
+    # Import the widget class only; instantiating it or calling start() would spawn a shell.
+    # The imports below are the check: a missing bundled module fails here on its own.
+    from appPlugins.ToolShell.SystemTerminal import SystemTerminal  # noqa: F401
+    from appPlugins.ToolShell.TerminalScreen import TerminalScreen
+
+    sent = []
+    screen = TerminalScreen(20, 5, sent.append)
+    screen.feed("flatcam")
+    if not screen.display[0].startswith("flatcam"):
+        raise RuntimeError(f'Terminal screen did not render the smoke text: {screen.display!r}')
+
+    # Module import must not spawn a shell; spawning is only in the backends' __init__.
+    from appPlugins.ToolShell import TerminalProcess  # noqa: F401
+
+    if sys.platform == 'win32':
+        # PTY comes from the _winpty extension, so resolving it proves the bundled
+        # native module loads. Spawning PowerShell is left to the interactive tab.
+        from winpty import Backend, PTY  # noqa: F401
+    else:
+        # The Unix backend's path (pty in __init__, termios in resize()), without forking.
+        import pty  # noqa: F401
+        import termios  # noqa: F401
+
+    import appMCP.Server  # noqa: F401  (Qt sockets + stdlib only; no MCP SDK dependency)
+
+    print('FLATCAM_TERMINAL_SMOKE_OK', flush=True)
+
+
 def virtual_controller_smoke():
     """Exercise production imports, factory and replies in RAM only; never discover hardware."""
     import time

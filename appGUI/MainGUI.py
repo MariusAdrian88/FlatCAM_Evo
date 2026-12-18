@@ -3237,7 +3237,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
             # I want to take the focus and give it to the Tcl Shell when the Tcl Shell is run
             # self.shell._edit.setFocus()
-            QtCore.QTimer.singleShot(0, lambda: self.shell_dock.widget()._edit.setFocus())
+            QtCore.QTimer.singleShot(0, self._focus_shell_dock_page)
 
             # HACK - simulate a mouse click - alternative
             # no_km = QtCore.Qt.KeyboardModifier(QtCore.Qt.KeyboardModifier.NoModifier)    # no KB modifier
@@ -3248,6 +3248,27 @@ class MainGUI(QtWidgets.QMainWindow):
             # f = QtGui.QMouseEvent(QtCore.QEvent.MouseButtonRelease, pos, QtCore.Qt.LeftButton, QtCore.Qt.LeftButton,
             #                       no_km)
             # QtCore.QCoreApplication.instance().sendEvent(self.shell._edit, f)
+
+    def _focus_shell_dock_page(self):
+        """Focus the shell dock page on display: the Tcl edit, or the system terminal when its tab is shown."""
+        shell = getattr(self.app, 'shell', None)
+        focus_page = getattr(shell, 'focus_active_shell_page', None)
+        if callable(focus_page):
+            try:
+                focus_page()
+                return
+            except (AttributeError, RuntimeError):
+                pass
+        try:
+            self.shell_dock.widget()._edit.setFocus()
+        except (AttributeError, RuntimeError):
+            pass
+
+    @staticmethod
+    def _in_system_terminal(widget):
+        """True only when the event target itself is inside the System Shell terminal: its keys are its own."""
+        from appPlugins.ToolShell.Shell import widget_in_system_terminal
+        return widget_in_system_terminal(widget)
 
     def on_history_changed(self, undo_label, redo_label):
         """The Edit menu items and the toolbar buttons show the next Undo / Redo step."""
@@ -3266,6 +3287,8 @@ class MainGUI(QtWidgets.QMainWindow):
         """True if the keyboard focus is in a text or number field (Ctrl+Z belongs to the field then)."""
         focus = QtWidgets.QApplication.focusWidget()
         while focus is not None:
+            if getattr(focus, '_flatcam_system_terminal', False):
+                return True    # the system terminal edits its own input (Ctrl+Z and friends are its own)
             if isinstance(focus, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
                                   QtWidgets.QAbstractSpinBox)):
                 return True
@@ -3390,8 +3413,22 @@ class MainGUI(QtWidgets.QMainWindow):
         :param event: QT event to filter
         :return:
         """
-        if (event.type() == QtCore.QEvent.Type.KeyPress and
+        if (event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.ShortcutOverride) and
                 isinstance(obj, QtWidgets.QWidget)):
+            if MainGUI._in_system_terminal(obj):
+                # every key belongs to the system terminal, no app shortcut may intercept it -- except the
+                # E-Stop, which stays active everywhere (in text fields and detached tabs too). The override
+                # is only accepted (the KeyPress still follows it); the E-Stop runs exactly once, on the
+                # non-auto-repeat KeyPress.
+                action = shortcuts.registry().global_action(event.key(), event.modifiers())
+                if action is not None and action.id == 'global.sender_estop':
+                    if event.type() == QtCore.QEvent.Type.KeyPress and not event.isAutoRepeat():
+                        action.run(self, event.key())
+                    event.accept()
+                    return True
+                return False
+            if event.type() != QtCore.QEvent.Type.KeyPress:
+                return False
             # the keys of the 'global' context of the shortcuts (the View toggles): caught before the canvas, the
             # editor or the plugin handlers can consume them
             action = shortcuts.registry().global_action(event.key(), event.modifiers())

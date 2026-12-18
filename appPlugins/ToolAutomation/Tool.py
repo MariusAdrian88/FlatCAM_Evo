@@ -1,8 +1,13 @@
 
+import hashlib
+import html
+import json
 import os
+from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets    # noqa
 
+from appCommon.DataPath import default_data_path
 from appHandlers.appHistory import history_of
 from appTool import AppTool
 from appPlugins.ToolAutomation.ToolUI import AutomationUI
@@ -21,6 +26,8 @@ PERMISSION_WIDGETS = (
     ('delete_object', 'delete_object_cb'), ('save_file', 'save_file_cb'),
 )
 
+DEFAULT_MCP_PORT = 8765
+
 
 class ToolAutomation(AppTool):
 
@@ -36,12 +43,19 @@ class ToolAutomation(AppTool):
         self._runner_connected = None
         self._editor_shown = False
         self._editor_button = None
+        self._mcp_client_name = ""
+        self._copied_setup_hash = None
+        self._mcp_descriptor_available = False
+        self._mcp_signals_connected = False
+        self._mcp_port = self._load_mcp_port()
         self.mcp = None
         # Remote batches can start or stop without a session change or a result.
         self._playback_timer = QtCore.QTimer(self)
         self._playback_timer.setInterval(100)
         self._playback_timer.timeout.connect(self._refresh_pause)
         self.ui.mcp_button.clicked.connect(lambda: self._guarded(self._toggle_mcp))
+        self.ui.copy_ai_button.clicked.connect(lambda: self._guarded(self._copy_ai_setup_instructions))
+        self.ui.info_button.clicked.connect(lambda: self._guarded(self._edit_mcp_port))
         self.ui_connect()
         self.install_editor_button()
         self.refresh()
@@ -94,10 +108,6 @@ class ToolAutomation(AppTool):
     @property
     def grouped_cb(self):
         return self.ui.grouped_cb
-
-    @property
-    def target_label(self):
-        return self.ui.target_label
 
     @property
     def create_cb(self):
@@ -278,37 +288,269 @@ class ToolAutomation(AppTool):
         if runner is not None and not getattr(runner, 'session', None):
             runner.grouped_undo = bool(checked)
 
+    def _mcp_data_dir(self):
+        candidate = getattr(self.app, 'data_path', None)
+        if isinstance(candidate, str):
+            pass
+        elif isinstance(candidate, Path):
+            candidate = os.fspath(candidate)
+        else:
+            candidate = None
+        if candidate and candidate.strip():
+            return candidate
+        return default_data_path()
+
+    def _mcp_descriptor_path(self):
+        return os.path.join(self._mcp_data_dir(), 'mcp', 'connection.json')
+
+    @staticmethod
+    def _valid_port(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            if isinstance(value, float) and not value.is_integer():
+                return None
+            port = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return port if 1 <= port <= 65535 else None
+
+    def _load_mcp_port(self):
+        # The descriptor is the single source for the configured port. Its host
+        # and endpoint are never trusted; only the validated port is read.
+        self._mcp_descriptor_available = False
+        try:
+            with open(self._mcp_descriptor_path(), 'r', encoding='utf-8') as stream:
+                descriptor = json.load(stream)
+        except (OSError, UnicodeError, ValueError):
+            return DEFAULT_MCP_PORT
+        if not isinstance(descriptor, dict):
+            return DEFAULT_MCP_PORT
+        port = self._valid_port(descriptor.get('port'))
+        if port is None:
+            return DEFAULT_MCP_PORT
+        self._mcp_descriptor_available = True
+        return port
+
+    def _save_mcp_port(self, value):
+        port = self._valid_port(value)
+        if port is None:
+            raise ValueError(_("Port must be between 1 and 65535."))
+        self._mcp_port = port
+        descriptor = {
+            'port': port,
+            'protocol': 'MCP',
+            'transport': 'Streamable HTTP',
+            'endpoint': 'http://127.0.0.1:%d/mcp' % port,
+            'auth_type': 'bearer',
+            'auth': 'bearer',
+        }
+        path = self._mcp_descriptor_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as stream:
+                json.dump(descriptor, stream, indent=2)
+                stream.write('\n')
+        except OSError:
+            # A read-only portable folder keeps the runtime port for this session.
+            self._mcp_descriptor_available = False
+            return False
+        self._mcp_descriptor_available = True
+        return True
+
+    def _mcp_running(self):
+        listener = getattr(self.mcp, 'listener', None)
+        if listener is None:
+            return False
+        try:
+            return bool(listener.isListening())
+        except (AttributeError, RuntimeError, TypeError):
+            return False
+
+    def _server_endpoint(self):
+        # The Streamable HTTP endpoint only; never fall back to the legacy SSE URL.
+        endpoint = getattr(self.mcp, 'streamable_url', None)
+        return str(endpoint) if endpoint else ''
+
+    def _mcp_connected(self):
+        return self.mcp is not None and bool(self.mcp.connected)
+
+    def _disconnect_mcp_client(self):
+        if self.mcp is not None:
+            self.mcp.disconnect_client()
+
+    def _mcp_endpoint(self):
+        if self._mcp_running():
+            return self._server_endpoint() or '—'
+        return 'http://127.0.0.1:%d/mcp' % self._mcp_port
+
+    def _edit_mcp_port(self):
+        if self._mcp_running():
+            return
+        port, accepted = QtWidgets.QInputDialog.getInt(
+            self, _("MCP port"), _("Port for the MCP server (1-65535):"),
+            self._mcp_port, 1, 65535, 1)
+        if not accepted:
+            return
+        if self._valid_port(port) is None:
+            self._set_error(_("Port must be between 1 and 65535."))
+            return
+        if not self._save_mcp_port(port):
+            self._set_error(_("Could not save the MCP connection descriptor; "
+                              "using the port for this session only."))
+        self.refresh()
+
+    def _connect_mcp_signals(self):
+        if self.mcp is None or self._mcp_signals_connected:
+            return
+        self.mcp.identity.connect(self._client_changed)
+        self.mcp.error.connect(self._set_error)
+        self.mcp.stopped.connect(self._on_mcp_stopped)
+        self._mcp_signals_connected = True
+
+    def _disconnect_mcp_signals(self):
+        if self.mcp is None or not self._mcp_signals_connected:
+            return
+        self.mcp.identity.disconnect(self._client_changed)
+        self.mcp.error.disconnect(self._set_error)
+        self.mcp.stopped.disconnect(self._on_mcp_stopped)
+        self._mcp_signals_connected = False
+
+    def _on_mcp_stopped(self):
+        # Also fired on a normal application quit (the server stops itself):
+        # drop the copied secret while the clipboard still holds exactly it.
+        self._clear_copied_setup()
+        self.refresh()
+
     def _toggle_mcp(self):
         if self.mcp is None:
             from appMCP.Server import Server
             self.mcp = Server(self.app)
-            self.mcp.identity.connect(self._client_changed)
-            self.mcp.error.connect(self._set_error)
+        self._connect_mcp_signals()
         if self.mcp.listener.isListening():
-            self.mcp.stop()
-            self.ui.mcp_button.setText(_("Start MCP"))
-            for field in (self.ui.mcp_url, self.ui.mcp_token):
-                field.clear()
-                field.hide()
+            self.mcp.stop()  # the stopped signal clears any copied setup
         else:
-            self.mcp.start()
-            self.ui.mcp_button.setText(_("Stop MCP"))
-            self.ui.mcp_url.setText(self.mcp.url)
-            self.ui.mcp_token.setText(self.mcp.token)
-            self.ui.mcp_url.show()
-            self.ui.mcp_token.show()
+            self.mcp.start(port=self._mcp_port)
         self.refresh()
 
     def _client_changed(self, name):
-        self.ui.mcp_client.setText(_("MCP client: %s") % name if name else "")
+        self._mcp_client_name = str(name) if name else ""
         self.refresh()
+
+    def _ai_working_instructions(self):
+        # Only the app-wide preference (app.defaults) is read, fresh on every
+        # copy; project-controlled options never contribute to the copied text.
+        defaults = getattr(self.app, 'defaults', None)
+        if defaults is None:
+            return ''
+        value = defaults.get('global_automation_ai_instructions')
+        return value if isinstance(value, str) else ''
+
+    def _ai_setup_instructions(self):
+        endpoint = self._server_endpoint()
+        token = str(getattr(self.mcp, 'token', '') or '')
+        lines = [
+            _("Connect an MCP client to the running FlatCAM Automation MCP server."),
+            '',
+            _("Warning: this prompt contains a secret bearer token. Anyone who can see your clipboard "
+              "or chat can use it while MCP is running. Treat the token as a secret."),
+            '',
+            _("Endpoint: %s") % endpoint,
+            _("Transport: MCP Streamable HTTP. Use this endpoint for MCP requests."),
+            _('Authorization: Bearer %s') % token,
+            _("Send the Authorization header above on all requests."),
+        ]
+        descriptor_path = self._mcp_descriptor_path()
+        if self._mcp_descriptor_available and os.path.isfile(descriptor_path):
+            lines.append(_("Connection descriptor: %s") % os.path.abspath(descriptor_path))
+        lines += [
+            '',
+            _("Instructions:"),
+            _("- Add this server to your MCP client configuration; preserve all other existing "
+              "servers and settings and do not replace or remove unrelated configuration."),
+            _("- Use the token only in memory for this running session: do not persist it to disk "
+              "or a file, and do not echo, print, or log it."),
+            _("- After connecting, call tools/list to discover the available tools."),
+            _("- Then make a read-only inspection request to list the project objects, using only "
+              "the external permissions currently enabled."),
+            _("- Report the connection status, the endpoint, the discovered tools, and the project "
+              "objects. Do not report the token, and do not create, modify, delete, or save "
+              "anything during this verification."),
+        ]
+        text = '\n'.join(lines)
+        instructions = self._ai_working_instructions()
+        if instructions.strip():
+            # Plain concatenation only: the configured text is appended verbatim
+            # (no formatting or interpolation) at the very end of the setup text.
+            text += '\n\n' + _("Working instructions for subsequent tasks") + '\n' + instructions
+        return text
+
+    def _copy_ai_setup_instructions(self):
+        if not self._mcp_running():
+            return
+        if not self._server_endpoint() or not str(getattr(self.mcp, 'token', '') or ''):
+            return
+        clipboard = QtWidgets.QApplication.clipboard()
+        if clipboard is None:
+            return
+        text = self._ai_setup_instructions()
+        clipboard.setText(text)
+        # Keep only a hash, so no copy of the secret prompt is retained here.
+        self._copied_setup_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+    def _clear_copied_setup(self):
+        copied_hash, self._copied_setup_hash = self._copied_setup_hash, None
+        if not copied_hash:
+            return
+        clipboard = QtWidgets.QApplication.clipboard()
+        if clipboard is None:
+            return
+        try:
+            current = clipboard.text() or ''
+        except (RuntimeError, TypeError):
+            return
+        if hashlib.sha256(current.encode('utf-8')).hexdigest() == copied_hash:
+            clipboard.clear()
+
+    def _refresh_mcp_status(self, runner, target, external_enabled):
+        # Rich text: every label (translated) and value is escaped and lines
+        # are joined with <br>, so Qt renders names literally instead of
+        # showing the entities themselves.
+        def escaped(value):
+            return html.escape(str(value), quote=True)
+
+        def row(label, value):
+            return '%s: %s' % (escaped(label), escaped(value))
+
+        running = self._mcp_running()
+        rows = [
+            row(_("Target"), target or '—'),
+            escaped(_("Local panel: connected") if runner is not None else _("Local panel: no automation")),
+            escaped(_("External access: enabled") if external_enabled else _("External access: denied")),
+            escaped(_("MCP: running") if running else _("MCP: stopped")),
+            row(_("Endpoint"), self._mcp_endpoint()),
+            row(_("MCP client"), self._mcp_client_name or '—'),
+        ]
+        tip = '<br>'.join(rows)
+        self.ui.title_label.setToolTip(tip)
+        if running:
+            self.ui.info_button.setToolTip(tip)
+            self.ui.info_button.setAccessibleDescription(_("Stop MCP to change the MCP port."))
+        else:
+            self.ui.info_button.setToolTip(tip + '<br>' + escaped(_("Click to change the MCP port.")))
+            self.ui.info_button.setAccessibleDescription(_("Click to change the MCP port."))
+        self.ui.mcp_button.setText(_("Stop MCP") if running else _("Start MCP"))
+        self.ui.mcp_button.setIcon(self.ui.mcp_stop_icon if running else self.ui.mcp_start_icon)
+        self.ui.copy_ai_button.setEnabled(running)
 
     def _permission_changed(self, key, checked):
         runner = self.runner
         if runner is not None:
             runner.permissions[key] = bool(checked)
-            if not checked and self.mcp and self.mcp.stream:
-                self.mcp.stream.abort()
+            if not checked and self._mcp_connected():
+                # Immediate disconnect (either transport); the server detaches
+                # the client and rolls its session back, as an SSE abort did.
+                self._disconnect_mcp_client()
         self.refresh()
 
     def _replay_permission_changed(self, key, checked):
@@ -364,10 +606,13 @@ class ToolAutomation(AppTool):
         self.refresh()
 
     def _stop(self):
-        if self.mcp and self.mcp.stream and self.mcp.client.session == self.runner.session:
-            self.mcp.stream.abort()
-        elif self.runner is not None and self.runner.session:
-            self.runner.stop()
+        runner = self.runner
+        client = getattr(self.mcp, 'client', None) if self.mcp is not None else None
+        if client is not None and runner is not None and getattr(client, 'session', None) is not None \
+                and client.session == runner.session and self._mcp_connected():
+            self._disconnect_mcp_client()
+        elif runner is not None and runner.session:
+            runner.stop()
         self.refresh()
 
     def _accept(self):
@@ -427,16 +672,9 @@ class ToolAutomation(AppTool):
     def refresh(self):
         runner = self.runner
         target = getattr(runner, 'target', None) if runner is not None else None
-        self.ui.target_label.setText(_("Target: %s") % (target or "—"))
-        self.ui.connection_label.setText(
-            _("Local panel: connected") if runner is not None else _("Local panel: no automation"))
-        if runner is not None:
-            connected = self.mcp and self.mcp.stream and self.mcp.initialized
-            external = _("External access: enabled") if connected or getattr(runner, 'external', False) \
-                else _("External access: denied")
-        else:
-            external = _("External access: denied")
-        self.ui.external_label.setText(external)
+        external_enabled = bool(runner is not None
+                                and (self._mcp_connected() or getattr(runner, 'external', False)))
+        self._refresh_mcp_status(runner, target, external_enabled)
         active = runner is not None and bool(getattr(runner, 'session', None))
         self._refresh_pause()
         if active and self._runner_connected is runner:
@@ -795,6 +1033,8 @@ class ToolAutomation(AppTool):
         return True
 
     def uninstall(self):
+        self._clear_copied_setup()
+        self._disconnect_mcp_signals()
         if self.mcp:
             self.mcp.stop()
         self.hide_editor_panel()

@@ -167,8 +167,9 @@ if __name__ == '__main__':
             'build_exe': 'build/release',
             'path': [str(ROOT), *sys.path],
             'include_files': include_files,
-            # These packages load modules by name at runtime.
-            'packages': ['OpenGL', 'ortools', 'services.updater'],
+            # These packages load modules by name at runtime. pyte/wcwidth render the native
+            # system terminal screen; they are imported lazily, only when its tab is opened.
+            'packages': ['OpenGL', 'ortools', 'services.updater', 'pyte', 'wcwidth'],
             # Qt's cx_Freeze hooks collect the platform-specific PDF/SVG libraries and print plugins.
             'includes': ['PyQt6.QtPdf', 'PyQt6.QtPdfWidgets', 'PyQt6.QtPrintSupport', 'PyQt6.QtSvg',
                          'PyQt6.QtOpenGL', 'PyQt6.QtOpenGLWidgets',

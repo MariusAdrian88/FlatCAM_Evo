@@ -13,15 +13,27 @@ from tests.helpers_objects import _headless_qt
 
 
 def _drain_queued_events():
-    # Qt delivers timers only after already-queued events, so events left
-    # queued by earlier tests starve this test's 0 ms timers until their
-    # handlers finish, burning the capture timeout and the spy waits below.
-    # Drain them before execute() arms this test's timers: afterwards the
-    # 250 ms frame watchdog could itself expire during a long drain and
-    # advance the batch ahead of the capture.
+    # Queued events are delivered before timers, so drain earlier tests'
+    # backlog before execute() arms this test's timers (a post-arm drain
+    # could let the 250 ms frame watchdog expire). A round delivers only a
+    # snapshot, so loop until processEvents reports nothing still pending.
+    loop = QtCore.QEventLoop()
+    for _ in range(200):
+        if not loop.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents):
+            break
+
+
+def _pump_until(predicate):
+    # Queued events are delivered before timers and a round delivers only a
+    # snapshot, so pump until the condition holds instead of waiting by wall
+    # clock, which can expire while the backlog is still draining.
     app = QtCore.QCoreApplication.instance()
-    if app is not None:
+    for _ in range(1000):
+        if predicate():
+            return True
         app.processEvents()
+        QTest.qWait(1)
+    return bool(predicate())
 
 
 def test_capture_revision_and_coordinates(subtests):
@@ -58,7 +70,7 @@ def test_capture_revision_and_coordinates(subtests):
     assert capture.capture_layers(['bottom'], bounds=bounds)['png'] != before['png']
     completed = QSignalSpy(runner.completed)
     draw()
-    assert completed.wait(1000)
+    assert _pump_until(lambda: bool(completed))
     frame = pending.result(timeout=0)
     assert frame['revision'] == 1 and frame['layers'] == ['top']
     assert frame['width'] == frame['height'] == 1024
@@ -71,7 +83,7 @@ def test_capture_revision_and_coordinates(subtests):
         assert abs(actual - expected) < frame['dx']
     finished = QSignalSpy(runner.finished)
     draw()
-    assert finished.wait(1000)
+    assert _pump_until(lambda: bool(finished))
     assert len(results) == 2
     editor.selected = [next(iter(editor.storage_dict.values()))['geometry'][0]]
     selection = editor.selected[:]

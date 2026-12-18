@@ -89,7 +89,10 @@ use the full release tag.
 
 Before uploading, `scripts/check_release.py` starts the frozen program from a temporary directory with separate
 settings and no inherited Python, Qt, Tcl or loader path overrides. It requires the bundled default preprocessor
-and compiled translations, and parses every bundled translation catalog to reject corrupt files. Its Tcl command
+and compiled translations, and parses every bundled translation catalog to reject corrupt files. It also requires
+the MCP start/stop icons in both the light and dark resource folders, and `FLATCAM_TERMINAL_SMOKE_OK`: the lazy
+system-terminal modules (pyte/wcwidth, pywinpty on Windows) and the MCP server module import and render into a
+pyte screen in RAM, without spawning a shell. Its Tcl command
 checks that the running app registered the default preprocessor and can find translations from its application
 directory, then requires a success marker and a zero exit status. Linux checks the extracted final AppImage; macOS
 checks the signed app used in the DMG. This catches missing startup imports, basic Qt/Tcl failures, missing or corrupt

@@ -166,6 +166,9 @@ class PreferencesUIManager(QtCore.QObject):
             "global_tpdf_lmargin": self.ui.general_pref_form.general_app_group.lmargin_entry,
             "global_tpdf_rmargin": self.ui.general_pref_form.general_app_group.rmargin_entry,
 
+            # Automation
+            "global_automation_ai_instructions": self.ui.general_pref_form.general_app_group.ai_instructions_entry,
+
             # General GUI Preferences
             "global_appearance": self.ui.general_pref_form.general_gui_group.appearance_radio,
             "global_styling": self.ui.general_pref_form.general_gui_group.styling_combo,

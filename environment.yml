@@ -27,6 +27,10 @@ dependencies:
 # the optional packages (OR-Tools, pyclipr) are not listed: a failed pip package stops the environment.
 # After the environment is made, run:  python install_optional.py
 - pip:
+  # Native system terminal (ToolShell): pyte + wcwidth everywhere, pywinpty on Windows only.
+  - pyte==0.8.2
+  - wcwidth
+  - pywinpty>=3.1.2; sys_platform == "win32"
   # PyOpenGL 3.x reads ctypes.__version__, deprecated in Python 3.15.
   - pyopengl>=3.1.10; python_version < "3.15"
   - pyopengl==4.0.0a9; python_version >= "3.15"

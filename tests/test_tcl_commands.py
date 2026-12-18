@@ -3,6 +3,7 @@
 
 import importlib
 import pytest
+from PyQt6 import QtCore, QtGui, QtWidgets
 import re
 import tests.helpers_objects as char
 from contextlib import nullcontext
@@ -1462,3 +1463,322 @@ def test_tcl_import_board_reads_a_librepcb_project_and_lists_its_native_layers(t
     with pytest.raises(ValueError, match='boards/boards.lp'):
         cmd.execute(*cmd.check_args((str(missing),)))
     assert not made
+
+
+# ==============================================================================================================
+# System Shell tab inside the TCL Shell dock: lazy native terminal, Tcl page stays the default
+# ==============================================================================================================
+
+class _StubSystemTerminal(QtWidgets.QWidget):
+    """Stand-in for appPlugins.ToolShell.SystemTerminal.SystemTerminal (parent=None), start/is_running/shutdown."""
+
+    instances = []
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.start_calls = 0
+        self.shutdown_calls = 0
+        self._running = False
+        type(self).instances.append(self)
+
+    def start(self):
+        self.start_calls += 1
+        self._running = True
+
+    def is_running(self):
+        return self._running
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+        self._running = False
+
+
+def _bare_shell(app):
+    """An FCShell without TermWidget/Tcl init: only the dock-tab machinery under test is set up."""
+    shell = FCShell.__new__(FCShell)
+    QtWidgets.QWidget.__init__(shell)
+    shell.app = app
+    shell._edit = QtWidgets.QLineEdit(shell)
+    shell._setup_shell_tabs()
+    return shell
+
+
+@pytest.fixture
+def shell_dock(monkeypatch):
+    import sys as _sys
+    import types as _types
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    qapp.processEvents()                                   # flush deferred deletions from earlier tests first
+    _StubSystemTerminal.instances.clear()
+    module = _types.ModuleType('appPlugins.ToolShell.SystemTerminal')
+    module.SystemTerminal = _StubSystemTerminal
+    monkeypatch.setitem(_sys.modules, 'appPlugins.ToolShell.SystemTerminal', module)
+
+    window = QtWidgets.QMainWindow()
+    dock = QtWidgets.QDockWidget('TCL Shell', window)
+    dock.setObjectName('Shell_DockWidget')
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+    app = SimpleNamespace(ui=SimpleNamespace(shell_dock=dock), headless=False, log=Mock())
+    shells = []
+
+    def make():
+        shell = _bare_shell(app)
+        shells.append(shell)
+        return shell
+
+    yield SimpleNamespace(qapp=qapp, window=window, dock=dock, app=app, make=make)
+    for shell in shells:
+        try:
+            tabs = shell._shell_tabs
+            tabs.currentChanged.disconnect(shell._on_shell_tab_changed)
+            tabs.tabCloseRequested.disconnect(shell._on_shell_tab_close_requested)
+        except Exception:
+            pass
+        try:
+            shell.shutdown_system_terminal()
+        except Exception:
+            pass
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+    qapp.processEvents()                                   # deletions scheduled by the first round
+
+
+def _tcl_close_button(shell):
+    bar = shell._shell_tabs.tabBar()
+    return (bar.tabButton(0, QtWidgets.QTabBar.ButtonPosition.LeftSide),
+            bar.tabButton(0, QtWidgets.QTabBar.ButtonPosition.RightSide))
+
+
+def test_system_shell_tab_lifecycle(shell_dock, monkeypatch):
+    shell = shell_dock.make()
+    shell_dock.window.show()
+    shell_dock.qapp.processEvents()
+    tabs = shell._shell_tabs
+
+    assert shell_dock.dock.widget() is shell._shell_tabs_container     # dock identity and Tcl shell preserved
+    assert tabs.count() == 2 and tabs.currentWidget() is shell         # Tcl page is the default
+    assert _tcl_close_button(shell) == (None, None)                    # no close affordance on the Tcl tab
+    assert _StubSystemTerminal.instances == []                         # nothing created or started automatically
+
+    shell_dock.app.headless = True                                     # never created headless
+    tabs.setCurrentIndex(1)
+    shell_dock.qapp.processEvents()
+    assert _StubSystemTerminal.instances == []
+    shell_dock.app.headless = False
+
+    import appPlugins.ToolShell.Shell as shell_module
+
+    def unavailable():
+        raise ImportError('no terminal')
+
+    real_loader = shell_module._load_system_terminal_class
+    monkeypatch.setattr(shell_module, '_load_system_terminal_class', unavailable)
+    tabs.setCurrentIndex(0)
+    tabs.setCurrentIndex(1)                                            # unavailable terminal: no crash
+    shell_dock.qapp.processEvents()
+    assert _StubSystemTerminal.instances == []
+    assert 'no terminal' in shell._system_placeholder_label.text()
+
+    monkeypatch.setattr(shell_module, '_load_system_terminal_class', real_loader)
+    tabs.setCurrentIndex(0)
+    tabs.setCurrentIndex(1)                                            # first explicit selection creates and starts it
+    shell_dock.qapp.processEvents()
+    assert len(_StubSystemTerminal.instances) == 1
+    terminal = _StubSystemTerminal.instances[0]
+    assert terminal.start_calls == 1 and terminal.is_running()
+    assert tabs.currentWidget() is terminal
+    assert _tcl_close_button(shell) == (None, None)
+    assert tabs.tabBar().tabButton(1, QtWidgets.QTabBar.ButtonPosition.RightSide) is not None
+
+    tabs.setCurrentIndex(0)
+    tabs.setCurrentIndex(1)                                            # reselection while running: no restart
+    shell_dock.dock.hide()
+    shell_dock.dock.show()
+    shell_dock.dock.setFloating(True)                                  # detach, then reattach: still running, one start
+    shell_dock.qapp.processEvents()
+    shell_dock.dock.setFloating(False)
+    shell_dock.qapp.processEvents()
+    assert terminal.is_running() and terminal.start_calls == 1
+
+    terminal._running = False                                          # the shell process exited on its own
+    tabs.setCurrentIndex(0)
+    tabs.setCurrentIndex(1)                                            # explicit reselection restarts it
+    shell_dock.qapp.processEvents()
+    assert terminal.start_calls == 2 and terminal.is_running()
+
+    tabs.tabCloseRequested.emit(0)                                     # the Tcl tab never closes
+    shell_dock.qapp.processEvents()
+    assert tabs.count() == 2 and tabs.currentWidget() is terminal
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.No))
+    tabs.tabCloseRequested.emit(1)                                     # closing a running terminal asks first
+    shell_dock.qapp.processEvents()
+    assert terminal.shutdown_calls == 0 and terminal.is_running()
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question',
+                        staticmethod(lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes))
+    tabs.tabCloseRequested.emit(1)
+    shell_dock.qapp.processEvents()
+    assert terminal.shutdown_calls == 1
+    assert tabs.count() == 2 and tabs.currentWidget() is shell         # fresh placeholder tab remains
+    assert _tcl_close_button(shell) == (None, None)
+    assert FCShell._same_widget(shell_dock.window.focusWidget(), shell._edit)   # Tcl input takes the (window-local) focus back
+
+    tabs.setCurrentIndex(1)                                            # reopening creates a fresh terminal
+    shell_dock.qapp.processEvents()
+    assert len(_StubSystemTerminal.instances) == 2
+    assert _StubSystemTerminal.instances[1].is_running()
+
+
+def test_system_terminal_shutdown_on_quit_and_retained_on_shell_reinstall(shell_dock):
+    shell = shell_dock.make()
+    shell_dock.window.show()
+    shell_dock.qapp.processEvents()
+    shell._shell_tabs.setCurrentIndex(1)
+    shell_dock.qapp.processEvents()
+    terminal = _StubSystemTerminal.instances[0]
+
+    shell._shutdown_system_terminal_on_quit()              # the aboutToQuit slot, reached only after quit confirms
+    assert terminal.shutdown_calls == 1
+    assert shell._system_terminal is None
+
+    shell._shell_tabs.setCurrentIndex(0)
+    shell._shell_tabs.setCurrentIndex(1)                   # explicit reselection restarts the same terminal page
+    shell_dock.qapp.processEvents()
+    assert len(_StubSystemTerminal.instances) == 1
+    assert terminal.is_running() and terminal.start_calls == 2
+    replacement = terminal
+
+    terminal.setFocus()
+    shell_dock.qapp.processEvents()
+    assert FCShell._same_widget(shell_dock.window.focusWidget(), terminal)
+
+    new_shell = shell_dock.make()                          # reinstall (New Project): the running terminal is retained
+    shell_dock.qapp.processEvents()
+    assert FCShell._same_widget(shell_dock.window.focusWidget(), terminal)   # focus restored, not lost to the tab bar
+    assert replacement.shutdown_calls == 1 and replacement.is_running()   # only the quit above stopped it
+    assert shell_dock.dock.widget() is new_shell._shell_tabs_container
+    assert new_shell._system_terminal is replacement       # reparented into the new shell's tab, same widget
+    assert shell._shell_tabs.indexOf(replacement) < 0      # the old shell's tabs no longer own (or stop) it
+    assert new_shell._shell_tabs.currentWidget() is replacement
+    assert len(_StubSystemTerminal.instances) == 1         # nothing new created or started automatically
+
+    shell.shutdown_system_terminal()                       # the old shell's teardown must not stop it either
+    assert replacement.is_running() and replacement.shutdown_calls == 1
+    assert replacement.start_calls == 2                    # retained across the reinstall, never restarted silently
+
+
+def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, monkeypatch, tmp_path):
+    from appGUI import shortcuts
+    from appGUI.MainGUI import MainGUI
+    from appHandlers.appIO import appIO
+
+    shell = shell_dock.make()
+    shell_dock.window.show()
+    shell_dock.dock.show()
+    shell_dock.qapp.processEvents()
+    shell._shell_tabs.setCurrentIndex(1)
+    shell_dock.qapp.processEvents()
+    terminal = _StubSystemTerminal.instances[0]
+    child = QtWidgets.QWidget(terminal)
+
+    gui = MainGUI.__new__(MainGUI)
+    QtWidgets.QMainWindow.__init__(gui)
+    gui.shell_dock = shell_dock.dock
+    gui.app = SimpleNamespace(shell=shell, options={}, plotcanvas=SimpleNamespace(native=QtWidgets.QWidget()))
+    action = SimpleNamespace(id='global.axis', run=Mock())
+    spy = Mock(return_value=action)
+    monkeypatch.setattr(shortcuts.registry(), 'global_action', spy)
+
+    def key_event():
+        return QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_A,
+                               QtCore.Qt.KeyboardModifier.ShiftModifier, 'A')
+
+    assert gui.eventFilter(child, key_event()) is False    # terminal keys are never app shortcuts (E-Stop aside)
+    assert action.run.call_count == 0
+
+    shell_dock.window.activateWindow()
+    terminal.setFocus()
+    shell_dock.qapp.processEvents()
+    assert MainGUI.app_focus_in_text() is True
+
+    plain = QtWidgets.QWidget(shell_dock.window)
+    plain.show()
+    plain.setFocus()
+    shell_dock.qapp.processEvents()
+    assert gui.eventFilter(gui, key_event()) is True       # outside the terminal the global shortcut still runs
+    assert action.run.call_count == 1
+
+    estop = SimpleNamespace(id='global.sender_estop', run=Mock())
+    spy.side_effect = lambda key, modifiers: estop if key == QtCore.Qt.Key.Key_Pause else action
+    override = QtGui.QKeyEvent(QtCore.QEvent.Type.ShortcutOverride, QtCore.Qt.Key.Key_Pause,
+                               QtCore.Qt.KeyboardModifier.NoModifier)
+    assert gui.eventFilter(child, override) is True        # the override is accepted, not executed...
+    assert estop.run.call_count == 0                       # ...the E-Stop runs exactly once, on the KeyPress
+    pause = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Pause,
+                            QtCore.Qt.KeyboardModifier.NoModifier)
+    assert gui.eventFilter(child, pause) is True
+    assert estop.run.call_count == 1
+    shortcut_a = QtGui.QKeyEvent(QtCore.QEvent.Type.ShortcutOverride, QtCore.Qt.Key.Key_A,
+                                 QtCore.Qt.KeyboardModifier.ShiftModifier)
+    assert gui.eventFilter(child, shortcut_a) is False     # every other key still belongs to the terminal
+    assert estop.run.call_count == 1 and action.run.call_count == 1
+
+    from PyQt6 import QtTest
+
+    shell_dock.window.activateWindow()
+    terminal.setFocus()
+    shell_dock.qapp.processEvents()
+    shell_dock.qapp.installEventFilter(gui)
+    try:
+        QtTest.QTest.keyClick(terminal, QtCore.Qt.Key.Key_Pause)
+        shell_dock.qapp.processEvents()
+        assert estop.run.call_count == 2                   # one real Pause press: exactly one more E-Stop
+
+        spy.side_effect = lambda key, modifiers: estop if key == QtCore.Qt.Key.Key_E else action
+        QtTest.QTest.keyClick(terminal, QtCore.Qt.Key.Key_E)
+        shell_dock.qapp.processEvents()
+        assert estop.run.call_count == 3                   # a custom E-Stop mapping works the same way
+        QtTest.QTest.keyClick(terminal, QtCore.Qt.Key.Key_Pause)
+        shell_dock.qapp.processEvents()
+        assert estop.run.call_count == 3 and action.run.call_count == 1   # Pause alone no longer stops
+    finally:
+        shell_dock.qapp.removeEventFilter(gui)
+
+    shell_dock.dock.hide()
+    gui.toggle_shell_ui()                                  # showing the dock keeps the displayed (terminal) page
+    shell_dock.qapp.processEvents()
+    assert shell_dock.dock.isVisible()
+    assert shell._shell_tabs.currentWidget() is terminal
+
+    from appMain import App
+
+    message_app = SimpleNamespace(ui=shell_dock.app.ui, shell=shell, log=Mock())
+    shell.append_error = Mock()
+    shell.append_warning = Mock()
+    shell.append_output = Mock()
+    App.shell_message(message_app, 'boom', show=True, error=True)       # background errors keep the system tab
+    assert shell._shell_tabs.currentWidget() is terminal
+    App.shell_message(message_app, 'careful', show=True, warning=True)
+    assert shell._shell_tabs.currentWidget() is terminal
+    App.shell_message(message_app, 'plain', show=True)                  # explicit display reveals the Tcl page
+    assert shell._shell_tabs.currentWidget() is shell
+    shell._shell_tabs.setCurrentIndex(1)
+    shell_dock.qapp.processEvents()
+    assert shell._shell_tabs.currentWidget() is terminal
+
+    seen = []
+    gui.app = SimpleNamespace(
+        ui=shell_dock.app.ui, shell=shell, script_processing=lambda code, origin=None: seen.append(shell._shell_tabs.currentWidget()),
+        script_state='completed', used_time=0, log=Mock(), inform=Mock())
+    handler = appIO.__new__(appIO)
+    handler.app = gui.app
+    handler.log = Mock()
+    script = tmp_path / 'run.tcl'
+    script.write_text('puts hi\n', encoding='utf-8')
+    handler.on_file_run_script(name=str(script), silent=True)   # a Tcl script run reveals the Tcl page
+    assert seen == [shell]
+    assert shell._shell_tabs.currentWidget() is shell

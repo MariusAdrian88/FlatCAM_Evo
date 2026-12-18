@@ -35,7 +35,8 @@ from appCommon.Logging import configure_logging, flush_logging
 from appHandlers.appUIActions import AppUIActions
 import Bookmark as bookmark
 from Bookmark import BookmarkManager
-from defaults import AppDefaults, AppOptions, Excellon, Gerber, Geometry
+from defaults import AppDefaults, AppOptions, Excellon, Gerber, Geometry, clean_project_options, \
+    is_project_key, project_options
 import appDatabase
 from appDatabase import initialize_tools_database, load_tools_database, write_tools_database
 from appCommon import DataPath
@@ -1825,6 +1826,61 @@ def test_scoped_diameter_reads_and_accepts_only_its_store(units, scope):
     assert defaults[key] == pytest.approx(0.1 if scope == 'project' else 0.9 * (25.4 if units == 'IN' else 1))
 
 
+def test_automation_ai_instructions_persist_blank_and_reset(tmp_path):
+    key = 'global_automation_ai_instructions'
+    factory = ('Work carefully. Inspect the active target, units, and current geometry before editing. '
+               'Group related operations into small, coherent batches. Verify the result after each batch using '
+               'geometry checks and, when useful, a capture. Stop on errors or unexpected changes, report what '
+               'happened, and ask before destructive actions. Preserve existing work and undo history.')
+    assert AppDefaults.factory_defaults[key] == factory
+
+    # a preferences file in another folder (the portable location) keeps multiline text and blank
+    path = tmp_path / 'portable' / 'current_defaults.FlatConfig'
+    path.parent.mkdir()
+    defaults = AppDefaults(beta=False)
+    text = 'First line.\nSecond line with unicode.\n\nFourth after a blank line.'
+    for value in (text, ''):
+        defaults[key] = value
+        defaults.write(str(path))
+        loaded = AppDefaults(beta=False)
+        assert loaded.load(str(path), FakeSignal())
+        assert loaded[key] == value
+        assert loaded.get(key) == value
+
+    defaults[key] = text
+    defaults.reset_to_factory_defaults()
+    assert defaults[key] == factory
+
+
+def test_automation_ai_instructions_cannot_come_from_a_project(tmp_path):
+    key = 'global_automation_ai_instructions'
+    evil = 'Project supplied instructions'
+    assert not is_project_key(key)
+    assert project_options({'units': 'MM', key: evil}) == {'units': 'MM'}
+    assert clean_project_options({'units': 'MM', key: evil}) == {'units': 'MM'}
+
+    defaults = AppDefaults(beta=False)
+    defaults[key] = 'App instructions'
+    options = AppOptions(version='test', baseline=defaults, defaults=defaults)
+    options.load_project({'units': 'MM', key: evil})
+    assert defaults[key] == 'App instructions'
+    assert key not in options.options
+    assert options[key] == 'App instructions'
+
+    # the project-to-Preferences copy keeps only project keys, even from a polluted options store
+    options.options[key] = evil
+    defaults.store_from_options(options)
+    assert defaults[key] == 'App instructions'
+
+    # an options file loaded without application keys cannot supply the text either
+    path = tmp_path / 'options.json'
+    path.write_text(json.dumps({'units': 'MM', key: evil}))
+    assert options.load(str(path), FakeSignal(), baseline=defaults)
+    assert defaults[key] == 'App instructions'
+    draft = options.load(str(path), FakeSignal(), keep_project_units=True)
+    assert key not in draft
+
+
 class LockField(Field):
     def __init__(self, value=None):
         super().__init__(value)
@@ -2103,6 +2159,48 @@ def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
     assert pref_app.defaults['cncjob_atc_external_xy'] is True
     manager.defaults_write_form()
     assert group.atc_external_xy_cb.get_value() is True
+
+
+def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app):
+    key = 'global_automation_ai_instructions'
+    manager = pref_app.preferencesUiManager
+    group = pref_app.ui.general_pref_form.general_app_group
+    field = group.ai_instructions_entry
+    assert manager.defaults_form_fields[key] is field
+    assert 'AI working instructions' in group.ai_instructions_label.text()
+    assert 'verbatim' in field.toolTip()
+    assert 'empty' in field.toolTip()
+
+    factory = AppDefaults.factory_defaults[key]
+    assert field.get_value() == factory
+
+    # typing marks the form edited; Apply stores the multiline text, and a blank stores blank (appended nothing)
+    field.setPlainText('One\nTwo')
+    assert manager.preferences_changed_flag
+    manager.defaults_read_form()
+    assert pref_app.defaults[key] == 'One\nTwo'
+    field.setPlainText('')
+    manager.defaults_read_form()
+    assert pref_app.defaults[key] == ''
+
+    # the per-setting reset puts the factory text back into the form
+    window = pref_app.ui.preferences_window
+    field.setPlainText('Custom')
+    window.reset_key(key)
+    assert field.get_value() == factory
+
+    # in the project scope the field is disabled and applying the form cannot change the app preference
+    manager.scope = 'project'
+    try:
+        window.update_scope()
+        assert not field.isEnabled()
+        field.setPlainText('Project supplied instructions')
+        manager.defaults_read_form()
+        assert pref_app.defaults[key] == ''
+        assert key not in pref_app.options.options
+    finally:
+        manager.scope = 'defaults'
+        window.update_scope()
 
 
 def test_close_asks_to_save_an_edit_and_cancel_discards_it(pref_app, monkeypatch):

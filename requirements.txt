@@ -2,6 +2,12 @@
 # Needs Python 3.11 or newer
 # #################################################################################################
 
+# Native system terminal (ToolShell): pyte renders the VT screen, wcwidth is its dependency,
+# pywinpty is the Windows pseudo-terminal (the Unix terminal uses the stdlib pty module).
+pyte==0.8.2
+wcwidth
+pywinpty>=3.1.2; sys_platform == "win32"
+
 
 # #################################################################################################
 # This file contains python only requirements to be installed with pip

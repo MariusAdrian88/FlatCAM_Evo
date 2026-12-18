@@ -1634,6 +1634,9 @@ class App(QtCore.QObject):
         if self.cmd_line_command:
             if self.ui.shell_dock.isHidden():
                 self.ui.shell_dock.show()
+            show_tcl = getattr(getattr(self, 'shell', None), 'show_tcl_page', None)
+            if callable(show_tcl):
+                show_tcl()      # a command-line Tcl command reveals the Tcl page
             self.shell.exec_command(self.cmd_line_command)
 
         # accept some type file as command line parameter: FlatCAM project, FlatCAM preferences or scripts
@@ -2270,8 +2273,14 @@ class App(QtCore.QObject):
             self.log.debug("TCL was re-instantiated. TCL variables are reset.")
             if old_shell is not None:
                 # the dock only hides the replaced shell: delete it, and free its Tcl interpreter here, in the GUI
-                # thread
+                # thread; its system terminal (if started) is shut down first so nothing leaks
+                shutdown_terminal = getattr(old_shell, 'shutdown_system_terminal', None)
+                if callable(shutdown_terminal):
+                    shutdown_terminal()
                 old_shell.tcl = None
+                tabs_container = getattr(old_shell, '_shell_tabs_container', None)
+                if tabs_container is not None:
+                    tabs_container.deleteLater()
                 old_shell.deleteLater()
             if self.regFK is not None:
                 # the auto-completer keywords (Tcl commands, object names) go to the new shell
@@ -3474,7 +3483,7 @@ class App(QtCore.QObject):
                 continue
         return False
 
-    def _updater_shutdown_preflight(self, ask_job=True):
+    def _updater_shutdown_preflight(self, ask_job=True, confirm_terminal=True):
         """Confirm data safety before an external updater is allowed to start."""
         if not self.preferencesUiManager.resolve_pending_edits():
             return False
@@ -3492,6 +3501,13 @@ class App(QtCore.QObject):
         confirm_database = getattr(lifecycle, "_confirm_tools_database", None)
         if callable(confirm_database) and not confirm_database():
             self.inform.emit('[WARNING_NOTCL] %s' % _("Update canceled while closing the tools database."))
+            return False
+        # the terminal is asked here, before the launch; the updater quit afterwards must not ask again.
+        # The revert download's preflight passes confirm_terminal=False: asked once, at this last safe
+        # preflight before the install launches, not again before the download.
+        terminal_confirm = getattr(lifecycle, "_confirm_system_terminal", None)
+        if confirm_terminal and callable(terminal_confirm) and not terminal_confirm():
+            self.inform.emit('[WARNING_NOTCL] %s' % _("Update canceled while the system terminal is running."))
             return False
         if getattr(self, "save_in_progress", False) or self.project_save_pending:
             self.inform.emit('[WARNING_NOTCL] %s' % _("Please wait for the project save to finish before updating."))
@@ -3692,7 +3708,7 @@ class App(QtCore.QObject):
                 return
             if dialog.choice == "exit":
                 if self._updater_shutdown_preflight(ask_job=False):
-                    self.quit_application()
+                    self.quit_application(terminal_preconfirmed=True)   # the preflight just asked about the terminal
                 return
             if payload.get("manual"):
                 return
@@ -4012,7 +4028,8 @@ class App(QtCore.QObject):
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.Cancel,
             QtWidgets.QMessageBox.StandardButton.Cancel,
         )
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes or not self._updater_shutdown_preflight():
+        if answer != QtWidgets.QMessageBox.StandardButton.Yes or \
+                not self._updater_shutdown_preflight(confirm_terminal=False):
             return
         self._start_update_download({
             "revert": True,
@@ -4029,7 +4046,9 @@ class App(QtCore.QObject):
         """
         self.lifecycle.final_save()
 
-    def quit_application(self, silent=False, mode=None):
+    def quit_application(self, silent=False, mode=None, terminal_preconfirmed=False):
+        if terminal_preconfirmed:
+            return self.lifecycle.quit_application(silent=silent, mode=mode, terminal_preconfirmed=True)
         if mode is None:
             return self.lifecycle.quit_application(silent=silent)
         return self.lifecycle.quit_application(silent=silent, mode=mode)
@@ -4982,6 +5001,12 @@ class App(QtCore.QObject):
 
         if show:
             self.ui.shell_dock.show()
+            # background errors/warnings land on the Tcl page without stealing the displayed tab;
+            # an explicit display request (plain show) still reveals the Tcl page
+            if not (error or warning):
+                show_tcl = getattr(getattr(self, 'shell', None), 'show_tcl_page', None)
+                if callable(show_tcl):
+                    show_tcl()
         try:
             if error:
                 self.shell.append_error(msg + end)
@@ -5015,6 +5040,9 @@ class App(QtCore.QObject):
                 return 'fail'
         if self.ui.shell_dock.isHidden():
             self.ui.shell_dock.show()
+        show_tcl = getattr(getattr(self, 'shell', None), 'show_tcl_page', None)
+        if callable(show_tcl):
+            show_tcl()      # a running script shows its Tcl output, not the system terminal page
         tcl = self.shell.tcl
         self.script_state = 'running'
         self.script_cancelled = False

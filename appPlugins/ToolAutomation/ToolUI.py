@@ -1,5 +1,5 @@
 
-from PyQt6 import QtWidgets, QtCore    # noqa
+from PyQt6 import QtWidgets, QtCore, QtGui    # noqa
 from PyQt6.QtCore import Qt     # noqa
 
 from appGUI.GUIElements import FCLabel
@@ -30,29 +30,53 @@ class AutomationUI:
         self.tools_box.setSpacing(3)
         self.tools_frame.setLayout(self.tools_box)
 
-        self.title_label = FCLabel(_("Automation"), bold=True)
-        self.tools_box.addWidget(self.title_label)
+        resource = getattr(self.app, 'resource_location', '')
+        resource = resource if isinstance(resource, str) else ''
+        self.mcp_start_icon = QtGui.QIcon(resource + '/mcp_start64.png') if resource else QtGui.QIcon()
+        self.mcp_stop_icon = QtGui.QIcon(resource + '/mcp_stop64.png') if resource else QtGui.QIcon()
+        app_instance = QtWidgets.QApplication.instance()
+        style = app_instance.style() if app_instance is not None else None
 
-        self.target_label = QtWidgets.QLabel(_("Target: —"))
-        self.tools_box.addWidget(self.target_label)
-        self.connection_label = QtWidgets.QLabel(_("Local panel: connected"))
-        self.tools_box.addWidget(self.connection_label)
-        self.external_label = QtWidgets.QLabel(_("External access: denied"))
-        self.tools_box.addWidget(self.external_label)
+        title_row = QtWidgets.QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(3)
+        self.title_label = FCLabel(_("Automation"), bold=True)
+        title_row.addWidget(self.title_label)
+        self.info_button = QtWidgets.QPushButton()
+        if style is not None:
+            self.info_button.setIcon(style.standardIcon(
+                QtWidgets.QStyle.StandardPixmap.SP_MessageBoxInformation))
+        self.info_button.setIconSize(QtCore.QSize(16, 16))
+        self.info_button.setAccessibleName(_("Automation status"))
+        self.info_button.setAccessibleDescription(_("Click to change the MCP port while MCP is stopped."))
+        self.info_button.setToolTip(_("Automation status"))
+        self.info_button.setFixedSize(22, 22)
+        title_row.addWidget(self.info_button)
+        title_row.addStretch(1)
+        self.tools_box.addLayout(title_row)
+
+        mcp_row = QtWidgets.QHBoxLayout()
+        mcp_row.setContentsMargins(0, 0, 0, 0)
+        mcp_row.setSpacing(3)
         self.mcp_button = QtWidgets.QPushButton(_("Start MCP"))
-        self.tools_box.addWidget(self.mcp_button)
-        self.mcp_client = QtWidgets.QLabel()
-        self.mcp_client.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        for label in (self.target_label, self.connection_label, self.external_label, self.mcp_client):
-            label.setWordWrap(True)
-            label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-        self.tools_box.addWidget(self.mcp_client)
-        self.mcp_url = QtWidgets.QLineEdit(readOnly=True)
-        self.mcp_token = QtWidgets.QLineEdit(readOnly=True)
-        self.mcp_token.setPlaceholderText(_("Bearer token"))
-        for field in (self.mcp_url, self.mcp_token):
-            field.hide()
-            self.tools_box.addWidget(field)
+        self.mcp_button.setIcon(self.mcp_start_icon)
+        self.mcp_button.setIconSize(QtCore.QSize(16, 16))
+        self.mcp_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
+                                      QtWidgets.QSizePolicy.Policy.Preferred)
+        mcp_row.addWidget(self.mcp_button, stretch=1)
+        self.copy_ai_button = QtWidgets.QPushButton()
+        copy_icon = QtGui.QIcon(resource + '/copy16.png') if resource else QtGui.QIcon()
+        if copy_icon.isNull() and style is not None:
+            copy_icon = style.standardIcon(QtWidgets.QStyle.StandardPixmap.SP_DialogSaveButton)
+        self.copy_ai_button.setIcon(copy_icon)
+        self.copy_ai_button.setIconSize(QtCore.QSize(16, 16))
+        self.copy_ai_button.setAccessibleName(_("Copy AI Setup Instructions"))
+        self.copy_ai_button.setToolTip(_(
+            "Copy AI Setup Instructions — warning: this copies a secret bearer token. "
+            "Anyone who can see the clipboard or the chat can use it while MCP is running."))
+        self.copy_ai_button.setEnabled(False)
+        mcp_row.addWidget(self.copy_ai_button)
+        self.tools_box.addLayout(mcp_row)
 
         self.mode_combo = QtWidgets.QComboBox()
         for text, data in ((_('Live'), 'live'), (_('Animated'), 'animated'), (_('Instant'), 'instant')):
@@ -140,10 +164,6 @@ class AutomationUI:
         object_row.addWidget(self.save_button)
         self.tools_box.addLayout(object_row)
 
-        self.server_button = QtWidgets.QPushButton(_("External server (Phase 6)"))
-        self.server_button.setEnabled(False)
-        self.server_button.setToolTip(_("The external MCP server arrives in Phase 6."))
-        self.tools_box.addWidget(self.server_button)
         self.tools_box.addWidget(FCLabel(_("Local replay permissions"), bold=True))
         self.replay_permissions = {}
         for key, label in (('create', _("Creation")), ('modify', _("Modification")),

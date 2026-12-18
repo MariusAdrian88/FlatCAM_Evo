@@ -202,6 +202,14 @@ class AppDefaults:
         "global_tpdf_lmargin": 20.0,
         "global_tpdf_rmargin": 20.0,
 
+        # Automation: appended verbatim to the copied AI setup instructions; blank appends nothing
+        "global_automation_ai_instructions": ("Work carefully. Inspect the active target, units, and current "
+                                              "geometry before editing. Group related operations into small, "
+                                              "coherent batches. Verify the result after each batch using geometry "
+                                              "checks and, when useful, a capture. Stop on errors or unexpected "
+                                              "changes, report what happened, and ask before destructive actions. "
+                                              "Preserve existing work and undo history."),
+
         "text_editor_font_family": "",  # empty = the system fixed font
         "text_editor_font_size": 10,
         "text_editor_wrap": False,
