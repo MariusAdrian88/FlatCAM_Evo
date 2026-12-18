@@ -932,3 +932,60 @@ def test_panel_reopen_reconciles_intervening_results(subtests):
     runner.rollback(session)
 
 
+def test_mixed_units_bounds_and_clearance_units(subtests):
+    # Storage inches, requests in millimetres: operation bounds stay native (IN),
+    # query bounds/violations are labelled with the request units (mm).
+    from appPlugins.ToolAutomation.Tool import ToolAutomation
+
+    editor, runner = panel_editor()
+    editor.units = 'IN'
+    tool = ToolAutomation(editor.app)
+    tool.outline_cb.setChecked(True)
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    results = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 0, 'units': 'mm',
+        'operations': [
+            {'op': 'add_pad', 'as': 'A', 'params': {'shape': 'C', 'position': [25.4, 25.4], 'diameter': 1.2}},
+            {'op': 'add_pad', 'as': 'B', 'params': {'shape': 'C', 'position': [27.0, 25.4], 'diameter': 1.2}}]})
+    first, second = (r['created'][0] for r in results)
+
+    def query(op, params, rev=2):
+        return runner.query(session, {'session': session, 'target': 'top', 'expected_revision': rev,
+                                      'units': 'mm', 'op': op, 'params': params})
+
+    with subtests.test('operation bounds are native IN with bounds_units'):
+        assert [r['bounds_units'] for r in results] == ['IN', 'IN']
+        assert results[0]['bounds'] == pytest.approx(
+            [1 - 0.6 / 25.4, 1 - 0.6 / 25.4, 1 + 0.6 / 25.4, 1 + 0.6 / 25.4])
+    bounds = query('get_bounds', {'ids': [first, second]})
+    with subtests.test('query bounds are request units with bounds_units'):
+        assert bounds['bounds_units'] == 'mm'
+        assert bounds['bounds'] == pytest.approx([24.8, 24.8, 27.6, 26.0])
+    query('find_in_area', {'bounds': [0, 0, 50.8, 50.8]})
+    with subtests.test('query outline converts request bounds to storage coordinates'):
+        assert runner.outline_bounds == pytest.approx((0, 0, 2, 2))
+    clearance = query('check_clearance', {'ids': [first], 'against': [first, second], 'minimum': 0.2})
+    with subtests.test('clearance distances are labelled in request units'):
+        assert clearance['violations_units'] == 'mm'
+        assert clearance['violations'] == []
+        assert clearance['distance'] == pytest.approx(0.4)
+    accepted = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 2, 'units': 'mm',
+        'operations': [{'op': 'resize_pad', 'params': {'id': first, 'diameter': 1.5,
+                                                        'minimum': 0.2, 'against': [first, second]}}]})
+    assert accepted[0]['status'] == 'ok'
+    rejected = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 3, 'units': 'mm',
+        'operations': [{'op': 'resize_pad', 'params': {'id': second, 'diameter': 1.5,
+                                                        'minimum': 0.2, 'against': [first, second]}}]})
+    with subtests.test('rejected clearance reports request-unit violations before mutation'):
+        assert rejected[0]['status'] == 'error' and rejected[0]['code'] == 'clearance'
+        assert rejected[0]['violations_units'] == 'mm'
+        assert rejected[0]['bounds_units'] == 'IN'
+        assert rejected[0]['violations'][0]['distance'] == pytest.approx(0.1)
+        shapes = query('get_shapes', {'ids': [second]}, rev=3)['shapes']
+        assert shapes[0]['diameter'] == pytest.approx(1.2)
+    runner.rollback(session)
+
+

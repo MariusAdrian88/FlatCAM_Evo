@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from PyQt6 import QtGui
 from PyQt6.QtTest import QSignalSpy, QTest
 from shapely.geometry import box
@@ -173,4 +174,64 @@ def test_capture_permissions_gate_direct_and_pending(subtests):
     session = runner.begin('top')
     with subtests.test('capture_changes is denied before the no-changes check'):
         assert runner.capture.capture_changes()['code'] == 'permission_denied'
+    runner.rollback(session)
+
+
+def test_capture_mixed_units_crop_and_scaling(subtests):
+    # Storage is inches, the execute request (and its capture bounds) is millimetres.
+    # The checkpoint crop must land on the storage-area (0,0,2,2) IN, not (0,0,50.8,50.8).
+    editor = make_editor()
+    editor.units = 'IN'
+    editor.canvas = canvas = editor.app.plotcanvas
+    editor.app.call_source = 'grb_editor'
+    editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top', 'plot': False})
+    editor.app.collection.get_list.return_value = [editor.gerber_obj]
+    canvas.events.draw = EventEmitter(type='draw')
+    canvas.size = (512, 512)
+    canvas.translate_coords.side_effect = lambda p: (p[0] * 2 / 512, 2 - p[1] * 2 / 512)
+    canvas.native.isVisible.return_value = True
+    canvas.native.grabFramebuffer.return_value = QtGui.QImage(4, 4, QtGui.QImage.Format.Format_ARGB32)
+    canvas.camera.rect = [0, 0, 5, 5]
+    canvas.view.camera.rect = [0, 0, 5, 5]
+    runner = Automation(editor)
+    session = runner.begin('top')
+    runner.set_outline((0, 0, 1, 1))
+    runner.mode = 'instant'
+    results = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 0, 'units': 'mm',
+        'capture': {'batch_end': True, 'bounds': [0, 0, 50.8, 50.8]},
+        'operations': [{'op': 'add_pad', 'params': {'shape': 'C', 'position': [25.4, 25.4], 'diameter': 1.6}}]})
+
+    def landmark(frame):
+        image = QtGui.QImage.fromData(frame['png'])
+        pixels = [(u, v) for u in range(frame['width']) for v in range(frame['height'])
+                  if image.pixelColor(u, v) != image.pixelColor(0, 0)]
+        assert pixels
+        return tuple(sum(runner.capture.pixel_to_world(frame, u, v)[axis] for u, v in pixels) / len(pixels)
+                     for axis in (0, 1))
+
+    with subtests.test('operation bounds stay native with explicit bounds_units'):
+        assert results[0]['bounds_units'] == 'IN'
+        assert results[0]['bounds'] == pytest.approx(
+            [1 - 0.8 / 25.4, 1 - 0.8 / 25.4, 1 + 0.8 / 25.4, 1 + 0.8 / 25.4])
+    frame = results[0]['capture']
+    with subtests.test('request capture bounds are converted once to storage units'):
+        assert frame['status'] == 'ok'
+        assert frame['bounds'] == pytest.approx((0, 0, 2, 2))
+        assert frame['bounds_units'] == 'IN' and frame['units'] == 'IN'
+        assert frame['dx'] == pytest.approx(2 / frame['width'])
+        assert frame['dy'] == pytest.approx(2 / frame['height'])
+    with subtests.test('the known landmark lands at (1, 1) IN within one pixel'):
+        at = landmark(frame)
+        assert abs(at[0] - 1) < frame['dx'] and abs(at[1] - 1) < frame['dy']
+    direct = runner.capture.capture_area((0, 0, 2, 2))
+    with subtests.test('direct capture_area takes native bounds and reports their units'):
+        assert direct['bounds'] == pytest.approx((0, 0, 2, 2))
+        assert direct['bounds_units'] == 'IN'
+        at = landmark(direct)
+        assert abs(at[0] - 1) < direct['dx'] and abs(at[1] - 1) < direct['dy']
+    with subtests.test('native camera and outline stay unchanged'):
+        assert list(canvas.camera.rect) == [0, 0, 5, 5]
+        assert list(canvas.view.camera.rect) == [0, 0, 5, 5]
+        assert runner.outline_bounds == (0.0, 0.0, 1.0, 1.0)
     runner.rollback(session)

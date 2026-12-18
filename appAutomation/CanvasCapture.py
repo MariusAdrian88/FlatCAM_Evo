@@ -53,7 +53,8 @@ class CanvasCapture:
         w, h = image.width(), image.height()
         return dict(status='ok', png=bytes(buffer.data()), target=self.runner.target,
                     revision=self.runner.revision, units=self.runner.storage.units,
-                    bounds=bounds, width=w, height=h, layers=layers,
+                    bounds=bounds, bounds_units=self.runner.storage.units,
+                    width=w, height=h, layers=layers,
                     dx=(bounds[2] - bounds[0]) / w, dy=(bounds[3] - bounds[1]) / h)
 
     def _objects(self):
@@ -200,6 +201,7 @@ class CanvasCapture:
             return dict(status='error', code='independent_render_unavailable', message=str(exc))
 
     def capture_area(self, bounds, resolution=(1024, 1024), **options):
+        """Direct captures take bounds in native storage units (no conversion)."""
         self.runner._check(self.runner.session)
         if not self._permitted():
             return self._denied()
@@ -230,6 +232,7 @@ class CanvasCapture:
 
     def capture_layers(self, names, bounds=None, resolution=(1024, 1024), grid=False, axes=False,
                        background='white', overlay=False):
+        """Direct captures take bounds in native storage units (no conversion)."""
         r = self.runner
         r._check(r.session)
         if not self._permitted():

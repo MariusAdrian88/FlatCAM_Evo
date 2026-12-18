@@ -26,6 +26,12 @@ OPERATION_PERMISSION = {
 }
 
 
+def _unit_factor(source_units, storage_units):
+    # The grb_operations factor: multiply a request-unit value by this to get storage units.
+    units = {'MM': 1.0, 'IN': 25.4, 'INCH': 25.4}
+    return units[str(source_units).upper()] / units[str(storage_units).upper()]
+
+
 class Automation(QtCore.QObject):
     completed = QtCore.pyqtSignal(dict)
     finished = QtCore.pyqtSignal()
@@ -165,8 +171,7 @@ class Automation(QtCore.QObject):
         # queries (even when empty), otherwise the returned bounds converted back.
         if result.get('status') != 'ok':
             return None
-        scale = (25.4 if str(units).upper() in ('IN', 'INCH') else 1.0) / \
-            (25.4 if getattr(self.storage, 'units', 'MM') == 'IN' else 1.0)
+        scale = _unit_factor(units, getattr(self.storage, 'units', 'MM'))
 
         def convert(bounds):
             if not isinstance(bounds, (list, tuple)) or len(bounds) != 4 or \
@@ -201,7 +206,8 @@ class Automation(QtCore.QObject):
         if not self.permitted('inspect'):
             units = request.get('units') if isinstance(request, dict) else None
             result = self._denied('inspect', 'Inspection is not permitted.')
-            return dict(result, target=self.target, units=units)
+            return dict(result, target=self.target, units=units,
+                        bounds_units=units if isinstance(units, str) else None)
         if not isinstance(request, dict) or request.get('session') != session or \
                 request.get('target') != self.target or type(request.get('expected_revision')) is not int or \
                 request['expected_revision'] != self.revision or not isinstance(request.get('units'), str) or \
@@ -229,7 +235,10 @@ class Automation(QtCore.QObject):
                     self.set_outline(bounds)
                 except (ValueError, TypeError):
                     pass
-        return dict(result, target=self.target, revision=self.revision, units=request['units'])
+        # Inspector coordinates (bounds, violations distances) are in request units.
+        extra = {'violations_units': request['units']} if 'violations' in result else {}
+        return dict(result, target=self.target, revision=self.revision, units=request['units'],
+                    bounds_units=request['units'], **extra)
 
     def execute(self, session, request):
         self._check(session)
@@ -253,6 +262,11 @@ class Automation(QtCore.QObject):
             self.capture.validate(self.policy)
         except ValueError as exc:
             return [self._error(0, 'invalid_request', str(exc))]
+        if self.policy.get('bounds') is not None:
+            # Request capture bounds are in request units; checkpoints crop in native
+            # storage units, so convert exactly once here (internal bounds stay native).
+            factor = _unit_factor(request['units'], self.storage.units)
+            self.policy['bounds'] = tuple(float(v) * factor for v in self.policy['bounds'])
         self.capture.changes = None
         self.epoch += 1
         self.items = deepcopy(request['operations'])
@@ -291,7 +305,8 @@ class Automation(QtCore.QObject):
     def _error(self, index, code, message):
         self._clear()
         self.editor.app.inform.emit('[ERROR_NOTCL] ' + message)
-        return dict(status='error', index=index, code=code, message=message, revision=self.revision)
+        return dict(status='error', index=index, code=code, message=message, revision=self.revision,
+                    bounds_units=getattr(getattr(self, 'storage', None), 'units', None))
 
     def _clear(self):
         self.fade.stop()
@@ -376,7 +391,7 @@ class Automation(QtCore.QObject):
         xy = params.get('position', params.get('center'))
         if not isinstance(xy, (list, tuple)) or len(xy) != 2:
             return
-        scale = (1 if self.units.upper() == 'MM' else 25.4) / (1 if self.storage.units == 'MM' else 25.4)
+        scale = _unit_factor(self.units, self.storage.units)
         try:
             if all(type(v) in (float, int) and isfinite(v * scale) for v in xy):
                 self._show(Point(xy[0] * scale, xy[1] * scale).buffer(0.5 * scale), 'error')
@@ -464,6 +479,11 @@ class Automation(QtCore.QObject):
                     self._show(box(*result['bounds']), 'deleted')
         if name:
             result['op'] = name
+        # Operation bounds stay native (storage units); clearance violation details
+        # from the ops guard are in request units.
+        result.setdefault('bounds_units', self.storage.units)
+        if 'violations' in result:
+            result['violations_units'] = self.units
         self.results.append(result)
         self.completed_log.append(result)
         self._index += 1
