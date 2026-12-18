@@ -8,6 +8,27 @@ CHANGELOG for FlatCAM Evo
 
 18.12.2026
 
+Automation:
+- added: the Automation plugin in the Gerber menu and in the Gerber, Geometry and Excellon editors. Python scripts and the automation_batch Tcl command can also run batches of editor operations
+- added: Live, Animated and Instant playback with an adjustable interval, Pause/Resume, Step and Stop. The panel shows progress, errors and activity and can highlight edits, follow the inspected area and draw its outline
+- added: review a session across several batches, accept the changes or roll them back. Changes can be grouped into one undo step. Accepting a session leaves the editor open
+- added: record a session, save it to a file, replay it and step back through edits. Replay checks the starting geometry and generation settings and has its own permissions, separate from external clients
+- added: inspect the working Gerber geometry, check clearances and capture PNG images of the canvas or a selected area at checkpoints. Clean images omit overlays by default. Full canvas captures preserve the current view
+- fixed: Gerber edits preserve the order of dark and clear exposures. Unsupported changes to apertures with holes are refused before changing the drawing. Geometry edits preserve shape order through undo and replay
+- changed: Automation uses the standard plugin controls and themed icons. Opening it restores a collapsed sidebar and sets the tab title to Automation. Reopening it inside an editor keeps the panel in the Editor tab
+
+Automation - Model Context Protocol (MCP):
+- added: an optional local server for AI assistants with Streamable HTTP and support for older SSE clients. It listens only on 127.0.0.1. The port (default 8765) is saved in the FlatCAM data folder, including in portable mode
+- added: start and stop the server from the Automation panel. The information button shows connection details and lets you change the port while stopped. Each start generates a new token held in memory
+- added: copy the connection instructions, including the live token, for an AI assistant. The working instructions can be edited in Preferences or left blank. Stopping the server invalidates the token and clears the copied instructions if the clipboard still contains them
+- added: separate permissions for inspection, capture, creation, modification, shape removal, object deletion and file saving. All are off by default. Project objects can be listed and managed without starting an edit session
+- added: clients can work in a supported editor already open or open one themselves. They can finish or cancel only editors they opened. Disconnecting stops pending work and leaves unfinished edits available for local review
+
+Shell:
+- added: a System Shell tab beside the default TCL Shell. Selecting it starts an interactive terminal on Windows, Linux or macOS. It supports full-screen programs, including command-line AI assistants, resizing and pasting. MCP has no access to the shell
+- changed: hiding or floating the dock and switching projects keep the terminal running. Closing a running terminal or quitting FlatCAM asks for confirmation. Background Tcl warnings leave the System Shell visible and the emergency stop shortcut remains active
+- changed: updated the installation requirements and release packaging for pyte, wcwidth and, on Windows, pywinpty. Release checks verify the terminal, MCP imports and both sets of themed MCP icons without starting a shell
+
 DipTrace import:
 - added: DipTrace format version 62 (the latest DipTrace) is supported. It uses the same file layout as version 60
 - changed: a PCB file saved by a DipTrace version newer than the newest one tested here is no longer refused. It is imported with a warning that the result may be incomplete. Older and unknown versions are still refused
