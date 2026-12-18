@@ -61,7 +61,6 @@ class Automation(QtCore.QObject):
         self.outline_enabled = False
         self.inspection_bounds = None
         self.completed.connect(self._inspect_result)
-        self.captured.connect(self._inspect_result)
         self.outline_bounds = None
         self.outline_layer = None
         self.completed_log = []

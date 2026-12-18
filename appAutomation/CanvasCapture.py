@@ -45,7 +45,7 @@ class CanvasCapture:
         left, _, _, top = frame['bounds']
         return left + (u + 0.5) * frame['dx'], top - (v + 0.5) * frame['dy']
 
-    def _result(self, image, bounds, layers):
+    def _result(self, image, bounds, layers, *, inspect=False):
         buffer = QtCore.QBuffer()
         buffer.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
         if not image.save(buffer, 'PNG'):
@@ -56,12 +56,13 @@ class CanvasCapture:
                       bounds=bounds, bounds_units=self.runner.storage.units,
                       width=w, height=h, layers=layers,
                       dx=(bounds[2] - bounds[0]) / w, dy=(bounds[3] - bounds[1]) / h)
-        # Only the latest preview is retained on the runner; every capture notifies
-        # listeners (panel preview/outline) whether it came from a batch or directly.
+        # A framebuffer grab updates the preview, not the area under inspection.
         try:
             self.runner.latest_capture = result
         except AttributeError:
             pass
+        if inspect:
+            self.runner._inspect_bounds(bounds)
         signal = getattr(self.runner, 'captured', None)
         if signal is not None:
             signal.emit(result)
@@ -301,7 +302,7 @@ class CanvasCapture:
                 x, y, x1, y1 = self.changes
                 painter.setPen(QtGui.QPen(QtGui.QColor('orange'), 0))
                 painter.drawRect(QtCore.QRectF(x, y, x1 - x, y1 - y))
-        return self._result(image, (left, bottom, right, top), list(layers))
+        return self._result(image, (left, bottom, right, top), list(layers), inspect=True)
 
     @staticmethod
     def _paint(painter, geo, color):

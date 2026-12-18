@@ -276,4 +276,21 @@ def test_capture_mixed_units_crop_and_scaling(subtests):
         assert list(canvas.camera.rect) == [0, 0, 5, 5]
         assert list(canvas.view.camera.rect) == [0, 0, 5, 5]
         assert runner.outline_bounds == (0.0, 0.0, 1.0, 1.0)
+    runner.outline_enabled = True
+    previews = []
+    runner.captured.connect(previews.append)
+    for overlay in (False, True):
+        with subtests.test('canvas preview preserves the current inspection', overlay=overlay):
+            area = (0, 0, 1, 1)
+            runner.capture.capture_area(area)
+            pending = runner.capture.capture_canvas(runner.revision, overlay=overlay)
+            if overlay:
+                area = (0.5, 0.5, 1.5, 1.5)
+                runner.capture.capture_area(area)
+            canvas.events.draw()
+            QTest.qWait(40)
+            screenshot = pending.result(timeout=0)
+            assert screenshot['bounds'] == (0, 0, 2, 2)
+            assert previews[-1] == runner.latest_capture == screenshot
+            assert runner.inspection_bounds == runner.outline_bounds == area
     runner.rollback(session)

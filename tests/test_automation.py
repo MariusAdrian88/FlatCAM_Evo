@@ -1126,4 +1126,3 @@ def test_completed_log_is_lightweight_and_session_bounded(subtests):
     with subtests.test('a new session starts with an empty log and no retained preview'):
         assert runner.completed_log == [] and runner.latest_capture is None
     runner.rollback(session)
-
