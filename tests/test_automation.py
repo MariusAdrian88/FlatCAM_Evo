@@ -369,10 +369,45 @@ def test_replay_baseline(tmp_path, monkeypatch):
         runner.replay(macro, 'top')
     editor.undo()
     assert not editor.storage_dict
+    runner.save_recording(path)
+    assert path.read_text(encoding='utf-8') == text
+    session = runner.begin('top')
+    runner.execute(session, example(session))
+    stale = tmp_path / 'stale.json'
+    with pytest.raises(ValueError):
+        runner.save_recording(stale)
+    assert not stale.exists() and not tool.ui.save_recording_button.isEnabled()
+    runner.rollback(session)
     runner.external = True
     with pytest.raises(ValueError):
         runner.replay(macro, 'top')
     runner.external = False
+    with pytest.raises(ValueError, match='not permitted'):
+        runner.replay(macro, 'top')
+    for key in ('create', 'modify', 'remove_shape'):
+        tool.ui.replay_permissions[key].click()
+    with pytest.raises(ValueError, match='[Cc]apture'):
+        runner.replay(macro, 'top')
+    assert not runner.session and not editor.storage_dict
+    tool.ui.replay_permissions['capture'].click()
+    assert not any(runner.permissions.values())
+    with monkeypatch.context() as settings:
+        settings.setitem(editor.app.options, 'gerber_circle_steps_mode', 'fixed')
+        settings.setitem(editor.app.options, 'gerber_circle_steps', 176)
+        with pytest.raises(ValueError, match='baseline'):
+            runner.replay(macro, 'top')
+    runner.mode = 'animated'
+    for revoked, count in (('capture', 2), ('remove_shape', 4)):
+        results = runner.replay(macro, 'top')
+        runner.pause()
+        for _ in range(count):
+            runner.step()
+        tool.ui.replay_permissions[revoked].click()
+        runner.step()
+        assert results[-1]['code'] == 'permission_denied' and runner.revision == count
+        runner.rollback(runner.session)
+        tool.ui.replay_permissions[revoked].click()
+    runner.mode = 'instant'
     for bad in (dict(macro, version=2),
                 dict(macro, operations=macro['operations'] + [dict(macro['operations'][0], op='exec')]),
                 dict(macro, operations=macro['operations'] + [

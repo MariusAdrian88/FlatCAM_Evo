@@ -14,7 +14,7 @@ from vispy.util.event import EventEmitter
 from appAutomation.CanvasCapture import CanvasCapture
 from appAutomation.Inspector import QUERIES, get_shapes
 from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
-from appAutomation.Recorder import Recorder, prepare, references
+from appAutomation.Recorder import EditDelta, Recorder, prepare, references, resolution
 from appEditors.grb_operations import GerberStorage, shape_id
 
 PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file')
@@ -56,6 +56,7 @@ class Automation(QtCore.QObject):
         self.interval = 250
         self.highlight = True
         self.permissions = {key: False for key in PERMISSIONS}
+        self.replay_permissions = dict(create=False, modify=False, remove_shape=False, capture=False)
         self.external = False
         self.external_session = None
         self.ended.connect(self.release_external)
@@ -124,6 +125,7 @@ class Automation(QtCore.QObject):
     def _release(self):
         self.replay_units = None
         self._review_selection = []
+        self._review_tools = self._review_geos = None
         self._log = None
         self.storage = self.baseline = self.before = self.original = self.source = None
         self.items = self.results = self.aliases = None
@@ -158,6 +160,8 @@ class Automation(QtCore.QObject):
         e.storage_dict = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
         self._log = log
+        self.recording = None
+        self._review_tools = self._review_geos = None
         self.replay_units = None
         self.session = uuid4().hex
         self.revision = 0
@@ -284,15 +288,18 @@ class Automation(QtCore.QObject):
             self.font.get_fonts_by_types()
         return self.font
 
+    def _replay_permitted(self, name):
+        category = 'capture' if name == 'capture' else OPERATION_PERMISSION.get(name)
+        return not self.external and self.replay_permissions.get(category, False)
+
     def replay(self, recording, target):
         self._thread()
         if self.session or self.external or self.editor.in_action or self.mode not in ('instant', 'live', 'animated'):
             raise ValueError('Replay requires an idle local editor.')
-        items, units, checkpoints = prepare(recording, self.editor,
-                                            lambda name: self.permitted(OPERATION_PERMISSION[name]), self._font)
+        items, units, checkpoints = prepare(recording, self.editor, self._replay_permitted, self._font)
         self.begin(target)
         self.policy = {'checkpoints': checkpoints}
-        self._review_selection = [list(self.editor.selected)]
+        self._review_selection = list(self.editor.selected)
         return self._start(items, units[0], units)
 
     def step_back(self):
@@ -300,15 +307,10 @@ class Automation(QtCore.QObject):
         if self.replay_units is None or not self._snapshots or self.external:
             raise ValueError('No previous replay step.')
         self._stop()
-        self._snapshots.pop()
-        self._review_selection.pop()
-        tools, geos = self._snapshots[-1] if self._snapshots else (self.baseline, self.original)
-        self.storage.apertures.clear()
-        for key, tool in tools.items():
-            self.storage.apertures[key] = dict(tool, geometry=list(tool['geometry']))
-        for shape, geo in geos.items():
-            shape.geo = geo
-        self.editor.selected = list(self._review_selection[-1])
+        delta = self._snapshots.pop()
+        delta.apply(self.storage.apertures, False)
+        delta.apply(self._review_tools, False, self._review_geos)
+        self.editor.selected = [shape for shape in self._review_selection if shape in self._review_geos]
         self._index = len(self._snapshots)
         self.revision += 1
         del self.results[self._index:]
@@ -379,6 +381,10 @@ class Automation(QtCore.QObject):
         self.items = items
         self.units = units
         self.replay_units = replay_units
+        if (replay_units or not self._session_grouped) and self._review_tools is None:
+            self._review_tools = {key: dict(tool, geometry=list(tool['geometry']))
+                                  for key, tool in self.baseline.items()}
+            self._review_geos = dict(self.original)
         self.aliases = references(self.baseline) if replay_units else {}
         self.results = results = []
         self._index = 0
@@ -554,7 +560,13 @@ class Automation(QtCore.QObject):
             if self.replay_units is not None:
                 self.units = self.replay_units[index]
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
-            if not self.permitted(OPERATION_PERMISSION.get(name)):
+            if self.replay_units is not None and resolution(self.editor.app.options) != self._log.data['resolution']:
+                result = dict(status='error', code='invalid_operation', message='Replay resolution changed.')
+            elif self.replay_units is not None and index in self.policy['checkpoints'] and \
+                    not self._replay_permitted('capture'):
+                result = dict(status='error', code='permission_denied', message='Replay capture is not permitted.')
+            elif not self.permitted(OPERATION_PERMISSION.get(name)) or (
+                    self.replay_units is not None and not self._replay_permitted(name)):
                 # Permissions can be revoked while an animated batch is queued:
                 # recheck before any preview or mutation, not only at execute().
                 result = dict(status='error', code='permission_denied',
@@ -587,13 +599,10 @@ class Automation(QtCore.QObject):
             checkpoint = index in self.policy.get('checkpoints', ()) or (
                 index == len(self.items) - 1 and self.policy.get('batch_end'))
             self._log.append(name, params, result, checkpoint)
-            if self.replay_units is not None:
-                self._review_selection.append(list(self.editor.selected))
             if not self._session_grouped or self.replay_units is not None:
-                tools = {key: dict(tool, geometry=list(tool['geometry']))
-                         for key, tool in self.storage.apertures.items()}
-                geos = {shape: shape.geo for shape in shapes(self.storage.apertures)}
-                self._snapshots.append((tools, geos))
+                delta = EditDelta(self._review_tools, self.storage.apertures, self._review_geos, result)
+                delta.apply(self._review_tools, True, self._review_geos)
+                self._snapshots.append(delta)
             if self.follow and result['bounds'] is not None:
                 self._follow(result['bounds'])
             if self._batch_mode == 'instant':
@@ -625,7 +634,8 @@ class Automation(QtCore.QObject):
             self._flush()
         if index in self.policy.get('checkpoints', ()) or (done and self.policy.get('batch_end')) or (
                 failed and self.policy.get('validation_failure')):
-            if self.permitted('capture'):
+            if self.permitted('capture') and (self.replay_units is None or (
+                    not failed and self._replay_permitted('capture'))):
                 result['capture'] = self.capture.checkpoint(self.policy)
             else:
                 result['capture'] = dict(status='error', code='permission_denied',
@@ -737,24 +747,15 @@ class Automation(QtCore.QObject):
         snapshots = list(self._snapshots)
         selected = list(e.selected)
         self._restore(session)
-        for tools, geos in snapshots:
+        for delta in snapshots:
             with e.history.operation('Automation') as accepted:
                 if not accepted:
                     raise RuntimeError('Gerber editor is busy.')
-                mutable = [shape for shape, geo in geos.items() if shape.geo is not geo]
+                mutable = [shape for shape, (old, new) in delta.records.items() if old is not None and new is not None]
                 e.history.capture(e.storage_dict, mutable)
-                for shape, geo in geos.items():
-                    shape.geo = geo
-                for key in e.storage_dict.keys() - tools.keys():
-                    del e.storage_dict[key]
-                for key, tool in tools.items():
-                    if key in e.storage_dict and e.storage_dict[key].keys() == tool.keys() and all(
-                            e.storage_dict[key][k] == v for k, v in tool.items() if k != 'geometry'):
-                        e.storage_dict[key]['geometry'][:] = tool['geometry']
-                    else:
-                        e.storage_dict[key] = dict(tool, geometry=list(tool['geometry']))
+                delta.apply(e.storage_dict, True)
         if snapshots:
-            present = {shape for tool in snapshots[-1][0].values() for shape in tool['geometry']}
+            present = set(shapes(e.storage_dict))
             e.selected = [shape for shape in selected if shape in present]
         self._release()
         e.history.refresh()

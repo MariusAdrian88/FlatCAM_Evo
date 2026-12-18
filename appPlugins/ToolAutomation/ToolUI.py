@@ -136,6 +136,13 @@ class AutomationUI:
         self.server_button.setEnabled(False)
         self.server_button.setToolTip(_("The external MCP server arrives in Phase 6."))
         self.tools_box.addWidget(self.server_button)
+        self.tools_box.addWidget(FCLabel(_("Local replay permissions"), bold=True))
+        self.replay_permissions = {}
+        for key, label in (('create', _("Creation")), ('modify', _("Modification")),
+                           ('remove_shape', _("Shape removal")), ('capture', _("Capture"))):
+            checkbox = QtWidgets.QCheckBox(label)
+            self.replay_permissions[key] = checkbox
+            self.tools_box.addWidget(checkbox)
         self.recording_button = QtWidgets.QPushButton(_("Record"))
         self.recording_button.setToolTip(_("Record this entire session, including completed operations."))
         self.save_recording_button = QtWidgets.QPushButton(_("Save recording"))

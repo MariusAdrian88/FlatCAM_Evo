@@ -8,6 +8,65 @@ from shapely.geometry.base import BaseGeometry
 
 from appAutomation.Operations import OPERATIONS, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
+from camlib import factory_fallback
+from defaults import AppOptions
+
+
+def resolution(options):
+    """Match object_circle_steps' project/preference/factory lookup."""
+    def option(key):
+        if isinstance(options, AppOptions) or key in options:
+            return options.get(key)
+        return factory_fallback(key)
+
+    if option('gerber_circle_steps_mode') == 'adaptive':
+        return {'mode': 'adaptive', 'tolerance': float(option('gerber_circle_tolerance'))}
+    return {'mode': 'fixed', 'steps': int(option('gerber_circle_steps'))}
+
+
+def _locations(tools, identities):
+    return [(key, index, shape) for key, tool in tools.items()
+            for index, shape in enumerate(tool['geometry']) if shape_id(shape) in identities]
+
+
+class EditDelta:
+    """Only changed records and membership, including exposure order frozen on first insertion."""
+
+    def __init__(self, before, after, geos, result):
+        identities = set(result['created'] + result['changed'] + result['deleted'])
+        self.old = _locations(before, identities)
+        self.new = _locations(after, identities)
+        if self.old == self.new:
+            self.old = self.new = ()
+        self.removed = [(i, k, dict(tool, geometry=[])) for i, (k, tool) in enumerate(before.items()) if k not in after]
+        self.added = [(i, k, dict(tool, geometry=[])) for i, (k, tool) in enumerate(after.items()) if k not in before]
+        self.records = {shape: (geos.get(shape), shape.geo) for shape in shapes(after)
+                        if geos.get(shape) is not shape.geo}
+        for _, _, shape in self.old:
+            if shape not in self.records and result['deleted']:
+                self.records[shape] = (geos[shape], None)
+
+    def apply(self, tools, forward, geos=None):
+        for key, index, shape in reversed(self.old if forward else self.new):
+            tools[key]['geometry'].pop(index)
+        for _, key, _ in self.removed if forward else self.added:
+            del tools[key]
+        for index, key, tool in self.added if forward else self.removed:
+            tail = list(tools)[index:]
+            tools[key] = dict(tool, geometry=[])
+            for later in tail:
+                tools[later] = tools.pop(later)
+        for key, index, shape in self.new if forward else self.old:
+            tools[key]['geometry'].insert(index, shape)
+        for shape, pair in self.records.items():
+            record = pair[int(forward)]
+            if record is not None:
+                shape.geo = record
+            if geos is not None:
+                if record is None:
+                    geos.pop(shape, None)
+                else:
+                    geos[shape] = record
 
 
 def _encode(value):
@@ -46,6 +105,7 @@ def _translate(params, mapping):
 class Recorder:
     def __init__(self, storage):
         self.data = dict(version=1, units=storage.units, baseline=fingerprint(storage.apertures, storage.units),
+                         resolution=resolution(storage.app.options),
                          operations=[], checkpoints=[])
         self.names = {value: key for key, value in references(storage.apertures).items()}
 
@@ -78,17 +138,21 @@ def prepare(recording, editor, permission, font):
         if isinstance(recording, (str, Path)):
             recording = json.loads(Path(recording).read_text(encoding='utf-8'))
         data = json.loads(json.dumps(recording, allow_nan=False))
-        if not isinstance(data, dict) or set(data) != {'version', 'units', 'baseline', 'operations', 'checkpoints'}:
+        if not isinstance(data, dict) or set(data) != {
+                'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints'}:
             raise ValueError('Invalid recording.')
         if type(data['version']) is not int or data['version'] != 1:
             raise ValueError('Unsupported recording version.')
-        if data['units'] != editor.units or data['baseline'] != fingerprint(editor.storage_dict, editor.units):
+        if data['units'] != editor.units or data['resolution'] != resolution(editor.app.options) or \
+                data['baseline'] != fingerprint(editor.storage_dict, editor.units):
             raise ValueError('Recording baseline does not match this layer.')
         entries = data['operations']
         checkpoints = data['checkpoints']
         if not isinstance(entries, list) or not entries or not isinstance(checkpoints, list) or any(
                 type(i) is not int or not 0 <= i < len(entries) for i in checkpoints):
             raise ValueError('Invalid operations or checkpoints.')
+        if checkpoints and not permission('capture'):
+            raise ValueError('Capture is not permitted for local replay.')
         tools = {key: dict(tool, geometry=[copy(shape) for shape in tool['geometry']])
                  for key, tool in editor.storage_dict.items()}
         storage = GerberStorage(tools, editor.app, editor.units)

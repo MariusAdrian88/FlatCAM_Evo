@@ -135,6 +135,8 @@ class ToolAutomation(AppTool):
         for key, widget in PERMISSION_WIDGETS:
             getattr(self.ui, widget).toggled.connect(
                 lambda checked, name=key: self._permission_changed(name, checked))
+        for key, checkbox in self.ui.replay_permissions.items():
+            checkbox.toggled.connect(lambda checked, name=key: self._replay_permission_changed(name, checked))
         self.ui.delete_button.clicked.connect(self._delete_clicked)
         self.ui.save_button.clicked.connect(self._save_clicked)
         self.ui.recording_button.clicked.connect(lambda: self._guarded(self._record))
@@ -160,6 +162,8 @@ class ToolAutomation(AppTool):
                 signal.disconnect()
             except (TypeError, RuntimeError):
                 pass
+        for checkbox in self.ui.replay_permissions.values():
+            checkbox.toggled.disconnect()
         for _key, widget in PERMISSION_WIDGETS:
             try:
                 getattr(self.ui, widget).toggled.disconnect()
@@ -307,6 +311,10 @@ class ToolAutomation(AppTool):
                 self.mcp.stream.abort()
         self.refresh()
 
+    def _replay_permission_changed(self, key, checked):
+        if self.runner is not None:
+            self.runner.replay_permissions[key] = bool(checked)
+
     def _record(self):
         self.runner.record(self.runner.session)
         self.refresh()
@@ -450,6 +458,10 @@ class ToolAutomation(AppTool):
             with QtCore.QSignalBlocker(self.ui.grouped_cb):
                 self.ui.grouped_cb.setChecked(bool(getattr(runner, 'grouped_undo', True)))
             permissions = getattr(runner, 'permissions', {})
+            local = getattr(runner, 'replay_permissions', {})
+            for key, checkbox in self.ui.replay_permissions.items():
+                with QtCore.QSignalBlocker(checkbox):
+                    checkbox.setChecked(bool(local.get(key, False)))
             for key, widget in PERMISSION_WIDGETS:
                 checkbox = getattr(self.ui, widget)
                 with QtCore.QSignalBlocker(checkbox):
