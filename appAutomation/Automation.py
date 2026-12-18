@@ -818,14 +818,17 @@ class Automation(QtCore.QObject):
         self.clear_outline()
         self.inspection_bounds = None
         adapter = self.adapter
-        adapter.restore()
         if accept:
-            if self._session_grouped:
-                adapter.commit(adapter.apertures, adapter.selected)
-            else:
-                for delta in self._snapshots:
-                    delta.apply(self.baseline, True)
-                    adapter.commit(self.baseline, delta.selection)
+            with adapter.accepting():
+                if self._session_grouped:
+                    adapter.commit(adapter.apertures, adapter.selected)
+                else:
+                    tools = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
+                    for delta in self._snapshots:
+                        delta.apply(tools, True)
+                        adapter.commit(tools, delta.selection)
+        else:
+            adapter.restore()
         self.session = None
         self._release()
         self.adapter = None

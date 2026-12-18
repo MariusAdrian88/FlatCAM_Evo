@@ -707,7 +707,9 @@ def editor_from_selection(editor, tool, button, msg):
         if draw.selected:
             ui.app.inform.emit(msg)
             getattr(ui.app.ui, button).setChecked(True)
-            draw.on_tool_select(tool)
+            if draw.on_tool_select(tool) == 'fail':
+                draw.launched_from_shortcuts = False
+                return STOP
             if draw.active_tool is not None:
                 draw.active_tool.set_origin((draw.snap_x, draw.snap_y))
         else:

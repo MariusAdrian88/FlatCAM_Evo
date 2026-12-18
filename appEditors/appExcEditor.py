@@ -4470,7 +4470,8 @@ class AppExcEditor(QtCore.QObject):
         Refresh the GUI of a source object after apply_edited_excellon(): tools table, plot, Properties.
         """
         source.build_ui()
-        source.plot()
+        if getattr(source.app, 'headless', False) is not True:
+            source.plot()
         source.app.app_obj.object_changed.emit(source)
 
     def on_tool_select(self, tool):
@@ -4479,6 +4480,10 @@ class AppExcEditor(QtCore.QObject):
 
         :rtype : None
         """
+        if self.history.pending is not None:
+            if tool in self.tools_exc:
+                self.tools_exc[tool]["button"].setChecked(tool == getattr(self.active_tool, 'name', None))
+            return 'fail'
         if isinstance(self.active_tool, SlotEndpointEditorExc):
             self.active_tool.clean_up()
         current_tool = tool
@@ -4700,6 +4705,8 @@ class AppExcEditor(QtCore.QObject):
         :param event:       Event object dispatched by VisPy
         :return:            None
         """
+        if self.history.pending is not None:
+            return 'fail'
         event_pos = event.pos
 
         if event.button == 1:
@@ -4766,6 +4773,8 @@ class AppExcEditor(QtCore.QObject):
         :return:            None
         """
 
+        if self.history.pending is not None:
+            return 'fail'
         event_pos = event.pos
         right_button = 2
 

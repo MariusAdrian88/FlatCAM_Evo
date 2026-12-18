@@ -1089,6 +1089,134 @@ def real_app():
             pass
 
 
+@pytest.mark.parametrize('kind', ['geometry', 'excellon'])
+def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtests):
+    from shapely import LineString
+    from appMCP.Gerber import Client
+
+    app = real_app
+    runner, client = app.automation, Client(app)
+    runner.permissions.update(inspect=True, create=True)
+    runner.mode = 'instant'
+    name = 'remote_' + kind
+    if kind == 'geometry':
+        app.app_obj.new_geometry_object(name)
+        editor, tool = app.geo_editor, 'path'
+        operations = [dict(op='add_path', params=dict(points=[[x, 1], [x, 2]])) for x in (3, 5)]
+    else:
+        app.app_obj.new_excellon_object(name)
+        editor, tool = app.exc_editor, 'drill_add'
+        operations = [dict(op='add_tool', params=dict(diameter=1.35)),
+                      dict(op='add_drill', params=dict(diameter=1.35, position=[3, 1]))]
+    obj = app.collection.get_by_name(name)
+    project_tools = {'flatcam_create_object', 'flatcam_select_object'}
+
+    def begin():
+        session = client.call('automation_begin', dict(target=name))['session']
+        return dict(session=session, target=name, units='mm', expected_revision=0)
+
+    def draw(scope):
+        for i, item in enumerate(operations):
+            args = dict(scope, expected_revision=i, params=item['params'])
+            assert client.call(kind + '_' + item['op'], args)['status'] == 'ok'
+        scope['expected_revision'] = len(operations)
+
+    def finish(action, scope):
+        response = client.call(kind + '_' + action + '_edit', scope)
+        for _ in range(500):
+            if response is not None:
+                return response
+            QTest.qWait(10)
+            response = client.progress()
+        pytest.fail('Native editor exit did not complete')
+
+    try:
+        assert project_tools <= client.tools.keys()
+        runner.grouped_undo = False
+        app.collection.set_active(name)
+        app.on_editing_start()
+        manual = LineString([(10, 0), (12, 1)])
+        if kind == 'geometry':
+            editor.add_shape(manual)
+        else:
+            editor.on_tool_add(0.935)
+        scope = begin()
+        with subtests.test('editor capabilities'):
+            assert not project_tools.intersection(client.tools)
+        with subtests.test('drawing tools cannot take the session'):
+            active = editor.active_tool
+            editor.select_tool(tool)
+            assert editor.active_tool is active
+            editor.on_canvas_click(SimpleNamespace(button=1, pos=(5, 6)))
+            assert not editor.in_action
+            monkeypatch.setattr(runner, 'follow', True)
+            assert client.call('canvas_zoom_area', dict(scope, bounds=[0, 0, 10, 10]))['status'] == 'ok'
+        draw(scope)
+        if kind == 'excellon':
+            from appGUI.shortcut_actions import editor_from_selection
+            editor.selected = list(editor.storage_dict[1.35].get_objects())
+            move = editor_from_selection('exc_editor', 'drill_move', 'move_drill_btn', 'Move')
+            move(app.ui, None)
+            assert editor.active_tool is active and not editor.in_action
+        commit = runner.adapter.commit
+        attempts = 0
+
+        def fail_second(tools, selection):
+            nonlocal attempts
+            commit(tools, selection)
+            attempts += 1
+            if attempts == 2:
+                raise RuntimeError('accept failed')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runner.adapter, 'commit', fail_second)
+            with pytest.raises(RuntimeError, match='accept failed'):
+                client.call('automation_commit', scope)
+        with subtests.test('failed acceptance remains reversible'):
+            assert client.call('automation_rollback', scope)['editor_open']
+            if kind == 'geometry':
+                assert [s.geo for s in editor.storage.get_objects()] == [manual]
+                editor.undo()
+                assert not list(editor.storage.get_objects())
+            else:
+                assert 1.35 not in editor.storage_dict and 0.935 in editor.storage_dict
+                editor.undo()
+                assert 0.935 not in editor.storage_dict
+        app.on_editing_finished(cleanup=True)
+        app.qapp.processEvents()
+        for action in ('cancel', 'finish'):
+            scope = begin()
+            draw(scope)
+            if action == 'finish':
+                runner.permissions['create'] = False
+                with pytest.raises(PermissionError):
+                    finish(action, scope)
+                assert runner.session == scope['session']
+                runner.permissions['create'] = True
+            assert not finish(action, scope)['editor_open']
+            assert app.call_source == 'app' and project_tools <= client.tools.keys()
+            assert bool(obj.solid_geometry) == (action == 'finish')
+        app.collection.set_active(name)
+        app.on_editing_start()
+        if kind == 'geometry':
+            assert [list(s.geo.coords) for s in editor.storage.get_objects()] == [
+                [(3, 1), (3, 2)], [(5, 1), (5, 2)]]
+        else:
+            drill, = editor.storage_dict[1.35].get_objects()
+            assert drill.geo.centroid.coords[0] == pytest.approx((3, 1))
+        assert finish('cancel', begin())['editor_open']
+        assert finish('finish', begin())['editor_open']
+        assert app.call_source != 'app'
+    finally:
+        if runner.session:
+            runner.rollback(runner.session)
+        if app.call_source != 'app':
+            app.on_editing_finished(cleanup=True)
+            app.qapp.processEvents()
+        runner.grouped_undo = True
+        runner.permissions.update(inspect=False, create=False)
+
+
 def test_geometry_path_replay(real_app):
     import io
     import json

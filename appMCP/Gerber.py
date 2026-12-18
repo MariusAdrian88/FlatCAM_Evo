@@ -9,8 +9,8 @@ from appMCP import Canvas, Excellon, Geometry
 
 SCOPE = dict(session='string', target='string', expected_revision='integer', units='string')
 BEGIN = ('automation_begin', 'gerber_start_edit')
-COMMIT = ('automation_commit', 'gerber_finish_edit')
-ROLLBACK = ('automation_rollback', 'gerber_cancel_edit')
+COMMIT = ('automation_commit', 'gerber_finish_edit', 'geometry_finish_edit', 'excellon_finish_edit')
+ROLLBACK = ('automation_rollback', 'gerber_cancel_edit', 'geometry_cancel_edit', 'excellon_cancel_edit')
 HISTORY = ('automation_undo', 'automation_redo')
 READS = set(QUERIES) | {'get_objects', 'get_selection'}
 TYPES = dict(string=str, integer=int, boolean=bool, object=dict, array=list)
@@ -112,10 +112,10 @@ def schemas(kind='gerber'):
             continue
         add(name, {'target': 'string'}, ['target'], 'Open or attach to an editor and begin.', False)
     for name in COMMIT + ROLLBACK:
-        if native and name.startswith('gerber_'):
+        if not name.startswith(('automation_', kind + '_')):
             continue
         description = 'Commit or roll back the transaction; leave the editor open.'
-        if name.startswith('gerber_'):
+        if not name.startswith('automation_'):
             description = 'Finish or cancel the transaction and exit only an editor opened for this session.'
         add(name, {}, [], description)
     for name in HISTORY:
@@ -159,7 +159,11 @@ EDITOR_TOOLS = {'geo_editor': schemas('geometry'), 'exc_editor': schemas('excell
 class Client:
     @property
     def tools(self):
-        return EDITOR_TOOLS.get(self.app.call_source, TOOLS)
+        if self.app.call_source == 'app':
+            return TOOLS
+        tools = EDITOR_TOOLS.get(self.app.call_source, TOOLS)
+        return {key: value for key, value in tools.items()
+                if key not in ('flatcam_create_object', 'flatcam_select_object')}
 
     def __init__(self, app):
         self.app = app
@@ -252,6 +256,7 @@ class Client:
         self.source = r.source
         self.editor = r.editor
         self.call_source = self.app.call_source
+        self.editor_session = self._editor_session()
         return dict(status='ok', session=self.session, target=target, revision=0, units=r.storage.units,
                     operations=sorted(r.operations))
 
@@ -260,6 +265,14 @@ class Client:
         if self.call_source == 'geo_editor':
             return e._history_redo if redo else e._history_undo
         return e.history.redo_stack if redo else e.history.undo_stack
+
+    def _editor_session(self):
+        return self.editor._history_session if self.call_source == 'geo_editor' else self.editor.history.session
+
+    def _check_exit(self):
+        if self.app.call_source != self.call_source or self.app.collection.get_active() is not self.source or \
+                self.editor_session != self._editor_session():
+            raise ValueError('Editor changed before exit.')
 
     def _revision(self):
         if self.call_source == 'geo_editor':
@@ -320,10 +333,9 @@ class Client:
         if name in COMMIT + ROLLBACK:
             self.require('inspect')
             revision = r.revision
-            exit_editor = self.opened and name.startswith('gerber_')
-            if exit_editor and (self.app.collection.get_active() is not self.source or
-                                self.editor_session != r.editor.history.session):
-                raise ValueError('Gerber editor changed before exit.')
+            exit_editor = self.opened and not name.startswith('automation_')
+            if exit_editor:
+                self._check_exit()
             if name in COMMIT:
                 for category in self.categories:
                     self.require(category)
@@ -338,12 +350,16 @@ class Client:
                 r.rollback(self.session)
                 self.session = None
             if exit_editor:
-                # Inspection alone must not rewrite a Gerber through a round trip.
+                # Ending the session emits synchronous UI callbacks. They must
+                # not cause an editor opened in the meantime to be closed.
+                self._check_exit()
+                # Inspection alone must not rewrite the object through a round trip.
                 action = 'save' if name in COMMIT and revision else 'discard'
                 self.session = None
                 self.entries.clear()
-                if self.app.on_editing_finished(gerber_action=action) == 'fail':
-                    raise ValueError('Gerber editor could not exit. Review the editor locally.')
+                keyword = 'gerber_action' if self.call_source == 'grb_editor' else 'editor_action'
+                if self.app.on_editing_finished(**{keyword: action}) == 'fail':
+                    raise ValueError('Editor could not exit. Review the editor locally.')
                 self.finishing = (revision, monotonic() + 15)
                 return None
             return dict(status='ok', revision=revision, editor_open=True)
@@ -365,18 +381,24 @@ class Client:
     def progress(self):
         if self.finishing is not None:
             revision, deadline = self.finishing
-            history = self.runner.editor.history
+            editor = getattr(self, 'editor', self.runner.editor)
+            source = getattr(self, 'call_source', 'grb_editor')
             # Deactivation resets history; the queued post_edit_sig restores
             # project mode on a later GUI turn, even for a synchronous discard.
-            waiting = history.pending is not None or (
-                history.session != self.editor_session and self.app.call_source == 'grb_editor')
+            if source == 'geo_editor':
+                pending = getattr(editor, '_source_save_pending', False)
+                generation = editor._history_session
+            else:
+                pending = editor.history.pending is not None
+                generation = editor.history.session
+            waiting = pending or (generation != self.editor_session and self.app.call_source == source)
             if waiting and monotonic() < deadline:
                 return None
             self.finishing = None
             if waiting:
-                raise ValueError('Gerber editor exit timed out. Review the editor locally before retrying.')
+                raise ValueError('Editor exit timed out. Review the editor locally before retrying.')
             if self.app.call_source != 'app':
-                raise ValueError('Gerber editor did not exit. Review the editor locally.')
+                raise ValueError('Editor did not exit. Review the editor locally.')
             return dict(status='ok', revision=revision, editor_open=False)
         if self.loading:
             return self.loaded()

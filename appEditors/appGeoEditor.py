@@ -1885,9 +1885,10 @@ class AppGeoEditor(QtCore.QObject):
         self.ui.geo_parent = self.ui.tw.invisibleRootItem()
 
     def reject_busy(self):
-        busy = getattr(self, '_source_save_pending', False) is True or (
-            getattr(self, '_history_worker_pending', False) is True and
-            getattr(self, '_history_worker_owner', None) != get_ident())
+        busy = (getattr(self, '_automation_pending', None) is not None or
+                getattr(self, '_source_save_pending', False) is True or
+                (getattr(self, '_history_worker_pending', False) is True and
+                 getattr(self, '_history_worker_owner', None) != get_ident()))
         if busy:
             AppGeoEditor.history_busy_message(self)
         return busy
@@ -2262,6 +2263,10 @@ class AppGeoEditor(QtCore.QObject):
 
         :rtype : None
         """
+        if getattr(self, '_automation_pending', None) is not None:
+            if tool in self.tools:
+                self.tools[tool]["button"].setChecked(tool == getattr(self.active_tool, 'name', None))
+            return 'fail'
         self.app.log.debug("on_tool_select('%s')" % tool)
         grips = getattr(self, 'vertex_grips', None)
         if grips is not None:
@@ -2339,6 +2344,8 @@ class AppGeoEditor(QtCore.QObject):
         :param event: Event object dispatched by VisPy SceneCanvas
         :return: None
         """
+        if event.button == 1 and AppGeoEditor.reject_busy(self):
+            return 'fail'
         event_pos = event.pos
 
         self.pos = self.canvas.translate_coords(event_pos)
@@ -2388,8 +2395,6 @@ class AppGeoEditor(QtCore.QObject):
             if self.active_tool is not None:
 
                 # Dispatch event to active_tool
-                if AppGeoEditor.reject_busy(self):
-                    return 'fail'
                 point = self.pos if raw_pick else self.snap(self.pos[0], self.pos[1])
                 if self.active_tool.click(point) == 'fail':
                     return 'fail'
