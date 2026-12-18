@@ -133,6 +133,8 @@ class Automation(QtCore.QObject):
         if self._stopping or self.session or e.app.call_source != 'grb_editor' or e.in_action or e.gerber_obj is None or \
                 not isinstance(target, str) or not target or target != e.gerber_obj.obj_options['name']:
             raise ValueError('Expected an idle, open Gerber target.')
+        if not getattr(e, 'load_ready', True):
+            raise ValueError('Gerber load incomplete or failed. Wait for completion or reopen the layer.')
         self.pending = e.history.reserve()
         if self.pending is None:
             raise RuntimeError('Gerber editor is busy.')

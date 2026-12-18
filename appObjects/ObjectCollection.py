@@ -1127,7 +1127,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             obj._document_collection = self
         if obj.kind != 'script' or getattr(obj, '_load_batch', None) is None:
             obj.set_ui(obj.ui_type(app=self.app))
-            obj.build_ui()
+            if not getattr(obj, '_preserve_selection', False):
+                obj.build_ui()
 
         # a way to signal that the object was fully loaded
         obj.load_complete = True

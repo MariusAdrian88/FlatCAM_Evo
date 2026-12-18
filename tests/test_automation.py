@@ -525,10 +525,20 @@ def check_mcp_editor_lifecycle(app, subtests):
     runner.permissions.update(create=True)
     app.app_obj.new_gerber_object('existing')
     app.collection.set_active('existing')
-    previous = app.collection.get_active()
-    client.call('flatcam_create_object', dict(name='remote', kind='gerber'))
-    with subtests.test('creation does not select'):
-        assert app.collection.get_active() is previous
+    for name in ('remote', 'second', 'third'):
+        if name == 'second':
+            app.collection.set_all_inactive()
+        elif name == 'third':
+            app.collection.set_active('existing')
+            app.collection.set_active('remote')
+        app.ui.notebook.setCurrentWidget(app.ui.properties_tab)
+        previous = app.collection.get_selected()
+        widget = app.ui.properties_scroll_area.widget()
+        client.call('flatcam_create_object', dict(name=name, kind='gerber'))
+        with subtests.test('creation preserves Properties', name=name):
+            assert app.collection.get_selected() == previous
+            assert app.ui.notebook.currentWidget() is app.ui.properties_tab
+            assert app.ui.properties_scroll_area.widget() is widget
     runner.permissions.update(inspect=True)
     runner.mode = 'instant'
 
@@ -540,6 +550,35 @@ def check_mcp_editor_lifecycle(app, subtests):
             QTest.qWait(10)
             response = client.progress()
         pytest.fail('Editor did not complete')
+
+    def discard():
+        app.on_editing_finished(gerber_action='discard')
+        for _ in range(500):
+            if app.call_source == 'app':
+                return
+            QTest.qWait(10)
+        pytest.fail('Editor did not close')
+
+    for opened in (False, True):
+        if not opened:
+            call('flatcam_select_object', dict(name='remote'))
+            app.on_editing_start()
+        assert client.begin('remote') is None
+        editor = app.grb_editor
+        editor.apply_load_result(dict(pending=editor.history.pending, error='Load failed'))
+        for attempt in (client.progress, lambda: client.begin('remote'), lambda: runner.begin('remote')):
+            with subtests.test('failed load blocks automation', opened=opened), pytest.raises(ValueError):
+                attempt()
+            assert runner.session is None
+        discard()
+
+    call('flatcam_select_object', dict(name='remote'))
+    app.on_editing_start()
+    with subtests.test('a successful empty reload leaves the user editor open'):
+        session = call('gerber_start_edit', dict(target='remote'))['session']
+        call('gerber_cancel_edit', dict(session=session, target='remote', units='mm', expected_revision=0))
+        assert app.call_source == 'grb_editor'
+    discard()
 
     for action in ('gerber_finish_edit', 'gerber_cancel_edit'):
         with subtests.test(action=action):

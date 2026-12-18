@@ -619,7 +619,9 @@ class AppObject(QtCore.QObject):
             except Exception as e:
                 self.app.log.exception("AppObject.new_object() -> setting colors error. %s" % str(e))
 
-        if batch is not None:
+        if getattr(obj, '_preserve_selection', False):
+            del obj._preserve_selection
+        elif batch is not None:
             pass
         elif auto_select or self.app.ui.notebook.currentWidget() is self.app.ui.properties_tab:
             # select the just opened object but deselect the previous ones
@@ -784,6 +786,8 @@ class AppObject(QtCore.QObject):
         outname = 'new_grb' if new_name is None else new_name
 
         def initialize(new_obj, app):
+            if not autoselected:
+                new_obj._preserve_selection = True
             new_obj.source_file = ''
             new_obj.follow = False
             new_obj.tools = {}

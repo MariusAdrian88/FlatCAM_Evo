@@ -4108,6 +4108,7 @@ class AppGerberEditor(QtCore.QObject):
         self.on_multiprocessing_finished()
         self.history.reset()
         self.is_modified = False
+        self.load_ready = True
 
     def autoload_apertures(self):
         if self.storage_dict or self.gerber_obj.tools or any(
@@ -5313,6 +5314,7 @@ class AppGerberEditor(QtCore.QObject):
         self.last_aperture_selected = None
 
         # create a reference to the source object
+        self.load_ready = False
         self.gerber_obj = orig_grb_obj
         self.zone_matrix = AFFINE_IDENTITY
         self.gerber_obj_options = orig_grb_obj.obj_options

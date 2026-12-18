@@ -204,7 +204,7 @@ class Client:
         # A successful asynchronous Gerber load resets history once. A failed
         # load only clears its pending token; never edit that empty fallback.
         self.editor_session = r.editor.history.session
-        if self.opened and r.editor.history.pending:
+        if r.editor.history.pending and not r.editor.load_ready:
             self.editor_session += 1
         self.source = r.editor.gerber_obj
         self.loading = (target, monotonic() + 15)
