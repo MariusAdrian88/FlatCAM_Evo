@@ -73,8 +73,60 @@ def test_resize_with_clearance(app, tmp_path):
     assert len(editor.storage_dict[10]['geometry']) == 1
 
 
-def test_native_edits_preserve_contacts_and_exposure_order(app, tmp_path):
+def check_record_inspection():
     from appAutomation import Inspector
+    from shapely.geometry import LineString, Polygon
+
+    clear = box(1, 2, 3, 4)
+    records = [ops.DrawToolShape(dict(solid=g, clear=clear)) for g in (None, Polygon())]
+    records.extend(ops.DrawToolShape(dict(solid=g)) for g in (None, Polygon(), LineString([(0, 0), (1, 1)])))
+    tools = {0: dict(type='REG', geometry=records)}
+    ids = [ops.shape_id(s) for s in records]
+    hits = Inspector.find_at(tools, dict(position=[2, 3]))['shapes']
+    assert [row['polarity'] for row in hits] == ['clear', 'clear']
+    assert Inspector.get_bounds(tools, dict(ids=ids[:2]))['bounds'] == [1, 2, 3, 4]
+    assert len(Inspector.find_in_area(tools, dict(bounds=[1, 2, 3, 4]))['shapes']) == 2
+    errors = Inspector.check_geometry(tools, dict(ids=ids))['violations']
+    assert [e['ids'][0] for e in errors] == ids[2:]
+    assert [e['reason'] for e in errors] == ['Missing geometry', 'Empty geometry', 'Zero-area geometry']
+
+
+def check_rectangle_clearance():
+    from appAutomation import Inspector
+
+    tools = {}
+    a, b = [ops.add_pad(tools, dict(shape='R', position=[x, 0], width=1.2, height=1.2))['created'][0]
+            for x in (0, 1.6)]
+    pair = dict(ids=[a], against=[b], minimum=0.4)
+    result = Inspector.check_clearance(tools, pair)
+    assert not result['violations'] and result['distance'] == pytest.approx(0.4, abs=1e-14)
+    guard = dict(id=a, against=[b], minimum=0.4 / 25.4, units='in', height=1.2 / 25.4)
+    assert ops.resize_pad(tools, dict(guard, width=1.2 / 25.4))['status'] == 'ok'
+    refused = ops.resize_pad(tools, dict(guard, width=1.2000001 / 25.4))
+    assert refused['violations'][0]['distance'] == pytest.approx(0.39999995 / 25.4, abs=1e-14)
+    assert not Inspector.check_clearance(tools, pair)['violations']
+    ops.move_shape(tools, dict(id=b, offset=[-0.00000005, 0]))
+    assert Inspector.check_clearance(tools, pair)['violations'][0]['distance'] == pytest.approx(0.39999995, abs=1e-14)
+
+
+def check_rotated_flash():
+    from shapely.affinity import rotate
+
+    tools = {}
+    pad = ops.add_pad(tools, dict(shape='R', position=[0, 0], width=4, height=2))['created'][0]
+    shape = tools[10]['geometry'][0]
+    rotated = rotate(shape.geo['solid'], 30)
+    shape.geo['solid'] = rotated
+    assert ops.resize_pad(tools, dict(id=pad, width=5, height=3))['status'] == 'error'
+    assert shape.geo['solid'].equals(rotated) and len(tools) == 1
+
+
+def test_native_edits_preserve_contacts_and_exposure_order(app, tmp_path, subtests):
+    from appAutomation import Inspector
+
+    for check in (check_record_inspection, check_rectangle_clearance, check_rotated_flash):
+        with subtests.test(check.__name__):
+            check()
 
     tools = {}
     pad = ops.add_pad(tools, dict(shape='R', position=[0, 0], width=4, height=2))['created'][0]

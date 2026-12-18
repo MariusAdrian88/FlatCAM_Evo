@@ -1,10 +1,12 @@
 """Read-only Gerber queries. Coordinates and distances are in request units."""
+from copy import copy
 from math import isclose
 
 from shapely import is_valid_reason, total_bounds
 from shapely.geometry import Point, box
 
-from appEditors.grb_operations import _length, _operation, _point, shape_id, shape_kind
+from appEditors.appGerberEditor import drawn_geometry, is_clear_record, native_display_geometries
+from appEditors.grb_operations import _length, _operation, _point, nominal_rectangle, shape_id, shape_kind
 
 
 def _records(storage):
@@ -21,6 +23,7 @@ def _ids(values, known, empty=False):
 
 
 def _bounds(images, factor):
+    images = [image for image in images if image is not None and not image.is_empty]
     return (total_bounds(images) / factor).tolist() if images else None
 
 
@@ -45,12 +48,12 @@ def _describe(storage, params, factor, area=None):
         if 'aperture' in params and key != params['aperture']:
             continue
         record = shape.geo
-        image = record.get('solid', record.get('clear'))
+        image = drawn_geometry(record)
         if area is not None and not area.intersects(image):
             continue
         kind = shape_kind(tool, record)
         row = dict(id=identity, aperture=key, type=tool.get('type'), kind=kind,
-                   polarity='dark' if 'solid' in record else 'clear', bounds=_bounds([image], factor),
+                   polarity='clear' if is_clear_record(record) else 'dark', bounds=_bounds([image], factor),
                    **_dimensions(tool, factor))
         if kind == 'flash':
             row['position'] = [v / factor for v in record['follow'].coords[0]]
@@ -71,7 +74,7 @@ def get_shapes(storage, params, factor):
 
 @_operation('ids')
 def get_bounds(storage, params, factor):
-    images = {shape_id(s): s.geo.get('solid', s.geo.get('clear')) for _, _, s in _records(storage)}
+    images = {shape_id(s): drawn_geometry(s.geo) for _, _, s in _records(storage)}
     ids = _ids(params['ids'], images) if 'ids' in params else images
     return dict(status='ok', bounds=_bounds([images[i] for i in ids], factor))
 
@@ -106,17 +109,31 @@ def check_geometry(storage, params, factor):
     violations = []
     for identity in _ids(params['ids'], records):
         record = records[identity]
-        image = record.get('solid', record.get('clear'))
-        if image is None or image.is_empty or not image.is_valid or image.area <= 0:
-            violations.append(dict(ids=[identity], bounds=None if image is None or image.is_empty else
-                                   _bounds([image], factor), reason=is_valid_reason(image) or 'Missing geometry'))
+        image = drawn_geometry(record)
+        if image is None:
+            reason = 'Missing geometry'
+        elif image.is_empty:
+            reason = 'Empty geometry'
+        elif image.area <= 0:
+            reason = 'Zero-area geometry'
+        elif not image.is_valid:
+            reason = is_valid_reason(image)
+        else:
+            continue
+        violations.append(dict(ids=[identity], bounds=_bounds([image], factor), reason=reason))
     return dict(status='ok', violations=violations)
 
 
 def _compare(storage, params, factor, minimum):
-    from appEditors.appGerberEditor import is_clear_record, native_display_geometries
-
-    shown = native_display_geometries([s for _, _, s in _records(storage)], {})
+    shapes = []
+    for _, tool, shape in _records(storage):
+        rectangle = nominal_rectangle(storage, tool, shape.geo)
+        if rectangle is not None:
+            shape_id(shape)
+            shape = copy(shape)
+            shape.geo = dict(shape.geo, solid=rectangle)
+        shapes.append(shape)
+    shown = native_display_geometries(shapes, {})
     copper = {shape_id(s): g for s, g in shown.items() if not is_clear_record(s.geo)}
     ids = _ids(params['ids'], copper)
     against = _ids(params['against'], copper)

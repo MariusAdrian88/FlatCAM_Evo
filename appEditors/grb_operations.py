@@ -315,6 +315,8 @@ def _replace(storage, params, tool, shape, record, aperture=None, duplicate=Fals
             items[index] = candidate
             if aperture is not None:
                 _freeze_order(tools)
+                del items[index]
+                _attach(tools, aperture, candidate)
         check = check_clearance(GerberStorage(tools, storage.app, storage.units), dict(
             ids=result['created'], against=params['against'], minimum=params['minimum'],
             exclude=params.get('exclude', []), units=params.get('units', storage.units)))
@@ -343,6 +345,28 @@ def _replace(storage, params, tool, shape, record, aperture=None, duplicate=Fals
     return result
 
 
+def _matches_image(image, expected):
+    if not isinstance(image, Polygon) or image.is_empty or not image.is_valid or image.interiors:
+        return False
+    # Translation and quarter turns can change the last bits of vertices.
+    tolerance = 8 * math.ulp(max(abs(v) for v in expected.bounds))
+    return image.boundary.hausdorff_distance(expected.boundary) <= tolerance
+
+
+def nominal_rectangle(storage, tool, record):
+    """Undo the parser's rectangle buffer only for a verified native flash."""
+    center = record.get('follow')
+    if tool.get('type') != 'R' or tool.get('hole') or not isinstance(center, Point) or center.is_empty:
+        return None
+    x, y = center.x, center.y
+    w, h = tool['width'] / 2, tool['height'] / 2
+    nominal = box(x - w, y - h, x + w, y + h)
+    image = record.get('solid')
+    if _matches_image(image, nominal) or _matches_image(image, translate(_flash_shape(storage, tool), x, y)):
+        return nominal
+    return None
+
+
 def _resize(storage, params, factor, stroke):
     tool, shape = _target(storage, params)
     record = dict(shape.geo)
@@ -352,6 +376,22 @@ def _resize(storage, params, factor, stroke):
         raise ValueError('Expected a simple dark native stroke or flash without a hole.')
     aperture = {k: v for k, v in tool.items() if k != 'geometry'}
     follow = record['follow']
+    if not stroke:
+        image = record['solid']
+        if not isinstance(image, Polygon) or image.is_empty or follow.is_empty:
+            raise ValueError('Expected a non-empty native flash.')
+        if kind == 'R':
+            native = nominal_rectangle(storage, tool, record) is not None
+        else:
+            # Imported flashes can use a different circle resolution from
+            # the editor. An obround also has two straight sides.
+            steps = len(image.exterior.coords) - 1
+            if kind == 'O' and tool['width'] != tool['height']:
+                steps -= 2
+            expected = translate(_flash_shape(storage, tool, steps), follow.x, follow.y)
+            native = _matches_image(image, expected)
+        if not native:
+            raise ValueError('Flash geometry does not match the native aperture; resize refused.')
     if kind == 'C':
         if not stroke and ('width' in params or 'height' in params):
             raise ValueError('Circular pads require diameter.')

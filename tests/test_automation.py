@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from PyQt6 import QtCore
-from PyQt6.QtTest import QTest
+from PyQt6.QtTest import QSignalSpy, QTest
 
 from appEditors import grb_operations as ops
 from appEditors.appGerberEditor import AppGerberEditor
@@ -32,6 +32,7 @@ def check_draw_frames(editor, runner, subtests):
     for advance in ('live', 'step and resume', 'step before first paint', 'two rapid steps'):
         frames.clear()
         session = runner.begin('top')
+        completed = QSignalSpy(runner.finished)
         results = runner.execute(session, example(session))
         if advance != 'live':
             runner.pause()
@@ -42,8 +43,8 @@ def check_draw_frames(editor, runner, subtests):
                 runner.step()
             else:
                 runner.resume()
-        QTest.qWait(180)
         with subtests.test(advance):
+            assert completed or completed.wait(1000)
             assert frames == [2, 3, 4]
             assert len(results) == 3
         runner.rollback(session)
