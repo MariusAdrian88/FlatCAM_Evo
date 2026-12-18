@@ -1,4 +1,6 @@
 """Batch-local names and the allowlist of native Gerber operations."""
+from copy import deepcopy
+
 from appEditors import grb_operations as ops
 
 
@@ -7,6 +9,22 @@ OPERATIONS = {
     'add_polygon': ops.add_polygon, 'add_rectangle': ops.add_rectangle, 'add_arc': ops.add_arc,
     'add_text': ops.add_text, 'delete_shape': ops.delete_shape,
 }
+
+
+def capture_policy(request):
+    policy = request.get('capture', {})
+    if not isinstance(policy, dict) or set(policy) - {
+            'checkpoints', 'batch_end', 'validation_failure', 'bounds', 'resolution',
+            'grid', 'axes', 'background', 'overlay'}:
+        raise ValueError('Invalid capture options.')
+    indices = policy.get('checkpoints', [])
+    if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(request['operations'])
+                                             for i in indices):
+        raise ValueError('Expected zero-based capture checkpoints.')
+    for key in ('batch_end', 'validation_failure', 'grid', 'axes', 'overlay'):
+        if key in policy and type(policy[key]) is not bool:
+            raise ValueError('Expected boolean capture flags.')
+    return deepcopy(policy)
 
 
 def shapes(tools):

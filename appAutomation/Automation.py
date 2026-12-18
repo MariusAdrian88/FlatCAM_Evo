@@ -11,7 +11,8 @@ from PyQt6 import QtCore
 from shapely.geometry import Point, box
 from vispy.util.event import EventEmitter
 
-from appAutomation.Operations import OPERATIONS, resolve, shapes
+from appAutomation.CanvasCapture import CanvasCapture
+from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
 
 
@@ -33,7 +34,7 @@ class Automation(QtCore.QObject):
         self.highlight = True
         self.overlay = None
         self.timer = QtCore.QTimer(self, singleShot=True)
-        self.timer.timeout.connect(self._tick)
+        self.timer.timeout.connect(self._advance)
         self._draw = None
         self._pending_steps = 0
         self._finishing = False
@@ -41,6 +42,7 @@ class Automation(QtCore.QObject):
         self._draw_timeout.timeout.connect(self._frame_ready)
         self.fade = QtCore.QTimer(self, singleShot=True)
         self.fade.timeout.connect(self._clear)
+        self.capture = CanvasCapture(self)
 
     def _history_changed(self):
         if self.session and self.editor.history.pending is not self.pending:
@@ -71,7 +73,7 @@ class Automation(QtCore.QObject):
             return
         self._disconnect_draw()
         # Never mutate the scene inside a draw callback.
-        if self.running and not self.timer.isActive() and (
+        if self.running and not self.capture.pending and not self.timer.isActive() and (
                 self._finishing or not self.paused or self._pending_steps):
             self.timer.start(0)
 
@@ -106,6 +108,7 @@ class Automation(QtCore.QObject):
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
         self.session = uuid4().hex
         self.revision = 0
+        self.capture.changes = None
         self.epoch += 1
         self.running = self.paused = False
         self._needs_plot = False
@@ -124,7 +127,7 @@ class Automation(QtCore.QObject):
 
     def execute(self, session, request):
         self._check(session)
-        if self.running:
+        if self.running or self.capture.pending:
             raise RuntimeError('A batch is already running.')
         if self.mode not in ('live', 'animated', 'instant') or not isinstance(request, dict) or \
                 request.get('session') != session or request.get('target') != self.target or \
@@ -132,6 +135,12 @@ class Automation(QtCore.QObject):
                 not isinstance(request.get('units'), str) or request['units'].upper() not in ('MM', 'IN', 'INCH') or \
                 not isinstance(request.get('operations'), list) or not request['operations']:
             return [self._error(0, 'invalid_request', 'Check mode, session, target, revision, units and operations.')]
+        try:
+            self.policy = capture_policy(request)
+            self.capture.validate(self.policy)
+        except ValueError as exc:
+            return [self._error(0, 'invalid_request', str(exc))]
+        self.capture.changes = None
         self.epoch += 1
         self.items = deepcopy(request['operations'])
         self.units = request['units']
@@ -150,9 +159,15 @@ class Automation(QtCore.QObject):
             self._run_instant()
         return results
 
+    def _advance(self):
+        if self._batch_mode == 'instant' and not self.paused:
+            self._run_instant()
+        else:
+            self._tick()
+
     def _run_instant(self):
         epoch = self.epoch
-        while self.running and not self.paused and epoch == self.epoch:
+        while self.running and not self.paused and not self.capture.pending and epoch == self.epoch:
             self._tick()
 
     def _flush(self):
@@ -233,7 +248,7 @@ class Automation(QtCore.QObject):
             return
         if stepping:
             self._pending_steps += 1
-        if self._draw is not None:
+        if self._draw is not None or self.capture.pending:
             return
         if self._finishing:
             self._finish()
@@ -270,6 +285,7 @@ class Automation(QtCore.QObject):
             self._mark_failure(params)
         else:
             self.revision += 1
+            self.capture.include(result['bounds'])
             result.update(index=index, revision=self.revision)
             if alias:
                 self.aliases[alias] = result['created'][0]
@@ -293,11 +309,14 @@ class Automation(QtCore.QObject):
             self._await_frame()
         if done or stepping:
             self._flush()
+        if index in self.policy.get('checkpoints', ()) or (done and self.policy.get('batch_end')) or (
+                failed and self.policy.get('validation_failure')):
+            result['capture'] = self.capture.checkpoint(self.policy)
         self.completed.emit(result)
         if epoch != self.epoch or not self.running:
             return
         if done:
-            if self._draw is None:
+            if self._draw is None and not self.capture.pending:
                 self._finish()
         elif not self.paused and self._batch_mode != 'instant':
             self.timer.start(self.interval if self._batch_mode == 'animated' else 0)
@@ -344,6 +363,7 @@ class Automation(QtCore.QObject):
         self.epoch += 1
         self.running = False
         self._clear()
+        self.capture.cancel()
 
     def _restore(self, session):
         self._check(session, restoring=True)
