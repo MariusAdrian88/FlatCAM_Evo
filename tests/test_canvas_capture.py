@@ -6,11 +6,12 @@ from shapely.geometry import box
 from vispy.util.event import EventEmitter
 
 from appAutomation.Automation import Automation
+from appEditors import grb_operations as ops
 from test_gerber_editor import make_editor
 from tests.helpers_objects import _headless_qt
 
 
-def test_capture_revision_and_coordinates():
+def test_capture_revision_and_coordinates(subtests):
     editor = make_editor()
     editor.canvas = canvas = editor.app.plotcanvas
     editor.app.call_source = 'grb_editor'
@@ -21,7 +22,8 @@ def test_capture_revision_and_coordinates():
     canvas.size = (512, 512)
     canvas.translate_coords.side_effect = lambda p: (10 + p[0] * 15 / 512, 30 - p[1] * 15 / 512)
     canvas.native.isVisible.return_value = True
-    camera = canvas.camera.rect
+    canvas.camera.rect = [10, 15, 15, 15]
+    camera = tuple(canvas.camera.rect)
     runner = Automation(editor)
     session = runner.begin('top')
     track = {'op': 'add_track', 'params': {'points': [[11, 17], [23, 17]], 'width': 0.3}}
@@ -74,7 +76,7 @@ def test_capture_revision_and_coordinates():
     error, = runner.execute(session, dict(request, expected_revision=4, operations=[{'op': 'bad'}],
                                           capture={'validation_failure': True}))
     assert error['capture']['revision'] == 4
-    assert editor.selected == selection and camera is canvas.camera.rect and not hidden.obj_options['plot']
+    assert editor.selected == selection and camera == tuple(canvas.camera.rect) and not hidden.obj_options['plot']
     assert capture.capture_canvas(1).result()['code'] == 'stale_revision'
     runner.mode = 'live'
     stalled = runner.execute(session, dict(request, expected_revision=4))
@@ -85,3 +87,42 @@ def test_capture_revision_and_coordinates():
     assert pending.result(timeout=0)['code'] == 'timeout'
     assert len(stalled) == 2
     runner.rollback(session)
+
+    with subtests.test('native clear pad leaves a hole but later dark copper survives'):
+        editor.native_load = True
+        for seq, diameter in enumerate((8, 4, 1)):
+            ops.add_pad(editor.storage_dict, dict(shape='C', position=[0, 0], diameter=diameter))
+            pad = list(editor.storage_dict.values())[-1]['geometry'][0]
+            pad.geo['seq'] = seq
+            if seq == 1:
+                pad.geo['clear'] = pad.geo.pop('solid')
+        session = runner.begin('top')
+        frame = capture.capture_area((-5, -5, 5, 5), (100, 100))
+        runner.rollback(session)
+        image = QtGui.QImage.fromData(frame['png'])
+        assert image.pixelColor(60, 50) == image.pixelColor(0, 0)
+        assert image.pixelColor(50, 50) == image.pixelColor(80, 50) != image.pixelColor(0, 0)
+
+    with subtests.test('rollback rejects a batch submitted by capture cancellation'):
+        session = runner.begin('top')
+        attempts = []
+
+        def retry(future):
+            try:
+                attempts.append(runner.execute(session, dict(request, session=session)))
+            except ValueError:
+                attempts.append('stale')
+
+        pending = capture.capture_canvas(0)
+        pending.add_done_callback(retry)
+        runner.rollback(session)
+        assert pending.result()['code'] == 'stale_revision'
+        assert attempts == ['stale'] and not runner.running
+
+    with subtests.test('unsupported visible backend leaves the independent view usable'):
+        session = runner.begin('top')
+        canvas.native.grabFramebuffer = None
+        assert capture.capture_canvas(0).result()['code'] == 'canvas_unavailable'
+        assert capture.capture_area(bounds)['status'] == 'ok'
+        assert tuple(canvas.camera.rect) == camera
+        runner.rollback(session)

@@ -26,6 +26,7 @@ class Automation(QtCore.QObject):
         super().__init__(editor)
         self.editor = editor
         self.session = None
+        self._stopping = False
         self.epoch = 0
         self.font = None
         editor.history_changed.connect(self._history_changed)
@@ -88,7 +89,7 @@ class Automation(QtCore.QObject):
     def begin(self, target):
         self._thread()
         e = self.editor
-        if self.session or e.app.call_source != 'grb_editor' or e.in_action or e.gerber_obj is None or \
+        if self._stopping or self.session or e.app.call_source != 'grb_editor' or e.in_action or e.gerber_obj is None or \
                 not isinstance(target, str) or not target or target != e.gerber_obj.obj_options['name']:
             raise ValueError('Expected an idle, open Gerber target.')
         self.pending = e.history.reserve()
@@ -117,7 +118,7 @@ class Automation(QtCore.QObject):
     def _check(self, session, restoring=False):
         self._thread()
         e = self.editor
-        if not self.session or session != self.session or e.history.pending is not self.pending or \
+        if self._stopping or not self.session or session != self.session or e.history.pending is not self.pending or \
                 e.gerber_obj is not self.source or e.storage_dict is not self.storage.apertures or \
                 self.pending[1:] != (e.history.session, e.geometry_revision):
             raise ValueError('Stale automation session or editor target.')
@@ -363,7 +364,12 @@ class Automation(QtCore.QObject):
         self.epoch += 1
         self.running = False
         self._clear()
-        self.capture.cancel()
+        # Future callbacks run synchronously, before the caller can restore storage.
+        self._stopping = True
+        try:
+            self.capture.cancel()
+        finally:
+            self._stopping = False
 
     def _restore(self, session):
         self._check(session, restoring=True)

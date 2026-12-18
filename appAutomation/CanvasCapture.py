@@ -5,6 +5,8 @@ from math import ceil, floor, isfinite, log10
 from PyQt6 import QtCore, QtGui
 from vispy.util.event import EventEmitter
 
+from appEditors.appGerberEditor import is_clear_record
+
 
 
 def _extent(bounds):
@@ -186,7 +188,10 @@ class CanvasCapture:
         layers = {}
         for name in names:
             if name == r.target:
-                geometry = list(r.editor.shown_geometries().values())
+                # The editor already subtracts later clears from dark records.
+                # Clear outlines remain in the mapping but are not copper.
+                geometry = [geo for shape, geo in r.editor.shown_geometries().items()
+                            if not is_clear_record(shape.geo)]
             elif name in objects and hasattr(objects[name], 'solid_geometry'):
                 geometry = objects[name].solid_geometry
             else:
