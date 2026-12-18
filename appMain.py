@@ -2416,7 +2416,7 @@ class App(QtCore.QObject):
         self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=gerber_menu)
 
         self.automation_tool = ToolAutomation(self)
-        self.automation_tool.install(pos=gerber_menu)
+        self.automation_tool.install(icon=QtGui.QIcon(self.resource_location + '/automation64.png'), pos=gerber_menu)
 
         self.transform_tool = ToolTransform(self)
         self.transform_tool.install(icon=QtGui.QIcon(self.resource_location + '/transform.png'),

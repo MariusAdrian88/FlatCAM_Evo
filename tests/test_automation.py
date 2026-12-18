@@ -304,11 +304,11 @@ def test_panel_session_controls(subtests):
         assert runner.mode == 'animated' and runner.interval == 1234 and runner.highlight is False
     tool.highlight_cb.setChecked(True)
     tool.speed_spin.setValue(60000)
+    assert runner.paused and tool.pause_button.text() == 'Resume'
     tool.pause_button.click()
-    assert runner.paused
-    tool.resume_button.click()
-    assert not runner.paused
+    assert not runner.paused and tool.pause_button.text() == 'Pause'
     tool.pause_button.click()
+    assert runner.paused and tool.pause_button.text() == 'Resume'
     # Follow is opt-in: only then does the camera move to the new geometry.
     # The production canvas camera is canvas.view.camera (PlotCanvas).
     editor.canvas.view.camera.rect = [0, 0, 10, 10]
@@ -331,6 +331,7 @@ def test_panel_session_controls(subtests):
     assert tool.ui.capture_label.pixmap() is not None
     tool.stop_button.click()
     assert not runner.running
+    assert not tool.pause_button.isEnabled() and tool.pause_button.text() == 'Pause'
     tool.rollback_button.click()
     with subtests.test('rollback removes the pending work'):
         assert runner.session is None and not editor.storage_dict

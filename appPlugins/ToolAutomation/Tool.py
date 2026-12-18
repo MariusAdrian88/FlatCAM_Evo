@@ -37,6 +37,10 @@ class ToolAutomation(AppTool):
         self._editor_shown = False
         self._editor_button = None
         self.mcp = None
+        # Remote batches can start or stop without a session change or a result.
+        self._playback_timer = QtCore.QTimer(self)
+        self._playback_timer.setInterval(100)
+        self._playback_timer.timeout.connect(self._refresh_pause)
         self.ui.mcp_button.clicked.connect(lambda: self._guarded(self._toggle_mcp))
         self.ui_connect()
         self.install_editor_button()
@@ -54,10 +58,6 @@ class ToolAutomation(AppTool):
     @property
     def pause_button(self):
         return self.ui.pause_button
-
-    @property
-    def resume_button(self):
-        return self.ui.resume_button
 
     @property
     def stop_button(self):
@@ -120,8 +120,7 @@ class ToolAutomation(AppTool):
     def ui_connect(self):
         if self._ui_connected:
             return
-        self.ui.pause_button.clicked.connect(lambda: self._guarded(self._pause))
-        self.ui.resume_button.clicked.connect(lambda: self._guarded(self._resume))
+        self.ui.pause_button.clicked.connect(lambda: self._guarded(self._toggle_pause))
         self.ui.step_button.clicked.connect(lambda: self._guarded(self._step))
         self.ui.stop_button.clicked.connect(lambda: self._guarded(self._stop))
         self.ui.accept_button.clicked.connect(lambda: self._guarded(self._accept))
@@ -148,7 +147,7 @@ class ToolAutomation(AppTool):
     def ui_disconnect(self):
         if not self._ui_connected:
             return
-        for widget in (self.ui.pause_button, self.ui.resume_button, self.ui.step_button, self.ui.stop_button,
+        for widget in (self.ui.pause_button, self.ui.step_button, self.ui.stop_button,
                        self.ui.recording_button, self.ui.save_recording_button, self.ui.replay_button, self.ui.back_button,
                        self.ui.accept_button, self.ui.rollback_button, self.ui.delete_button, self.ui.save_button):
             try:
@@ -223,6 +222,7 @@ class ToolAutomation(AppTool):
             self.show_capture(latest)
 
     def _disconnect_runner(self):
+        self._playback_timer.stop()
         runner, self._runner_connected = self._runner_connected, None
         if runner is None:
             return
@@ -343,14 +343,19 @@ class ToolAutomation(AppTool):
         self._replay(self.runner)
         self.refresh()
 
-    def _pause(self):
-        if self.runner is not None and self.runner.session:
-            self.runner.pause()
-        self.refresh()
+    def _refresh_pause(self):
+        runner = self.runner
+        running = bool(runner and runner.session and runner.running)
+        self.ui.pause_button.setEnabled(running)
+        self.ui.pause_button.setText(_("Resume") if running and runner.paused else _("Pause"))
 
-    def _resume(self):
-        if self.runner is not None and self.runner.session:
-            self.runner.resume()
+    def _toggle_pause(self):
+        runner = self.runner
+        if runner and runner.session and runner.running:
+            if runner.paused:
+                runner.resume()
+            else:
+                runner.pause()
         self.refresh()
 
     def _step(self):
@@ -433,7 +438,12 @@ class ToolAutomation(AppTool):
             external = _("External access: denied")
         self.ui.external_label.setText(external)
         active = runner is not None and bool(getattr(runner, 'session', None))
-        for button in (self.ui.pause_button, self.ui.resume_button, self.ui.step_button,
+        self._refresh_pause()
+        if active and self._runner_connected is runner:
+            self._playback_timer.start()
+        else:
+            self._playback_timer.stop()
+        for button in (self.ui.step_button,
                        self.ui.stop_button, self.ui.accept_button, self.ui.rollback_button):
             button.setEnabled(active)
         self.ui.grouped_cb.setEnabled(not active)
@@ -681,6 +691,7 @@ class ToolAutomation(AppTool):
         try:
             if self._editor_button is None:
                 self._editor_button = QtWidgets.QPushButton(_("Automation"))
+                self._editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/automation64.png'))
                 self._editor_button.setToolTip(_("Show or hide the Automation panel"))
                 self._editor_button.clicked.connect(self._toggle_editor_panel)
             box.insertWidget(0, self._editor_button)

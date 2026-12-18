@@ -19,6 +19,7 @@ class AutomationUI:
     def __init__(self, layout, app):
         self.app = app
         self.layout = layout
+        self.layout.setContentsMargins(2, 2, 2, 2)
 
         self.tools_frame = QtWidgets.QFrame()
         self.tools_frame.setContentsMargins(0, 0, 0, 0)
@@ -26,6 +27,7 @@ class AutomationUI:
 
         self.tools_box = QtWidgets.QVBoxLayout()
         self.tools_box.setContentsMargins(0, 0, 0, 0)
+        self.tools_box.setSpacing(3)
         self.tools_frame.setLayout(self.tools_box)
 
         self.title_label = FCLabel(_("Automation"), bold=True)
@@ -41,6 +43,9 @@ class AutomationUI:
         self.tools_box.addWidget(self.mcp_button)
         self.mcp_client = QtWidgets.QLabel()
         self.mcp_client.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        for label in (self.target_label, self.connection_label, self.external_label, self.mcp_client):
+            label.setWordWrap(True)
+            label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self.tools_box.addWidget(self.mcp_client)
         self.mcp_url = QtWidgets.QLineEdit(readOnly=True)
         self.mcp_token = QtWidgets.QLineEdit(readOnly=True)
@@ -52,20 +57,30 @@ class AutomationUI:
         self.mode_combo = QtWidgets.QComboBox()
         for text, data in ((_('Live'), 'live'), (_('Animated'), 'animated'), (_('Instant'), 'instant')):
             self.mode_combo.addItem(text, data)
-        mode_row = QtWidgets.QHBoxLayout()
-        mode_row.addWidget(QtWidgets.QLabel(_("Mode")))
-        mode_row.addWidget(self.mode_combo)
-        self.tools_box.addLayout(mode_row)
 
         self.speed_spin = QtWidgets.QSpinBox()
         self.speed_spin.setRange(0, 120000)
         self.speed_spin.setSingleStep(10)
         self.speed_spin.setValue(250)
         self.speed_spin.setSuffix(" ms")
-        speed_row = QtWidgets.QHBoxLayout()
-        speed_row.addWidget(QtWidgets.QLabel(_("Interval")))
-        speed_row.addWidget(self.speed_spin)
-        self.tools_box.addLayout(speed_row)
+        playback = QtWidgets.QGridLayout()
+        playback.setHorizontalSpacing(4)
+        playback.setVerticalSpacing(1)
+        playback.addWidget(QtWidgets.QLabel(_("Mode")), 0, 0)
+        playback.addWidget(QtWidgets.QLabel(_("Interval")), 0, 1)
+        playback.addWidget(self.mode_combo, 1, 0)
+        playback.addWidget(self.speed_spin, 1, 1)
+        playback.setColumnStretch(0, 1)
+        playback.setColumnStretch(1, 1)
+        self.tools_box.addLayout(playback)
+
+        buttons = QtWidgets.QHBoxLayout()
+        self.pause_button = QtWidgets.QPushButton(_("Pause"))
+        self.step_button = QtWidgets.QPushButton(_("Step"))
+        self.stop_button = QtWidgets.QPushButton(_("Stop"))
+        for button in (self.pause_button, self.step_button, self.stop_button):
+            buttons.addWidget(button)
+        self.tools_box.addLayout(buttons)
 
         self.highlight_cb = QtWidgets.QCheckBox(_("Highlights"))
         self.highlight_cb.setChecked(True)
@@ -77,15 +92,6 @@ class AutomationUI:
         self.grouped_cb = QtWidgets.QCheckBox(_("Grouped undo (one undo step)"))
         self.grouped_cb.setChecked(True)
         self.tools_box.addWidget(self.grouped_cb)
-
-        buttons = QtWidgets.QHBoxLayout()
-        self.pause_button = QtWidgets.QPushButton(_("Pause"))
-        self.resume_button = QtWidgets.QPushButton(_("Resume"))
-        self.step_button = QtWidgets.QPushButton(_("Step"))
-        self.stop_button = QtWidgets.QPushButton(_("Stop"))
-        for button in (self.pause_button, self.resume_button, self.step_button, self.stop_button):
-            buttons.addWidget(button)
-        self.tools_box.addLayout(buttons)
 
         accept_row = QtWidgets.QHBoxLayout()
         self.accept_button = QtWidgets.QPushButton(_("Accept"))
@@ -101,6 +107,7 @@ class AutomationUI:
 
         self.error_label = QtWidgets.QLabel("")
         self.error_label.setWordWrap(True)
+        self.error_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         self.tools_box.addWidget(self.error_label)
 
         self.activity_list = QtWidgets.QListWidget()
@@ -124,6 +131,7 @@ class AutomationUI:
             self.tools_box.addWidget(checkbox)
 
         self.object_combo = QtWidgets.QComboBox()
+        self.object_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.tools_box.addWidget(self.object_combo)
         object_row = QtWidgets.QHBoxLayout()
         self.delete_button = QtWidgets.QPushButton(_("Delete object…"))
