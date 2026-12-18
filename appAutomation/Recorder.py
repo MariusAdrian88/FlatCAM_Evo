@@ -108,6 +108,11 @@ class Recorder:
                          resolution=resolution(storage.app.options),
                          operations=[], checkpoints=[])
         self.names = {value: key for key, value in references(storage.apertures).items()}
+        self.resolution_changed = False
+
+    def validate_resolution(self):
+        if self.resolution_changed:
+            raise ValueError('Gerber resolution changed during this session. Start a new session to record.')
 
     def append(self, name, params, result, checkpoint):
         operations = self.data['operations']
@@ -127,6 +132,7 @@ class Recorder:
                       if not name.startswith('new') or int(name[3:]) < index}
 
     def save_recording(self, path):
+        self.validate_resolution()
         if not self.data['operations']:
             raise ValueError('No successful operations to save.')
         Path(path).write_text(json.dumps(self.data, allow_nan=False, indent=2), encoding='utf-8')

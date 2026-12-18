@@ -378,6 +378,27 @@ def test_replay_baseline(tmp_path, monkeypatch):
         runner.save_recording(stale)
     assert not stale.exists() and not tool.ui.save_recording_button.isEnabled()
     runner.rollback(session)
+    for selected in (False, True):
+        session = runner.begin('top')
+        runner.execute(session, example(session))
+        if selected:
+            runner.record(session)
+        with monkeypatch.context() as settings:
+            settings.setitem(editor.app.options, 'gerber_circle_steps_mode', 'fixed')
+            settings.setitem(editor.app.options, 'gerber_circle_steps', 176)
+            track = example(session)['operations'][-1]
+            result = runner.execute(session, dict(example(session), expected_revision=3, operations=[track]))
+            assert result[0]['status'] == 'ok' and runner.revision == 4
+        # Restoring preferences cannot make the already generated track reproducible.
+        with pytest.raises(ValueError, match='resolution'):
+            runner.record(session)
+        runner.commit(session)
+        if selected:
+            with pytest.raises(ValueError, match='resolution'):
+                runner.save_recording(path)
+            assert path.read_text(encoding='utf-8') == text
+        editor.undo()
+        assert not editor.storage_dict
     runner.external = True
     with pytest.raises(ValueError):
         runner.replay(macro, 'top')

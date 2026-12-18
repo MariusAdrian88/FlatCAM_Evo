@@ -272,6 +272,7 @@ class Automation(QtCore.QObject):
     def record(self, session):
         """Select the whole session for saving and return a snapshot through the current step."""
         self._check(session)
+        self._log.validate_resolution()
         self.recording = self._log
         return deepcopy(self.recording.data)
 
@@ -560,7 +561,8 @@ class Automation(QtCore.QObject):
             if self.replay_units is not None:
                 self.units = self.replay_units[index]
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
-            if self.replay_units is not None and resolution(self.editor.app.options) != self._log.data['resolution']:
+            resolution_changed = resolution(self.editor.app.options) != self._log.data['resolution']
+            if self.replay_units is not None and resolution_changed:
                 result = dict(status='error', code='invalid_operation', message='Replay resolution changed.')
             elif self.replay_units is not None and index in self.policy['checkpoints'] and \
                     not self._replay_permitted('capture'):
@@ -598,6 +600,9 @@ class Automation(QtCore.QObject):
                 self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
             checkpoint = index in self.policy.get('checkpoints', ()) or (
                 index == len(self.items) - 1 and self.policy.get('batch_end'))
+            # Record can be selected after execution. Keep drift sticky even if preferences are restored.
+            if resolution_changed:
+                self._log.resolution_changed = True
             self._log.append(name, params, result, checkpoint)
             if not self._session_grouped or self.replay_units is not None:
                 delta = EditDelta(self._review_tools, self.storage.apertures, self._review_geos, result)
