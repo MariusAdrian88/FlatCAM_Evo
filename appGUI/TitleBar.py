@@ -227,11 +227,12 @@ class MenuButton(QtWidgets.QToolButton):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText), 0.8))
-        x = (self.width() - 16) / 2
-        y = (self.height() - 12) / 2
+        width = self.iconSize().width()
+        x = (self.width() - width) / 2
+        y = (self.height() - width * 0.75) / 2
         for index in range(4):
-            offset = y + index * 4
-            painter.drawLine(QtCore.QPointF(x, offset), QtCore.QPointF(x + 16, offset))
+            offset = y + index * width / 4
+            painter.drawLine(QtCore.QPointF(x, offset), QtCore.QPointF(x + width, offset))
 
 
 class CornerMenuButton(MenuButton):
@@ -252,8 +253,10 @@ class NotebookButton(QtWidgets.QToolButton):
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         color = self.palette().color(QtGui.QPalette.ColorRole.ButtonText)
         painter.setPen(QtGui.QPen(color, 0.8))
-        x = (self.width() - 16) / 2
-        y = (self.height() - 14) / 2
+        scale = self.iconSize().width() / 16.0
+        painter.translate(self.width() / 2, self.height() / 2)
+        painter.scale(scale, scale)
+        x, y = -8, -7
         painter.drawRect(QtCore.QRectF(x, y, 16, 14))
         # the bar shows the side of the notebook: on the right in a right-to-left application
         bar_x = x + 10.6 if self.isRightToLeft() else x + 0.4
@@ -368,7 +371,7 @@ class TitleBar(QtWidgets.QWidget):
             QMenuBar#title_menu { padding: 0px; margin: 0px; border: 0px; background: transparent; }
             QMenuBar#title_menu::item { padding: 0px 6px; }
             QToolBar#title_toolbar { padding: 0px; margin: 0px; border: 0px; spacing: 4px; }
-            QToolBar#title_toolbar QToolButton { padding: 2px 4px; }
+            QToolBar#title_toolbar QToolButton { padding: 4px 6px; }
         """)
 
         self.save_button = QtWidgets.QToolButton(self)
@@ -417,6 +420,7 @@ class TitleBar(QtWidgets.QWidget):
         self.fullscreen_menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.fullscreen_menu_button.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0px; }')
         self.fullscreen_menu_button.setFixedSize(30, 24)
+        self.fullscreen_menu_button.setIconSize(QtCore.QSize(16, 16))
         window.notebook.setCornerWidget(self.fullscreen_menu_button, QtCore.Qt.Corner.TopLeftCorner)
         self.fullscreen_menu_button.hide()
 
@@ -439,7 +443,7 @@ class TitleBar(QtWidgets.QWidget):
         self.toolbar.setObjectName('title_toolbar')
         self.toolbar.setMovable(False)
         self.toolbar.setFloatable(False)
-        self.toolbar.setIconSize(QtCore.QSize(16, 16))
+        self.toolbar.setIconSize(QtCore.QSize(12, 12))
         self.toolbar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Ignored)
         layout.addWidget(self.toolbar)
 
@@ -478,8 +482,9 @@ class TitleBar(QtWidgets.QWidget):
                        *self.view_buttons.values(), self.minimize_button, self.maximize_button, self.close_button):
             button.setMinimumSize(30, 26)
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Ignored)
-            button.setIconSize(QtCore.QSize(16, 16))
-        self.view_buttons['preferences'].setIconSize(QtCore.QSize(18, 18))  # the 18 px file is shown unscaled
+            size = 16 if isinstance(button, WindowControlButton) else 12
+            button.setIconSize(QtCore.QSize(size, size))
+        self.view_buttons['preferences'].setIconSize(QtCore.QSize(14, 14))
         window_controls = QtWidgets.QHBoxLayout()
         window_controls.setContentsMargins(0, 0, 0, 0)
         window_controls.setSpacing(0)
@@ -535,8 +540,7 @@ class TitleBar(QtWidgets.QWidget):
             return
         icon, size = name_icon(name, icon_color(self.window().app.resource_location))
         button.setIcon(icon)
-        button.setIconSize(size)
-        # the same 8 px side padding as the 16 px icons in their 32 px buttons
+        button.setIconSize(size * 0.75)
         button.setFixedWidth(max(32, size.width() + 16))
 
     def set_hamburger(self, on):
@@ -579,8 +583,8 @@ class TitleBar(QtWidgets.QWidget):
                 unit = 'px'
             widget.setFont(font)
             widget.setStyleSheet(
-                '%s { font-family: "%s"; font-size: %.2f%s; font-weight: %d; icon-size: 16px; }' %
-                (selector, font.family(), size, unit, font.weight()))
+                '%s { font-family: "%s"; font-size: %.2f%s; font-weight: %d; icon-size: %dpx; }' %
+                (selector, font.family(), size, unit, font.weight(), 12 if widget is self.menu_button else 16))
         self.setMinimumHeight(max(30, self.title_label.sizeHint().height()))
         self.update_title()
 

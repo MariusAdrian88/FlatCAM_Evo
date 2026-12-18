@@ -50,6 +50,12 @@ Automatic Tool Changer (ATC), tool numbers display:
 - changed: with ATC On, tools of the same diameter that differ in the ATC Tool number are different tools in the Isolation, NCC and Paint tables, so a tool from the database is not dropped as a duplicate of an automatic one
 - fixed: changing the ATC option while the Isolation, NCC, Paint or CutOut plugin was deleted or closed could raise an error. The closed plugins are skipped and read the option when they open again
 
+Title bar:
+- changed: the icons of the custom title bar are smaller and have more space around them. The buttons of the title toolbar, the Axis, HUD, Workspace and the other view buttons show 12 px icons (before 16 px), the Preferences button a 14 px icon (before 18 px), and the buttons have a padding of 4 px by 6 px (before 2 px by 4 px). The minimize, maximize and close buttons keep their 16 px icons
+- changed: the main menu (hamburger) button of the title bar draws its lines at the 12 px icon size, in the center of the button. The menu button before the Project tab in full screen keeps the 16 px size
+- changed: the notebook button draws its notebook at the icon size of the button, in the center of the button, and no longer at a fixed 16 px
+- changed: the title bar buttons with a named icon show the icon at 75 % of its size, with the same button width as before
+
 17.12.2026
 
 Windows package:
