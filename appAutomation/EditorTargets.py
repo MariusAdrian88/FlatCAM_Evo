@@ -69,13 +69,21 @@ class GeometryTarget(EditorTarget):
     def current(self):
         return self.editor._automation_pending is self.editor.storage
 
+    def _changed_suffix(self, tools):
+        # Native replacements append. Include the tail so undo and redo also
+        # restore the original order used for recording references.
+        current = list(self.editor.storage.get_objects())
+        desired = tools['geometry']['geometry']
+        start = 0
+        for old, new in zip(current, desired):
+            if old is not new:
+                break
+            start += 1
+        return current[start:], desired[start:]
+
     def sync(self):
         e = self.editor
-        current = list(e.storage.get_objects())
-        desired = self.apertures['geometry']['geometry']
-        old, new = set(current), set(desired)
-        e.storage.replace(removed=[s for s in current if s not in new],
-                          inserted=[s for s in desired if s not in old])
+        e.storage.replace(*self._changed_suffix(self.apertures))
         e.selected[:] = self.selected
         e._snap_cache = None
 
@@ -88,14 +96,10 @@ class GeometryTarget(EditorTarget):
 
     def commit(self, tools, selection):
         e = self.editor
-        current = list(e.storage.get_objects())
-        desired = tools['geometry']['geometry']
-        old, new = set(current), set(desired)
         with e.history_operation(label='Automation') as accepted:
             if not accepted:
                 raise ValueError('Geometry editor is busy.')
-            e.replace_shapes(removed=[s for s in current if s not in new],
-                             inserted=[s for s in desired if s not in old])
+            e.replace_shapes(*self._changed_suffix(tools))
             e.selected[:] = selection
 
     def refresh(self):

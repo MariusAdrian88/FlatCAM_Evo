@@ -1148,6 +1148,38 @@ def test_geometry_path_replay(real_app):
     editor.redo()
     editor.redo()
     assert list(editor.storage.get_objects())[-1].geo.bounds == (2, 1, 5, 5)
+
+    def starts():
+        return [s.geo.coords[0] for s in editor.storage.get_objects()]
+
+    session = runner.begin('paths')
+    first, second = [ops.shape_id(s) for s in editor.storage.get_objects()]
+    moves = [dict(op='move_shape', params=dict(id=identity, offset=[1, 0])) for identity in (second, first)]
+    runner.execute(session, dict(request, session=session, operations=moves))
+    both = runner.record(session)
+    runner.commit(session)
+    assert starts() == [(11, 10), (3, 1)]
+    session = runner.begin('paths')
+    runner.execute(session, dict(request, session=session, operations=moves[:1]))
+    followup = runner.record(session)
+    runner.rollback(session)
+    editor.undo()
+    assert starts() == [(10, 10), (2, 1)]
+    runner.grouped_undo = False
+    runner.replay(both, 'paths')
+    assert starts() == [(11, 10), (3, 1)]
+    runner.commit(runner.session)
+    assert starts() == [(11, 10), (3, 1)]
+    editor.undo()
+    assert starts() == [(10, 10), (3, 1)]
+    editor.redo()
+    assert starts() == [(11, 10), (3, 1)]
+    runner.replay(followup, 'paths')
+    assert starts() == [(11, 10), (4, 1)]
+    runner.rollback(runner.session)
+    editor.undo()
+    editor.undo()
+    runner.grouped_undo = True
     client = Client(app)
     assert 'geometry_rotate' in client.tools and 'gerber_add_pad' not in client.tools
     obj = editor.fcgeometry
