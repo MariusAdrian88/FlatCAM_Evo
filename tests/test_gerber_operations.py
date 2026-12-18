@@ -171,7 +171,7 @@ def test_native_edits_preserve_contacts_and_exposure_order(app, tmp_path, subtes
 
 def test_queued_move_does_not_cross_object_switch():
     from appAutomation.Automation import Automation
-    from PyQt6.QtTest import QTest
+    from PyQt6.QtTest import QSignalSpy
 
     editor = make_editor()
     editor.canvas = editor.app.plotcanvas
@@ -182,10 +182,13 @@ def test_queued_move_does_not_cross_object_switch():
     runner.mode = 'animated'
     runner.interval = 5
     session = runner.begin('top')
+    completed = QSignalSpy(runner.completed)
     results = runner.execute(session, dict(session=session, target='top', expected_revision=0, units='mm',
                                            operations=[dict(op='move_shape', params=dict(id=pad, offset=[1, 0]))]))
     editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top'})
-    QTest.qWait(50)
+    # Wait for the queued tick to report (bounded), not for a fixed sleep: under load
+    # the 5 ms timer can be delivered well after a bare qWait(50) expires.
+    assert completed.wait(1000)
     assert results[0]['status'] == 'error' and results[0]['revision'] == 0
     assert editor.storage_dict[10]['geometry'][0].geo['follow'].equals(Point(0, 0))
     editor.gerber_obj = source

@@ -2886,6 +2886,13 @@ class App(QtCore.QObject):
         if self.call_source == 'measurement' and self.distance_tool is not None and self.distance_tool.active:
             self.distance_tool.on_exit()
 
+        # A pending automation session is decided in the editor (Accept or Rollback):
+        # leaving now would save provisional geometry and lose the session silently.
+        automation = getattr(self, 'automation', None)
+        if automation is not None and isinstance(getattr(automation, 'session', None), str) and automation.session:
+            self.inform.emit('[ERROR_NOTCL] %s' % _("Accept or roll back the automation session before leaving the editor."))
+            return 'fail'
+
         if self.call_source == 'geo_editor' and AppGeoEditor.reject_busy(self.geo_editor):
             return 'fail'
         if (self.call_source == 'grb_editor' and isinstance(self.grb_editor, AppGerberEditor) and
@@ -2936,6 +2943,10 @@ class App(QtCore.QObject):
                 return 'fail'
             if (self.call_source == 'grb_editor' and isinstance(self.grb_editor, AppGerberEditor) and
                     not self.grb_editor.history.ready()):
+                return 'fail'
+            automation = getattr(self, 'automation', None)
+            if automation is not None and isinstance(getattr(automation, 'session', None), str) and automation.session:
+                self.inform.emit('[ERROR_NOTCL] %s' % _("Accept or roll back the automation session before leaving the editor."))
                 return 'fail'
 
             if response == bt_yes or (bt_new is not None and response == bt_new):

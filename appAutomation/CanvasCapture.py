@@ -64,6 +64,15 @@ class CanvasCapture:
         return [self.runner.target] + [name for name, obj in self._objects().items()
                                        if obj.obj_options.get('plot')]
 
+    def _permitted(self):
+        permitted = getattr(self.runner, 'permitted', None)
+        return True if permitted is None else bool(permitted('capture'))
+
+    def _denied(self):
+        return dict(status='error', code='permission_denied', message='Capture is not permitted.',
+                    target=getattr(self.runner, 'target', None),
+                    revision=getattr(self.runner, 'revision', None))
+
     def capture_canvas(self, revision, timeout=1000):
         """Return a Future. Consume on completion; never block Qt waiting for it."""
         r = self.runner
@@ -71,6 +80,9 @@ class CanvasCapture:
         future = Future()
         if type(revision) is not int or revision != r.revision:
             future.set_result(dict(status='error', code='stale_revision'))
+            return future
+        if not self._permitted():
+            future.set_result(self._denied())
             return future
         if self.pending:
             raise RuntimeError('Capture already pending.')
@@ -102,6 +114,9 @@ class CanvasCapture:
             r._check(r.session)
             if self.revision != r.revision:
                 self.cancel()
+                return
+            if not self._permitted():
+                self._resolve(self._denied())
                 return
             if not canvas.native.isVisible():
                 return
@@ -186,20 +201,29 @@ class CanvasCapture:
 
     def capture_area(self, bounds, resolution=(1024, 1024), **options):
         self.runner._check(self.runner.session)
+        if not self._permitted():
+            return self._denied()
         return self.capture_layers(self._visible(), bounds=bounds, resolution=resolution, **options)
 
     def capture_object(self, name, **options):
+        self.runner._check(self.runner.session)
+        if not self._permitted():
+            return self._denied()
         return self.capture_layers([name], **options)
 
     def capture_selection(self, **options):
         r = self.runner
         r._check(r.session)
+        if not self._permitted():
+            return self._denied()
         shown = r.editor.shown_geometries()
         bounds = _extent(g.bounds for s in r.editor.selected for g in _parts(shown.get(s)))
         return self.capture_area(bounds, **options)
 
     def capture_changes(self, **options):
         self.runner._check(self.runner.session)
+        if not self._permitted():
+            return self._denied()
         if self.changes is None:
             raise ValueError('No changes in this batch.')
         return self.capture_area(self.changes, **options)
@@ -208,6 +232,8 @@ class CanvasCapture:
                        background='white', overlay=False):
         r = self.runner
         r._check(r.session)
+        if not self._permitted():
+            return self._denied()
         self.validate(dict(bounds=bounds, resolution=resolution, background=background))
         objects = self._objects()
         if not isinstance(names, (list, tuple)) or not names:

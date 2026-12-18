@@ -39,7 +39,8 @@ class AutomationUI:
         self.tools_box.addWidget(self.external_label)
 
         self.mode_combo = QtWidgets.QComboBox()
-        self.mode_combo.addItems([_("Live"), _("Animated"), _("Instant")])
+        for text, data in ((_('Live'), 'live'), (_('Animated'), 'animated'), (_('Instant'), 'instant')):
+            self.mode_combo.addItem(text, data)
         mode_row = QtWidgets.QHBoxLayout()
         mode_row.addWidget(QtWidgets.QLabel(_("Mode")))
         mode_row.addWidget(self.mode_combo)

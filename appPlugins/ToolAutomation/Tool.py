@@ -3,6 +3,7 @@ import os
 
 from PyQt6 import QtCore, QtGui, QtWidgets    # noqa
 
+from appHandlers.appHistory import history_of
 from appTool import AppTool
 from appPlugins.ToolAutomation.ToolUI import AutomationUI
 
@@ -28,11 +29,15 @@ class ToolAutomation(AppTool):
         self.ui = AutomationUI(layout=self.layout, app=self.app)
         self.pluginName = self.ui.pluginName
         self.activity = []
+        self._seen_results = []
         self._last_bounds = None
         self._error_text = ""
         self._ui_connected = False
         self._runner_connected = None
+        self._editor_shown = False
+        self._editor_button = None
         self.ui_connect()
+        self.install_editor_button()
         self.refresh()
 
     @property
@@ -119,7 +124,7 @@ class ToolAutomation(AppTool):
         self.ui.stop_button.clicked.connect(lambda: self._guarded(self._stop))
         self.ui.accept_button.clicked.connect(lambda: self._guarded(self._accept))
         self.ui.rollback_button.clicked.connect(lambda: self._guarded(self._rollback))
-        self.ui.mode_combo.currentTextChanged.connect(self._mode_changed)
+        self.ui.mode_combo.currentIndexChanged.connect(self._mode_changed)
         self.ui.speed_spin.valueChanged.connect(self._speed_changed)
         self.ui.highlight_cb.toggled.connect(self._highlight_changed)
         self.ui.follow_cb.toggled.connect(self._follow_changed)
@@ -141,7 +146,7 @@ class ToolAutomation(AppTool):
                 widget.clicked.disconnect()
             except (TypeError, RuntimeError):
                 pass
-        for signal in (self.ui.mode_combo.currentTextChanged, self.ui.speed_spin.valueChanged,
+        for signal in (self.ui.mode_combo.currentIndexChanged, self.ui.speed_spin.valueChanged,
                        self.ui.highlight_cb.toggled, self.ui.follow_cb.toggled, self.ui.outline_cb.toggled,
                        self.ui.grouped_cb.toggled):
             try:
@@ -163,29 +168,39 @@ class ToolAutomation(AppTool):
         self._disconnect_runner()
         runner.completed.connect(self._on_completed)
         runner.finished.connect(self.refresh)
+        for signal in (getattr(runner, 'started', None), getattr(runner, 'ended', None)):
+            if signal is not None:
+                signal.connect(self.refresh)
         self._runner_connected = runner
-        if not self.activity:
-            # A rebuilt panel (layout reset) shows the batch already completed.
-            items = getattr(runner, 'items', None) or []
-            for result in getattr(runner, 'results', None) or []:
-                text = self._activity_text(result, items)
-                self.activity.append(text)
-                self.ui.activity_list.addItem(text)
+        # Replay every result completed while the panel was closed — across batches
+        # (completed_log survives the per-batch results list) — through the same
+        # handling as live results: activity, errors, bounds and capture preview.
+        log = getattr(runner, 'completed_log', None) or getattr(runner, 'results', None) or []
+        for result in list(log):
+            if any(result is seen for seen in self._seen_results):
+                continue
+            self._seen_results.append(result)
+            self._handle_result(result, getattr(runner, 'items', None))
         self.refresh()
 
     def _disconnect_runner(self):
         runner, self._runner_connected = self._runner_connected, None
         if runner is None:
             return
-        for signal, slot in ((runner.completed, self._on_completed), (runner.finished, self.refresh)):
+        pairs = [(runner.completed, self._on_completed), (runner.finished, self.refresh)]
+        for signal in (getattr(runner, 'started', None), getattr(runner, 'ended', None)):
+            if signal is not None:
+                pairs.append((signal, self.refresh))
+        for signal, slot in pairs:
             try:
                 signal.disconnect(slot)
             except (TypeError, RuntimeError):
                 pass
 
-    def _mode_changed(self, text):
-        if self.runner is not None:
-            self.runner.mode = text.lower()
+    def _mode_changed(self, _index=None):
+        data = self.ui.mode_combo.currentData()
+        if self.runner is not None and data in ('live', 'animated', 'instant'):
+            self.runner.mode = data
         self.refresh()
 
     def _speed_changed(self, value):
@@ -204,6 +219,7 @@ class ToolAutomation(AppTool):
         runner = self.runner
         if runner is None:
             return
+        runner.outline_enabled = bool(checked)
         if checked and self._last_bounds is not None:
             try:
                 runner.set_outline(self._last_bounds)
@@ -261,29 +277,41 @@ class ToolAutomation(AppTool):
 
     def _activity_text(self, result, items=None):
         index = result.get('index') if isinstance(result, dict) else None
-        name = None
-        if items is None and self.runner is not None:
-            items = getattr(self.runner, 'items', None) or []
-        if items and type(index) is int and 0 <= index < len(items) and isinstance(items[index], dict):
-            name = items[index].get('op')
+        name = result.get('op') if isinstance(result, dict) else None
+        if not name:
+            if items is None and self.runner is not None:
+                items = getattr(self.runner, 'items', None) or []
+            if items and type(index) is int and 0 <= index < len(items) and isinstance(items[index], dict):
+                name = items[index].get('op')
         return "#%s %s: %s (rev %s)" % (index, name or _("operation"), result.get('status'),
                                        result.get('revision'))
 
     def _on_completed(self, result):
+        self._seen_results.append(result)
+        self._handle_result(result)
+        self.refresh()
+
+    def _handle_result(self, result, items=None):
         runner = self.runner
-        text = self._activity_text(result, getattr(runner, 'items', None) if runner is not None else None)
+        text = self._activity_text(result, items if items is not None else
+                                   getattr(runner, 'items', None) if runner is not None else None)
         self.activity.append(text)
         self.ui.activity_list.addItem(text)
-        if isinstance(result, dict) and result.get('bounds') is not None:
-            self._last_bounds = result['bounds']
+        capture = result.get('capture') if isinstance(result, dict) else None
+        bounds = None
+        if isinstance(capture, dict) and capture.get('bounds') is not None:
+            bounds = capture['bounds']
+        elif isinstance(result, dict):
+            bounds = result.get('bounds')
+        if bounds is not None:
+            self._last_bounds = bounds
             if self.ui.outline_cb.isChecked() and runner is not None:
                 try:
-                    runner.set_outline(self._last_bounds)
+                    runner.set_outline(bounds)
                 except (ValueError, TypeError):
                     pass
         if isinstance(result, dict) and result.get('status') == 'error':
             self._set_error(result.get('message', ''))
-        capture = result.get('capture') if isinstance(result, dict) else None
         if isinstance(capture, dict) and capture.get('png'):
             self.show_capture(capture)
         self.refresh()
@@ -296,6 +324,15 @@ class ToolAutomation(AppTool):
             240, 180, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation)
         self.ui.capture_label.setPixmap(pixmap)
+        if isinstance(frame, dict) and frame.get('bounds') is not None:
+            # Direct captures move the outline to the area actually inspected.
+            self._last_bounds = frame['bounds']
+            runner = self.runner
+            if self.ui.outline_cb.isChecked() and runner is not None:
+                try:
+                    runner.set_outline(frame['bounds'])
+                except (ValueError, TypeError):
+                    pass
         return True
 
     def refresh(self):
@@ -317,8 +354,7 @@ class ToolAutomation(AppTool):
         self.ui.grouped_cb.setEnabled(not active)
         if runner is not None:
             with QtCore.QSignalBlocker(self.ui.mode_combo):
-                mode = str(getattr(runner, 'mode', 'live')).capitalize()
-                found = self.ui.mode_combo.findText(mode)
+                found = self.ui.mode_combo.findData(str(getattr(runner, 'mode', 'live')))
                 if found >= 0:
                     self.ui.mode_combo.setCurrentIndex(found)
             with QtCore.QSignalBlocker(self.ui.speed_spin):
@@ -327,6 +363,8 @@ class ToolAutomation(AppTool):
                 self.ui.highlight_cb.setChecked(bool(getattr(runner, 'highlight', True)))
             with QtCore.QSignalBlocker(self.ui.follow_cb):
                 self.ui.follow_cb.setChecked(bool(getattr(runner, 'follow', False)))
+            with QtCore.QSignalBlocker(self.ui.outline_cb):
+                self.ui.outline_cb.setChecked(bool(getattr(runner, 'outline_enabled', False)))
             with QtCore.QSignalBlocker(self.ui.grouped_cb):
                 self.ui.grouped_cb.setChecked(bool(getattr(runner, 'grouped_undo', True)))
             permissions = getattr(runner, 'permissions', {})
@@ -361,15 +399,32 @@ class ToolAutomation(AppTool):
             QtWidgets.QMessageBox.StandardButton.No)
         return answer == QtWidgets.QMessageBox.StandardButton.Yes
 
+    def _editing_blocked(self, what):
+        # Mirror AppObjectOps.on_delete: project objects change only outside the editors,
+        # and never underneath a pending automation session.
+        if getattr(self.app, 'call_source', 'app') != 'app':
+            self._set_error(_("%s is not available while editing. Finish editing first.") % what)
+            return True
+        runner = self.runner
+        if runner is not None and getattr(runner, 'session', None):
+            self._set_error(_("%s is not available during an automation session.") % what)
+            return True
+        return False
+
+    def _fetch_object(self, name):
+        try:
+            return self.app.collection.get_by_name(name)
+        except Exception:
+            return None
+
     def delete_object(self, name, confirm=None):
         runner = self.runner
         if runner is None or not runner.permissions.get('delete_object', False):
             self._set_error(_("Object deletion is not permitted."))
             return False
-        try:
-            obj = self.app.collection.get_by_name(name)
-        except Exception:
-            obj = None
+        if self._editing_blocked(_("Object deletion")):
+            return False
+        obj = self._fetch_object(name)
         if obj is None:
             self._set_error(_("Object not found: %s") % name)
             return False
@@ -377,21 +432,57 @@ class ToolAutomation(AppTool):
             confirm = self._confirm_dialog
         if not confirm(_("Delete project object '%s'?") % name):
             return False
-        self.app.delete_objects_now([obj])
-        return True
-
-    def _export_file(self, path):
-        runner = self.runner
-        target = getattr(runner, 'target', None) if runner is not None else None
-        handler = getattr(self.app, 'f_handlers', None)
-        if handler is None or not target:
+        # The modal may have changed permissions, editing state or the exact object.
+        if self.runner is not runner or not runner.permissions.get('delete_object', False):
+            self._set_error(_("Object deletion is not permitted."))
             return False
-        return handler.export_gerber(target, path, use_thread=False) != 'fail'
+        if self._editing_blocked(_("Object deletion")):
+            return False
+        if self._fetch_object(name) is not obj:
+            self._set_error(_("Object changed while confirming deletion: %s") % name)
+            return False
+        ops = getattr(self.app, 'object_ops', None)
+        sender_job = getattr(ops, 'sender_job_uses', None) if ops is not None else None
+        if callable(sender_job):
+            try:
+                busy = sender_job([obj])
+            except Exception:
+                busy = False
+            if busy is True:
+                self._set_error(_("A job of this object is running."))
+                return False
+        # The normal project-history path (AppObjectOps.on_delete): record, then delete
+        # the exact confirmed object only — the current selection is never touched.
+        history_of(self.app).record_delete("%s: %s" % (_("Delete"), name), [obj])
+        return self.app.delete_objects_now([obj]) != 'fail'
 
-    def save_file(self, path, confirm=None, write=None):
+    def _export_file(self, path, obj=None, name=None):
+        handler = getattr(self.app, 'f_handlers', None)
+        if handler is None or obj is None:
+            return False
+        name = name or obj.obj_options.get('name')
+        if not name:
+            return False
+        return handler.export_gerber(name, path, local_use=obj, use_thread=False) != 'fail'
+
+    def save_file(self, path, confirm=None, write=None, name=None):
         runner = self.runner
         if runner is None or not runner.permissions.get('save_file', False):
             self._set_error(_("File saving is not permitted."))
+            return False
+        # The source is the exact object selected in the panel, never runner.target:
+        # it must be a committed collection object, chosen even before any session.
+        selected = name if name is not None else self.ui.object_combo.currentText()
+        if not selected:
+            self._set_error(_("Select a Gerber object to save."))
+            return False
+        # Exporting needs the finished editor object: never a pending session or an
+        # editor still holding provisional geometry.
+        if self._editing_blocked(_("File saving")):
+            return False
+        obj = self._fetch_object(selected)
+        if obj is None:
+            self._set_error(_("Object not found: %s") % selected)
             return False
         if confirm is None:
             confirm = self._confirm_dialog
@@ -400,14 +491,28 @@ class ToolAutomation(AppTool):
             message += " " + _("This will replace the existing file.")
         if not confirm(message):
             return False
+        if self.runner is not runner or not runner.permissions.get('save_file', False):
+            self._set_error(_("File saving is not permitted."))
+            return False
+        if self._editing_blocked(_("File saving")):
+            return False
+        if self._fetch_object(selected) is not obj:
+            self._set_error(_("Source object changed while confirming save: %s") % selected)
+            return False
         if write is None:
-            write = self._export_file
+            if not self._export_file(path, obj, selected):
+                self._set_error(_("Export failed: %s") % path)
+                return False
+            return True
         try:
             result = write(path)
         except Exception as exc:
             self._set_error(str(exc))
             return False
-        return result is not False
+        if result is False:
+            self._set_error(_("Export failed: %s") % path)
+            return False
+        return True
 
     def _delete_clicked(self):
         name = self.ui.object_combo.currentText()
@@ -422,9 +527,123 @@ class ToolAutomation(AppTool):
             self.save_file(path)
         self.refresh()
 
+    def _editor(self):
+        editor = getattr(self.app, 'grb_editor', None)
+        if editor is None or getattr(editor, 'gerber_obj', None) is None:
+            return None
+        return editor
+
+    def _custom_box(self):
+        # Installing the button only needs the editor widget to exist (it is built
+        # before gerber_obj is assigned during activation); showing the panel
+        # additionally requires an active edit, checked via _editor().
+        editor = getattr(self.app, 'grb_editor', None)
+        return getattr(getattr(editor, 'ui', None), 'custom_box', None) if editor is not None else None
+
+    def install_editor_button(self):
+        # A visible text button at the top of the editor widget's custom box: it lives
+        # inside the persistent editor widget, so layout/toolbar rebuilds cannot lose it
+        # (re-checked on every editor activation) and build_ui reseats carry it along.
+        box = self._custom_box()
+        if box is None:
+            return
+        if self._editor_button is not None:
+            try:
+                if box.indexOf(self._editor_button) >= 0:
+                    return
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+        try:
+            if self._editor_button is None:
+                self._editor_button = QtWidgets.QPushButton(_("Automation"))
+                self._editor_button.setToolTip(_("Show or hide the Automation panel"))
+                self._editor_button.clicked.connect(self._toggle_editor_panel)
+            box.insertWidget(0, self._editor_button)
+        except (AttributeError, TypeError, RuntimeError):
+            self._editor_button = None
+
+    def _remove_editor_button(self):
+        button, self._editor_button = self._editor_button, None
+        if button is None:
+            return
+        box = self._custom_box()
+        if box is not None:
+            try:
+                box.removeWidget(button)
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+        try:
+            button.deleteLater()
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _toggle_editor_panel(self):
+        if self._editor_shown:
+            self.hide_editor_panel()
+        else:
+            self.show_editor_panel()
+
+    def show_editor_panel(self):
+        editor = self._editor()
+        box = self._custom_box()
+        if editor is None or box is None:
+            self.run(toggle=False)
+            return
+        self.install_editor_button()
+        ui = getattr(self.app, 'ui', None)
+        try:
+            # Seat the editor widget first (the CopperPour/region pattern): the panel
+            # is a child of it, so editor refreshes that reseat it keep the panel.
+            if ui.properties_scroll_area.widget() is not editor.ui.grb_edit_widget:
+                ui.properties_scroll_area.takeWidget()
+                ui.properties_scroll_area.setWidget(editor.ui.grb_edit_widget)
+            if ui.splitter.sizes()[0] == 0:
+                ui.splitter.setSizes([1, 1])
+            ui.notebook.setCurrentWidget(ui.properties_tab)
+        except (AttributeError, TypeError, IndexError, RuntimeError):
+            pass
+        try:
+            if box.indexOf(self) == -1:
+                at = box.indexOf(self._editor_button) + 1 if self._editor_button is not None else 0
+                box.insertWidget(at, self)
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+        self._editor_shown = True
+        self.ui_connect()
+        self._connect_runner()
+        self.refresh()
+        self.show()
+
+    def hide_editor_panel(self):
+        # Detach without committing: a pending session stays on the runner until the
+        # user accepts or rolls it back (normal editor exit blocks while pending).
+        if not self._editor_shown:
+            return
+        self._editor_shown = False
+        self._disconnect_runner()
+        box = self._custom_box()
+        if box is not None:
+            try:
+                box.removeWidget(self)
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+        self.hide()
+        try:
+            self.setParent(None)
+        except (AttributeError, RuntimeError):
+            pass
+
     def run(self, toggle=False):
         if getattr(self.app, 'plugin_tab_locked', False) is True:
             return
+        # Editing can leave the plugin tab detached from the notebook; put it back so
+        # the normal launch is visible again (the editor tools re-add it the same way).
+        ui = getattr(self.app, 'ui', None)
+        try:
+            if ui is not None and ui.notebook.indexOf(ui.plugin_tab) == -1:
+                ui.notebook.addTab(ui.plugin_tab, _("Plugin"))
+        except (AttributeError, RuntimeError):
+            pass
         AppTool.run(self)
         self.ui_connect()
         self._connect_runner()
@@ -439,6 +658,8 @@ class ToolAutomation(AppTool):
         return True
 
     def uninstall(self):
+        self.hide_editor_panel()
+        self._remove_editor_button()
         self._disconnect_runner()
         self.ui_disconnect()
         AppTool.uninstall(self)

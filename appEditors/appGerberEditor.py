@@ -4975,6 +4975,11 @@ class AppGerberEditor(QtCore.QObject):
 
     def activate_grb_editor(self):
         self.history.reset()
+        # The Automation toggle lives in this editor widget while editing (the Plugins
+        # menu is disabled then); re-add it if the widget was rebuilt.
+        automation_tool = getattr(self.app, 'automation_tool', None)
+        if automation_tool is not None:
+            automation_tool.install_editor_button()
         GrbTeardropMarkers.clear_markers(self)
         # adjust the status of the menu entries related to the editor
         self.app.ui.menueditedit.setDisabled(True)
@@ -5039,6 +5044,20 @@ class AppGerberEditor(QtCore.QObject):
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception as e:
             self.app.log.exception("AppGerberEditor.deactivate_grb_editor() --> %s" % str(e))
+
+        # Forced deactivation (object switch, editor rebuild): a pending automation
+        # session is rolled back explicitly — restoring its baseline — before the
+        # history reset in activate, never silently dropped. (The normal editor exit
+        # refuses to run while a session is pending; see App.on_editing_finished.)
+        runner = getattr(self.app, 'automation', None)
+        if runner is not None and isinstance(getattr(runner, 'session', None), str) and runner.session:
+            try:
+                runner.rollback(runner.session)
+            except (ValueError, RuntimeError):
+                pass
+        automation_tool = getattr(self.app, 'automation_tool', None)
+        if automation_tool is not None:
+            automation_tool.hide_editor_panel()
 
         self.clear()
 

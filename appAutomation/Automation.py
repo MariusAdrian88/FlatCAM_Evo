@@ -29,6 +29,8 @@ OPERATION_PERMISSION = {
 class Automation(QtCore.QObject):
     completed = QtCore.pyqtSignal(dict)
     finished = QtCore.pyqtSignal()
+    started = QtCore.pyqtSignal(str)
+    ended = QtCore.pyqtSignal()
     colors = {'created': '#00CC00FF', 'deleted': '#FF0000FF', 'changed': '#FF8800FF',
               'inspection': '#00FFFFFF', 'error': '#FF0000FF'}
 
@@ -49,8 +51,10 @@ class Automation(QtCore.QObject):
         self._session_grouped = True
         self._snapshots = []
         self.follow = False
+        self.outline_enabled = False
         self.outline_bounds = None
         self.outline_layer = None
+        self.completed_log = []
         self.overlay = None
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self._advance)
@@ -68,6 +72,7 @@ class Automation(QtCore.QObject):
             self._stop()
             self.session = None
             self._release()
+            self.ended.emit()
 
     def _await_frame(self):
         # A zero timer can run several times before Qt delivers a paint. Wait
@@ -135,6 +140,7 @@ class Automation(QtCore.QObject):
         self.epoch += 1
         self.running = self.paused = False
         self._needs_plot = False
+        self.started.emit(self.session)
         return self.session
 
     def _check(self, session, restoring=False):
@@ -153,6 +159,42 @@ class Automation(QtCore.QObject):
 
     def _denied(self, category, message):
         return dict(status='error', code='permission_denied', message=message, revision=self.revision)
+
+    def _query_outline_bounds(self, name, params, result, units):
+        # The inspected area in storage coordinates: the request itself for area/point
+        # queries (even when empty), otherwise the returned bounds converted back.
+        if result.get('status') != 'ok':
+            return None
+        scale = (25.4 if str(units).upper() in ('IN', 'INCH') else 1.0) / \
+            (25.4 if getattr(self.storage, 'units', 'MM') == 'IN' else 1.0)
+
+        def convert(bounds):
+            if not isinstance(bounds, (list, tuple)) or len(bounds) != 4 or \
+                    any(type(v) not in (int, float) or not isfinite(v) for v in bounds):
+                return None
+            return tuple(float(v) * scale for v in bounds)
+
+        def extent(boxes):
+            boxes = [box for box in boxes if box]
+            if not boxes:
+                return None
+            return convert((min(b[0] for b in boxes), min(b[1] for b in boxes),
+                            max(b[2] for b in boxes), max(b[3] for b in boxes)))
+
+        if name == 'find_in_area':
+            return convert(params.get('bounds'))
+        if name == 'find_at':
+            found = extent([shape.get('bounds') for shape in result.get('shapes', [])])
+            if found is not None:
+                return found
+            point = params.get('position')
+            if isinstance(point, (list, tuple)) and len(point) == 2 and \
+                    all(type(v) in (int, float) and isfinite(v) for v in point):
+                return convert((point[0] - 0.5, point[1] - 0.5, point[0] + 0.5, point[1] + 0.5))
+            return None
+        found = convert(result.get('bounds'))
+        return found if found is not None else extent(
+            [shape.get('bounds') for shape in result.get('shapes', [])])
 
     def query(self, session, request):
         self._check(session)
@@ -180,6 +222,13 @@ class Automation(QtCore.QObject):
             result = QUERIES[name](self.storage, dict(params, units=request['units']))
         else:
             result = dict(status='error', code='invalid_query', message='Unsupported Gerber query.')
+        if self.outline_enabled and self.permitted('inspect'):
+            bounds = self._query_outline_bounds(name, params, result, request['units'])
+            if bounds is not None:
+                try:
+                    self.set_outline(bounds)
+                except (ValueError, TypeError):
+                    pass
         return dict(result, target=self.target, revision=self.revision, units=request['units'])
 
     def execute(self, session, request):
@@ -269,7 +318,10 @@ class Automation(QtCore.QObject):
         raise ValueError('Shape not found in this layer.')
 
     def _follow(self, bounds):
-        camera = getattr(getattr(self.editor, 'canvas', None), 'camera', None)
+        canvas = getattr(self.editor, 'canvas', None)
+        # The production PlotCanvas camera is canvas.view.camera; fall back to canvas.camera.
+        camera = getattr(getattr(canvas, 'view', None), 'camera', None) or \
+            getattr(canvas, 'camera', None)
         if camera is None:
             return
         try:
@@ -355,20 +407,27 @@ class Automation(QtCore.QObject):
         index = self._index
         epoch = self.epoch
         params = {}
+        name = None
         try:
             self._check(self.session)
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
-            if self._batch_mode == 'animated' and not stepping and self._preview(name, params):
-                self._await_frame()
-                self.timer.start(self.interval)
-                return
-            if name == 'add_text':
-                if self.font is None:
-                    from appParsers.ParseFont import ParseFont
-                    self.font = ParseFont(self.editor.app)
-                    self.font.get_fonts_by_types()
-                self.storage.font = self.font
-            result = OPERATIONS[name](self.storage, params)
+            if not self.permitted(OPERATION_PERMISSION.get(name)):
+                # Permissions can be revoked while an animated batch is queued:
+                # recheck before any preview or mutation, not only at execute().
+                result = dict(status='error', code='permission_denied',
+                              message='Operation %s is not permitted.' % name)
+            else:
+                if self._batch_mode == 'animated' and not stepping and self._preview(name, params):
+                    self._await_frame()
+                    self.timer.start(self.interval)
+                    return
+                if name == 'add_text':
+                    if self.font is None:
+                        from appParsers.ParseFont import ParseFont
+                        self.font = ParseFont(self.editor.app)
+                        self.font.get_fonts_by_types()
+                    self.storage.font = self.font
+                result = OPERATIONS[name](self.storage, params)
         except ValueError as exc:
             result = dict(status='error', code='invalid_operation', message=str(exc))
         self._clear()
@@ -403,7 +462,10 @@ class Automation(QtCore.QObject):
                     self.inspect(self.session, result['changed'][0], 'changed')
                 elif result['deleted']:
                     self._show(box(*result['bounds']), 'deleted')
+        if name:
+            result['op'] = name
         self.results.append(result)
+        self.completed_log.append(result)
         self._index += 1
         done = failed or self._index == len(self.items)
         # A finished slot can immediately submit another batch. Its first
@@ -490,6 +552,7 @@ class Automation(QtCore.QObject):
         e.history.pending = None
         self.session = None
         self.original.clear()
+        self.ended.emit()
 
     def rollback(self, session):
         self._restore(session)
