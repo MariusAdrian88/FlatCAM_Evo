@@ -182,10 +182,20 @@ class ToolAutomation(AppTool):
         self._replay(runner)
         self.refresh()
 
+    def _clear_session_ui(self):
+        self.activity = []
+        self.ui.activity_list.clear()
+        self._error_text = ''
+        self.ui.error_label.setText('')
+        self._last_bounds = None
+        self.ui.capture_label.clear()
+        self.ui.capture_label.setText(_("No capture yet"))
+
     def _session_started(self, session_id):
         if session_id != self._replay_key:
             self._replay_key = session_id
             self._replay_count = 0
+            self._clear_session_ui()
         self.refresh()
 
     def _replay(self, runner):
@@ -197,13 +207,16 @@ class ToolAutomation(AppTool):
         if session_id is not None and session_id != self._replay_key:
             self._replay_key = session_id
             self._replay_count = 0
+            self._clear_session_ui()
         log = getattr(runner, 'completed_log', None) or []
         for result in list(log)[self._replay_count:]:
             self._handle_result(result, getattr(runner, 'items', None))
             self._replay_count += 1
         latest = getattr(runner, 'latest_capture', None)
         if latest is not None:
-            self.show_capture(latest)
+            # Preview restore is independent of inspection bounds: the runner's
+            # current outline (a later query, or none after rollback) stays as is.
+            self.show_capture(latest, apply_outline=False)
 
     def _disconnect_runner(self):
         runner, self._runner_connected = self._runner_connected, None
@@ -344,7 +357,7 @@ class ToolAutomation(AppTool):
             self.show_capture(capture)
         self.refresh()
 
-    def show_capture(self, frame):
+    def show_capture(self, frame, apply_outline=True):
         image = QtGui.QImage()
         if not image.loadFromData(frame.get('png', b'')):
             return False
@@ -353,14 +366,19 @@ class ToolAutomation(AppTool):
             QtCore.Qt.TransformationMode.SmoothTransformation)
         self.ui.capture_label.setPixmap(pixmap)
         if isinstance(frame, dict) and frame.get('bounds') is not None:
-            # Direct captures move the outline to the area actually inspected.
-            self._last_bounds = frame['bounds']
             runner = self.runner
-            if self.ui.outline_cb.isChecked() and runner is not None:
-                try:
-                    runner.set_outline(frame['bounds'])
-                except (ValueError, TypeError):
-                    pass
+            if apply_outline:
+                # Direct/live captures move the outline to the area actually inspected.
+                self._last_bounds = frame['bounds']
+                if self.ui.outline_cb.isChecked() and runner is not None:
+                    try:
+                        runner.set_outline(frame['bounds'])
+                    except (ValueError, TypeError):
+                        pass
+            else:
+                # Preview restore on reconnect: never revert or resurrect the outline.
+                current = getattr(runner, 'outline_bounds', None) if runner is not None else None
+                self._last_bounds = current if current is not None else frame['bounds']
         return True
 
     def refresh(self):
@@ -523,9 +541,6 @@ class ToolAutomation(AppTool):
         obj = self._fetch_object(selected)
         if obj is None:
             self._set_error(_("Object not found: %s") % selected)
-            return False
-        if getattr(obj, 'kind', None) != 'gerber':
-            self._set_error(_("Only Gerber objects can be saved as Gerber files: %s") % selected)
             return False
         if getattr(obj, 'kind', None) != 'gerber':
             self._set_error(_("Only Gerber objects can be saved as Gerber files: %s") % selected)

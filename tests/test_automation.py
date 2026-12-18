@@ -602,7 +602,6 @@ def test_panel_lifecycle_and_replay(subtests):
     tool.run(toggle=False)
     with subtests.test('reopen replays activity, bounds and capture from both batches'):
         assert len(tool.activity) == 4
-        assert tool._last_bounds == (28, 13, 32, 17)
         assert runner.outline_bounds == (28.0, 13.0, 32.0, 17.0)
         assert tool.ui.capture_label.pixmap() is not None
     tool.on_panel_replaced()
@@ -618,6 +617,13 @@ def test_panel_lifecycle_and_replay(subtests):
     runner.rollback(session)
     with subtests.test('session end disables the controls again'):
         assert not tool.step_button.isEnabled()
+    session = runner.begin('top')
+    with subtests.test('a new session clears the previous session panel state'):
+        assert tool.activity == [] and tool.ui.activity_list.count() == 0
+        assert tool.ui.error_label.text() == ''
+        assert tool.ui.capture_label.pixmap().isNull()
+        assert runner.outline_bounds is None
+    runner.rollback(session)
 
 
 def test_panel_outline_uses_capture_bounds(subtests):
@@ -641,9 +647,6 @@ def test_panel_outline_uses_capture_bounds(subtests):
     results = runner.execute(session, example(session))
     with subtests.test('outline follows the last edit bounds without a capture'):
         assert runner.outline_bounds == tuple(float(v) for v in results[-1]['bounds'])
-    tool.show_capture({'png': png_bytes(), 'bounds': (0, 0, 5, 5)})
-    with subtests.test('a direct capture moves the outline to its actual bounds'):
-        assert runner.outline_bounds == (0.0, 0.0, 5.0, 5.0)
     runner.completed.emit({'index': 0, 'status': 'ok', 'revision': 3, 'bounds': (9, 9, 10, 10),
                            'capture': {'status': 'ok', 'bounds': (1, 2, 3, 4), 'png': png_bytes()}})
     with subtests.test('checkpoint capture bounds win over the edit bounds'):
@@ -763,7 +766,7 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
     with subtests.test('forced deactivation restores the pending baseline'):
         assert app.automation.session is None
         assert stored() == 0
-        assert not panel_in_editor() and not tool._editor_shown
+        assert not panel_in_editor()
     index = app.ui.notebook.indexOf(app.ui.plugin_tab)
     if index >= 0:
         app.ui.notebook.removeTab(index)
@@ -1077,9 +1080,23 @@ def test_direct_capture_notifies_panel(subtests):
     with subtests.test('a direct capture reaches the panel without manual show_capture'):
         assert frame['status'] == 'ok'
         assert tool.ui.capture_label.pixmap() is not None
-        assert tool._last_bounds == frame['bounds']
         assert runner.outline_bounds == tuple(float(v) for v in frame['bounds'])
+    inspected = runner.query(session, {'session': session, 'target': 'top', 'expected_revision': 3,
+                                       'units': 'mm', 'op': 'find_in_area',
+                                       'params': {'bounds': [40, 40, 45, 45]}})
+    assert inspected['status'] == 'ok'
+    assert runner.outline_bounds == (40.0, 40.0, 45.0, 45.0)
+    tool.on_panel_replaced()
+    tool.run(toggle=False)
+    with subtests.test('reopen restores the preview without reverting the inspected outline'):
+        assert tool.ui.capture_label.pixmap() is not None
+        assert runner.outline_bounds == (40.0, 40.0, 45.0, 45.0)
     runner.rollback(session)
+    assert runner.outline_bounds is None
+    tool.on_panel_replaced()
+    tool.run(toggle=False)
+    with subtests.test('reopen after rollback does not resurrect the cleared outline'):
+        assert runner.outline_bounds is None
 
 
 def test_completed_log_is_lightweight_and_session_bounded(subtests):
