@@ -37,6 +37,17 @@ class AutomationUI:
         self.tools_box.addWidget(self.connection_label)
         self.external_label = QtWidgets.QLabel(_("External access: denied"))
         self.tools_box.addWidget(self.external_label)
+        self.mcp_button = QtWidgets.QPushButton(_("Start MCP"))
+        self.tools_box.addWidget(self.mcp_button)
+        self.mcp_client = QtWidgets.QLabel()
+        self.mcp_client.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.tools_box.addWidget(self.mcp_client)
+        self.mcp_url = QtWidgets.QLineEdit(readOnly=True)
+        self.mcp_token = QtWidgets.QLineEdit(readOnly=True)
+        self.mcp_token.setPlaceholderText(_("Bearer token"))
+        for field in (self.mcp_url, self.mcp_token):
+            field.hide()
+            self.tools_box.addWidget(field)
 
         self.mode_combo = QtWidgets.QComboBox()
         for text, data in ((_('Live'), 'live'), (_('Animated'), 'animated'), (_('Instant'), 'instant')):

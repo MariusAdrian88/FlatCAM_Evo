@@ -36,6 +36,8 @@ class ToolAutomation(AppTool):
         self._runner_connected = None
         self._editor_shown = False
         self._editor_button = None
+        self.mcp = None
+        self.ui.mcp_button.clicked.connect(lambda: self._guarded(self._toggle_mcp))
         self.ui_connect()
         self.install_editor_button()
         self.refresh()
@@ -267,10 +269,37 @@ class ToolAutomation(AppTool):
         if runner is not None and not getattr(runner, 'session', None):
             runner.grouped_undo = bool(checked)
 
+    def _toggle_mcp(self):
+        if self.mcp is None:
+            from appMCP.Server import Server
+            self.mcp = Server(self.app)
+            self.mcp.identity.connect(self._client_changed)
+            self.mcp.error.connect(self._set_error)
+        if self.mcp.listener.isListening():
+            self.mcp.stop()
+            self.ui.mcp_button.setText(_("Start MCP"))
+            for field in (self.ui.mcp_url, self.ui.mcp_token):
+                field.clear()
+                field.hide()
+        else:
+            self.mcp.start()
+            self.ui.mcp_button.setText(_("Stop MCP"))
+            self.ui.mcp_url.setText(self.mcp.url)
+            self.ui.mcp_token.setText(self.mcp.token)
+            self.ui.mcp_url.show()
+            self.ui.mcp_token.show()
+        self.refresh()
+
+    def _client_changed(self, name):
+        self.ui.mcp_client.setText(_("MCP client: %s") % name if name else "")
+        self.refresh()
+
     def _permission_changed(self, key, checked):
         runner = self.runner
         if runner is not None:
             runner.permissions[key] = bool(checked)
+            if not checked and self.mcp and self.mcp.stream:
+                self.mcp.stream.abort()
         self.refresh()
 
     def _pause(self):
@@ -289,7 +318,9 @@ class ToolAutomation(AppTool):
         self.refresh()
 
     def _stop(self):
-        if self.runner is not None and self.runner.session:
+        if self.mcp and self.mcp.stream and self.mcp.client.session == self.runner.session:
+            self.mcp.stream.abort()
+        elif self.runner is not None and self.runner.session:
             self.runner.stop()
         self.refresh()
 
@@ -354,7 +385,8 @@ class ToolAutomation(AppTool):
         self.ui.connection_label.setText(
             _("Local panel: connected") if runner is not None else _("Local panel: no automation"))
         if runner is not None:
-            external = _("External access: enabled") if getattr(runner, 'external', False) \
+            connected = self.mcp and self.mcp.stream and self.mcp.initialized
+            external = _("External access: enabled") if connected or getattr(runner, 'external', False) \
                 else _("External access: denied")
         else:
             external = _("External access: denied")
@@ -685,6 +717,8 @@ class ToolAutomation(AppTool):
         return True
 
     def uninstall(self):
+        if self.mcp:
+            self.mcp.stop()
         self.hide_editor_panel()
         self._remove_editor_button()
         self._disconnect_runner()

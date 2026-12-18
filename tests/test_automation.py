@@ -443,7 +443,93 @@ def test_external_permissions_and_confirmation(subtests, tmp_path):
     assert destination.read_text() == 'new'
 
 
-def test_external_revocation_mid_batch(subtests):
+def test_disconnect_and_revocation(subtests):
+    import json
+    from PyQt6.QtNetwork import QTcpSocket
+    from appMCP.Server import Server
+
+    check_external_revocation_mid_batch(subtests)
+    editor, runner = panel_editor()
+    editor.gerber_obj.kind = 'gerber'
+    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])
+    server = Server(editor.app)
+    server.start()
+
+    def wait(predicate):
+        for _ in range(200):
+            if predicate():
+                return
+            QTest.qWait(10)
+        assert predicate()
+
+    def send(path, data=None, token=None):
+        socket = QTcpSocket()
+        socket.connectToHost('127.0.0.1', server.port)
+        body = json.dumps(data).encode() if data else b''
+        header = '%s %s HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nAuthorization: Bearer %s\r\n' % (
+            'POST' if data else 'GET', path, server.port, token)
+        socket.write((header + 'Content-Type: application/json\r\nContent-Length: %d\r\n\r\n' % len(body)).encode()
+                     + body)
+        wait(socket.bytesAvailable)
+        return socket, bytes(socket.readAll())
+
+    try:
+        assert b'401' in send('/sse')[1]
+        for disconnect in (False, True):
+            with subtests.test(disconnect=disconnect):
+                stream, greeting = send('/sse', token=server.token)
+                path = greeting.split(b'data: ')[1].splitlines()[0].decode()
+                assert b'401' in send(path, dict(jsonrpc='2.0', id=3, method='tools/list'))[1]
+
+                def rpc(method, params, notification=False):
+                    request = dict(jsonrpc='2.0', method=method, params=params)
+                    if not notification:
+                        request['id'] = 1
+                    assert b'202' in send(path, request, server.token)[1]
+                    if not notification:
+                        wait(stream.bytesAvailable)
+                        return json.loads(bytes(stream.readAll()).split(b'data: ')[1])['result']
+
+                rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={},
+                                       clientInfo=dict(name='test', version='1')))
+                rpc('notifications/initialized', {}, True)
+                listing = dict(name='flatcam_list_objects', arguments={})
+                if not disconnect:
+                    assert rpc('tools/call', listing)['isError']
+                runner.permissions.update(inspect=True, create=True)
+                objects = rpc('tools/call', listing)['structuredContent']['objects']
+                assert objects == [dict(name='top', kind='gerber')]
+                if disconnect:
+                    # A reconnect cannot take over the previous client's provisional work.
+                    previous = dict(scope, expected_revision=1)
+                    assert rpc('tools/call', dict(name='automation_commit', arguments=previous))['isError']
+                    assert runner.session and runner.revision == 1
+                    runner.cancel()
+                start = rpc('tools/call', dict(name='automation_begin', arguments=dict(target='top')))
+                args = example(start['structuredContent']['session'])
+                args['operations'].pop()
+                scope = {k: v for k, v in args.items() if k != 'operations'}
+                assert rpc('tools/call', dict(name='canvas_capture', arguments=scope))['isError']
+                runner.mode = 'animated'
+                runner.interval = 80
+                send(path, dict(jsonrpc='2.0', id=2, method='tools/call',
+                                params=dict(name='automation_execute_batch', arguments=args)), server.token)
+                wait(lambda: runner.revision == 1)
+                if disconnect:
+                    stream.abort()
+                else:
+                    runner.permissions['create'] = False
+                wait(lambda: not runner.running)
+                assert runner.revision == 1 and runner.session
+                stream.abort()
+                QTest.qWait(10)
+                if disconnect:
+                    runner.cancel()
+    finally:
+        server.stop()
+
+
+def check_external_revocation_mid_batch(subtests):
     editor, runner = panel_editor()
     runner.external = True
     runner.permissions['create'] = True

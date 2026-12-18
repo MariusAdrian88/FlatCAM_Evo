@@ -54,6 +54,8 @@ class Automation(QtCore.QObject):
         self.highlight = True
         self.permissions = {key: False for key in PERMISSIONS}
         self.external = False
+        self.external_session = None
+        self.ended.connect(self.release_external)
         self.grouped_undo = True
         self._session_grouped = True
         self._snapshots = []
@@ -76,6 +78,11 @@ class Automation(QtCore.QObject):
         self.fade = QtCore.QTimer(self, singleShot=True)
         self.fade.timeout.connect(self._clear)
         self.capture = CanvasCapture(self)
+
+    def release_external(self):
+        if self.external_session:
+            self.external_session = None
+            self.external = False
 
     def _history_changed(self):
         if self.session and self.editor.history.pending is not self.pending:
@@ -308,6 +315,11 @@ class Automation(QtCore.QObject):
         epoch = self.epoch
         while self.running and not self.paused and not self.capture.pending and epoch == self.epoch:
             self._tick()
+            # Keep instant rendering coalesced, but let Qt deliver transport loss
+            # and local stop/revocation between external writes.
+            if self.external_session and self.running and epoch == self.epoch:
+                self.timer.start(0)
+                return
 
     def _flush(self):
         if self._needs_plot and self.editor.history.pending is self.pending:
