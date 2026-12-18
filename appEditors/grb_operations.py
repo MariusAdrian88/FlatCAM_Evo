@@ -1,0 +1,228 @@
+"""Native Gerber operations. The caller owns the session, history and GUI thread.
+
+Pass the editor's aperture dictionary (millimetres), or GerberStorage for a
+specific target and its precision settings. Input units default to target units.
+"""
+import math
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import wraps
+from types import SimpleNamespace
+from uuid import uuid4
+
+from shapely import GEOSException, total_bounds
+from shapely.affinity import translate
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+
+from appEditors.grb_plugins.GrbCommon import DrawToolShape, numeric_aperture_codes
+from appParsers.ParseGerber import _flash_shape
+from camlib import arc, gerber_circle_steps, gerber_quad_segs
+
+
+@dataclass
+class GerberStorage:
+    apertures: dict
+    app: object
+    units: str = 'MM'
+    font: object = None
+
+
+def shape_id(shape):
+    """Keep identity on the editor wrapper, never in exported Gerber data."""
+    if not hasattr(shape, 'automation_id'):
+        shape.automation_id = uuid4().hex
+    return shape.automation_id
+
+
+def place_flash(prepared, point):
+    template, origin, from_source = prepared
+    if not from_source:
+        return {'solid': translate(template['solid'], *point), 'follow': Point(point)}
+    result = deepcopy(template)
+    # Exposure order and pin/net attributes belong to the source only.
+    result.pop('seq', None)
+    result.pop('to', None)
+    for key in ('solid', 'clear', 'follow'):
+        if key in result:
+            result[key] = translate(result[key], point[0] - origin.x, point[1] - origin.y)
+    return result
+
+
+def _number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError('Expected a finite number.')
+    return float(value)
+
+
+def _length(value, factor):
+    length = _number(value) * factor
+    if not math.isfinite(length) or length <= 0:
+        raise ValueError('Dimensions must be finite and positive.')
+    return length
+
+
+def _point(value, factor):
+    if not isinstance(value, (tuple, list)) or len(value) != 2:
+        raise ValueError('Expected an XY position.')
+    return tuple(_number(_number(v) * factor) for v in value)
+
+
+def _points(params, factor):
+    values = params['points']
+    if not isinstance(values, (tuple, list)) or len(values) < 2:
+        raise ValueError('Expected at least two points.')
+    points = [_point(value, factor) for value in values]
+    if any(a == b for a, b in zip(points, points[1:])):
+        raise ValueError('Zero length segment.')
+    return points
+
+
+def _operation(*keys):
+    def decorate(function):
+        @wraps(function)
+        def run(storage, params):
+            try:
+                if isinstance(storage, dict):
+                    storage = GerberStorage(storage, SimpleNamespace(options={}))
+                if not isinstance(params, dict) or set(params).difference(keys, {'units'}):
+                    raise ValueError('Unsupported parameters for ' + function.__name__)
+                units = {'MM': 1.0, 'IN': 25.4, 'INCH': 25.4}
+                source = str(params.get('units', storage.units)).upper()
+                if source not in units or storage.units.upper() not in units:
+                    raise ValueError('Expected mm or inch units.')
+                return function(storage, params, units[source] / units[storage.units.upper()])
+            except KeyError as exc:
+                return _error('invalid_params', 'Missing parameter: %s' % exc)
+            except (ValueError, TypeError, OverflowError, GEOSException) as exc:
+                return _error('invalid_params', str(exc))
+        return run
+    return decorate
+
+
+def _error(code, message):
+    return {'status': 'error', 'code': code, 'message': message}
+
+
+def _result(shape, deleted=False):
+    images = [shape.geo[k] for k in ('solid', 'clear') if shape.geo.get(k) is not None]
+    ids = [shape_id(shape)]
+    return {'status': 'ok', 'created': [] if deleted else ids, 'changed': [],
+            'deleted': ids if deleted else [], 'bounds': total_bounds(images).tolist(), 'warnings': []}
+
+
+def _insert(storage, aperture, record):
+    image = record.get('solid', record.get('clear'))
+    if not isinstance(image, (Polygon, MultiPolygon)) or not image.is_valid or \
+            not math.isfinite(image.area) or image.area <= 0:
+        raise ValueError('Invalid or empty geometry.')
+    tools = storage.apertures
+    # Reusing an aperture must not move this exposure before an earlier clear.
+    record['seq'] = 1 + max((s.geo['seq'] for tool in tools.values() for s in tool['geometry']
+                             if isinstance(s.geo.get('seq'), int)), default=-1)
+    shape = DrawToolShape(record)
+    result = _result(shape)
+    for tool in tools.values():
+        if not tool.get('hole') and not tool.get('ta') and all(tool.get(k) == v for k, v in aperture.items()):
+            tool['geometry'].append(shape)
+            return result
+    codes = numeric_aperture_codes(tools)
+    key = 0 if aperture['type'] == 'REG' and 0 not in codes else max([9] + codes) + 1
+    tools[key] = dict(aperture, geometry=[shape])
+    return result
+
+
+@_operation('shape', 'position', 'diameter', 'width', 'height')
+def add_pad(storage, params, factor):
+    point = _point(params['position'], factor)
+    kind = params['shape']
+    if kind == 'C' and not {'width', 'height'}.intersection(params):
+        aperture = {'type': kind, 'size': _length(params['diameter'], factor)}
+    elif kind in ('R', 'O') and 'diameter' not in params:
+        w, h = _length(params['width'], factor), _length(params['height'], factor)
+        aperture = {'type': kind, 'width': w, 'height': h, 'size': math.hypot(w, h)}
+    else:
+        raise ValueError('Expected C with diameter or R/O with width and height.')
+    prepared = ({'solid': _flash_shape(storage, aperture)}, None, False)
+    return _insert(storage, aperture, place_flash(prepared, point))
+
+
+def _stroke(storage, points, width):
+    follow = LineString(points)
+    quads = gerber_quad_segs(storage.app.options, width / 2, storage.units)
+    return _insert(storage, {'type': 'C', 'size': width},
+                   {'solid': follow.buffer(width / 2, quads), 'follow': follow})
+
+
+@_operation('points', 'width')
+def add_track(storage, params, factor):
+    return _stroke(storage, _points(params, factor), _length(params['width'], factor))
+
+
+def _region(storage, solid, params):
+    polarity = params.get('polarity', 'dark')
+    if polarity not in ('dark', 'clear'):
+        raise ValueError('Expected dark or clear polarity.')
+    follow = solid.exterior if isinstance(solid, Polygon) else solid.boundary
+    return _insert(storage, {'type': 'REG', 'size': 0.0},
+                   {'solid' if polarity == 'dark' else 'clear': solid, 'follow': follow})
+
+
+@_operation('points', 'polarity')
+def add_region(storage, params, factor):
+    points = _points(params, factor)
+    if len(points) < 4 or points[0] != points[-1]:
+        raise ValueError('Region requires a closed ring.')
+    return _region(storage, Polygon(points), params)
+
+
+@_operation('points', 'polarity')
+def add_polygon(storage, params, factor):
+    return _region(storage, Polygon(_points(params, factor)), params)
+
+
+@_operation('position', 'width', 'height', 'polarity')
+def add_rectangle(storage, params, factor):
+    x, y = _point(params['position'], factor)
+    w, h = _length(params['width'], factor), _length(params['height'], factor)
+    return _region(storage, box(x, y, x + w, y + h), params)
+
+
+@_operation('center', 'radius', 'start', 'stop', 'direction', 'width')
+def add_arc(storage, params, factor):
+    """Angles in degrees; emit a sampled circular stroke at Gerber precision."""
+    center = _point(params['center'], factor)
+    radius = _length(params['radius'], factor)
+    width = _length(params['width'], factor)
+    start, stop = _number(params['start']), _number(params['stop'])
+    direction = params['direction']
+    if direction not in ('cw', 'ccw') or not 0 < abs(stop - start) <= 360:
+        raise ValueError('Expected cw or ccw and a nonzero sweep of at most one turn.')
+    steps = gerber_circle_steps(storage.app.options, radius, storage.units)
+    points = arc(center, radius, math.radians(start % 360), math.radians(stop % 360), direction, steps)
+    return _stroke(storage, points, width)
+
+
+@_operation('position', 'text', 'font', 'size', 'style')
+def add_text(storage, params, factor):
+    """Render a named font from the caller's ParseFont catalogue; size is in points."""
+    x, y = _point(params['position'], factor)
+    if storage.font is None or not isinstance(params['text'], str) or not params['text'].strip():
+        raise ValueError('A font catalogue and non-empty text are required.')
+    solid = storage.font.font_to_geometry(params['text'], params['font'], params.get('style', 'regular'),
+                                          _length(params['size'], 1), storage.units, x, y)
+    if not isinstance(solid, (Polygon, MultiPolygon)):
+        raise ValueError('Unsupported font or text geometry.')
+    return _region(storage, solid, params)
+
+
+@_operation('id')
+def delete_shape(storage, params, factor):
+    target = params['id']
+    if isinstance(target, str) and target:
+        for tool in storage.apertures.values():
+            for index, shape in enumerate(tool['geometry']):
+                if getattr(shape, 'automation_id', None) == target:
+                    result = _result(shape, deleted=True)
+                    del tool['geometry'][index]
+                    return result
+    return _error('stale_id', 'Shape not found in this layer.')

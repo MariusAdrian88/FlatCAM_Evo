@@ -44,6 +44,7 @@ from appEditors.vertex_grips import VertexGrips
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
 from appEditors.editor_corner import corner_point, next_bend_mode, bend_mode_message
 from appEditors.grb_plugins.GrbDrawingPlugin import RegionDrawingPanel, copper_pour
+from appEditors.grb_operations import place_flash
 from appParsers.ParseGerber import Gerber, _flash_shape, _translate_shape
 
 # import inspect
@@ -233,18 +234,7 @@ def pad_flash(draw_app, point, prepared=None):
         prepared = pad_flash_template(draw_app)
         if prepared is None:
             return None
-    template, origin, from_source = prepared
-    if not from_source:
-        return {'solid': translate(template['solid'], *point), 'follow': Point(point)}
-    result = deepcopy(template)
-    # Sequence belongs to the new placement, not the source's original exposure order.
-    result.pop('seq', None)
-    # The object attributes (pin, net, ...) belong to the source flash, not to the new pad.
-    result.pop('to', None)
-    for key in ('solid', 'clear', 'follow'):
-        if key in result:
-            result[key] = translate(result[key], point[0] - origin.x, point[1] - origin.y)
-    return result
+    return place_flash(prepared, point)
 
 
 def pad_flash_template(draw_app):
@@ -2753,7 +2743,11 @@ class MoveEditorGrb(ShapeToolEditorGrb):
                 # Translation changes the geometry, not the source attributes or the place in file order.
                 moved = [DrawToolShape(dict(shape.geo, **geo_el))
                          for shape, geo_el in zip(shapes, self.translated_elements(shapes, dx, dy))]
-                if not remove_source:
+                if remove_source:
+                    for source, replacement in zip(shapes, moved):
+                        if hasattr(source, 'automation_id'):
+                            replacement.automation_id = source.automation_id
+                else:
                     # a copy is a new drawing: no place in the file order (a later clear object must not erase it)
                     for shape in moved:
                         shape.geo.pop('seq', None)
