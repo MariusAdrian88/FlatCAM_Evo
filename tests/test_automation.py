@@ -1710,6 +1710,10 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
     tool._editor_button.click()
     with subtests.test('the text button shows the panel again'):
         assert panel_in_editor() and tool.step_button.isEnabled()
+    tool.run(toggle=False)
+    with subtests.test('launch while embedded keeps the panel in the editor'):
+        assert panel_in_editor()
+        assert app.ui.notebook.currentWidget() is app.ui.properties_tab
     execute_pad(session, x=25)
     app.grb_editor.deactivate_grb_editor()
     with subtests.test('forced deactivation restores the pending baseline'):
@@ -1724,6 +1728,31 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
         assert app.ui.notebook.indexOf(app.ui.plugin_tab) >= 0
         assert app.ui.notebook.currentWidget() is app.ui.plugin_tab
         assert app.ui.plugin_scroll_area.widget() is tool
+
+    def tab_named_automation():
+        # The plugin tab is present, current, named for this plugin, and the
+        # sidebar pane is open again.
+        notebook_index = app.ui.notebook.indexOf(app.ui.plugin_tab)
+        return (notebook_index >= 0 and app.ui.notebook.tabText(notebook_index) == 'Automation'
+                and app.ui.notebook.currentWidget() is app.ui.plugin_tab
+                and app.ui.splitter.sizes()[0] > 0)
+
+    index = app.ui.notebook.indexOf(app.ui.plugin_tab)
+    if index >= 0:
+        app.ui.notebook.removeTab(index)
+    app.ui.splitter.setSizes([0, 1])
+    tool.run(toggle=False)
+    with subtests.test('detached launch names the tab Automation and opens the sidebar'):
+        assert _pump_until(tab_named_automation)
+
+    for other in ('Markers', 'Etch Compensation'):
+        index = app.ui.notebook.indexOf(app.ui.plugin_tab)
+        app.ui.notebook.setTabText(index, other)
+        app.ui.notebook.setCurrentWidget(app.ui.properties_tab)
+        app.ui.splitter.setSizes([0, 1])
+        tool.run(toggle=False)
+        with subtests.test('reuse after %s renames the tab and opens the sidebar' % other):
+            assert _pump_until(tab_named_automation)
 
 
 def test_mode_combo_uses_canonical_data(subtests):

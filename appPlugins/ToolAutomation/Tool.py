@@ -8,6 +8,7 @@ from pathlib import Path
 from PyQt6 import QtCore, QtGui, QtWidgets    # noqa
 
 from appCommon.DataPath import default_data_path
+from appGUI.GUIElements import FCButton
 from appHandlers.appHistory import history_of
 from appTool import AppTool
 from appPlugins.ToolAutomation.ToolUI import AutomationUI
@@ -928,7 +929,7 @@ class ToolAutomation(AppTool):
                 pass
         try:
             if self._editor_button is None:
-                self._editor_button = QtWidgets.QPushButton(_("Automation"))
+                self._editor_button = FCButton(_("Automation"), bold=True)
                 self._editor_button.setIcon(QtGui.QIcon(self.app.resource_location + '/automation64.png'))
                 self._editor_button.setToolTip(_("Show or hide the Automation panel"))
                 self._editor_button.clicked.connect(self._toggle_editor_panel)
@@ -1011,6 +1012,18 @@ class ToolAutomation(AppTool):
     def run(self, toggle=False):
         if getattr(self.app, 'plugin_tab_locked', False) is True:
             return
+        if self._editor_shown:
+            # The panel is embedded in the active editor: a launch from the menu
+            # must keep it there. Seating it in the plugin scroll area would
+            # reparent it out of the editor and leave _editor_shown stale.
+            try:
+                embedded = self._editor() is not None and self._custom_box() is not None
+            except (AttributeError, TypeError, RuntimeError):
+                embedded = False
+            if embedded:
+                self.show_editor_panel()
+                return
+            self._editor_shown = False    # the editor is gone: fall through to the normal launch
         # Editing can leave the plugin tab detached from the notebook; put it back so
         # the normal launch is visible again (the editor tools re-add it the same way).
         ui = getattr(self.app, 'ui', None)
@@ -1020,6 +1033,19 @@ class ToolAutomation(AppTool):
         except (AttributeError, RuntimeError):
             pass
         AppTool.run(self)
+        # Name the tab for this plugin, as Markers and Etch Compensation do after
+        # AppTool.run(); the index is dynamic because other tabs come and go.
+        # Restore a collapsed sidebar so the panel is visible again. The embedded
+        # editor panel does not come through here and keeps its Editor tab.
+        try:
+            if ui is not None and ui.plugin_scroll_area.widget() is self:
+                index = ui.notebook.indexOf(ui.plugin_tab)
+                if index >= 0:
+                    ui.notebook.setTabText(index, self.pluginName)
+                if ui.splitter.sizes()[0] == 0:
+                    ui.splitter.setSizes([1, 1])
+        except (AttributeError, TypeError, IndexError, RuntimeError):
+            pass
         self.ui_connect()
         self._connect_runner()
         self.refresh()
