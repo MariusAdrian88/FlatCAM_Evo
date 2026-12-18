@@ -131,7 +131,8 @@ def _compare(storage, params, factor, minimum):
         if rectangle is not None:
             shape_id(shape)
             shape = copy(shape)
-            shape.geo = dict(shape.geo, solid=rectangle)
+            key = 'clear' if is_clear_record(shape.geo) else 'solid'
+            shape.geo = {**shape.geo, key: rectangle}
         shapes.append(shape)
     shown = native_display_geometries(shapes, {})
     copper = {shape_id(s): g for s, g in shown.items() if not is_clear_record(s.geo)}

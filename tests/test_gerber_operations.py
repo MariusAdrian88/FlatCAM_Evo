@@ -108,6 +108,18 @@ def check_rectangle_clearance():
     ops.move_shape(tools, dict(id=b, offset=[-0.00000005, 0]))
     assert Inspector.check_clearance(tools, pair)['violations'][0]['distance'] == pytest.approx(0.39999995, abs=1e-14)
 
+    tools = {}
+    plane = ops.add_rectangle(tools, dict(position=[-2, -2], width=4, height=4))['created'][0]
+    ops.add_pad(tools, dict(shape='R', position=[0, 0], width=2, height=2))
+    window = tools[10]['geometry'][0].geo
+    window['clear'] = window.pop('solid')
+    island = ops.add_pad(tools, dict(shape='C', position=[0, 0], diameter=1.2))['created'][0]
+    pair = dict(ids=[island], against=[plane], minimum=0.4)
+    result = Inspector.check_clearance(tools, pair)
+    assert not result['violations'] and result['distance'] == pytest.approx(0.4, abs=1e-14)
+    refused = ops.resize_pad(tools, dict(id=island, diameter=1.2000001, minimum=0.4, against=[plane]))
+    assert refused['violations'][0]['distance'] == pytest.approx(0.39999995, abs=1e-14)
+
 
 def check_rotated_flash():
     from shapely.affinity import rotate
@@ -119,6 +131,10 @@ def check_rotated_flash():
     shape.geo['solid'] = rotated
     assert ops.resize_pad(tools, dict(id=pad, width=5, height=3))['status'] == 'error'
     assert shape.geo['solid'].equals(rotated) and len(tools) == 1
+
+    pad = ops.add_pad(tools, dict(shape='C', position=[2, 3], diameter=1.2))['created'][0]
+    assert ops.rotate(tools, dict(id=pad, origin=[2, 3], angle=17))['changed'] == [pad]
+    assert ops.resize_pad(tools, dict(id=pad, diameter=1.5))['changed'] == [pad]
 
 
 def test_native_edits_preserve_contacts_and_exposure_order(app, tmp_path, subtests):

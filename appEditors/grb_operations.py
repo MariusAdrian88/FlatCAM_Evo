@@ -355,16 +355,31 @@ def _matches_image(image, expected):
 
 def nominal_rectangle(storage, tool, record):
     """Undo the parser's rectangle buffer only for a verified native flash."""
+    from appEditors.appGerberEditor import drawn_geometry
+
     center = record.get('follow')
     if tool.get('type') != 'R' or tool.get('hole') or not isinstance(center, Point) or center.is_empty:
         return None
     x, y = center.x, center.y
     w, h = tool['width'] / 2, tool['height'] / 2
     nominal = box(x - w, y - h, x + w, y + h)
-    image = record.get('solid')
+    image = drawn_geometry(record)
     if _matches_image(image, nominal) or _matches_image(image, translate(_flash_shape(storage, tool), x, y)):
         return nominal
     return None
+
+
+def _matches_circle(image, center, radius):
+    """Verify a regular sampled circle without assuming a starting angle."""
+    points = list(image.exterior.coords)
+    steps = len(points) - 1
+    if steps % 4 or not image.is_valid or image.interiors:
+        return False
+    chord = 2 * radius * math.sin(math.pi / steps)
+    tolerance = 8 * math.ulp(max(abs(v) for v in image.bounds))
+    origin = center.coords[0]
+    return all(abs(math.dist(origin, a) - radius) <= tolerance and
+               abs(math.dist(a, b) - chord) <= tolerance for a, b in zip(points, points[1:]))
 
 
 def _resize(storage, params, factor, stroke):
@@ -382,11 +397,13 @@ def _resize(storage, params, factor, stroke):
             raise ValueError('Expected a non-empty native flash.')
         if kind == 'R':
             native = nominal_rectangle(storage, tool, record) is not None
+        elif kind == 'C':
+            native = _matches_circle(image, follow, tool['size'] / 2)
         else:
             # Imported flashes can use a different circle resolution from
             # the editor. An obround also has two straight sides.
             steps = len(image.exterior.coords) - 1
-            if kind == 'O' and tool['width'] != tool['height']:
+            if tool['width'] != tool['height']:
                 steps -= 2
             expected = translate(_flash_shape(storage, tool, steps), follow.x, follow.y)
             native = _matches_image(image, expected)
