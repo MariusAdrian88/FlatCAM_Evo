@@ -35,7 +35,8 @@ class Automation(QtCore.QObject):
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self._tick)
         self._draw = None
-        self._step_pending = False
+        self._pending_steps = 0
+        self._finishing = False
         self._draw_timeout = QtCore.QTimer(self, singleShot=True)
         self._draw_timeout.timeout.connect(self._frame_ready)
         self.fade = QtCore.QTimer(self, singleShot=True)
@@ -70,7 +71,8 @@ class Automation(QtCore.QObject):
             return
         self._disconnect_draw()
         # Never mutate the scene inside a draw callback.
-        if self.running and not self.timer.isActive() and (not self.paused or self._step_pending):
+        if self.running and not self.timer.isActive() and (
+                self._finishing or not self.paused or self._pending_steps):
             self.timer.start(0)
 
     def _release(self):
@@ -220,13 +222,26 @@ class Automation(QtCore.QObject):
         except OverflowError:
             return
 
+    def _finish(self):
+        self._finishing = False
+        self._pending_steps = 0
+        self.running = False
+        self.finished.emit()
+
     def _tick(self, stepping=False):
-        if self._draw is not None:
-            self._step_pending = self._step_pending or stepping
+        if not self.running:
             return
-        stepping = stepping or self._step_pending
-        self._step_pending = False
-        if not self.running or (self.paused and not stepping):
+        if stepping:
+            self._pending_steps += 1
+        if self._draw is not None:
+            return
+        if self._finishing:
+            self._finish()
+            return
+        stepping = self._pending_steps > 0
+        if stepping:
+            self._pending_steps -= 1
+        elif self.paused:
             return
         index = self._index
         epoch = self.epoch
@@ -271,7 +286,10 @@ class Automation(QtCore.QObject):
         self.results.append(result)
         self._index += 1
         done = failed or self._index == len(self.items)
-        if not done and self._batch_mode != 'instant':
+        # A finished slot can immediately submit another batch. Its first
+        # mutation must not overtake this batch's last visible frame.
+        self._finishing = done
+        if not failed and self._batch_mode != 'instant':
             self._await_frame()
         if done or stepping:
             self._flush()
@@ -279,25 +297,33 @@ class Automation(QtCore.QObject):
         if epoch != self.epoch or not self.running:
             return
         if done:
-            self.running = False
-            self.finished.emit()
+            if self._draw is None:
+                self._finish()
         elif not self.paused and self._batch_mode != 'instant':
             self.timer.start(self.interval if self._batch_mode == 'animated' else 0)
 
     def pause(self):
         self._check(self.session)
+        if self._finishing:
+            return
         self.timer.stop()
-        self._step_pending = False
+        self._pending_steps = 0
         self.paused = True
         self._clear()
         self._flush()
 
     def step(self):
-        self.pause()
+        self._check(self.session)
+        if self._finishing:
+            return
+        if not self.paused:
+            self.pause()
         self._tick(stepping=True)
 
     def resume(self):
         self._check(self.session)
+        if self._finishing:
+            return
         self.paused = False
         if self.running:
             if self._batch_mode == 'instant':
@@ -313,7 +339,8 @@ class Automation(QtCore.QObject):
     def _stop(self):
         self.timer.stop()
         self._disconnect_draw()
-        self._step_pending = False
+        self._pending_steps = 0
+        self._finishing = False
         self.epoch += 1
         self.running = False
         self._clear()

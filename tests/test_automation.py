@@ -29,7 +29,7 @@ def check_draw_frames(editor, runner, subtests):
     paint.timeout.connect(lambda: draw())
     editor.canvas.events.draw = draw
     editor.shapes.redraw.side_effect = lambda **kwargs: paint.start(20)
-    for advance in ('live', 'step and resume', 'step before first paint'):
+    for advance in ('live', 'step and resume', 'step before first paint', 'two rapid steps'):
         frames.clear()
         session = runner.begin('top')
         results = runner.execute(session, example(session))
@@ -38,16 +38,43 @@ def check_draw_frames(editor, runner, subtests):
             if advance == 'step and resume':
                 QTest.qWait(60)
             runner.step()
-            runner.resume()
+            if advance == 'two rapid steps':
+                runner.step()
+            else:
+                runner.resume()
         QTest.qWait(180)
         with subtests.test(advance):
             assert frames == [2, 3, 4]
             assert len(results) == 3
         runner.rollback(session)
         paint.stop()
+
+    frames.clear()
+    session = runner.begin('top')
+    first = example(session)
+    second = example(session)
+    first['operations'] = first['operations'][:1]
+    second['operations'] = second['operations'][1:]
+    second['expected_revision'] = 1
+
+    def continue_live():
+        runner.finished.disconnect(continue_live)
+        runner.execute(session, second)
+
+    runner.finished.connect(continue_live)
+    runner.execute(session, first)
+    QTest.qWait(180)
+    with subtests.test('finished starts another Live batch after final paint'):
+        assert frames == [2, 3, 4]
+    runner.rollback(session)
+    paint.stop()
     editor.shapes.redraw.side_effect = None
+    finished = []
+    runner.finished.connect(lambda: finished.append(runner.revision))
     session = runner.begin('top')
     stopped = runner.execute(session, example(session))
+    runner.step()
+    runner.step()
     runner.stop()
     draw()
     QTest.qWait(30)
@@ -55,10 +82,18 @@ def check_draw_frames(editor, runner, subtests):
     runner.cancel()
 
     session = runner.begin('top')
+    first['session'] = session
+    runner.execute(session, first)
+    draw()
+    runner.rollback(session)
+    QTest.qWait(30)
+    assert not finished and len(editor._rendered_geometry) == 1
+
+    session = runner.begin('top')
     results = runner.execute(session, example(session))
-    QTest.qWait(700)
+    QTest.qWait(950)
     with subtests.test('a non-painting canvas cannot strand the batch'):
-        assert len(results) == 3
+        assert len(results) == 3 and finished == [3]
     runner.cancel()
 
     runner.mode = 'instant'
