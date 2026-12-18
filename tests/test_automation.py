@@ -18,7 +18,57 @@ def example(session):
             ]}
 
 
-def test_visible_grouped_undo():
+def check_draw_frames(editor, runner, subtests):
+    from vispy.util.event import EventEmitter
+
+    # A canvas coalesces redraw requests until its next paint, not the next Qt tick.
+    frames = []
+    draw = EventEmitter(type='draw')
+    draw.connect(lambda event: frames.append(len(editor._rendered_geometry)))
+    paint = QtCore.QTimer(singleShot=True)
+    paint.timeout.connect(lambda: draw())
+    editor.canvas.events.draw = draw
+    editor.shapes.redraw.side_effect = lambda **kwargs: paint.start(20)
+    for advance in ('live', 'step and resume', 'step before first paint'):
+        frames.clear()
+        session = runner.begin('top')
+        results = runner.execute(session, example(session))
+        if advance != 'live':
+            runner.pause()
+            if advance == 'step and resume':
+                QTest.qWait(60)
+            runner.step()
+            runner.resume()
+        QTest.qWait(180)
+        with subtests.test(advance):
+            assert frames == [2, 3, 4]
+            assert len(results) == 3
+        runner.rollback(session)
+        paint.stop()
+    editor.shapes.redraw.side_effect = None
+    session = runner.begin('top')
+    stopped = runner.execute(session, example(session))
+    runner.stop()
+    draw()
+    QTest.qWait(30)
+    assert len(stopped) == 1
+    runner.cancel()
+
+    session = runner.begin('top')
+    results = runner.execute(session, example(session))
+    QTest.qWait(700)
+    with subtests.test('a non-painting canvas cannot strand the batch'):
+        assert len(results) == 3
+    runner.cancel()
+
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    assert len(runner.execute(session, example(session))) == 3
+    runner.cancel()
+    editor.canvas.events.draw = None
+
+
+def test_visible_grouped_undo(subtests):
     from appAutomation.Automation import Automation
 
     editor = make_editor()
@@ -32,6 +82,7 @@ def test_visible_grouped_undo():
     manual.geo.pop('seq')
     editor.selected = [manual]
     runner = Automation(editor)
+    check_draw_frames(editor, runner, subtests)
     runner.mode = 'animated'
     runner.interval = 10
     states = []

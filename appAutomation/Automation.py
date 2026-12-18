@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from PyQt6 import QtCore
 from shapely.geometry import Point, box
+from vispy.util.event import EventEmitter
 
 from appAutomation.Operations import OPERATIONS, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
@@ -33,17 +34,44 @@ class Automation(QtCore.QObject):
         self.overlay = None
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self._tick)
+        self._draw = None
+        self._step_pending = False
+        self._draw_timeout = QtCore.QTimer(self, singleShot=True)
+        self._draw_timeout.timeout.connect(self._frame_ready)
         self.fade = QtCore.QTimer(self, singleShot=True)
         self.fade.timeout.connect(self._clear)
 
     def _history_changed(self):
         if self.session and self.editor.history.pending is not self.pending:
-            self.timer.stop()
-            self.running = False
-            self.epoch += 1
+            self._stop()
             self.session = None
-            self._clear()
             self._release()
+
+    def _await_frame(self):
+        # A zero timer can run several times before Qt delivers a paint. Wait
+        # for VisPy's draw as well as the playback interval, in either order.
+        draw = getattr(getattr(self.editor.canvas, 'events', None), 'draw', None)
+        if isinstance(draw, EventEmitter):
+            self._draw = draw
+            draw.connect(self._frame_ready, position='last')
+            # A hidden or suspended canvas may never draw. This is a watchdog,
+            # not the playback clock; a normal frame releases the wait directly.
+            self._draw_timeout.start(250)
+            self.editor.canvas.update()
+
+    def _disconnect_draw(self):
+        self._draw_timeout.stop()
+        if self._draw is not None:
+            self._draw.disconnect(self._frame_ready)
+            self._draw = None
+
+    def _frame_ready(self, event=None):
+        if self._draw is None:
+            return
+        self._disconnect_draw()
+        # Never mutate the scene inside a draw callback.
+        if self.running and not self.timer.isActive() and (not self.paused or self._step_pending):
+            self.timer.start(0)
 
     def _release(self):
         self.storage = self.baseline = self.before = self.original = self.source = None
@@ -193,6 +221,11 @@ class Automation(QtCore.QObject):
             return
 
     def _tick(self, stepping=False):
+        if self._draw is not None:
+            self._step_pending = self._step_pending or stepping
+            return
+        stepping = stepping or self._step_pending
+        self._step_pending = False
         if not self.running or (self.paused and not stepping):
             return
         index = self._index
@@ -202,6 +235,7 @@ class Automation(QtCore.QObject):
             self._check(self.session)
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
             if self._batch_mode == 'animated' and not stepping and self._preview(name, params):
+                self._await_frame()
                 self.timer.start(self.interval)
                 return
             if name == 'add_text':
@@ -237,6 +271,8 @@ class Automation(QtCore.QObject):
         self.results.append(result)
         self._index += 1
         done = failed or self._index == len(self.items)
+        if not done and self._batch_mode != 'instant':
+            self._await_frame()
         if done or stepping:
             self._flush()
         self.completed.emit(result)
@@ -251,6 +287,7 @@ class Automation(QtCore.QObject):
     def pause(self):
         self._check(self.session)
         self.timer.stop()
+        self._step_pending = False
         self.paused = True
         self._clear()
         self._flush()
@@ -275,6 +312,8 @@ class Automation(QtCore.QObject):
 
     def _stop(self):
         self.timer.stop()
+        self._disconnect_draw()
+        self._step_pending = False
         self.epoch += 1
         self.running = False
         self._clear()
