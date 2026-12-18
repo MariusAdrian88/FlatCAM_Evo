@@ -14,6 +14,7 @@ from vispy.util.event import EventEmitter
 from appAutomation.CanvasCapture import CanvasCapture
 from appAutomation.Inspector import QUERIES, get_shapes
 from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
+from appAutomation.Recorder import Recorder, prepare, references
 from appEditors.grb_operations import GerberStorage, shape_id
 
 PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file')
@@ -48,6 +49,8 @@ class Automation(QtCore.QObject):
         self._stopping = False
         self.epoch = 0
         self.font = None
+        self.recording = None
+        self.replay_units = None
         editor.history_changed.connect(self._history_changed)
         self.mode = 'live'
         self.interval = 250
@@ -119,6 +122,9 @@ class Automation(QtCore.QObject):
             self.timer.start(0)
 
     def _release(self):
+        self.replay_units = None
+        self._review_selection = []
+        self._log = None
         self.storage = self.baseline = self.before = self.original = self.source = None
         self.items = self.results = self.aliases = None
         self._snapshots = []
@@ -135,6 +141,7 @@ class Automation(QtCore.QObject):
             raise ValueError('Expected an idle, open Gerber target.')
         if not getattr(e, 'load_ready', True):
             raise ValueError('Gerber load incomplete or failed. Wait for completion or reopen the layer.')
+        log = Recorder(GerberStorage(e.storage_dict, e.app, e.units))
         self.pending = e.history.reserve()
         if self.pending is None:
             raise RuntimeError('Gerber editor is busy.')
@@ -150,6 +157,8 @@ class Automation(QtCore.QObject):
         # Retain the original lists for prior history entries and editor tool references.
         e.storage_dict = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
+        self._log = log
+        self.replay_units = None
         self.session = uuid4().hex
         self.revision = 0
         self._session_grouped = bool(self.grouped_undo)
@@ -256,6 +265,67 @@ class Automation(QtCore.QObject):
         return dict(result, target=self.target, revision=self.revision, units=request['units'],
                     bounds_units=request['units'], **extra)
 
+    def record(self, session):
+        """Select the whole session for saving and return a snapshot through the current step."""
+        self._check(session)
+        self.recording = self._log
+        return deepcopy(self.recording.data)
+
+    def save_recording(self, path):
+        self._thread()
+        if self.recording is None:
+            raise ValueError('Select Record during a session first.')
+        self.recording.save_recording(path)
+
+    def _font(self):
+        if self.font is None:
+            from appParsers.ParseFont import ParseFont
+            self.font = ParseFont(self.editor.app)
+            self.font.get_fonts_by_types()
+        return self.font
+
+    def replay(self, recording, target):
+        self._thread()
+        if self.session or self.external or self.editor.in_action or self.mode not in ('instant', 'live', 'animated'):
+            raise ValueError('Replay requires an idle local editor.')
+        items, units, checkpoints = prepare(recording, self.editor,
+                                            lambda name: self.permitted(OPERATION_PERMISSION[name]), self._font)
+        self.begin(target)
+        self.policy = {'checkpoints': checkpoints}
+        self._review_selection = [list(self.editor.selected)]
+        return self._start(items, units[0], units)
+
+    def step_back(self):
+        self._check(self.session)
+        if self.replay_units is None or not self._snapshots or self.external:
+            raise ValueError('No previous replay step.')
+        self._stop()
+        self._snapshots.pop()
+        self._review_selection.pop()
+        tools, geos = self._snapshots[-1] if self._snapshots else (self.baseline, self.original)
+        self.storage.apertures.clear()
+        for key, tool in tools.items():
+            self.storage.apertures[key] = dict(tool, geometry=list(tool['geometry']))
+        for shape, geo in geos.items():
+            shape.geo = geo
+        self.editor.selected = list(self._review_selection[-1])
+        self._index = len(self._snapshots)
+        self.revision += 1
+        del self.results[self._index:]
+        del self.completed_log[self._index:]
+        self._log.truncate(self._index)
+        self.aliases = references(self.baseline)
+        for i, result in enumerate(self.results):
+            if result['created']:
+                self.aliases[self.items[i]['as']] = result['created'][0]
+        self.frame = 0
+        self.capture.changes = None
+        self.latest_capture = None
+        self.inspection_bounds = None
+        self.clear_outline()
+        self.running = self.paused = True
+        self.editor.plot_all()
+
     def execute(self, session, request):
         self._check(session)
         if self.running or self.capture.pending:
@@ -299,11 +369,17 @@ class Automation(QtCore.QObject):
             except (ValueError, OverflowError) as exc:
                 return [self._error(0, 'invalid_request', str(exc))]
             self.policy['bounds'] = converted
+        if self.replay_units is not None and self._session_grouped:
+            self._snapshots.clear()
+        return self._start(deepcopy(request['operations']), request['units'])
+
+    def _start(self, items, units, replay_units=None):
         self.capture.changes = None
         self.epoch += 1
-        self.items = deepcopy(request['operations'])
-        self.units = request['units']
-        self.aliases = {}
+        self.items = items
+        self.units = units
+        self.replay_units = replay_units
+        self.aliases = references(self.baseline) if replay_units else {}
         self.results = results = []
         self._index = 0
         self._batch_mode = self.mode
@@ -475,6 +551,8 @@ class Automation(QtCore.QObject):
         name = None
         try:
             self._check(self.session)
+            if self.replay_units is not None:
+                self.units = self.replay_units[index]
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
             if not self.permitted(OPERATION_PERMISSION.get(name)):
                 # Permissions can be revoked while an animated batch is queued:
@@ -487,11 +565,7 @@ class Automation(QtCore.QObject):
                     self.timer.start(self.interval)
                     return
                 if name == 'add_text':
-                    if self.font is None:
-                        from appParsers.ParseFont import ParseFont
-                        self.font = ParseFont(self.editor.app)
-                        self.font.get_fonts_by_types()
-                    self.storage.font = self.font
+                    self.storage.font = self._font()
                 result = OPERATIONS[name](self.storage, params)
         except ValueError as exc:
             result = dict(status='error', code='invalid_operation', message=str(exc))
@@ -510,7 +584,12 @@ class Automation(QtCore.QObject):
                 self.aliases[alias] = result['created'][0]
             if result['deleted']:
                 self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
-            if not self._session_grouped:
+            checkpoint = index in self.policy.get('checkpoints', ()) or (
+                index == len(self.items) - 1 and self.policy.get('batch_end'))
+            self._log.append(name, params, result, checkpoint)
+            if self.replay_units is not None:
+                self._review_selection.append(list(self.editor.selected))
+            if not self._session_grouped or self.replay_units is not None:
                 tools = {key: dict(tool, geometry=list(tool['geometry']))
                          for key, tool in self.storage.apertures.items()}
                 geos = {shape: shape.geo for shape in shapes(self.storage.apertures)}

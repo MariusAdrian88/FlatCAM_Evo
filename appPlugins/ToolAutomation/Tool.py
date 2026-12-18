@@ -110,7 +110,7 @@ class ToolAutomation(AppTool):
     def _guarded(self, call):
         try:
             call()
-        except (ValueError, RuntimeError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:
             self._set_error(str(exc))
 
     def _set_error(self, text):
@@ -137,12 +137,17 @@ class ToolAutomation(AppTool):
                 lambda checked, name=key: self._permission_changed(name, checked))
         self.ui.delete_button.clicked.connect(self._delete_clicked)
         self.ui.save_button.clicked.connect(self._save_clicked)
+        self.ui.recording_button.clicked.connect(lambda: self._guarded(self._record))
+        self.ui.save_recording_button.clicked.connect(lambda: self._guarded(self._save_recording))
+        self.ui.replay_button.clicked.connect(lambda: self._guarded(self._load_recording))
+        self.ui.back_button.clicked.connect(lambda: self._guarded(self._back))
         self._ui_connected = True
 
     def ui_disconnect(self):
         if not self._ui_connected:
             return
         for widget in (self.ui.pause_button, self.ui.resume_button, self.ui.step_button, self.ui.stop_button,
+                       self.ui.recording_button, self.ui.save_recording_button, self.ui.replay_button, self.ui.back_button,
                        self.ui.accept_button, self.ui.rollback_button, self.ui.delete_button, self.ui.save_button):
             try:
                 widget.clicked.disconnect()
@@ -302,6 +307,34 @@ class ToolAutomation(AppTool):
                 self.mcp.stream.abort()
         self.refresh()
 
+    def _record(self):
+        self.runner.record(self.runner.session)
+        self.refresh()
+
+    def _save_recording(self):
+        path, _filter = QtWidgets.QFileDialog.getSaveFileName(self, _("Save recording"), "", "JSON (*.json)")
+        if path:
+            self.runner.save_recording(path)
+
+    def _load_recording(self):
+        runner = self.runner
+        obj = runner.editor.gerber_obj
+        if obj is None:
+            raise ValueError(_("Open a Gerber layer in the editor first."))
+        path, _filter = QtWidgets.QFileDialog.getOpenFileName(self, _("Replay"), "", "JSON (*.json)")
+        if path:
+            if runner is not self.runner or obj is not runner.editor.gerber_obj:
+                raise ValueError(_("The editor target changed."))
+            runner.replay(path, obj.obj_options['name'])
+            self.refresh()
+
+    def _back(self):
+        self.runner.step_back()
+        self._clear_session_ui()
+        self._replay_count = 0
+        self._replay(self.runner)
+        self.refresh()
+
     def _pause(self):
         if self.runner is not None and self.runner.session:
             self.runner.pause()
@@ -396,6 +429,11 @@ class ToolAutomation(AppTool):
                        self.ui.stop_button, self.ui.accept_button, self.ui.rollback_button):
             button.setEnabled(active)
         self.ui.grouped_cb.setEnabled(not active)
+        self.ui.recording_button.setEnabled(active)
+        self.ui.save_recording_button.setEnabled(getattr(runner, 'recording', None) is not None)
+        self.ui.replay_button.setEnabled(runner is not None and not active)
+        self.ui.back_button.setEnabled(active and getattr(runner, 'replay_units', None) is not None
+                                       and bool(runner.results))
         if runner is not None:
             with QtCore.QSignalBlocker(self.ui.mode_combo):
                 found = self.ui.mode_combo.findData(str(getattr(runner, 'mode', 'live')))

@@ -337,6 +337,76 @@ def test_panel_session_controls(subtests):
     runner.clear_outline()
 
 
+def test_replay_baseline(tmp_path, monkeypatch):
+    import json
+    from PyQt6 import QtWidgets
+    from appPlugins.ToolAutomation.Tool import ToolAutomation
+
+    editor, runner = panel_editor()
+    runner.mode = 'instant'
+    tool = ToolAutomation(editor.app)
+    tool.run(toggle=False)
+    path = tmp_path / 'macro.json'
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getSaveFileName', lambda *args: (str(path), ''))
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+    session = runner.begin('top')
+    tool.ui.recording_button.click()
+    monkeypatch.setattr(runner.capture, 'checkpoint', lambda policy: {'png': b'image-payload'})
+    first = runner.execute(session, dict(example(session), token='private', capture={'batch_end': True}))
+    identity = first[0]['created'][0]
+    runner.execute(session, dict(example(session), expected_revision=3, units='in', operations=[
+        {'op': 'move_shape', 'params': {'id': first[1]['created'][0], 'offset': [1, 0]}},
+        {'op': 'delete_shape', 'params': {'id': identity}}]))
+    assert runner.revision == 5
+    expected = [s.geo['solid'].wkb for s in editor._rendered_geometry]
+    tool.ui.save_recording_button.click()
+    text = path.read_text(encoding='utf-8')
+    assert identity not in text and 'private' not in text and 'image-payload' not in text
+    macro = json.loads(text)
+    assert macro['checkpoints'] == [2]
+    runner.commit(session)
+    with pytest.raises(ValueError, match='baseline'):
+        runner.replay(macro, 'top')
+    editor.undo()
+    assert not editor.storage_dict
+    runner.external = True
+    with pytest.raises(ValueError):
+        runner.replay(macro, 'top')
+    runner.external = False
+    for bad in (dict(macro, version=2),
+                dict(macro, operations=macro['operations'] + [dict(macro['operations'][0], op='exec')]),
+                dict(macro, operations=macro['operations'] + [
+                    dict(op='move_shape', units='mm', params={'id': 'new1', 'offset': [0]})])):
+        with pytest.raises(ValueError):
+            runner.replay(bad, 'top')
+        assert not runner.session and not editor.storage_dict
+    tool.ui.replay_button.click()
+    assert [s.geo['solid'].wkb for s in editor._rendered_geometry] == expected
+    tool.ui.back_button.click()
+    assert len(editor._rendered_geometry) == 3
+    tool.step_button.click()
+    assert [s.geo['solid'].wkb for s in editor._rendered_geometry] == expected
+    runner.commit(runner.session)
+    editor.undo()
+    assert not editor.storage_dict
+
+    # A separately built equivalent input layer has different runtime IDs.
+    editor.redo()
+    session = runner.begin('top')
+    existing = ops.shape_id(next(iter(editor._rendered_geometry)))
+    runner.execute(session, dict(example(session), operations=[{'op': 'delete_shape', 'params': {'id': existing}}]))
+    deletion = runner.record(session)
+    runner.rollback(session)
+    editor.undo()
+    runner.replay(macro, 'top')
+    runner.commit(runner.session)
+    assert existing != ops.shape_id(next(iter(editor._rendered_geometry)))
+    runner.replay(deletion, 'top')
+    assert len(editor._rendered_geometry) == 1
+    runner.rollback(runner.session)
+    assert [s.geo['solid'].wkb for s in editor._rendered_geometry] == expected
+
+
 def test_grouped_and_per_operation_undo(subtests):
     editor, runner = panel_editor()
     assert runner.grouped_undo is True

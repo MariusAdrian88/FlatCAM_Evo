@@ -136,9 +136,12 @@ class AutomationUI:
         self.server_button.setEnabled(False)
         self.server_button.setToolTip(_("The external MCP server arrives in Phase 6."))
         self.tools_box.addWidget(self.server_button)
-        self.recording_button = QtWidgets.QPushButton(_("Recording (Phase 7)"))
-        self.recording_button.setEnabled(False)
-        self.recording_button.setToolTip(_("Recording and replay arrive in Phase 7."))
-        self.tools_box.addWidget(self.recording_button)
+        self.recording_button = QtWidgets.QPushButton(_("Record"))
+        self.recording_button.setToolTip(_("Record this entire session, including completed operations."))
+        self.save_recording_button = QtWidgets.QPushButton(_("Save recording"))
+        self.replay_button = QtWidgets.QPushButton(_("Replay"))
+        self.back_button = QtWidgets.QPushButton(_("Step back"))
+        for button in (self.recording_button, self.save_recording_button, self.replay_button, self.back_button):
+            self.tools_box.addWidget(button)
 
         self.tools_box.addStretch()
