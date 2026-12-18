@@ -51,11 +51,21 @@ class CanvasCapture:
         if not image.save(buffer, 'PNG'):
             raise ValueError('PNG encoding failed.')
         w, h = image.width(), image.height()
-        return dict(status='ok', png=bytes(buffer.data()), target=self.runner.target,
-                    revision=self.runner.revision, units=self.runner.storage.units,
-                    bounds=bounds, bounds_units=self.runner.storage.units,
-                    width=w, height=h, layers=layers,
-                    dx=(bounds[2] - bounds[0]) / w, dy=(bounds[3] - bounds[1]) / h)
+        result = dict(status='ok', png=bytes(buffer.data()), target=self.runner.target,
+                      revision=self.runner.revision, units=self.runner.storage.units,
+                      bounds=bounds, bounds_units=self.runner.storage.units,
+                      width=w, height=h, layers=layers,
+                      dx=(bounds[2] - bounds[0]) / w, dy=(bounds[3] - bounds[1]) / h)
+        # Only the latest preview is retained on the runner; every capture notifies
+        # listeners (panel preview/outline) whether it came from a batch or directly.
+        try:
+            self.runner.latest_capture = result
+        except AttributeError:
+            pass
+        signal = getattr(self.runner, 'captured', None)
+        if signal is not None:
+            signal.emit(result)
+        return result
 
     def _objects(self):
         return {obj.obj_options['name']: obj for obj in self.runner.editor.app.collection.get_list()

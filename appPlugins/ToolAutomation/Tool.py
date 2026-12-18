@@ -29,7 +29,8 @@ class ToolAutomation(AppTool):
         self.ui = AutomationUI(layout=self.layout, app=self.app)
         self.pluginName = self.ui.pluginName
         self.activity = []
-        self._seen_results = []
+        self._replay_key = None
+        self._replay_count = 0
         self._last_bounds = None
         self._error_text = ""
         self._ui_connected = False
@@ -168,29 +169,56 @@ class ToolAutomation(AppTool):
         self._disconnect_runner()
         runner.completed.connect(self._on_completed)
         runner.finished.connect(self.refresh)
-        for signal in (getattr(runner, 'started', None), getattr(runner, 'ended', None)):
-            if signal is not None:
-                signal.connect(self.refresh)
+        captured = getattr(runner, 'captured', None)
+        if captured is not None:
+            captured.connect(self.show_capture)
+        started = getattr(runner, 'started', None)
+        if started is not None:
+            started.connect(self._session_started)
+        ended = getattr(runner, 'ended', None)
+        if ended is not None:
+            ended.connect(self.refresh)
         self._runner_connected = runner
-        # Replay every result completed while the panel was closed — across batches
-        # (completed_log survives the per-batch results list) — through the same
-        # handling as live results: activity, errors, bounds and capture preview.
-        log = getattr(runner, 'completed_log', None) or getattr(runner, 'results', None) or []
-        for result in list(log):
-            if any(result is seen for seen in self._seen_results):
-                continue
-            self._seen_results.append(result)
-            self._handle_result(result, getattr(runner, 'items', None))
+        self._replay(runner)
         self.refresh()
+
+    def _session_started(self, session_id):
+        if session_id != self._replay_key:
+            self._replay_key = session_id
+            self._replay_count = 0
+        self.refresh()
+
+    def _replay(self, runner):
+        # Linear reconnect: replay only entries after the count already handled for
+        # this session, through the same handling as live results (activity, errors,
+        # bounds), then restore the latest capture preview. The log is lightweight
+        # (no PNGs); the preview comes from runner.latest_capture.
+        session_id = getattr(runner, 'session', None)
+        if session_id is not None and session_id != self._replay_key:
+            self._replay_key = session_id
+            self._replay_count = 0
+        log = getattr(runner, 'completed_log', None) or []
+        for result in list(log)[self._replay_count:]:
+            self._handle_result(result, getattr(runner, 'items', None))
+            self._replay_count += 1
+        latest = getattr(runner, 'latest_capture', None)
+        if latest is not None:
+            self.show_capture(latest)
 
     def _disconnect_runner(self):
         runner, self._runner_connected = self._runner_connected, None
         if runner is None:
             return
         pairs = [(runner.completed, self._on_completed), (runner.finished, self.refresh)]
-        for signal in (getattr(runner, 'started', None), getattr(runner, 'ended', None)):
-            if signal is not None:
-                pairs.append((signal, self.refresh))
+        captured = getattr(runner, 'captured', None)
+        if captured is not None:
+            pairs.append((captured, self.show_capture))
+        started = getattr(runner, 'started', None)
+        if started is not None:
+            pairs.append((started, self._session_started))
+        ended = getattr(runner, 'ended', None)
+        if ended is not None:
+            pairs.append((ended, self.refresh))
         for signal, slot in pairs:
             try:
                 signal.disconnect(slot)
@@ -287,8 +315,8 @@ class ToolAutomation(AppTool):
                                        result.get('revision'))
 
     def _on_completed(self, result):
-        self._seen_results.append(result)
         self._handle_result(result)
+        self._replay_count += 1
         self.refresh()
 
     def _handle_result(self, result, items=None):
@@ -441,6 +469,11 @@ class ToolAutomation(AppTool):
         if self._fetch_object(name) is not obj:
             self._set_error(_("Object changed while confirming deletion: %s") % name)
             return False
+        # The low-level delete refuses while a script pumps events: guard BEFORE the
+        # history step so a refusal never leaves a phantom undo entry.
+        if getattr(self.app, '_script_event_pump', False) is True:
+            self._set_error(_("Stop the running script before deleting objects."))
+            return False
         ops = getattr(self.app, 'object_ops', None)
         sender_job = getattr(ops, 'sender_job_uses', None) if ops is not None else None
         if callable(sender_job):
@@ -453,17 +486,24 @@ class ToolAutomation(AppTool):
                 return False
         # The normal project-history path (AppObjectOps.on_delete): record, then delete
         # the exact confirmed object only — the current selection is never touched.
+        # App.delete_objects_now discards the result, so call the ops deleter when
+        # present and propagate its 'fail' instead of reporting success.
         history_of(self.app).record_delete("%s: %s" % (_("Delete"), name), [obj])
-        return self.app.delete_objects_now([obj]) != 'fail'
+        deleter = getattr(ops, 'delete_objects_now', None) if ops is not None else None
+        if not callable(deleter):
+            deleter = self.app.delete_objects_now
+        return deleter([obj]) != 'fail'
 
     def _export_file(self, path, obj=None, name=None):
+        # The real disk path (local_use=None): regenerates the source and writes the
+        # file. local_use would only return the text and write nothing (appIO).
         handler = getattr(self.app, 'f_handlers', None)
-        if handler is None or obj is None:
+        if handler is None or obj is None or getattr(obj, 'kind', None) != 'gerber':
             return False
         name = name or obj.obj_options.get('name')
         if not name:
             return False
-        return handler.export_gerber(name, path, local_use=obj, use_thread=False) != 'fail'
+        return handler.export_gerber(name, path, use_thread=False) != 'fail'
 
     def save_file(self, path, confirm=None, write=None, name=None):
         runner = self.runner
@@ -483,6 +523,12 @@ class ToolAutomation(AppTool):
         obj = self._fetch_object(selected)
         if obj is None:
             self._set_error(_("Object not found: %s") % selected)
+            return False
+        if getattr(obj, 'kind', None) != 'gerber':
+            self._set_error(_("Only Gerber objects can be saved as Gerber files: %s") % selected)
+            return False
+        if getattr(obj, 'kind', None) != 'gerber':
+            self._set_error(_("Only Gerber objects can be saved as Gerber files: %s") % selected)
             return False
         if confirm is None:
             confirm = self._confirm_dialog

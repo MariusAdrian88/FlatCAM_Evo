@@ -378,11 +378,7 @@ def test_grouped_and_per_operation_undo(subtests):
         assert not editor.storage_dict and len(editor.history.undo_stack) == steps
 
 
-def test_external_permissions_and_confirmation(subtests, tmp_path, monkeypatch):
-    from importlib import import_module
-    from unittest.mock import Mock
-
-    tool_module = import_module('appPlugins.ToolAutomation.Tool')
+def test_external_permissions_and_confirmation(subtests, tmp_path):
     from appPlugins.ToolAutomation.Tool import ToolAutomation
 
     editor, runner = panel_editor()
@@ -414,25 +410,16 @@ def test_external_permissions_and_confirmation(subtests, tmp_path, monkeypatch):
     tool.remove_shape_cb.setChecked(True)
     assert runner.execute(session, removal)[0]['status'] == 'ok'
     runner.rollback(session)
-    # Object deletion and file saving always need local confirmation, even when permitted.
-    # Deletion uses the normal project-history path (record_delete before delete_objects_now).
+    # Refused confirmations change nothing (successful delete/disk paths: disposable project test).
     editor.app.call_source = 'app'
-    events = []
-    recorder = SimpleNamespace(record_delete=Mock(side_effect=lambda *a: events.append('record')))
-    monkeypatch.setattr(tool_module, 'history_of', lambda app: recorder, raising=False)
-    target_obj = SimpleNamespace(obj_options={'name': 'victim'})
+    target_obj = SimpleNamespace(obj_options={'name': 'victim'}, kind='gerber')
     editor.app.collection = SimpleNamespace(get_by_name=lambda name: target_obj)
-    editor.app.delete_objects_now = Mock(side_effect=lambda objs: events.append('delete'))
+    deleted = []
+    editor.app.delete_objects_now = lambda objs: deleted.append(objs)
     messages = []
     runner.permissions['delete_object'] = True
     assert tool.delete_object('victim', confirm=lambda text: messages.append(text) or False) is False
-    editor.app.delete_objects_now.assert_not_called()
-    assert messages and 'victim' in messages[0]
-    assert tool.delete_object('victim', confirm=lambda text: True) is True
-    editor.app.delete_objects_now.assert_called_once_with([target_obj])
-    assert events == ['record', 'delete']
-    assert recorder.record_delete.call_args.args[1] == [target_obj]
-    assert 'victim' in recorder.record_delete.call_args.args[0]
+    assert not deleted and messages and 'victim' in messages[0]
     runner.permissions['delete_object'] = False
     called = []
     assert tool.delete_object('victim', confirm=lambda text: called.append(text) or True) is False
@@ -490,22 +477,17 @@ def test_external_revocation_mid_batch(subtests):
     runner.rollback(session)
 
 
-def test_delete_and_save_revalidate_after_confirmation(subtests, tmp_path, monkeypatch):
-    from importlib import import_module
-    from unittest.mock import Mock
-
-    tool_module = import_module('appPlugins.ToolAutomation.Tool')
+def test_delete_save_refusals_and_revalidation(subtests, tmp_path):
     from appPlugins.ToolAutomation.Tool import ToolAutomation
 
     editor, runner = panel_editor()
     tool = ToolAutomation(editor.app)
-    events = []
-    recorder = SimpleNamespace(record_delete=Mock(side_effect=lambda *a: events.append('record')))
-    monkeypatch.setattr(tool_module, 'history_of', lambda app: recorder, raising=False)
-    state = {'obj': SimpleNamespace(obj_options={'name': 'victim'})}
+    deleted = []
+    state = {'obj': SimpleNamespace(obj_options={'name': 'victim'}, kind='gerber')}
     editor.app.collection = SimpleNamespace(get_by_name=lambda name: state['obj'])
-    editor.app.delete_objects_now = Mock(side_effect=lambda objs: events.append('delete'))
-    editor.app.object_ops = SimpleNamespace(sender_job_uses=lambda objs: False)
+    editor.app.delete_objects_now = lambda objs: deleted.append(objs)
+    editor.app.object_ops = SimpleNamespace(sender_job_uses=lambda objs: False,
+                                            delete_objects_now=lambda objs: deleted.append(objs))
     tool.ui.object_combo.addItem('top')
     runner.permissions['delete_object'] = True
     runner.permissions['save_file'] = True
@@ -525,13 +507,13 @@ def test_delete_and_save_revalidate_after_confirmation(subtests, tmp_path, monke
     confirm, calls = confirm_spy()
     with subtests.test('deletion is rejected while editing'):
         assert tool.delete_object('victim', confirm=confirm) is False
-        assert not calls and not events
+        assert not calls and not deleted
     session = runner.begin('top')
     editor.app.call_source = 'app'
     confirm, calls = confirm_spy()
     with subtests.test('deletion is rejected during a pending session'):
         assert tool.delete_object('victim', confirm=confirm) is False
-        assert not calls and not events
+        assert not calls and not deleted
     runner.rollback(session)
     editor.app.call_source = 'app'
 
@@ -540,17 +522,17 @@ def test_delete_and_save_revalidate_after_confirmation(subtests, tmp_path, monke
 
     confirm, _calls = confirm_spy(side=revoke_delete)
     with subtests.test('deletion rechecks the permission after confirmation'):
-        assert tool.delete_object('victim', confirm=confirm) is False and not events
+        assert tool.delete_object('victim', confirm=confirm) is False and not deleted
     runner.permissions['delete_object'] = True
     confirm, _calls = confirm_spy(side=lambda: setattr(editor.app, 'call_source', 'grb_editor'))
     with subtests.test('deletion rechecks editing after confirmation'):
-        assert tool.delete_object('victim', confirm=confirm) is False and not events
+        assert tool.delete_object('victim', confirm=confirm) is False and not deleted
     editor.app.call_source = 'app'
     confirm, _calls = confirm_spy(
-        side=lambda: state.__setitem__('obj', SimpleNamespace(obj_options={'name': 'victim'})))
+        side=lambda: state.__setitem__('obj', SimpleNamespace(obj_options={'name': 'victim'}, kind='gerber')))
     with subtests.test('deletion rechecks the exact object after confirmation'):
-        assert tool.delete_object('victim', confirm=confirm) is False and not events
-    state['obj'] = SimpleNamespace(obj_options={'name': 'victim'})
+        assert tool.delete_object('victim', confirm=confirm) is False and not deleted
+    state['obj'] = SimpleNamespace(obj_options={'name': 'victim'}, kind='gerber')
 
     writes = []
     editor.app.call_source = 'grb_editor'
@@ -561,11 +543,6 @@ def test_delete_and_save_revalidate_after_confirmation(subtests, tmp_path, monke
                               write=lambda p: writes.append(p)) is False
         assert not calls and not writes
     runner.rollback(session)
-    confirm, calls = confirm_spy()
-    with subtests.test('save is rejected while editing'):
-        assert tool.save_file(str(tmp_path / 'a.gbr'), confirm=confirm,
-                              write=lambda p: writes.append(p)) is False
-        assert not calls and not writes
     editor.app.call_source = 'app'
 
     def revoke_save():
@@ -578,26 +555,20 @@ def test_delete_and_save_revalidate_after_confirmation(subtests, tmp_path, monke
     runner.permissions['save_file'] = True
     exact = state['obj']
     confirm, _calls = confirm_spy(
-        side=lambda: state.__setitem__('obj', SimpleNamespace(obj_options={'name': 'top'})))
+        side=lambda: state.__setitem__('obj', SimpleNamespace(obj_options={'name': 'top'}, kind='gerber')))
     with subtests.test('save rechecks the exact source after confirmation'):
         assert tool.save_file(str(tmp_path / 'a.gbr'), confirm=confirm,
                               write=lambda p: writes.append(p)) is False and not writes
     state['obj'] = exact
-    editor.app.f_handlers = SimpleNamespace(export_gerber=Mock(return_value='ok'))
-    destination = str(tmp_path / 'exact.gbr')
-    with subtests.test('save exports the exact revalidated object'):
-        assert tool.save_file(destination, confirm=lambda text: True) is True
-        args, kwargs = editor.app.f_handlers.export_gerber.call_args
-        assert args[0] == 'top' and args[1] == destination
-        assert kwargs.get('local_use') is exact and kwargs.get('use_thread') is False
 
 
-def test_panel_lifecycle_activity_and_session_start(subtests):
+def test_panel_lifecycle_and_replay(subtests):
     from appPlugins.ToolAutomation.Tool import ToolAutomation
 
     editor, runner = panel_editor()
     tool = ToolAutomation(editor.app)
     tool.run(toggle=False)
+    tool.outline_cb.setChecked(True)
     with subtests.test('idle panel controls start disabled'):
         assert not tool.step_button.isEnabled()
     session = runner.begin('top')
@@ -618,6 +589,32 @@ def test_panel_lifecycle_activity_and_session_start(subtests):
     tool.run(toggle=False)
     with subtests.test('reopen replays the intervening activity'):
         assert len(tool.activity) == 3 and tool.ui.progress_bar.value() == 3
+    # A second batch (with a capture) and a third (with an error) run while closed:
+    # reopening must reconcile activity, bounds, outline, preview and error.
+    tool.on_panel_replaced()
+    runner.mode = 'instant'
+    captured = runner.execute(session, {'session': session, 'target': 'top', 'expected_revision': 3,
+                                        'units': 'mm', 'capture': {'batch_end': True, 'bounds': (28, 13, 32, 17)},
+                                        'operations': [{'op': 'add_pad', 'params': {
+                                            'shape': 'C', 'position': [30, 15], 'diameter': 1.6}}]})
+    assert captured[0]['status'] == 'ok'
+    assert len(tool.activity) == 3
+    tool.run(toggle=False)
+    with subtests.test('reopen replays activity, bounds and capture from both batches'):
+        assert len(tool.activity) == 4
+        assert tool._last_bounds == (28, 13, 32, 17)
+        assert runner.outline_bounds == (28.0, 13.0, 32.0, 17.0)
+        assert tool.ui.capture_label.pixmap() is not None
+    tool.on_panel_replaced()
+    bad = runner.execute(session, {'session': session, 'target': 'top', 'expected_revision': 4,
+                                   'units': 'mm',
+                                   'operations': [{'op': 'add_pad', 'params': {
+                                       'shape': 'C', 'position': [35, 15], 'diameter': -1}}]})
+    assert bad[0]['status'] == 'error'
+    tool.run(toggle=False)
+    with subtests.test('reopen surfaces the intervening error'):
+        assert len(tool.activity) == 5
+        assert tool._error_text == bad[0]['message']
     runner.rollback(session)
     with subtests.test('session end disables the controls again'):
         assert not tool.step_button.isEnabled()
@@ -694,8 +691,8 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
         assert app.ui.notebook.currentWidget() is app.ui.properties_tab
     box = app.grb_editor.ui.custom_box
 
-    def box_widgets():
-        return [box.itemAt(i).widget() for i in range(box.count()) if box.itemAt(i).widget() is not None]
+    def panel_in_editor():
+        return app.grb_editor.ui.grb_edit_widget.isAncestorOf(tool)
 
     def stored():
         return sum(len(t['geometry']) for t in app.grb_editor.storage_dict.values())
@@ -708,14 +705,15 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
                                                     'shape': 'C', 'position': [x, 15], 'diameter': 1.6}}]})
 
     with subtests.test('the editor widget carries the Automation text button'):
-        assert tool._editor_button is not None and tool._editor_button in box_widgets()
+        assert tool._editor_button is not None
+        assert app.grb_editor.ui.grb_edit_widget.isAncestorOf(tool._editor_button)
         assert tool._editor_button.text()
     # Even with a measurement tool owning call_source, the open editor is detected.
     app.call_source = 'measurement'
     tool._editor_button.click()
     app.call_source = 'grb_editor'
     with subtests.test('the panel shows inside the persistent editor widget'):
-        assert box.indexOf(tool) >= 0
+        assert panel_in_editor()
         assert app.ui.notebook.currentWidget() is app.ui.properties_tab
         assert app.ui.properties_scroll_area.widget() is app.grb_editor.ui.grb_edit_widget
         assert not app.ui.menu_plugins.isEnabled()
@@ -733,19 +731,19 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
     with subtests.test('the editor panel observes session activity'):
         assert results[0]['status'] == 'ok' and tool.activity
         # The editor refresh after the operation reseats its widget; the panel rides along.
-        assert box.indexOf(tool) >= 0
+        assert panel_in_editor()
     tool.accept_button.click()
     with subtests.test('accept commits deterministically while the panel stays open'):
         assert app.automation.session is None
         assert stored() == 1
-        assert box.indexOf(tool) >= 0
+        assert panel_in_editor()
     app.grb_editor.undo()
     assert stored() == 0
     session = app.automation.begin('top')
     execute_pad(session, x=20)
     tool.rollback_button.click()
     with subtests.test('rollback restores the baseline while the panel stays open'):
-        assert app.automation.session is None and stored() == 0 and box.indexOf(tool) >= 0
+        assert app.automation.session is None and stored() == 0 and panel_in_editor()
     session = app.automation.begin('top')
     with subtests.test('normal editor exit blocks while a session is pending'):
         assert app.on_editing_finished() == 'fail'
@@ -755,17 +753,17 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
     session = app.automation.begin('top')
     tool.hide_editor_panel()
     with subtests.test('hiding the panel preserves the pending session'):
-        assert box.indexOf(tool) == -1 and app.automation.session == session
-        assert tool._editor_button in box_widgets()
+        assert not panel_in_editor() and app.automation.session == session
+        assert app.grb_editor.ui.grb_edit_widget.isAncestorOf(tool._editor_button)
     tool._editor_button.click()
     with subtests.test('the text button shows the panel again'):
-        assert box.indexOf(tool) >= 0 and tool.step_button.isEnabled()
+        assert panel_in_editor() and tool.step_button.isEnabled()
     execute_pad(session, x=25)
     app.grb_editor.deactivate_grb_editor()
     with subtests.test('forced deactivation restores the pending baseline'):
         assert app.automation.session is None
         assert stored() == 0
-        assert box.indexOf(tool) == -1 and not tool._editor_shown
+        assert not panel_in_editor() and not tool._editor_shown
     index = app.ui.notebook.indexOf(app.ui.plugin_tab)
     if index >= 0:
         app.ui.notebook.removeTab(index)
@@ -834,19 +832,22 @@ def test_query_outline_reflects_inspected_area(subtests):
 
 
 def test_save_uses_selected_committed_object(subtests, tmp_path):
-    from unittest.mock import Mock
-
     from appPlugins.ToolAutomation.Tool import ToolAutomation
 
     editor, runner = panel_editor()
     tool = ToolAutomation(editor.app)
     runner.permissions['save_file'] = True
     editor.app.call_source = 'app'
-    obj_top = SimpleNamespace(obj_options={'name': 'top'})
-    obj_second = SimpleNamespace(obj_options={'name': 'second'})
+    obj_top = SimpleNamespace(obj_options={'name': 'top'}, kind='gerber')
+    obj_second = SimpleNamespace(obj_options={'name': 'second'}, kind='gerber')
     objects = {'top': obj_top, 'second': obj_second}
-    editor.app.collection = SimpleNamespace(get_by_name=lambda name: objects[name],
-                                            get_names=lambda: list(objects))
+    fetched = []
+
+    def fetch(name):
+        fetched.append(name)
+        return objects[name]
+
+    editor.app.collection = SimpleNamespace(get_by_name=fetch, get_names=lambda: list(objects))
     # No session has ever begun: the combo selection alone names the source.
     tool.ui.object_combo.addItem('second')
     writes = []
@@ -861,18 +862,19 @@ def test_save_uses_selected_committed_object(subtests, tmp_path):
     runner.rollback(session)
     editor.app.call_source = 'app'
     runner.target = 'top'
-    editor.app.f_handlers = SimpleNamespace(export_gerber=Mock(return_value='ok'))
-    assert tool.save_file(str(tmp_path / 'b.gbr'), confirm=lambda text: True) is True
-    args, kwargs = editor.app.f_handlers.export_gerber.call_args
-    with subtests.test('the exact combo object is exported, not runner.target'):
-        assert args[0] == 'second' and kwargs.get('local_use') is obj_second
+    fetched.clear()
+    assert tool.save_file(str(tmp_path / 'b.gbr'), confirm=lambda text: True,
+                          write=lambda p: writes.append(p)) is True
+    with subtests.test('only the combo object is fetched, never runner.target'):
+        assert fetched and set(fetched) == {'second'}
     tool.ui.object_combo.clear()
     confirm_calls = []
+    written_before = len(writes)
     with subtests.test('missing selection is reported and saves nothing'):
         assert tool.save_file(str(tmp_path / 'c.gbr'),
                               confirm=lambda text: confirm_calls.append(text) or True,
                               write=lambda p: writes.append(p)) is False
-        assert not confirm_calls and len(writes) == 1
+        assert not confirm_calls and len(writes) == written_before
         assert 'Select' in tool.ui.error_label.text()
     tool.ui.object_combo.addItem('second')
     with subtests.test('a failed export is visibly reported'):
@@ -886,50 +888,6 @@ def test_save_uses_selected_committed_object(subtests, tmp_path):
                               confirm=lambda text: confirm_calls.append(text) or True,
                               write=lambda p: writes.append(p)) is False
         assert not confirm_calls and 'editing' in tool.ui.error_label.text()
-
-
-def test_panel_reopen_reconciles_intervening_results(subtests):
-    from appPlugins.ToolAutomation.Tool import ToolAutomation
-
-    editor, runner = panel_editor()
-    tool = ToolAutomation(editor.app)
-    tool.run(toggle=False)
-    tool.outline_cb.setChecked(True)
-    runner.mode = 'animated'
-    runner.interval = 60000
-    session = runner.begin('top')
-    runner.execute(session, example(session))
-    tool.step_button.click()
-    assert len(tool.activity) == 1
-    tool.on_panel_replaced()
-    finished = QSignalSpy(runner.finished)
-    runner.interval = 10
-    runner.resume()
-    assert finished.wait(1000)
-    runner.mode = 'instant'
-    captured = runner.execute(session, {'session': session, 'target': 'top', 'expected_revision': 3,
-                                        'units': 'mm', 'capture': {'batch_end': True, 'bounds': (28, 13, 32, 17)},
-                                        'operations': [{'op': 'add_pad', 'params': {
-                                            'shape': 'C', 'position': [30, 15], 'diameter': 1.6}}]})
-    assert captured[0]['status'] == 'ok'
-    assert len(tool.activity) == 1
-    tool.run(toggle=False)
-    with subtests.test('reopen replays activity, bounds and capture from both batches'):
-        assert len(tool.activity) == 4
-        assert tool._last_bounds == (28, 13, 32, 17)
-        assert runner.outline_bounds == (28.0, 13.0, 32.0, 17.0)
-        assert tool.ui.capture_label.pixmap() is not None
-    tool.on_panel_replaced()
-    bad = runner.execute(session, {'session': session, 'target': 'top', 'expected_revision': 4,
-                                   'units': 'mm',
-                                   'operations': [{'op': 'add_pad', 'params': {
-                                       'shape': 'C', 'position': [35, 15], 'diameter': -1}}]})
-    assert bad[0]['status'] == 'error'
-    tool.run(toggle=False)
-    with subtests.test('reopen surfaces the intervening error'):
-        assert len(tool.activity) == 5
-        assert tool._error_text == bad[0]['message']
-    runner.rollback(session)
 
 
 def test_mixed_units_bounds_and_clearance_units(subtests):
@@ -986,6 +944,161 @@ def test_mixed_units_bounds_and_clearance_units(subtests):
         assert rejected[0]['violations'][0]['distance'] == pytest.approx(0.1)
         shapes = query('get_shapes', {'ids': [second]}, rev=3)['shapes']
         assert shapes[0]['diameter'] == pytest.approx(1.2)
+    runner.rollback(session)
+    # Reverse direction: MM storage, IN request — including capture bounds that
+    # overflow to infinity when converted, which must be rejected before mutation.
+    editor, runner = panel_editor()
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    overflow = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 0, 'units': 'in',
+        'capture': {'batch_end': True, 'bounds': [0, 0, 1e308, 1e308]},
+        'operations': [{'op': 'add_pad', 'params': {'shape': 'C', 'position': [1, 1], 'diameter': 0.1}}]})
+    with subtests.test('overflowing converted capture bounds are rejected before mutation'):
+        assert overflow[0]['status'] == 'error' and overflow[0]['code'] == 'invalid_request'
+        assert runner.revision == 0 and not editor.storage_dict
+    placed = runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 0, 'units': 'in',
+        'operations': [{'op': 'add_pad', 'params': {'shape': 'C', 'position': [1, 1], 'diameter': 0.1}}]})
+    with subtests.test('reverse conversion keeps operation bounds native MM'):
+        assert placed[0]['bounds_units'] == 'MM'
+        assert placed[0]['bounds'] == pytest.approx([25.4 - 1.27, 25.4 - 1.27, 25.4 + 1.27, 25.4 + 1.27])
+    runner.external = True
+    denied = runner.query(session, {'session': session, 'target': 'top', 'expected_revision': 1,
+                                     'units': 'bogus', 'op': 'get_shapes', 'params': {}})
+    with subtests.test('a denied query does not echo unvalidated units'):
+        assert denied['code'] == 'permission_denied'
+        assert denied.get('bounds_units') is None and denied.get('units') is None
+    runner.external = False
+    runner.rollback(session)
+
+
+@pytest.fixture
+def disposable_app():
+    from PyQt6 import QtWidgets
+
+    import appHandlers.appHistory as appHistory
+    from appMain import App
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    # The history records nothing in headless mode unless this is set (test_app_history pattern).
+    appHistory.RECORD_IN_HEADLESS = True
+    app = App(qapp=qapp, headless=True)
+    app.options['gerber_exp_units'] = 'MM'
+    try:
+        yield app
+        tool = getattr(app, 'automation_tool', None)
+        if tool is not None:
+            tool.hide_editor_panel()
+        runner = getattr(app, 'automation', None)
+        if runner is not None and runner.session:
+            try:
+                runner.rollback(runner.session)
+            except Exception:
+                pass
+    finally:
+        appHistory.RECORD_IN_HEADLESS = False
+
+
+def test_delete_and_save_on_disposable_project(disposable_app, subtests, tmp_path):
+    from appObjects.GerberObject import GerberObject
+    from appObjects.GeometryObject import GeometryObject
+    from tests.helpers_objects import assert_poly_equiv
+
+    app = disposable_app
+    tool = app.automation_tool
+    runner = app.automation
+    runner.permissions['delete_object'] = True
+    runner.permissions['save_file'] = True
+    assert app.call_source == 'app'
+    source = tmp_path / 'in.gbr'
+    source.write_text('%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\n'
+                      'X10000Y10000D03*\nX20000Y10000D02*\nX30000Y10000D01*\nM02*\n')
+    copper = GerberObject('copper', app)
+    assert copper.parse_file(str(source)) is None
+    victim = GerberObject('victim', app)
+    geometry = GeometryObject('geo', app)
+    for obj in (copper, victim, geometry):
+        app.collection.append(obj)
+    tool.ui.object_combo.addItems(['copper', 'victim', 'geo'])
+
+    def names():
+        return sorted(obj.obj_options['name'] for obj in app.collection.get_list())
+
+    def depth():
+        return len(app.history.undo_stack)
+
+    tool.ui.object_combo.setCurrentText('copper')
+    out = tmp_path / 'copper_out.gbr'
+    messages = []
+    with subtests.test('save writes a real Gerber file that reimports to the same copper'):
+        assert tool.save_file(str(out), confirm=lambda text: messages.append(text) or True) is True
+        assert out.exists() and 'copper' in messages[0]
+        back = GerberObject('copper_back', app)
+        assert back.parse_file(str(out)) is None
+        assert_poly_equiv(back.solid_geometry, copper.solid_geometry)
+    with subtests.test('save rejects a non-Gerber selection and writes nothing'):
+        tool.ui.object_combo.setCurrentText('geo')
+        rejected = tmp_path / 'geo.gbr'
+        asked = []
+        assert tool.save_file(str(rejected), confirm=lambda text: asked.append(text) or True) is False
+        assert not rejected.exists() and not asked
+        assert 'Gerber' in tool.ui.error_label.text()
+    with subtests.test('a failed disk export is visibly reported'):
+        tool.ui.object_combo.setCurrentText('copper')
+        assert tool.save_file(str(tmp_path / 'missing_dir' / 'x.gbr'),
+                              confirm=lambda text: True) is False
+        assert 'Export failed' in tool.ui.error_label.text()
+    before = depth()
+    app._script_event_pump = True
+    with subtests.test('script-pump refusal records no history and deletes nothing'):
+        assert tool.delete_object('victim', confirm=lambda text: True) is False
+        assert names() == ['copper', 'geo', 'victim'] and depth() == before
+        assert tool.ui.error_label.text()
+    app._script_event_pump = False
+    with subtests.test('deletion removes only the confirmed object and undo restores it'):
+        assert tool.delete_object('victim', confirm=lambda text: True) is True
+        assert names() == ['copper', 'geo'] and depth() == before + 1
+        assert app.history.undo()
+        assert names() == ['copper', 'geo', 'victim']
+
+
+def test_direct_capture_notifies_panel(subtests):
+    from appPlugins.ToolAutomation.Tool import ToolAutomation
+
+    editor, runner = panel_editor()
+    tool = ToolAutomation(editor.app)
+    tool.run(toggle=False)
+    tool.outline_cb.setChecked(True)
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    runner.execute(session, example(session))
+    frame = runner.capture.capture_area((0, 0, 30, 20))
+    with subtests.test('a direct capture reaches the panel without manual show_capture'):
+        assert frame['status'] == 'ok'
+        assert tool.ui.capture_label.pixmap() is not None
+        assert tool._last_bounds == frame['bounds']
+        assert runner.outline_bounds == tuple(float(v) for v in frame['bounds'])
+    runner.rollback(session)
+
+
+def test_completed_log_is_lightweight_and_session_bounded(subtests):
+    editor, runner = panel_editor()
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    results = runner.execute(session, {'session': session, 'target': 'top', 'expected_revision': 0,
+                                       'units': 'mm', 'capture': {'batch_end': True},
+                                       'operations': [{'op': 'add_pad', 'params': {
+                                           'shape': 'C', 'position': [10, 15], 'diameter': 1.6}}]})
+    with subtests.test('returned results keep the PNG while the log stays lightweight'):
+        assert results[0]['capture']['png']
+        assert runner.completed_log[-1]['capture']['bounds'] is not None
+        assert 'png' not in runner.completed_log[-1]['capture']
+        assert runner.latest_capture['png']
+    runner.rollback(session)
+    session = runner.begin('top')
+    with subtests.test('a new session starts with an empty log and no retained preview'):
+        assert runner.completed_log == [] and runner.latest_capture is None
     runner.rollback(session)
 
 

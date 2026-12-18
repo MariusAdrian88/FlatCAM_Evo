@@ -34,6 +34,7 @@ def _unit_factor(source_units, storage_units):
 
 class Automation(QtCore.QObject):
     completed = QtCore.pyqtSignal(dict)
+    captured = QtCore.pyqtSignal(dict)
     finished = QtCore.pyqtSignal()
     started = QtCore.pyqtSignal(str)
     ended = QtCore.pyqtSignal()
@@ -61,6 +62,7 @@ class Automation(QtCore.QObject):
         self.outline_bounds = None
         self.outline_layer = None
         self.completed_log = []
+        self.latest_capture = None
         self.overlay = None
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self._advance)
@@ -141,6 +143,9 @@ class Automation(QtCore.QObject):
         self.revision = 0
         self._session_grouped = bool(self.grouped_undo)
         self._snapshots = []
+        # Session-scoped activity: the log and the retained preview reset per session.
+        self.completed_log.clear()
+        self.latest_capture = None
         self.clear_outline()
         self.capture.changes = None
         self.epoch += 1
@@ -205,9 +210,10 @@ class Automation(QtCore.QObject):
         self._check(session)
         if not self.permitted('inspect'):
             units = request.get('units') if isinstance(request, dict) else None
+            # Never echo unvalidated units back to an unauthorized caller.
+            echo = units if isinstance(units, str) and units.upper() in ('MM', 'IN', 'INCH') else None
             result = self._denied('inspect', 'Inspection is not permitted.')
-            return dict(result, target=self.target, units=units,
-                        bounds_units=units if isinstance(units, str) else None)
+            return dict(result, target=self.target, units=echo, bounds_units=echo)
         if not isinstance(request, dict) or request.get('session') != session or \
                 request.get('target') != self.target or type(request.get('expected_revision')) is not int or \
                 request['expected_revision'] != self.revision or not isinstance(request.get('units'), str) or \
@@ -265,8 +271,15 @@ class Automation(QtCore.QObject):
         if self.policy.get('bounds') is not None:
             # Request capture bounds are in request units; checkpoints crop in native
             # storage units, so convert exactly once here (internal bounds stay native).
+            # The converted bounds are validated again BEFORE anything is queued or
+            # mutated: a finite request bound can overflow to infinity in conversion.
             factor = _unit_factor(request['units'], self.storage.units)
-            self.policy['bounds'] = tuple(float(v) * factor for v in self.policy['bounds'])
+            converted = tuple(float(v) * factor for v in self.policy['bounds'])
+            try:
+                self.capture.validate({'bounds': converted})
+            except (ValueError, OverflowError) as exc:
+                return [self._error(0, 'invalid_request', str(exc))]
+            self.policy['bounds'] = converted
         self.capture.changes = None
         self.epoch += 1
         self.items = deepcopy(request['operations'])
@@ -485,7 +498,6 @@ class Automation(QtCore.QObject):
         if 'violations' in result:
             result['violations_units'] = self.units
         self.results.append(result)
-        self.completed_log.append(result)
         self._index += 1
         done = failed or self._index == len(self.items)
         # A finished slot can immediately submit another batch. Its first
@@ -502,6 +514,12 @@ class Automation(QtCore.QObject):
             else:
                 result['capture'] = dict(status='error', code='permission_denied',
                                          message='Capture is not permitted.', revision=self.revision)
+        # Lightweight log copy (no PNG bytes retained): returned results keep theirs.
+        entry = dict(result)
+        capture = result.get('capture')
+        if isinstance(capture, dict):
+            entry['capture'] = {key: value for key, value in capture.items() if key != 'png'}
+        self.completed_log.append(entry)
         self.completed.emit(result)
         if epoch != self.epoch or not self.running:
             return
