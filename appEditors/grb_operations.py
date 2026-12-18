@@ -84,6 +84,12 @@ def _operation(*keys):
             try:
                 if isinstance(storage, dict):
                     storage = GerberStorage(storage, SimpleNamespace(options={}))
+                if not isinstance(storage, GerberStorage) or not isinstance(storage.apertures, dict):
+                    return _error('invalid_storage', 'Expected Gerber editor storage.')
+                for tool in storage.apertures.values():
+                    if not isinstance(tool, dict) or not isinstance(tool.get('geometry'), list) or any(
+                            not isinstance(s, DrawToolShape) or not isinstance(s.geo, dict) for s in tool['geometry']):
+                        return _error('invalid_storage', 'Expected editor shapes, not raw Gerber records.')
                 if not isinstance(params, dict) or set(params).difference(keys, {'units'}):
                     raise ValueError('Unsupported parameters for ' + function.__name__)
                 units = {'MM': 1.0, 'IN': 25.4, 'INCH': 25.4}
@@ -116,11 +122,25 @@ def _insert(storage, aperture, record):
             not math.isfinite(image.area) or image.area <= 0:
         raise ValueError('Invalid or empty geometry.')
     tools = storage.apertures
-    # Reusing an aperture must not move this exposure before an earlier clear.
-    record['seq'] = 1 + max((s.geo['seq'] for tool in tools.values() for s in tool['geometry']
-                             if isinstance(s.geo.get('seq'), int)), default=-1)
     shape = DrawToolShape(record)
     result = _result(shape)
+    # The editor saves unnumbered drawings last, in storage order. Freeze that
+    # order before appending, without modifying a source or history record.
+    pending = []
+    next_seq = 0
+    for tool in tools.values():
+        for existing in tool['geometry']:
+            seq = existing.geo.get('seq')
+            if isinstance(seq, int):
+                next_seq = max(next_seq, seq + 1)
+            else:
+                pending.append(existing)
+    for existing in pending:
+        existing.geo = dict(existing.geo, seq=next_seq)
+        next_seq += 1
+    record['seq'] = next_seq
+    if 'clear' in record:
+        record['_automation_clear'] = True
     for tool in tools.values():
         if not tool.get('hole') and not tool.get('ta') and all(tool.get(k) == v for k, v in aperture.items()):
             tool['geometry'].append(shape)

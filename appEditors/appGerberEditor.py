@@ -5988,8 +5988,11 @@ class AppGerberEditor(QtCore.QObject):
         block_tools = {}
         next_block_code = max(numeric_aperture_codes(local_storage_dict), default=9) + 1
         region_records = []
-        # Native load: the records keep the order of the file and the clear ones are kept
-        native = bool(getattr(self, 'native_load', False))
+        # Apertures/Regions loads have already composed the source polarity,
+        # but a new clear requires ordered composition of the edited layer.
+        native = bool(getattr(self, 'native_load', False)) or any(
+            shape.geo.get('_automation_clear') for tool in local_storage_dict.values()
+            for shape in tool.get('geometry', ()))
         saved_order = []
         native_cache = SimpleNamespace(app=self.app, units=getattr(self.gerber_obj, 'units', None),
                                        _shape_cache={}, quads={})
@@ -6016,6 +6019,7 @@ class AppGerberEditor(QtCore.QObject):
                 new_geo_el = {}
                 if native:
                     new_geo_el.update(deepcopy_keep_geometry(geometric_data))
+                    new_geo_el.pop('_automation_clear', None)
                 if 'solid' in geometric_data:
                     new_geo_el['solid'] = geometric_data['solid']
                 if 'follow' in geometric_data:

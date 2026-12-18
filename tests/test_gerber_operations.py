@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from shapely import union_all
-from shapely.geometry import box
+from shapely.geometry import Point, box
 
 from appEditors import grb_operations as ops
 from appEditors.appGerberEditor import AppGerberEditor, MoveEditorGrb, pad_flash
@@ -14,13 +14,51 @@ from test_gerber_editor import grb_tool_editor_move_batch
 from tests.helpers_objects import _headless_qt, app, export_gerber_text, reparse_gerber
 
 
-def roundtrip(app, storage, tmp_path):
+def save_layer(app, storage, native, source):
     app.f_handlers = appIO(app)
-    source = GerberObject('source', app)
-    editor = SimpleNamespace(app=app, gerber_obj=source, native_load=True, gerber_obj_options=source.obj_options)
+    editor = SimpleNamespace(app=app, gerber_obj=source, native_load=native, gerber_obj_options=source.obj_options)
     edited = GerberObject('edited', app)
-    AppGerberEditor._fill_edited_gerber(editor, edited, app, 'edited', storage)
+    AppGerberEditor._fill_edited_gerber(editor, edited, app, 'edited', AppGerberEditor._save_storage(storage))
+    return edited
+
+
+def roundtrip(app, storage, tmp_path):
+    edited = save_layer(app, storage, True, GerberObject('source', app))
     return reparse_gerber(app, export_gerber_text(app, edited), tmp_path)
+
+
+@pytest.mark.parametrize('mode', ['manual_dark', 'manual_clear', 'apertures', 'native'])
+def test_exposure_order_across_editor_and_operations(app, tmp_path, mode):
+    initial = {}
+    ops.add_rectangle(initial, {'position': [0, 0], 'width': 12, 'height': 12})
+    source = roundtrip(app, initial, tmp_path)
+    tools, native, _ = AppGerberEditor.select_load_tools(source, 1 if mode == 'apertures' else 2)
+    assert native == (mode != 'apertures')
+    storage = {k: dict(a, geometry=[ops.DrawToolShape(dict(g)) for g in a['geometry']])
+               for k, a in tools.items()}
+    records = storage[0]['geometry']
+    if mode == 'manual_dark':
+        records[0].geo.pop('seq')
+    elif mode == 'manual_clear':
+        clear = box(4, 4, 28, 8)
+        records.append(ops.DrawToolShape({'clear': clear, 'follow': clear.exterior}))
+    for x, y, w, h, polarity in [(20, 0, 12, 12, 'dark'), (4, 4, 24, 4, 'clear'), (8, 6, 16, 4, 'dark')]:
+        ops.add_rectangle(storage, {'position': [x, y], 'width': w, 'height': h, 'polarity': polarity})
+    last = box(6, 5, 7, 6)
+    records.append(ops.DrawToolShape({'solid': last, 'follow': last.exterior}))
+    edited = save_layer(app, storage, native, source)
+    reopened = reparse_gerber(app, export_gerber_text(app, edited), tmp_path)
+    probes = [(2, 2), (5, 5), (10, 7), (22, 5), (22, 7), (30, 2), (6.5, 5.5)]
+    for obj in (edited, reopened):
+        copper = union_all(obj.solid_geometry)
+        assert [copper.contains(Point(p)) for p in probes] == [True, False, True, False, True, True, True]
+
+
+def test_raw_gerber_tools_are_not_editor_storage():
+    tools = {0: {'type': 'REG', 'size': 0, 'geometry': [{'solid': box(0, 0, 12, 12)}]}}
+    result = ops.add_rectangle(tools, {'position': [2, 2], 'width': 1, 'height': 1})
+    assert result['status'] == 'error' and result['message']
+    assert tools == {0: {'type': 'REG', 'size': 0, 'geometry': [{'solid': box(0, 0, 12, 12)}]}}
 
 
 def test_pad_track_roundtrip(app, tmp_path):
