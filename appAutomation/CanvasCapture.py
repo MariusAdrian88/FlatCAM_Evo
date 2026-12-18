@@ -105,8 +105,27 @@ class CanvasCapture:
                 return
             if not canvas.native.isVisible():
                 return
+            layer = getattr(r, 'outline_layer', None)
+            if layer is not None and getattr(r, 'outline_bounds', None) is not None and \
+                    not getattr(self, '_outline_hidden', False):
+                try:
+                    layer.visible = False
+                except (TypeError, AttributeError):
+                    pass
+                else:
+                    # Keep the inspection outline out of the clean frame capture.
+                    self._outline_hidden = True
+                    canvas.update()
+                    self.readback.start(16)
+                    return
             image = canvas.native.grabFramebuffer()
             result = self._result(image, self._camera_bounds(), self._visible())
+            if getattr(self, '_outline_hidden', False):
+                self._outline_hidden = False
+                try:
+                    layer.visible = True
+                except (TypeError, AttributeError):
+                    pass
         except (ValueError, RuntimeError, AttributeError, TypeError):
             result = dict(status='error', code='canvas_unavailable')
         self._resolve(result)
@@ -122,6 +141,14 @@ class CanvasCapture:
             self._resolve(dict(status='error', code='stale_revision'))
 
     def _resolve(self, result):
+        if getattr(self, '_outline_hidden', False):
+            self._outline_hidden = False
+            layer = getattr(self.runner, 'outline_layer', None)
+            if layer is not None:
+                try:
+                    layer.visible = True
+                except (TypeError, AttributeError):
+                    pass
         self.timeout.stop()
         self.readback.stop()
         self.draw.disconnect(self._painted)

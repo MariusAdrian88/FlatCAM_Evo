@@ -2415,6 +2415,9 @@ class App(QtCore.QObject):
         self.etch_tool = ToolEtchCompensation(self)
         self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=gerber_menu)
 
+        self.automation_tool = ToolAutomation(self)
+        self.automation_tool.install(pos=gerber_menu)
+
         self.transform_tool = ToolTransform(self)
         self.transform_tool.install(icon=QtGui.QIcon(self.resource_location + '/transform.png'),
                                     pos=self.ui.menuoptions, separator=True)
@@ -2492,7 +2495,8 @@ class App(QtCore.QObject):
             self.teardrops_tool,
             self.invert_tool,
             self.markers_tool,
-            self.etch_tool
+            self.etch_tool,
+            self.automation_tool
         ]
 
         # Filter out None values (e.g., if image_tool failed to initialize)

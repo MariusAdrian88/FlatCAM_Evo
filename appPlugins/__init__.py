@@ -59,3 +59,4 @@ from appPlugins.ToolTeardrops.Teardrops import ToolTeardrops
 from appPlugins.ToolInvertGerber import ToolInvertGerber
 from appPlugins.ToolMarkers import ToolMarkers
 from appPlugins.ToolEtchCompensation import ToolEtchCompensation
+from appPlugins.ToolAutomation.Tool import ToolAutomation

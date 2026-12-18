@@ -16,6 +16,15 @@ from appAutomation.Inspector import QUERIES, get_shapes
 from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
 
+PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file')
+OPERATION_PERMISSION = {
+    'add_pad': 'create', 'add_track': 'create', 'add_region': 'create', 'add_polygon': 'create',
+    'add_rectangle': 'create', 'add_arc': 'create', 'add_text': 'create', 'duplicate': 'create',
+    'move_shape': 'modify', 'resize_pad': 'modify', 'change_track_width': 'modify',
+    'rotate': 'modify', 'mirror': 'modify',
+    'delete_shape': 'remove_shape', 'delete_aperture': 'remove_shape',
+}
+
 
 class Automation(QtCore.QObject):
     completed = QtCore.pyqtSignal(dict)
@@ -34,6 +43,14 @@ class Automation(QtCore.QObject):
         self.mode = 'live'
         self.interval = 250
         self.highlight = True
+        self.permissions = {key: False for key in PERMISSIONS}
+        self.external = False
+        self.grouped_undo = True
+        self._session_grouped = True
+        self._snapshots = []
+        self.follow = False
+        self.outline_bounds = None
+        self.outline_layer = None
         self.overlay = None
         self.timer = QtCore.QTimer(self, singleShot=True)
         self.timer.timeout.connect(self._advance)
@@ -82,6 +99,7 @@ class Automation(QtCore.QObject):
     def _release(self):
         self.storage = self.baseline = self.before = self.original = self.source = None
         self.items = self.results = self.aliases = None
+        self._snapshots = []
 
     def _thread(self):
         if QtCore.QThread.currentThread() != self.editor.thread():
@@ -110,6 +128,9 @@ class Automation(QtCore.QObject):
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
         self.session = uuid4().hex
         self.revision = 0
+        self._session_grouped = bool(self.grouped_undo)
+        self._snapshots = []
+        self.clear_outline()
         self.capture.changes = None
         self.epoch += 1
         self.running = self.paused = False
@@ -127,8 +148,18 @@ class Automation(QtCore.QObject):
                               self.source.obj_options['name'] != self.target):
             raise ValueError('Stale automation session or editor target.')
 
+    def permitted(self, category):
+        return not self.external or bool(self.permissions.get(category, False))
+
+    def _denied(self, category, message):
+        return dict(status='error', code='permission_denied', message=message, revision=self.revision)
+
     def query(self, session, request):
         self._check(session)
+        if not self.permitted('inspect'):
+            units = request.get('units') if isinstance(request, dict) else None
+            result = self._denied('inspect', 'Inspection is not permitted.')
+            return dict(result, target=self.target, units=units)
         if not isinstance(request, dict) or request.get('session') != session or \
                 request.get('target') != self.target or type(request.get('expected_revision')) is not int or \
                 request['expected_revision'] != self.revision or not isinstance(request.get('units'), str) or \
@@ -161,6 +192,13 @@ class Automation(QtCore.QObject):
                 not isinstance(request.get('units'), str) or request['units'].upper() not in ('MM', 'IN', 'INCH') or \
                 not isinstance(request.get('operations'), list) or not request['operations']:
             return [self._error(0, 'invalid_request', 'Check mode, session, target, revision, units and operations.')]
+        if self.external:
+            for index, item in enumerate(request['operations']):
+                name = item.get('op') if isinstance(item, dict) else None
+                category = OPERATION_PERMISSION.get(name)
+                if category is None or not self.permitted(category):
+                    return [self._error(index, 'permission_denied',
+                                        'Operation %s is not permitted.' % (name or 'unknown'))]
         try:
             self.policy = capture_policy(request)
             self.capture.validate(self.policy)
@@ -229,6 +267,36 @@ class Automation(QtCore.QObject):
                 self._show(shape.geo.get('solid', shape.geo.get('clear')), kind)
                 return
         raise ValueError('Shape not found in this layer.')
+
+    def _follow(self, bounds):
+        camera = getattr(getattr(self.editor, 'canvas', None), 'camera', None)
+        if camera is None:
+            return
+        try:
+            camera.rect = [bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]
+        except (TypeError, AttributeError):
+            return
+
+    def set_outline(self, bounds):
+        if not isinstance(bounds, (list, tuple)) or len(bounds) != 4 or \
+                any(type(v) not in (int, float) or not isfinite(v) for v in bounds) or \
+                bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+            raise ValueError('Expected finite, increasing outline bounds.')
+        self.outline_bounds = tuple(float(v) for v in bounds)
+        if self.outline_layer is None:
+            self.outline_layer = self.editor.canvas.new_shape_collection(layers=1)
+        else:
+            self.outline_layer.clear(update=True)
+        self.outline_layer.add(shape=box(*self.outline_bounds), color='#00FFFFFF',
+                                face_color='#00FFFFFF00', layer=0, update=True)
+
+    def clear_outline(self):
+        self.outline_bounds = None
+        if self.outline_layer is not None:
+            try:
+                self.outline_layer.clear(update=True)
+            except (TypeError, AttributeError):
+                pass
 
     def _preview(self, name, params):
         if name == 'delete_shape' and not self.frame and self.highlight:
@@ -318,6 +386,13 @@ class Automation(QtCore.QObject):
                 self.aliases[alias] = result['created'][0]
             if result['deleted']:
                 self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
+            if not self._session_grouped:
+                tools = {key: dict(tool, geometry=list(tool['geometry']))
+                         for key, tool in self.storage.apertures.items()}
+                geos = {shape: shape.geo for shape in shapes(self.storage.apertures)}
+                self._snapshots.append((tools, geos))
+            if self.follow and result['bounds'] is not None:
+                self._follow(result['bounds'])
             if self._batch_mode == 'instant':
                 self._needs_plot = True
             else:
@@ -340,7 +415,11 @@ class Automation(QtCore.QObject):
             self._flush()
         if index in self.policy.get('checkpoints', ()) or (done and self.policy.get('batch_end')) or (
                 failed and self.policy.get('validation_failure')):
-            result['capture'] = self.capture.checkpoint(self.policy)
+            if self.permitted('capture'):
+                result['capture'] = self.capture.checkpoint(self.policy)
+            else:
+                result['capture'] = dict(status='error', code='permission_denied',
+                                         message='Capture is not permitted.', revision=self.revision)
         self.completed.emit(result)
         if epoch != self.epoch or not self.running:
             return
@@ -402,6 +481,7 @@ class Automation(QtCore.QObject):
     def _restore(self, session):
         self._check(session, restoring=True)
         self._stop()
+        self.clear_outline()
         e = self.editor
         e.storage_dict = self.baseline
         for shape, geo in self.original.items():
@@ -420,10 +500,40 @@ class Automation(QtCore.QObject):
     def cancel(self):
         self.rollback(self.session)
 
+    def _commit_steps(self, session):
+        e = self.editor
+        snapshots = list(self._snapshots)
+        selected = list(e.selected)
+        self._restore(session)
+        for tools, geos in snapshots:
+            with e.history.operation('Automation') as accepted:
+                if not accepted:
+                    raise RuntimeError('Gerber editor is busy.')
+                mutable = [shape for shape, geo in geos.items() if shape.geo is not geo]
+                e.history.capture(e.storage_dict, mutable)
+                for shape, geo in geos.items():
+                    shape.geo = geo
+                for key in e.storage_dict.keys() - tools.keys():
+                    del e.storage_dict[key]
+                for key, tool in tools.items():
+                    if key in e.storage_dict and e.storage_dict[key].keys() == tool.keys() and all(
+                            e.storage_dict[key][k] == v for k, v in tool.items() if k != 'geometry'):
+                        e.storage_dict[key]['geometry'][:] = tool['geometry']
+                    else:
+                        e.storage_dict[key] = dict(tool, geometry=list(tool['geometry']))
+        if snapshots:
+            present = {shape for tool in snapshots[-1][0].values() for shape in tool['geometry']}
+            e.selected = [shape for shape in selected if shape in present]
+        self._release()
+        e.history.refresh()
+
     def commit(self, session):
         self._check(session)
         if self.running:
             raise RuntimeError('Finish or stop the batch before committing.')
+        if not self._session_grouped and self._snapshots:
+            self._commit_steps(session)
+            return
         e = self.editor
         updated = {shape: shape.geo for shape, old in self.original.items() if shape.geo is not old}
         selected = list(e.selected)
