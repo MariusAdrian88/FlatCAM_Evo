@@ -27,6 +27,24 @@ def roundtrip(app, storage, tmp_path):
     return reparse_gerber(app, export_gerber_text(app, edited), tmp_path)
 
 
+def test_apertures_manual_clear_before_dark(app, tmp_path):
+    initial = {}
+    ops.add_rectangle(initial, {'position': [0, 0], 'width': 12, 'height': 12})
+    source = roundtrip(app, initial, tmp_path)
+    tools, native, _ = AppGerberEditor.select_load_tools(source, 1)
+    assert not native
+    storage = {k: dict(a, geometry=[ops.DrawToolShape(dict(g)) for g in a['geometry']])
+               for k, a in tools.items()}
+    clear = box(4, 4, 10, 10)
+    storage[0]['geometry'].append(ops.DrawToolShape({'clear': clear, 'follow': clear.exterior}))
+    ops.add_rectangle(storage, {'position': [6, 6], 'width': 2, 'height': 2})
+    edited = save_layer(app, storage, native, source)
+    for obj in (edited, reparse_gerber(app, export_gerber_text(app, edited), tmp_path)):
+        copper = union_all(obj.solid_geometry)
+        assert not copper.contains(Point(5, 5))
+        assert copper.contains(Point(7, 7))
+
+
 @pytest.mark.parametrize('mode', ['manual_dark', 'manual_clear', 'apertures', 'native'])
 def test_exposure_order_across_editor_and_operations(app, tmp_path, mode):
     initial = {}

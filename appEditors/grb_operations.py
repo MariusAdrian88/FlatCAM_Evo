@@ -2,6 +2,8 @@
 
 Pass the editor's aperture dictionary (millimetres), or GerberStorage for a
 specific target and its precision settings. Input units default to target units.
+Units: mm, in or inch. Pads: C, R or O. Polarity: dark or clear.
+Arc direction: cw or ccw. Font style: regular, bold, italic or bi.
 """
 import math
 from copy import deepcopy
@@ -84,7 +86,9 @@ def _operation(*keys):
             try:
                 if isinstance(storage, dict):
                     storage = GerberStorage(storage, SimpleNamespace(options={}))
-                if not isinstance(storage, GerberStorage) or not isinstance(storage.apertures, dict):
+                if not isinstance(storage, GerberStorage) or not isinstance(storage.apertures, dict) or \
+                        not callable(getattr(getattr(storage.app, 'options', None), 'get', None)) or \
+                        not isinstance(storage.units, str):
                     return _error('invalid_storage', 'Expected Gerber editor storage.')
                 for tool in storage.apertures.values():
                     if not isinstance(tool, dict) or not isinstance(tool.get('geometry'), list) or any(
@@ -130,6 +134,8 @@ def _insert(storage, aperture, record):
     next_seq = 0
     for tool in tools.values():
         for existing in tool['geometry']:
+            if 'clear' in existing.geo and not existing.geo.get('_automation_clear'):
+                existing.geo = dict(existing.geo, _automation_clear=True)
             seq = existing.geo.get('seq')
             if isinstance(seq, int):
                 next_seq = max(next_seq, seq + 1)
@@ -226,7 +232,9 @@ def add_arc(storage, params, factor):
 def add_text(storage, params, factor):
     """Render a named font from the caller's ParseFont catalogue; size is in points."""
     x, y = _point(params['position'], factor)
-    if storage.font is None or not isinstance(params['text'], str) or not params['text'].strip():
+    if not callable(getattr(storage.font, 'font_to_geometry', None)) or not isinstance(params['text'], str) or \
+            not params['text'].strip() or not isinstance(params['font'], str) or \
+            params.get('style', 'regular') not in ('regular', 'bold', 'italic', 'bi'):
         raise ValueError('A font catalogue and non-empty text are required.')
     solid = storage.font.font_to_geometry(params['text'], params['font'], params.get('style', 'regular'),
                                           _length(params['size'], 1), storage.units, x, y)

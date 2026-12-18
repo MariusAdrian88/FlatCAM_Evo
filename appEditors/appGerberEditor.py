@@ -7534,7 +7534,7 @@ class AppGerberEditor(QtCore.QObject):
         :return: a dict {DrawToolShape: shapely geometry or None}
         """
         shapes = [elem for storage in self.storage_dict.values() for elem in storage.get('geometry', ())]
-        if not getattr(self, 'native_load', False):
+        if not getattr(self, 'native_load', False) and not any(s.geo.get('_automation_clear') for s in shapes):
             return {elem: drawn_geometry(elem.geo) for elem in shapes}
         cache = getattr(self, '_native_view_cache', None)
         if cache is None:

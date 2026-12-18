@@ -1361,6 +1361,8 @@ class App(QtCore.QObject):
 
         try:
             self.grb_editor = AppGerberEditor(self)
+            from appAutomation.Automation import Automation
+            self.automation = Automation(self.grb_editor)
         except Exception as es:
             self.log.error("appMain.__init__() --> Gerber Editor Error: %s" % str(es))
 

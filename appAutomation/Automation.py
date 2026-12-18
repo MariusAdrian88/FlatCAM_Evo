@@ -1,0 +1,304 @@
+"""GUI-thread Gerber sessions. Animated execute returns a live result list.
+
+Modes: live (default), animated (interval in milliseconds), instant.
+The target is the name of the currently open Gerber editor object.
+"""
+from copy import deepcopy
+from math import isfinite
+from uuid import uuid4
+
+from PyQt6 import QtCore
+from shapely.geometry import Point, box
+
+from appAutomation.Operations import OPERATIONS, resolve, shapes
+from appEditors.grb_operations import GerberStorage, shape_id
+
+
+class Automation(QtCore.QObject):
+    completed = QtCore.pyqtSignal(dict)
+    finished = QtCore.pyqtSignal()
+    colors = {'created': '#00CC00FF', 'deleted': '#FF0000FF', 'changed': '#FF8800FF',
+              'inspection': '#00FFFFFF', 'error': '#FF0000FF'}
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.session = None
+        self.epoch = 0
+        self.font = None
+        editor.history_changed.connect(self._history_changed)
+        self.mode = 'live'
+        self.interval = 250
+        self.highlight = True
+        self.overlay = None
+        self.timer = QtCore.QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self._tick)
+        self.fade = QtCore.QTimer(self, singleShot=True)
+        self.fade.timeout.connect(self._clear)
+
+    def _history_changed(self):
+        if self.session and self.editor.history.pending is not self.pending:
+            self.timer.stop()
+            self.running = False
+            self.epoch += 1
+            self.session = None
+            self._clear()
+            self._release()
+
+    def _release(self):
+        self.storage = self.baseline = self.before = self.original = self.source = None
+        self.items = self.results = self.aliases = None
+
+    def _thread(self):
+        if QtCore.QThread.currentThread() != self.editor.thread():
+            raise RuntimeError('Automation requires the editor GUI thread.')
+
+    def begin(self, target):
+        self._thread()
+        e = self.editor
+        if self.session or e.app.call_source != 'grb_editor' or e.in_action or e.gerber_obj is None or \
+                not isinstance(target, str) or not target or target != e.gerber_obj.obj_options['name']:
+            raise ValueError('Expected an idle, open Gerber target.')
+        self.pending = e.history.reserve()
+        if self.pending is None:
+            raise RuntimeError('Gerber editor is busy.')
+        self.source = e.gerber_obj
+        self.target = target
+        self.baseline = e.storage_dict
+        self.before = e.history.state()
+        self.original = {}
+        for shape in shapes(self.baseline):
+            shape_id(shape)
+            self.original[shape] = shape.geo
+        # T1 only appends/removes wrappers and replaces unnumbered record dictionaries.
+        # Retain the original lists for prior history entries and editor tool references.
+        e.storage_dict = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
+        self.storage = GerberStorage(e.storage_dict, e.app, e.units)
+        self.session = uuid4().hex
+        self.revision = 0
+        self.epoch += 1
+        self.running = self.paused = False
+        return self.session
+
+    def _check(self, session, restoring=False):
+        self._thread()
+        e = self.editor
+        if not self.session or session != self.session or e.history.pending is not self.pending or \
+                e.gerber_obj is not self.source or e.storage_dict is not self.storage.apertures or \
+                self.pending[1:] != (e.history.session, e.geometry_revision):
+            raise ValueError('Stale automation session or editor target.')
+        if not restoring and (e.app.call_source != 'grb_editor' or e.units != self.storage.units or
+                              self.source.obj_options['name'] != self.target):
+            raise ValueError('Stale automation session or editor target.')
+
+    def execute(self, session, request):
+        self._check(session)
+        if self.running:
+            raise RuntimeError('A batch is already running.')
+        if self.mode not in ('live', 'animated', 'instant') or not isinstance(request, dict) or \
+                request.get('session') != session or request.get('target') != self.target or \
+                type(request.get('expected_revision')) is not int or request['expected_revision'] != self.revision or \
+                not isinstance(request.get('units'), str) or request['units'].upper() not in ('MM', 'IN', 'INCH') or \
+                not isinstance(request.get('operations'), list) or not request['operations']:
+            return [self._error(0, 'invalid_request', 'Check mode, session, target, revision, units and operations.')]
+        self.epoch += 1
+        self.items = deepcopy(request['operations'])
+        self.units = request['units']
+        self.aliases = {}
+        self.results = results = []
+        self.frame = 0
+        self.running = True
+        self.paused = False
+        epoch = self.epoch
+        if self.mode == 'animated':
+            self.timer.start(self.interval)
+        else:
+            while self.running and not self.paused and epoch == self.epoch:
+                self._tick()
+        return results
+
+    def _error(self, index, code, message):
+        self._clear()
+        self.editor.app.inform.emit('[ERROR_NOTCL] ' + message)
+        return dict(status='error', index=index, code=code, message=message, revision=self.revision)
+
+    def _clear(self):
+        self.fade.stop()
+        if self.overlay is not None:
+            self.overlay.clear(update=True)
+
+    def _show(self, geometry, kind, preview=False):
+        self._clear()
+        if geometry is None or not (self.highlight or preview):
+            return
+        if self.overlay is None:
+            self.overlay = self.editor.canvas.new_shape_collection(layers=1)
+        color = self.colors[kind]
+        self.overlay.add(shape=geometry, color=color, face_color=color[:7] + '66', layer=0, update=True)
+        if not preview:
+            self.fade.start(350)
+
+    def inspect(self, session, identity, kind='inspection'):
+        self._check(session)
+        for shape in shapes(self.storage.apertures):
+            if shape_id(shape) == identity:
+                self._show(shape.geo.get('solid', shape.geo.get('clear')), kind)
+                return
+        raise ValueError('Shape not found in this layer.')
+
+    def _preview(self, name, params):
+        if name == 'delete_shape' and not self.frame and self.highlight:
+            self.inspect(self.session, params.get('id'), 'deleted')
+            self.frame = 1
+            return True
+        if name != 'add_track':
+            return False
+        points = params.get('points')
+        if not isinstance(points, (list, tuple)) or self.frame + 2 >= len(points):
+            return False
+        scratch = GerberStorage({}, self.editor.app, self.storage.units)
+        segment = dict(params, points=points[:self.frame + 2])
+        if OPERATIONS[name](scratch, segment)['status'] != 'ok':
+            return False
+        self._show(next(shapes(scratch.apertures)).geo['solid'], 'created', preview=True)
+        self.frame += 1
+        return True
+
+    def _mark_failure(self, params):
+        """Only mark a known location; never blame the previous successful shape."""
+        xy = params.get('position', params.get('center'))
+        if not isinstance(xy, (list, tuple)) or len(xy) != 2:
+            return
+        scale = (1 if self.units.upper() == 'MM' else 25.4) / (1 if self.storage.units == 'MM' else 25.4)
+        try:
+            if all(type(v) in (float, int) and isfinite(v * scale) for v in xy):
+                self._show(Point(xy[0] * scale, xy[1] * scale).buffer(0.5 * scale), 'error')
+        except OverflowError:
+            return
+
+    def _tick(self, stepping=False):
+        if not self.running or (self.paused and not stepping):
+            return
+        index = len(self.results)
+        epoch = self.epoch
+        params = {}
+        try:
+            self._check(self.session)
+            name, params, alias = resolve(self.items[index], self.aliases, self.units)
+            if self.mode == 'animated' and not stepping and self._preview(name, params):
+                self.timer.start(self.interval)
+                return
+            if name == 'add_text':
+                if self.font is None:
+                    from appParsers.ParseFont import ParseFont
+                    self.font = ParseFont(self.editor.app)
+                    self.font.get_fonts_by_types()
+                self.storage.font = self.font
+            result = OPERATIONS[name](self.storage, params)
+        except ValueError as exc:
+            result = dict(status='error', code='invalid_operation', message=str(exc))
+        self._clear()
+        self.frame = 0
+        failed = result['status'] != 'ok'
+        if failed:
+            result = self._error(index, result['code'], result['message'])
+            self._mark_failure(params)
+        else:
+            self.revision += 1
+            result.update(index=index, revision=self.revision)
+            if alias:
+                self.aliases[alias] = result['created'][0]
+            if result['deleted']:
+                self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
+            if self.mode != 'instant':
+                self.editor.plot_all()
+                if result['created']:
+                    self.inspect(self.session, result['created'][0], 'created')
+                elif result['deleted']:
+                    self._show(box(*result['bounds']), 'deleted')
+        self.results.append(result)
+        done = failed or len(self.results) == len(self.items)
+        if done and self.mode == 'instant' and self.editor.history.pending is self.pending:
+            self.editor.plot_all()
+        self.completed.emit(result)
+        if epoch != self.epoch or not self.running:
+            return
+        if done:
+            self.running = False
+            self.finished.emit()
+        elif not self.paused and self.mode == 'animated':
+            self.timer.start(self.interval if self.mode == 'animated' else 0)
+
+    def pause(self):
+        self._check(self.session)
+        self.timer.stop()
+        self.paused = True
+        self._clear()
+
+    def step(self):
+        self.pause()
+        self._tick(stepping=True)
+
+    def resume(self):
+        self._check(self.session)
+        self.paused = False
+        if self.running:
+            if self.mode == 'animated':
+                self.timer.start(self.interval)
+            else:
+                while self.running and not self.paused:
+                    self._tick()
+
+    def stop(self):
+        self._check(self.session)
+        self._stop()
+
+    def _stop(self):
+        self.timer.stop()
+        self.epoch += 1
+        self.running = False
+        self._clear()
+
+    def _restore(self, session):
+        self._check(session, restoring=True)
+        self._stop()
+        e = self.editor
+        e.storage_dict = self.baseline
+        for shape, geo in self.original.items():
+            shape.geo = geo
+        e.history.restore_state(self.before)
+        e.history.pending = None
+        self.session = None
+        self.original.clear()
+
+    def rollback(self, session):
+        self._restore(session)
+        self._release()
+        self.editor.history.refresh()
+        self.editor.history.notify()
+
+    def cancel(self):
+        self.rollback(self.session)
+
+    def commit(self, session):
+        self._check(session)
+        if self.running:
+            raise RuntimeError('Finish or stop the batch before committing.')
+        e = self.editor
+        updated = {shape: shape.geo for shape, old in self.original.items() if shape.geo is not old}
+        selected = list(e.selected)
+        self._restore(session)
+        with e.history.operation('Automation') as accepted:
+            if not accepted:
+                raise RuntimeError('Gerber editor is busy.')
+            e.history.capture(e.storage_dict, updated)
+            for shape, geo in updated.items():
+                shape.geo = geo
+            for key, tool in self.storage.apertures.items():
+                if key in e.storage_dict:
+                    e.storage_dict[key]['geometry'][:] = tool['geometry']
+                else:
+                    e.storage_dict[key] = tool
+            e.selected = selected
+        self._release()
+        e.history.refresh()
