@@ -231,7 +231,7 @@ class CanvasCapture:
         r._check(r.session)
         if not self._permitted():
             return self._denied()
-        shown = r.editor.shown_geometries()
+        shown = {s: s.geo for s in r.editor.selected} if getattr(r, 'adapter', None) else r.editor.shown_geometries()
         bounds = _extent(g.bounds for s in r.editor.selected for g in _parts(shown.get(s)))
         return self.capture_area(bounds, **options)
 
@@ -256,11 +256,20 @@ class CanvasCapture:
             raise ValueError('Expected layer names.')
         layers = {}
         for name in names:
-            if name == r.target:
+            if name == r.target and getattr(r, 'adapter', None):
+                geometry = [s.geo for tool in r.storage.apertures.values() for s in tool['geometry']]
+            elif name == r.target:
                 # The editor already subtracts later clears from dark records.
                 # Clear outlines remain in the mapping but are not copper.
                 geometry = [geo for shape, geo in r.editor.shown_geometries().items()
                             if not is_clear_record(shape.geo)]
+            elif name in objects and getattr(objects[name], 'kind', None) == 'cncjob':
+                job = objects[name]
+                paths = [entry['geom'] for tool in (getattr(job, 'tools', None) or {}).values()
+                         if isinstance(tool, dict) for entry in tool.get('gcode_parsed') or () if entry.get('geom')]
+                if not paths:
+                    paths = [entry['geom'] for entry in getattr(job, 'gcode_parsed', ()) or () if entry.get('geom')]
+                geometry = paths or getattr(job, 'solid_geometry', None)
             elif name in objects and hasattr(objects[name], 'solid_geometry'):
                 geometry = objects[name].solid_geometry
             else:

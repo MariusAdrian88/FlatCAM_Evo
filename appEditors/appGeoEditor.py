@@ -1598,6 +1598,8 @@ class AppGeoEditor(QtCore.QObject):
     def deactivate(self):
         if AppGeoEditor.reset_history(self) == 'fail':
             return 'fail'
+        if getattr(self.app, 'automation_tool', None):
+            self.app.automation_tool.hide_editor_panel()
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()
         except Exception:
@@ -1897,7 +1899,7 @@ class AppGeoEditor(QtCore.QObject):
     @contextmanager
     def history_access(self, cancel_pending=False):
         """Never wait for worker compute on the GUI thread. Only queued jobs can be invalidated."""
-        if getattr(self, '_source_save_pending', False) is True:
+        if getattr(self, '_source_save_pending', False) is True or getattr(self, '_automation_pending', None) is not None:
             AppGeoEditor.history_busy_message(self)
             yield False
             return

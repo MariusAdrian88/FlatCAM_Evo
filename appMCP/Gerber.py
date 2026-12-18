@@ -4,7 +4,7 @@ from time import monotonic
 from appAutomation.Automation import OPERATION_PERMISSION
 from appAutomation.Inspector import QUERIES
 from appAutomation.Operations import OPERATIONS
-from appMCP import Canvas
+from appMCP import Canvas, Excellon, Geometry
 
 
 SCOPE = dict(session='string', target='string', expected_revision='integer', units='string')
@@ -88,8 +88,9 @@ def parameter_schema(op):
     return schema
 
 
-def schemas():
+def schemas(kind='gerber'):
     tools = {}
+    native = {'geometry': Geometry, 'excellon': Excellon}.get(kind)
 
     def add(name, fields, required, description, scoped=True):
         if scoped:
@@ -107,26 +108,37 @@ def schemas():
         add('flatcam_%s_object' % action, fields, list(fields),
             '%s project object by exact name. Creation supports gerber only.' % action.capitalize(), False)
     for name in BEGIN:
-        add(name, {'target': 'string'}, ['target'], 'Open or attach to a Gerber editor and begin.', False)
+        if native and name.startswith('gerber_'):
+            continue
+        add(name, {'target': 'string'}, ['target'], 'Open or attach to an editor and begin.', False)
     for name in COMMIT + ROLLBACK:
-        description = 'Commit or roll back the transaction; leave the Gerber editor open.'
+        if native and name.startswith('gerber_'):
+            continue
+        description = 'Commit or roll back the transaction; leave the editor open.'
         if name.startswith('gerber_'):
             description = 'Finish or cancel the transaction and exit only an editor opened for this session.'
         add(name, {}, [], description)
     for name in HISTORY:
         add(name, {}, [], 'Undo/redo use the committed session and revision in the still-open editor.')
-    for op in sorted(READS | set(OPERATIONS)):
-        params = parameter_schema(op)
-        add('gerber_' + op, {'params': 'object'}, ['params'] if params['required'] else [],
-            'Native Gerber %s in request units (mm or in).' % op)
-        tools['gerber_' + op]['inputSchema']['properties']['params'] = params
+    fields = native.parameters(POINT) if native else None
+    if native:
+        for query in ('get_shapes', 'get_selection'):
+            add(kind + '_' + query, {}, [], 'Inspect native IDs and bounds in request units.')
+    operations = fields if native else OPERATIONS
+    for op in sorted(fields if native else READS | set(OPERATIONS)):
+        params = dict(type='object', properties=fields[op], required=list(fields[op]),
+                      additionalProperties=False) if native else parameter_schema(op)
+        name = kind + '_' + op
+        add(name, {'params': 'object'}, ['params'] if params['required'] else [],
+            'Native %s %s in request units (mm or in).' % (kind, op))
+        tools[name]['inputSchema']['properties']['params'] = params
     add('automation_execute_batch', dict(operations='array', capture='object'), ['operations'],
         'Ordered [{op, params, as?}]. Optional capture {checkpoints, batch_end, bounds} in request units.')
     batch = tools['automation_execute_batch']['inputSchema']['properties']
     variants = []
-    for op in sorted(OPERATIONS):
-        properties = dict(op={'const': op}, params=tools['gerber_' + op]['inputSchema']['properties']['params'])
-        if op.startswith('add_') or op == 'duplicate':
+    for op in sorted(operations):
+        properties = dict(op={'const': op}, params=tools[kind + '_' + op]['inputSchema']['properties']['params'])
+        if op != 'add_tool' and (op.startswith('add_') or op == 'duplicate'):
             properties['as'] = dict(type='string', minLength=1)
         variants.append(dict(type='object', required=['op', 'params'], properties=properties,
                              additionalProperties=False))
@@ -141,9 +153,14 @@ def schemas():
 
 
 TOOLS = schemas()
+EDITOR_TOOLS = {'geo_editor': schemas('geometry'), 'exc_editor': schemas('excellon')}
 
 
 class Client:
+    @property
+    def tools(self):
+        return EDITOR_TOOLS.get(self.app.call_source, TOOLS)
+
     def __init__(self, app):
         self.app = app
         self.runner = app.automation
@@ -195,10 +212,12 @@ class Client:
             raise ValueError('An edit session is already active.')
         self.opened = self.app.call_source == 'app'
         if self.opened:
-            if self.collection('flatcam_get_object', {'name': target})['kind'] != 'gerber':
-                raise ValueError('Expected a Gerber object.')
+            if self.collection('flatcam_get_object', {'name': target})['kind'] not in ('gerber', 'geometry', 'excellon'):
+                raise ValueError('Expected an editable object.')
             self.collection('flatcam_select_object', {'name': target})
             self.app.on_editing_start()
+        if self.app.call_source in EDITOR_TOOLS:
+            return self._attach(target)
         if self.app.call_source != 'grb_editor':
             raise ValueError('Gerber editor unavailable.')
         # A successful asynchronous Gerber load resets history once. A failed
@@ -220,6 +239,10 @@ class Client:
         if self.editor_session != r.editor.history.session or self.source is not r.editor.gerber_obj or (
                 self.opened and (r.editor.history.undo_stack or r.editor.history.redo_stack)):
             raise ValueError('Gerber editor changed during loading.')
+        return self._attach(target)
+
+    def _attach(self, target):
+        r = self.runner
         self.session = r.begin(target)
         r.external_session = self.session
         r.external = True
@@ -227,31 +250,52 @@ class Client:
         self.categories.clear()
         self.target = target
         self.source = r.source
-        return dict(status='ok', session=self.session, target=target, revision=0, units=r.storage.units)
+        self.editor = r.editor
+        self.call_source = self.app.call_source
+        return dict(status='ok', session=self.session, target=target, revision=0, units=r.storage.units,
+                    operations=sorted(r.operations))
+
+    def _stack(self, redo=False):
+        e = self.editor
+        if self.call_source == 'geo_editor':
+            return e._history_redo if redo else e._history_undo
+        return e.history.redo_stack if redo else e.history.undo_stack
+
+    def _revision(self):
+        if self.call_source == 'geo_editor':
+            return self.editor._history_revision
+        if self.call_source == 'exc_editor':
+            return self.editor.history.revision
+        return self.editor.geometry_revision
 
     def history(self, name, args):
         r = self.runner
-        e = r.editor
+        e = self.editor
         redo = name == 'automation_redo'
-        stack = e.history.redo_stack if redo else e.history.undo_stack
+        stack = self._stack(redo)
         self.require('modify')
         for category in self.categories:
             self.require(category)
-        if r.session or e.in_action or self.app.call_source != 'grb_editor' or e.gerber_obj is not self.source or \
+        field = {'geo_editor': 'fcgeometry', 'exc_editor': 'edited_obj'}.get(self.call_source, 'gerber_obj')
+        if r.session or e.in_action or self.app.call_source != self.call_source or getattr(e, field) is not self.source or \
                 self.source.obj_options['name'] != self.target or not stack or \
                 not any(step is stack[-1] for step in self.entries) or \
-                args['expected_revision'] != self.revision or e.geometry_revision != self.geometry_revision:
+                args['expected_revision'] != self.revision or self._revision() != self.geometry_revision:
             raise ValueError('No eligible automation history entry.')
-        if not e.history.replay(redo=redo):
+        if self.call_source == 'grb_editor':
+            replayed = e.history.replay(redo=redo)
+        else:
+            replayed = e.redo() if redo else e.undo()
+        if not replayed:
             raise ValueError('Editor history is busy.')
-        self.geometry_revision = e.geometry_revision
+        self.geometry_revision = self._revision()
         self.revision += 1
         return dict(status='ok', revision=self.revision)
 
     def call(self, name, args):
-        if name not in TOOLS or not isinstance(args, dict):
+        if name not in self.tools or not isinstance(args, dict):
             raise ValueError('Unknown tool or invalid arguments.')
-        schema = TOOLS[name]['inputSchema']
+        schema = self.tools[name]['inputSchema']
         fields = schema['properties']
         if not set(schema['required']).issubset(args) or any(
                 k not in fields or type(v) is not TYPES[fields[k]['type']] or
@@ -260,6 +304,9 @@ class Client:
         if name.startswith('flatcam_'):
             return self.collection(name, args)
         if name in BEGIN:
+            if name == 'gerber_start_edit' and self.app.call_source == 'app' and \
+                    self.collection('flatcam_get_object', {'name': args['target']})['kind'] != 'gerber':
+                raise ValueError('Expected a Gerber object.')
             return self.begin(args['target'])
         if args['session'] != self.session or args['target'] != self.target or \
                 args['units'].upper() not in ('MM', 'IN', 'INCH'):
@@ -280,11 +327,12 @@ class Client:
             if name in COMMIT:
                 for category in self.categories:
                     self.require(category)
-                previous = list(r.editor.history.undo_stack)
+                previous = list(self._stack())
                 r.commit(self.session)
-                self.entries = [step for step in r.editor.history.undo_stack
-                                if step['label'] == 'Automation' and not any(step is old for old in previous)]
-                self.geometry_revision = r.editor.geometry_revision
+                self.entries = [step for step in self._stack()
+                                if (step[-1] if isinstance(step, tuple) else step['label']) == 'Automation'
+                                and not any(step is old for old in previous)]
+                self.geometry_revision = self._revision()
                 self.revision = revision
             else:
                 r.rollback(self.session)
@@ -302,8 +350,8 @@ class Client:
         if name in Canvas.TOOLS:
             options = {k: v for k, v in args.items() if k not in SCOPE}
             return Canvas.dispatch(r, name, dict(options, units=args['units']))
-        if name.startswith('gerber_'):
-            op = name[7:]
+        if name.startswith(('gerber_', 'geometry_', 'excellon_')):
+            op = name.split('_', 1)[1]
             if op in READS:
                 return r.query(self.session, dict(args, op=op))
             args = dict(args)

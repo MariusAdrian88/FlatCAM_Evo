@@ -3760,6 +3760,8 @@ class AppExcEditor(QtCore.QObject):
         self.ui.drills_frame.show()
 
     def deactivate(self):
+        if getattr(self.app, 'automation_tool', None):
+            self.app.automation_tool.hide_editor_panel()
         self.history.reset()
         try:
             QtGui.QGuiApplication.restoreOverrideCursor()

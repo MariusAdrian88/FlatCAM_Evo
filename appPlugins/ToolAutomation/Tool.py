@@ -326,12 +326,12 @@ class ToolAutomation(AppTool):
 
     def _load_recording(self):
         runner = self.runner
-        obj = runner.editor.gerber_obj
+        obj = self._editor_object()
         if obj is None:
-            raise ValueError(_("Open a Gerber layer in the editor first."))
+            raise ValueError(_("Open a supported object in the editor first."))
         path, _filter = QtWidgets.QFileDialog.getOpenFileName(self, _("Replay"), "", "JSON (*.json)")
         if path:
-            if runner is not self.runner or obj is not runner.editor.gerber_obj:
+            if runner is not self.runner or obj is not self._editor_object():
                 raise ValueError(_("The editor target changed."))
             runner.replay(path, obj.obj_options['name'])
             self.refresh()
@@ -637,12 +637,28 @@ class ToolAutomation(AppTool):
         self.refresh()
 
     def _editor(self):
+        source = getattr(self.app, 'call_source', None)
+        if source in ('geo_editor', 'exc_editor'):
+            return getattr(self.app, source)
         editor = getattr(self.app, 'grb_editor', None)
         if editor is None or getattr(editor, 'gerber_obj', None) is None:
             return None
         return editor
 
+    def _editor_object(self):
+        field = {'geo_editor': 'fcgeometry', 'exc_editor': 'edited_obj'}.get(
+            getattr(self.app, 'call_source', None), 'gerber_obj')
+        editor = self.runner.gerber_editor if field == 'gerber_obj' else self._editor()
+        return getattr(editor, field, None)
+
+    def _editor_widget(self):
+        field = {'geo_editor': 'geo_edit_widget', 'exc_editor': 'exc_edit_widget'}.get(
+            getattr(self.app, 'call_source', None), 'grb_edit_widget')
+        return getattr(self._editor().ui, field)
+
     def _custom_box(self):
+        if getattr(self.app, 'call_source', None) in ('geo_editor', 'exc_editor'):
+            return self._editor_widget().layout()
         # Installing the button only needs the editor widget to exist (it is built
         # before gerber_obj is assigned during activation); showing the panel
         # additionally requires an active edit, checked via _editor().
@@ -703,9 +719,10 @@ class ToolAutomation(AppTool):
         try:
             # Seat the editor widget first (the CopperPour/region pattern): the panel
             # is a child of it, so editor refreshes that reseat it keep the panel.
-            if ui.properties_scroll_area.widget() is not editor.ui.grb_edit_widget:
+            widget = self._editor_widget()
+            if ui.properties_scroll_area.widget() is not widget:
                 ui.properties_scroll_area.takeWidget()
-                ui.properties_scroll_area.setWidget(editor.ui.grb_edit_widget)
+                ui.properties_scroll_area.setWidget(widget)
             if ui.splitter.sizes()[0] == 0:
                 ui.splitter.setSizes([1, 1])
             ui.notebook.setCurrentWidget(ui.properties_tab)

@@ -1,7 +1,7 @@
-"""GUI-thread Gerber sessions. Live and animated execute return a growing result list.
+"""GUI-thread editor sessions. Live and animated execute return a growing result list.
 
 Modes: live (default), animated (interval in milliseconds), instant.
-The target is the name of the currently open Gerber editor object.
+The target is the name of the currently open editor object.
 """
 from copy import deepcopy
 from math import isfinite
@@ -19,6 +19,8 @@ from appEditors.grb_operations import GerberStorage, shape_id
 
 PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file')
 OPERATION_PERMISSION = {
+    'add_path': 'create', 'select_shape': 'modify',
+    'add_tool': 'create', 'add_drill': 'create', 'add_slot': 'create',
     'add_pad': 'create', 'add_track': 'create', 'add_region': 'create', 'add_polygon': 'create',
     'add_rectangle': 'create', 'add_arc': 'create', 'add_text': 'create', 'duplicate': 'create',
     'move_shape': 'modify', 'resize_pad': 'modify', 'change_track_width': 'modify',
@@ -45,6 +47,9 @@ class Automation(QtCore.QObject):
     def __init__(self, editor):
         super().__init__(editor)
         self.editor = editor
+        self.gerber_editor = editor
+        self.adapter = None
+        self.operations = OPERATIONS
         self.session = None
         self._stopping = False
         self.epoch = 0
@@ -89,7 +94,7 @@ class Automation(QtCore.QObject):
             self.external = False
 
     def _history_changed(self):
-        if self.session and self.editor.history.pending is not self.pending:
+        if self.session and not self.adapter and self.editor.history.pending is not self.pending:
             self._stop()
             self.session = None
             self._release()
@@ -135,8 +140,40 @@ class Automation(QtCore.QObject):
         if QtCore.QThread.currentThread() != self.editor.thread():
             raise RuntimeError('Automation requires the editor GUI thread.')
 
+    def _target_adapter(self):
+        app = self.gerber_editor.app
+        if app.call_source == 'geo_editor':
+            from appAutomation.EditorTargets import GeometryTarget
+            return GeometryTarget(app.geo_editor)
+        if app.call_source == 'exc_editor':
+            from appAutomation.EditorTargets import ExcellonTarget
+            return ExcellonTarget(app.exc_editor)
+        return None
+
     def begin(self, target):
         self._thread()
+        if self._stopping or self.session:
+            raise ValueError('An automation session is already active.')
+        adapter = self._target_adapter()
+        if adapter:
+            if adapter.editor.in_action or adapter.source is None or not isinstance(target, str) or not target or \
+                    target != adapter.source.obj_options['name']:
+                raise ValueError('Expected an idle, open editor target.')
+            log = Recorder(adapter)
+            adapter.reserve()
+            self.editor = adapter.editor
+            self.adapter = adapter
+            self.operations = adapter.operations
+            self.source = adapter.source
+            self.target = target
+            self.baseline = adapter.baseline
+            self.original = {shape: shape.geo for shape in shapes(self.baseline)}
+            self.storage = adapter
+        else:
+            log = self._begin_gerber(target)
+        return self._start_session(log)
+
+    def _begin_gerber(self, target):
         e = self.editor
         if self._stopping or self.session or e.app.call_source != 'grb_editor' or e.in_action or e.gerber_obj is None or \
                 not isinstance(target, str) or not target or target != e.gerber_obj.obj_options['name']:
@@ -159,6 +196,9 @@ class Automation(QtCore.QObject):
         # Retain the original lists for prior history entries and editor tool references.
         e.storage_dict = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
+        return log
+
+    def _start_session(self, log):
         self._log = log
         self.recording = None
         self._review_tools = self._review_geos = None
@@ -182,6 +222,13 @@ class Automation(QtCore.QObject):
     def _check(self, session, restoring=False):
         self._thread()
         e = self.editor
+        if self.adapter:
+            if self._stopping or not self.session or session != self.session or not self.adapter.current() or \
+                    self.source is not self.adapter.source or not restoring and (
+                        e.app.call_source != self.adapter.call_source or e.units != self.storage.units or
+                        self.source.obj_options['name'] != self.target or e.in_action):
+                raise ValueError('Stale automation session or editor target.')
+            return
         if self._stopping or not self.session or session != self.session or e.history.pending is not self.pending or \
                 e.gerber_obj is not self.source or e.storage_dict is not self.storage.apertures or \
                 self.pending[1:] != (e.history.session, e.geometry_revision):
@@ -251,6 +298,8 @@ class Automation(QtCore.QObject):
         params = request.get('params', {})
         if not isinstance(params, dict) or 'units' in params:
             result = dict(status='error', code='invalid_params', message='Supply units at request level only.')
+        elif self.adapter:
+            result = self.adapter.inspect(name, params, _unit_factor(self.storage.units, request['units']))
         elif name == 'get_selection' and not params:
             result = get_shapes(self.storage, dict(ids=[shape_id(s) for s in self.editor.selected],
                                                    units=request['units']))
@@ -297,7 +346,9 @@ class Automation(QtCore.QObject):
         self._thread()
         if self.session or self.external or self.editor.in_action or self.mode not in ('instant', 'live', 'animated'):
             raise ValueError('Replay requires an idle local editor.')
-        items, units, checkpoints = prepare(recording, self.editor, self._replay_permitted, self._font)
+        adapter = self._target_adapter()
+        editor = adapter.editor if adapter else self.gerber_editor
+        items, units, checkpoints = prepare(recording, editor, self._replay_permitted, self._font, adapter)
         self.begin(target)
         self.policy = {'checkpoints': checkpoints}
         self._review_selection = list(self.editor.selected)
@@ -311,7 +362,11 @@ class Automation(QtCore.QObject):
         delta = self._snapshots.pop()
         delta.apply(self.storage.apertures, False)
         delta.apply(self._review_tools, False, self._review_geos)
-        self.editor.selected = [shape for shape in self._review_selection if shape in self._review_geos]
+        if self.adapter:
+            self.adapter.selected = delta.previous_selection
+            self.adapter.sync()
+        else:
+            self.editor.selected = [shape for shape in self._review_selection if shape in self._review_geos]
         self._index = len(self._snapshots)
         self.revision += 1
         del self.results[self._index:]
@@ -343,10 +398,10 @@ class Automation(QtCore.QObject):
             aliases = {}
             for index, item in enumerate(request['operations']):
                 name = item.get('op') if isinstance(item, dict) else None
-                if isinstance(name, str) and name not in OPERATIONS:
-                    return [self._error(index, 'unsupported_operation', 'Unsupported Gerber operation.')]
+                if isinstance(name, str) and name not in self.operations:
+                    return [self._error(index, 'unsupported_operation', 'Unsupported operation for this target.')]
                 try:
-                    name, _, alias = resolve(item, aliases, request['units'])
+                    name, _, alias = resolve(item, aliases, request['units'], self.operations)
                 except ValueError as exc:
                     return [self._error(index, 'invalid_operation', str(exc))]
                 if alias:
@@ -418,7 +473,7 @@ class Automation(QtCore.QObject):
                 return
 
     def _flush(self):
-        if self._needs_plot and self.editor.history.pending is self.pending:
+        if self._needs_plot and (self.adapter.current() if self.adapter else self.editor.history.pending is self.pending):
             self._needs_plot = False
             self.editor.plot_all()
 
@@ -448,7 +503,7 @@ class Automation(QtCore.QObject):
         self._check(session)
         for shape in shapes(self.storage.apertures):
             if shape_id(shape) == identity:
-                self._show(shape.geo.get('solid', shape.geo.get('clear')), kind)
+                self._show(shape.geo if self.adapter else shape.geo.get('solid', shape.geo.get('clear')), kind)
                 return
         raise ValueError('Shape not found in this layer.')
 
@@ -560,8 +615,8 @@ class Automation(QtCore.QObject):
             self._check(self.session)
             if self.replay_units is not None:
                 self.units = self.replay_units[index]
-            name, params, alias = resolve(self.items[index], self.aliases, self.units)
-            resolution_changed = resolution(self.editor.app.options) != self._log.data['resolution']
+            name, params, alias = resolve(self.items[index], self.aliases, self.units, self.operations)
+            resolution_changed = resolution(self.editor.app.options, self.adapter) != self._log.data['resolution']
             if self.replay_units is not None and resolution_changed:
                 result = dict(status='error', code='invalid_operation', message='Replay resolution changed.')
             elif self.replay_units is not None and index in self.policy['checkpoints'] and \
@@ -580,8 +635,12 @@ class Automation(QtCore.QObject):
                     return
                 if name == 'add_text':
                     self.storage.font = self._font()
-                result = OPERATIONS[name](self.storage, params)
-        except ValueError as exc:
+                if self.adapter:
+                    previous_selection = self.adapter.selected
+                result = self.operations[name](self.storage, params)
+                if self.adapter:
+                    self.adapter.sync()
+        except (ValueError, OverflowError) as exc:
             result = dict(status='error', code='invalid_operation', message=str(exc))
         self._clear()
         self.frame = 0
@@ -606,6 +665,9 @@ class Automation(QtCore.QObject):
             self._log.append(name, params, result, checkpoint)
             if not self._session_grouped or self.replay_units is not None:
                 delta = EditDelta(self._review_tools, self.storage.apertures, self._review_geos, result)
+                if self.adapter:
+                    delta.previous_selection = previous_selection
+                    delta.selection = self.adapter.selected
                 delta.apply(self._review_tools, True, self._review_geos)
                 self._snapshots.append(delta)
             if self.follow and result['bounds'] is not None:
@@ -739,6 +801,9 @@ class Automation(QtCore.QObject):
         self.ended.emit()
 
     def rollback(self, session):
+        if self.adapter:
+            self._finish_editor(session, False)
+            return
         self._restore(session)
         self._release()
         self.editor.history.refresh()
@@ -746,6 +811,28 @@ class Automation(QtCore.QObject):
 
     def cancel(self):
         self.rollback(self.session)
+
+    def _finish_editor(self, session, accept):
+        self._check(session, restoring=not accept)
+        self._stop()
+        self.clear_outline()
+        self.inspection_bounds = None
+        adapter = self.adapter
+        adapter.restore()
+        if accept:
+            if self._session_grouped:
+                adapter.commit(adapter.apertures, adapter.selected)
+            else:
+                for delta in self._snapshots:
+                    delta.apply(self.baseline, True)
+                    adapter.commit(self.baseline, delta.selection)
+        self.session = None
+        self._release()
+        self.adapter = None
+        self.operations = OPERATIONS
+        self.editor = self.gerber_editor
+        self.ended.emit()
+        adapter.refresh()
 
     def _commit_steps(self, session):
         e = self.editor
@@ -769,6 +856,9 @@ class Automation(QtCore.QObject):
         self._check(session)
         if self.running:
             raise RuntimeError('Finish or stop the batch before committing.')
+        if self.adapter:
+            self._finish_editor(session, True)
+            return
         if not self._session_grouped and self._snapshots:
             self._commit_steps(session)
             return

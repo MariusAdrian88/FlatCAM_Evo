@@ -37,7 +37,10 @@ def dispatch(runner, name, args):
     elif not runner.follow:
         raise PermissionError('Enable Follow the AI view to allow zoom.')
     elif name == 'canvas_zoom_fit':
-        runner.editor.on_zoom_fit()
+        if runner.adapter:
+            runner.editor.app.on_zoom_fit()
+        else:
+            runner.editor.on_zoom_fit()
     else:
         runner._follow(args['bounds'])
     return dict(status='ok', revision=runner.revision)

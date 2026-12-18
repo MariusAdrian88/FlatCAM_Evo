@@ -2730,6 +2730,8 @@ class App(QtCore.QObject):
 
             # set call source to the Editor we go into
             self.call_source = 'geo_editor'
+            if getattr(self, 'automation_tool', None):
+                self.automation_tool.install_editor_button()
         elif edited_object.kind == 'excellon':
             if self.exc_editor is None:
                 self.ui.menuobjects.setDisabled(False)
@@ -2746,6 +2748,8 @@ class App(QtCore.QObject):
 
             # set call source to the Editor we go into
             self.call_source = 'exc_editor'
+            if getattr(self, 'automation_tool', None):
+                self.automation_tool.install_editor_button()
         elif edited_object.kind == 'gerber':
             if self.grb_editor is None:
                 self.ui.menuobjects.setDisabled(False)

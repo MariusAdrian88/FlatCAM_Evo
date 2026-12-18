@@ -34,15 +34,15 @@ def shapes(tools):
         yield from tool['geometry']
 
 
-def resolve(item, aliases, units):
+def resolve(item, aliases, units, operations=OPERATIONS):
     if not isinstance(item, dict) or set(item) - {'op', 'params', 'as'}:
         raise ValueError('Expected an operation with parameters.')
     name = item.get('op')
-    if not isinstance(name, str) or name not in OPERATIONS:
-        raise ValueError('Unsupported Gerber operation.')
+    if not isinstance(name, str) or name not in operations:
+        raise ValueError('Unsupported operation for this target.')
     alias = item.get('as')
     if 'as' in item and (not isinstance(alias, str) or not alias or alias in aliases or
-                         not (name.startswith('add_') or name == 'duplicate')):
+                         name == 'add_tool' or not (name.startswith('add_') or name == 'duplicate')):
         raise ValueError('Expected a unique creation alias.')
     params = item.get('params')
     if not isinstance(params, dict) or 'units' in params:

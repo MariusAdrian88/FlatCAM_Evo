@@ -149,6 +149,8 @@ class VertexGrips:
 
     def sync(self):
         """Grips on the only selected shape while the Select tool is active; none in any other case."""
+        if getattr(self.editor.app, 'headless', False) is True:
+            return
         self.segment_drag.sync()
         editor = self.editor
         selected = list(editor.selected)

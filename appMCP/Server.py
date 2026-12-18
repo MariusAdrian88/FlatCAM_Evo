@@ -6,7 +6,7 @@ import secrets
 
 from PyQt6 import QtCore, QtNetwork
 
-from appMCP.Gerber import Client, TOOLS
+from appMCP.Gerber import Client
 
 
 def tool_result(result):
@@ -162,7 +162,7 @@ class Server(QtCore.QObject):
         if not self.ready:
             return self.send(key, error=dict(code=-32600, message='Initialize first.'))
         if method == 'tools/list':
-            return self.send(key, result=dict(tools=list(TOOLS.values())))
+            return self.send(key, result=dict(tools=list(self.client.tools.values())))
         if method != 'tools/call':
             return self.send(key, error=dict(code=-32601, message='Unsupported method.'))
         if self.pending:

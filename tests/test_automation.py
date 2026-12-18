@@ -1089,6 +1089,137 @@ def real_app():
             pass
 
 
+def test_geometry_path_replay(real_app):
+    import io
+    import json
+    import ezdxf
+    from shapely import LineString
+    from appParsers.DXF import dxf_to_shapes
+    from appMCP.Gerber import Client
+
+    app = real_app
+    app.app_obj.new_geometry_object('outline')
+    app.collection.get_by_name('outline').tools[1]['solid_geometry'] = [LineString([(0, 0), (4, 4)])]
+
+    def preview(job, app_obj):
+        job.gcode_parsed = [dict(geom=LineString([(5, 6), (9, 10)]), kind=['C', 'S'])]
+
+    app.app_obj.new_object('cncjob', 'preview', preview, plot=False)
+    app.app_obj.new_geometry_object('paths')
+    app.collection.set_active('paths')
+    app.on_editing_start()
+    editor, runner = app.geo_editor, app.automation
+    tool = app.automation_tool
+    tool._editor_button.click()
+    assert editor.ui.geo_edit_widget.isAncestorOf(tool)
+    manual = LineString([(10, 10), (11, 12)])
+    editor.add_shape(manual)
+    runner.mode = 'instant'
+    session = runner.begin('paths')
+    request = dict(session=session, target='paths', expected_revision=0, units='mm', operations=[
+        {'op': 'add_path', 'as': 'line', 'params': {'points': [[0, 0], [3, 4]]}},
+        {'op': 'select_shape', 'params': {'id': 'line'}},
+        {'op': 'move_shape', 'params': {'id': 'line', 'offset': [2, 1]}}])
+    response = json.loads(app.shell.tcl.call('automation_batch', json.dumps(request)))
+    assert [r['status'] for r in response['results']] == ['ok'] * 3
+    assert editor.selected[0].geo.bounds == (2, 1, 5, 5)
+    assert runner.capture.capture_selection()['png']
+    assert runner.capture.capture_object('outline')['bounds'] == (0, 0, 4, 4)
+    assert runner.capture.capture_object('preview')['bounds'] == (5, 6, 9, 10)
+    recording = runner.record(session)
+    identity = response['results'][0]['created'][0]
+    changed = runner.execute(session, dict(request, expected_revision=3, operations=[
+        {'op': 'rotate', 'params': {'id': identity, 'angle': 90, 'origin': [2, 1]}},
+        {'op': 'mirror', 'params': {'id': identity, 'axis': 'x', 'origin': [0, 0]}},
+        {'op': 'delete_shape', 'params': {'id': identity}},
+        {'op': 'add_polygon', 'params': {'points': [[0, 0], [1, 0], [0, 1]]}}]))
+    assert changed[2]['deleted'] == [identity] and changed[2]['bounds'] == (-2, -4, 2, -1)
+    assert list(editor.storage.get_objects())[-1].geo.geom_type == 'LinearRing'
+    tool.rollback_button.click()
+    assert [s.geo for s in editor.storage.get_objects()] == [manual]
+    runner.replay_permissions.update(create=True, modify=True)
+    assert runner.replay(recording, 'paths')[-1]['status'] == 'ok'
+    tool.accept_button.click()
+    assert list(editor.storage.get_objects())[-1].geo.length == 5
+    editor.undo()
+    assert [s.geo for s in editor.storage.get_objects()] == [manual]
+    editor.undo()
+    assert not list(editor.storage.get_objects())
+    editor.redo()
+    editor.redo()
+    assert list(editor.storage.get_objects())[-1].geo.bounds == (2, 1, 5, 5)
+    client = Client(app)
+    assert 'geometry_rotate' in client.tools and 'gerber_add_pad' not in client.tools
+    obj = editor.fcgeometry
+    editor.update_editor_geometry(obj)
+    paths = dxf_to_shapes(ezdxf.read(io.StringIO(obj.source_file)))
+    assert any(g.equals(LineString([(2, 1), (5, 5)])) for g in paths)
+    app.on_editing_final_action()
+    app.qapp.processEvents()
+
+
+def test_excellon_slot_undo(real_app, tmp_path, monkeypatch):
+    from tests.helpers_objects import reparse_excellon
+    from appMCP.Gerber import Client
+
+    app = real_app
+    app.app_obj.new_excellon_object('holes')
+    app.collection.set_active('holes')
+    app.on_editing_start()
+    editor, runner = app.exc_editor, app.automation
+    app.automation_tool._editor_button.click()
+    assert editor.ui.exc_edit_widget.isAncestorOf(app.automation_tool)
+    runner.mode = 'instant'
+    client = Client(app)
+    runner.permissions.update(inspect=True, create=False, capture=True, modify=True)
+    session = client.call('automation_begin', dict(target='holes'))['session']
+    assert 'excellon_add_slot' in client.tools and 'geometry_add_path' not in client.tools
+    request = dict(session=session, target='holes', expected_revision=0, units='mm', operations=[
+        {'op': 'add_tool', 'params': {'diameter': 1.25}},
+        {'op': 'add_drill', 'params': {'diameter': 1.25, 'position': [1, 2]}},
+        {'op': 'add_slot', 'params': {'diameter': 1.25, 'start': [3, 4], 'end': [7, 4]}}])
+    assert client.call('automation_execute_batch', request)['code'] == 'permission_denied'
+    assert 1.25 not in editor.storage_dict
+    runner.permissions['create'] = True
+    scope = dict(session=session, target='holes', units='mm')
+    for index, item in enumerate(request['operations']):
+        response = client.call('excellon_' + item['op'], dict(scope, expected_revision=index, params=item['params']))
+        assert response['status'] == 'ok'
+    assert runner.capture.capture_object('holes')['png']
+    records = client.call('excellon_get_shapes', dict(scope, expected_revision=3))['shapes']
+    assert [row['diameter'] for row in records] == [1.25, 1.25]
+    recording = runner.record(session)
+    client.call('automation_commit', dict(scope, expected_revision=3))
+    client.call('automation_undo', dict(scope, expected_revision=3))
+    assert 1.25 not in editor.storage_dict
+    runner.replay_permissions['create'] = True
+    assert runner.replay(recording, 'holes')[-1]['status'] == 'ok'
+    assert len(editor.slot_points_edit[1.25]) == 1
+    runner.step_back()
+    assert not editor.slot_points_edit.get(1.25)
+    runner.rollback(runner.session)
+    client.call('automation_redo', dict(scope, expected_revision=4))
+    drill, slot = editor.storage_dict[1.25].get_objects()
+    assert drill.geo.bounds == (0.375, 1.375, 1.625, 2.625)
+    assert slot.exc_slot == ((3, 4), (7, 4))
+    assert slot.geo.bounds == pytest.approx((2.375, 3.375, 7.625, 4.625))
+    runner.permissions.update(inspect=False, create=False, capture=False, modify=False)
+    source = editor.edited_obj
+    monkeypatch.setitem(app.options, 'excellon_exp_units', 'METRIC')
+    assert editor.update_fcexcellon(source, in_place=True, on_complete=app.on_editing_final_action) == 'pending'
+    for _ in range(500):
+        if app.call_source == 'app':
+            break
+        QTest.qWait(10)
+    assert app.call_source == 'app'
+    again = reparse_excellon(app, source.source_file, tmp_path)
+    tool, = again.tools.values()
+    assert tool['tooldia'] == pytest.approx(1.25)
+    assert tuple(tool['drills'][0].coords[0]) == pytest.approx((1, 2))
+    assert [p.coords[0] for p in tool['slots'][0]] == [(3, 4), (7, 4)]
+    app.qapp.processEvents()
+
+
 def test_editor_local_panel_on_real_app(real_app, subtests):
     app = real_app
     tool = app.automation_tool
