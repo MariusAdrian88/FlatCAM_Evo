@@ -163,6 +163,41 @@ def test_capture_permissions_gate_direct_and_pending(subtests):
     runner.permissions['capture'] = True
     with subtests.test('granted direct capture renders'):
         assert runner.capture.capture_area(bounds)['status'] == 'ok'
+    outline = runner.outline_layer = SimpleNamespace(visible=True)
+    highlight = runner.overlay = SimpleNamespace(visible=True, clear=lambda **kwargs: None)
+    with subtests.test('clean capture waits for a draw without either overlay'):
+        pending = runner.capture.capture_canvas(1)
+        QTest.qWait(40)
+        hidden = not outline.visible and not highlight.visible
+        assert not pending.done()
+        canvas.events.draw()
+        QTest.qWait(40)
+        assert hidden and pending.result(timeout=0)['status'] == 'ok'
+        assert outline.visible and highlight.visible
+    with subtests.test('exact visible capture keeps both overlays'):
+        pending = runner.capture.capture_canvas(1, overlay=True)
+        assert outline.visible and highlight.visible
+        canvas.events.draw()
+        QTest.qWait(40)
+        assert pending.result(timeout=0)['status'] == 'ok'
+    with subtests.test('timeout restores only previously visible layers'):
+        highlight.visible = False
+        pending = runner.capture.capture_canvas(1, timeout=20)
+        QTest.qWait(60)
+        assert pending.result(timeout=0)['code'] == 'timeout'
+        assert outline.visible and not highlight.visible
+        highlight.visible = True
+    with subtests.test('an overlay added during capture requires another actual draw'):
+        runner.outline_layer = None
+        pending = runner.capture.capture_canvas(1)
+        runner.outline_layer = outline
+        canvas.events.draw()
+        QTest.qWait(40)
+        assert not pending.done() and not outline.visible
+        canvas.events.draw()
+        QTest.qWait(40)
+        assert pending.result(timeout=0)['status'] == 'ok'
+        assert outline.visible and highlight.visible
     pending = runner.capture.capture_canvas(1)
     assert not pending.done()
     runner.permissions['capture'] = False
@@ -170,7 +205,14 @@ def test_capture_permissions_gate_direct_and_pending(subtests):
     QTest.qWait(80)
     with subtests.test('revocation before readback denies the pending capture'):
         assert pending.done() and pending.result(timeout=0)['code'] == 'permission_denied'
+        assert outline.visible and highlight.visible
+    runner.permissions['capture'] = True
+    pending = runner.capture.capture_canvas(1)
     runner.rollback(session)
+    with subtests.test('rollback cancels readback and restores visibility'):
+        assert pending.result(timeout=0)['code'] == 'stale_revision'
+        assert outline.visible and highlight.visible
+    runner.permissions['capture'] = False
     session = runner.begin('top')
     with subtests.test('capture_changes is denied before the no-changes check'):
         assert runner.capture.capture_changes()['code'] == 'permission_denied'

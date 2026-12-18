@@ -84,8 +84,8 @@ class CanvasCapture:
                     target=getattr(self.runner, 'target', None),
                     revision=getattr(self.runner, 'revision', None))
 
-    def capture_canvas(self, revision, timeout=1000):
-        """Return a Future. Consume on completion; never block Qt waiting for it."""
+    def capture_canvas(self, revision, timeout=1000, *, overlay=False):
+        """Return a clean frame Future, or the exact visible canvas with overlay=True."""
         r = self.runner
         r._check(r.session)
         future = Future()
@@ -108,11 +108,29 @@ class CanvasCapture:
         r._flush()
         self.pending = future
         self.revision = revision
+        self.session = r.session
         self.draw = draw
-        draw.connect(self._painted, position='last')
+        self.overlay = overlay
+        self.hidden = []
         self.timeout.start(timeout)
-        canvas.update()
+        try:
+            self._hide_overlays()
+            draw.connect(self._painted, position='last')
+            canvas.update()
+        except (ValueError, RuntimeError, AttributeError, TypeError):
+            self._resolve(dict(status='error', code='canvas_unavailable'))
         return future
+
+    def _hide_overlays(self):
+        if self.overlay:
+            return False
+        changed = False
+        for layer in (self.runner.outline_layer, self.runner.overlay):
+            if layer is not None and layer.visible:
+                self.hidden.append(layer)
+                layer.visible = False
+                changed = True
+        return changed
 
     def _painted(self, event):
         self.draw.disconnect(self._painted)
@@ -122,36 +140,22 @@ class CanvasCapture:
         r = self.runner
         canvas = r.editor.canvas
         try:
-            r._check(r.session)
-            if self.revision != r.revision:
+            if self.session != r.session or self.revision != r.revision:
                 self.cancel()
                 return
+            r._check(self.session)
             if not self._permitted():
                 self._resolve(self._denied())
                 return
             if not canvas.native.isVisible():
                 return
-            layer = getattr(r, 'outline_layer', None)
-            if layer is not None and getattr(r, 'outline_bounds', None) is not None and \
-                    not getattr(self, '_outline_hidden', False):
-                try:
-                    layer.visible = False
-                except (TypeError, AttributeError):
-                    pass
-                else:
-                    # Keep the inspection outline out of the clean frame capture.
-                    self._outline_hidden = True
-                    canvas.update()
-                    self.readback.start(16)
-                    return
+            # A query may have created an overlay since the draw request.
+            if self._hide_overlays():
+                self.draw.connect(self._painted, position='last')
+                canvas.update()
+                return
             image = canvas.native.grabFramebuffer()
             result = self._result(image, self._camera_bounds(), self._visible())
-            if getattr(self, '_outline_hidden', False):
-                self._outline_hidden = False
-                try:
-                    layer.visible = True
-                except (TypeError, AttributeError):
-                    pass
         except (ValueError, RuntimeError, AttributeError, TypeError):
             result = dict(status='error', code='canvas_unavailable')
         self._resolve(result)
@@ -167,17 +171,15 @@ class CanvasCapture:
             self._resolve(dict(status='error', code='stale_revision'))
 
     def _resolve(self, result):
-        if getattr(self, '_outline_hidden', False):
-            self._outline_hidden = False
-            layer = getattr(self.runner, 'outline_layer', None)
-            if layer is not None:
-                try:
-                    layer.visible = True
-                except (TypeError, AttributeError):
-                    pass
         self.timeout.stop()
         self.readback.stop()
         self.draw.disconnect(self._painted)
+        for layer in self.hidden:
+            try:
+                layer.visible = True
+            except (ValueError, RuntimeError, TypeError, AttributeError):
+                pass
+        self.hidden.clear()
         future, self.pending = self.pending, None
         r = self.runner
         if r.running and not r.timer.isActive() and (r._finishing or not r.paused or r._pending_steps):

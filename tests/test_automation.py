@@ -1081,21 +1081,30 @@ def test_direct_capture_notifies_panel(subtests):
         assert frame['status'] == 'ok'
         assert tool.ui.capture_label.pixmap() is not None
         assert runner.outline_bounds == tuple(float(v) for v in frame['bounds'])
-    inspected = runner.query(session, {'session': session, 'target': 'top', 'expected_revision': 3,
+    batch = dict(session=session, target='top', expected_revision=3, units='mm',
+                 operations=[{'op': 'add_pad', 'params': {
+                     'shape': 'C', 'position': [35, 15], 'diameter': 1.6}}])
+    tool.on_panel_replaced()
+    assert runner.execute(session, batch)[0]['status'] == 'ok'
+    inspected = runner.query(session, {'session': session, 'target': 'top', 'expected_revision': 4,
                                        'units': 'mm', 'op': 'find_in_area',
                                        'params': {'bounds': [40, 40, 45, 45]}})
     assert inspected['status'] == 'ok'
     assert runner.outline_bounds == (40.0, 40.0, 45.0, 45.0)
-    tool.on_panel_replaced()
     tool.run(toggle=False)
     with subtests.test('reopen restores the preview without reverting the inspected outline'):
         assert tool.ui.capture_label.pixmap() is not None
         assert runner.outline_bounds == (40.0, 40.0, 45.0, 45.0)
+    tool.on_panel_replaced()
+    assert runner.execute(session, dict(batch, expected_revision=4))[0]['status'] == 'ok'
     runner.rollback(session)
     assert runner.outline_bounds is None
-    tool.on_panel_replaced()
     tool.run(toggle=False)
     with subtests.test('reopen after rollback does not resurrect the cleared outline'):
+        assert runner.outline_bounds is None
+    with subtests.test('a historical preview cannot be outlined after rollback'):
+        tool.outline_cb.setChecked(False)
+        tool.outline_cb.setChecked(True)
         assert runner.outline_bounds is None
 
 
@@ -1117,5 +1126,4 @@ def test_completed_log_is_lightweight_and_session_bounded(subtests):
     with subtests.test('a new session starts with an empty log and no retained preview'):
         assert runner.completed_log == [] and runner.latest_capture is None
     runner.rollback(session)
-
 

@@ -31,7 +31,6 @@ class ToolAutomation(AppTool):
         self.activity = []
         self._replay_key = None
         self._replay_count = 0
-        self._last_bounds = None
         self._error_text = ""
         self._ui_connected = False
         self._runner_connected = None
@@ -187,7 +186,6 @@ class ToolAutomation(AppTool):
         self.ui.activity_list.clear()
         self._error_text = ''
         self.ui.error_label.setText('')
-        self._last_bounds = None
         self.ui.capture_label.clear()
         self.ui.capture_label.setText(_("No capture yet"))
 
@@ -199,10 +197,7 @@ class ToolAutomation(AppTool):
         self.refresh()
 
     def _replay(self, runner):
-        # Linear reconnect: replay only entries after the count already handled for
-        # this session, through the same handling as live results (activity, errors,
-        # bounds), then restore the latest capture preview. The log is lightweight
-        # (no PNGs); the preview comes from runner.latest_capture.
+        # Replay activity and errors only. The runner owns the current inspection.
         session_id = getattr(runner, 'session', None)
         if session_id is not None and session_id != self._replay_key:
             self._replay_key = session_id
@@ -214,9 +209,7 @@ class ToolAutomation(AppTool):
             self._replay_count += 1
         latest = getattr(runner, 'latest_capture', None)
         if latest is not None:
-            # Preview restore is independent of inspection bounds: the runner's
-            # current outline (a later query, or none after rollback) stays as is.
-            self.show_capture(latest, apply_outline=False)
+            self.show_capture(latest)
 
     def _disconnect_runner(self):
         runner, self._runner_connected = self._runner_connected, None
@@ -261,9 +254,9 @@ class ToolAutomation(AppTool):
         if runner is None:
             return
         runner.outline_enabled = bool(checked)
-        if checked and self._last_bounds is not None:
+        if checked and runner.session and runner.inspection_bounds is not None:
             try:
-                runner.set_outline(self._last_bounds)
+                runner.set_outline(runner.inspection_bounds)
             except (ValueError, TypeError) as exc:
                 self._set_error(str(exc))
         elif not checked:
@@ -329,6 +322,9 @@ class ToolAutomation(AppTool):
 
     def _on_completed(self, result):
         self._handle_result(result)
+        capture = result.get('capture')
+        if isinstance(capture, dict) and capture.get('png'):
+            self.show_capture(capture)
         self._replay_count += 1
         self.refresh()
 
@@ -338,26 +334,10 @@ class ToolAutomation(AppTool):
                                    getattr(runner, 'items', None) if runner is not None else None)
         self.activity.append(text)
         self.ui.activity_list.addItem(text)
-        capture = result.get('capture') if isinstance(result, dict) else None
-        bounds = None
-        if isinstance(capture, dict) and capture.get('bounds') is not None:
-            bounds = capture['bounds']
-        elif isinstance(result, dict):
-            bounds = result.get('bounds')
-        if bounds is not None:
-            self._last_bounds = bounds
-            if self.ui.outline_cb.isChecked() and runner is not None:
-                try:
-                    runner.set_outline(bounds)
-                except (ValueError, TypeError):
-                    pass
         if isinstance(result, dict) and result.get('status') == 'error':
             self._set_error(result.get('message', ''))
-        if isinstance(capture, dict) and capture.get('png'):
-            self.show_capture(capture)
-        self.refresh()
 
-    def show_capture(self, frame, apply_outline=True):
+    def show_capture(self, frame):
         image = QtGui.QImage()
         if not image.loadFromData(frame.get('png', b'')):
             return False
@@ -365,20 +345,6 @@ class ToolAutomation(AppTool):
             240, 180, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation)
         self.ui.capture_label.setPixmap(pixmap)
-        if isinstance(frame, dict) and frame.get('bounds') is not None:
-            runner = self.runner
-            if apply_outline:
-                # Direct/live captures move the outline to the area actually inspected.
-                self._last_bounds = frame['bounds']
-                if self.ui.outline_cb.isChecked() and runner is not None:
-                    try:
-                        runner.set_outline(frame['bounds'])
-                    except (ValueError, TypeError):
-                        pass
-            else:
-                # Preview restore on reconnect: never revert or resurrect the outline.
-                current = getattr(runner, 'outline_bounds', None) if runner is not None else None
-                self._last_bounds = current if current is not None else frame['bounds']
         return True
 
     def refresh(self):

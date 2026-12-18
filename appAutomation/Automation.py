@@ -59,6 +59,9 @@ class Automation(QtCore.QObject):
         self._snapshots = []
         self.follow = False
         self.outline_enabled = False
+        self.inspection_bounds = None
+        self.completed.connect(self._inspect_result)
+        self.captured.connect(self._inspect_result)
         self.outline_bounds = None
         self.outline_layer = None
         self.completed_log = []
@@ -146,6 +149,7 @@ class Automation(QtCore.QObject):
         # Session-scoped activity: the log and the retained preview reset per session.
         self.completed_log.clear()
         self.latest_capture = None
+        self.inspection_bounds = None
         self.clear_outline()
         self.capture.changes = None
         self.epoch += 1
@@ -234,13 +238,9 @@ class Automation(QtCore.QObject):
             result = QUERIES[name](self.storage, dict(params, units=request['units']))
         else:
             result = dict(status='error', code='invalid_query', message='Unsupported Gerber query.')
-        if self.outline_enabled and self.permitted('inspect'):
+        if self.permitted('inspect'):
             bounds = self._query_outline_bounds(name, params, result, request['units'])
-            if bounds is not None:
-                try:
-                    self.set_outline(bounds)
-                except (ValueError, TypeError):
-                    pass
+            self._inspect_bounds(bounds)
         # Inspector coordinates (bounds, violations distances) are in request units.
         extra = {'violations_units': request['units']} if 'violations' in result else {}
         return dict(result, target=self.target, revision=self.revision, units=request['units'],
@@ -357,6 +357,19 @@ class Automation(QtCore.QObject):
         except (TypeError, AttributeError):
             return
 
+    def _inspect_result(self, result):
+        capture = result.get('capture') or {}
+        self._inspect_bounds(capture.get('bounds') or result.get('bounds'))
+
+    def _inspect_bounds(self, bounds):
+        if self.session and bounds is not None:
+            self.inspection_bounds = bounds
+            if self.outline_enabled:
+                try:
+                    self.set_outline(bounds)
+                except (ValueError, TypeError):
+                    pass
+
     def set_outline(self, bounds):
         if not isinstance(bounds, (list, tuple)) or len(bounds) != 4 or \
                 any(type(v) not in (int, float) or not isfinite(v) for v in bounds) or \
@@ -368,7 +381,7 @@ class Automation(QtCore.QObject):
         else:
             self.outline_layer.clear(update=True)
         self.outline_layer.add(shape=box(*self.outline_bounds), color='#00FFFFFF',
-                                face_color='#00FFFFFF00', layer=0, update=True)
+                               face_color='#00FFFF00', layer=0, update=True)
 
     def clear_outline(self):
         self.outline_bounds = None
@@ -581,6 +594,7 @@ class Automation(QtCore.QObject):
     def _restore(self, session):
         self._check(session, restoring=True)
         self._stop()
+        self.inspection_bounds = None
         self.clear_outline()
         e = self.editor
         e.storage_dict = self.baseline
