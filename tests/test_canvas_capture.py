@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
-from PyQt6 import QtGui
+from PyQt6 import QtCore, QtGui
 from PyQt6.QtTest import QSignalSpy, QTest
 from shapely.geometry import box
 from vispy.util.event import EventEmitter
@@ -10,6 +10,18 @@ from appAutomation.Automation import Automation
 from appEditors import grb_operations as ops
 from test_gerber_editor import make_editor
 from tests.helpers_objects import _headless_qt
+
+
+def _drain_queued_events():
+    # Qt delivers timers only after already-queued events, so events left
+    # queued by earlier tests starve this test's 0 ms timers until their
+    # handlers finish, burning the capture timeout and the spy waits below.
+    # Drain them before execute() arms this test's timers: afterwards the
+    # 250 ms frame watchdog could itself expire during a long drain and
+    # advance the batch ahead of the capture.
+    app = QtCore.QCoreApplication.instance()
+    if app is not None:
+        app.processEvents()
 
 
 def test_capture_revision_and_coordinates(subtests):
@@ -37,6 +49,7 @@ def test_capture_revision_and_coordinates(subtests):
     draw.connect(paint)
     request = dict(session=session, target='top', expected_revision=0, units='mm', operations=[
         {'op': 'add_pad', 'params': {'shape': 'C', 'position': [13, 26], 'diameter': 0.4}}, track])
+    _drain_queued_events()
     results = runner.execute(session, request)
     capture = runner.capture
     pending = capture.capture_canvas(1)

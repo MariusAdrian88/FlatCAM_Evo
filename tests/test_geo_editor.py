@@ -104,7 +104,7 @@ def save_editor(geos, tooldia=0.5, edited_tool=1):
     storage = AppGeoEditor.make_storage()
     storage.replace(inserted=[DrawToolShape(geo) for geo in geos])
     editor = SimpleNamespace(
-        storage=storage, edited_tool=edited_tool,
+        storage=storage, edited_tool=edited_tool, _history_session=1,
         app=SimpleNamespace(proc_container=MagicMock(), inform=Mock()),
         ui=SimpleNamespace(tooldia_entry=SimpleNamespace(get_value=lambda: tooldia)))
     editor.deactivate = Mock()

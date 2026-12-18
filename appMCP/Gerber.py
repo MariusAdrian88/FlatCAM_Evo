@@ -220,6 +220,13 @@ class Client:
                 raise ValueError('Expected an editable object.')
             self.collection('flatcam_select_object', {'name': target})
             self.app.on_editing_start()
+            if self.app.call_source == 'geo_editor':
+                editor = self.app.geo_editor
+                self.source = editor.fcgeometry
+                self.editor_session = editor._history_session
+                self.load_worker = editor._history_worker_token
+                self.loading = (target, monotonic() + 15, editor)
+                return self.loaded()
         if self.app.call_source in EDITOR_TOOLS:
             return self._attach(target)
         if self.app.call_source != 'grb_editor':
@@ -230,16 +237,37 @@ class Client:
         if r.editor.history.pending and not r.editor.load_ready:
             self.editor_session += 1
         self.source = r.editor.gerber_obj
-        self.loading = (target, monotonic() + 15)
+        self.loading = (target, monotonic() + 15, None)
         return self.loaded()
 
     def loaded(self):
-        self.require('inspect')
-        target, deadline = self.loading
-        r = self.runner
-        if r.editor.history.pending and monotonic() < deadline:
-            return None
+        target, deadline, geometry = self.loading
         self.loading = None
+        self.require('inspect')
+        r = self.runner
+        if geometry is not None:
+            if self.app.call_source != 'geo_editor' or self.app.geo_editor is not geometry or \
+                    geometry._history_session != self.editor_session or geometry.fcgeometry is not self.source or \
+                    self.app.collection.get_active() is not self.source or r.session:
+                raise ValueError('Geometry editor changed during loading.')
+            if monotonic() >= deadline:
+                raise ValueError('Geometry load timed out. Review the editor locally.')
+            worker = geometry._history_worker_token
+            if worker is not None and worker is not self.load_worker:
+                raise ValueError('Geometry editor is busy.')
+            # The worker clears its pending flag just before releasing the lock.
+            if geometry._history_worker_pending or not geometry._history_lock.acquire(blocking=False):
+                self.loading = (target, deadline, geometry)
+                return None
+            try:
+                if geometry._history_undo or geometry._history_redo:
+                    raise ValueError('Geometry editor changed during loading.')
+                return self._attach(target)
+            finally:
+                geometry._history_lock.release()
+        if r.editor.history.pending and monotonic() < deadline:
+            self.loading = (target, deadline, None)
+            return None
         if self.editor_session != r.editor.history.session or self.source is not r.editor.gerber_obj or (
                 self.opened and (r.editor.history.undo_stack or r.editor.history.redo_stack)):
             raise ValueError('Gerber editor changed during loading.')

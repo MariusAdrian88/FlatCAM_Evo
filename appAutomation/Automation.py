@@ -342,15 +342,27 @@ class Automation(QtCore.QObject):
         category = 'capture' if name == 'capture' else OPERATION_PERMISSION.get(name)
         return not self.external and self.replay_permissions.get(category, False)
 
+    def _checkpoint_policy(self, index):
+        policy = dict(self.policy)
+        options = policy.pop('checkpoint_options', {}).get(index)
+        if options:
+            policy.update(options)
+        return policy
+
     def replay(self, recording, target):
         self._thread()
         if self.session or self.external or self.editor.in_action or self.mode not in ('instant', 'live', 'animated'):
             raise ValueError('Replay requires an idle local editor.')
         adapter = self._target_adapter()
         editor = adapter.editor if adapter else self.gerber_editor
-        items, units, checkpoints = prepare(recording, editor, self._replay_permitted, self._font, adapter)
+        items, units, checkpoints, checkpoint_options = prepare(
+            recording, editor, self._replay_permitted, self._font, adapter)
+        # Stored bounds are already in storage units and prepare() checked the recording
+        # units against this editor, so validate the macro's options only, never convert again.
+        for options in checkpoint_options.values():
+            self.capture.validate(options)
         self.begin(target)
-        self.policy = {'checkpoints': checkpoints}
+        self.policy = {'checkpoints': checkpoints, 'checkpoint_options': checkpoint_options}
         self._review_selection = list(self.editor.selected)
         return self._start(items, units[0], units)
 
@@ -662,7 +674,8 @@ class Automation(QtCore.QObject):
             # Record can be selected after execution. Keep drift sticky even if preferences are restored.
             if resolution_changed:
                 self._log.resolution_changed = True
-            self._log.append(name, params, result, checkpoint)
+            self._log.append(name, params, result, checkpoint,
+                             self._checkpoint_policy(index) if checkpoint else None)
             if not self._session_grouped or self.replay_units is not None:
                 delta = EditDelta(self._review_tools, self.storage.apertures, self._review_geos, result)
                 if self.adapter:
@@ -703,7 +716,7 @@ class Automation(QtCore.QObject):
                 failed and self.policy.get('validation_failure')):
             if self.permitted('capture') and (self.replay_units is None or (
                     not failed and self._replay_permitted('capture'))):
-                result['capture'] = self.capture.checkpoint(self.policy)
+                result['capture'] = self.capture.checkpoint(self._checkpoint_policy(index))
             else:
                 result['capture'] = dict(status='error', code='permission_denied',
                                          message='Capture is not permitted.', revision=self.revision)

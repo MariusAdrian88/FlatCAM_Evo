@@ -55,6 +55,8 @@ class GeometryTarget(EditorTarget):
         with self.editor.history_access() as accepted:
             if not accepted or self.editor._history_pending is not None or self.editor._history_worker_pending:
                 raise ValueError('Geometry editor is busy.')
+            if self.editor._loaded_geometry_session != self.editor._history_session:
+                raise ValueError('Geometry load incomplete or failed. Reopen the object.')
             return {'geometry': {'geometry': list(self.editor.storage.get_objects())}}
 
     def reserve(self):

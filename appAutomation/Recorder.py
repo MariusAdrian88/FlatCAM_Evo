@@ -2,6 +2,7 @@
 import hashlib
 import json
 from copy import copy, deepcopy
+from math import isfinite
 from pathlib import Path
 
 from shapely.geometry.base import BaseGeometry
@@ -110,11 +111,61 @@ def _translate(params, mapping):
     return result
 
 
+_CAPTURE_OPTION_KEYS = ('bounds', 'resolution', 'grid', 'axes', 'background', 'overlay')
+
+
+def _capture_options(options):
+    # Only the per-checkpoint capture choices; the trigger flags stay implicit in the checkpoint index.
+    # Policy bounds are storage units by this point (converted once in Automation.execute).
+    if not isinstance(options, dict):
+        return {}
+    return {key: deepcopy(options[key]) for key in _CAPTURE_OPTION_KEYS if key in options}
+
+
+def _validated_capture_options(options):
+    """Strict shape for capture options read back from a macro file (untrusted data)."""
+    if not isinstance(options, dict) or set(options) - set(_CAPTURE_OPTION_KEYS):
+        raise ValueError('Invalid checkpoint capture options.')
+    clean = {}
+    if 'bounds' in options:
+        bounds = options['bounds']
+        if bounds is not None:
+            if not isinstance(bounds, (list, tuple)) or len(bounds) != 4 or any(
+                    type(v) not in (int, float) or not isfinite(v) for v in bounds) or \
+                    not bounds[0] < bounds[2] or not bounds[1] < bounds[3]:
+                raise ValueError('Invalid checkpoint capture bounds.')
+            bounds = tuple(bounds)
+        clean['bounds'] = bounds
+    if 'resolution' in options:
+        size = options['resolution']
+        if not isinstance(size, (list, tuple)) or len(size) != 2 or any(
+                type(v) is not int or not 0 < v <= 4096 for v in size):
+            raise ValueError('Invalid checkpoint capture resolution.')
+        clean['resolution'] = tuple(size)
+    for key in ('grid', 'axes', 'overlay'):
+        if key in options:
+            if type(options[key]) is not bool:
+                raise ValueError('Invalid checkpoint capture flags.')
+            clean[key] = options[key]
+    if 'background' in options:
+        background = options['background']
+        if not isinstance(background, str) or not background or len(background) > 64:
+            raise ValueError('Invalid checkpoint capture background.')
+        try:
+            from PyQt6.QtGui import QColor
+        except Exception:
+            QColor = None
+        if QColor is not None and not QColor.isValidColorName(background):
+            raise ValueError('Invalid checkpoint capture background.')
+        clean['background'] = background
+    return clean
+
+
 class Recorder:
     def __init__(self, storage):
         self.data = dict(version=1, units=storage.units, baseline=fingerprint(storage.apertures, storage.units),
                          resolution=resolution(storage.app.options, storage),
-                         operations=[], checkpoints=[])
+                         operations=[], checkpoints=[], checkpoint_options={})
         self.names = {value: key for key, value in references(storage.apertures).items()}
         self.resolution_changed = False
 
@@ -122,7 +173,7 @@ class Recorder:
         if self.resolution_changed:
             raise ValueError('Editor resolution changed during this session. Start a new session to record.')
 
-    def append(self, name, params, result, checkpoint):
+    def append(self, name, params, result, checkpoint, capture_options=None):
         operations = self.data['operations']
         index = len(operations)
         logical = deepcopy(_translate(params, self.names))
@@ -132,10 +183,15 @@ class Recorder:
         operations.append(entry)
         if checkpoint:
             self.data['checkpoints'].append(index)
+            options = _capture_options(capture_options)
+            if options:
+                self.data.setdefault('checkpoint_options', {})[str(index)] = options
 
     def truncate(self, index):
         del self.data['operations'][index:]
         self.data['checkpoints'] = [i for i in self.data['checkpoints'] if i < index]
+        self.data['checkpoint_options'] = {key: value for key, value in
+                                            self.data.get('checkpoint_options', {}).items() if int(key) < index}
         self.names = {identity: name for identity, name in self.names.items()
                       if not name.startswith('new') or int(name[3:]) < index}
 
@@ -152,8 +208,10 @@ def prepare(recording, editor, permission, font, adapter=None):
         if isinstance(recording, (str, Path)):
             recording = json.loads(Path(recording).read_text(encoding='utf-8'))
         data = json.loads(json.dumps(recording, allow_nan=False))
-        if not isinstance(data, dict) or set(data) != {
-                'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints'}:
+        if not isinstance(data, dict) or not {
+                'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints'} <= set(data) or \
+                set(data) - {'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints',
+                             'checkpoint_options'}:
             raise ValueError('Invalid recording.')
         if type(data['version']) is not int or data['version'] != 1:
             raise ValueError('Unsupported recording version.')
@@ -168,6 +226,17 @@ def prepare(recording, editor, permission, font, adapter=None):
             raise ValueError('Invalid operations or checkpoints.')
         if checkpoints and not permission('capture'):
             raise ValueError('Capture is not permitted for local replay.')
+        raw_options = data.get('checkpoint_options', {})
+        if not isinstance(raw_options, dict):
+            raise ValueError('Invalid checkpoint capture options.')
+        checkpoint_options = {}
+        for key, options in raw_options.items():
+            if not isinstance(key, str) or not key or any(ch not in '0123456789' for ch in key):
+                raise ValueError('Invalid checkpoint capture options.')
+            index = int(key)
+            if str(index) != key or index not in checkpoints:
+                raise ValueError('Invalid checkpoint capture options.')
+            checkpoint_options[index] = _validated_capture_options(options)
         if adapter:
             storage = adapter.detached()
             operations = adapter.operations
@@ -198,6 +267,6 @@ def prepare(recording, editor, permission, font, adapter=None):
                 aliases[alias] = result['created'][0]
             items.append(entry)
             units.append(unit)
-        return items, units, checkpoints
+        return items, units, checkpoints, checkpoint_options
     except (KeyError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
         raise ValueError('Invalid recording or logical reference.') from exc

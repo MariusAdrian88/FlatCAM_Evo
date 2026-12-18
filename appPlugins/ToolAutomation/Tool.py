@@ -789,5 +789,6 @@ class ToolAutomation(AppTool):
         self.hide_editor_panel()
         self._remove_editor_button()
         self._disconnect_runner()
-        self.ui_disconnect()
+        # Leave child-widget slots to Qt: disconnecting their lambdas queues
+        # deferred cleanup that keeps the replaced plugin alive.
         AppTool.uninstall(self)

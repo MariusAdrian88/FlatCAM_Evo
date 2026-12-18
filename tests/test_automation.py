@@ -462,6 +462,54 @@ def test_replay_baseline(tmp_path, monkeypatch):
     runner.rollback(runner.session)
     assert [s.geo['solid'].wkb for s in editor._rendered_geometry] == expected
 
+    # A recorded custom capture keeps its image size and storage-unit bounds on
+    # replay (mm request against IN storage), and a tampered macro is refused
+    # before any session or editor change.
+    from PyQt6 import QtGui
+
+    editor, runner = panel_editor()
+    editor.units = 'IN'
+    editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top', 'plot': False})
+    editor.app.collection.get_list.return_value = [editor.gerber_obj]
+    canvas = editor.canvas
+    canvas.translate_coords.side_effect = lambda p: (p[0] * 2 / 512, 2 - p[1] * 2 / 512)
+    canvas.native.isVisible.return_value = True
+    canvas.camera.rect = [0, 0, 5, 5]
+    canvas.view.camera.rect = [0, 0, 5, 5]
+    runner.mode = 'instant'
+    session = runner.begin('top')
+    runner.execute(session, {
+        'session': session, 'target': 'top', 'expected_revision': 0, 'units': 'mm',
+        'capture': {'checkpoints': [0], 'bounds': [0, 0, 50.8, 50.8], 'resolution': [320, 320]},
+        'operations': [{'op': 'add_pad', 'params': {'shape': 'C', 'position': [25.4, 25.4], 'diameter': 1.6}}]})
+    recording = runner.record(session)
+    runner.rollback(session)
+    assert not editor.storage_dict
+    runner.replay_permissions.update(create=True, modify=True, remove_shape=True, capture=True)
+    frame = runner.replay(recording, 'top')[0]['capture']
+    assert frame['status'] == 'ok'
+    image = QtGui.QImage.fromData(frame['png'])
+    assert (image.width(), image.height()) == (320, 320)
+    assert frame['bounds'] == pytest.approx((0, 0, 2, 2))
+    assert frame['bounds_units'] == 'IN'
+    runner.rollback(runner.session)
+
+    def damaged(value, wanted, replacement):
+        if isinstance(value, (list, tuple)):
+            matches = len(value) == len(wanted) and all(
+                abs(item - want) < 1e-9 if isinstance(item, (int, float)) and isinstance(want, (int, float))
+                else item == want for item, want in zip(value, wanted))
+            return replacement if matches else [damaged(item, wanted, replacement) for item in value]
+        if isinstance(value, dict):
+            return {key: damaged(item, wanted, replacement) for key, item in value.items()}
+        return value
+
+    for bad in (damaged(recording, [320, 320], [4097, 320]),
+                damaged(recording, [0, 0, 2, 2], [0, 0, 0, 2])):
+        with pytest.raises(ValueError):
+            runner.replay(bad, 'top')
+        assert not runner.session and not editor.storage_dict
+
 
 def test_grouped_and_per_operation_undo(subtests):
     editor, runner = panel_editor()
@@ -632,6 +680,8 @@ def check_stale_disconnect(subtests):
 
 
 def check_mcp_editor_lifecycle(app, subtests):
+    from contextlib import contextmanager
+
     from appMCP.Gerber import Client
 
     for source in ('grb_editor', 'app'):
@@ -670,6 +720,10 @@ def check_mcp_editor_lifecycle(app, subtests):
 
     def call(name, args):
         response = client.call(name, args)
+        # Loading and closing have their own deadlines in Client.progress().
+        while response is None and (client.loading or client.finishing):
+            QTest.qWait(10)
+            response = client.progress()
         for _ in range(500):
             if response is not None:
                 return response
@@ -677,37 +731,43 @@ def check_mcp_editor_lifecycle(app, subtests):
             response = client.progress()
         pytest.fail('Editor did not complete')
 
-    def discard():
-        app.on_editing_finished(gerber_action='discard')
-        for _ in range(500):
-            if app.call_source == 'app':
-                return
-            QTest.qWait(10)
-        pytest.fail('Editor did not close')
+    @contextmanager
+    def editor_case():
+        try:
+            yield
+        finally:
+            if runner.session:
+                runner.rollback(runner.session)
+            if app.call_source == 'grb_editor':
+                app.on_editing_finished(gerber_action='discard')
+                for _ in range(500):
+                    if app.call_source == 'app':
+                        break
+                    QTest.qWait(10)
+                assert app.call_source == 'app'
 
     for opened in (False, True):
-        if not opened:
-            call('flatcam_select_object', dict(name='remote'))
-            app.on_editing_start()
-        assert client.begin('remote') is None
-        editor = app.grb_editor
-        editor.apply_load_result(dict(pending=editor.history.pending, error='Load failed'))
-        for attempt in (client.progress, lambda: client.begin('remote'), lambda: runner.begin('remote')):
-            with subtests.test('failed load blocks automation', opened=opened), pytest.raises(ValueError):
-                attempt()
-            assert runner.session is None
-        discard()
+        with editor_case():
+            if not opened:
+                call('flatcam_select_object', dict(name='remote'))
+                app.on_editing_start()
+            assert client.begin('remote') is None
+            editor = app.grb_editor
+            editor.apply_load_result(dict(pending=editor.history.pending, error='Load failed'))
+            for attempt in (client.progress, lambda: client.begin('remote'), lambda: runner.begin('remote')):
+                with subtests.test('failed load blocks automation', opened=opened), pytest.raises(ValueError):
+                    attempt()
+                assert runner.session is None
 
-    call('flatcam_select_object', dict(name='remote'))
-    app.on_editing_start()
-    with subtests.test('a successful empty reload leaves the user editor open'):
+    with subtests.test('a successful empty reload leaves the user editor open'), editor_case():
+        call('flatcam_select_object', dict(name='remote'))
+        app.on_editing_start()
         session = call('gerber_start_edit', dict(target='remote'))['session']
         call('gerber_cancel_edit', dict(session=session, target='remote', units='mm', expected_revision=0))
         assert app.call_source == 'grb_editor'
-    discard()
 
     for action in ('gerber_finish_edit', 'gerber_cancel_edit'):
-        with subtests.test(action=action):
+        with subtests.test(action=action), editor_case():
             session = call('gerber_start_edit', dict(target='remote'))['session']
             scope = dict(session=session, target='remote', units='mm', expected_revision=0)
             call('gerber_add_pad', dict(scope, params=example(session)['operations'][0]['params']))
@@ -753,17 +813,27 @@ def check_mcp_requests(subtests):
     runner.interval = 10
     finished = QSignalSpy(runner.finished)
     runner.completed.connect(lambda result: setattr(editor, 'in_action', True))
-    client.call('automation_execute_batch', example(session))
-    with subtests.test('drawing interrupts queued operations'):
-        assert finished.wait(1000)
-        assert runner.revision == 1 and not runner.running and editor.in_action
-    editor.in_action = False
-    assert client.progress()['index'] == 1
-    client.call('gerber_cancel_edit', dict(scope, expected_revision=runner.revision))
-    assert editor.app.call_source == 'grb_editor'
-    scope['session'] = client.begin('top')['session']
-    client.call('gerber_finish_edit', scope)
-    assert editor.app.call_source == 'grb_editor'
+    try:
+        with subtests.test('drawing interrupts queued operations'):
+            client.call('automation_execute_batch', example(session))
+            for _ in range(200):
+                if finished:
+                    break
+                QTest.qWait(10)
+            assert len(finished) == 1
+            assert runner.revision == 1 and not runner.running and editor.in_action
+            editor.in_action = False
+            response = client.progress()
+            assert response is not None and response['index'] == 1
+            client.call('gerber_cancel_edit', dict(scope, expected_revision=runner.revision))
+            assert editor.app.call_source == 'grb_editor'
+            scope['session'] = client.begin('top')['session']
+            client.call('gerber_finish_edit', scope)
+            assert editor.app.call_source == 'grb_editor'
+    finally:
+        editor.in_action = False
+        if runner.session:
+            runner.rollback(runner.session)
 
 
 def test_disconnect_and_revocation(subtests, request):
@@ -820,6 +890,30 @@ def test_disconnect_and_revocation(subtests, request):
                 rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={},
                                        clientInfo=dict(name='test', version='1')))
                 rpc('notifications/initialized', {}, True)
+                # A local editor change (no MCP request) pushes exactly one
+                # list_changed; idle polls and reconnects must stay silent.
+                source = editor.app.call_source
+                QTest.qWait(260)
+                assert not stream.bytesAvailable()
+                listed = {t['name'] for t in rpc('tools/list', {})['tools']}
+                assert ('flatcam_create_object' in listed) == (source == 'app')
+                editor.app.call_source = 'app' if source != 'app' else 'geo_editor'
+                wait(stream.bytesAvailable)
+                assert bytes(stream.readAll()).count(b'notifications/tools/list_changed') == 1
+                QTest.qWait(450)
+                assert not stream.bytesAvailable()
+                changed = {t['name'] for t in rpc('tools/list', {})['tools']}
+                assert changed != listed
+                assert ('flatcam_create_object' in changed) == (editor.app.call_source == 'app')
+                assert any(n.startswith('geometry_') for n in changed) == \
+                    (editor.app.call_source == 'geo_editor')
+                editor.app.call_source = source
+                wait(stream.bytesAvailable)
+                assert bytes(stream.readAll()).count(b'notifications/tools/list_changed') == 1
+                if source != 'grb_editor':
+                    editor.app.call_source = 'grb_editor'
+                    wait(stream.bytesAvailable)
+                    assert bytes(stream.readAll()).count(b'notifications/tools/list_changed') == 1
                 listing = dict(name='flatcam_list_objects', arguments={})
                 if not disconnect:
                     assert rpc('tools/call', listing)['isError']
@@ -852,6 +946,11 @@ def test_disconnect_and_revocation(subtests, request):
                 QTest.qWait(10)
                 if disconnect:
                     runner.cancel()
+                else:
+                    # The editor closes while disconnected: the reconnect above
+                    # must snapshot afresh, not replay the stale tool list.
+                    wait(lambda: server.stream is None)
+                    editor.app.call_source = 'app'
     finally:
         server.stop()
 
@@ -883,8 +982,12 @@ def check_external_revocation_mid_batch(subtests):
     results = runner.execute(session, request)
     adds_before = editor.canvas.new_shape_collection.return_value.add.call_count
     runner.permissions['create'] = False
-    QTest.qWait(100)
     with subtests.test('revoked creation is rechecked before the animated preview'):
+        for _ in range(200):
+            if not runner.running:
+                break
+            QTest.qWait(10)
+        assert not runner.running and len(results) == 1
         assert results[0]['code'] == 'permission_denied' and runner.revision == 0
         assert editor.canvas.new_shape_collection.return_value.add.call_count == adds_before
     runner.rollback(session)
@@ -1089,8 +1192,18 @@ def real_app():
             pass
 
 
+def _wait_geometry_load(editor):
+    for _ in range(500):
+        if not editor._history_worker_pending and editor._history_lock.acquire(blocking=False):
+            editor._history_lock.release()
+            return
+        QTest.qWait(10)
+    pytest.fail('Geometry load did not complete')
+
+
 @pytest.mark.parametrize('kind', ['geometry', 'excellon'])
 def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtests):
+    from threading import Event
     from shapely import LineString
     from appMCP.Gerber import Client
 
@@ -1111,8 +1224,29 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
     obj = app.collection.get_by_name(name)
     project_tools = {'flatcam_create_object', 'flatcam_select_object'}
 
-    def begin():
-        session = client.call('automation_begin', dict(target=name))['session']
+    def begin(delay=False):
+        if delay:
+            release = Event()
+            flatten = editor.flatten
+
+            def delayed(*args, **kwargs):
+                assert release.wait(5)
+                return flatten(*args, **kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(editor, 'flatten', delayed)
+                try:
+                    response = client.call('automation_begin', dict(target=name))
+                    assert response is None and client.progress() is None
+                    assert not runner.session
+                    with pytest.raises(ValueError):
+                        Client(app).call('automation_begin', dict(target=name))
+                finally:
+                    release.set()
+                    _wait_geometry_load(editor)
+        else:
+            response = client.call('automation_begin', dict(target=name))
+        session = complete(response)['session']
         return dict(session=session, target=name, units='mm', expected_revision=0)
 
     def draw(scope):
@@ -1122,13 +1256,15 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
         scope['expected_revision'] = len(operations)
 
     def finish(action, scope):
-        response = client.call(kind + '_' + action + '_edit', scope)
+        return complete(client.call(kind + '_' + action + '_edit', scope))
+
+    def complete(response):
         for _ in range(500):
             if response is not None:
                 return response
             QTest.qWait(10)
             response = client.progress()
-        pytest.fail('Native editor exit did not complete')
+        pytest.fail('Native editor transition did not complete')
 
     try:
         assert project_tools <= client.tools.keys()
@@ -1137,6 +1273,7 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
         app.on_editing_start()
         manual = LineString([(10, 0), (12, 1)])
         if kind == 'geometry':
+            _wait_geometry_load(editor)
             editor.add_shape(manual)
         else:
             editor.on_tool_add(0.935)
@@ -1185,7 +1322,7 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
         app.on_editing_finished(cleanup=True)
         app.qapp.processEvents()
         for action in ('cancel', 'finish'):
-            scope = begin()
+            scope = begin(delay=kind == 'geometry' and action == 'cancel')
             draw(scope)
             if action == 'finish':
                 runner.permissions['create'] = False
@@ -1196,9 +1333,37 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
             assert not finish(action, scope)['editor_open']
             assert app.call_source == 'app' and project_tools <= client.tools.keys()
             assert bool(obj.solid_geometry) == (action == 'finish')
+        if kind == 'geometry':
+            source = obj.source_file
+            failed = Event()
+
+            def fail_load(*args, **kwargs):
+                failed.set()
+                raise ValueError('Geometry load failed')
+
+            with monkeypatch.context() as patch:
+                patch.setattr(editor, 'flatten', fail_load)
+                with pytest.raises(ValueError):
+                    begin()
+                _wait_geometry_load(editor)
+            assert failed.is_set() and not list(editor.storage.get_objects())
+            with pytest.raises(ValueError):
+                begin()
+            client.close()
+            client = Client(app)
+            with pytest.raises(ValueError):
+                begin()
+            with pytest.raises(ValueError):
+                runner.begin(name)
+            assert not runner.session and app.call_source == 'geo_editor'
+            assert editor.fcgeometry is obj and obj.source_file == source
+            app.on_editing_finished(cleanup=True)
+            app.qapp.processEvents()
+            assert app.call_source == 'app'
         app.collection.set_active(name)
         app.on_editing_start()
         if kind == 'geometry':
+            _wait_geometry_load(editor)
             assert [list(s.geo.coords) for s in editor.storage.get_objects()] == [
                 [(3, 1), (3, 2)], [(5, 1), (5, 2)]]
         else:
@@ -1237,6 +1402,7 @@ def test_geometry_path_replay(real_app):
     app.collection.set_active('paths')
     app.on_editing_start()
     editor, runner = app.geo_editor, app.automation
+    _wait_geometry_load(editor)
     tool = app.automation_tool
     tool._editor_button.click()
     assert editor.ui.geo_edit_widget.isAncestorOf(tool)
@@ -1254,6 +1420,70 @@ def test_geometry_path_replay(real_app):
     assert runner.capture.capture_selection()['png']
     assert runner.capture.capture_object('outline')['bounds'] == (0, 0, 4, 4)
     assert runner.capture.capture_object('preview')['bounds'] == (5, 6, 9, 10)
+
+    # Valid horizontal/vertical paths have degenerate automatic bounds: the
+    # selection, changes and checkpoint captures must frame them by expanding
+    # the zero axis, keep the storage units, and paint visible pixels on the
+    # line. Explicit degenerate bounds stay rejected.
+    from PyQt6 import QtGui as _QtGui
+
+    def line_points(frame, horizontal):
+        image = _QtGui.QImage()
+        assert image.loadFromData(frame['png'])
+        white = _QtGui.QColor('white')
+        points = []
+        for v in range(image.height()):
+            for u in range(image.width()):
+                if image.pixelColor(u, v) == white:
+                    continue
+                x, y = runner.capture.pixel_to_world(frame, u, v)
+                if horizontal and abs(y) <= frame['dy'] and -frame['dx'] <= x <= 4 + frame['dx']:
+                    points.append((x, y))
+                elif not horizontal and abs(x) <= frame['dx'] and -frame['dy'] <= y <= 4 + frame['dy']:
+                    points.append((x, y))
+        return points
+
+    selected = editor.selected[0]
+    original_geo, original_changes = selected.geo, runner.capture.changes
+    outline = app.collection.get_by_name('outline')
+    original_outline = outline.tools[1]['solid_geometry']
+    try:
+        for line, bounds, horizontal in ((LineString([(0, 0), (4, 0)]), (0, 0, 4, 0), True),
+                                         (LineString([(0, 0), (0, 4)]), (0, 0, 0, 4), False)):
+            selected.geo = line
+            runner.capture.changes = bounds
+            expected = (0, -2, 4, 2) if horizontal else (-2, 0, 2, 4)
+            frames = [runner.capture.capture_selection(resolution=(128, 128)),
+                      runner.capture.capture_changes(resolution=(128, 128)),
+                      runner.capture.checkpoint(dict(resolution=(128, 128)))]
+            try:
+                outline.tools[1]['solid_geometry'] = [line]
+                frames.append(runner.capture.capture_object('outline', resolution=(128, 128)))
+            finally:
+                outline.tools[1]['solid_geometry'] = original_outline
+            for frame in frames:
+                assert frame['status'] == 'ok', frame
+                assert frame['bounds'] == expected
+                assert frame['units'] == frame['bounds_units'] == runner.storage.units
+                assert frame['dx'] == (frame['bounds'][2] - frame['bounds'][0]) / frame['width']
+                assert frame['dy'] == (frame['bounds'][3] - frame['bounds'][1]) / frame['height']
+                points = line_points(frame, horizontal)
+                assert len(points) > 100
+                if horizontal:
+                    assert max(x for x, _ in points) - min(x for x, _ in points) > 3.9
+                else:
+                    assert max(y for _, y in points) - min(y for _, y in points) > 3.9
+    finally:
+        selected.geo = original_geo
+        runner.capture.changes = original_changes
+        outline.tools[1]['solid_geometry'] = original_outline
+    with pytest.raises(ValueError, match='finite, increasing'):
+        runner.capture.capture_area((0, 0, 4, 0))
+    with pytest.raises(ValueError, match='finite, increasing'):
+        runner.capture.capture_layers(['paths'], bounds=(0, 0, 0, 4))
+    rejected = runner.capture.checkpoint(dict(bounds=(0, 0, 4, 0)))
+    assert rejected['status'] == 'error' and rejected['code'] == 'independent_render_unavailable'
+    assert 'finite, increasing' in rejected['message']
     recording = runner.record(session)
     identity = response['results'][0]['created'][0]
     changed = runner.execute(session, dict(request, expected_revision=3, operations=[

@@ -206,9 +206,11 @@ class CanvasCapture:
 
     def checkpoint(self, policy):
         options = {k: v for k, v in policy.items() if k not in ('checkpoints', 'batch_end', 'validation_failure')}
+        options.pop('_automatic_bounds', None)
         try:
             if options.get('bounds') is None:
                 options['bounds'] = self.changes or self._camera_bounds()
+                return self._capture_layers(self._visible(), _automatic_bounds=True, **options)
             return self.capture_layers(self._visible(), **options)
         except (ValueError, RuntimeError, AttributeError, TypeError, OverflowError) as exc:
             return dict(status='error', code='independent_render_unavailable', message=str(exc))
@@ -233,7 +235,8 @@ class CanvasCapture:
             return self._denied()
         shown = {s: s.geo for s in r.editor.selected} if getattr(r, 'adapter', None) else r.editor.shown_geometries()
         bounds = _extent(g.bounds for s in r.editor.selected for g in _parts(shown.get(s)))
-        return self.capture_area(bounds, **options)
+        options.pop('_automatic_bounds', None)
+        return self._capture_layers(self._visible(), bounds=bounds, _automatic_bounds=True, **options)
 
     def capture_changes(self, **options):
         self.runner._check(self.runner.session)
@@ -241,16 +244,34 @@ class CanvasCapture:
             return self._denied()
         if self.changes is None:
             raise ValueError('No changes in this batch.')
-        return self.capture_area(self.changes, **options)
+        options.pop('_automatic_bounds', None)
+        return self._capture_layers(self._visible(), bounds=self.changes, _automatic_bounds=True, **options)
 
     def capture_layers(self, names, bounds=None, resolution=(1024, 1024), grid=False, axes=False,
                        background='white', overlay=False):
         """Direct captures take bounds in native storage units (no conversion)."""
+        return self._capture_layers(names, bounds=bounds, resolution=resolution, grid=grid, axes=axes,
+                                     background=background, overlay=overlay)
+
+    def _capture_layers(self, names, bounds=None, resolution=(1024, 1024), grid=False, axes=False,
+                        background='white', overlay=False, *, _automatic_bounds=False):
+        # Internal framing shared by the public strict capture_layers and the
+        # inferred-bounds captures (selection/changes/checkpoint). Inferred
+        # bounds come from geometry, so a horizontal/vertical path may have
+        # equality on one axis; the aspect expansion below frames it. Public
+        # callers never reach this with _automatic_bounds=True.
         r = self.runner
         r._check(r.session)
         if not self._permitted():
             return self._denied()
-        self.validate(dict(bounds=bounds, resolution=resolution, background=background))
+        if _automatic_bounds and bounds is not None:
+            self.validate(dict(resolution=resolution, background=background))
+            if (not isinstance(bounds, (tuple, list)) or len(bounds) != 4 or
+                    any(type(v) not in (int, float) or not -float('inf') < v < float('inf')
+                        for v in bounds) or bounds[0] > bounds[2] or bounds[1] > bounds[3]):
+                raise ValueError('Expected finite, increasing world bounds.')
+        else:
+            self.validate(dict(bounds=bounds, resolution=resolution, background=background))
         objects = self._objects()
         if not isinstance(names, (list, tuple)) or not names:
             raise ValueError('Expected layer names.')

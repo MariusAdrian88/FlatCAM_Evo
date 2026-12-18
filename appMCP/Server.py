@@ -36,6 +36,9 @@ class Server(QtCore.QObject):
         self.stream = self.client = self.pending = None
         self.timer = QtCore.QTimer(self, interval=15)
         self.timer.timeout.connect(self.progress)
+        # Local editor changes can happen without an MCP request.
+        self.tools_timer = QtCore.QTimer(self, interval=200)
+        self.tools_timer.timeout.connect(self.check_tools)
         QtCore.QCoreApplication.instance().aboutToQuit.connect(self.stop)
 
     def start(self):
@@ -69,6 +72,7 @@ class Server(QtCore.QObject):
         socket.deleteLater()
         if socket is self.stream:
             self.timer.stop()
+            self.tools_timer.stop()
             self.pending = self.stream = None
             client, self.client = self.client, None
             try:
@@ -134,17 +138,28 @@ class Server(QtCore.QObject):
         self.reply(socket, b'202 Accepted')
         self.dispatch(request)
 
-    def send(self, key, **response):
+    def send(self, key=None, **response):
         if self.stream:
-            message = json.dumps(dict(jsonrpc='2.0', id=key, **response)).encode()
+            if key is not None:
+                response['id'] = key
+            message = json.dumps(dict(jsonrpc='2.0', **response)).encode()
             self.stream.write(b'event: message\ndata: ' + message + b'\n\n')
+
+    def check_tools(self):
+        if self.tools_timer.isActive():
+            tools = self.client.tools
+            if tools != self.last_tools:
+                self.last_tools = tools
+                self.send(method='notifications/tools/list_changed')
 
     def dispatch(self, request):
         method = request['method']
         params = request.get('params', {})
         if 'id' not in request:
-            if method == 'notifications/initialized':
-                self.ready = self.initialized
+            if method == 'notifications/initialized' and self.initialized and not self.ready:
+                self.ready = True
+                self.last_tools = self.client.tools
+                self.tools_timer.start()
             elif method == 'notifications/cancelled' and self.pending and params.get('requestId') == self.pending[0]:
                 self.stream.abort()
             return
@@ -155,14 +170,15 @@ class Server(QtCore.QObject):
                 return self.send(key, error=dict(code=-32602, message='Expected client identity.'))
             self.initialized = True
             self.identity.emit(info['name'][:100])
-            return self.send(key, result=dict(protocolVersion='2024-11-05', capabilities={'tools': {}},
+            return self.send(key, result=dict(protocolVersion='2024-11-05', capabilities={'tools': {'listChanged': True}},
                                               serverInfo=dict(name='FlatCAM', version='1')))
         if method == 'ping':
             return self.send(key, result={})
         if not self.ready:
             return self.send(key, error=dict(code=-32600, message='Initialize first.'))
         if method == 'tools/list':
-            return self.send(key, result=dict(tools=list(self.client.tools.values())))
+            self.last_tools = self.client.tools
+            return self.send(key, result=dict(tools=list(self.last_tools.values())))
         if method != 'tools/call':
             return self.send(key, error=dict(code=-32601, message='Unsupported method.'))
         if self.pending:
@@ -211,3 +227,4 @@ class Server(QtCore.QObject):
         if response['isError']:
             self.error.emit('%s: %s' % (result['code'], result.get('message', '')))
         self.send(key, result=response)
+        self.check_tools()

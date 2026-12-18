@@ -2034,6 +2034,7 @@ class AppGeoEditor(QtCore.QObject):
             if not accepted:
                 return 'fail'
             self._history_session = getattr(self, '_history_session', 0) + 1
+            self._loaded_geometry_session = None
             self._history_revision = 0
             self._snap_cache = None
             self._pick_cache = None
@@ -3468,6 +3469,7 @@ class AppGeoEditor(QtCore.QObject):
         # the tools that hold the same shapes as the edited tool get the edited shapes too
         shared_tools = getattr(fcgeometry, 'shared_tools', None)
         self.edited_tools = shared_tools(self.edited_tool) if shared_tools else [self.edited_tool]
+        load_session = self._history_session
 
         def worker_job(editor_obj):
             # Link shapes into editor.
@@ -3506,6 +3508,8 @@ class AppGeoEditor(QtCore.QObject):
                 tooldia = float(fcgeometry.tools[self.edited_tool]['tooldia'])
                 # the grid button and the tool diameter entry are widgets: on_load_done() sets them in the GUI thread
                 self.load_done.emit(tooldia)
+            # A failed worker also releases its history reservation.
+            self._loaded_geometry_session = load_session
 
         AppGeoEditor.submit_worker(self, worker_job, [self], record=False)
 

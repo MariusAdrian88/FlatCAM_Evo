@@ -186,9 +186,12 @@ def test_queued_move_does_not_cross_object_switch():
     results = runner.execute(session, dict(session=session, target='top', expected_revision=0, units='mm',
                                            operations=[dict(op='move_shape', params=dict(id=pad, offset=[1, 0]))]))
     editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top'})
-    # Wait for the queued tick to report (bounded), not for a fixed sleep: under load
-    # the 5 ms timer can be delivered well after a bare qWait(50) expires.
-    assert completed.wait(1000)
+    # No events have been pumped since execute(), so the queued tick has not run
+    # yet. Emit the timer's timeout signal synchronously instead of waiting for
+    # its delivery: after the automation suite that can take over a second,
+    # which timed out the old wait without exercising the switch guard.
+    runner.timer.timeout.emit()
+    assert len(completed) == 1
     assert results[0]['status'] == 'error' and results[0]['revision'] == 0
     assert editor.storage_dict[10]['geometry'][0].geo['follow'].equals(Point(0, 0))
     editor.gerber_obj = source
