@@ -6,13 +6,14 @@ Units: mm, in or inch. Pads: C, R or O. Polarity: dark or clear.
 Arc direction: cw or ccw. Font style: regular, bold, italic or bi.
 """
 import math
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 from functools import wraps
 from types import SimpleNamespace
 from uuid import uuid4
 
 from shapely import GEOSException, total_bounds
+from shapely import affinity
 from shapely.affinity import translate
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 
@@ -128,6 +129,14 @@ def _insert(storage, aperture, record):
     tools = storage.apertures
     shape = DrawToolShape(record)
     result = _result(shape)
+    record['seq'] = _freeze_order(tools)
+    if 'clear' in record:
+        record['_automation_clear'] = True
+    _attach(tools, aperture, shape)
+    return result
+
+
+def _freeze_order(tools):
     # The editor saves unnumbered drawings last, in storage order. Freeze that
     # order before appending, without modifying a source or history record.
     pending = []
@@ -144,17 +153,18 @@ def _insert(storage, aperture, record):
     for existing in pending:
         existing.geo = dict(existing.geo, seq=next_seq)
         next_seq += 1
-    record['seq'] = next_seq
-    if 'clear' in record:
-        record['_automation_clear'] = True
+    return next_seq
+
+
+def _attach(tools, aperture, shape):
     for tool in tools.values():
-        if not tool.get('hole') and not tool.get('ta') and all(tool.get(k) == v for k, v in aperture.items()):
+        if tool.get('hole') == aperture.get('hole') and tool.get('ta') == aperture.get('ta') and \
+                all(tool.get(k) == v for k, v in aperture.items()):
             tool['geometry'].append(shape)
-            return result
+            return
     codes = numeric_aperture_codes(tools)
     key = 0 if aperture['type'] == 'REG' and 0 not in codes else max([9] + codes) + 1
     tools[key] = dict(aperture, geometry=[shape])
-    return result
 
 
 @_operation('shape', 'position', 'diameter', 'width', 'height')
@@ -254,3 +264,177 @@ def delete_shape(storage, params, factor):
                     del tool['geometry'][index]
                     return result
     return _error('stale_id', 'Shape not found in this layer.')
+
+
+def shape_kind(tool, record):
+    follow = record.get('follow')
+    if tool.get('type') not in (None, 'REG'):
+        if isinstance(follow, Point):
+            return 'flash'
+        if isinstance(follow, LineString) and follow.geom_type == 'LineString' and tool.get('size', 0) > 0:
+            return 'stroke'
+    return 'unclassified'
+
+
+def _target(storage, params):
+    identity = params['id']
+    if isinstance(identity, str) and identity:
+        for tool in storage.apertures.values():
+            for shape in tool['geometry']:
+                if getattr(shape, 'automation_id', None) == identity:
+                    return tool, shape
+    raise ValueError('Shape not found in this layer.')
+
+
+_guard = ('minimum', 'against', 'exclude')
+
+
+def _replace(storage, params, tool, shape, record, aperture=None, duplicate=False):
+    image = record.get('solid', record.get('clear'))
+    if not isinstance(image, (Polygon, MultiPolygon)) or not image.is_valid or \
+            not math.isfinite(image.area) or image.area <= 0:
+        raise ValueError('Invalid or empty geometry.')
+    candidate = DrawToolShape(record)
+    if not duplicate:
+        candidate.automation_id = shape_id(shape)
+    result = _result(candidate)
+    if any(key in params for key in _guard):
+        from appAutomation.Inspector import check_clearance
+        if 'against' not in params or 'minimum' not in params or 'solid' not in record:
+            raise ValueError('Clearance requires dark geometry, comparison IDs and a minimum.')
+        # A duplicate is a new top exposure, not a second exposure at the
+        # source sequence. Freeze manual records only on the proposed layer.
+        tools = {k: dict(t, geometry=[copy(s) for s in t['geometry']])
+                 for k, t in storage.apertures.items()}
+        items = next(tools[k]['geometry'] for k, t in storage.apertures.items() if t is tool)
+        index = tool['geometry'].index(shape)
+        if duplicate:
+            record['seq'] = _freeze_order(tools)
+            items.append(candidate)
+        else:
+            items[index] = candidate
+            if aperture is not None:
+                _freeze_order(tools)
+        check = check_clearance(GerberStorage(tools, storage.app, storage.units), dict(
+            ids=result['created'], against=params['against'], minimum=params['minimum'],
+            exclude=params.get('exclude', []), units=params.get('units', storage.units)))
+        if check['status'] != 'ok':
+            return check
+        if check['violations']:
+            return dict(_error('clearance', 'Minimum clearance violated.'), violations=check['violations'])
+    if duplicate:
+        record.pop('to', None)
+        record['seq'] = _freeze_order(storage.apertures)
+        if 'clear' in record:
+            record['_automation_clear'] = True
+        tool['geometry'].append(candidate)
+        return result
+    result['changed'], result['created'] = result['created'], []
+    result['bounds'] = total_bounds([box(*_result(shape)['bounds']), box(*result['bounds'])]).tolist()
+    if aperture is not None or 'clear' in record:
+        _freeze_order(storage.apertures)
+        record['seq'] = shape.geo['seq']
+        if 'clear' in record:
+            record['_automation_clear'] = True
+    if aperture is not None:
+        tool['geometry'].remove(shape)
+        _attach(storage.apertures, aperture, shape)
+    shape.geo = record
+    return result
+
+
+def _resize(storage, params, factor, stroke):
+    tool, shape = _target(storage, params)
+    record = dict(shape.geo)
+    kind = tool['type']
+    if shape_kind(tool, record) != ('stroke' if stroke else 'flash') or 'solid' not in record or \
+            'clear' in record or tool.get('hole') or kind not in (('C',) if stroke else ('C', 'R', 'O')):
+        raise ValueError('Expected a simple dark native stroke or flash without a hole.')
+    aperture = {k: v for k, v in tool.items() if k != 'geometry'}
+    follow = record['follow']
+    if kind == 'C':
+        if not stroke and ('width' in params or 'height' in params):
+            raise ValueError('Circular pads require diameter.')
+        aperture['size'] = _length(params['width' if stroke else 'diameter'], factor)
+    else:
+        if 'diameter' in params:
+            raise ValueError('Rectangular and obround pads require width and height.')
+        w, h = _length(params['width'], factor), _length(params['height'], factor)
+        aperture.update(width=w, height=h, size=math.hypot(w, h))
+    if stroke:
+        radius = aperture['size'] / 2
+        record['solid'] = follow.buffer(radius, gerber_quad_segs(storage.app.options, radius, storage.units))
+    else:
+        record['solid'] = translate(_flash_shape(storage, aperture), follow.x, follow.y)
+    return _replace(storage, params, tool, shape, record, aperture)
+
+
+@_operation('id', 'diameter', 'width', 'height', *_guard)
+def resize_pad(storage, params, factor):
+    return _resize(storage, params, factor, False)
+
+
+@_operation('id', 'width', *_guard)
+def change_track_width(storage, params, factor):
+    return _resize(storage, params, factor, True)
+
+
+def _transform(storage, params, transform, duplicate=False, angle=None):
+    tool, shape = _target(storage, params)
+    record = dict(shape.geo)
+    for key in ('solid', 'clear', 'follow'):
+        if record.get(key) is not None:
+            record[key] = transform(record[key])
+    aperture = None
+    if angle is not None and tool['type'] not in ('C', 'REG'):
+        if tool['type'] not in ('R', 'O') or tool.get('hole'):
+            raise ValueError('Cannot transform this native aperture without changing its definition.')
+        if angle % 90:
+            # An arbitrary rotation is no longer an axis-aligned native flash.
+            if 'clear' in record or 'solid' not in record:
+                raise ValueError('Unsupported rotation of clear geometry.')
+            aperture = {'type': 'REG', 'size': 0.0}
+            record['follow'] = record['solid'].boundary
+        elif angle % 180:
+            aperture = {k: v for k, v in tool.items() if k != 'geometry'}
+            aperture.update(width=tool['height'], height=tool['width'])
+    return _replace(storage, params, tool, shape, record, aperture, duplicate)
+
+
+@_operation('id', 'offset', *_guard)
+def move_shape(storage, params, factor):
+    offset = _point(params['offset'], factor)
+    return _transform(storage, params, lambda g: translate(g, *offset))
+
+
+@_operation('id', 'offset', *_guard)
+def duplicate(storage, params, factor):
+    offset = _point(params.get('offset', [0, 0]), factor)
+    return _transform(storage, params, lambda g: translate(g, *offset), duplicate=True)
+
+
+@_operation('id', 'angle', 'origin', *_guard)
+def rotate(storage, params, factor):
+    origin = _point(params['origin'], factor)
+    angle = _number(params['angle']) % 360
+    return _transform(storage, params, lambda g: affinity.rotate(g, angle, origin), angle=angle)
+
+
+@_operation('id', 'axis', 'origin', *_guard)
+def mirror(storage, params, factor):
+    origin = _point(params['origin'], factor)
+    if params['axis'] not in ('x', 'y'):
+        raise ValueError('Expected x or y mirror axis.')
+    x, y = (1, -1) if params['axis'] == 'x' else (-1, 1)
+    return _transform(storage, params, lambda g: affinity.scale(g, x, y, origin=origin), angle=0)
+
+
+@_operation('aperture')
+def delete_aperture(storage, params, factor):
+    key = params['aperture']
+    if type(key) not in (int, str) or key not in storage.apertures:
+        raise ValueError('Unknown aperture.')
+    if storage.apertures[key]['geometry']:
+        return _error('in_use', 'Cannot delete an aperture still in use.')
+    del storage.apertures[key]
+    return dict(status='ok', created=[], changed=[], deleted=[], deleted_aperture=key, bounds=None, warnings=[])

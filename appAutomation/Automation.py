@@ -12,6 +12,7 @@ from shapely.geometry import Point, box
 from vispy.util.event import EventEmitter
 
 from appAutomation.CanvasCapture import CanvasCapture
+from appAutomation.Inspector import QUERIES, get_shapes
 from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
 
@@ -103,7 +104,7 @@ class Automation(QtCore.QObject):
         for shape in shapes(self.baseline):
             shape_id(shape)
             self.original[shape] = shape.geo
-        # T1 only appends/removes wrappers and replaces unnumbered record dictionaries.
+        # Native edits replace record dictionaries rather than mutating them.
         # Retain the original lists for prior history entries and editor tool references.
         e.storage_dict = {key: dict(tool, geometry=list(tool['geometry'])) for key, tool in self.baseline.items()}
         self.storage = GerberStorage(e.storage_dict, e.app, e.units)
@@ -125,6 +126,30 @@ class Automation(QtCore.QObject):
         if not restoring and (e.app.call_source != 'grb_editor' or e.units != self.storage.units or
                               self.source.obj_options['name'] != self.target):
             raise ValueError('Stale automation session or editor target.')
+
+    def query(self, session, request):
+        self._check(session)
+        if not isinstance(request, dict) or request.get('session') != session or \
+                request.get('target') != self.target or type(request.get('expected_revision')) is not int or \
+                request['expected_revision'] != self.revision or not isinstance(request.get('units'), str) or \
+                request['units'].upper() not in ('MM', 'IN', 'INCH') or not isinstance(request.get('op'), str):
+            return dict(status='error', code='invalid_request', message='Check session, target, revision and units.',
+                        revision=self.revision)
+        name = request['op']
+        params = request.get('params', {})
+        if not isinstance(params, dict) or 'units' in params:
+            result = dict(status='error', code='invalid_params', message='Supply units at request level only.')
+        elif name == 'get_selection' and not params:
+            result = get_shapes(self.storage, dict(ids=[shape_id(s) for s in self.editor.selected],
+                                                   units=request['units']))
+        elif name == 'get_objects' and not params:
+            objects = self.editor.app.collection.get_list()
+            result = dict(status='ok', objects=[obj.obj_options['name'] for obj in objects])
+        elif name in QUERIES:
+            result = QUERIES[name](self.storage, dict(params, units=request['units']))
+        else:
+            result = dict(status='error', code='invalid_query', message='Unsupported Gerber query.')
+        return dict(result, target=self.target, revision=self.revision, units=request['units'])
 
     def execute(self, session, request):
         self._check(session)
@@ -282,11 +307,12 @@ class Automation(QtCore.QObject):
         self.frame = 0
         failed = result['status'] != 'ok'
         if failed:
-            result = self._error(index, result['code'], result['message'])
+            result.update(self._error(index, result['code'], result['message']))
             self._mark_failure(params)
         else:
             self.revision += 1
-            self.capture.include(result['bounds'])
+            if result['bounds'] is not None:
+                self.capture.include(result['bounds'])
             result.update(index=index, revision=self.revision)
             if alias:
                 self.aliases[alias] = result['created'][0]
@@ -298,6 +324,8 @@ class Automation(QtCore.QObject):
                 self.editor.plot_all()
                 if result['created']:
                     self.inspect(self.session, result['created'][0], 'created')
+                elif result['changed']:
+                    self.inspect(self.session, result['changed'][0], 'changed')
                 elif result['deleted']:
                     self._show(box(*result['bounds']), 'deleted')
         self.results.append(result)
@@ -406,8 +434,11 @@ class Automation(QtCore.QObject):
             e.history.capture(e.storage_dict, updated)
             for shape, geo in updated.items():
                 shape.geo = geo
+            for key in e.storage_dict.keys() - self.storage.apertures.keys():
+                del e.storage_dict[key]
             for key, tool in self.storage.apertures.items():
-                if key in e.storage_dict:
+                if key in e.storage_dict and e.storage_dict[key].keys() == tool.keys() and all(
+                        e.storage_dict[key][k] == v for k, v in tool.items() if k != 'geometry'):
                     e.storage_dict[key]['geometry'][:] = tool['geometry']
                 else:
                     e.storage_dict[key] = tool

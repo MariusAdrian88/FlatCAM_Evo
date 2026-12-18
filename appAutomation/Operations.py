@@ -8,6 +8,8 @@ OPERATIONS = {
     'add_pad': ops.add_pad, 'add_track': ops.add_track, 'add_region': ops.add_region,
     'add_polygon': ops.add_polygon, 'add_rectangle': ops.add_rectangle, 'add_arc': ops.add_arc,
     'add_text': ops.add_text, 'delete_shape': ops.delete_shape,
+    'move_shape': ops.move_shape, 'resize_pad': ops.resize_pad, 'change_track_width': ops.change_track_width,
+    'rotate': ops.rotate, 'mirror': ops.mirror, 'duplicate': ops.duplicate, 'delete_aperture': ops.delete_aperture,
 }
 
 
@@ -39,12 +41,16 @@ def resolve(item, aliases, units):
     if not isinstance(name, str) or name not in OPERATIONS:
         raise ValueError('Unsupported Gerber operation.')
     alias = item.get('as')
-    if 'as' in item and (not isinstance(alias, str) or not alias or alias in aliases or name == 'delete_shape'):
+    if 'as' in item and (not isinstance(alias, str) or not alias or alias in aliases or
+                         not (name.startswith('add_') or name == 'duplicate')):
         raise ValueError('Expected a unique creation alias.')
     params = item.get('params')
     if not isinstance(params, dict) or 'units' in params:
         raise ValueError('Supply parameters with units at batch level only.')
     params = dict(params, units=units)
-    if name == 'delete_shape' and isinstance(params.get('id'), str):
+    if isinstance(params.get('id'), str):
         params['id'] = aliases.get(params['id'], params['id'])
+    for key in ('against', 'exclude'):
+        if isinstance(params.get(key), list):
+            params[key] = [aliases.get(i, i) if isinstance(i, str) else i for i in params[key]]
     return name, params, alias

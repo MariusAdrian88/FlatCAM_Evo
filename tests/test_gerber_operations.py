@@ -10,7 +10,7 @@ from appHandlers.appIO import appIO
 from appObjects.GerberObject import GerberObject
 from appParsers.ParseFont import ParseFont
 from test_font_parser import build_cubic_font
-from test_gerber_editor import grb_tool_editor_move_batch
+from test_gerber_editor import grb_tool_editor_move_batch, make_editor
 from tests.helpers_objects import _headless_qt, app, export_gerber_text, reparse_gerber
 
 
@@ -25,6 +25,103 @@ def save_layer(app, storage, native, source):
 def roundtrip(app, storage, tmp_path):
     edited = save_layer(app, storage, True, GerberObject('source', app))
     return reparse_gerber(app, export_gerber_text(app, edited), tmp_path)
+
+
+def test_resize_with_clearance(app, tmp_path):
+    from appAutomation.Automation import Automation
+    from PyQt6.QtGui import QImage
+
+    initial = {}
+    for x in (0, 1.6):
+        ops.add_pad(initial, dict(shape='C', diameter=1.2, position=[x, 0]))
+    source = roundtrip(app, initial, tmp_path)
+    tools, native, _ = AppGerberEditor.select_load_tools(source, 2)
+    editor = make_editor()
+    editor.native_load = native
+    editor.canvas = editor.app.plotcanvas
+    editor.app.call_source = 'grb_editor'
+    editor.gerber_obj = source
+    editor.storage_dict = {k: dict(a, geometry=[ops.DrawToolShape(dict(g)) for g in a['geometry']])
+                           for k, a in tools.items()}
+    runner = Automation(editor)
+    runner.mode = 'instant'
+    session = runner.begin(source.obj_options['name'])
+    request = dict(session=session, target=runner.target, expected_revision=0, units='mm')
+    pads = runner.query(session, dict(request, op='get_shapes'))['shapes']
+    a, b = [pad['id'] for pad in pads if pad['kind'] == 'flash']
+    edits = [dict(op='resize_pad', params=dict(id=i, diameter=1.5, against=[j], minimum=0.2))
+             for i, j in [(a, b), (b, a)]]
+    accepted, refused = runner.execute(session, dict(request, operations=edits))
+    assert accepted['changed'] == [a] and refused['revision'] == 1
+    assert refused['violations'][0]['distance'] == pytest.approx(0.1)
+    request.update(expected_revision=1)
+    check = runner.query(session, dict(request, units='in', op='check_clearance',
+                                       params=dict(ids=[a], against=[b], minimum=0.2 / 25.4)))
+    assert not check['violations'] and check['distance'] == pytest.approx(0.25 / 25.4)
+    frame = runner.capture.capture_area([-1, -1, 3, 1], resolution=(400, 200))
+    image = QImage.fromData(frame['png'])
+    assert sum(image.pixelColor(x, 100).name() == '#ffffff' for x in range(170, 205)) == 25
+    runner.commit(session)
+    edited = save_layer(app, editor.storage_dict, native, source)
+    for layer in (edited, reparse_gerber(app, export_gerber_text(app, edited), tmp_path)):
+        left, right = sorted(union_all(layer.solid_geometry).geoms, key=lambda g: g.bounds)
+        assert left.distance(right) == pytest.approx(0.25)
+        assert right.bounds == pytest.approx((1, -0.6, 2.2, 0.6))
+    assert editor.undo()
+    assert len(editor.storage_dict[10]['geometry']) == 2
+    assert editor.redo()
+    assert len(editor.storage_dict[10]['geometry']) == 1
+
+
+def test_native_edits_preserve_contacts_and_exposure_order(app, tmp_path):
+    from appAutomation import Inspector
+
+    tools = {}
+    pad = ops.add_pad(tools, dict(shape='R', position=[0, 0], width=4, height=2))['created'][0]
+    ops.add_rectangle(tools, dict(position=[-0.5, -3], width=1, height=6, polarity='clear'))
+    track = ops.add_track(tools, dict(points=[[0, -2], [0, 2]], width=0.1))['created'][0]
+    assert ops.rotate(tools, dict(id=pad, origin=[0, 0], angle=90))['changed'] == [pad]
+    assert ops.change_track_width(tools, dict(id=track, width=0.4))['changed'] == [track]
+    assert ops.delete_aperture(tools, dict(aperture=10))['status'] == 'ok'
+    active = Inspector.get_shapes(tools, dict(ids=[track]))['shapes'][0]['aperture']
+    assert ops.delete_aperture(tools, dict(aperture=active))['code'] == 'in_use'
+    pair = dict(ids=[pad], against=[track])
+    assert Inspector.check_clearance(tools, dict(pair, minimum=0.2))['distance'] == pytest.approx(0.3)
+    assert ops.move_shape(tools, dict(id=track, offset=[0.6, 0]))['changed'] == [track]
+    assert Inspector.check_intersections(tools, pair)['violations'][0]['ids'] == [pad, track]
+    assert not Inspector.check_intersections(tools, dict(pair, exclude=[track]))['violations']
+    copy = ops.duplicate(tools, dict(id=track))['created'][0]
+    assert copy != track
+    hits = Inspector.find_at(tools, dict(position=[0.6, 0]))['shapes']
+    assert {row['id'] for row in hits} == {pad, track, copy}
+    assert ops.mirror(tools, dict(id=copy, origin=[0, 0], axis='y'))['changed'] == [copy]
+    assert Inspector.get_bounds(tools, dict(ids=[pad]))['bounds'] == pytest.approx([-1, -2, 1, 2])
+    copper = union_all(roundtrip(app, tools, tmp_path).solid_geometry)
+    assert not copper.contains(Point(0, 0))
+    assert all(copper.contains(Point(x, 0)) for x in (-0.45, 0.45, 0.9))
+
+
+def test_queued_move_does_not_cross_object_switch():
+    from appAutomation.Automation import Automation
+    from PyQt6.QtTest import QTest
+
+    editor = make_editor()
+    editor.canvas = editor.app.plotcanvas
+    editor.app.call_source = 'grb_editor'
+    editor.gerber_obj = source = SimpleNamespace(obj_options={'name': 'top'})
+    pad = ops.add_pad(editor.storage_dict, dict(shape='C', position=[0, 0], diameter=1))['created'][0]
+    runner = Automation(editor)
+    runner.mode = 'animated'
+    runner.interval = 5
+    session = runner.begin('top')
+    results = runner.execute(session, dict(session=session, target='top', expected_revision=0, units='mm',
+                                           operations=[dict(op='move_shape', params=dict(id=pad, offset=[1, 0]))]))
+    editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top'})
+    QTest.qWait(50)
+    assert results[0]['status'] == 'error' and results[0]['revision'] == 0
+    assert editor.storage_dict[10]['geometry'][0].geo['follow'].equals(Point(0, 0))
+    editor.gerber_obj = source
+    runner.rollback(session)
 
 
 def test_apertures_manual_clear_before_dark(app, tmp_path):
@@ -45,8 +142,13 @@ def test_apertures_manual_clear_before_dark(app, tmp_path):
         assert copper.contains(Point(7, 7))
 
 
-@pytest.mark.parametrize('mode', ['manual_dark', 'manual_clear', 'apertures', 'native'])
-def test_exposure_order_across_editor_and_operations(app, tmp_path, mode):
+def test_exposure_order_across_editor_and_operations(app, tmp_path, subtests):
+    for mode in ('manual_dark', 'manual_clear', 'apertures', 'native'):
+        with subtests.test(mode):
+            check_exposure_order(app, tmp_path, mode)
+
+
+def check_exposure_order(app, tmp_path, mode):
     initial = {}
     ops.add_rectangle(initial, {'position': [0, 0], 'width': 12, 'height': 12})
     source = roundtrip(app, initial, tmp_path)
