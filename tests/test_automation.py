@@ -443,12 +443,76 @@ def test_external_permissions_and_confirmation(subtests, tmp_path):
     assert destination.read_text() == 'new'
 
 
+def check_remote_history_during_drawing(subtests):
+    from appMCP.Gerber import Client
+
+    for action in ('automation_undo', 'automation_redo'):
+        with subtests.test(action=action):
+            editor, runner = panel_editor()
+            runner.permissions.update(inspect=True, create=True, modify=True)
+            runner.mode = 'instant'
+            client = Client(editor.app)
+            session = client.begin('top')['session']
+            request = example(session)
+            request['operations'] = request['operations'][:1]
+            assert client.call('automation_execute_batch', request)['status'] == 'ok'
+            scope = dict(session=session, target='top', units='mm', expected_revision=1)
+            client.call('automation_commit', scope)
+            if action == 'automation_redo':
+                scope['expected_revision'] = client.call('automation_undo', scope)['revision']
+            drawing = [(3, 5), (4, 6)]
+            editor.active_tool = SimpleNamespace(clean_up=drawing.clear)
+            editor.in_action = True
+            with pytest.raises(ValueError):
+                client.call(action, scope)
+            assert editor.in_action and drawing == [(3, 5), (4, 6)]
+            editor.in_action = False
+            assert client.call(action, scope)['status'] == 'ok'
+
+
+def check_stale_disconnect(subtests):
+    from vispy.util.event import EventEmitter
+    from appMCP.Gerber import Client
+
+    for changed in ('target', 'units'):
+        with subtests.test(changed=changed):
+            editor, runner = panel_editor()
+            runner.permissions.update(inspect=True, create=True, capture=True)
+            client = Client(editor.app)
+            session = client.begin('top')['session']
+            draw = EventEmitter(type='draw')
+            editor.canvas.events.draw = draw
+            client.call('automation_execute_batch', example(session))
+            assert runner.revision == 1
+            frame = runner.capture.capture_canvas(1)
+            assert not frame.done()
+            original_units = editor.units
+            if changed == 'target':
+                editor.gerber_obj.obj_options['name'] = 'renamed'
+            else:
+                editor.units = 'IN' if original_units.upper() == 'MM' else 'MM'
+            client.close()
+            assert frame.done() and frame.result()['status'] == 'error'
+            editor.units = original_units
+            editor.gerber_obj.obj_options['name'] = 'top'
+            runner.permissions['create'] = False
+            draw()
+            runner.resume()
+            QTest.qWait(20)
+            assert runner.session == session and not runner.running and runner.revision == 1
+            assert sum(len(t['geometry']) for t in editor.storage_dict.values()) == 1
+            runner.rollback(session)
+            assert not any(t['geometry'] for t in editor.storage_dict.values())
+
+
 def test_disconnect_and_revocation(subtests):
     import json
     from PyQt6.QtNetwork import QTcpSocket
     from appMCP.Server import Server
 
     check_external_revocation_mid_batch(subtests)
+    check_remote_history_during_drawing(subtests)
+    check_stale_disconnect(subtests)
     editor, runner = panel_editor()
     editor.gerber_obj.kind = 'gerber'
     editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])

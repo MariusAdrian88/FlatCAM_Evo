@@ -587,6 +587,20 @@ class Automation(QtCore.QObject):
         self._stop()
         self._flush()
 
+    def disconnect_external(self, session):
+        self._thread()
+        if not session or session != self.external_session or session != self.session:
+            return
+        # A stale target prevents rendering, not cancellation. Capture callbacks
+        # run synchronously in _stop while external restrictions still apply.
+        self._stop()
+        self.release_external()
+        try:
+            self._check(session)
+        except ValueError:
+            return
+        self._flush()
+
     def _stop(self):
         self.timer.stop()
         self._disconnect_draw()

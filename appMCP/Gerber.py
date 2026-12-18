@@ -100,12 +100,7 @@ class Client:
             raise PermissionError('%s is not permitted.' % category)
 
     def close(self):
-        r = self.runner
-        if self.session and r.session == self.session:
-            try:
-                r.stop()
-            finally:
-                r.release_external()
+        self.runner.disconnect_external(self.session)
         self.session = None
         self.entries.clear()
         self.loading = self.batch = None
@@ -173,7 +168,7 @@ class Client:
         self.require('modify')
         for category in self.categories:
             self.require(category)
-        if r.session or self.app.call_source != 'grb_editor' or e.gerber_obj is not self.source or \
+        if r.session or e.in_action or self.app.call_source != 'grb_editor' or e.gerber_obj is not self.source or \
                 self.source.obj_options['name'] != self.target or not stack or \
                 not any(step is stack[-1] for step in self.entries) or \
                 args['expected_revision'] != self.revision or e.geometry_revision != self.geometry_revision:
