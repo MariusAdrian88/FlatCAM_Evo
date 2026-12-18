@@ -140,9 +140,10 @@ def test_signaled_command_timeout_keeps_pending_handle(qt_app):
 
     app = make_app()
     stack = start_workers(app)
-    app.ui = SimpleNamespace(shell_dock=Mock())
+    app.ui = SimpleNamespace(shell_dock=Mock(), dock_tabs=Mock())
     app.inform = Mock()
     app.shell.close_processing = Mock()
+    app.shell.show_tcl_page = Mock()
     app.shell.append_output = Mock()
     app.shell.append_error = Mock()
     app.shell.tcl.createcommand('background', Blocking(app).execute_wrapper)

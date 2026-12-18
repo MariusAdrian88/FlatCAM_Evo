@@ -212,6 +212,8 @@ class AppDefaults:
 
         "text_editor_font_family": "",  # empty = the system fixed font
         "text_editor_font_size": 10,
+        "terminal_font_family": "",  # the System Shell terminal; empty = the automatic monospaced chain
+        "terminal_font_size": 10,
         "text_editor_wrap": False,
         "text_editor_show_whitespace": False,
         "text_editor_minimap": False,

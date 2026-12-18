@@ -2,6 +2,7 @@
 
 import os
 import time
+import weakref
 from functools import lru_cache
 
 from PyQt6 import QtCore, QtGui, QtWidgets
@@ -12,40 +13,141 @@ Key = Qt.Key
 Mod = Qt.KeyboardModifier
 
 
+# ANSI colors readable on the dark terminal background (pyte names; "brown" is ANSI yellow)
+_ANSI = {
+    "black": "#000000", "red": "#cd3131", "green": "#0dbc79", "brown": "#e5e510",
+    "blue": "#2472c8", "magenta": "#bc3fbc", "cyan": "#11a8cd", "white": "#e5e5e5",
+    "brightblack": "#666666", "brightred": "#f14c4c", "brightgreen": "#23d18b", "brightbrown": "#f5f543",
+    "brightblue": "#3b8eea", "brightmagenta": "#d670d6", "brightcyan": "#29b8db", "brightwhite": "#ffffff",
+}
+
+
 @lru_cache(maxsize=512)
 def _color(name, default):
     if name == "default":
         name = default
+    elif name in _ANSI:
+        name = _ANSI[name]
     elif len(name) == 6 and all(c in "0123456789abcdefABCDEF" for c in name):
         name = "#" + name
-    elif name.startswith("bright"):
-        return QtGui.QColor(name[6:]).lighter(150)
-    elif name == "brown":
-        name = "#c4a000"
     return QtGui.QColor(name)
 
 
+FONT_FAMILIES = ("JetBrains Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Ubuntu Mono", "Menlo",
+                 "SF Mono")
+
+
+FONT_SIZE_RANGE = (6, 32)
+
+
+def terminal_font(family="", size=10):
+    """The terminal font. An empty or not installed family uses the automatic chain of FONT_FAMILIES."""
+    installed = set(QtGui.QFontDatabase.families())
+    if not family or family not in installed:
+        family = next((name for name in FONT_FAMILIES if name in installed), None)
+    if family:
+        font = QtGui.QFont(family)
+    else:
+        font = QtGui.QFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = 10
+    font.setPointSize(min(max(size, FONT_SIZE_RANGE[0]), FONT_SIZE_RANGE[1]))
+    font.setStyleHint(QtGui.QFont.StyleHint.TypeWriter)
+    font.setFixedPitch(True)
+    return font
+
+
 class SystemTerminal(QtWidgets.QWidget):
-    def __init__(self, parent=None):
+    instances = weakref.WeakSet()
+
+    def __init__(self, parent=None, app=None):
+        """app: the application whose terminal_font_family / terminal_font_size preferences give the font."""
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
-        self.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
-        metrics = self.fontMetrics()
-        self.cell_width = max(1, metrics.horizontalAdvance("M"))
-        self.cell_height = metrics.height()
-        self.baseline = metrics.ascent()
+        family, size = "", 10
+        if app is not None:
+            from camlib import app_option
+            family, size = app_option(app, "terminal_font_family"), app_option(app, "terminal_font_size")
+        self.setFont(terminal_font(family or "", size))
+        self._measure_font()
+        SystemTerminal.instances.add(self)
         self.process = self.screen = None
         self.error = ""
         self.offset = 0
         self.selection = None
+        self.wheel_remainder = 0  # angle delta not yet turned into a whole 120-unit step
+        self.pressed_button = None  # mouse button whose press was reported to the program
+        self.last_cell = None
+        self.seen_history = 0
+        self.setMouseTracking(True)  # DEC mode 1003 reports motion without a button
+        self.scrollbar = QtWidgets.QScrollBar(Qt.Orientation.Vertical, self)
+        self.scrollbar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scrollbar.valueChanged.connect(self._scrolled)
         self.timer = QtCore.QTimer(self)
         self.output = ""
         self.timer.timeout.connect(self._poll)
         QtWidgets.QApplication.instance().aboutToQuit.connect(self.shutdown)
 
+    def _measure_font(self):
+        metrics = self.fontMetrics()
+        self.cell_width = max(1, metrics.horizontalAdvance("M"))
+        self.cell_height = metrics.height()
+        self.baseline = metrics.ascent()
+
+    def set_terminal_font(self, family="", size=10):
+        """Apply a new font: the cell metrics, the screen and the pseudo-terminal size follow, then a repaint."""
+        self.setFont(terminal_font(family, size))
+        self._measure_font()
+        self._refit()
+        self.update()
+
+    @classmethod
+    def apply_font_preferences(cls, family, size):
+        """Give every open terminal the font of the Preferences."""
+        for terminal in list(cls.instances):
+            terminal.set_terminal_font(family or "", size)
+
+    def _bar_width(self):
+        # the style's own extent: a stylesheet or a not yet polished widget can make sizeHint() 0 or odd
+        return max(8, self.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent, None, self.scrollbar))
+
+    def _place_scrollbar(self):
+        width = self._bar_width()
+        self.scrollbar.setGeometry(self.width() - width, 0, width, self.height())
+        self.scrollbar.raise_()
+
     def _size(self):
-        return max(2, self.width() // self.cell_width), max(2, self.height() // self.cell_height)
+        width = self.width() - self._bar_width()
+        return max(2, width // self.cell_width), max(2, self.height() // self.cell_height)
+
+    def _scrolled(self, value):
+        if self.screen and self.screen.primary is None:
+            self.offset = len(self.screen.history) - value
+            self.selection = None
+            self.update()
+
+    def _update_scrollbar(self):
+        screen = self.screen
+        history = len(screen.history) if screen and screen.primary is None else 0
+        self.scrollbar.blockSignals(True)
+        self.scrollbar.setRange(0, history)
+        self.scrollbar.setPageStep(screen.lines if screen else 1)
+        self.scrollbar.setValue(history - min(self.offset, history))
+        self.scrollbar.blockSignals(False)
+        self.scrollbar.setEnabled(bool(history))
+
+    def _absorb_history(self):
+        # New lines went into history: keep a scrolled-back view where it is.
+        if not self.screen:
+            return
+        added = self.screen.history_added - self.seen_history
+        self.seen_history = self.screen.history_added
+        if self.offset and added and self.screen.primary is None:
+            self.offset = min(len(self.screen.history), self.offset + added)
+        self._update_scrollbar()
 
     def start(self):
         if self.is_running():
@@ -53,6 +155,9 @@ class SystemTerminal(QtWidgets.QWidget):
         self.shutdown()
         self.error = ""
         self.offset = 0
+        self.seen_history = 0
+        self.wheel_remainder = 0
+        self.pressed_button = None
         self.selection = None
         try:
             from .TerminalProcess import UnixTerminal, WindowsTerminal
@@ -65,6 +170,8 @@ class SystemTerminal(QtWidgets.QWidget):
             self.timer.start(16)
         except Exception as exc:
             self.error = str(exc)
+        self._place_scrollbar()
+        self._update_scrollbar()
         self.update()
 
     def is_running(self):
@@ -88,7 +195,7 @@ class SystemTerminal(QtWidgets.QWidget):
     def _poll(self):
         try:
             deadline = time.monotonic() + 0.008
-            while time.monotonic() < deadline:
+            while time.monotonic() < deadline and self.process is not None:
                 if not self.output:
                     self.output = self.process.read()
                     self.output_position = 0
@@ -103,9 +210,11 @@ class SystemTerminal(QtWidgets.QWidget):
                     self.output = ""
                 self.screen.feed(data)
                 self.update()
+            self._absorb_history()
         except Exception as exc:
-            self.error = str(exc) if self.is_running() else ""
-            self.shutdown()
+            if self.process is not None:  # else _send already stopped the terminal and kept its error
+                self.error = str(exc) if self.is_running() else ""
+                self.shutdown()
 
     def _send(self, text):
         if self.process:
@@ -119,6 +228,11 @@ class SystemTerminal(QtWidgets.QWidget):
                 self.shutdown()
 
     def resizeEvent(self, event):
+        self._place_scrollbar()
+        self._refit()
+        super().resizeEvent(event)
+
+    def _refit(self):
         if self.screen:
             columns, rows = self._size()
             self.selection = None
@@ -129,7 +243,7 @@ class SystemTerminal(QtWidgets.QWidget):
             except Exception as exc:
                 self.error = str(exc)
                 self.shutdown()
-        super().resizeEvent(event)
+            self._absorb_history()
 
     def _row(self, y):
         if self.screen.primary is None:
@@ -139,6 +253,7 @@ class SystemTerminal(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("#181818"))
+        painter.setClipRect(0, 0, max(0, self.width() - self._bar_width()), self.height())  # nothing under the bar
         screen = self.screen
         if screen:
             font = self.font()
@@ -180,18 +295,111 @@ class SystemTerminal(QtWidgets.QWidget):
         painter.end()
 
     def _position(self, event):
-        return (max(0, min(self.screen.lines - 1, event.pos().y() // self.cell_height)),
-                max(0, min(self.screen.columns - 1, event.pos().x() // self.cell_width)))
+        point = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        return (max(0, min(self.screen.lines - 1, point.y() // self.cell_height)),
+                max(0, min(self.screen.columns - 1, point.x() // self.cell_width)))
+
+    def _tracking(self):
+        """The mouse tracking mode (9, 1000, 1002, 1003) the program asked for, else 0."""
+        if self.screen:
+            modes = self.screen.mode
+            for mode in (1003, 1002, 1000, 9):
+                if mode << 5 in modes:
+                    return mode
+        return 0
+
+    def _reporting(self, modifiers):
+        # Shift always selects locally (xterm rule). Scrolled back, the view is ours.
+        return bool(self._tracking() and not self.offset and not modifiers & Mod.ShiftModifier)
+
+    def _report(self, button, modifiers, cell, release=False, motion=False):
+        mode = self.screen.mode
+        code = button
+        if self._tracking() != 9:
+            code += 4 * bool(modifiers & Mod.ShiftModifier) + 8 * bool(modifiers & Mod.AltModifier)
+            code += 16 * bool(modifiers & Mod.ControlModifier)
+        code += 32 * motion
+        row, column = cell[0] + 1, cell[1] + 1
+        if 1006 << 5 in mode:
+            self._send(f"\x1b[<{code};{column};{row}{'m' if release else 'M'}")
+            return
+        if release:
+            code = (code & ~3) | 3
+        if 1015 << 5 in mode:
+            self._send(f"\x1b[{code + 32};{column};{row}M")
+        else:
+            self._send("\x1b[M" + chr(32 + code) + chr(32 + min(column, 223)) + chr(32 + min(row, 223)))
+
+    @staticmethod
+    def _button_code(button):
+        return {Qt.MouseButton.LeftButton: 0, Qt.MouseButton.MiddleButton: 1,
+                Qt.MouseButton.RightButton: 2}.get(button)
 
     def mousePressEvent(self, event):
-        if self.screen and event.button() == Qt.MouseButton.LeftButton:
+        if not self.screen:
+            return
+        code = self._button_code(event.button())
+        if code is not None and self._reporting(event.modifiers()):
+            self.pressed_button = code
+            self.last_cell = self._position(event)
+            self._report(code, event.modifiers(), self.last_cell)
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
             self.selection = (self._position(event),) * 2
             self.update()
 
+    def mouseReleaseEvent(self, event):
+        code = self._button_code(event.button())
+        if self.screen and code is not None and code == self.pressed_button:
+            self.pressed_button = None
+            if self._tracking() > 9:
+                self._report(code, event.modifiers(), self._position(event), release=True)
+
     def mouseMoveEvent(self, event):
-        if self.selection:
+        if not self.screen:
+            return
+        mode = self._tracking()
+        if mode >= 1002 and self._reporting(event.modifiers()):
+            cell = self._position(event)
+            if (self.pressed_button is not None or mode == 1003) and cell != self.last_cell:
+                self.last_cell = cell
+                self._report(3 if self.pressed_button is None else self.pressed_button,
+                             event.modifiers(), cell, motion=True)
+            return
+        if self.selection and event.buttons() & Qt.MouseButton.LeftButton:
             self.selection = self.selection[0], self._position(event)
             self.update()
+
+    def contextMenuEvent(self, event):
+        if not self.screen or self._reporting(event.modifiers()):
+            return
+        menu = QtWidgets.QMenu(self)
+        copy = menu.addAction(self.tr("Copy"))
+        copy.setEnabled(bool(self.selection))
+        copy.triggered.connect(self.copy)
+        menu.addAction(self.tr("Paste")).triggered.connect(self.paste)
+        menu.exec(event.globalPos())
+
+    def focusInEvent(self, event):
+        if self.screen and 1004 << 5 in self.screen.mode:
+            self._send("\x1b[I")
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        if self.screen and 1004 << 5 in self.screen.mode:
+            self._send("\x1b[O")
+        super().focusOutEvent(event)
+
+    def inputMethodQuery(self, query):
+        if query == Qt.InputMethodQuery.ImEnabled:
+            return True
+        if query == Qt.InputMethodQuery.ImCursorRectangle and self.screen:
+            cursor = self.screen.cursor
+            return QtCore.QRect(min(cursor.x, self.screen.columns - 1) * self.cell_width,
+                                cursor.y * self.cell_height, self.cell_width, self.cell_height)
+        if query == Qt.InputMethodQuery.ImFont:
+            return self.font()
+        return super().inputMethodQuery(query)
 
     def copy(self):
         if self.selection:
@@ -213,15 +421,34 @@ class SystemTerminal(QtWidgets.QWidget):
     def wheelEvent(self, event):
         if not self.screen:
             return
-        steps = event.angleDelta().y() // 120
-        if self.screen.primary is not None:
+        self.wheel_remainder += event.angleDelta().y()
+        steps = int(self.wheel_remainder / 120)  # whole steps, truncated toward zero
+        if not steps:
+            return
+        self.wheel_remainder -= steps * 120
+        if self._reporting(event.modifiers()):
+            cell = self._position(event)
+            for _ in range(abs(steps)):
+                self._report(64 if steps > 0 else 65, event.modifiers(), cell)
+        elif self.screen.primary is not None:
             self._send(("\x1b[A" if steps > 0 else "\x1b[B") * abs(steps))
         else:
+            self._absorb_history()
             self.offset = max(0, min(len(self.screen.history), self.offset + steps * 3))
             self.selection = None
+            self._update_scrollbar()
             self.update()
 
+    def showEvent(self, event):
+        self._place_scrollbar()
+        super().showEvent(event)
+
     def event(self, event):
+        if event.type() in (QtCore.QEvent.Type.StyleChange, QtCore.QEvent.Type.Polish,
+                            QtCore.QEvent.Type.ParentChange):
+            result = super().event(event)
+            self._place_scrollbar()
+            return result
         if event.type() == QtCore.QEvent.Type.ShortcutOverride:
             event.accept()
             return True
@@ -276,10 +503,13 @@ class SystemTerminal(QtWidgets.QWidget):
             text = chr(key - Key.Key_A + 1)
         elif ctrl and key == Key.Key_Space:
             text = "\0"
+        elif shift and not ctrl and not alt and key in (Key.Key_Return, Key.Key_Enter):
+            text = "\x1b\r"  # new line without running the command
         else:
             text = special.get(key, event.text())
             if alt and not ctrl and text:
                 text = "\x1b" + text
         if text:
             self.screen.send(text)
+        self._update_scrollbar()
         self.update()

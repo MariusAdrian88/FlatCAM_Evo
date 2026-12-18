@@ -12,6 +12,7 @@ class TerminalScreen(pyte.Screen):
         self.history = deque(maxlen=5000)
         self.primary = None
         self.pending = ""
+        self.history_added = 0  # lines ever pushed into history, for keeping a scrolled view still
         super().__init__(columns, lines)
         self.stream = pyte.Stream(self)
 
@@ -19,8 +20,11 @@ class TerminalScreen(pyte.Screen):
         self.send(data)
 
     def index(self):
-        if self.primary is None and self.cursor.y == (self.margins.bottom if self.margins else self.lines - 1):
-            self.history.append(self.buffer[self.margins.top if self.margins else 0])
+        margins = self.margins
+        if (self.primary is None and (margins is None or margins.top == 0)
+                and self.cursor.y == (margins.bottom if margins else self.lines - 1)):
+            self.history.append(self.buffer[0])
+            self.history_added += 1
         super().index()
 
     def set_mode(self, *modes, **kwargs):
@@ -49,6 +53,10 @@ class TerminalScreen(pyte.Screen):
                 # pyte clips from the top. Drop rows below the cursor first so
                 # docking a freshly opened shell doesn't erase its prompt.
                 shift = max(0, screen.cursor.y + 1 - lines)
+                if screen is self.primary or (screen is self and self.primary is None):
+                    for y in range(shift):
+                        self.history.append(screen.buffer[y])
+                    self.history_added += shift
                 kept = {y - shift: row for y, row in screen.buffer.items()
                         if shift <= y < shift + lines}
                 screen.buffer.clear()

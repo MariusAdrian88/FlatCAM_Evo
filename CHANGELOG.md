@@ -6,6 +6,27 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+19.12.2026
+
+Shell:
+- changed: the TCL Shell and the System Shell are now two docks shown as tabs at the bottom of the window, not one dock with its own inner tabs. Each tab can be reordered, dragged out to float, docked at another edge or dropped on another dock group as a tab. Dragging it back onto the shell tabs joins the group again
+- changed: the bottom area is the home position of the shell docks. The close button of a dock that floats or sits at another edge moves it back to the bottom: it becomes a tab of the dock that is there (the TCL Shell first), else it docks there alone. The close button of a dock at the bottom does nothing, and a middle-click on the dock does the same as its close button. Only the Toggle Shell action (menu and shortcut) hides and shows the TCL Shell together with its tabs
+- changed: a shell dock that is a tab at the bottom has no title bar: its tab is the handle to drag it. A dock that floats, is alone at the bottom or sits at another edge keeps its title bar with the float and close buttons. A dragged out dock keeps the native window frame of the system and its theme, so in the Windows dark mode its title bar stays dark
+- changed: the System Shell terminal is no longer stopped by a dock close, and nothing asks before quitting: quitting FlatCAM or starting an update stops a running terminal without a question. Before, closing the System Shell or quitting FlatCAM asked for confirmation. The terminal keeps running while its dock is moved, floated, docked again or hidden with Toggle Shell
+- changed: a split arrangement of the shell docks is not restored at start-up. The System Shell always starts as a tab beside the TCL Shell, also with the Compact and Minimal layouts, which restore the saved window layout a second time. Before, with these layouts the two docks could start side by side
+- fixed: at its first display the System Shell terminal started its shell before it had the size of its page, so the shell got a width of a few columns and the first prompt wrapped after a few characters (the PowerShell prompt was broken over 3 lines until the dock was resized). The terminal now starts with the size of its page
+- added: Preferences -> General has Terminal font and Terminal font size (6 to 32 points, default 10) for the System Shell. Automatic (the default) uses the first installed font of JetBrains Mono, Cascadia Mono, Consolas and similar monospaced fonts; the list offers only monospaced fonts. A change applies to the open terminals on Save
+- added: Shift+Enter sends a new line (ESC CR) to the program in the terminal, as command-line AI assistants such as Claude Code expect. PowerShell itself does nothing with it
+- added: a right-click menu with Copy and Paste in the terminal, input of the system input method (IME) at the cursor, and focus reports (mode 1004) for programs that ask for them
+- fixed: full-screen programs that use the mouse now get mouse clicks, drags and moves (mouse modes 9, 1000, 1002, 1003 with the X10, SGR 1006 and 1015 encodings). Shift+drag still selects text in the terminal, and a scrolled-back view keeps the wheel for its own scrolling
+- fixed: the mouse wheel collects the small steps of touchpads and high-resolution wheels, so slow scrolling moves the terminal too; before, steps below one notch were lost
+- fixed: the terminal scroll bar sits at the right edge with the width of the current style; it could be drawn at the top left or with no width. The terminal has its own set of the 16 ANSI colors, chosen to be readable on its dark background
+- fixed: programs started in the terminal get the environment FlatCAM was started with, without the paths of the FlatCAM bundle (frozen build or AppImage) and with the original values that the AppImage runtime saved. Before, Python and Qt variables of FlatCAM leaked into them. On Windows, stopping the terminal also stops the programs started in it
+- changed: on macOS the terminal starts a login shell, so the shell profile runs and Homebrew programs are found. On every system the terminal starts in the home folder of the user
+
+Menu:
+- changed: File -> Import has a PCB submenu that holds the imports of the board formats (Altium, CircuitStudio/CircuitMaker, Proteus, KiCad, Sprint-Layout, Eagle, Allegro, DipTrace, Target 3001!, CADSTAR, gEDA PCB, PADS, EasyEDA Pro, LibrePCB, ODB++ and IPC-2581), so the Import menu is shorter
+
 18.12.2026
 
 Automation:

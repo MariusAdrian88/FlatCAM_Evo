@@ -152,6 +152,7 @@ UNIT_KINDS: dict[str, str] = {
     'global_worker_number': 'none',
     'global_workspaceT': 'none',
     'global_zoom_ratio': 'none',
+    'terminal_font_size': 'none',
     'text_editor_font_size': 'none',
     'text_editor_tab_width': 'none',
     'tools_2sided_drilldia': 'length',

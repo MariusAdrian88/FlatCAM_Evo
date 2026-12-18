@@ -1,6 +1,11 @@
 
 import sys
 import os
+
+# The environment FlatCAM was started with. The system shell terminal starts its programs from this copy
+# (cleaned of bundle paths), so the variables set below and by Qt do not leak into them.
+sys.flatcam_startup_environ = dict(os.environ)
+
 import locale
 import traceback
 from datetime import datetime

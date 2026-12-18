@@ -65,6 +65,7 @@ def _gui_script_app():
     app.ui = SimpleNamespace(shell_dock=Mock())
     app.shell.open_processing = Mock()
     app.shell.close_processing = Mock()
+    app.shell.show_tcl_page = Mock()
     app.shell.append_output = Mock()
     app.shell.append_error = Mock()
     app.shell.flush_tcl_output = Mock()

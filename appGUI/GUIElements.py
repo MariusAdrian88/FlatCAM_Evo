@@ -5611,7 +5611,9 @@ class FCDock(QtWidgets.QDockWidget):
                 pass
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
-        self.close_callback()
+        if self.close_callback() is False:     # the callback vetoes the close (None means: go on)
+            event.ignore()
+            return
         super().closeEvent(event)
 
     def show(self) -> None:

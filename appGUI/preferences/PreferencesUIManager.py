@@ -144,6 +144,8 @@ class PreferencesUIManager(QtCore.QObject):
             "global_shell_at_startup": self.ui.general_pref_form.general_app_group.shell_startup_cb,
             "global_project_at_startup": self.ui.general_pref_form.general_app_group.project_startup_cb,
             "global_welcome": self.ui.general_pref_form.general_app_group.welcome_cb,
+            "terminal_font_family": self.ui.general_pref_form.general_app_group.terminal_font_combo,
+            "terminal_font_size": self.ui.general_pref_form.general_app_group.terminal_font_size_sp,
             "global_version_check": self.ui.general_pref_form.general_app_group.version_check_cb,
             "global_update_provider": self.ui.general_pref_form.general_app_group.update_provider_combo,
             "global_legacy_update_url": self.ui.general_pref_form.general_app_group.legacy_update_url_entry,
@@ -1813,6 +1815,7 @@ class PreferencesUIManager(QtCore.QObject):
         shortcuts.apply_options(self.ui.app)
         shortcuts.apply_to_gui(self.ui.app)
 
+        self._apply_terminal_font()
         self.ui.app.apply_dim_text(self._pref('global_dim_text'))
         if self.ui.title_bar is not None:
             self.ui.title_bar.set_hamburger(self._pref('global_hamburger_menu'))
@@ -1854,6 +1857,14 @@ class PreferencesUIManager(QtCore.QObject):
             self.ui.app.on_app_restart()
 
         return 'ok' if portable_ok else 'portable_failed'
+
+    def _apply_terminal_font(self):
+        """Give the open System Shell terminals the font of the Preferences (none is created for this)."""
+        import sys
+        module = sys.modules.get('appPlugins.ToolShell.SystemTerminal')
+        if module is not None:
+            module.SystemTerminal.apply_font_preferences(self._pref('terminal_font_family'),
+                                                         self._pref('terminal_font_size'))
 
     def _show_portable_error(self, detail):
         msgbox = FCMessageBox(parent=self.ui)

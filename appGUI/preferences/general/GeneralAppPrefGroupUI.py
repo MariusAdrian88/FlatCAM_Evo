@@ -2,6 +2,7 @@
 import sys
 
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
+from PyQt6.QtGui import QFontDatabase
 
 from appGUI.GUIElements import RadioSet, FCSpinner, FCCheckBox, FCComboBox, FCButton, OptionalInputSection, \
     FCDoubleSpinner, FCLabel, GLay, RadioSetDefaults, FCFrame, FCComboBox2, FCEntry, FCMicronSpinner, FCTextArea
@@ -38,6 +39,24 @@ class GraphicsRendererCombo(FCComboBox):
 
     def set_value(self, val):
         idx = self.findData(str(val))
+        self.setCurrentIndex(idx if idx != -1 else 0)
+
+
+class TerminalFontCombo(FCComboBox):
+    """Monospaced font families; the first entry (empty value) is the automatic choice."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.addItem(_("Automatic"), "")
+        for family in QFontDatabase.families():
+            if QFontDatabase.isFixedPitch(family):
+                self.addItem(family, family)
+
+    def get_value(self):
+        return str(self.currentData() or "")
+
+    def set_value(self, val):
+        idx = self.findData(str(val or ""))
         self.setCurrentIndex(idx if idx != -1 else 0)
 
 
@@ -435,6 +454,23 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
 
         grid4.addWidget(self.send_stats_cb, 12, 0, 1, 2)
 
+        # System Shell terminal font
+        self.terminal_font_label = FCLabel('%s:' % _('Terminal font'))
+        self.terminal_font_label.setToolTip(
+            _("The monospaced font of the System Shell terminal.\n"
+              "Automatic picks the first installed of JetBrains Mono, Cascadia Mono, Consolas and similar fonts.")
+        )
+        self.terminal_font_combo = TerminalFontCombo()
+        grid4.addWidget(self.terminal_font_label, 13, 0)
+        grid4.addWidget(self.terminal_font_combo, 13, 1)
+
+        self.terminal_font_size_label = FCLabel('%s:' % _('Terminal font size'))
+        self.terminal_font_size_label.setToolTip(_("The font size of the System Shell terminal, in points."))
+        self.terminal_font_size_sp = FCSpinner()
+        self.terminal_font_size_sp.set_range(6, 32)
+        grid4.addWidget(self.terminal_font_size_label, 14, 0)
+        grid4.addWidget(self.terminal_font_size_sp, 14, 1)
+
         # Save Settings
         self.save_label = FCLabel('%s' % _("Save Settings"), bold=True)
         self.layout.addWidget(self.save_label)
@@ -593,14 +629,10 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         """
 
         if state is True:
-            show_tcl = getattr(getattr(self.app, 'shell', None), 'show_tcl_in_dock', None)
-            if callable(show_tcl):
-                show_tcl()      # enabling the Tcl shell in Preferences reveals the Tcl page
-            elif not self.app.ui.shell_dock.isVisible():
-                self.app.ui.shell_dock.show()
+            self.app.shell.show_tcl_in_dock()      # enabling the Tcl shell in Preferences reveals the Tcl page
         else:
             if self.app.ui.shell_dock.isVisible():
-                self.app.ui.shell_dock.hide()
+                self.app.ui.dock_tabs.set_group_visible(False)
 
     @staticmethod
     def on_splash_changed(state):

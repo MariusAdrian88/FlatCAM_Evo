@@ -331,32 +331,6 @@ def test_updater_preflight_refuses_a_running_script_and_a_geometry_save(tmp_path
         assert App._updater_shutdown_preflight(app) is False
 
 
-def test_updater_preflight_asks_about_the_system_terminal_before_the_launch(tmp_path):
-    from appMain import App
-
-    app = _fake_app(tmp_path)
-    app.headless = False
-    app.script_state = ""
-    app.geo_editor = None
-    app.save_in_progress = False
-    app.project_save_pending = False
-    app.projects = SimpleNamespace(dirty_contexts=lambda: [])
-    terminal_confirm = MagicMock(return_value=False)
-    app.lifecycle = SimpleNamespace(_confirm_tools_database=lambda: True,
-                                    _confirm_system_terminal=terminal_confirm)
-    # refused before the updater is launched, not after it has started
-    assert App._updater_shutdown_preflight(app, ask_job=False) is False
-    terminal_confirm.assert_called_once_with()
-    terminal_confirm.return_value = True
-    assert App._updater_shutdown_preflight(app, ask_job=False) is True
-    # the pre-download preflight (revert) does not ask: the terminal is asked once, at the last
-    # safe preflight before the install launches
-    terminal_confirm.reset_mock()
-    terminal_confirm.return_value = False
-    assert App._updater_shutdown_preflight(app, ask_job=False, confirm_terminal=False) is True
-    terminal_confirm.assert_not_called()
-
-
 @pytest.mark.parametrize("active_state", ["operation"])
 def test_main_window_close_is_ignored_while_updater_is_active(active_state):
     from appGUI.MainGUI import MainGUI

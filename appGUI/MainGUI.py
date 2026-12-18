@@ -14,6 +14,7 @@ from PyQt6.QtCore import QSettings
 
 from appGUI.GUIElements import *
 from appGUI.TitleBar import TitleBar
+from appGUI.DockTabs import DockTabs
 from appGUI import shortcuts, shortcut_actions
 from appDatabase import _database_option
 
@@ -311,70 +312,72 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menufileimport.addAction(self.menufileimport_hpgl2_as_geo)
         self.menufileimport.addSeparator()
 
+        self.menufileimportpcb = self.menufileimport.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/import_pcb64.png'), _('PCB'))
         self.menufileimportpcbdoc = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Altium PCB (.PcbDoc)'), self)
-        self.menufileimport.addAction(self.menufileimportpcbdoc)
+        self.menufileimportpcb.addAction(self.menufileimportpcbdoc)
         self.menufileimportcspcbdoc = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('CircuitStudio / CircuitMaker PCB (.CSPcbDoc)'), self)
-        self.menufileimport.addAction(self.menufileimportcspcbdoc)
+        self.menufileimportpcb.addAction(self.menufileimportcspcbdoc)
         self.menufileimportproteus = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Proteus PCB (.pdsprj)'), self)
-        self.menufileimport.addAction(self.menufileimportproteus)
+        self.menufileimportpcb.addAction(self.menufileimportproteus)
         self.menufileimportkicad = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('KiCad PCB (.kicad_pcb)'), self)
-        self.menufileimport.addAction(self.menufileimportkicad)
+        self.menufileimportpcb.addAction(self.menufileimportkicad)
         self.menufileimportsprint = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Sprint Layout 6 (.lay6)'), self)
-        self.menufileimport.addAction(self.menufileimportsprint)
+        self.menufileimportpcb.addAction(self.menufileimportsprint)
         self.menufileimporteagle = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Eagle Board (.brd)'), self)
-        self.menufileimport.addAction(self.menufileimporteagle)
+        self.menufileimportpcb.addAction(self.menufileimporteagle)
         self.menufileimportallegro = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('OrCAD/Allegro Board (.brd)'), self)
-        self.menufileimport.addAction(self.menufileimportallegro)
+        self.menufileimportpcb.addAction(self.menufileimportallegro)
         self.menufileimportdiptrace = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('DipTrace PCB (.dip)'), self)
-        self.menufileimport.addAction(self.menufileimportdiptrace)
+        self.menufileimportpcb.addAction(self.menufileimportdiptrace)
         self.menufileimporttarget3001 = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('Target3001 PCB (.T3001)'), self)
-        self.menufileimport.addAction(self.menufileimporttarget3001)
+        self.menufileimportpcb.addAction(self.menufileimporttarget3001)
         self.menufileimportcadstar = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('CADSTAR PCB (.cpa)'), self)
-        self.menufileimport.addAction(self.menufileimportcadstar)
+        self.menufileimportpcb.addAction(self.menufileimportcadstar)
         self.menufileimportgeda = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('gEDA PCB (.pcb)'), self)
-        self.menufileimport.addAction(self.menufileimportgeda)
+        self.menufileimportpcb.addAction(self.menufileimportgeda)
         self.menufileimportpads = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('PADS Layout PCB (.asc, .pcb)'), self)
-        self.menufileimport.addAction(self.menufileimportpads)
+        self.menufileimportpcb.addAction(self.menufileimportpads)
         self.menufileimporteasyedapro = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('EasyEDA Pro PCB (.epro, .epro2, .epcb)'), self)
-        self.menufileimport.addAction(self.menufileimporteasyedapro)
+        self.menufileimportpcb.addAction(self.menufileimporteasyedapro)
         self.menufileimportlibrepcb = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('LibrePCB Project (.lpp, .lppz)'), self)
-        self.menufileimport.addAction(self.menufileimportlibrepcb)
+        self.menufileimportpcb.addAction(self.menufileimportlibrepcb)
         self.menufileimportodb = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('ODB++ Job (.tgz, .zip, folder)'), self)
-        self.menufileimport.addAction(self.menufileimportodb)
+        self.menufileimportpcb.addAction(self.menufileimportodb)
         self.menufileimportipc2581 = QtGui.QAction(
             QtGui.QIcon(self.app.resource_location + '/import.png'),
             '%s...' % _('IPC-2581 Board (.xml, .cvg, .gz, .zip)'), self)
-        self.menufileimport.addAction(self.menufileimportipc2581)
+        self.menufileimportpcb.addAction(self.menufileimportipc2581)
         self.menufileimport.addSeparator()
 
         # Export ...
@@ -1758,16 +1761,30 @@ class MainGUI(QtWidgets.QMainWindow):
         # #######################################################################
         # ####################### TCL Shell DOCK ################################
         # #######################################################################
-        self.shell_dock = FCDock(_("TCL Shell"), close_callback=self.toggle_shell_ui)
+        self.shell_dock = FCDock(_("TCL Shell"))     # DockTabs sets its close: back to the bottom, never hidden
         self.shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         self.shell_dock.setObjectName('Shell_DockWidget')
         self.shell_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
+        # the close moves a dock back to the bottom; only the Toggle Shell action hides the whole group
         self.shell_dock.setFeatures(
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable |
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetFloatable |
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetClosable
         )
         self.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, self.shell_dock)
+
+        # every tab of the shell group is its own dock: reorder, drag out, drag in, move between groups
+        self.setDockOptions(QtWidgets.QMainWindow.DockOption.AnimatedDocks |
+                            QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
+                            QtWidgets.QMainWindow.DockOption.AllowNestedDocks |
+                            QtWidgets.QMainWindow.DockOption.GroupedDragging)
+        self.setTabPosition(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas, QtWidgets.QTabWidget.TabPosition.North)
+        self.dock_tabs = DockTabs(self, self.shell_dock)
+        from appPlugins.ToolShell.SystemShellPage import SystemShellPage
+        self.system_shell_page = SystemShellPage(self.app)
+        self.system_shell_dock = self.dock_tabs.add("SystemShell_DockWidget", _("System Shell"), self.system_shell_page)
+        self.system_shell_page.bind(self.system_shell_dock)
+        self.system_shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
 
         # ####################### GRBL Console DOCK ##############################
         self.grbl_console_dock = FCDock(_("G-code Sender"), close_callback=self.on_grbl_console_closed)
@@ -2229,6 +2246,7 @@ class MainGUI(QtWidgets.QMainWindow):
         q_settings = QSettings("Open Source", "FlatCAM_EVO")
         if q_settings.contains("saved_gui_state"):
             self.restoreState(q_settings.value('saved_gui_state'), 0)
+            self.dock_tabs.regroup()     # split-off tabs are not restored: every tab goes back to the shell group
             self.grbl_console_dock.hide()
         tb_lock_state = q_settings.value('toolbar_lock', True, type=bool)
         show_text_state = q_settings.value('menu_show_text', True, type=bool)
@@ -3230,10 +3248,10 @@ class MainGUI(QtWidgets.QMainWindow):
         """
 
         if self.shell_dock.isVisible():
-            self.shell_dock.hide()
+            self.dock_tabs.set_group_visible(False)
             self.app.plotcanvas.native.setFocus()
         else:
-            self.shell_dock.show()
+            self.dock_tabs.set_group_visible(True)
 
             # I want to take the focus and give it to the Tcl Shell when the Tcl Shell is run
             # self.shell._edit.setFocus()
@@ -3251,18 +3269,7 @@ class MainGUI(QtWidgets.QMainWindow):
 
     def _focus_shell_dock_page(self):
         """Focus the shell dock page on display: the Tcl edit, or the system terminal when its tab is shown."""
-        shell = getattr(self.app, 'shell', None)
-        focus_page = getattr(shell, 'focus_active_shell_page', None)
-        if callable(focus_page):
-            try:
-                focus_page()
-                return
-            except (AttributeError, RuntimeError):
-                pass
-        try:
-            self.shell_dock.widget()._edit.setFocus()
-        except (AttributeError, RuntimeError):
-            pass
+        self.app.shell.focus_active_shell_page()
 
     @staticmethod
     def _in_system_terminal(widget):
@@ -3287,6 +3294,7 @@ class MainGUI(QtWidgets.QMainWindow):
         """True if the keyboard focus is in a text or number field (Ctrl+Z belongs to the field then)."""
         focus = QtWidgets.QApplication.focusWidget()
         while focus is not None:
+            # dynamic marker set only on the terminal widget; the focus can be any Qt widget
             if getattr(focus, '_flatcam_system_terminal', False):
                 return True    # the system terminal edits its own input (Ctrl+Z and friends are its own)
             if isinstance(focus, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,

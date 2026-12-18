@@ -7,12 +7,78 @@ import queue
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 
 
 MAX_INPUT = 8 * 1024 * 1024
 WRITE_CHUNK = 4096
+
+# Search-path style variables: only the entries inside the bundle are removed.
+_PATH_LIKE = frozenset((
+    "PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH", "PYTHONPATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "QT_PLUGIN_PATH",
+    "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "GIO_EXTRA_MODULES", "GST_PLUGIN_PATH", "GST_PLUGIN_SYSTEM_PATH",
+    "PERL5LIB", "MANPATH", "INFOPATH", "PKG_CONFIG_PATH", "GI_TYPELIB_PATH", "GTK_PATH", "GTK_EXE_PREFIX",
+))
+# Variables an AppImage runtime sets to describe itself. They mean nothing to a child program.
+_APPIMAGE_ONLY = ("APPDIR", "APPIMAGE", "ARGV0", "OWD")
+
+
+def _normal(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _inside(path, roots):
+    if not path or not os.path.isabs(path):
+        return False
+    path = _normal(path)
+    return any(path == root or path.startswith(root + os.sep) for root in roots)
+
+
+def shell_environment(base=None):
+    """Environment for a program started in the terminal: FlatCAM's own bundle (frozen build, AppImage)
+    and its startup tweaks must not leak into it.
+
+    ``base`` defaults to the environment FlatCAM was started with (a snapshot taken by flatcam.py), else
+    the current one. The argument is not modified.
+    """
+    if base is None:
+        base = getattr(sys, "flatcam_startup_environ", None) or os.environ
+    env = dict(base)
+    roots = set()
+    if env.get("APPDIR"):
+        roots.add(env["APPDIR"])
+    if getattr(sys, "frozen", False):
+        roots.add(getattr(sys, "_MEIPASS", "") or os.path.dirname(sys.executable))
+        roots.add(os.path.dirname(sys.executable))
+    anchor = os.path.abspath(os.sep)
+    roots = {_normal(root) for root in roots if root and _normal(root) not in (_normal(anchor), _normal(os.path.expanduser("~")))}
+    if not roots:
+        return env
+    # (a) A runtime that saved the original value as NAME_ORIG: restore it.
+    for key in [key for key in env if key.endswith("_ORIG") and len(key) > 5]:
+        name = key[:-5]
+        original = env.pop(key)
+        if original:
+            env[name] = original
+        else:
+            env.pop(name, None)
+    for key in _APPIMAGE_ONLY:
+        env.pop(key, None)
+    for key, value in list(env.items()):
+        if key.upper() in _PATH_LIKE:
+            # (b) Remove only the bundle's entries.
+            kept = [entry for entry in value.split(os.pathsep) if not _inside(entry, roots)]
+            if kept:
+                env[key] = os.pathsep.join(kept)
+            else:
+                del env[key]
+        elif any(_inside(part, roots) for part in value.split(os.pathsep)):
+            # (c) Any other variable that points into the bundle.
+            del env[key]
+    return env
 
 
 class WindowsTerminal:
@@ -23,7 +89,9 @@ class WindowsTerminal:
         if not shell:
             raise FileNotFoundError("PowerShell not found")
         self.pty = PTY(columns, rows, backend=Backend.ConPTY)
-        if not self.pty.spawn(shell, "-NoLogo"):
+        # winpty puts the executable in front of this command line itself (checked: -NoLogo hides the banner).
+        env = "\0".join(f"{key}={value}" for key, value in shell_environment().items()) + "\0"
+        if not self.pty.spawn(shell, "-NoLogo", os.path.expanduser("~"), env):
             raise OSError("Could not start PowerShell")
         self.pending = queue.Queue(maxsize=MAX_INPUT // WRITE_CHUNK)
         self.stopping = threading.Event()
@@ -69,27 +137,48 @@ class WindowsTerminal:
             self.pending.put_nowait(None)
         except queue.Full:
             pass
-        if self.running():
-            taskkill = os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe")
-            subprocess.run([taskkill, "/PID", str(self.pty.pid), "/T", "/F"],
-                           creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True, timeout=3)
-        self.pty.cancel_io()
-        self.writer.join(timeout=0.1)
-        self.pty = None
+        try:
+            if self.running():
+                taskkill = os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe")
+                subprocess.run([taskkill, "/PID", str(self.pty.pid), "/T", "/F"],
+                               creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True, timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            try:
+                self.pty.cancel_io()
+            finally:
+                self.writer.join(timeout=0.1)
+                self.pty = None
 
 
 class UnixTerminal:
     def __init__(self, columns, rows):
         import pty
 
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")
+        shell = os.environ.get("SHELL")
+        if not shell:
+            try:
+                import pwd
+
+                shell = pwd.getpwuid(os.getuid()).pw_shell
+            except (ImportError, KeyError):
+                shell = ""
+        shell = shell or "/bin/sh"
+        # macOS: a login shell, so .zprofile and path_helper run and Homebrew is on PATH.
+        argv = ["-" + os.path.basename(shell)] if sys.platform == "darwin" else [shell, "-i"]
+        env = dict(shell_environment(), TERM="xterm-256color", COLORTERM="truecolor")
+        home = os.path.expanduser("~")
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pending = bytearray()
         self.pid, self.fd = pty.fork()
         if not self.pid:
             try:
-                os.execve(shell, [shell, "-i"], env)
+                try:
+                    os.chdir(home)
+                except OSError:
+                    pass
+                os.execve(shell, argv, env)
             finally:
                 os._exit(127)
         try:
