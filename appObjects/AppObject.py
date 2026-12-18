@@ -772,7 +772,7 @@ class AppObject(QtCore.QObject):
         if self.new_object('geometry', outname, initialize, plot=False) == 'fail':
             return 'fail'
 
-    def new_gerber_object(self, new_name=None):
+    def new_gerber_object(self, new_name=None, *, autoselected=True):
         """
         Creates a new, blank Gerber object.
 
@@ -798,7 +798,7 @@ class AppObject(QtCore.QObject):
             except KeyError:
                 pass
 
-        if self.new_object('gerber', outname, initialize, plot=False) == 'fail':
+        if self.new_object('gerber', outname, initialize, plot=False, autoselected=autoselected) == 'fail':
             return 'fail'
 
     def new_script_object(self, new_name=None):

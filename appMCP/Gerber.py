@@ -27,22 +27,65 @@ PARAMETERS = {
 }
 
 
+POINT = dict(type='array', items={'type': 'number'}, minItems=2, maxItems=2)
+FIELDS = {
+    'bounds': dict(POINT, minItems=4, maxItems=4),
+    'resolution': dict(POINT, items=dict(type='integer', minimum=1, maximum=4096)),
+    'timeout': dict(type='integer', minimum=1, maximum=60000),
+    'names': dict(type='array', items=dict(type='string'), minItems=1),
+    'kind': dict(type='string', enum=['gerber']),
+    'units': dict(type='string', pattern='^([mM]{2}|[iI][nN]([cC][hH])?)$'),
+    'expected_revision': dict(type='integer', minimum=0),
+}
+ENUMS = dict(shape=['C', 'R', 'O'], direction=['cw', 'ccw'], axis=['x', 'y'],
+             style=['regular', 'bold', 'italic', 'bi'], polarity=['dark', 'clear'])
+
+
 def parameter_schema(op):
     keys = PARAMETERS.get(op, '').split()
-    if 'id' in keys and op != 'delete_shape':
+    optional = {'polarity', 'style', 'exclude'}
+    if op in ('get_shapes', 'get_bounds'):
+        optional.add('ids')
+    if op == 'duplicate':
+        optional.add('offset')
+    if op in ('add_pad', 'resize_pad'):
+        optional.update(('diameter', 'width', 'height'))
+    required = [key for key in keys if key not in optional]
+    guarded = 'id' in keys and op != 'delete_shape'
+    if guarded:
         keys.extend(('minimum', 'against', 'exclude'))
     fields = {}
     for key in keys:
-        if key in ('position', 'offset', 'origin', 'center', 'bounds', 'points', 'ids', 'against', 'exclude'):
-            kind = 'array'
-        elif key in ('id', 'shape', 'polarity', 'direction', 'text', 'font', 'style', 'axis'):
-            kind = 'string'
+        if key in ('position', 'offset', 'origin', 'center'):
+            fields[key] = POINT
+        elif key == 'bounds':
+            fields[key] = FIELDS[key]
+        elif key == 'points':
+            minimum = {'add_track': 2, 'add_polygon': 3, 'add_region': 4}[op]
+            fields[key] = dict(type='array', items=POINT, minItems=minimum)
+        elif key in ('ids', 'against', 'exclude'):
+            fields[key] = dict(type='array', items=dict(type='string'), minItems=0 if key in optional else 1)
+        elif key in ENUMS:
+            fields[key] = dict(type='string', enum=ENUMS[key])
+        elif key in ('id', 'text', 'font'):
+            fields[key] = dict(type='string', minLength=1)
         elif key == 'aperture':
-            kind = ['integer', 'string']
+            fields[key] = dict(type=['integer', 'string'])
+        elif key in ('start', 'stop', 'angle'):
+            fields[key] = dict(type='number')
         else:
-            kind = 'number'
-        fields[key] = {'type': kind}
-    return dict(type='object', properties=fields, additionalProperties=False)
+            fields[key] = dict(type='number', exclusiveMinimum=0)
+    schema = dict(type='object', properties=fields, required=required, additionalProperties=False)
+    if guarded:
+        schema['dependentRequired'] = dict(minimum=['against'], against=['minimum'], exclude=['minimum', 'against'])
+    if op in ('add_pad', 'resize_pad'):
+        circle = dict(required=['diameter'], properties=dict(width=False, height=False))
+        rectangle = dict(required=['width', 'height'], properties=dict(diameter=False))
+        if op == 'add_pad':
+            circle['properties']['shape'] = {'const': 'C'}
+            rectangle['properties']['shape'] = {'enum': ['R', 'O']}
+        schema['oneOf'] = [circle, rectangle]
+    return schema
 
 
 def schemas():
@@ -52,7 +95,7 @@ def schemas():
         if scoped:
             fields = {**SCOPE, **fields}
             required = [*SCOPE, *required]
-        properties = {key: {'type': value} for key, value in fields.items()}
+        properties = {key: FIELDS.get(key, {'type': value}) for key, value in fields.items()}
         tools[name] = dict(name=name, description=description, inputSchema=dict(
             type='object', properties=properties, required=required, additionalProperties=False))
 
@@ -65,20 +108,35 @@ def schemas():
             '%s project object by exact name. Creation supports gerber only.' % action.capitalize(), False)
     for name in BEGIN:
         add(name, {'target': 'string'}, ['target'], 'Open or attach to a Gerber editor and begin.', False)
-    for name in COMMIT + ROLLBACK + HISTORY:
-        add(name, {}, [], 'Finish commits to editor history only. Undo/redo use the committed session and revision.')
+    for name in COMMIT + ROLLBACK:
+        description = 'Commit or roll back the transaction; leave the Gerber editor open.'
+        if name.startswith('gerber_'):
+            description = 'Finish or cancel the transaction and exit only an editor opened for this session.'
+        add(name, {}, [], description)
+    for name in HISTORY:
+        add(name, {}, [], 'Undo/redo use the committed session and revision in the still-open editor.')
     for op in sorted(READS | set(OPERATIONS)):
-        add('gerber_' + op, {'params': 'object'}, [] if op in READS else ['params'],
+        params = parameter_schema(op)
+        add('gerber_' + op, {'params': 'object'}, ['params'] if params['required'] else [],
             'Native Gerber %s in request units (mm or in).' % op)
-        tools['gerber_' + op]['inputSchema']['properties']['params'] = parameter_schema(op)
+        tools['gerber_' + op]['inputSchema']['properties']['params'] = params
     add('automation_execute_batch', dict(operations='array', capture='object'), ['operations'],
         'Ordered [{op, params, as?}]. Optional capture {checkpoints, batch_end, bounds} in request units.')
     batch = tools['automation_execute_batch']['inputSchema']['properties']
-    batch['operations']['items'] = dict(type='object', required=['op', 'params'], additionalProperties=False,
-                                        properties={'op': dict(type='string', enum=sorted(OPERATIONS)),
-                                                    'params': dict(type='object'), 'as': dict(type='string')})
+    variants = []
+    for op in sorted(OPERATIONS):
+        properties = dict(op={'const': op}, params=tools['gerber_' + op]['inputSchema']['properties']['params'])
+        if op.startswith('add_') or op == 'duplicate':
+            properties['as'] = dict(type='string', minLength=1)
+        variants.append(dict(type='object', required=['op', 'params'], properties=properties,
+                             additionalProperties=False))
+    batch['operations'].update(minItems=1, items=dict(oneOf=variants))
+    options = {k: FIELDS.get(k, dict(type=v)) for k, v in Canvas.OPTIONS.items()}
+    options.update(bounds=FIELDS['bounds'], batch_end=dict(type='boolean'), validation_failure=dict(type='boolean'),
+                   checkpoints=dict(type='array', items=dict(type='integer', minimum=0)))
+    batch['capture'].update(properties=options, additionalProperties=False)
     for name, (fields, required) in Canvas.TOOLS.items():
-        add(name, fields, required, 'Canvas tool; bounds are native editor coordinates, not request units.')
+        add(name, fields, required, 'Canvas bounds use request units. Image metadata uses native bounds_units.')
     return tools
 
 
@@ -93,6 +151,7 @@ class Client:
         self.entries = []
         self.categories = set()
         self.loading = None
+        self.finishing = None
         self.batch = None
 
     def require(self, category):
@@ -115,7 +174,7 @@ class Client:
         if name == 'flatcam_create_object':
             if app.call_source != 'app' or target in objects or args['kind'] != 'gerber':
                 raise ValueError('Expected a new Gerber name and an idle project.')
-            if app.app_obj.new_gerber_object(target) == 'fail':
+            if app.app_obj.new_gerber_object(target, autoselected=False) == 'fail':
                 raise ValueError('Could not create Gerber.')
             return dict(status='ok', name=target, kind='gerber')
         if target not in objects:
@@ -134,13 +193,20 @@ class Client:
         r = self.runner
         if r.session:
             raise ValueError('An edit session is already active.')
-        if self.app.call_source == 'app':
+        self.opened = self.app.call_source == 'app'
+        if self.opened:
             if self.collection('flatcam_get_object', {'name': target})['kind'] != 'gerber':
                 raise ValueError('Expected a Gerber object.')
             self.collection('flatcam_select_object', {'name': target})
             self.app.on_editing_start()
         if self.app.call_source != 'grb_editor':
             raise ValueError('Gerber editor unavailable.')
+        # A successful asynchronous Gerber load resets history once. A failed
+        # load only clears its pending token; never edit that empty fallback.
+        self.editor_session = r.editor.history.session
+        if self.opened and r.editor.history.pending:
+            self.editor_session += 1
+        self.source = r.editor.gerber_obj
         self.loading = (target, monotonic() + 15)
         return self.loaded()
 
@@ -151,6 +217,9 @@ class Client:
         if r.editor.history.pending and monotonic() < deadline:
             return None
         self.loading = None
+        if self.editor_session != r.editor.history.session or self.source is not r.editor.gerber_obj or (
+                self.opened and (r.editor.history.undo_stack or r.editor.history.redo_stack)):
+            raise ValueError('Gerber editor changed during loading.')
         self.session = r.begin(target)
         r.external_session = self.session
         r.external = True
@@ -204,6 +273,10 @@ class Client:
         if name in COMMIT + ROLLBACK:
             self.require('inspect')
             revision = r.revision
+            exit_editor = self.opened and name.startswith('gerber_')
+            if exit_editor and (self.app.collection.get_active() is not self.source or
+                                self.editor_session != r.editor.history.session):
+                raise ValueError('Gerber editor changed before exit.')
             if name in COMMIT:
                 for category in self.categories:
                     self.require(category)
@@ -216,9 +289,19 @@ class Client:
             else:
                 r.rollback(self.session)
                 self.session = None
-            return dict(status='ok', revision=revision)
+            if exit_editor:
+                # Inspection alone must not rewrite a Gerber through a round trip.
+                action = 'save' if name in COMMIT and revision else 'discard'
+                self.session = None
+                self.entries.clear()
+                if self.app.on_editing_finished(gerber_action=action) == 'fail':
+                    raise ValueError('Gerber editor could not exit. Review the editor locally.')
+                self.finishing = (revision, monotonic() + 15)
+                return None
+            return dict(status='ok', revision=revision, editor_open=True)
         if name in Canvas.TOOLS:
-            return Canvas.dispatch(r, name, {k: v for k, v in args.items() if k not in SCOPE})
+            options = {k: v for k, v in args.items() if k not in SCOPE}
+            return Canvas.dispatch(r, name, dict(options, units=args['units']))
         if name.startswith('gerber_'):
             op = name[7:]
             if op in READS:
@@ -227,14 +310,23 @@ class Client:
             args['operations'] = [dict(op=op, params=args.pop('params'))]
         if 'capture' in args:
             self.require('capture')
-        for item in args['operations']:
-            if not isinstance(item, dict) or not isinstance(item.get('op'), str):
-                raise ValueError('Expected an operation name.')
         results = r.execute(self.session, args)
         self.batch = (results, len(args['operations']))
         return self.progress()
 
     def progress(self):
+        if self.finishing is not None:
+            revision, deadline = self.finishing
+            history = self.runner.editor.history
+            # Deactivation resets history; the queued post_edit_sig restores
+            # project mode on a later GUI turn, even for a synchronous discard.
+            if history.pending or (history.session != self.editor_session and
+                                   self.app.call_source == 'grb_editor' and monotonic() < deadline):
+                return None
+            self.finishing = None
+            if self.app.call_source != 'app':
+                raise ValueError('Gerber editor did not exit. Review the editor locally.')
+            return dict(status='ok', revision=revision, editor_open=False)
         if self.loading:
             return self.loaded()
         results, count = self.batch
@@ -249,7 +341,8 @@ class Client:
                 self.categories.add(OPERATION_PERMISSION[result['op']])
         response = dict(status='ok', revision=r.revision, results=results)
         if results and results[-1]['status'] == 'error':
-            response.update(status='error', code=results[-1]['code'], message=results[-1]['message'])
+            response.update(status='error', index=results[-1]['index'], code=results[-1]['code'],
+                            message=results[-1]['message'])
         elif len(results) != count:
             response.update(status='error', code='stopped', message='Batch stopped locally.')
         return response

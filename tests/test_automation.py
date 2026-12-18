@@ -505,7 +505,91 @@ def check_stale_disconnect(subtests):
             assert not any(t['geometry'] for t in editor.storage_dict.values())
 
 
-def test_disconnect_and_revocation(subtests):
+def check_mcp_editor_lifecycle(app, subtests):
+    from appMCP.Gerber import Client
+
+    client = Client(app)
+    runner = app.automation
+    runner.permissions.update(create=True)
+    app.app_obj.new_gerber_object('existing')
+    app.collection.set_active('existing')
+    previous = app.collection.get_active()
+    client.call('flatcam_create_object', dict(name='remote', kind='gerber'))
+    with subtests.test('creation does not select'):
+        assert app.collection.get_active() is previous
+    runner.permissions.update(inspect=True)
+    runner.mode = 'instant'
+
+    def call(name, args):
+        response = client.call(name, args)
+        for _ in range(500):
+            if response is not None:
+                return response
+            QTest.qWait(10)
+            response = client.progress()
+        pytest.fail('Editor did not complete')
+
+    for action in ('gerber_finish_edit', 'gerber_cancel_edit'):
+        with subtests.test(action=action):
+            session = call('gerber_start_edit', dict(target='remote'))['session']
+            scope = dict(session=session, target='remote', units='mm', expected_revision=0)
+            call('gerber_add_pad', dict(scope, params=example(session)['operations'][0]['params']))
+            call(action, dict(scope, expected_revision=1))
+            assert app.call_source == 'app'
+            call('flatcam_select_object', dict(name='existing'))
+            obj = app.collection.get_by_name('remote')
+            assert sum(len(t['geometry']) for t in obj.tools.values()) == 1
+
+
+def check_mcp_requests(subtests):
+    from appMCP.Gerber import Client
+
+    editor, runner = panel_editor()
+    editor.app.collection = SimpleNamespace(get_list=lambda: [])
+    runner.permissions.update(inspect=True, create=True, capture=True)
+    runner.mode = 'instant'
+    client = Client(editor.app)
+    session = client.begin('top')['session']
+    scope = dict(session=session, target='top', units='in', expected_revision=0)
+    area = dict(scope, bounds=[0, 0, 1, 1], resolution=[64, 64])
+    with subtests.test('external inches crop native millimetres'):
+        frame = client.call('canvas_capture_area', area)
+        assert frame['bounds'] == pytest.approx((0, 0, 25.4, 25.4))
+        assert frame['bounds_units'].upper() == 'MM'
+        runner.follow = True
+        client.call('canvas_zoom_area', dict(scope, bounds=[1, 2, 3, 5]))
+        assert editor.canvas.view.camera.rect == pytest.approx([25.4, 50.8, 50.8, 76.2])
+        runner.follow = False
+    for invalid, code in [(None, 'invalid_operation'), ({'op': []}, 'invalid_operation'),
+                          ({'op': 'run_script', 'params': {}}, 'unsupported_operation')]:
+        with subtests.test(invalid=invalid):
+            request = example(session)
+            request['operations'][1] = invalid
+            response = client.call('automation_execute_batch', request)
+            assert response['index'] == 1 and response['code'] == code and runner.revision == 0
+    editor.in_action = True
+    for name, args in [('gerber_get_bounds', scope), ('canvas_capture_area', area)]:
+        with subtests.test(name=name), pytest.raises(ValueError):
+            client.call(name, args)
+    editor.in_action = False
+    runner.mode = 'animated'
+    runner.interval = 10
+    finished = QSignalSpy(runner.finished)
+    runner.completed.connect(lambda result: setattr(editor, 'in_action', True))
+    client.call('automation_execute_batch', example(session))
+    with subtests.test('drawing interrupts queued operations'):
+        assert finished.wait(1000)
+        assert runner.revision == 1 and not runner.running and editor.in_action
+    editor.in_action = False
+    assert client.progress()['index'] == 1
+    client.call('gerber_cancel_edit', dict(scope, expected_revision=runner.revision))
+    assert editor.app.call_source == 'grb_editor'
+    scope['session'] = client.begin('top')['session']
+    client.call('gerber_finish_edit', scope)
+    assert editor.app.call_source == 'grb_editor'
+
+
+def test_disconnect_and_revocation(subtests, request):
     import json
     from PyQt6.QtNetwork import QTcpSocket
     from appMCP.Server import Server
@@ -513,6 +597,8 @@ def test_disconnect_and_revocation(subtests):
     check_external_revocation_mid_batch(subtests)
     check_remote_history_during_drawing(subtests)
     check_stale_disconnect(subtests)
+    check_mcp_requests(subtests)
+    check_mcp_editor_lifecycle(request.getfixturevalue('real_app'), subtests)
     editor, runner = panel_editor()
     editor.gerber_obj.kind = 'gerber'
     editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])

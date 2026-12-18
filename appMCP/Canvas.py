@@ -1,4 +1,5 @@
-"""MCP view tools. Direct world bounds are always native, unlike batch checkpoints."""
+"""Convert MCP request coordinates at the boundary; direct editor captures are native."""
+from appAutomation.Automation import _unit_factor
 
 OPTIONS = dict(resolution='array', grid='boolean', axes='boolean', background='string', overlay='boolean')
 TOOLS = {
@@ -16,7 +17,11 @@ TOOLS = {
 
 def dispatch(runner, name, args):
     capture = runner.capture
+    units = args.pop('units')
     if 'bounds' in args:
+        capture.validate(args)
+        factor = _unit_factor(units, runner.storage.units)
+        args['bounds'] = [v * factor for v in args['bounds']]
         capture.validate(args)
     if name.startswith('canvas_capture'):
         if not runner.permissions['capture']:

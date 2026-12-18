@@ -2868,15 +2868,20 @@ class App(QtCore.QObject):
             return None
         return new_obj
 
-    def on_editing_finished(self, cleanup=None, force_cancel=None):
+    def on_editing_finished(self, cleanup=None, force_cancel=None, *, gerber_action=None):
         """
         Transfers the Geometry or an "Excellon", from its editor to the current object.
 
         :param cleanup:         if True then we closed the app when the editor was open, so we close first the editor
         :param force_cancel:    if True always add Cancel button
+        :param gerber_action:   explicit save/discard for an automation-owned Gerber editor
         :return:                'fail' if busy, 'pending' while geometry source generation is deferred, else None
         """
         self.defaults.report_usage("on_editing_finished()")
+        if gerber_action is not None and (
+                gerber_action not in ('save', 'discard') or self.call_source != 'grb_editor' or
+                self.grb_editor.in_action or self.grb_editor.gerber_obj is not self.collection.get_active()):
+            return 'fail'
 
         # do not update a Geometry/"Excellon"/Gerber/GCode object unless it comes out of an editor
         if self.call_source == 'app':
@@ -2935,8 +2940,11 @@ class App(QtCore.QObject):
                 msgbox.addButton(_('Cancel'), QtWidgets.QMessageBox.ButtonRole.RejectRole)
 
             msgbox.setDefaultButton(bt_yes)
-            msgbox.exec()
-            response = msgbox.clickedButton()
+            if gerber_action is None:
+                msgbox.exec()
+                response = msgbox.clickedButton()
+            else:
+                response = bt_yes if gerber_action == 'save' else bt_no
 
             # The modal dialog processes events: recheck before accepting either Save or Discard.
             if self.call_source == 'geo_editor' and AppGeoEditor.reject_busy(self.geo_editor):

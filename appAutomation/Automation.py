@@ -174,6 +174,8 @@ class Automation(QtCore.QObject):
         if not restoring and (e.app.call_source != 'grb_editor' or e.units != self.storage.units or
                               self.source.obj_options['name'] != self.target):
             raise ValueError('Stale automation session or editor target.')
+        if not restoring and self.external_session and e.in_action:
+            raise ValueError('Finish the active drawing before continuing automation.')
 
     def permitted(self, category):
         return not self.external or bool(self.permissions.get(category, False))
@@ -263,8 +265,17 @@ class Automation(QtCore.QObject):
                 not isinstance(request.get('operations'), list) or not request['operations']:
             return [self._error(0, 'invalid_request', 'Check mode, session, target, revision, units and operations.')]
         if self.external:
+            aliases = {}
             for index, item in enumerate(request['operations']):
                 name = item.get('op') if isinstance(item, dict) else None
+                if isinstance(name, str) and name not in OPERATIONS:
+                    return [self._error(index, 'unsupported_operation', 'Unsupported Gerber operation.')]
+                try:
+                    name, _, alias = resolve(item, aliases, request['units'])
+                except ValueError as exc:
+                    return [self._error(index, 'invalid_operation', str(exc))]
+                if alias:
+                    aliases[alias] = alias
                 category = OPERATION_PERMISSION.get(name)
                 if category is None or not self.permitted(category):
                     return [self._error(index, 'permission_denied',
