@@ -80,7 +80,7 @@ def test_visible_grouped_undo():
     assert not editor.storage_dict
 
 
-def test_live_failure_and_cancel_during_track_preview():
+def test_live_failure_and_cancel_during_track_preview(subtests):
     from appAutomation.Automation import Automation
 
     editor = make_editor()
@@ -92,7 +92,12 @@ def test_live_failure_and_cancel_during_track_preview():
     request = example(session)
     request['operations'].insert(1, {'op': 'delete_shape', 'params': {'id': 'A'}})
     request['operations'][2]['params']['diameter'] = -1
+    observed = []
+    runner.completed.connect(lambda r: QtCore.QTimer.singleShot(0, lambda: observed.append(runner.revision)))
     results = runner.execute(session, request)
+    QTest.qWait(60)
+    with subtests.test('Live yields to Qt between operations'):
+        assert observed[0] == 1
     assert results[1]['deleted'] == results[0]['created']
     assert results[2]['status'] == 'error' and results[2]['revision'] == 2
     assert len(results) == 3 and not editor.history.undo_stack
@@ -105,3 +110,55 @@ def test_live_failure_and_cancel_during_track_preview():
     QtCore.QTimer.singleShot(30, runner.cancel)
     QTest.qWait(120)
     assert not results and not editor.storage_dict and editor.history.ready()
+    check_batch_controls(editor, subtests)
+
+
+def check_batch_controls(editor, subtests):
+    from appAutomation.Automation import Automation
+
+    editor.plot_all = AppGerberEditor.plot_all.__get__(editor)
+    runner = Automation(editor)
+    runner.mode = 'animated'
+    runner.interval = 10
+    session = runner.begin('top')
+    results = runner.execute(session, example(session))
+    results.append({})
+    runner.step()
+    with subtests.test('appending output cannot skip the first pad'):
+        assert results[-1]['index'] == 0
+    results.clear()
+    runner.step()
+    with subtests.test('clearing output cannot repeat the first pad'):
+        assert results[-1]['index'] == 1
+    runner.cancel()
+
+    session = runner.begin('top')
+    results = runner.execute(session, example(session))
+    runner.mode = 'instant'
+    QTest.qWait(150)
+    with subtests.test('mode change only affects the next batch'):
+        assert len(results) == 3 and len(editor._rendered_geometry) == 3
+    runner.cancel()
+
+    session = runner.begin('top')
+    runner.completed.connect(runner.stop)
+    runner.execute(session, example(session))
+    runner.completed.disconnect(runner.stop)
+    with subtests.test('stopped Instant batch displays completed pad'):
+        assert len(editor._rendered_geometry) == 1
+    runner.cancel()
+
+    session = runner.begin('top')
+    runner.mode = 'animated'
+    request = example(session)
+    request['operations'] = request['operations'][-1:]
+    request['operations'][0]['params']['points'].pop()
+    frames = []
+    editor.canvas.new_shape_collection.return_value.add.side_effect = (
+        lambda **kw: frames.append((kw['shape'].area, len(editor.storage_dict))))
+    results = runner.execute(session, request)
+    QTest.qWait(100)
+    with subtests.test('two-point preview precedes the single stored track'):
+        assert frames[0][0] > 0 and frames[0][1] == 0
+        assert len(results) == len(editor._rendered_geometry) == 1
+    runner.cancel()

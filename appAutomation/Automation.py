@@ -1,4 +1,4 @@
-"""GUI-thread Gerber sessions. Animated execute returns a live result list.
+"""GUI-thread Gerber sessions. Live and animated execute return a growing result list.
 
 Modes: live (default), animated (interval in milliseconds), instant.
 The target is the name of the currently open Gerber editor object.
@@ -78,6 +78,7 @@ class Automation(QtCore.QObject):
         self.revision = 0
         self.epoch += 1
         self.running = self.paused = False
+        self._needs_plot = False
         return self.session
 
     def _check(self, session, restoring=False):
@@ -106,16 +107,28 @@ class Automation(QtCore.QObject):
         self.units = request['units']
         self.aliases = {}
         self.results = results = []
+        self._index = 0
+        self._batch_mode = self.mode
         self.frame = 0
         self.running = True
         self.paused = False
-        epoch = self.epoch
-        if self.mode == 'animated':
+        if self._batch_mode == 'animated':
             self.timer.start(self.interval)
+        elif self._batch_mode == 'live':
+            self._tick()
         else:
-            while self.running and not self.paused and epoch == self.epoch:
-                self._tick()
+            self._run_instant()
         return results
+
+    def _run_instant(self):
+        epoch = self.epoch
+        while self.running and not self.paused and epoch == self.epoch:
+            self._tick()
+
+    def _flush(self):
+        if self._needs_plot and self.editor.history.pending is self.pending:
+            self._needs_plot = False
+            self.editor.plot_all()
 
     def _error(self, index, code, message):
         self._clear()
@@ -154,7 +167,10 @@ class Automation(QtCore.QObject):
         if name != 'add_track':
             return False
         points = params.get('points')
-        if not isinstance(points, (list, tuple)) or self.frame + 2 >= len(points):
+        if not isinstance(points, (list, tuple)) or len(points) < 2:
+            return False
+        # A single segment has no shorter prefix: preview it before insertion.
+        if self.frame >= max(1, len(points) - 2):
             return False
         scratch = GerberStorage({}, self.editor.app, self.storage.units)
         segment = dict(params, points=points[:self.frame + 2])
@@ -179,13 +195,13 @@ class Automation(QtCore.QObject):
     def _tick(self, stepping=False):
         if not self.running or (self.paused and not stepping):
             return
-        index = len(self.results)
+        index = self._index
         epoch = self.epoch
         params = {}
         try:
             self._check(self.session)
             name, params, alias = resolve(self.items[index], self.aliases, self.units)
-            if self.mode == 'animated' and not stepping and self._preview(name, params):
+            if self._batch_mode == 'animated' and not stepping and self._preview(name, params):
                 self.timer.start(self.interval)
                 return
             if name == 'add_text':
@@ -210,30 +226,34 @@ class Automation(QtCore.QObject):
                 self.aliases[alias] = result['created'][0]
             if result['deleted']:
                 self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
-            if self.mode != 'instant':
+            if self._batch_mode == 'instant':
+                self._needs_plot = True
+            else:
                 self.editor.plot_all()
                 if result['created']:
                     self.inspect(self.session, result['created'][0], 'created')
                 elif result['deleted']:
                     self._show(box(*result['bounds']), 'deleted')
         self.results.append(result)
-        done = failed or len(self.results) == len(self.items)
-        if done and self.mode == 'instant' and self.editor.history.pending is self.pending:
-            self.editor.plot_all()
+        self._index += 1
+        done = failed or self._index == len(self.items)
+        if done or stepping:
+            self._flush()
         self.completed.emit(result)
         if epoch != self.epoch or not self.running:
             return
         if done:
             self.running = False
             self.finished.emit()
-        elif not self.paused and self.mode == 'animated':
-            self.timer.start(self.interval if self.mode == 'animated' else 0)
+        elif not self.paused and self._batch_mode != 'instant':
+            self.timer.start(self.interval if self._batch_mode == 'animated' else 0)
 
     def pause(self):
         self._check(self.session)
         self.timer.stop()
         self.paused = True
         self._clear()
+        self._flush()
 
     def step(self):
         self.pause()
@@ -243,15 +263,15 @@ class Automation(QtCore.QObject):
         self._check(self.session)
         self.paused = False
         if self.running:
-            if self.mode == 'animated':
-                self.timer.start(self.interval)
+            if self._batch_mode == 'instant':
+                self._run_instant()
             else:
-                while self.running and not self.paused:
-                    self._tick()
+                self.timer.start(self.interval if self._batch_mode == 'animated' else 0)
 
     def stop(self):
         self._check(self.session)
         self._stop()
+        self._flush()
 
     def _stop(self):
         self.timer.stop()
