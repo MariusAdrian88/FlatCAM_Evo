@@ -320,10 +320,13 @@ class Client:
             history = self.runner.editor.history
             # Deactivation resets history; the queued post_edit_sig restores
             # project mode on a later GUI turn, even for a synchronous discard.
-            if history.pending or (history.session != self.editor_session and
-                                   self.app.call_source == 'grb_editor' and monotonic() < deadline):
+            waiting = history.pending is not None or (
+                history.session != self.editor_session and self.app.call_source == 'grb_editor')
+            if waiting and monotonic() < deadline:
                 return None
             self.finishing = None
+            if waiting:
+                raise ValueError('Gerber editor exit timed out. Review the editor locally before retrying.')
             if self.app.call_source != 'app':
                 raise ValueError('Gerber editor did not exit. Review the editor locally.')
             return dict(status='ok', revision=revision, editor_open=False)

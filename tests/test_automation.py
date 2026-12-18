@@ -508,6 +508,18 @@ def check_stale_disconnect(subtests):
 def check_mcp_editor_lifecycle(app, subtests):
     from appMCP.Gerber import Client
 
+    for source in ('grb_editor', 'app'):
+        with subtests.test('expired save still pending', source=source):
+            token = object()
+            history = SimpleNamespace(pending=token, session=2)
+            runner = SimpleNamespace(editor=SimpleNamespace(history=history))
+            stalled = Client(SimpleNamespace(automation=runner, call_source=source))
+            stalled.editor_session = 1
+            stalled.finishing = (1, float('-inf'))
+            with pytest.raises(ValueError, match='locally'):
+                stalled.progress()
+            assert history.pending is token and stalled.finishing is None
+
     client = Client(app)
     runner = app.automation
     runner.permissions.update(create=True)
