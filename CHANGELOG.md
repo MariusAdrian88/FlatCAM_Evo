@@ -26,6 +26,8 @@ Shell:
 
 Menu:
 - changed: File -> Import has a PCB submenu that holds the imports of the board formats (Altium, CircuitStudio/CircuitMaker, Proteus, KiCad, Sprint-Layout, Eagle, Allegro, DipTrace, Target 3001!, CADSTAR, gEDA PCB, PADS, EasyEDA Pro, LibrePCB, ODB++ and IPC-2581), so the Import menu is shorter
+- changed: the Automation entry moved from the Plugins -> Gerber submenu to the Plugins menu itself, directly above the shell entry
+- changed: the Command Line entry of the Plugins menu (shortcut S) and the button of the shell toolbar are renamed to TCL Shell, the name of the dock they show. The menu entry made when the plugins are installed again (for example after a layout change) can now also be translated
 
 18.12.2026
 

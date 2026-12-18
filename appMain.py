@@ -2418,7 +2418,9 @@ class App(QtCore.QObject):
         self.etch_tool.install(icon=QtGui.QIcon(self.resource_location + '/etch_32.png'), pos=gerber_menu)
 
         self.automation_tool = ToolAutomation(self)
-        self.automation_tool.install(icon=QtGui.QIcon(self.resource_location + '/automation64.png'), pos=gerber_menu)
+        # in the Plugins menu itself, after the category submenus and directly above the TCL Shell entry
+        self.automation_tool.install(icon=QtGui.QIcon(self.resource_location + '/automation64.png'),
+                                     pos=self.ui.menu_plugins, before=self.ui.menu_plugins_shell)
 
         self.transform_tool = ToolTransform(self)
         self.transform_tool.install(icon=QtGui.QIcon(self.resource_location + '/transform.png'),
@@ -2585,7 +2587,7 @@ class App(QtCore.QObject):
         # re-add the TCL "Shell" action to the Plugins menu, after the category submenus, and reconnect it
         self.ui.menu_plugins.addSeparator()
         self.ui.menu_plugins_shell = self.ui.menu_plugins.addAction(
-            QtGui.QIcon(self.resource_location + '/shell16.png'), '&Command Line\tS')
+            QtGui.QIcon(self.resource_location + '/shell16.png'), '%s\t%s' % (_('TCL Shell'), _('S')))
         self.ui.menu_plugins_shell.triggered.connect(self.ui.toggle_shell_ui)
 
         # third install all of them

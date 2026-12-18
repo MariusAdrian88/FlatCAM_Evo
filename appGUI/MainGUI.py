@@ -756,7 +756,7 @@ class MainGUI(QtWidgets.QMainWindow):
         self.menu_plugins.addSeparator()
         self.menu_plugins_shell = self.menu_plugins.addAction(
             QtGui.QIcon(self.app.resource_location + '/shell16.png'),
-            '%s\t%s' % (_('Command Line'), _('S')))
+            '%s\t%s' % (_('TCL Shell'), _('S')))
 
         # ########################################################################
         # ########################## Help # ######################################
@@ -1393,7 +1393,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## Shell Toolbar# ##############################
         # ########################################################################
         self.shell_btn = self.toolbarshell.addAction(
-            QtGui.QIcon(self.app.resource_location + '/shell32.png'), _("Command Line"))
+            QtGui.QIcon(self.app.resource_location + '/shell32.png'), _("TCL Shell"))
         self.new_script_btn = self.toolbarshell.addAction(
             QtGui.QIcon(self.app.resource_location + '/script_new24.png'), '%s ...' % _('New Script'))
         self.open_script_btn = self.toolbarshell.addAction(
@@ -2745,7 +2745,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################## Shell Toolbar# ##############################
         # ########################################################################
         self.shell_btn = self.toolbarshell.addAction(
-            QtGui.QIcon(self.app.resource_location + '/shell32.png'), _("Command Line"))
+            QtGui.QIcon(self.app.resource_location + '/shell32.png'), _("TCL Shell"))
         self.new_script_btn = self.toolbarshell.addAction(
             QtGui.QIcon(self.app.resource_location + '/script_new24.png'), '%s ...' % _('New Script'))
         self.open_script_btn = self.toolbarshell.addAction(
