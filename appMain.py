@@ -327,12 +327,13 @@ class App(QtCore.QObject):
     # #######################################    APP Signals   ######################################################
 
     # Inform the user
-    # Handled by: App.info() --> Print on the status bar
+    # Handled by: App.info() --> Print on the status bar and in the messages widget
     inform = QtCore.pyqtSignal([str], [str, bool])
     # the Undo / Redo labels of the active project changed: (undo label, redo label), '' for nothing
     history_changed = QtCore.pyqtSignal(str, str)
-    # Handled by: App.info_shell() --> Print on the shell
+    # Handled by: App.info_shell() --> Print in the messages widget (not on the Tcl Shell)
     inform_shell = QtCore.pyqtSignal([str], [str, bool])
+    # Handled by: App._on_inform_no_echo() --> status bar and messages widget, no Tcl shell echo
     inform_no_echo = QtCore.pyqtSignal(str)
 
     app_quit = QtCore.pyqtSignal()
@@ -665,6 +666,11 @@ class App(QtCore.QObject):
         configure_logging(default_data_path(), headless=self.headless)
         self.log = logging.getLogger('base')
         log_runtime()
+        # log lines (AppLogging.to_shell) and other shell-bound notices land in the messages widget
+        # via App.info_shell(); connected here, once, so every log from startup onwards is captured
+        # (re-instantiating the Tcl shell no longer touches this connection)
+        self.inform_shell[str].connect(self.info_shell)
+        self.inform_shell[str, bool].connect(self.info_shell)
 
     def _setup_state_variables(self):
         """Phase 1: Setup all state variables for global usage."""
@@ -1448,9 +1454,8 @@ class App(QtCore.QObject):
         # signal for displaying messages in status bar
         self.inform[str].connect(self.info)
         self.inform[str, bool].connect(self.info)
-        self.inform_no_echo[str].connect(lambda txt: self.info(msg=txt, shell_echo=False))  # noqa
-
-        # signals for displaying messages in the Tcl Shell are now connected in the ToolShell class
+        self.inform_no_echo[str].connect(self._on_inform_no_echo)
+        # inform_shell is connected once in App._setup_logging()
 
         # loading a project
         self.restore_project.connect(self.f_handlers.restore_project_handler)  # noqa
@@ -1633,7 +1638,7 @@ class App(QtCore.QObject):
             self.f_handlers.on_file_run_script(name=self.cmd_line_shellfile, silent=True)
 
         if self.cmd_line_command:
-            if self.ui.shell_dock.isHidden():
+            if not self.ui.dock_tabs.is_group_visible():
                 self.ui.dock_tabs.set_group_visible(True)
             self.shell.show_tcl_page()      # a command-line Tcl command reveals the Tcl page
             self.shell.exec_command(self.cmd_line_command)
@@ -3246,60 +3251,87 @@ class App(QtCore.QObject):
             loc = os.path.dirname(__file__)
         return loc
 
+    @staticmethod
+    def _parse_inform(msg):
+        """Split an inform message into (level, rest); level is None without a [LEVEL] prefix."""
+        match = re.search(r"^\[(.*?)](.*)", msg)
+        if match:
+            return match.group(1), match.group(2)
+        return None, msg
+
+    @staticmethod
+    def _inform_routing(level):
+        """Map an inform level to (messages kind, explicit display) for App.shell_message()."""
+        return {
+            'error': ('error', True),
+            'warning': ('warning', True),
+            'error_notcl': ('error', False),
+            'warning_notcl': ('warning', False),
+            'success': ('success', False),
+            'selected': ('selected', False),
+        }.get(level.lower(), ('output', False))
+
+    def _append_inform(self, msg, kind, show):
+        """Append an inform message to the messages widget in the given kind."""
+        if kind == 'error':
+            self.shell_message(msg, error=True, show=show)
+        elif kind == 'warning':
+            self.shell_message(msg, warning=True, show=show)
+        elif kind == 'success':
+            self.shell_message(msg, success=True, show=show)
+        elif kind == 'selected':
+            self.shell_message(msg, selected=True, show=show)
+        else:
+            self.shell_message(msg, show=show)
+
     @QtCore.pyqtSlot(str)
     @QtCore.pyqtSlot(str, bool)
     def info(self, msg, shell_echo=True):
         """
-        Informs the user. Normally on the status bar, optionally also on the shell.
+        Informs the user. Normally on the status bar, optionally also in the messages widget.
 
         :param msg:         Text to write. Composed of a first part between brackets which is the level and the rest
                             which is the message. The level part will control the text color and the used icon
         :type msg:          str
-        :param shell_echo:  Control if to display the message msg in the Shell
+        :param shell_echo:  Control if to display the message msg in the messages widget
+                            (Tcl command and script output never passes through here)
         :type shell_echo:   bool
         :return: None
         """
+        level, rest = self._parse_inform(msg)
+        self.ui.fcinfo.set_status(str(rest), level=level if level is not None else "info")
 
-        # Type of message in brackets at the beginning of the message.
-        match = re.search(r"^\[(.*?)](.*)", msg)
-        if match:
-            level = match.group(1)
-            msg_ = match.group(2)
-            self.ui.fcinfo.set_status(str(msg_), level=level)
-
-            if shell_echo is True:
-                if level.lower() == "error":
-                    self.shell_message(msg, error=True, show=True)
-                elif level.lower() == "warning":
-                    self.shell_message(msg, warning=True, show=True)
-
-                elif level.lower() == "error_notcl":
-                    self.shell_message(msg, error=True, show=False)
-
-                elif level.lower() == "warning_notcl":
-                    self.shell_message(msg, warning=True, show=False)
-
-                elif level.lower() == "success":
-                    self.shell_message(msg, success=True, show=False)
-
-                elif level.lower() == "selected":
-                    self.shell_message(msg, selected=True, show=False)
-
-                else:
-                    self.shell_message(msg, show=False)
-
-        else:
-            self.ui.fcinfo.set_status(str(msg), level="info")
-
+        if shell_echo is not True:
+            return
+        if level is None:
             # make sure that if the message is to clear the infobar with a space
-            # is not printed over and over on the shell
-            if msg != '' and shell_echo is True:
+            # is not printed over and over in the messages widget
+            if msg != '':
                 self.shell_message(msg)
+        else:
+            kind, show = self._inform_routing(level)
+            self._append_inform(msg, kind, show)
         # QtWidgets.QApplication.processEvents()
+
+    def _on_inform_no_echo(self, msg):
+        """
+        Handler for inform_no_echo: status bar and messages widget only.
+
+        No Tcl shell echo (the historical meaning of the signal name) and no dock display:
+        these are routine progress notices and must not steal focus.
+        """
+        level, rest = self._parse_inform(msg)
+        self.ui.fcinfo.set_status(str(rest), level=level if level is not None else "info")
+        if level is None:
+            if msg != '':
+                self.shell_message(msg)
+        else:
+            kind, _shown = self._inform_routing(level)
+            self._append_inform(msg, kind, False)
 
     def info_shell(self, msg, new_line=True):
         """
-        A handler for a signal that call for printing directly on the Tcl Shell without printing in status bar.
+        A handler for a signal that calls for printing in the messages widget without printing in status bar.
 
         :param msg:         The message to be printed
         :type msg:          str
@@ -4969,41 +5001,49 @@ class App(QtCore.QObject):
     def on_defaults2options(self):
         self.lifecycle.on_defaults2options()
 
+    def _show_messages_dock(self):
+        """Reveal the messages dock for an explicit display request, without taking keyboard focus."""
+        dock = self.ui.messages_dock
+        if self.ui.dock_tabs.in_home_group(dock) and dock.isHidden():
+            self.ui.dock_tabs.set_group_visible(True)
+        if dock.isHidden():
+            dock.show()
+        dock.raise_()
+
     def shell_message(self, msg, show=False, error=False, warning=False, success=False, selected=False, new_line=True):
         """
-        Shows a message on the FlatCAM Shell
+        Shows an application message in the messages widget.
+
+        Tcl command, result and script output does not pass through here: it stays on the Tcl Shell.
 
         :param new_line:
         :param msg:         Message to display.
-        :param show:        Opens the shell.
+        :param show:        Opens the messages dock (explicit display requests only).
         :param error:       Shows the message as an error.
         :param warning:     Shows the message as a warning.
         :param success:     Shows the message as a success.
         :param selected:    Indicate that something was selected on canvas
         :return: None
         """
+        if self.ui is None:
+            # before the GUI (and its messages widget) exists there is nowhere to show the line;
+            # AppLogging has already written it to the log file
+            return
+        messages = self.ui.messages
         end = '\n' if new_line is True else ''
 
-        if show and self.ui.shell_dock.isHidden():
-            self.ui.dock_tabs.set_group_visible(True)
-        # background errors/warnings land on the Tcl page without stealing the displayed tab;
-        # an explicit display request (plain show) still reveals the Tcl page
-        try:
-            if show and not (error or warning):
-                self.shell.show_tcl_page()
-            if error:
-                self.shell.append_error(msg + end)
-            elif warning:
-                self.shell.append_warning(msg + end)
-            elif success:
-                self.shell.append_success(msg + end)
-            elif selected:
-                self.shell.append_selected(msg + end)
-            else:
-                self.shell.append_output(msg + end)
-        except AttributeError:
-            self.log.debug(
-                "shell_message() is called before Shell Class is instantiated. The message is: %s" % str(msg))
+        if show:
+            self._show_messages_dock()
+        if error:
+            messages.append_error(msg + end)
+        elif warning:
+            messages.append_warning(msg + end)
+        elif success:
+            messages.append_success(msg + end)
+        elif selected:
+            messages.append_selected(msg + end)
+        else:
+            messages.append_output(msg + end)
 
     def script_processing(self, script_code, origin='', owner=None):
         """Evaluate one unchanged script on the Tcl/GUI thread, never retry a failed prefix."""
@@ -5021,7 +5061,7 @@ class App(QtCore.QObject):
                 self.script_state = 'timed_out_work'
                 self.inform.emit('[ERROR_NOTCL] %s' % _("Timed-out script work is still running; changes are not rolled back."))
                 return 'fail'
-        if self.ui.shell_dock.isHidden():
+        if not self.ui.dock_tabs.is_group_visible():
             self.ui.dock_tabs.set_group_visible(True)
         self.shell.show_tcl_page()      # a running script shows its Tcl output, not the system terminal page
         tcl = self.shell.tcl

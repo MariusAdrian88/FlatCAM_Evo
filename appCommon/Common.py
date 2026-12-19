@@ -949,7 +949,10 @@ class AppLogging:
         self._log_level = val if val in [0, 1, 2] else 0
 
     def to_shell(self, level_name, msg):
-        """Show a line in the Tcl shell in the standard log format (the log file is not written)."""
+        """Queue a log line for the messages widget (via inform_shell) in the standard log format.
+
+        The log file is not written. Tcl command and script output does not pass through here.
+        """
         date = str(datetime.today()).rpartition('.')[0]
         date = ''.join(c for c in date if c not in ':-')
         date = date.replace(' ', '_')

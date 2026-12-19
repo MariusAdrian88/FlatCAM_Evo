@@ -87,8 +87,8 @@ class AppCanvasEvents(QtCore.QObject):
         pan_button = 2 if app_option(self, 'global_pan_button', '2') == '2' else 3
         self.app.event_is_dragging = self.app.mouse_down
 
-        # So it can receive key presses but not when the Tcl Shell is active
-        if not self.ui.shell_dock.isVisible():
+        # So it can receive key presses but not when the lower dock group (Messages, shells) is shown
+        if not self.ui.dock_tabs.is_group_visible():
             if not self.app.plotcanvas.native.hasFocus():
                 self.app.plotcanvas.native.setFocus()
 

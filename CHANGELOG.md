@@ -25,6 +25,18 @@ Automation (MCP):
 - fixed: file approval expires when the active project changes. Workflow validation checks duplicate targets, empty property changes and invalid field formats before the first step. Completed workflows no longer block machine commands
 - updated: the automation inventory lists 330 distinct MCP tool names and maps 966 application entries, including 536 direct matches, 355 partial matches, 67 UI-only entries and 8 restricted actions. Compact discovery still exposes three tools
 
+Messages:
+- added: a Messages dock in the bottom group, before the TCL Shell and the System Shell tabs. It is the home dock of the group and the front tab by default: at start-up, when Toggle Shell shows the group, when Preferences -> General -> Show Shell is checked and after a saved layout is restored. A layout saved by an older version, with the TCL Shell as the home dock, also opens with Messages in front
+- changed: the application messages (status messages, errors, warnings, successes and the log lines) now go to the Messages dock, not to the TCL Shell. The TCL Shell keeps only the typed Tcl commands, their results and the output of Tcl scripts. Running a Tcl script, a --command start or a script object still brings the TCL Shell tab to the front
+- added: the Messages dock shows the messages as the TCL Shell did: the same monospaced font and size (the text box font size preference), the same colors for errors, warnings and successes, gray log lines and scrolling to the newest line. It has no command line and no command history. The right-click menu has Copy, Select All, Find, Save Log and Clear All, with the shortcuts Ctrl+C, Ctrl+A, Ctrl+F, Ctrl+S and Shift+Del. The S key toggles the group. A new message does not remove the current text selection
+- changed: the canvas selection lines ([selected]) are not written to the Messages dock, as before in the TCL Shell; the status bar shows them
+- fixed: a headless run (--headless) writes the application messages to the console again, errors to stderr and the rest to stdout. With the Messages dock they went to the hidden window and were lost
+- fixed: the canvas and the Levelling plugin take the keyboard focus on a mouse move only when the bottom dock group is hidden. Before, they checked the TCL Shell dock, which is not visible behind the Messages tab, so they took the focus while the group was shown
+- changed: the log messages are connected to the Messages dock once at start-up; a new start of the Tcl shell no longer disconnects or doubles them
+
+Graphics:
+- fixed: a start with the Qt platform offscreen or minimal (QT_QPA_PLATFORM, for checks and automation without a display) no longer stops with the "could not start its OpenGL canvas" error. The OpenGL probe is skipped for these platforms and FlatCAM starts without a visible window. All other platforms keep the full OpenGL check
+
 19.12.2026
 
 Automation (MCP):

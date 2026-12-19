@@ -2215,7 +2215,7 @@ class appIO(QtCore.QObject):
             if silent is False:
                 self.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
         else:
-            if self.app.ui.shell_dock.isHidden():
+            if not self.app.ui.dock_tabs.is_group_visible():
                 self.app.ui.dock_tabs.set_group_visible(True)
             self.app.shell.show_tcl_page()      # running a Tcl script explicitly reveals the Tcl page, not the system terminal
 

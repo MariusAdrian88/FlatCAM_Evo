@@ -15,6 +15,7 @@ from PyQt6.QtCore import QSettings
 from appGUI.GUIElements import *
 from appGUI.TitleBar import TitleBar
 from appGUI.DockTabs import DockTabs
+from appGUI.MessagesPage import MessagesPage
 from appGUI import shortcuts, shortcut_actions
 from appDatabase import _database_option
 
@@ -1759,27 +1760,35 @@ class MainGUI(QtWidgets.QMainWindow):
         self.coords_toolbar.addWidget(self.position_label)
 
         # #######################################################################
-        # ####################### TCL Shell DOCK ################################
+        # ####################### Messages DOCK #################################
         # #######################################################################
-        self.shell_dock = FCDock(_("TCL Shell"))     # DockTabs sets its close: back to the bottom, never hidden
-        self.shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
-        self.shell_dock.setObjectName('Shell_DockWidget')
-        self.shell_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
+        # the Messages dock is the home dock of the lower group: it is the front tab by default, on show
+        # and after a saved layout is regrouped; the TCL Shell and the System Shell are tabs of the group
+        self.messages_dock = FCDock(_("Messages"))     # DockTabs sets its close: back to the bottom, never hidden
+        self.messages_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
+        self.messages_dock.setObjectName('Messages_DockWidget')
+        self.messages_dock.setAllowedAreas(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas)
         # the close moves a dock back to the bottom; only the Toggle Shell action hides the whole group
-        self.shell_dock.setFeatures(
+        self.messages_dock.setFeatures(
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable |
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetFloatable |
             QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetClosable
         )
-        self.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, self.shell_dock)
+        self.messages = MessagesPage(self.app)
+        self.messages_dock.setWidget(self.messages)
+        self.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, self.messages_dock)
 
-        # every tab of the shell group is its own dock: reorder, drag out, drag in, move between groups
+        # every tab of the lower group is its own dock: reorder, drag out, drag in, move between groups
         self.setDockOptions(QtWidgets.QMainWindow.DockOption.AnimatedDocks |
                             QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
                             QtWidgets.QMainWindow.DockOption.AllowNestedDocks |
                             QtWidgets.QMainWindow.DockOption.GroupedDragging)
         self.setTabPosition(QtCore.Qt.DockWidgetArea.AllDockWidgetAreas, QtWidgets.QTabWidget.TabPosition.North)
-        self.dock_tabs = DockTabs(self, self.shell_dock)
+        self.dock_tabs = DockTabs(self, self.messages_dock)
+        self.messages.bind(self.messages_dock)
+        # the Tcl shell widget is set into this dock when the shell is created (FCShell)
+        self.shell_dock = self.dock_tabs.add("Shell_DockWidget", _("TCL Shell"), QtWidgets.QWidget())
+        self.shell_dock.setWindowIcon(QtGui.QIcon(self.app.resource_location + '/app24.png'))
         from appPlugins.ToolShell.SystemShellPage import SystemShellPage
         self.system_shell_page = SystemShellPage(self.app)
         self.system_shell_dock = self.dock_tabs.add("SystemShell_DockWidget", _("System Shell"), self.system_shell_page)
@@ -3247,7 +3256,8 @@ class MainGUI(QtWidgets.QMainWindow):
         :return: None
         """
 
-        if self.shell_dock.isVisible():
+        # the group state is read from the home (Messages) dock: a tab behind the front tab is not visible
+        if self.dock_tabs.is_group_visible():
             self.dock_tabs.set_group_visible(False)
             self.app.plotcanvas.native.setFocus()
         else:
@@ -3268,7 +3278,10 @@ class MainGUI(QtWidgets.QMainWindow):
             # QtCore.QCoreApplication.instance().sendEvent(self.shell._edit, f)
 
     def _focus_shell_dock_page(self):
-        """Focus the shell dock page on display: the Tcl edit, or the system terminal when its tab is shown."""
+        """Focus the dock page on display: Messages, the Tcl edit, or the system terminal when its tab is shown."""
+        if self.messages.front and self.dock_tabs.in_home_group(self.messages_dock):
+            self.messages.browser().setFocus()
+            return
         self.app.shell.focus_active_shell_page()
 
     @staticmethod

@@ -14,7 +14,7 @@ _BOTTOM = QtCore.Qt.DockWidgetArea.BottomDockWidgetArea
 
 
 class DockTabs:
-    """The docks of the shell group: the home dock (the TCL Shell) and its tab docks, each a native Qt dock.
+    """The docks of the lower group: the home dock (the Messages dock) and its tab docks, each a native Qt dock.
 
     The main window (docking options set by MainGUI) does the reorder, drag out, drag in and the transfer between
     groups. The bottom area is the home position: the close of a dock that is floating or at another edge puts it at
@@ -46,7 +46,7 @@ class DockTabs:
         self.window.addDockWidget(_BOTTOM, dock)
         self.window.tabifyDockWidget(self.home, dock)
         dock.setVisible(not self.home.isHidden())     # isHidden: true only after an explicit hide, not before show
-        self.home.raise_()                            # the Tcl shell stays the front tab
+        self.home.raise_()                            # the home dock stays the front (default) tab
         self.docks.append(dock)
         self._follow(dock)
         return dock
@@ -98,6 +98,13 @@ class DockTabs:
         """True for the home dock and the docks tabbed with it (a dock hidden with the group counts)."""
         # Qt lists only visible docks in tabifiedDockWidgets: the parked ones are tracked here
         return dock is self.home or dock in self._parked or dock in self.window.tabifiedDockWidgets(self.home)
+
+    def is_group_visible(self) -> bool:
+        """True while the group is shown: the home dock is explicitly hidden only together with the group.
+
+        A tab dock behind the front tab reports not visible, so the group state cannot be read from it.
+        """
+        return not self.home.isHidden()
 
     def set_group_visible(self, visible: bool) -> None:
         """Show or hide the home dock and every tab dock in its group; showing raises the home dock."""

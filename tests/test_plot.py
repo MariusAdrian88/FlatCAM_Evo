@@ -1591,16 +1591,18 @@ def test_fit_view_uses_the_bounds_of_a_pending_deferred_redraw(blocking):
     assert not canvas.shape_collection.update_lock.locked()
 
 
-@pytest.mark.parametrize('mode,results,expected', [
-    ('hardware', [True], 'hardware'),
-    ('hardware', [False, True], 'software'),
-    ('hardware', [False, False], None),
-    ('software', [True], 'software'),
+@pytest.mark.parametrize('mode,results,expected,qpa', [
+    ('hardware', [True], 'hardware', 'windows'),
+    ('hardware', [False, True], 'software', 'windows'),
+    ('hardware', [False, False], None, 'windows'),
+    ('software', [True], 'software', 'windows'),
+    ('hardware', [False, False], 'offscreen', 'offscreen'),     # no display: no probe, the start goes on
 ])
-def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expected):
+def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expected, qpa):
     from appCommon import GraphicsRuntime as runtime
     monkeypatch.setattr(runtime.os, 'environ', os.environ.copy())
     monkeypatch.setenv('QT_OPENGL', 'unchanged')
+    monkeypatch.setenv('QT_QPA_PLATFORM', qpa)
     monkeypatch.setattr(runtime.sys, 'platform', 'win32')
     monkeypatch.setattr(runtime, '_cache_key', lambda: 'key')
     monkeypatch.setattr(runtime, '_backend_environment',
@@ -1613,6 +1615,9 @@ def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expect
 
     monkeypatch.setattr(runtime, '_probe', probe)
     assert runtime.prepare_graphics(mode, tmp_path, Mock()) is (expected is not None)
+    if expected == 'offscreen':
+        assert probes == [] and os.environ['QT_OPENGL'] == 'unchanged'
+        return
     assert probes == (['software'] if mode == 'software' else ['hardware', 'software'][:len(results)])
     if expected:
         assert os.environ['QT_OPENGL'] == ('desktop' if expected == 'hardware' else 'software')

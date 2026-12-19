@@ -1651,6 +1651,155 @@ def test_saved_layouts_regroup_old_and_split_states(shell_dock):
     assert system_dock in window.tabifiedDockWidgets(shell_dock.dock)
 
 
+def test_messages_page_shows_the_tcl_shell_view_without_a_command_line(capsys):
+    from appGUI.MessagesPage import MessagesPage
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version='1.0')
+    page = MessagesPage(app)
+    page.show()
+    qapp.processEvents()
+
+    page.append_output('[log] plain <b>line</b>\n')
+    page.append_error('[ERROR_NOTCL] broken\n')
+    page.append_warning('[WARNING] careful\n')
+    page.append_success('[success] done\n')
+    page.append_selected('[selected] <span style="color:green;">Top Layer</span> selected\n')
+    text = page.browser().toPlainText()
+    for expected in ('plain <b>line</b>', '[ERROR] broken', 'careful', '[SUCCESS] done'):
+        assert expected in text
+    assert 'Top Layer' not in text                  # the Tcl shell did not show the canvas selections
+    html = page._browser.document().toHtml()
+    assert '#ff0000' in html and '#f4b642' in html and '#15b300' in html
+    assert page._browser.isReadOnly()
+    assert page.findChildren(QtWidgets.QTextEdit) == [page._browser]     # no command line
+    page.close()
+    page.deleteLater()
+    qapp.processEvents()
+
+    app.headless_console = True                     # headless runs write the messages to the console
+    page = MessagesPage(app)
+    page.append_success('[success] headless done\n')
+    page.append_error('[ERROR_NOTCL] headless broken\n')
+    captured = capsys.readouterr()
+    assert '[success] headless done' in captured.out and 'headless broken' in captured.err
+    assert page.browser().toPlainText() == ''
+    page.deleteLater()
+    qapp.processEvents()
+
+
+def test_messages_page_copy_select_all_clear_find_and_autoscroll():
+    from appGUI.MessagesPage import MessagesPage
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version="1.0")
+    page = MessagesPage(app)
+    page.resize(240, 120)
+    page.show()
+    qapp.processEvents()
+    page.append_output('\n'.join('line %d needle' % i for i in range(60)))
+    qapp.processEvents()
+    bar = page._browser.verticalScrollBar()
+    assert bar.maximum() > 0 and bar.value() == bar.maximum()      # autoscroll follows the new text
+
+    bar.setValue(0)
+    page.append_output('\n'.join('more %d' % i for i in range(30)))
+    qapp.processEvents()
+    assert bar.value() == bar.maximum()
+
+    QtWidgets.QApplication.clipboard().setText('needle')
+    page._browser.moveCursor(QtGui.QTextCursor.MoveOperation.Start)
+    page.find_text()
+    assert page._browser.textCursor().selectedText() == 'needle'
+    page.append_output('live needle\n')                            # a live append keeps the selection
+    qapp.processEvents()
+    assert page._browser.textCursor().selectedText() == 'needle'
+
+    page._browser.selectAll()
+    assert page._browser.textCursor().hasSelection()
+    page._browser.copy_text()
+    assert 'needle' in QtWidgets.QApplication.clipboard().text()
+    page._browser.clear()
+    assert page._browser.toPlainText() == ''                       # no shell banner in the Messages page
+    page.close()
+    page.deleteLater()
+    qapp.processEvents()
+
+
+def test_messages_dock_is_the_default_home_tab_of_the_lower_group():
+    from appGUI.DockTabs import DockTabs
+    from appGUI.GUIElements import FCDock
+    from appGUI.MessagesPage import MessagesPage
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    qapp.processEvents()
+    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version="1.0")
+    window = QtWidgets.QMainWindow()
+    window.setDockOptions(QtWidgets.QMainWindow.DockOption.AnimatedDocks |
+                          QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
+                          QtWidgets.QMainWindow.DockOption.AllowNestedDocks |
+                          QtWidgets.QMainWindow.DockOption.GroupedDragging)
+    messages_dock = FCDock('Messages')
+    messages_dock.setObjectName('Messages_DockWidget')
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, messages_dock)
+    page = MessagesPage(app)
+    messages_dock.setWidget(page)
+    tabs = DockTabs(window, messages_dock)
+    page.bind(messages_dock)
+    shell_dock = tabs.add('Shell_DockWidget', 'TCL Shell', QtWidgets.QWidget())
+    system_dock = tabs.add('SystemShell_DockWidget', 'System Shell', QtWidgets.QWidget())
+    app.ui = SimpleNamespace(messages=page, messages_dock=messages_dock, shell_dock=shell_dock, dock_tabs=tabs)
+    window.show()
+    qapp.processEvents()
+
+    assert tabs.home is messages_dock and page.front
+    assert tabs.in_home_group(shell_dock) and tabs.in_home_group(system_dock)
+    system_dock.raise_()
+    qapp.processEvents()
+    tabs.set_group_visible(True)                                   # showing the group returns to Messages
+    qapp.processEvents()
+    assert page.front
+    assert tabs.is_group_visible()
+    tabs.set_group_visible(False)
+    qapp.processEvents()
+    assert not tabs.is_group_visible() and messages_dock.isHidden()
+
+    window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, shell_dock)
+    tabs.set_group_visible(True)
+    tabs.regroup()                                                 # after a restore the other tabs are back, Messages in front
+    qapp.processEvents()
+    assert tabs.in_home_group(shell_dock) and page.front
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+
+
+def test_shell_toggle_uses_the_group_and_focuses_the_displayed_messages_page():
+    from appGUI.MainGUI import MainGUI
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    calls = []
+    gui = MainGUI.__new__(MainGUI)
+    QtWidgets.QWidget.__init__(gui)
+    gui.messages_dock = Mock()                                     # Tcl tab behind Messages: not itself visible
+    gui.shell_dock = Mock()
+    gui.shell_dock.isVisible.return_value = False
+    gui.dock_tabs = SimpleNamespace(is_group_visible=lambda: True,
+                                    set_group_visible=lambda visible: calls.append(visible))
+    gui.app = SimpleNamespace(plotcanvas=SimpleNamespace(native=Mock()))
+    gui.toggle_shell_ui()
+    assert calls == [False] and gui.app.plotcanvas.native.setFocus.called
+
+    browser = Mock()
+    gui.messages = SimpleNamespace(front=True, browser=lambda: browser)
+    gui.dock_tabs = SimpleNamespace(is_group_visible=lambda: True, in_home_group=lambda dock: True,
+                                    set_group_visible=lambda visible: calls.append(visible))
+    gui.app.shell = SimpleNamespace(focus_active_shell_page=lambda: calls.append('shell'))
+    gui._focus_shell_dock_page()
+    assert browser.setFocus.called and 'shell' not in calls
+    qapp.processEvents()
+
+
 def test_system_shell_page_lifecycle(shell_dock, monkeypatch):
     page, system_dock, qapp = shell_dock.page, shell_dock.system_dock, shell_dock.qapp
     shell_dock.make()
@@ -1751,6 +1900,8 @@ def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, mo
     QtWidgets.QMainWindow.__init__(gui)
     gui.shell_dock = shell_dock.dock
     gui.dock_tabs = shell_dock.tabs
+    gui.messages_dock = shell_dock.dock      # the fixture's home dock stands in for the Messages dock
+    gui.messages = SimpleNamespace(front=False, browser=Mock())
     gui.app = SimpleNamespace(shell=shell, options={}, plotcanvas=SimpleNamespace(native=QtWidgets.QWidget()))
     action = SimpleNamespace(id='global.axis', run=Mock())
     spy = Mock(return_value=action)
@@ -1817,23 +1968,29 @@ def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, mo
 
     from appMain import App
 
+    messages = Mock()
+    shell_dock.app.ui.messages = messages
+    shell_dock.app.ui.messages_dock = Mock()
+    shell_dock.app.ui.messages_dock.isHidden.return_value = True
     message_app = SimpleNamespace(ui=shell_dock.app.ui, shell=shell, log=Mock())
+    message_app._show_messages_dock = lambda: App._show_messages_dock(message_app)
     shell.append_error = Mock()
     shell.append_warning = Mock()
     shell.append_output = Mock()
     shell_dock.system_dock.raise_()
     shell_dock.qapp.processEvents()
     assert shell_dock.page.front
-    App.shell_message(message_app, 'boom', show=True, error=True)       # background errors keep the system tab
-    assert shell_dock.page.front
+    App.shell_message(message_app, 'boom', show=True, error=True)       # application messages go to Messages...
+    messages.append_error.assert_called_once_with('boom\n')
+    assert shell_dock.page.front                                        # ...and never move the Tcl/system tabs
     App.shell_message(message_app, 'careful', show=True, warning=True)
+    messages.append_warning.assert_called_once_with('careful\n')
     assert shell_dock.page.front
-    App.shell_message(message_app, 'plain', show=True)                  # explicit display reveals the Tcl page
-    shell_dock.qapp.processEvents()
-    assert not shell_dock.page.front
-    shell_dock.system_dock.raise_()
+    App.shell_message(message_app, 'plain', show=True)                  # explicit display targets the Messages dock
+    messages.append_output.assert_called_once_with('plain\n')
     shell_dock.qapp.processEvents()
     assert shell_dock.page.front
+    assert not shell.append_error.called and not shell.append_warning.called and not shell.append_output.called
 
     seen = []
     gui.app = SimpleNamespace(
@@ -1848,3 +2005,130 @@ def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, mo
     shell_dock.qapp.processEvents()
     assert not shell_dock.page.front
 
+
+class _FakeMessages:
+    def __init__(self):
+        self.calls = []
+
+    def append_output(self, text):
+        self.calls.append(('output', text))
+
+    def append_error(self, text):
+        self.calls.append(('error', text))
+
+    def append_warning(self, text):
+        self.calls.append(('warning', text))
+
+    def append_success(self, text):
+        self.calls.append(('success', text))
+
+    def append_selected(self, text):
+        self.calls.append(('selected', text))
+
+
+class _FakeDock:
+    def __init__(self):
+        self.hidden = True
+        self.shown = False
+        self.raised = False
+
+    def isHidden(self):
+        return self.hidden
+
+    def show(self):
+        self.shown = True
+        self.hidden = False
+
+    def raise_(self):
+        self.raised = True
+        self.hidden = False
+
+
+class _FakeDockTabs:
+    def __init__(self):
+        self.group_visible_calls = []
+
+    def set_group_visible(self, visible):
+        self.group_visible_calls.append(visible)
+
+    def in_home_group(self, dock):
+        return True
+
+
+def _message_routing_app(App):
+    fcinfo = Mock()
+    messages = _FakeMessages()
+    messages_dock = _FakeDock()
+    dock_tabs = _FakeDockTabs()
+    shell = SimpleNamespace(append_output=Mock(), append_error=Mock(), append_warning=Mock(),
+                            append_success=Mock(), append_selected=Mock(), show_tcl_page=Mock())
+    app = SimpleNamespace(ui=SimpleNamespace(fcinfo=fcinfo, messages=messages,
+                                             messages_dock=messages_dock, dock_tabs=dock_tabs),
+                          shell=shell, log=Mock())
+    app.shell_message = lambda msg, **kwargs: App.shell_message(app, msg, **kwargs)
+    app._show_messages_dock = lambda: App._show_messages_dock(app)
+    app._append_inform = lambda msg, kind, show: App._append_inform(app, msg, kind, show)
+    app._parse_inform = App._parse_inform
+    app._inform_routing = App._inform_routing
+    return SimpleNamespace(app=app, fcinfo=fcinfo, messages=messages, messages_dock=messages_dock,
+                           dock_tabs=dock_tabs, shell=shell)
+
+
+def _assert_tcl_shell_untouched(routing):
+    for name in ('append_output', 'append_error', 'append_warning', 'append_success', 'append_selected'):
+        assert not getattr(routing.shell, name).called, name
+    assert not routing.shell.show_tcl_page.called
+
+
+@pytest.mark.parametrize('msg,kind,shown', [
+    ('[ERROR] boom', 'error', True),
+    ('[WARNING_NOTCL] careful', 'warning', False),
+    ('[SUCCESS] done', 'success', False),
+    ('plain note', 'output', False),
+])
+def test_inform_routes_to_messages_not_tcl_shell(msg, kind, shown):
+    from appMain import App
+
+    routing = _message_routing_app(App)
+    App.info(routing.app, msg)
+
+    assert routing.fcinfo.set_status.call_count == 1     # the status bar message is preserved
+    assert routing.messages.calls == [(kind, msg + '\n')]
+    _assert_tcl_shell_untouched(routing)
+    assert routing.dock_tabs.group_visible_calls == ([True] if shown else [])
+    assert routing.messages_dock.shown is shown          # only ERROR/WARNING ask for display
+    assert routing.messages_dock.raised is shown
+
+
+def test_inform_no_echo_routes_to_messages_without_display():
+    from appMain import App
+
+    routing = _message_routing_app(App)
+    App._on_inform_no_echo(routing.app, 'Connect: reducing tool lifts.')
+    App._on_inform_no_echo(routing.app, '[ERROR] boom')     # even an error level asks for no display here
+
+    assert routing.fcinfo.set_status.call_count == 2
+    assert routing.messages.calls == [('output', 'Connect: reducing tool lifts.\n'), ('error', '[ERROR] boom\n')]
+    _assert_tcl_shell_untouched(routing)
+    assert routing.messages_dock.shown is False and routing.messages_dock.raised is False
+    assert routing.dock_tabs.group_visible_calls == []
+
+
+def test_info_shell_and_app_logs_route_to_messages_not_tcl_shell():
+    from appMain import App
+    from appCommon.Common import AppLogging
+
+    routing = _message_routing_app(App)
+    App.info_shell(routing.app, '[log]INFO 20260101_000000 ***\thello')
+    assert routing.messages.calls == [('output', '[log]INFO 20260101_000000 ***\thello\n')]
+    assert not routing.fcinfo.set_status.called          # info_shell never touches the status bar
+
+    emitted = []
+    logging_obj = AppLogging.__new__(AppLogging)
+    logging_obj.app = SimpleNamespace(inform_shell=SimpleNamespace(emit=emitted.append))
+    logging_obj.to_shell('ERROR', 'boom')
+    assert len(emitted) == 1 and emitted[0].startswith('[log]ERROR')
+
+    App.info_shell(routing.app, emitted[0])
+    assert routing.messages.calls[-1] == ('output', emitted[0] + '\n')
+    _assert_tcl_shell_untouched(routing)

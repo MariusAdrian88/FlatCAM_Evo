@@ -73,19 +73,8 @@ class FCShell(TermWidget):
 
         self.app.ui.shell_dock.setWidget(self)
 
-        # first try to disconnect the signals since within the app the Tcl Tool can be reinitialized
-        try:
-            self.app.inform_shell[str].disconnect()
-        except (TypeError, AttributeError):
-            pass
-        try:
-            self.app.inform_shell[str, bool].disconnect()
-        except (TypeError, AttributeError):
-            pass
-
-        # signal for displaying messages in the shell
-        self.app.inform_shell[str].connect(self.app.info_shell)
-        self.app.inform_shell[str, bool].connect(self.app.info_shell)
+        # inform_shell is connected once by the App (App._setup_logging), not here: re-instantiating
+        # the Tcl shell must not disconnect or duplicate it
 
         # used to signal that an error happened in the TCL
         self.tcl_error_signal.connect(self.display_tcl_error)
@@ -98,12 +87,6 @@ class FCShell(TermWidget):
         self.app.ui.shell_dock.raise_()
         if focus:
             self._edit.setFocus()
-
-    def show_tcl_in_dock(self):
-        """Show the shell dock group on the Tcl tab (explicit Tcl display: script run, preference toggle, startup)."""
-        if self.app.ui.shell_dock.isHidden():
-            self.app.ui.dock_tabs.set_group_visible(True)
-        self.show_tcl_page()
 
     def focus_active_shell_page(self):
         """Focus the displayed tab: the system terminal when its dock is the visible tab of the group, else the Tcl edit."""

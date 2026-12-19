@@ -628,11 +628,12 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         :return: None
         """
 
+        # the group state: the Tcl tab behind the Messages tab is not visible
         if state is True:
-            self.app.shell.show_tcl_in_dock()      # enabling the Tcl shell in Preferences reveals the Tcl page
-        else:
-            if self.app.ui.shell_dock.isVisible():
-                self.app.ui.dock_tabs.set_group_visible(False)
+            if not self.app.ui.dock_tabs.is_group_visible():
+                self.app.ui.dock_tabs.set_group_visible(True)     # showing the group puts Messages in front
+        elif self.app.ui.dock_tabs.is_group_visible():
+            self.app.ui.dock_tabs.set_group_visible(False)
 
     @staticmethod
     def on_splash_changed(state):

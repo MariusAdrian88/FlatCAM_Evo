@@ -255,6 +255,12 @@ def prepare_graphics(mode, cache_dir, log):
     _active_cache = None
     if sys.platform not in ('win32', 'linux', 'darwin'):
         return True
+    # a start without a display (QT_QPA_PLATFORM=offscreen or minimal, for checks and automation) has no
+    # desktop OpenGL to probe: the start goes on, the canvas draws nothing visible
+    qpa = os.environ.get('QT_QPA_PLATFORM', '').split(':')[0].strip().lower()
+    if qpa in ('offscreen', 'minimal'):
+        log.info('Graphics probe skipped: Qt platform %s has no display', qpa)
+        return True
     log.info('VisPy requires OpenGL >= 2.1')
     if mode not in ('hardware', 'software'):
         log.error('Unknown graphics mode: %s', mode)

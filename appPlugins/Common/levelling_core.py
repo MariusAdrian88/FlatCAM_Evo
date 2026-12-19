@@ -951,8 +951,8 @@ class LevellingCoreMixin:
 
         self.mouse_is_dragging = event.is_dragging
 
-        # So it can receive key presses but not when the Tcl Shell is active
-        if not self.app.ui.shell_dock.isVisible():
+        # So it can receive key presses but not when the lower dock group (Messages, shells) is shown
+        if not self.app.ui.dock_tabs.is_group_visible():
             if not self.app.plotcanvas.native.hasFocus():
                 self.app.plotcanvas.native.setFocus()
 
