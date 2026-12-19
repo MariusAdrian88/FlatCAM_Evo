@@ -227,6 +227,9 @@ class AutomationUI:
         self.settings_cb = FCCheckBox(_("Session settings"))
         self.settings_cb.setToolTip(_("Allow the external client to change session settings."))
         permissions_grid.addWidget(self.settings_cb, 8, 1)
+        self.machine_cb = FCCheckBox(_("Machine control"))
+        self.machine_cb.setToolTip(_("Confirm each sender action locally. Hold and stop take effect immediately."))
+        permissions_grid.addWidget(self.machine_cb, 9, 0, 1, 2)
 
         # Object Frame
         self.object_label = FCLabel('%s' % _("Object"), color='green', bold=True)

@@ -218,3 +218,241 @@ def test_repair_imported_invalid_geometry_and_gerber_region_conversion(geometry_
     parsed.convert_units(client.app.app_units)
     assert unary_union(parsed.solid_geometry).symmetric_difference(
         unary_union(repaired.solid_geometry)).area < 0.01
+
+
+def test_object_details_order_vertices_layers_and_display_undo(geometry_client):
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+    first = create(client, 'first', box(0, 0, 2, 2))
+    second = create(client, 'second', box(3, 0, 4, 1))
+    second.record_source(first)
+    result = dispatch(client, 'flatcam_object_get_details', dict(names=['second', 'first']))
+    assert result['status'] == 'ok', result
+    assert [row['name'] for row in result['items']] == ['second', 'first']
+    row = result['items'][0]
+    assert row['source']['name'] == 'first' and row['source']['available']
+    assert row['vertices'] == 5
+    assert row['dxf_layers'][0]['name'] == 'second'
+    assert row['dxf_layers'][0]['vertices'] == 5
+    before = first.obj_options['multicolored']
+    result = dispatch(client, 'flatcam_object_set_display', dict(
+        names=['first'], options=dict(multicolored=not before)))
+    assert result['status'] == 'ok', result
+    assert first.obj_options['multicolored'] is not before
+    assert client.app.history.undo()
+    restored = client.app.collection.get_by_name('first')
+    assert restored.obj_options['multicolored'] is before
+    from appMCP.GeometryOps import dispatch as geometry_dispatch
+
+    assert geometry_dispatch(client, 'flatcam_convert_objects', dict(
+        names=['first'], kind='gerber', outname='regions'))['status'] == 'ok'
+    assert dispatch(client, 'flatcam_object_set_display', dict(
+        names=['regions'], options=dict(solid=False, follow=True, outline_color='#12345678')))['status'] == 'ok'
+    regions = client.app.collection.get_by_name('regions')
+    assert regions.outline_color == '#12345678' and not regions.obj_options['solid']
+    assert regions.obj_options['follow']
+
+
+def test_object_regeneration_and_display_validation(geometry_client):
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+    obj = create(client, 'source', box(0, 0, 1, 1))
+    obj.source_file = 'stale'
+    result = dispatch(client, 'flatcam_object_regenerate_source', dict(names=['source']))
+    assert result['status'] == 'ok' and obj.source_file != 'stale'
+    before = obj.outline_color
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_object_set_display', dict(
+            names=['source'], options=dict(outline_color='#ffffff', solid=True)))
+    assert obj.outline_color == before
+    client.permissions['modify'] = False
+    with pytest.raises(PermissionError):
+        dispatch(client, 'flatcam_object_regenerate_source', dict(names=['source']))
+
+
+def test_object_tool_selection_visibility_and_marks(geometry_client):
+    from copy import deepcopy
+    from appGUI.ObjectUI import GeometryObjectUI, GerberObjectUI
+    from appMCP.GeometryOps import dispatch as geometry_dispatch
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+    obj = create(client, 'paths', box(0, 0, 1, 1))
+    obj.tools[2] = deepcopy(obj.tools[1])
+    obj.tools[2]['solid_geometry'] = [box(3, 0, 4, 1)]
+    obj.set_ui(GeometryObjectUI(client.app))
+    obj.build_ui()
+    assert dispatch(client, 'flatcam_object_select_tools', dict(
+        names=['paths'], tool_ids=['2']))['status'] == 'ok'
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['paths']))['items'][0]
+    assert row['selected_tools'] == ['2']
+    assert dispatch(client, 'flatcam_object_set_tool_visibility', dict(
+        names=['paths'], selected_tools=True, visible=False))['status'] == 'ok'
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['paths']))['items'][0]
+    assert row['tool_visibility'] == {'1': True, '2': False}
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_object_set_tool_visibility', dict(
+            names=['paths'], tool_ids=['999'], visible=True))
+    assert geometry_dispatch(client, 'flatcam_convert_objects', dict(
+        names=['paths'], kind='gerber', outname='regions'))['status'] == 'ok'
+    gerber = client.app.collection.get_by_name('regions')
+    gerber.set_ui(GerberObjectUI(client.app))
+    gerber.build_ui()
+    assert dispatch(client, 'flatcam_object_set_aperture_table', dict(
+        names=['regions'], visible=True))['status'] == 'ok'
+    tid = str(next(iter(gerber.tools)))
+    assert dispatch(client, 'flatcam_object_mark_apertures', dict(
+        names=['regions'], tool_ids=[tid], marked=True))['status'] == 'ok'
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['regions']))['items'][0]
+    assert row['marked_apertures'] == [tid]
+    assert dispatch(client, 'flatcam_object_select_tools', dict(
+        names=['regions'], tool_ids=[tid]))['status'] == 'ok'
+    assert dispatch(client, 'flatcam_object_mark_apertures', dict(
+        names=['regions'], selected_tools=True, marked=False))['status'] == 'ok'
+    assert not any(gerber.marked_rows)
+    assert dispatch(client, 'flatcam_object_mark_apertures', dict(
+        names=['regions'], selected_tools=True, marked=True))['status'] == 'ok'
+    assert dispatch(client, 'flatcam_object_set_aperture_table', dict(
+        names=['regions'], visible=False))['status'] == 'ok'
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['regions']))['items'][0]
+    assert row['marked_apertures'] == []
+
+
+def test_object_ordering_uses_requested_order_and_rejects_cross_category(geometry_client):
+    from appMCP.ObjectDetails import dispatch
+    from appMCP.GeometryOps import dispatch as geometry_dispatch
+
+    client = geometry_client
+    for name in ('a', 'b', 'c', 'd'):
+        create(client, name, box(0, 0, 1, 1))
+    result = dispatch(client, 'flatcam_object_reorder', dict(names=['d', 'b'], position=0))
+    assert result['status'] == 'ok', result
+    assert result['order'] == ['d', 'b', 'a', 'c']
+    assert [o.obj_options['name'] for o in client.app.collection.get_list()] == result['order']
+    assert geometry_dispatch(client, 'flatcam_convert_objects', dict(
+        names=['a'], kind='gerber', outname='regions'))['status'] == 'ok'
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_object_reorder', dict(names=['a', 'regions'], position=0))
+
+
+def test_cnc_exact_tool_paths_with_equal_diameters_and_annotations(geometry_client, monkeypatch):
+    from shapely.geometry import LineString
+    from appGUI.ObjectUI import CNCObjectUI
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+
+    def initialize(obj, app):
+        obj.obj_options['type'] = 'Excellon'
+        obj.tools = {tid: dict(tooldia=1, data={}, gcode_parsed=[
+            dict(geom=LineString(box(x, 0, x + 1, 1).exterior.coords), kind=['C', 'F'])])
+                     for tid, x in [(1, 0), (2, 10)]}
+        obj.used_tools = [1, 2]
+
+    job = client.app.app_obj.new_object('cncjob', 'job', initialize, plot=False, autoselected=False)
+    job.set_ui(CNCObjectUI(client.app))
+    job.build_ui()
+    job.ui.cncplot_method_combo.set_value('all')
+    rendered = []
+    monkeypatch.setattr(job, 'add_shapes_batch', lambda batch, **kwargs: rendered.extend(
+        item['shape'] for item in batch))
+    result = dispatch(client, 'flatcam_object_set_tool_visibility', dict(
+        names=['job'], tool_ids=['1'], visible=False))
+    assert result['status'] == 'ok', result
+    assert rendered and unary_union(rendered).equals(box(10, 0, 11, 1))
+    job.annotations_dict = {1: dict(pos=[(10, 0)], text=['1'])}
+    monkeypatch.setattr(job, 'text_col', SimpleNamespace(visible=True))
+    assert dispatch(client, 'flatcam_object_set_annotations', dict(
+        names=['job'], visible=True))['status'] == 'ok'
+    assert job.ui.annotation_cb.isChecked()
+    assert dispatch(client, 'flatcam_object_set_annotations', dict(
+        names=['job'], visible=False))['status'] == 'ok'
+    assert not job.ui.annotation_cb.isChecked() and job.text_col.visible is False
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['job']))['items'][0]
+    assert row['display']['annotation_enabled'] is False
+    assert row['display']['annotation_visible'] is False
+    assert row['vertices'] == 10
+    assert [layer['name'] for layer in row['dxf_layers']] == ['job_T1_cut', 'job_T2_cut']
+    job.gcode_imported = True
+    job.snippets_enabled = False
+    job.tools[1]['gcode'] = 'G1 X1\n'
+    job.tools[2]['gcode'] = 'G1 X2\n'
+    job.source_file = 'stale'
+    assert dispatch(client, 'flatcam_object_regenerate_source', dict(names=['job']))['status'] == 'ok'
+    assert job.source_file == 'G1 X1\nG1 X2\n'
+    monkeypatch.setattr(client.app.object_ops, 'sender_job_uses', lambda objects: True)
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_object_regenerate_source', dict(names=['job']))
+
+
+def test_geometry_native_defaults_shared_tools_and_record_source(geometry_client):
+    from copy import deepcopy
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+    source = create(client, 'source', box(0, 0, 1, 1))
+    child = create(client, 'child', box(2, 0, 3, 1))
+    child.tools[2] = deepcopy(child.tools[1])
+    child.tools[3] = deepcopy(child.tools[1])
+    child.tools[3]['solid_geometry'] = [box(4, 0, 5, 1)]
+    row = dispatch(client, 'flatcam_object_get_geometry_tools', dict(names=['child']))['items'][0]
+    assert row['default_tool']['tooldia'] == child.default_tool()['tooldia']
+    assert row['default_tool']['solid_geometry'] == []
+    assert row['shared_tools'] == {'1': ['1', '2'], '2': ['1', '2'], '3': ['3']}
+    assert dispatch(client, 'flatcam_object_record_source', dict(
+        names=['child'], source_name='source'))['status'] == 'ok'
+    assert child.get_source_object() is source
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_object_record_source', dict(names=['source'], source_name='child'))
+    assert dispatch(client, 'flatcam_object_record_source', dict(
+        names=['child'], source_name=None))['status'] == 'ok'
+    assert child.get_source_object() is None
+    assert client.app.history.undo()
+    assert client.app.collection.get_by_name('child').get_source_object() is source
+
+
+def test_excellon_native_tool_color_autoload_and_default_color(geometry_client, monkeypatch):
+    from appMCP.GeometryOps import dispatch as geometry_dispatch
+    from appMCP.ObjectDetails import dispatch
+
+    client = geometry_client
+    assert geometry_dispatch(client, 'flatcam_create_spatial_object', dict(
+        name='holes', kind='excellon', units='mm',
+        tools=[dict(diameter=1, drills=[[0, 0]])]))['status'] == 'ok'
+    obj = client.app.collection.get_by_name('holes')
+    monkeypatch.setattr(obj, 'add_shapes_batch', lambda batch, **kwargs: list(range(len(batch))))
+    old = obj.tools[1].get('multicolor')
+
+    def swatch_style():
+        return obj.ui.tools_table.cellWidget(0, 4).layout().itemAt(0).widget().styleSheet()
+
+    old_swatch = swatch_style()
+    assert dispatch(client, 'flatcam_object_set_tool_color', dict(
+        names=['holes'], tool_ids=['1'], color='#12345678'))['status'] == 'ok'
+    assert obj.tools[1]['multicolor'] == pytest.approx(tuple(v / 255 for v in (18, 52, 86, 120)))
+    row = dispatch(client, 'flatcam_object_get_details', dict(names=['holes']))['items'][0]
+    assert row['tool_colors'] == {'1': '#12345678'}
+    new_swatch = swatch_style()
+    assert new_swatch != old_swatch
+    assert client.app.history.undo()
+    obj = client.app.collection.get_by_name('holes')
+    assert obj.tools[1].get('multicolor') == old
+    assert swatch_style() == old_swatch
+    assert client.app.history.redo()
+    assert swatch_style() == new_swatch
+    monkeypatch.setitem(client.app.options, 'excellon_autoload_db', False)
+    with pytest.raises(PermissionError):
+        dispatch(client, 'flatcam_excellon_set_autoload_db', dict(names=['holes'], enabled=True))
+    client.permissions['settings'] = True
+    assert dispatch(client, 'flatcam_excellon_set_autoload_db', dict(
+        names=['holes'], enabled=True))['status'] == 'ok'
+    assert client.app.options['excellon_autoload_db'] is True
+    obj.fill_color, obj.outline_color = '#12345678', '#23456789'
+    assert dispatch(client, 'flatcam_object_restore_default_colors', dict(names=['holes']))['status'] == 'ok'
+    assert obj.fill_color == obj._app_option('excellon_plot_fill')
+    assert obj.outline_color == obj._app_option('excellon_plot_line')
+    assert client.app.history.undo()
+    obj = client.app.collection.get_by_name('holes')
+    assert (obj.fill_color, obj.outline_color) == ('#12345678', '#23456789')

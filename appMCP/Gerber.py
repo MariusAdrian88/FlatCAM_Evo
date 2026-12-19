@@ -1,16 +1,18 @@
 """One authenticated connection's capabilities over the native editor."""
+import re
 from collections import Counter
 from math import isfinite
 from time import monotonic
 
 from shapely import Polygon
 
-from appAutomation.Automation import OPERATION_PERMISSION
+from appAutomation.Automation import OPERATION_PERMISSION, _unit_factor, operation_permissions
 from appAutomation.Inspector import QUERIES
 from appAutomation.Operations import OPERATIONS, resolve
 from appEditors.grb_operations import _points
-from appMCP import (Cam, Canvas, Excellon, Fabrication, Files, Gcode, Geometry, GeometryOps, GerberFeatures,
-                    Inspection, ProjectObjects, Projects, Recovery, Settings, Transforms, Workflows)
+from appMCP import (Cam, Canvas, Documents, Excellon, Fabrication, Files, Gcode, Geometry, GeometryOps, GerberFeatures,
+                    Inspection, Machine, Machining, ObjectDetails, Origin, ProjectObjects, Projects, Recovery, Settings,
+                    Transforms, View, Workflows)
 
 
 SCOPE = dict(session='string', target='string', expected_revision='integer', units='string')
@@ -121,11 +123,18 @@ def valid_parameter(value, schema):
     if kind and type(value) is not TYPES[kind]:
         return False
     if kind == 'array':
-        return schema.get('minItems', 0) <= len(value) <= schema.get('maxItems', len(value)) and all(
-            valid_parameter(item, schema.get('items', True)) for item in value)
+        if not schema.get('minItems', 0) <= len(value) <= schema.get('maxItems', len(value)):
+            return False
+        if not all(valid_parameter(item, schema.get('items', True)) for item in value):
+            return False
+        # The catalog uses uniqueItems for arrays of names.
+        return not schema.get('uniqueItems') or len(set(value)) == len(value)
     if kind == 'string':
-        return len(value.strip()) >= schema.get('minLength', 0) and len(value) <= schema.get('maxLength', len(value))
+        return (len(value.strip()) >= schema.get('minLength', 0) and len(value) <= schema.get('maxLength', len(value))
+                and ('pattern' not in schema or re.fullmatch(schema['pattern'], value) is not None))
     if 'properties' in schema:
+        if not isinstance(value, dict) or len(value) < schema.get('minProperties', 0):
+            return False
         fields = schema['properties']
         if not set(schema.get('required', ())) <= value.keys():
             return False
@@ -157,9 +166,9 @@ def schemas(kind='gerber'):
     add('flatcam_get_objects', dict(names='array'), ['names'], 'Inspect objects by exact names.', False)
     add('flatcam_get_selection', {}, [], 'Inspect selected project objects.', False)
     add('flatcam_select_objects', dict(action='string', names='array'), ['action'],
-        'Replace, add, remove or toggle names. Omit names for all or clear.', False)
+        'Replace, add, remove or toggle names. Omit names for all, invert or clear.', False)
     tools['flatcam_select_objects']['inputSchema']['properties']['action']['enum'] = [
-        'replace', 'add', 'remove', 'toggle', 'all', 'clear']
+        'replace', 'add', 'remove', 'toggle', 'all', 'invert', 'clear']
     add('flatcam_edit_objects', dict(names='array', selected='boolean', units='string', operations='array'),
         ['units', 'operations'], 'Supply names or selected:true. Apply [{op, params, as?}] to each in order. '
         'Saves each object independently; stops on failure. Describe kind_op for params.', False)
@@ -195,7 +204,19 @@ def schemas(kind='gerber'):
     for name in HISTORY:
         add(name, {}, [], 'Undo/redo use the committed session and revision in the still-open editor.')
     fields = native.parameters(POINT) if native else None
+    if kind in ('gerber', 'geometry'):
+        add('automation_import_shapes', dict(source='string'), ['source'],
+            'Copy paths or outlines from a named project object. Gerber accepts solid hole-free regions only. '
+            'Import images into the project before opening the editor.')
+    add('automation_set_snap', dict(mode='string', enabled='boolean'), ['mode', 'enabled'],
+        'Set editor snapping without moving existing shapes.')
+    modes = ['grid', 'corner'] if kind == 'geometry' else ['grid']
+    tools['automation_set_snap']['inputSchema']['properties']['mode']['enum'] = modes
     if native:
+        add(kind + '_diagnostics', {'params': 'object'}, [],
+            'Inspect selected Geometry contours or all Excellon features. Optional tolerance in request units.')
+        tools[kind + '_diagnostics']['inputSchema']['properties']['params'] = dict(
+            type='object', additionalProperties=False, properties=dict(tolerance=dict(type='number', minimum=0)))
         for query in ('get_shapes', 'get_selection'):
             add(kind + '_' + query, {}, [], 'Inspect native IDs and bounds in request units.')
     operations = fields if native else OPERATIONS
@@ -207,7 +228,8 @@ def schemas(kind='gerber'):
             'Native %s %s in request units (mm or in).' % (kind, op))
         tools[name]['inputSchema']['properties']['params'] = params
     add('automation_execute_batch', dict(operations='array', capture='object'), ['operations'],
-        'Ordered [{op, params, as?}]. Optional capture {checkpoints, batch_end, bounds} in request units.')
+        'Ordered [{op, params, as?}]. Use alias for the first output, alias[1] for the second and so on. '
+        'Optional capture {checkpoints, batch_end, bounds} in request units.')
     batch = tools['automation_execute_batch']['inputSchema']['properties']
     item = dict(type='object', required=['op', 'params'], additionalProperties=False, properties={
         'op': dict(type='string', enum=sorted(operations)), 'params': dict(type='object'),
@@ -233,10 +255,16 @@ TOOLS.update(ProjectObjects.TOOLS)
 TOOLS.update(Transforms.TOOLS)
 PROJECT_ONLY = ('flatcam_create_object', 'flatcam_select_object', 'flatcam_select_objects', 'flatcam_edit_objects',
                 *PROJECT_HANDLERS)
-PROJECT_MODULES = (Projects, Recovery, Files, GeometryOps, Inspection, Settings, Cam, Fabrication, Gcode, Workflows)
+PROJECT_MODULES = (Projects, Origin, Recovery, Files, GeometryOps, Inspection, Settings, Cam, Fabrication,
+                   Documents, ObjectDetails, Gcode, Machine, Machining, View, Workflows)
 SERVICES = {name: module for module in PROJECT_MODULES for name in module.TOOLS}
 EXTRA_PERMISSIONS = {'project_open': 'manage_project', 'project_restore_checkpoint': 'manage_project',
-                     'project_convert_units': 'modify',
+                     'project_convert_units': 'modify', 'project_set_origin': 'modify',
+                     'flatcam_import_preferences': 'read_file', 'flatcam_export_preferences': 'save_file',
+                     'flatcam_document_import': 'create',
+                     'flatcam_document_import_pdf': 'create',
+                     'flatcam_save_sys': 'save_file', 'flatcam_save': 'save_file',
+                     'flatcam_use_project_settings_as_preferences': 'save_file',
                      **{name: 'create' for name in Files.TOOLS if name.startswith('file_import')}}
 
 
@@ -255,7 +283,7 @@ class Client:
         return {**self.catalog(), **COMPACT}
 
     def permitted_operations(self, operations):
-        return sorted(op for op in operations if self.runner.permissions.get(OPERATION_PERMISSION[op]))
+        return sorted(op for op in operations if all(self.runner.permissions.get(p) for p in operation_permissions(op)))
 
     def catalog(self, kind=None):
         source = self.app.call_source
@@ -280,12 +308,19 @@ class Client:
                     category = 'inspect'
             elif name == 'flatcam_create_object':
                 category = 'create'
+            elif name in ('automation_set_snap', 'automation_import_shapes'):
+                if not allowed('inspect'):
+                    continue
+                category = 'settings' if name == 'automation_set_snap' else 'create'
             elif name.startswith('canvas_capture'):
                 category = 'capture'
             elif name in HISTORY:
                 category = 'modify'
             else:
-                category = OPERATION_PERMISSION.get(name.partition('_')[2], 'inspect')
+                operation = name.partition('_')[2]
+                if operation in OPERATION_PERMISSION and not all(allowed(p) for p in operation_permissions(operation)):
+                    continue
+                category = OPERATION_PERMISSION.get(operation, 'inspect')
             if not allowed(category):
                 continue
             if name.startswith('canvas_zoom') and not self.runner.follow:
@@ -307,6 +342,9 @@ class Client:
             result[name] = tool
         if project and allowed('inspect'):
             for name, module in SERVICES.items():
+                if name in ('flatcam_view', 'flatcam_open_3d_area', 'flatcam_view_pcb_3d',
+                            'flatcam_view_geometry_3d') and not self.runner.follow:
+                    continue
                 if allowed(module.PERMISSIONS[name]) and allowed(EXTRA_PERMISSIONS.get(name, 'inspect')):
                     result[name] = module.TOOLS[name]
         return result
@@ -361,7 +399,9 @@ class Client:
                 return self.edit_objects(args, objects, names or selected, selected)
             if name == 'flatcam_select_objects':
                 action = args['action']
-                if action in ('all', 'clear') and names is None:
+                if action == 'invert' and names is None:
+                    wanted = [key for key in objects if key not in selected]
+                elif action in ('all', 'clear') and names is None:
                     wanted = list(objects) if action == 'all' else []
                 elif action in ('replace', 'add', 'remove', 'toggle') and names:
                     wanted = [] if action == 'replace' else selected.copy()
@@ -590,8 +630,12 @@ class Client:
                 params = item['params']
                 if not valid_parameter(params, schema):
                     raise ValueError('Check %s parameters for %s.' % (op, target))
-                if op == 'add_arc' and not 0 < abs(params['stop'] - params['start']) <= 360:
-                    raise ValueError('Expected a nonzero sweep of at most one turn.')
+                if op == 'add_arc':
+                    if kind == 'geometry':
+                        if abs(params['end_angle'] - params['start_angle']) > 360:
+                            raise ValueError('Expected a sweep of at most one turn.')
+                    elif not 0 < abs(params['stop'] - params['start']) <= 360:
+                        raise ValueError('Expected a nonzero sweep of at most one turn.')
                 if op == 'add_slot' and params['start'] == params['end']:
                     raise ValueError('Slot endpoints must be distinct.')
                 if 'points' in params:
@@ -602,7 +646,7 @@ class Client:
                         raise ValueError('Expected a valid polygon.')
                 if alias:
                     aliases[alias] = alias
-                categories.add(OPERATION_PERMISSION[op])
+                categories.update(operation_permissions(op))
         for category in categories:
             self.require(category)
         self.sequence = self._edit_each(objects, names, selected, units, operations, categories)
@@ -748,6 +792,40 @@ class Client:
         r._check(self.session)
         if not r.external or r.external_session != self.session or args['expected_revision'] != r.revision:
             raise ValueError('Stale revision or inactive client.')
+        if name == 'automation_import_shapes':
+            self.require('inspect')
+            self.require('create')
+            source, = self.targets(dict(names=[args['source']]))
+            if source is self.source:
+                raise ValueError('Choose a different source object.')
+            operations = []
+            for part in Inspection._geometry(source, _unit_factor(source.units, args['units'])):
+                if self.call_source == 'grb_editor':
+                    if not isinstance(part, Polygon) or part.interiors:
+                        raise ValueError('Gerber import requires hole-free polygons.')
+                    paths = [part.exterior]
+                    op = 'add_region'
+                else:
+                    paths = [part.exterior, *part.interiors] if isinstance(part, Polygon) else [part]
+                    op = 'add_path'
+                for path in paths:
+                    if path.geom_type not in ('LineString', 'LinearRing') or len(operations) >= 1000:
+                        raise ValueError('Expected at most 1000 contours or paths.')
+                    points = [[x, y] for x, y in path.coords]
+                    operations.append(dict(op=op, params=dict(points=points)))
+            args = dict(args, operations=operations)
+            del args['source']
+        if name == 'automation_set_snap':
+            self.require('inspect')
+            self.require('settings')
+            if not valid_parameter(args, schema) or r.running or r.editor.in_action:
+                raise ValueError('Expected a supported snap mode and an idle editor.')
+            button = self.app.ui.grid_snap_btn if args['mode'] == 'grid' else self.app.ui.corner_snap_btn
+            if button.isChecked() != args['enabled']:
+                button.trigger()
+            if button.isChecked() != args['enabled']:
+                raise ValueError('Snap control unavailable.')
+            return dict(status='ok', revision=r.revision, enabled=button.isChecked())
         if name in COMMIT + ROLLBACK:
             # Only internal cancellation of this sequence's provisional edits
             # may run after inspection permission was withdrawn.
@@ -791,10 +869,10 @@ class Client:
             return Canvas.dispatch(r, name, dict(options, units=args['units']))
         if name.startswith(('gerber_', 'geometry_', 'excellon_')):
             op = name.split('_', 1)[1]
-            if op in READS:
+            if op in READS or op == 'diagnostics':
                 return r.query(self.session, dict(args, op=op))
             args = dict(args)
-            args['operations'] = [dict(op=op, params=args.pop('params'))]
+            args['operations'] = [dict(op=op, params=args.pop('params', {}))]
         if 'capture' in args:
             self.require('capture')
         results = r.execute(self.session, args)
@@ -851,7 +929,7 @@ class Client:
         self.batch = None
         for result in results:
             if result['status'] == 'ok':
-                self.categories.add(OPERATION_PERMISSION[result['op']])
+                self.categories.update(operation_permissions(result['op']))
         response = dict(status='ok', revision=r.revision, results=results)
         if results and results[-1]['status'] == 'error':
             response.update(status='error', index=results[-1]['index'], code=results[-1]['code'],

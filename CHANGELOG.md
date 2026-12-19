@@ -6,6 +6,25 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+20.12.2026
+
+Automation (MCP):
+- added: set the project origin for Gerber, Excellon and Geometry objects in one undo step. A failed move restores the original artwork. The operation is unavailable if the project contains CNC jobs or a machine is connected. Machine work offsets stay unchanged
+- added: optional machine control, off by default. Connecting, jogging, spindle changes and starting or resuming a job require local approval each time. Hold and stop need no prompt. Workflows cannot issue machine commands
+- added: import project outlines into the Geometry and Gerber editors. Select by size, invert selections, erase, polygonize, bend and join paths. Record and replay edits that refer to individual results of arrays, splits and other operations with several outputs
+- added: clip Gerber shapes, replace clipped areas with pads, stretch and simplify tracks, snap existing features to the grid, convert drawn pads to flashes and add elbows, semicircular regions and snowman fillets. Reassign, renumber, round, merge and clean up apertures
+- added: inspect Geometry contours and Excellon features for errors. Draw arcs and text outlines, paint, buffer, simplify, cut, split and combine paths, resize circles, stamp copies and create circular drill and slot arrays
+- added: import PDF, image, Photo Carve and PcbWizard files, export positive or negative film and save CNC job artwork as DXF or SVG
+- added: copper thieving, Gerber punching, teardrops, solder paste, two-sided alignment, markers and optimal tool diameter calculation
+- added: manage travel and object exclusion zones, check milled areas, calculate V-tool dimensions, feeds and speeds, plating and tinning, interpolate probe measurements and apply offline levelling to a new CNC job
+- added: set machining parameters for G-code generation, inspect headers and footers and search program text. Review literal changes or local snippets in a separate copy with local approval and machine profile checks. Workflows cannot replay these edits
+- added: pan, locate, zoom and redraw, set linked or independent grid spacing, adjust the maximum snap distance and control grid and corner snapping. Open PCB and Geometry 3D views with Follow enabled
+- added: inspect and regenerate object sources, reorder objects, select and show individual tools, change tool colors, restore default colors, mark apertures and control CNC annotations
+- added: inspect application information, recent files and aperture libraries, select a machine profile, change the Tcl working folder, transfer preferences and save project settings as preferences with local approval
+- added: create, search, edit, format and print text documents, import and export embedded PDFs and preview scripts and configuration files. Script creation requires local approval and script export writes only new .txt files without executing code
+- fixed: file approval expires when the active project changes. Workflow validation checks duplicate targets, empty property changes and invalid field formats before the first step. Completed workflows no longer block machine commands
+- updated: the automation inventory lists 330 distinct MCP tool names and maps 966 application entries, including 536 direct matches, 355 partial matches, 67 UI-only entries and 8 restricted actions. Compact discovery still exposes three tools
+
 19.12.2026
 
 Automation (MCP):

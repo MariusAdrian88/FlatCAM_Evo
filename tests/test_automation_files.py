@@ -1,7 +1,46 @@
-from test_automation import real_app
+from test_automation import _pump_until, real_app
 
 from appMCP import Files
 from appMCP.Gerber import Client
+
+
+def test_image_photo_and_film(real_app, monkeypatch, tmp_path):
+    from PIL import Image
+
+    app = real_app
+    client = Client(app)
+    monkeypatch.setattr(app.automation, 'permissions', dict(
+        app.automation.permissions, inspect=True, create=True, read_file=True, save_file=True))
+    monkeypatch.setattr(Files, '_confirm', lambda *args: True)
+    image = tmp_path / 'art.png'
+    Image.new('RGB', (32, 32), 'black').save(image)
+    result = Files.dispatch(client, 'file_import', dict(path=str(image)))
+    assert result['status'] == 'ok', result
+    film = tmp_path / 'film.pdf'
+    result = Files.dispatch(client, 'file_export_film', dict(path=str(film), name=image.name))
+    assert result['status'] == 'ok' and film.read_bytes().startswith(b'%PDF'), result
+    result = Files.dispatch(client, 'file_import', dict(path=str(film)))
+    assert result['status'] == 'ok', result
+    assert result['completed'][0]['objects'][0]['kind'] == 'gerber'
+    result = Files.dispatch(client, 'file_import_photocarve', dict(path=str(image)))
+    assert result['status'] == 'ok', result
+    assert app.collection.get_by_name('art_photocarve').obj_options['photocarve']
+    image.write_text('exit')
+    assert Files.dispatch(client, 'file_import', dict(path=str(image)))['status'] == 'error'
+
+
+def test_pcbwizard_pair(real_app, monkeypatch, tmp_path):
+    client = Client(real_app)
+    permissions = dict(real_app.automation.permissions, inspect=True, create=True, read_file=True)
+    monkeypatch.setattr(real_app.automation, 'permissions', permissions)
+    drill = tmp_path / 'wizard.drl'
+    drill.write_text('M48\n%\nT01\nX1.000Y2.000\nM30\n')
+    info = tmp_path / 'wizard.inf'
+    info.write_text('3.3 format, metric, absolute\nT01 0.8\n')
+    monkeypatch.setattr(Files, '_confirm', lambda app, text: str(info) in text and str(drill) in text)
+    result = Files.dispatch(client, 'file_import_pcbwizard', dict(path=str(drill), inf_path=str(info)))
+    assert result['status'] == 'ok', result
+    assert real_app.collection.get_by_name(drill.name).tools[1]['tooldia'] == 0.8
 
 
 def test_confirmed_file_round_trip(real_app, monkeypatch, tmp_path):
@@ -57,6 +96,11 @@ def test_import_batch_and_board(real_app, monkeypatch, tmp_path):
     result = Files.dispatch(client, 'file_import_batch', dict(files=files))
     assert result['status'] == 'ok', result
     assert real_app.collection.get_by_name(nc.name).kind == 'cncjob'
+    for extension, marker in [('dxf', 'ENTITIES'), ('svg', '<svg')]:
+        target = tmp_path / ('toolpath.' + extension)
+        exported = client.call('file_export', dict(name=nc.name, path=str(target)))
+        assert exported['status'] == 'ok', exported
+        assert marker in target.read_text(encoding='utf-8')
     dxf = tmp_path / 'shape.dxf'
     result = Files.dispatch(client, 'file_export', dict(name=svg.name, path=str(dxf)))
     assert result['status'] == 'ok', result
@@ -117,6 +161,19 @@ def test_file_access_guards(real_app, monkeypatch, tmp_path):
     assert Files.dispatch(client, 'file_import', request)['status'] == 'error'
     assert real_app.collection.get_by_name(source.name) is None
     permissions['create'] = True
+    original = real_app.projects.active
+
+    def switch_project(*args):
+        return real_app.projects.new(interactive=False) is not None
+
+    monkeypatch.setattr(Files, '_confirm', switch_project)
+    assert _pump_until(lambda: not real_app.projects.is_busy())
+    outcome = Files.dispatch(client, 'file_import', request)
+    assert real_app.projects.active is not original
+    assert outcome['status'] == 'error'
+    assert real_app.collection.get_by_name(source.name) is None
+    assert _pump_until(lambda: not real_app.projects.is_busy())
+    assert real_app.projects.close(real_app.projects.active, force=True, interactive=False)
     monkeypatch.setattr(Files, '_confirm', lambda *args: True)
     script = tmp_path / 'bad.tcl'
     script.write_text('exit')

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from shapely.geometry.base import BaseGeometry
 
-from appAutomation.Operations import OPERATIONS, resolve, shapes
+from appAutomation.Operations import OPERATIONS, bind_outputs, resolve, shapes
 from appEditors.grb_operations import GerberStorage, shape_id
 from camlib import factory_fallback
 from defaults import AppOptions
@@ -113,7 +113,7 @@ def _translate(params, mapping):
     result = dict(params)
     if 'id' in params:
         result['id'] = mapping[params['id']]
-    for key in ('against', 'exclude'):
+    for key in ('against', 'exclude', 'ids'):
         if key in params:
             if not isinstance(params[key], list):
                 raise ValueError('Expected a list of shape references.')
@@ -189,7 +189,10 @@ class Recorder:
         logical = deepcopy(_translate(params, self.names))
         entry = dict(op=name, units=logical.pop('units'), params=logical)
         if result['created']:
-            entry['as'] = self.names[result['created'][0]] = 'new%d' % index
+            entry['as'] = 'new%d' % index
+            outputs = {}
+            bind_outputs(outputs, entry['as'], result)
+            self.names.update({identity: alias for alias, identity in outputs.items()})
         operations.append(entry)
         if checkpoint:
             self.data['checkpoints'].append(index)
@@ -203,7 +206,7 @@ class Recorder:
         self.data['checkpoint_options'] = {key: value for key, value in
                                             self.data.get('checkpoint_options', {}).items() if int(key) < index}
         self.names = {identity: name for identity, name in self.names.items()
-                      if not name.startswith('new') or int(name[3:]) < index}
+                      if not name.startswith('new') or int(name[3:].split('[', 1)[0]) < index}
 
     def save_recording(self, path):
         self.validate_resolution()
@@ -274,7 +277,9 @@ def prepare(recording, editor, permission, font, adapter=None):
             if result['created']:
                 if alias != 'new%d' % index:
                     raise ValueError('Invalid creation reference.')
-                aliases[alias] = result['created'][0]
+                bind_outputs(aliases, alias, result)
+            elif alias is not None:
+                raise ValueError('Creation reference produced no shapes.')
             items.append(entry)
             units.append(unit)
         return items, units, checkpoints, checkpoint_options

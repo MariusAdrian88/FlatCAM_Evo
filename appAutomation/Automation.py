@@ -13,13 +13,25 @@ from vispy.util.event import EventEmitter
 
 from appAutomation.CanvasCapture import CanvasCapture
 from appAutomation.Inspector import QUERIES, get_shapes
-from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
+from appAutomation.Operations import OPERATIONS, bind_outputs, capture_policy, resolve, shapes
 from appAutomation.Recorder import EditDelta, Recorder, prepare, references, resolution
 from appEditors.grb_operations import GerberStorage, shape_id
 
 PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file',
-               'read_file', 'manage_project', 'settings')
+               'read_file', 'manage_project', 'settings', 'machine')
 OPERATION_PERMISSION = {
+    'snap_to_grid': 'modify', 'transcode_aperture': 'modify', 'difference_keep': 'modify',
+    'clip': 'modify', 'clip_replace_pad': 'modify', 'stretch': 'modify', 'drawn_pads_to_flashes': 'modify',
+    'renumber_apertures': 'modify', 'round_sizes': 'modify', 'delete_marked_polygons': 'remove_shape',
+    'erase': 'modify', 'polygonize': 'modify', 'merge_duplicate_apertures': 'modify',
+    'add_semidisc': 'create', 'snowman_fillets': 'create', 'delete_by_size': 'remove_shape',
+    'resize_circles': 'modify', 'cut_path': 'modify', 'subtract_keep': 'modify', 'stamp_copies': 'create',
+    'circular_array': 'create', 'paint': 'create',
+    'delete_unused_apertures': 'remove_shape', 'join_shapes': 'modify', 'split_shape': 'modify',
+    'add_elbow': 'create', 'select_by_size': 'modify', 'invert_selection': 'modify',
+    'bend': 'modify', 'buffer': 'create', 'simplify': 'modify', 'explode': 'modify',
+    'split_path': 'modify', 'join_paths': 'modify', 'union': 'modify', 'intersection': 'modify',
+    'difference': 'modify',
     'add_aperture': 'create', 'edit_aperture': 'modify', 'buffer_shape': 'modify',
     'edit_slot': 'modify', 'select_features': 'modify',
     'add_circle': 'create', 'array': 'create', 'replace_path': 'modify',
@@ -33,6 +45,18 @@ OPERATION_PERMISSION = {
     'rotate': 'modify', 'mirror': 'modify',
     'delete_shape': 'remove_shape', 'delete_aperture': 'remove_shape',
 }
+
+
+def operation_permissions(name):
+    primary = OPERATION_PERMISSION[name]
+    if name in ('join_shapes', 'merge_duplicate_apertures', 'difference_keep'):
+        return primary, 'remove_shape'
+    if name in ('split_shape', 'clip'):
+        return primary, 'create'
+    if name in ('join_paths', 'split_path', 'explode', 'union', 'intersection', 'difference',
+                'erase', 'polygonize', 'clip_replace_pad', 'cut_path', 'subtract_keep'):
+        return primary, 'remove_shape', 'create'
+    return (primary,)
 
 
 def _unit_factor(source_units, storage_units):
@@ -345,8 +369,10 @@ class Automation(QtCore.QObject):
         return self.font
 
     def _replay_permitted(self, name):
-        category = 'capture' if name == 'capture' else OPERATION_PERMISSION.get(name)
-        return not self.external and self.replay_permissions.get(category, False)
+        if self.external or (name != 'capture' and name not in OPERATION_PERMISSION):
+            return False
+        categories = ('capture',) if name == 'capture' else operation_permissions(name)
+        return all(self.replay_permissions.get(category, False) for category in categories)
 
     def _checkpoint_policy(self, index):
         policy = dict(self.policy)
@@ -392,8 +418,7 @@ class Automation(QtCore.QObject):
         self._log.truncate(self._index)
         self.aliases = references(self.baseline)
         for i, result in enumerate(self.results):
-            if result['created']:
-                self.aliases[self.items[i]['as']] = result['created'][0]
+            bind_outputs(self.aliases, self.items[i].get('as'), result)
         self.frame = 0
         self.capture.changes = None
         self.latest_capture = None
@@ -424,8 +449,7 @@ class Automation(QtCore.QObject):
                     return [self._error(index, 'invalid_operation', str(exc))]
                 if alias:
                     aliases[alias] = alias
-                category = OPERATION_PERMISSION.get(name)
-                if category is None or not self.permitted(category):
+                if name not in OPERATION_PERMISSION or not all(self.permitted(p) for p in operation_permissions(name)):
                     return [self._error(index, 'permission_denied',
                                         'Operation %s is not permitted.' % (name or 'unknown'))]
         try:
@@ -640,7 +664,7 @@ class Automation(QtCore.QObject):
             elif self.replay_units is not None and index in self.policy['checkpoints'] and \
                     not self._replay_permitted('capture'):
                 result = dict(status='error', code='permission_denied', message='Replay capture is not permitted.')
-            elif not self.permitted(OPERATION_PERMISSION.get(name)) or (
+            elif name not in OPERATION_PERMISSION or not all(self.permitted(p) for p in operation_permissions(name)) or (
                     self.replay_units is not None and not self._replay_permitted(name)):
                 # Permissions can be revoked while an animated batch is queued:
                 # recheck before any preview or mutation, not only at execute().
@@ -671,10 +695,13 @@ class Automation(QtCore.QObject):
             if result['bounds'] is not None:
                 self.capture.include(result['bounds'])
             result.update(index=index, revision=self.revision)
-            if alias:
-                self.aliases[alias] = result['created'][0]
+            bind_outputs(self.aliases, alias, result)
             if result['deleted']:
                 self.editor.selected = [s for s in self.editor.selected if shape_id(s) not in result['deleted']]
+            if not self.adapter and 'selected' in result:
+                selected = set(result['selected'])
+                self.editor.selected = [shape for tool in self.storage.apertures.values()
+                                        for shape in tool['geometry'] if shape_id(shape) in selected]
             checkpoint = index in self.policy.get('checkpoints', ()) or (
                 index == len(self.items) - 1 and self.policy.get('batch_end'))
             # Record can be selected after execution. Keep drift sticky even if preferences are restored.

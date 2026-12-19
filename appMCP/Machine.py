@@ -1,0 +1,212 @@
+"""Locally approved, typed operations of the configured native sender.
+
+No transport, raw command, console or macro API is exposed here. Native handlers
+retain responsibility for controller checks and asynchronous operation ownership.
+"""
+
+from copy import deepcopy
+from math import isfinite
+import time
+
+
+TOOLS = {}
+PERMISSIONS = {}
+_DIRECTIONS = ('xplus', 'xminus', 'yplus', 'yminus', 'zplus', 'zminus')
+
+
+def _tool(action, description, **fields):
+    name = 'flatcam_machine_' + action
+    TOOLS[name] = dict(
+        name=name, description=description,
+        inputSchema=dict(type='object', properties=fields, required=list(fields), additionalProperties=False))
+    PERMISSIONS[name] = 'machine'
+
+
+_tool('connect', 'Request the locally configured sender connection after local approval. No endpoint overrides.')
+_tool('disconnect', 'Disconnect the idle native sender after local approval.')
+_tool('start', 'Start the explicitly named, locally selected CNC job after profile checking and local approval. '
+      'Native sender checks and dialogs still apply. Auto-probing is not exposed.',
+      job=dict(type='string', minLength=1))
+_tool('hold', 'Request immediate native feed hold without an approval dialog. Not a physical emergency stop.')
+_tool('stop', 'Request immediate native Stop without an approval dialog. Not a physical emergency stop.')
+_tool('resume', 'Resume through the native sender safety checks after local approval.')
+_tool('jog', 'Request one incremental XYZ jog, at most 10 mm, at the locally configured feed after local approval.',
+      direction=dict(type='string', enum=list(_DIRECTIONS)),
+      step_mm=dict(type='number', exclusiveMinimum=0, maximum=10))
+_tool('spindle', 'Switch spindle on at the locally configured RPM, or off, after local approval.',
+      enabled=dict(type='boolean'))
+
+
+def _error(code, message):
+    return dict(status='error', code=code, message=message)
+
+
+def _number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _checked_job(job, text):
+    from appObjects.CNCJobObject import _profile_gate
+
+    gate = _profile_gate(job, text)
+    if not gate.ok or gate.ask_source or gate.result is None:
+        raise ValueError(gate.error or gate.source_note or 'A checked machine profile is required for Start.')
+    return deepcopy(gate)
+
+
+def _permission(client):
+    client.require('inspect')
+    client.require('machine')
+    app = client.app
+    if (app.automation is not client.runner or client.runner.session is not None
+            or client.session is not None or app.call_source != 'app'
+            or (client.workflow is not None and getattr(client.workflow, 'state', 'running') == 'running')):
+        raise PermissionError('Machine actions are unavailable in workflows, transactions or editors.')
+
+
+def _connection(sender):
+    ui = sender.ui
+    # Read the same locally configured fields as on_grbl_connect; never write them.
+    return dict(controller=ui.controller_combo.currentData(), transport=ui.connection_combo.currentData(),
+                port=ui.com_list_combo.currentText(), baud=ui.baudrates_list_combo.currentText(),
+                host=ui.network_host_entry.get_value(), network_port=ui.network_port_entry.get_value())
+
+
+def _eligible(sender, action, args):
+    rule = 'connect' if action == 'disconnect' else action
+    if action == 'spindle':
+        rule = 'spindle' if args['enabled'] else 'spindle_off'
+    reason = sender.action_allowed(rule)
+    if reason is not None:
+        raise ValueError(str(reason))
+    cache = vars(sender)
+    if action in ('connect', 'disconnect'):
+        if (cache.get('_grbl_op') is not None or cache.get('_grbl_close_pending')
+                or (cache.get('_grbl_connect_attempt') is not None and not cache.get('_grbl_connected'))
+                or cache.get('_continuous_jog') is not None
+                or cache.get('_connect_dialog_open')
+                or (cache.get('_reconnect_timer') is not None and cache['_reconnect_timer'].isActive())):
+            raise ValueError('Wait for the sender connection or operation to finish.')
+        connected = sender.grbl_ser_port is not None
+        if connected != (action == 'disconnect'):
+            raise ValueError('Connection state does not match the requested action.')
+    if action not in ('connect', 'disconnect', 'hold', 'stop'):
+        stamp = cache.get('_controller_state_time')
+        if (not cache.get('_grbl_connected') or not _number(stamp)
+                or not 0 <= time.monotonic() - stamp <= 3):
+            raise ValueError('A fresh connected controller state is required.')
+    if action == 'jog':
+        if sender.units not in ('MM', 'IN') or sender.app.app_units != sender.units:
+            raise ValueError('Sender and application units must agree.')
+        feed = sender.ui.jog_fr_entry.get_value()
+        if not _number(feed) or feed <= 0:
+            raise ValueError('Configure a positive finite jog feed locally.')
+    if action == 'spindle' and args['enabled']:
+        rpm = sender.ui.spindle_rpm_entry.get_value()
+        if type(rpm) is not int or rpm <= 0:
+            raise ValueError('Configure a positive integer spindle RPM locally.')
+
+
+def _snapshot(client, sender, action, args):
+    cache = vars(sender)
+    # Keep identities separately: deepcopy must not replace ports, operations or jobs.
+    identities = (sender, sender.grbl_ser_port, cache.get('_grbl_op'), cache.get('_tool_pause'),
+                  cache.get('_grbl_connect_attempt'))
+    values = dict(connection=_connection(sender), situation=sender._machine_situation(),
+                  state=cache.get('_controller_state'), substate=cache.get('_hold_substate'),
+                  seq=cache.get('_start_seq'), safety=cache.get('_grbl_safety_generation'),
+                  connected=cache.get('_grbl_connected'), units=sender.units,
+                  job_name=cache.get('job_target_name'), spindle=cache.get('_spindle_on'))
+    port = sender.grbl_ser_port
+    values['connected_target'] = getattr(port, 'port', None)
+    if action == 'jog':
+        values['feed'] = sender.ui.jog_fr_entry.get_value()
+        scale = 25.4 if sender.units == 'IN' else 1
+        values['decimals'] = client.app.decimals
+        values['step'] = float('%.*f' % (client.app.decimals, args['step_mm'] / scale))
+        if not 0 < values['step'] * scale <= 10:
+            raise ValueError('The rounded native jog must be positive and no more than 10 mm.')
+    if action == 'spindle':
+        values['rpm'] = sender.ui.spindle_rpm_entry.get_value()
+    if action == 'start':
+        job = client.app.collection.get_by_name(args['job'])
+        if (job is None or job.kind != 'cncjob' or job.obj_options['name'] != args['job']
+                or sender._target() is not job):
+            raise ValueError('The named CNC job must be selected locally in the sender.')
+        inputs = sender._start_inputs(None)
+        if inputs is None or inputs.target is not job or not inputs.source.strip():
+            raise ValueError('No supported native sender job is ready.')
+        if inputs.autolevel:
+            raise ValueError('Auto-probing is not a machine Start action. Prepare the job locally first.')
+        values['inputs'] = {key: value for key, value in vars(inputs).items() if key not in ('target', 'op')}
+        values['check'] = _checked_job(job, inputs.source)
+        identities += (job,)
+    return identities, deepcopy(values)
+
+
+def dispatch(client, name, args):
+    try:
+        schema = TOOLS.get(name, {}).get('inputSchema')
+        if (schema is None or not isinstance(args, dict)
+                or set(args) != set(schema['required'])):
+            return _error('invalid_arguments', 'Unknown tool, missing or unexpected arguments.')
+        args = deepcopy(args)  # approval binds values even if a nested event loop mutates the caller's dict
+        action = name[len('flatcam_machine_'):]
+        if action == 'start' and (not isinstance(args['job'], str) or not args['job']):
+            return _error('invalid_arguments', 'Supply one exact CNC job name.')
+        if action == 'jog' and (args['direction'] not in _DIRECTIONS or not _number(args['step_mm'])
+                                or not 0 < args['step_mm'] <= 10):
+            return _error('invalid_arguments', 'Supply an XYZ direction and a positive step of at most 10 mm.')
+        if action == 'spindle' and type(args['enabled']) is not bool:
+            return _error('invalid_arguments', 'enabled must be a boolean.')
+        _permission(client)
+        sender = client.app.grbl_sender_tool
+        if sender is None:
+            return _error('sender_unavailable', 'The native sender is not available.')
+        _eligible(sender, action, args)
+        if action not in ('hold', 'stop'):
+            before = _snapshot(client, sender, action, args)
+            details = before[1]
+            prompt = ('Machine action: %s\nValues: %r\nConfigured target: %r\n'
+                      'Connected endpoint: %r; connection session: %s\nState: %s / %s\nJob: %s\n' % (
+                          action, args, details['connection'], details['connected_target'], details['seq'],
+                          details['situation'], details['state'],
+                          args.get('job', details['job_name'])))
+            if action == 'jog':
+                prompt += 'Native increment: %g %s; feed: %g %s/min\n' % (
+                    details['step'], details['units'], details['feed'], details['units'])
+            if action == 'spindle':
+                prompt += 'Configured RPM: %s\n' % details['rpm']
+            prompt += 'Approve this action only? Native safety checks still apply.'
+            if not client.app.automation_tool._confirm_dialog(prompt.replace('<', r'\x3c')):
+                return _error('cancelled', 'Machine action declined.')
+            _permission(client)
+            if client.app.grbl_sender_tool is not sender:
+                return _error('stale_approval', 'The sender changed during approval.')
+            _eligible(sender, action, args)
+            after = _snapshot(client, sender, action, args)
+            if (len(before[0]) != len(after[0]) or any(a is not b for a, b in zip(before[0], after[0]))
+                    or before[1] != after[1]):
+                return _error('stale_approval', 'Machine target, state, job or settings changed. Request again.')
+        # Never toggle Start/Hold; call the specific native handler requested.
+        if action in ('connect', 'disconnect'):
+            result = sender.on_grbl_connect()
+        elif action == 'start':
+            result = sender.on_start()
+        elif action == 'hold':
+            result = sender._on_hold_button()
+        elif action == 'stop':
+            result = sender.on_stream_stop()
+        elif action == 'resume':
+            result = sender._on_resume_button()
+        elif action == 'jog':
+            result = sender.on_grbl_jog(direction=args['direction'], step=before[1]['step'])
+        else:
+            result = sender.on_spindle_button(args['enabled'])
+        if result is False:
+            return _error('sender_rejected', 'The native sender rejected the action.')
+        return dict(status='ok', action=action, requested=True, completed=False)
+    except PermissionError as exc:
+        return _error('permission_denied', str(exc))
+    except Exception as exc:
+        return _error('machine_rejected', str(exc))

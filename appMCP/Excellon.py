@@ -20,6 +20,8 @@ def parameters(point):
         'select_features': dict(kind=dict(type='string', enum=['all', 'drill', 'slot'])),
         'duplicate': dict(id=identity, offset=point),
         'array': dict(id=identity, count=dict(type='integer', minimum=2, maximum=1000), offset=point),
+        'circular_array': dict(id=identity, count=dict(type='integer', minimum=2, maximum=1000),
+                               origin=point, angle=dict(type='number', exclusiveMinimum=-360, exclusiveMaximum=360)),
         'delete_tool': dict(diameter=diameter),
         'resize_tool': dict(diameter=diameter, new_diameter=diameter),
     }

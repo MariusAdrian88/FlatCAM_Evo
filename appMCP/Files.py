@@ -1,6 +1,9 @@
 """Confirmed, synchronous project file operations. Never use the generic file opener."""
 
 import os
+from copy import deepcopy
+from datetime import datetime
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,12 +14,14 @@ TOOLS = {}
 PERMISSIONS = {}
 TEXT = dict(type='string', minLength=1)
 LIMIT = 100
+IMAGES = {'png': 'PNG', 'jpeg': 'JPEG', 'bmp': 'BMP'}
 FORMATS = {
     'gerber': 'gbr ger gerber grb gtl gbl gto gbo gts gbs gtp gbp gko gm1 gml g1 g2 g3 g4',
     'excellon': 'drl xln exc excellon',
     'gcode': 'gcode nc ngc tap cnc',
     'hpgl2': 'plt hpgl hpgl2',
     'svg': 'svg', 'dxf': 'dxf', 'png': 'png', 'pdf': 'pdf',
+    'jpeg': 'jpg jpeg', 'bmp': 'bmp',
 }
 EXTENSIONS = {'.' + ext: kind for kind, extensions in FORMATS.items() for ext in extensions.split()}
 
@@ -35,7 +40,14 @@ SOURCE = _schema(['path'], path=TEXT, outname=TEXT)
 OUTPUT = _schema(['path', 'name'], path=TEXT, name=TEXT)
 _tool('file_identify', 'read_file', 'Identify a supported input by extension (not validation).',
       _schema(['path'], path=TEXT))
-_tool('file_import', 'read_file', 'Import Gerber, Excellon, SVG, DXF, HPGL2 or G-code as data.', SOURCE)
+_tool('file_import', 'read_file', 'Import Gerber, Excellon, SVG, DXF, HPGL2, G-code, vector PDF or '
+      'PNG/JPEG/BMP as 96 DPI dark geometry.', SOURCE)
+_tool('file_import_photocarve', 'read_file', 'Generate Photo Carve geometry from PNG/JPEG/BMP using preferences.',
+      SOURCE)
+_tool('file_import_pcbwizard', 'read_file', 'Import PcbWizard Excellon with its INF tool table (LZ).',
+      _schema(['path', 'inf_path'], path=TEXT, inf_path=TEXT, outname=TEXT))
+_tool('file_export_film', 'save_file', 'Export black film at object bounds to new SVG, PNG or PDF.',
+      _schema(['path', 'name'], path=TEXT, name=TEXT, negative=dict(type='boolean')))
 _tool('file_import_board', 'read_file', 'Import a native PCB file. Optional layer names, IDs or drill groups.',
       _schema(['path'], path=TEXT, outname=TEXT, layers=dict(type='array', minItems=1, items=TEXT)))
 _tool('file_import_folder', 'read_file', 'Import supported files including boards, non-recursively.',
@@ -80,11 +92,97 @@ def _format(io, path):
     return None
 
 
-def _import(app, path, kind, item):
+def _pdf(app, path, name):
+    from appParsers.ParsePDF import PdfParser
+    from appParsers.PdfStreamParser import get_pdf_parser
+    from camlib import app_option
+
+    streams = get_pdf_parser(app.defaults).extract_page_streams(str(path))
+    parser = PdfParser(units=app.app_units, resolution=app_option(app, 'gerber_circle_steps'),
+                       abort=lambda: app.abort_flag, options=app.options)
+    pages = [parser.parse_pdf(pdf_content=stream) for stream in streams]
+    for number, layers in enumerate(pages, 1):
+        suffix = '_p%d' % number if len(pages) > 1 else ''
+        for layer, apertures in layers.items():
+            if apertures:
+                render = (app.pdf_tool.layer_rendering_as_excellon if layer == 0 else
+                          app.pdf_tool.layer_rendering_as_gerber)
+                before = app.collection.get_list()
+                render(str(path), apertures, layer, suffix)
+                if name:
+                    for obj in app.collection.get_list():
+                        if obj not in before:
+                            app.collection.rename_object(obj, '%s_%s%s' % (name, layer, suffix))
+
+
+def _pcbwizard(app, path, info, name):
+    from appPlugins.ToolPcbWizard.PcbWizardGen import merge_excellon, parse_inf
+
+    tools, formats = parse_inf(info.read_text().splitlines())
+    if not tools or len(formats) != 1:
+        return 'fail'
+    lines = path.read_text().splitlines(keepends=True)
+    if not any(line.strip() == 'M48' for line in lines):
+        return 'fail'
+    source = merge_excellon(lines, tools, *formats[0], 'LZ', app.version, app.version_date,
+                            datetime.now().strftime('%A, %d %B %Y at %H:%M'))
+
+    def initialize(obj, app_obj):
+        if obj.parse_file(file_obj=StringIO(source)) == 'fail' or obj.create_geometry() == 'fail':
+            return 'fail'
+        if not any(tool['solid_geometry'] for tool in obj.tools.values()):
+            return 'fail'
+        obj.source_file = source
+
+    return app.app_obj.new_object('excellon', name, initialize)
+
+
+def _image(app, path, kind, outname, carve):
+    from PIL import Image, ImageOps
+
+    with Image.open(path, formats=[IMAGES[kind]]) as source:
+        image = ImageOps.exif_transpose(source)
+    if not carve:
+        import numpy as np
+        from appPlugins.ToolImage.ImageGen import raster_geometries
+
+        rgba = image.convert('RGBA')
+        background = Image.new('RGBA', image.size, 'white')
+        gray = np.asarray(Image.alpha_composite(background, rgba).convert('L'))
+        factor = (25.4 if app.app_units.lower() == 'mm' else 1) / 96
+        geometry = raster_geometries(gray, gray <= 250, factor)
+        return app.image_tool.import_image(str(path), outname=outname, prepared_geometry=geometry, silent=True)
+
+    from appPlugins.ToolPhotoCarve.PhotoCarveGen import capture_machine, run_job
+    from appPlugins.ToolPhotoCarve.PhotoCarveModel import JobParams
+    from appPlugins.ToolPhotoCarve.PhotoCarveObject import build_geometry, embed_source
+
+    params = JobParams.from_options(app.options, image.size, *capture_machine(app))
+    result = run_job(image, params)
+    defaults = deepcopy({k: v for k, v in app.options.items() if k.startswith('tools_mill_')})
+    built = build_geometry(result, params, defaults, embed_source(image, str(path), params))
+
+    def initialize(obj, app_obj):
+        obj.tools = built['tools']
+        obj.obj_options['photocarve'] = built['photocarve']
+
+    return app.app_obj.new_object('geometry', outname or path.stem + '_photocarve', initialize)
+
+
+def _import(app, path, kind, item, action):
     io = app.f_handlers
     before = app.collection.get_list()
     outname = item.get('outname')
-    if kind == 'board':
+    if action == 'file_import_pcbwizard':
+        info = _path(item['inf_path'])
+        if info.resolve(strict=True) != info or not info.is_file():
+            raise ValueError('Expected a regular INF file.')
+        result = _pcbwizard(app, path, info, outname or path.name)
+    elif kind in IMAGES:
+        result = _image(app, path, kind, outname, action == 'file_import_photocarve')
+    elif kind == 'pdf':
+        result = _pdf(app, path, outname)
+    elif kind == 'board':
         result = io.import_board(str(path), layers=item.get('layers'), outname=outname)
     elif kind in ('svg', 'dxf'):
         method = io.import_svg if kind == 'svg' else io.import_dxf
@@ -99,16 +197,29 @@ def _import(app, path, kind, item):
     return dict(objects=created)
 
 
-def _export(app, path, kind, obj):
+def _export(app, path, kind, obj, film):
     io = app.f_handlers
     name = obj.obj_options['name']
-    if obj.kind not in ('gerber', 'excellon', 'geometry') or (
+    if obj.kind == 'cncjob':
+        if film is not None or kind not in ('dxf', 'svg'):
+            raise ValueError('CNC job artwork can be exported as DXF or SVG.')
+    elif obj.kind not in ('gerber', 'excellon', 'geometry') or (
             kind in ('gerber', 'excellon') and obj.kind != kind):
         raise ValueError('Incompatible object and output format.')
     # Publish only a complete file, atomically refusing even a racing destination.
     with TemporaryDirectory(dir=path.parent) as folder:
         temp = Path(folder) / path.name
-        if kind in ('png', 'pdf'):
+        if film is not None:
+            from appPlugins.ToolFilm import FilmGen
+
+            geometry = app.film_tool.get_film_geometry(obj)
+            artifact = FilmGen.generate_film(dict(
+                geometry=geometry, box=geometry, transform={}, units=obj.units, name=name, format=kind,
+                page_size=None, dpi=app.options.get('tools_film_png_dpi', 300), margin=0, color='#000000',
+                stroke=app.options.get('tools_film_scale_stroke', 0), negative=film, rounded=False, convex=False))
+            data = artifact['data']
+            temp.write_bytes(data.encode('utf-8') if kind == 'svg' else data)
+        elif kind in ('png', 'pdf'):
             from appPlugins.ToolFilm import FilmGen
 
             svg, dpi = io.make_image_document(obj, app.options.get('tools_film_png_dpi', 300))
@@ -131,6 +242,7 @@ def _export(app, path, kind, obj):
 
 def dispatch(client, name, args):
     app = client.app
+    context = app.projects.active
     writing = name.startswith('file_export')
     folder = name == 'file_import_folder'
     identify = name == 'file_identify'
@@ -141,8 +253,8 @@ def dispatch(client, name, args):
         client.require(PERMISSIONS[name])
         if not writing and not identify:
             client.require('create')
-        if app.call_source != 'app' or client.runner.session:
-            raise ValueError('Expected an idle project.')
+        if app.projects.active is not context or app.call_source != 'app' or client.runner.session:
+            raise ValueError('Expected the same idle project.')
 
     def approve(message):
         selected = app.collection.get_selected()
@@ -162,7 +274,7 @@ def dispatch(client, name, args):
                 raise ValueError('Indirect folder paths are not supported.')
             items = []
             for path in sorted(root.iterdir()):
-                if _format(app.f_handlers, path) not in (None, 'png', 'pdf') and path.is_file():
+                if _format(app.f_handlers, path) and path.is_file():
                     items.append(dict(path=str(path)))
         if not 1 <= len(items) <= LIMIT:
             raise ValueError('Expected 1 to %d supported files.' % LIMIT)
@@ -172,6 +284,8 @@ def dispatch(client, name, args):
             path = _path(item['path'])
             kind = _format(app.f_handlers, path)
             if writing:
+                if name == 'file_export_film' and kind not in ('svg', 'png', 'pdf'):
+                    raise ValueError('Unsupported film format.')
                 if kind not in ('gerber', 'excellon', 'svg', 'dxf', 'png', 'pdf'):
                     raise ValueError('Unsupported export format.')
                 obj = app.collection.get_by_name(item['name'])
@@ -179,8 +293,14 @@ def dispatch(client, name, args):
                     raise ValueError('Unknown object.')
                 lines.append('%r → %s' % (item['name'], path))
             else:
-                if kind in (None, 'png', 'pdf') or (name == 'file_import_board' and kind != 'board'):
+                if not kind or (name == 'file_import_board' and kind != 'board') or (
+                        name == 'file_import_photocarve' and kind not in IMAGES):
                     raise ValueError('Unsupported input format.')
+                if name == 'file_import_pcbwizard':
+                    info = _path(item['inf_path'])
+                    if kind != 'excellon' or info.suffix.lower() != '.inf':
+                        raise ValueError('Expected Excellon and INF files.')
+                    lines.append(str(info))
                 obj = None
                 lines.append(str(path))
             requests.append((item, path, kind, obj))
@@ -193,14 +313,15 @@ def dispatch(client, name, args):
             if writing:
                 if os.path.lexists(path) or app.collection.get_by_name(item['name']) is not obj:
                     raise ValueError('Destination exists or export target changed.')
-                details = _export(app, path, kind, obj)
+                film = item.get('negative', False) if name == 'file_export_film' else None
+                details = _export(app, path, kind, obj, film)
             else:
                 if not path.is_file():
                     raise ValueError('Expected a regular file.')
                 if identify:
                     return dict(status='ok', path=str(path), format=kind)
                 try:
-                    details = _import(app, path, kind, item)
+                    details = _import(app, path, kind, item, name)
                 except Exception as exc:
                     # Parser diagnostics may include arbitrary text from a malformed input.
                     raise ValueError('Could not import %s.' % path.name) from exc

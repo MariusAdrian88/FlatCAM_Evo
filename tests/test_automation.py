@@ -583,7 +583,7 @@ def test_external_permissions_and_confirmation(subtests, tmp_path):
         assert runner.permissions == {'inspect': False, 'capture': False, 'create': False,
                                        'modify': False, 'remove_shape': False,
                                        'delete_object': False, 'save_file': False, 'read_file': False,
-                                       'manage_project': False, 'settings': False}
+                                       'manage_project': False, 'settings': False, 'machine': False}
     runner.external = True
     runner.mode = 'instant'
     session = runner.begin('top')
@@ -813,6 +813,9 @@ def check_mcp_requests(subtests):
     assert 'add_pad' in opened['operations'] and 'delete_shape' not in opened['operations']
     session = opened['session']
     scope = dict(session=session, target='top', units='in', expected_revision=0)
+    with subtests.test('parameterless aperture cleanup still checks deletion permission'):
+        denied = client.call('gerber_delete_unused_apertures', scope)
+        assert denied['code'] == 'permission_denied' and runner.revision == 0
     area = dict(scope, bounds=[0, 0, 1, 1], resolution=[64, 64])
     with subtests.test('external inches crop native millimetres'):
         frame = client.call('canvas_capture_area', area)
@@ -1243,8 +1246,8 @@ def test_project_object_operations(real_app, monkeypatch):
     assert 'flatcam_transform_objects' in client.call('automation_search', dict(query='transform'))['tools']
     assert 'flatcam_transform_objects' not in client.tools
 
-    def execute(name, **args):
-        return client.call('automation_execute', dict(name='flatcam_' + name, arguments=args))
+    def execute(tool, **args):
+        return client.call('automation_execute', dict(name='flatcam_' + tool, arguments=args))
 
     def workflow(action, **args):
         return client.call('automation_execute', dict(name='workflow_' + action, arguments=args))
@@ -1256,10 +1259,29 @@ def test_project_object_operations(real_app, monkeypatch):
     assert categories['categories']['cam'] > 0
     assert 'flatcam_isolate' in client.call('automation_search', dict(query='*', category='cam'))['tools']
     assert 'file_import' not in client.call('automation_search', dict(query='*', category='files'))['tools']
+    assert 'flatcam_machine_stop' not in client.call('automation_search', dict(query='*'))['tools']
+    with pytest.raises(PermissionError):
+        execute('machine_stop')
+    with monkeypatch.context() as granted:
+        granted.setitem(runner.permissions, 'machine', True)
+        assert 'flatcam_machine_stop' in client.call('automation_search', dict(query='*'))['tools']
+        with pytest.raises(ValueError):
+            workflow('validate', steps=[dict(name='flatcam_machine_stop')])
+    with pytest.raises(ValueError):
+        workflow('validate', steps=[dict(name='flatcam_edit_gcode_copy',
+                                         arguments=dict(names=['job'], outname='review', snippet='prepend'))])
     steps = [dict(name='flatcam_select_objects', arguments=dict(action='clear')),
              dict(name='flatcam_select_objects', arguments=dict(action='replace', names=names))]
     with pytest.raises(ValueError):
         workflow('execute', steps=[steps[0], dict(name='flatcam_object_bounds', arguments=dict(units='bad'))])
+    with monkeypatch.context() as grants:
+        grants.setitem(runner.permissions, 'settings', True)
+        with pytest.raises(ValueError):
+            workflow('validate', steps=[dict(name='flatcam_grid_settings', arguments=dict(x=1))])
+    for fields in (dict(names=names, properties={}), dict(names=names, properties=dict(color='blue')),
+                   dict(names=names * 2, properties=dict(visible=False))):
+        with pytest.raises(ValueError):
+            workflow('execute', steps=[steps[0], dict(name='flatcam_set_object_properties', arguments=fields)])
     assert len(app.collection.get_selected()) == 2
     assert workflow('validate', steps=steps)['count'] == 2
     assert workflow('execute', steps=steps, pause_after=1)['state'] == 'paused'
@@ -1307,9 +1329,38 @@ def test_project_object_operations(real_app, monkeypatch):
     execute('transform_undo')
     monkeypatch.setattr(runner, 'follow', False)
     with pytest.raises(PermissionError):
+        execute('view', action='zoom_in')
+    with pytest.raises(PermissionError):
         execute('zoom_objects', selected=True)
     monkeypatch.setattr(runner, 'follow', True)
     assert execute('zoom_objects', selected=True)['bounds'] == pytest.approx([0, 0, 12, 2])
+    from types import SimpleNamespace
+    from vispy.scene.cameras import PanZoomCamera
+    camera = PanZoomCamera(rect=(0, 0, 10, 10))
+    with monkeypatch.context() as view:
+        view.setattr(app, 'plotcanvas', SimpleNamespace(view=SimpleNamespace(camera=camera)))
+        execute('view', action='locate', name=names[0], anchor='upper_right')
+        assert tuple(camera.rect.center) == pytest.approx((2, 2))
+        execute('view', action='jump', point=[1, 0], units='in')
+        assert tuple(camera.rect.center) == pytest.approx((25.4, 0))
+    original = app.grid_status()
+    runner.permissions['settings'] = True
+    assert execute('grid_snap', enabled=not original)['enabled'] != original
+    assert execute('grid_snap', enabled=original)['enabled'] == original
+    grid = execute('grid_settings')
+    try:
+        execute('grid_settings', units='in', x=0.1, y=0.05, magnet=0.01, linked=False)
+        assert not app.ui.grid_gap_link_cb.isChecked()
+        assert app.geo_editor.editor_options['global_gridx'] == pytest.approx(2.54)
+        assert app.geo_editor.editor_options['global_gridy'] == pytest.approx(1.27)
+        assert app.geo_editor.editor_options['global_snap_max'] == pytest.approx(0.254)
+        linked = execute('grid_settings', units='mm', x=2, y=1, magnet=0.1, linked=True)
+        assert linked['settings']['y'] == app.geo_editor.editor_options['global_gridx'] == 2
+    finally:
+        execute('grid_settings', **grid['settings'])
+    execute('select_objects', action='invert')
+    assert all(o.obj_options['name'] not in names for o in app.collection.get_selected())
+    execute('select_objects', action='invert')
     original = [app.collection.get_by_name(n).obj_options['plot'] for n in names]
     assert execute('visibility', names=names[:1], action='isolate')['status'] == 'ok'
     assert [app.collection.get_by_name(n).obj_options['plot'] for n in names] == [True, False]
@@ -1415,6 +1466,26 @@ def test_project_selection_and_sequential_edits(real_app, monkeypatch):
     result = finish(client.call('flatcam_edit_objects', dict(request, names=names[1:])))
     assert result['status'] == 'ok' and result['completed'] == names[1:]
     assert all(app.collection.get_by_name(n).solid_geometry for n in names)
+    arc = dict(op='add_arc', params=dict(center=[4, 4], radius=2, start_angle=0, end_angle=90, direction='ccw'))
+    result = finish(client.call('flatcam_edit_objects', dict(units='mm', names=names[:1], operations=[arc])))
+    assert result['status'] == 'ok', result
+    with monkeypatch.context() as grants:
+        grants.setitem(runner.permissions, 'modify', True)
+        grants.setitem(runner.permissions, 'remove_shape', False)
+        assert 'geometry_union' not in client.catalog('geometry')
+        assert 'gerber_join_shapes' not in client.catalog('gerber')
+        grants.setitem(runner.permissions, 'remove_shape', True)
+        assert 'geometry_union' in client.catalog('geometry')
+        assert 'gerber_join_shapes' in client.catalog('gerber')
+    opened = finish(client.call('automation_begin', dict(target=names[1])))
+    scope = dict(session=opened['session'], target=names[1], expected_revision=0, units='in')
+    result = finish(client.call('automation_import_shapes', dict(scope, source=names[0])))
+    assert result['status'] == 'ok' and len(result['results']) == 2, result
+    bounds = client.call('geometry_get_shapes', dict(scope, expected_revision=result['revision'], units='mm'))
+    assert len(bounds['shapes']) == 3
+    assert max(row['bounds'][2] for row in bounds['shapes']) == pytest.approx(6)
+    finish(client.call('geometry_cancel_edit', dict(scope, expected_revision=result['revision'])))
+    assert select('replace', names) == names
 
     layers = ['batch_top', 'batch_bottom', 'batch_mask']
     for layer in layers:
@@ -1845,12 +1916,21 @@ def test_excellon_slot_undo(real_app, tmp_path, monkeypatch):
     runner.permissions['create'] = True
     assert 'excellon_add_slot' in client.tools
     scope = dict(session=session, target='holes', units='mm')
+    with monkeypatch.context() as granted:
+        granted.setitem(runner.permissions, 'settings', True)
+        grid = app.grid_status()
+        for enabled in (not grid, grid):
+            snap = client.call('automation_set_snap', dict(scope, expected_revision=0, mode='grid', enabled=enabled))
+            assert snap['enabled'] == enabled and app.grid_status() == enabled
     for index, item in enumerate(request['operations']):
         response = client.call('excellon_' + item['op'], dict(scope, expected_revision=index, params=item['params']))
         assert response['status'] == 'ok'
     assert runner.capture.capture_object('holes')['png']
     records = client.call('excellon_get_shapes', dict(scope, expected_revision=3))['shapes']
     assert [row['diameter'] for row in records] == [1.25, 1.25]
+    diagnostics = client.call('excellon_diagnostics', dict(scope, expected_revision=3))
+    assert diagnostics['drills'] == diagnostics['slots'] == 1
+    assert not diagnostics['issues']['invalid']
     recording = runner.record(session)
     client.call('automation_commit', dict(scope, expected_revision=3))
     client.call('automation_undo', dict(scope, expected_revision=3))

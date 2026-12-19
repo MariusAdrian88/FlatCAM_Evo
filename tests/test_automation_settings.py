@@ -52,3 +52,178 @@ def test_read_only_catalogs(client, tmp_path):
     assert 'secret' not in json.dumps(result)
     assert Settings.dispatch(client, 'flatcam_get_tool', dict(id='1'))['tool']['diameter'] == 0.5
     assert json.loads(database.read_text()) == records
+
+
+def test_approved_settings_inventory(client, tmp_path, monkeypatch):
+    from appMCP import Projects
+    from appGUI import machine_profile_ui
+
+    granted = {'inspect', 'settings', 'read_file', 'save_file'}
+    def require(permission):
+        if permission not in granted:
+            raise PermissionError(permission)
+
+    client.require = require
+    client.app.projects = SimpleNamespace(active=object())
+    client.app.grbl_sender_tool = SimpleNamespace(machine_connected=lambda: False)
+    client.app.version = '1.15'
+    client.app.data_path = str(tmp_path)
+    client.app.defaults = {}
+    client.app.recent = ['file']
+    client.app.recent_projects = ['project']
+    client.app.flush_recent_items = lambda: None
+    approved = []
+
+    def confirm(client, context, permissions, text, action):
+        approved.append((permissions, action))
+        return 'pending'
+
+    monkeypatch.setattr(Projects, '_confirm', confirm)
+    monkeypatch.setattr(machine_profile_ui, 'on_selector_changed',
+                        lambda app, name: app.options.update(global_machine_profile=name))
+    monkeypatch.setattr(machine_profile_ui, 'refresh_profile_selector', lambda app: None)
+    save_profile(MachineProfile(name='Bench', bed_x=120), str(tmp_path))
+    assert Settings.dispatch(client, 'flatcam_select_machine_profile', {'name': 'Bench'}) == 'pending'
+    assert 'global_machine_profile' not in client.app.options
+    approved.pop()[1]()
+    assert client.app.options['global_machine_profile'] == 'Bench'
+    with pytest.raises(ValueError):
+        Settings.dispatch(client, 'flatcam_select_machine_profile', {'name': '../Bench'})
+    Settings.dispatch(client, 'flatcam_select_machine_profile', {'name': 'Bench'})
+    client.app.grbl_sender_tool.machine_connected = lambda: True
+    with pytest.raises(ValueError):
+        approved.pop()[1]()
+    client.app.grbl_sender_tool.machine_connected = lambda: False
+    assert Settings.dispatch(client, 'flatcam_application_version', {})['version'] == '1.15'
+    assert 'global_token' not in json.dumps(Settings.dispatch(client, 'flatcam_discover_options', {}))
+    assert Settings.dispatch(client, 'flatcam_application_paths', {})['paths']['data'] == str(tmp_path)
+    path = tmp_path / 'preferences.json'
+    Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})
+    permissions, action = approved.pop()
+    assert 'save_file' in permissions and not path.exists()
+    action()
+    assert 'secret' not in path.read_text()
+    with pytest.raises(ValueError):
+        Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})
+    path.write_text(json.dumps({'tools_iso_passes': 8}))
+    granted.remove('read_file')
+    with pytest.raises(PermissionError):
+        Settings.dispatch(client, 'flatcam_import_preferences', {'path': str(path)})
+    granted.add('read_file')
+    Settings.dispatch(client, 'flatcam_import_preferences', {'path': str(path)})
+    permissions, action = approved.pop()
+    assert 'read_file' in permissions
+    action()
+    assert client.settings_overrides['tools_iso_passes'] == 8
+    assert client.app.options['tools_iso_passes'] == 2
+    Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(tmp_path / 'race.json')})
+    permissions, action = approved.pop()
+    (tmp_path / 'race.json').write_text('keep')
+    with pytest.raises(FileExistsError):
+        action()
+    assert (tmp_path / 'race.json').read_text() == 'keep'
+    Settings.dispatch(client, 'flatcam_import_preferences', {'path': str(path)})
+    permissions, action = approved.pop()
+    path.write_text(json.dumps({'tools_iso_passes': 9}))
+    with pytest.raises(ValueError):
+        action()
+    assert client.settings_overrides['tools_iso_passes'] == 8
+    path.write_text(json.dumps({'global_token': 'bad'}))
+    with pytest.raises(ValueError):
+        Settings.dispatch(client, 'flatcam_import_preferences', {'path': str(path)})
+    Settings.dispatch(client, 'flatcam_clear_recent', {'kind': 'files'})
+    assert client.app.recent == ['file']
+    action = approved.pop()[1]
+    granted.remove('settings')
+    with pytest.raises(PermissionError):
+        action()
+    assert client.app.recent == ['file']
+    granted.add('settings')
+    action()
+    assert client.app.recent == [] and client.app.recent_projects == ['project']
+    Settings.dispatch(client, 'flatcam_clear_recent', {'kind': 'projects'})
+    approved.pop()[1]()
+    assert client.app.recent_projects == []
+    for unsafe in ('relative.json', str(tmp_path / '..' / 'escape.json'), str(tmp_path / 'script.py')):
+        with pytest.raises(ValueError):
+            Settings.dispatch(client, 'flatcam_export_preferences', {'path': unsafe})
+
+
+def test_native_paths_and_preference_persistence(client, tmp_path, monkeypatch):
+    from appMCP import Projects
+
+    granted = {'inspect', 'settings', 'save_file'}
+    pending = []
+    saved = []
+    dirty = [False]
+    cwd = []
+
+    def require(permission):
+        if permission not in granted:
+            raise PermissionError(permission)
+
+    client.require = require
+    client.runner = SimpleNamespace(permissions=dict(settings=True, save_file=True))
+    client.app.projects = SimpleNamespace(active=object())
+    client.app.shell = SimpleNamespace(tcl=SimpleNamespace(call=lambda *args: cwd.append(args)))
+    client.app.options['global_tcl_path'] = ''
+    client.app.preferencesUiManager = SimpleNamespace(
+        has_pending_edits=lambda: dirty[0], save_defaults=lambda: saved.append('defaults'),
+        use_project_settings=lambda: saved.append('project'))
+    monkeypatch.setattr(Projects, '_confirm',
+                        lambda client, context, permissions, text, action: pending.append(action))
+    assert Settings.dispatch(client, 'flatcam_get_path', {})['path'] == ''
+    Settings.dispatch(client, 'flatcam_set_path', {'path': str(tmp_path)})
+    assert not cwd and client.app.options['global_tcl_path'] == ''
+    pending.pop()()
+    assert Settings.dispatch(client, 'flatcam_get_path', {})['path'] == str(tmp_path)
+    assert cwd == [('cd', str(tmp_path))]
+    for path in ('relative', str(tmp_path / 'missing'), str(tmp_path / '..')):
+        with pytest.raises(ValueError):
+            Settings.dispatch(client, 'flatcam_set_path', {'path': path})
+    vanished = tmp_path / 'vanished'
+    vanished.mkdir()
+    Settings.dispatch(client, 'flatcam_set_path', {'path': str(vanished)})
+    vanished.rmdir()
+    with pytest.raises(ValueError):
+        pending.pop()()
+    assert client.app.options['global_tcl_path'] == str(tmp_path)
+    for tool, expected in (('save_sys', 'defaults'), ('save', 'defaults'),
+                           ('use_project_settings_as_preferences', 'project')):
+        Settings.dispatch(client, 'flatcam_' + tool, {})
+        assert saved == []
+        action = pending.pop()
+        granted.remove('save_file')
+        with pytest.raises(PermissionError):
+            action()
+        granted.add('save_file')
+        dirty[0] = True
+        with pytest.raises(ValueError):
+            action()
+        dirty[0] = False
+        action()
+        assert saved.pop() == expected
+        assert client.runner.permissions == dict(settings=True, save_file=True)
+    dirty[0] = True
+    with pytest.raises(ValueError):
+        Settings.dispatch(client, 'flatcam_save_sys', {})
+    assert pending == [] and saved == []
+    dirty[0] = False
+    client.app.preferencesUiManager.save_defaults = lambda: False
+    Settings.dispatch(client, 'flatcam_save', {})
+    with pytest.raises(ValueError):
+        pending.pop()()
+
+
+def test_read_only_aperture_library(client, tmp_path):
+    from appCommon.ToolDatabase import write_database, write_apertures
+
+    path = tmp_path / 'library.sqlite'
+    write_database(str(path), {}, units='MM')
+    write_apertures(str(path), {10: dict(type='C', units='MM', size=0.5, autoload=True)}, expected={})
+    client.app.tools_database_path = lambda: str(path)
+    client.require = lambda permission: None
+    before = path.read_bytes()
+    result = Settings.dispatch(client, 'flatcam_list_aperture_library', {})
+    assert result['apertures'] == [dict(name='10', type='C', units='MM', size=0.5, autoload=True)]
+    assert path.read_bytes() == before

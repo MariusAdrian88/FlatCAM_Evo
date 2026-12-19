@@ -26,6 +26,7 @@ PERMISSION_WIDGETS = (
     ('modify', 'modify_cb'), ('remove_shape', 'remove_shape_cb'),
     ('delete_object', 'delete_object_cb'), ('save_file', 'save_file_cb'),
     ('read_file', 'read_file_cb'), ('manage_project', 'manage_project_cb'), ('settings', 'settings_cb'),
+    ('machine', 'machine_cb'),
 )
 
 DEFAULT_MCP_PORT = 8765

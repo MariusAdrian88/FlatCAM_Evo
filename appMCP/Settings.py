@@ -1,5 +1,7 @@
 """Read local CAM catalogs and scope project-option overrides to one automation client."""
 
+import json
+import os
 from math import isfinite
 
 from appCommon.machine_profile.profile import list_profiles, resolve_profiles_folder
@@ -40,12 +42,35 @@ _tool('get_preference', 'Read one safe CAM option.', ('key',), key=dict(type='st
 _tool('override_preference', 'Override isolation passes (integer 1–100) or overlap (0–99.99 percent) for this '
       'automation session only.', ('key', 'value'), 'settings', key=KEY, value=dict(type='number'))
 _tool('reset_preferences', 'Remove one session override or all if key is omitted.', permission='settings', key=KEY)
+_tool('select_machine_profile', 'Select an exact saved profile while disconnected, after local approval.',
+      ('name',), 'settings', name=TEXT)
+_tool('application_version', 'Read the running application version.')
+_tool('application_paths', 'Discover the application data and saved machine profile folders only.')
+_tool('discover_options', 'Discover the allowlisted CAM options and their types; no arbitrary configuration.')
+_tool('get_path', 'Read global_tcl_path, the native Tcl file lookup folder. Does not run Tcl.')
+_tool('set_path', 'Set the native Tcl file lookup folder after local approval. Existing absolute local folders '
+      'only; no directory creation, scripts or evaluation.', ('path',), 'settings',
+      path=dict(type='string', minLength=1, maxLength=4096))
+for action in ('save_sys', 'save', 'use_project_settings_as_preferences'):
+    _tool(action, 'Persist Preferences through the native manager after local approval. Requires settings and '
+          'save_file. Refuses pending Preferences edits; never stores MCP grants. ' +
+          ('Copies current project settings to Preferences.' if action == 'use_project_settings_as_preferences'
+           else 'Saves existing Preferences, not session overrides.'), permission='settings')
+_tool('list_aperture_library', 'Read plain C/R/O aperture presets from the native tool library. Dimensions retain '
+      'their stored units. Query filters D-code numbers; no macros or geometry.', **PAGE)
+_tool('clear_recent', 'Clear application recent files or projects after local approval; does not delete files.',
+      ('kind',), 'settings', kind=dict(type='string', enum=['files', 'projects']))
+for action in ('import', 'export'):
+    _tool(action + '_preferences', 'After local approval, %s safe JSON session preferences only. '
+          'Requires settings and %s_file permission. Absolute local .json path; never overwrites. '
+          'Only isolation passes and overlap are transferable.' % (action, 'read' if action == 'import' else 'save'),
+          ('path',), 'settings', path=dict(type='string', minLength=1, maxLength=4096))
 
 
 def _validate(value, spec):
     kind = spec['type']
     if kind == 'string':
-        valid = isinstance(value, str) and 0 < len(value) <= 128 and value.strip()
+        valid = isinstance(value, str) and 0 < len(value) <= spec.get('maxLength', 128) and value.strip()
     elif kind == 'boolean':
         valid = type(value) is bool
     else:
@@ -131,6 +156,141 @@ def _profiles(app, args):
     raise ValueError('Unknown machine profile.')
 
 
+def _transfer_path(value):
+    from appMCP.Files import _path
+    path = _path(value)
+    if path.suffix.lower() != '.json' or os.path.normcase(os.path.realpath(path)) != os.path.normcase(str(path)):
+        raise ValueError('Expected a local JSON path without links.')
+    if not path.parent.is_dir():
+        raise ValueError('Destination folder does not exist.')
+    return path
+
+
+def _transfer_values(data, options):
+    if not isinstance(data, dict) or not data or data.keys() - WRITABLE.keys():
+        raise ValueError('Only safe isolation session preferences may be imported.')
+    for key, value in data.items():
+        if key not in options:
+            raise ValueError('Preference unavailable.')
+        _validate(value, WRITABLE[key])
+    return data
+
+
+def _folder(value):
+    from appMCP.Files import _path
+    path = _path(value)
+    if not path.is_dir() or os.path.normcase(os.path.realpath(path)) != os.path.normcase(str(path)):
+        raise ValueError('Expected an existing local folder without links.')
+    return str(path)
+
+
+def _native_settings(client, name, args):
+    from appMCP import Projects
+    app = client.app
+    persistence = name != 'flatcam_set_path'
+    permissions = ['inspect', 'settings'] + (['save_file'] if persistence else [])
+    folder = None
+
+    def check():
+        for permission in permissions:
+            client.require(permission)
+        if app.preferencesUiManager.has_pending_edits():
+            raise ValueError('Apply or discard pending Preferences edits first.')
+
+    check()
+    if not persistence:
+        folder = _folder(args['path'])
+
+    def perform():
+        check()
+        if folder is not None:
+            _folder(folder)
+            # Native set_path uses a typed Tcl cd call, never eval or a command string.
+            app.shell.tcl.call('cd', folder)
+            app.options['global_tcl_path'] = folder
+        else:
+            manager = app.preferencesUiManager
+            # The manager copies project keys only; automation grants stay on the runner.
+            result = (manager.use_project_settings() if name == 'flatcam_use_project_settings_as_preferences'
+                      else manager.save_defaults())
+            if result is False:
+                raise ValueError('Preferences could not be saved.')
+        return dict(status='ok')
+
+    if folder is not None:
+        text = 'Set Tcl file lookup folder:\n' + folder
+    elif name == 'flatcam_use_project_settings_as_preferences':
+        text = 'Replace Preferences with current project settings and save?'
+    else:
+        text = 'Save existing Preferences?'
+    return Projects._confirm(client, app.projects.active, permissions, text, perform)
+
+
+def _approved(client, name, args):
+    from appMCP import Projects
+    app = client.app
+    permissions = ['inspect', 'settings']
+    for permission in permissions:
+        client.require(permission)
+    path = None
+    payload = None
+    if name in ('flatcam_import_preferences', 'flatcam_export_preferences'):
+        importing = name == 'flatcam_import_preferences'
+        permissions.append('read_file' if importing else 'save_file')
+        client.require(permissions[-1])
+        path = _transfer_path(args['path'])
+        if importing:
+            if not path.is_file() or path.stat().st_size > 16384:
+                raise ValueError('Expected a small safe preference JSON file.')
+            payload = path.read_bytes()
+            values = _transfer_values(json.loads(payload), app.options)
+        else:
+            if os.path.lexists(path):
+                raise ValueError('Preference exports never overwrite existing files.')
+            overrides = getattr(client, 'settings_overrides', {})
+            values = _transfer_values({key: overrides.get(key, app.options[key])
+                                       for key in WRITABLE if key in app.options}, app.options)
+            payload = json.dumps(values, separators=(',', ':'), allow_nan=False)
+    if name == 'flatcam_select_machine_profile':
+        _profiles(app, args)  # Match an existing name, never a path or expression.
+
+    def check():
+        for permission in permissions:
+            client.require(permission)
+        sender = getattr(app, 'grbl_sender_tool', None)
+        if sender is not None and sender.machine_connected():
+            raise ValueError('Disconnect the machine before changing settings.')
+
+    def perform():
+        check()
+        if path is not None:
+            _transfer_path(str(path))
+            if importing:
+                if path.stat().st_size > 16384 or path.read_bytes() != payload:
+                    raise ValueError('Preferences changed during confirmation.')
+                _transfer_values(values, app.options)
+                client.settings_overrides = dict(getattr(client, 'settings_overrides', {}), **values)
+            else:
+                # Exclusive creation also rejects a destination created during approval.
+                with path.open('x', encoding='utf-8') as stream:
+                    stream.write(payload)
+        elif name == 'flatcam_select_machine_profile':
+            from appGUI.machine_profile_ui import on_selector_changed, refresh_profile_selector
+            _profiles(app, args)
+            on_selector_changed(app, args['name'])
+            refresh_profile_selector(app)
+        else:
+            attribute = 'recent' if args['kind'] == 'files' else 'recent_projects'
+            setattr(app, attribute, [])
+            app.flush_recent_items()
+        return dict(status='ok')
+
+    check()
+    detail = str(path) if path is not None else args.get('name', args.get('kind', ''))
+    return Projects._confirm(client, app.projects.active, permissions,
+                             '%s\n%s' % (name.removeprefix('flatcam_'), detail), perform)
+
+
 def dispatch(client, name, args):
     if name not in TOOLS or not isinstance(args, dict):
         raise ValueError('Unknown settings tool or invalid arguments.')
@@ -141,6 +301,29 @@ def dispatch(client, name, args):
     for key, value in args.items():
         _validate(value, fields[key])
     app = client.app
+    if name in ('flatcam_set_path', 'flatcam_save_sys', 'flatcam_save',
+                'flatcam_use_project_settings_as_preferences'):
+        return _native_settings(client, name, args)
+    if name == 'flatcam_get_path':
+        client.require('inspect')
+        return dict(status='ok', path=app.options.get('global_tcl_path', ''))
+    if name == 'flatcam_list_aperture_library':
+        from appCommon.ToolDatabase import read_apertures
+        client.require('inspect')
+        records = read_apertures(app.tools_database_path())
+        return _page(args, 'apertures', (dict(name=str(code), **record) for code, record in records.items()))
+    if name in ('flatcam_select_machine_profile', 'flatcam_import_preferences',
+                'flatcam_export_preferences', 'flatcam_clear_recent'):
+        return _approved(client, name, args)
+    if name == 'flatcam_application_version':
+        return dict(status='ok', version=str(app.version))
+    if name == 'flatcam_application_paths':
+        folder = app.options.get('global_machine_profiles_folder') or ''
+        return dict(status='ok', paths=dict(data=app.data_path,
+                    machine_profiles=resolve_profiles_folder(folder, '' if folder else app.data_path)))
+    if name == 'flatcam_discover_options':
+        return dict(status='ok', options=[dict(name=key, schema=spec, writable=key in WRITABLE)
+                                         for key, spec in OPTIONS.items()])
     if 'preference' in name:
         return _preferences(client, name, args)
     if 'preprocessor' in name:

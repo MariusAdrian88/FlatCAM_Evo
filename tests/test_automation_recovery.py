@@ -36,3 +36,33 @@ def test_checkpoint_preserves_dirty_project_and_restores_separately(real_app, tm
     assert original.collection.get_by_name('board') is obj
     assert real_app.projects.is_dirty(original)
     assert real_app.collection.get_by_name('board').bounds() == (0, 0, 4, 5)
+
+
+def test_project_origin_is_atomic_and_undoable(real_app, monkeypatch):
+    from appHandlers import appHistory
+    from appMCP.Gerber import Client
+
+    app = real_app
+    monkeypatch.setattr(appHistory, 'RECORD_IN_HEADLESS', True)
+    monkeypatch.setattr(app.automation, 'permissions', dict(inspect=True, modify=True, manage_project=True))
+    client = Client(app)
+    for i in range(2):
+        name = 'origin_%d' % i
+        app.app_obj.new_geometry_object(name)
+        obj = app.collection.get_by_name(name)
+        obj.tools[1]['solid_geometry'] = [box(i, 2, i + 4, 5)]
+    objects = app.collection.get_list()
+    before = [o.bounds() for o in objects]
+    request = dict(point=[1, 2], units='mm')
+    with monkeypatch.context() as patch:
+        def fail(*args, **kwargs):
+            raise RuntimeError('Transform failed')
+
+        patch.setattr(obj, '_affine_solid_geometry', fail)
+        result = client.call('project_set_origin', request)
+        assert result['status'] == 'error', result
+        assert [o.bounds() for o in objects] == before
+    assert client.call('project_set_origin', request)['status'] == 'ok'
+    assert [o.bounds() for o in objects] == [(a - 1, b - 2, c - 1, d - 2) for a, b, c, d in before]
+    assert client.call('flatcam_transform_undo', {})['status'] == 'ok'
+    assert [o.bounds() for o in objects] == before

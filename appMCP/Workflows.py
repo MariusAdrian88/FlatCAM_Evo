@@ -36,11 +36,13 @@ def _active(client):
 
 def _validate(client, steps):
     from appMCP.Gerber import BEGIN, valid_parameter
+    from appMCP import Machine
 
     catalog = client.catalog()
     for index, step in enumerate(steps):
         name = step['name']
-        if name in TOOLS or name in BEGIN or name not in catalog:
+        if (name in TOOLS or name in BEGIN or name in Machine.TOOLS or name == 'flatcam_edit_gcode_copy'
+                or name not in catalog):
             raise ValueError('Step %d: unavailable project operation %s.' % (index, name))
         if not valid_parameter(step.get('arguments', {}), catalog[name]['inputSchema']):
             raise ValueError('Step %d: invalid arguments for %s.' % (index, name))
