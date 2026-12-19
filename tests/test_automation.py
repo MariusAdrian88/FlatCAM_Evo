@@ -197,7 +197,11 @@ def test_live_failure_and_cancel_during_track_preview(subtests):
     observed = []
     runner.completed.connect(lambda r: QtCore.QTimer.singleShot(0, lambda: observed.append(runner.revision)))
     results = runner.execute(session, request)
-    QTest.qWait(60)
+    deadline = QtCore.QElapsedTimer()
+    deadline.start()
+    while (runner.running or not observed) and deadline.elapsed() < 2000:
+        QTest.qWait(10)
+    assert not runner.running and observed
     with subtests.test('Live yields to Qt between operations'):
         assert observed[0] == 1
     assert results[1]['deleted'] == results[0]['created']
@@ -210,7 +214,10 @@ def test_live_failure_and_cancel_during_track_preview(subtests):
     request['operations'] = request['operations'][-1:]
     results = runner.execute(session, request)
     QtCore.QTimer.singleShot(30, runner.cancel)
-    QTest.qWait(120)
+    deadline.restart()
+    while runner.running and deadline.elapsed() < 2000:
+        QTest.qWait(10)
+    assert not runner.running
     assert not results and not editor.storage_dict and editor.history.ready()
     check_batch_controls(editor, subtests)
 
@@ -575,7 +582,8 @@ def test_external_permissions_and_confirmation(subtests, tmp_path):
     with subtests.test('external permissions default to denied'):
         assert runner.permissions == {'inspect': False, 'capture': False, 'create': False,
                                        'modify': False, 'remove_shape': False,
-                                       'delete_object': False, 'save_file': False}
+                                       'delete_object': False, 'save_file': False, 'read_file': False,
+                                       'manage_project': False, 'settings': False}
     runner.external = True
     runner.mode = 'instant'
     session = runner.begin('top')
@@ -801,7 +809,9 @@ def check_mcp_requests(subtests):
     runner.permissions.update(inspect=True, create=True, capture=True)
     runner.mode = 'instant'
     client = Client(editor.app)
-    session = client.begin('top')['session']
+    opened = client.begin('top')
+    assert 'add_pad' in opened['operations'] and 'delete_shape' not in opened['operations']
+    session = opened['session']
     scope = dict(session=session, target='top', units='in', expected_revision=0)
     area = dict(scope, bounds=[0, 0, 1, 1], resolution=[64, 64])
     with subtests.test('external inches crop native millimetres'):
@@ -889,6 +899,7 @@ def test_disconnect_and_revocation(subtests, request):
         assert b'401' in send('/sse')[1]
         for disconnect in (False, True):
             with subtests.test(disconnect=disconnect):
+                runner.permissions['create'] = True
                 stream, greeting = send('/sse', token=server.token)
                 path = greeting.split(b'data: ')[1].splitlines()[0].decode()
                 assert b'401' in send(path, dict(jsonrpc='2.0', id=3, method='tools/list'))[1]
@@ -933,6 +944,9 @@ def test_disconnect_and_revocation(subtests, request):
                 if not disconnect:
                     assert rpc('tools/call', listing)['isError']
                 runner.permissions.update(inspect=True, create=True)
+                if not disconnect:
+                    wait(stream.bytesAvailable)
+                    assert bytes(stream.readAll()).count(b'notifications/tools/list_changed') == 1
                 objects = rpc('tools/call', listing)['structuredContent']['objects']
                 assert objects == [dict(name='top', kind='gerber')]
                 if disconnect:
@@ -1205,6 +1219,248 @@ def real_app():
             runner.rollback(runner.session)
         except Exception:
             pass
+
+
+def test_project_object_operations(real_app, monkeypatch):
+    from shapely import LineString
+
+    from appHandlers import appHistory
+    from appMCP.Gerber import Client
+
+    monkeypatch.setattr(appHistory, 'RECORD_IN_HEADLESS', True)
+    app = real_app
+    runner = app.automation
+    monkeypatch.setattr(runner, 'permissions', dict(runner.permissions, inspect=True, create=True, modify=True))
+    client = Client(app)
+    names = ['layout_left', 'layout_right']
+    for index, name in enumerate(names):
+        app.app_obj.new_geometry_object(name)
+        obj = app.collection.get_by_name(name)
+        obj.tools[1]['solid_geometry'] = [LineString([(index * 10, 0), (index * 10 + 2, 2)])]
+    client.call('flatcam_select_objects', dict(action='replace', names=names))
+    assert 'flatcam_transform_objects' in client.tools
+    monkeypatch.setattr(runner, 'mcp_profile', 'compact', raising=False)
+    assert 'flatcam_transform_objects' in client.call('automation_search', dict(query='transform'))['tools']
+    assert 'flatcam_transform_objects' not in client.tools
+
+    def execute(name, **args):
+        return client.call('automation_execute', dict(name='flatcam_' + name, arguments=args))
+
+    def workflow(action, **args):
+        return client.call('automation_execute', dict(name='workflow_' + action, arguments=args))
+
+    page = client.call('automation_search', dict(query='*', category='workflow', limit=2))
+    assert len(page['tools']) == 2 and page['next_offset'] == 2
+    assert all(name.startswith('workflow_') for name in page['tools'])
+    categories = client.call('automation_execute', dict(name='app_get_capabilities'))
+    assert categories['categories']['cam'] > 0
+    assert 'flatcam_isolate' in client.call('automation_search', dict(query='*', category='cam'))['tools']
+    assert 'file_import' not in client.call('automation_search', dict(query='*', category='files'))['tools']
+    steps = [dict(name='flatcam_select_objects', arguments=dict(action='clear')),
+             dict(name='flatcam_select_objects', arguments=dict(action='replace', names=names))]
+    with pytest.raises(ValueError):
+        workflow('execute', steps=[steps[0], dict(name='flatcam_object_bounds', arguments=dict(units='bad'))])
+    assert len(app.collection.get_selected()) == 2
+    assert workflow('validate', steps=steps)['count'] == 2
+    assert workflow('execute', steps=steps, pause_after=1)['state'] == 'paused'
+    assert not app.collection.get_selected()
+    assert workflow('resume')['state'] == 'completed'
+    assert workflow('status')['completed'] == 2
+    assert len(app.collection.get_selected()) == 2
+    failed_steps = [steps[1], dict(name='flatcam_get_object', arguments=dict(name='missing')), steps[0]]
+    assert workflow('execute', steps=failed_steps) is None
+    failure = client.progress()
+    assert failure['state'] == 'failed' and failure['failed_step'] == 1 and failure['completed'] == 1
+    assert len(app.collection.get_selected()) == 2
+    assert workflow('execute', steps=steps, pause_after=1)['state'] == 'paused'
+    assert workflow('cancel')['state'] == 'cancelled'
+    with pytest.raises(ValueError):
+        workflow('resume')
+    execute('select_objects', action='replace', names=names)
+    with pytest.raises(ValueError):
+        workflow('execute', steps=[dict(name='automation_execute', arguments=dict(name='workflow_replay'))])
+
+    with pytest.raises(ValueError):
+        execute('object_bounds', names=names, selected=True, units='mm')
+    with pytest.raises(ValueError):
+        execute('object_bounds', names=[names[0], 'missing'], units='mm')
+    bounds = dict(selected=True, units='mm')
+    assert execute('object_bounds', **bounds)['combined']['bounds'] == pytest.approx([0, 0, 12, 2])
+    rotation = dict(bounds, operation='rotate', angle=90)
+    runner.permissions['modify'] = False
+    preview = execute('transform_objects', **rotation, preview=True)
+    assert preview['combined']['bounds'] == pytest.approx([5, -5, 7, 7])
+    with pytest.raises(PermissionError):
+        execute('transform_objects', **rotation)
+    assert execute('object_bounds', **bounds)['combined']['bounds'] == pytest.approx([0, 0, 12, 2])
+    runner.permissions['modify'] = True
+    rotated = execute('transform_objects', **rotation)
+    assert rotated['objects'][0]['center'] == pytest.approx([6, 6]), rotated
+    assert rotated['combined'] == preview['combined']
+    assert execute('transform_undo')['status'] == 'ok'
+    assert execute('object_bounds', **bounds)['combined']['bounds'] == pytest.approx([0, 0, 12, 2])
+    assert execute('transform_redo')['status'] == 'ok'
+    assert execute('object_bounds', **bounds)['combined']['bounds'] == pytest.approx([5, -5, 7, 7])
+    execute('transform_undo')
+    aligned = execute('layout_objects', **bounds, operation='align', edge='left')
+    assert aligned['combined']['bounds'] == pytest.approx([0, 0, 2, 2])
+    execute('transform_undo')
+    monkeypatch.setattr(runner, 'follow', False)
+    with pytest.raises(PermissionError):
+        execute('zoom_objects', selected=True)
+    monkeypatch.setattr(runner, 'follow', True)
+    assert execute('zoom_objects', selected=True)['bounds'] == pytest.approx([0, 0, 12, 2])
+    original = [app.collection.get_by_name(n).obj_options['plot'] for n in names]
+    assert execute('visibility', names=names[:1], action='isolate')['status'] == 'ok'
+    assert [app.collection.get_by_name(n).obj_options['plot'] for n in names] == [True, False]
+    assert execute('visibility', action='restore')['status'] == 'ok'
+    assert [app.collection.get_by_name(n).obj_options['plot'] for n in names] == original
+    execute('visibility', names=names, action='show')
+    execute('visibility', names=names[:1], action='isolate')
+    app.set_plot_visibility([], [app.collection.get_by_name(names[0])])
+    execute('visibility', action='restore')
+    assert [app.collection.get_by_name(n).obj_options['plot'] for n in names] == [False, True]
+    copied = execute('duplicate_objects', names=names)
+    assert copied['status'] == 'ok' and len(copied['created']) == 2, copied
+    renamed = ['layout_copy_a', 'layout_copy_b']
+    assert execute('rename_objects', names=copied['created'], new_names=renamed)['status'] == 'ok'
+    array = execute('array_objects', names=renamed[:1], rows=2, columns=2, x_pitch=5, y_pitch=7, units='mm')
+    assert array['status'] == 'ok' and len(array['created']) == 3, array
+    assert sorted(tuple(app.collection.get_by_name(n).bounds()) for n in array['created']) == [
+        (0, 7, 2, 9), (5, 0, 7, 2), (5, 7, 7, 9)]
+    assert _pump_until(lambda: not app.projects.is_busy())
+    with pytest.raises(ValueError):
+        execute('transform_undo')
+    moved = execute('transform_objects', names=renamed[:1], units='in', operation='move', dx=1, dy=0)
+    assert moved['combined']['center'] == pytest.approx([1 + 1 / 25.4, 1 / 25.4])
+    layout = execute('layout_objects', names=names + renamed[:1], units='mm',
+                     operation='distribute', axis='x', spacing='gaps')
+    assert layout['objects'][1]['center'] == pytest.approx([13.7, 1])
+    app.app_obj.new_geometry_object('layout_empty')
+    with pytest.raises(ValueError):
+        execute('transform_objects', names=['layout_empty'], units='mm', operation='move', dx=1, dy=0, preview=True)
+
+
+def test_project_selection_and_sequential_edits(real_app, monkeypatch):
+    from appMCP.Gerber import Client
+
+    app = real_app
+    runner = app.automation
+    runner.permissions.update(inspect=True, create=True)
+    runner.mode = 'instant'
+    client = Client(app)
+    names = ['batch_first', 'batch_second', 'batch_third']
+    for name in names:
+        app.app_obj.new_geometry_object(name)
+    assert 'flatcam_edit_objects' in client.tools
+    assert 'canvas_capture' not in client.tools
+
+    def select(action, targets=None):
+        args = dict(action=action)
+        if targets:
+            args['names'] = targets
+        return [o['name'] for o in client.call('flatcam_select_objects', args)['objects']]
+
+    assert not select('clear')
+    assert select('replace', names[:1]) == names[:1]
+    with pytest.raises(ValueError):
+        select('replace', [names[1], 'unknown'])
+    assert client.call('flatcam_get_selection', {})['objects'] == [dict(name=names[0], kind='geometry')]
+    assert select('add', names[1:2]) == names[:2]
+    assert select('remove', names[1:2]) == names[:1]
+    assert select('toggle', names[:2]) == names[1:2]
+    assert len(select('all')) == len(app.collection.get_list())
+    assert select('replace', names) == names
+    monkeypatch.setattr(runner, 'mcp_profile', 'compact', raising=False)
+    startup = client.tools
+    assert len(startup) <= 5 and 'geometry_add_path' not in startup
+    assert 'geometry_add_path' in client.call('automation_search', dict(query='path', kind='geometry'))['tools']
+    detail = client.call('automation_describe', dict(name='geometry_add_path', kind='geometry'))
+    assert 'points' in detail['inputSchema']['properties']['params']['properties']
+    request = dict(units='mm', operations=[dict(op='add_path', params=dict(points=[[1, 1], [2, 2]]))])
+    execute = dict(name='flatcam_edit_objects', arguments=dict(request, selected=True))
+    with pytest.raises(ValueError):
+        client.call('automation_execute', dict(execute, arguments=dict(request, names=[names[0], 'unknown'])))
+    assert app.call_source == 'app'
+    original = runner.execute
+
+    def revoke_second(session, args):
+        if args['target'] == names[1]:
+            runner.permissions['create'] = False
+        return original(session, args)
+
+    def finish(result):
+        for _ in range(500):
+            if result is not None:
+                return result
+            QTest.qWait(10)
+            if runner.mcp_profile == 'compact':
+                assert client.tools == startup
+            result = client.progress()
+        pytest.fail('Sequential editing timed out.')
+
+    monkeypatch.setattr(runner, 'execute', revoke_second)
+    result = finish(client.call('automation_execute', execute))
+    assert result['status'] == 'error' and result['completed'] == names[:1], result
+    assert result['code'] == 'permission_denied'
+    assert result['failed'] == names[1] and result['remaining'] == names[2:]
+    assert app.collection.get_by_name(names[0]).solid_geometry
+    assert not app.collection.get_by_name(names[2]).solid_geometry
+    assert app.call_source == 'app' and not runner.session
+    assert len(client.call('automation_execute', dict(name='flatcam_get_selection'))['objects']) == 3
+    runner.mcp_profile = 'full'
+    assert 'flatcam_edit_objects' not in client.tools
+    monkeypatch.setattr(runner, 'execute', original)
+    runner.permissions['create'] = True
+    result = finish(client.call('flatcam_edit_objects', dict(request, names=names[1:])))
+    assert result['status'] == 'ok' and result['completed'] == names[1:]
+    assert all(app.collection.get_by_name(n).solid_geometry for n in names)
+
+    layers = ['batch_top', 'batch_bottom', 'batch_mask']
+    for layer in layers:
+        app.app_obj.new_gerber_object(layer, autoselected=False)
+    pad = example(None)['operations'][0]
+    invalid_pads = [dict(shape='X'), dict(shape='R'), dict(width=1, height=2), dict(position=[1]),
+                    dict(position=[1, '2']), dict(diameter=True), dict(diameter=0), dict(diameter=float('inf'))]
+    invalid = [dict(op='add_pad', params=dict(pad['params'], **changes)) for changes in invalid_pads]
+    invalid.append(dict(op='add_track', params=dict(points=[[1, 2], [1, 2]], width=1)))
+    for bad in invalid:
+        with pytest.raises(ValueError):
+            client.call('flatcam_edit_objects', dict(units='mm', names=layers, operations=[pad, bad]))
+        assert app.call_source == 'app' and not runner.session
+        assert [o.obj_options['name'] for o in app.collection.get_selected()] == names
+
+    save = app.on_editing_finished
+
+    def refuse_second_save(**kwargs):
+        if kwargs.get('gerber_action') == 'save' and app.collection.get_active().obj_options['name'] == layers[1]:
+            return 'fail'
+        return save(**kwargs)
+
+    monkeypatch.setattr(app, 'on_editing_finished', refuse_second_save)
+    result = finish(client.call('flatcam_edit_objects', dict(units='mm', names=layers, operations=[pad])))
+    assert result['status'] == 'error' and result['completed'] == layers[:1], result
+    assert result['failed'] == layers[1] and result['remaining'] == layers[2:]
+    assert [sum(len(t['geometry']) for t in app.collection.get_by_name(n).tools.values())
+            for n in layers] == [1, 0, 0]
+    assert app.call_source == 'grb_editor' and not runner.session
+    save(gerber_action='discard')
+    assert _pump_until(lambda: app.call_source == 'app')
+    monkeypatch.setattr(app, 'on_editing_finished', save)
+
+    holes = ['batch_drill', 'batch_vias']
+    for name in holes:
+        app.app_obj.new_excellon_object(name)
+    drills = [dict(op='add_tool', params=dict(diameter=1.35)),
+              dict(op='add_drill', params=dict(diameter=1.35, position=[3, 1]))]
+    slot = dict(op='add_slot', params=dict(diameter=1.35, start=[1, 1], end=[1, 1]))
+    with pytest.raises(ValueError):
+        client.call('flatcam_edit_objects', dict(units='mm', names=holes, operations=[*drills, slot]))
+    result = finish(client.call('flatcam_edit_objects', dict(units='mm', names=holes, operations=drills)))
+    assert result['status'] == 'ok' and result['completed'] == holes, result
+    for name in holes:
+        assert sum(len(t['drills']) for t in app.collection.get_by_name(name).tools.values()) == 1
+    app.collection.set_all_inactive()
 
 
 def _wait_geometry_load(editor):
@@ -1554,6 +1810,7 @@ def test_geometry_path_replay(real_app):
     editor.undo()
     runner.grouped_undo = True
     client = Client(app)
+    runner.permissions['modify'] = True
     assert 'geometry_rotate' in client.tools and 'gerber_add_pad' not in client.tools
     obj = editor.fcgeometry
     editor.update_editor_geometry(obj)
@@ -1578,7 +1835,7 @@ def test_excellon_slot_undo(real_app, tmp_path, monkeypatch):
     client = Client(app)
     runner.permissions.update(inspect=True, create=False, capture=True, modify=True)
     session = client.call('automation_begin', dict(target='holes'))['session']
-    assert 'excellon_add_slot' in client.tools and 'geometry_add_path' not in client.tools
+    assert 'excellon_add_slot' not in client.tools and 'geometry_add_path' not in client.tools
     request = dict(session=session, target='holes', expected_revision=0, units='mm', operations=[
         {'op': 'add_tool', 'params': {'diameter': 1.25}},
         {'op': 'add_drill', 'params': {'diameter': 1.25, 'position': [1, 2]}},
@@ -1586,6 +1843,7 @@ def test_excellon_slot_undo(real_app, tmp_path, monkeypatch):
     assert client.call('automation_execute_batch', request)['code'] == 'permission_denied'
     assert 1.25 not in editor.storage_dict
     runner.permissions['create'] = True
+    assert 'excellon_add_slot' in client.tools
     scope = dict(session=session, target='holes', units='mm')
     for index, item in enumerate(request['operations']):
         response = client.call('excellon_' + item['op'], dict(scope, expected_revision=index, params=item['params']))
@@ -2409,7 +2667,7 @@ def test_streamable_http_raw_protocol(subtests):
         with subtests.test('tools/list answers over the POST response'):
             assert status == 200
             names = {tool['name'] for tool in json.loads(body)['result']['tools']}
-            assert 'flatcam_list_objects' in names and 'flatcam_create_object' in names
+            assert 'flatcam_list_objects' not in names and 'flatcam_create_object' not in names
 
         with subtests.test('permissions are rechecked on every tool call'):
             call = dict(name='flatcam_list_objects', arguments={})
@@ -2419,20 +2677,40 @@ def test_streamable_http_raw_protocol(subtests):
             granted = json.loads(rpc('tools/call', call, session=session)[2])['result']
             assert not granted['isError']
             assert granted['structuredContent']['objects'] == [dict(name='top', kind='gerber')]
+            runner.mcp_profile = 'compact'
+            try:
+                for name, arguments, field in (
+                        ('automation_search', dict(query='object'), 'tools'),
+                        ('automation_describe', dict(name='flatcam_object_bounds'), 'inputSchema')):
+                    call_info = dict(name=name, arguments=arguments)
+                    result = json.loads(rpc('tools/call', call_info, session=session)[2])['result']
+                    assert not result['isError'] and field in result['structuredContent']
+                steps = [dict(name='app_get_capabilities'), dict(name='flatcam_list_objects')]
+                request = dict(name='automation_execute', arguments=dict(
+                    name='workflow_execute', arguments=dict(steps=steps)))
+                reply = json.loads(rpc('tools/call', request, session=session)[2])['result']
+                assert not reply['isError'] and reply['structuredContent']['completed'] == 2
+            finally:
+                runner.mcp_profile = 'full'
             runner.permissions['inspect'] = False
             revoked = json.loads(rpc('tools/call', call, session=session)[2])['result']
             assert revoked['isError'] and revoked['structuredContent']['code'] == 'permission_denied'
             runner.permissions['inspect'] = True
 
+        # Change editors while there is no notification stream. The next GET
+        # must still announce the difference from the last tools/list.
+        rpc('tools/list', session=session)
+        editor.app.call_source = 'geo_editor'
+        QTest.qWait(450)
         stream_socket, greeting = _streamable_open_get(server, session)
         with subtests.test('GET opens one SSE stream for server notifications'):
             assert b'200' in greeting and b'text/event-stream' in greeting
             assert _streamable_request(server, method='GET', path='/mcp', session=session)[0] == 409
 
-        with subtests.test('local tool changes reach the GET stream exactly once'):
-            editor.app.call_source = 'geo_editor'
-            assert _streamable_wait(stream_socket.bytesAvailable, rounds=1000)
-            assert bytes(stream_socket.readAll()).count(b'notifications/tools/list_changed') == 1
+        with subtests.test('pending and live tool changes reach the GET stream exactly once'):
+            if b'notifications/tools/list_changed' not in greeting:
+                assert _streamable_wait(stream_socket.bytesAvailable, rounds=1000)
+            assert (greeting + bytes(stream_socket.readAll())).count(b'notifications/tools/list_changed') == 1
             QTest.qWait(450)
             assert not stream_socket.bytesAvailable()
             editor.app.call_source = 'app'

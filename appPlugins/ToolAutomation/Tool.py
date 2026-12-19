@@ -25,6 +25,7 @@ PERMISSION_WIDGETS = (
     ('inspect', 'inspect_cb'), ('capture', 'capture_cb'), ('create', 'create_cb'),
     ('modify', 'modify_cb'), ('remove_shape', 'remove_shape_cb'),
     ('delete_object', 'delete_object_cb'), ('save_file', 'save_file_cb'),
+    ('read_file', 'read_file_cb'), ('manage_project', 'manage_project_cb'), ('settings', 'settings_cb'),
 )
 
 DEFAULT_MCP_PORT = 8765
@@ -49,6 +50,7 @@ class ToolAutomation(AppTool):
         self._mcp_descriptor_available = False
         self._mcp_signals_connected = False
         self._mcp_port = self._load_mcp_port()
+        self.ui.mcp_profile_combo.currentIndexChanged.connect(self._mcp_profile_changed)
         self.mcp = None
         # Remote batches can start or stop without a session change or a result.
         self._playback_timer = QtCore.QTimer(self)
@@ -318,7 +320,7 @@ class ToolAutomation(AppTool):
 
     def _load_mcp_port(self):
         # The descriptor is the single source for the configured port. Its host
-        # and endpoint are never trusted; only the validated port is read.
+        # and endpoint are never trusted; validate the port and profile.
         self._mcp_descriptor_available = False
         try:
             with open(self._mcp_descriptor_path(), 'r', encoding='utf-8') as stream:
@@ -330,8 +332,15 @@ class ToolAutomation(AppTool):
         port = self._valid_port(descriptor.get('port'))
         if port is None:
             return DEFAULT_MCP_PORT
+        if descriptor.get('profile') == 'compact':
+            self.ui.mcp_profile_combo.setCurrentIndex(self.ui.mcp_profile_combo.findData('compact'))
         self._mcp_descriptor_available = True
         return port
+
+    def _mcp_profile_changed(self, _index):
+        if self.runner is not None:
+            self.runner.mcp_profile = self.ui.mcp_profile_combo.currentData()
+        self._save_mcp_port(self._mcp_port)
 
     def _save_mcp_port(self, value):
         port = self._valid_port(value)
@@ -340,6 +349,7 @@ class ToolAutomation(AppTool):
         self._mcp_port = port
         descriptor = {
             'port': port,
+            'profile': self.ui.mcp_profile_combo.currentData(),
             'protocol': 'MCP',
             'transport': 'Streamable HTTP',
             'endpoint': 'http://127.0.0.1:%d/mcp' % port,
@@ -431,6 +441,8 @@ class ToolAutomation(AppTool):
         if self.mcp.listener.isListening():
             self.mcp.stop()  # the stopped signal clears any copied setup
         else:
+            if self.runner is not None:
+                self.runner.mcp_profile = self.ui.mcp_profile_combo.currentData()
             self.mcp.start(port=self._mcp_port)
         self.refresh()
 
@@ -471,12 +483,9 @@ class ToolAutomation(AppTool):
               "servers and settings and do not replace or remove unrelated configuration."),
             _("- Use the token only in memory for this running session: do not persist it to disk "
               "or a file, and do not echo, print, or log it."),
-            _("- After connecting, call tools/list to discover the available tools."),
-            _("- Then make a read-only inspection request to list the project objects, using only "
-              "the external permissions currently enabled."),
-            _("- Report the connection status, the endpoint, the discovered tools, and the project "
-              "objects. Do not report the token, and do not create, modify, delete, or save "
-              "anything during this verification."),
+            _("- Call tools/list. Refresh after state changes and discover tools on demand."),
+            _("- Verify read-only with current permissions. Report connection status, endpoint, "
+              "tool count (not the catalog) and project objects. Never report the token."),
         ]
         text = '\n'.join(lines)
         instructions = self._ai_working_instructions()
@@ -672,6 +681,8 @@ class ToolAutomation(AppTool):
 
     def refresh(self):
         runner = self.runner
+        if runner is not None:
+            runner.mcp_profile = self.ui.mcp_profile_combo.currentData()
         target = getattr(runner, 'target', None) if runner is not None else None
         external_enabled = bool(runner is not None
                                 and (self._mcp_connected() or getattr(runner, 'external', False)))

@@ -79,6 +79,17 @@ class AutomationUI:
         mcp_row.addWidget(self.copy_ai_button)
         self.tools_box.addLayout(mcp_row)
 
+        profile_row = QtWidgets.QHBoxLayout()
+        profile_label = FCLabel(_("MCP profile"))
+        profile_label.setToolTip(_("Full lists all available tools. Compact discovers tools on demand."))
+        self.mcp_profile_combo = FCComboBox()
+        self.mcp_profile_combo.setToolTip(profile_label.toolTip())
+        self.mcp_profile_combo.addItem(_("Full"), 'full')
+        self.mcp_profile_combo.addItem(_("Compact"), 'compact')
+        profile_row.addWidget(profile_label)
+        profile_row.addWidget(self.mcp_profile_combo, stretch=1)
+        self.tools_box.addLayout(profile_row)
+
         # Playback Frame
         self.playback_label = FCLabel('%s' % _("Playback"), color='blue', bold=True)
         self.playback_label.setToolTip(_("How external batches are played back, and how the panel follows them."))
@@ -206,7 +217,16 @@ class AutomationUI:
         permissions_grid.addWidget(self.delete_object_cb, 4, 1)
         self.save_file_cb = FCCheckBox(_("File saving"))
         self.save_file_cb.setToolTip(_("Allow the external client to save files."))
-        permissions_grid.addWidget(self.save_file_cb, 6, 0, 1, 2)
+        permissions_grid.addWidget(self.save_file_cb, 6, 0)
+        self.read_file_cb = FCCheckBox(_("File reading"))
+        self.read_file_cb.setToolTip(_("Allow the external client to read files."))
+        permissions_grid.addWidget(self.read_file_cb, 6, 1)
+        self.manage_project_cb = FCCheckBox(_("Project management"))
+        self.manage_project_cb.setToolTip(_("Allow the external client to manage the project."))
+        permissions_grid.addWidget(self.manage_project_cb, 8, 0)
+        self.settings_cb = FCCheckBox(_("Session settings"))
+        self.settings_cb.setToolTip(_("Allow the external client to change session settings."))
+        permissions_grid.addWidget(self.settings_cb, 8, 1)
 
         # Object Frame
         self.object_label = FCLabel('%s' % _("Object"), color='green', bold=True)

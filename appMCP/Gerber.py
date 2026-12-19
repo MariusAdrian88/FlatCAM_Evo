@@ -1,10 +1,16 @@
 """One authenticated connection's capabilities over the native editor."""
+from collections import Counter
+from math import isfinite
 from time import monotonic
+
+from shapely import Polygon
 
 from appAutomation.Automation import OPERATION_PERMISSION
 from appAutomation.Inspector import QUERIES
-from appAutomation.Operations import OPERATIONS
-from appMCP import Canvas, Excellon, Geometry
+from appAutomation.Operations import OPERATIONS, resolve
+from appEditors.grb_operations import _points
+from appMCP import (Cam, Canvas, Excellon, Fabrication, Files, Gcode, Geometry, GeometryOps, GerberFeatures,
+                    Inspection, ProjectObjects, Projects, Recovery, Settings, Transforms, Workflows)
 
 
 SCOPE = dict(session='string', target='string', expected_revision='integer', units='string')
@@ -42,6 +48,8 @@ ENUMS = dict(shape=['C', 'R', 'O'], direction=['cw', 'ccw'], axis=['x', 'y'],
 
 
 def parameter_schema(op):
+    if op in GerberFeatures.SCHEMAS:
+        return GerberFeatures.SCHEMAS[op]
     keys = PARAMETERS.get(op, '').split()
     optional = {'polarity', 'style', 'exclude'}
     if op in ('get_shapes', 'get_bounds'):
@@ -88,6 +96,50 @@ def parameter_schema(op):
     return schema
 
 
+def valid_parameter(value, schema):
+    """Check the argument constraints used by the Automation catalogs."""
+    if schema is False:
+        return False
+    if schema is True:
+        return True
+    if 'enum' in schema and value not in schema['enum']:
+        return False
+    if 'const' in schema and value != schema['const']:
+        return False
+    kind = schema.get('type')
+    if kind in ('number', 'integer'):
+        try:
+            if type(value) is not int and (kind == 'integer' or type(value) is not float):
+                return False
+            return (isfinite(value) and schema.get('minimum', value) <= value <= schema.get('maximum', value)
+                    and ('exclusiveMinimum' not in schema or value > schema['exclusiveMinimum'])
+                    and ('exclusiveMaximum' not in schema or value < schema['exclusiveMaximum']))
+        except OverflowError:
+            return False
+    if isinstance(kind, list):
+        return any(valid_parameter(value, dict(schema, type=t)) for t in kind)
+    if kind and type(value) is not TYPES[kind]:
+        return False
+    if kind == 'array':
+        return schema.get('minItems', 0) <= len(value) <= schema.get('maxItems', len(value)) and all(
+            valid_parameter(item, schema.get('items', True)) for item in value)
+    if kind == 'string':
+        return len(value.strip()) >= schema.get('minLength', 0) and len(value) <= schema.get('maxLength', len(value))
+    if 'properties' in schema:
+        fields = schema['properties']
+        if not set(schema.get('required', ())) <= value.keys():
+            return False
+        if not schema.get('additionalProperties', True) and value.keys() - fields.keys():
+            return False
+        for key, required in schema.get('dependentRequired', {}).items():
+            if key in value and not set(required) <= value.keys():
+                return False
+        if 'oneOf' in schema and sum(valid_parameter(value, option) for option in schema['oneOf']) != 1:
+            return False
+        return all(valid_parameter(value[key], fields[key]) for key in fields.keys() & value.keys())
+    return True
+
+
 def schemas(kind='gerber'):
     tools = {}
     native = {'geometry': Geometry, 'excellon': Excellon}.get(kind)
@@ -100,7 +152,29 @@ def schemas(kind='gerber'):
         tools[name] = dict(name=name, description=description, inputSchema=dict(
             type='object', properties=properties, required=required, additionalProperties=False))
 
+    add('app_get_capabilities', {}, [], 'Count available operations by category for the current context.', False)
     add('flatcam_list_objects', {}, [], 'List project objects.', False)
+    add('flatcam_get_objects', dict(names='array'), ['names'], 'Inspect objects by exact names.', False)
+    add('flatcam_get_selection', {}, [], 'Inspect selected project objects.', False)
+    add('flatcam_select_objects', dict(action='string', names='array'), ['action'],
+        'Replace, add, remove or toggle names. Omit names for all or clear.', False)
+    tools['flatcam_select_objects']['inputSchema']['properties']['action']['enum'] = [
+        'replace', 'add', 'remove', 'toggle', 'all', 'clear']
+    add('flatcam_edit_objects', dict(names='array', selected='boolean', units='string', operations='array'),
+        ['units', 'operations'], 'Supply names or selected:true. Apply [{op, params, as?}] to each in order. '
+        'Saves each object independently; stops on failure. Describe kind_op for params.', False)
+    for action, field, description in [
+            ('search', 'query', 'Search names and descriptions (* for all). Set kind for editor tools.'),
+            ('describe', 'name', 'Get one exact tool’s input schema. Set kind for editor details.')]:
+        add('automation_' + action, {field: 'string', 'kind': 'string'}, [field], description, False)
+        tools['automation_' + action]['inputSchema']['properties']['kind'] = dict(
+            type='string', enum=['gerber', 'geometry', 'excellon'])
+    tools['automation_search']['inputSchema']['properties'].update(
+        category=dict(type='string'), offset=dict(type='integer', minimum=0),
+        limit=dict(type='integer', minimum=1, maximum=100))
+    add('automation_execute', dict(name='string', arguments='object'), ['name'],
+        'Run a discovered tool by name. Call app_get_capabilities for search categories. '
+        'Use automation_begin before editor and canvas calls.', False)
     for action in ('get', 'select', 'create'):
         fields = {'name': 'string'}
         if action == 'create':
@@ -135,14 +209,12 @@ def schemas(kind='gerber'):
     add('automation_execute_batch', dict(operations='array', capture='object'), ['operations'],
         'Ordered [{op, params, as?}]. Optional capture {checkpoints, batch_end, bounds} in request units.')
     batch = tools['automation_execute_batch']['inputSchema']['properties']
-    variants = []
-    for op in sorted(operations):
-        properties = dict(op={'const': op}, params=tools[kind + '_' + op]['inputSchema']['properties']['params'])
-        if op != 'add_tool' and (op.startswith('add_') or op == 'duplicate'):
-            properties['as'] = dict(type='string', minLength=1)
-        variants.append(dict(type='object', required=['op', 'params'], properties=properties,
-                             additionalProperties=False))
-    batch['operations'].update(minItems=1, items=dict(oneOf=variants))
+    item = dict(type='object', required=['op', 'params'], additionalProperties=False, properties={
+        'op': dict(type='string', enum=sorted(operations)), 'params': dict(type='object'),
+        'as': dict(type='string', minLength=1, description='Unique creation alias except add_tool.')})
+    batch['operations'].update(minItems=1, items=item, description='See %s_<op> for params.' % kind)
+    tools['flatcam_edit_objects']['inputSchema']['properties']['operations'].update(
+        minItems=1, items=dict(item, properties={**item['properties'], 'op': dict(type='string')}))
     options = {k: FIELDS.get(k, dict(type=v)) for k, v in Canvas.OPTIONS.items()}
     options.update(bounds=FIELDS['bounds'], batch_end=dict(type='boolean'), validation_failure=dict(type='boolean'),
                    checkpoints=dict(type='array', items=dict(type='integer', minimum=0)))
@@ -154,16 +226,90 @@ def schemas(kind='gerber'):
 
 TOOLS = schemas()
 EDITOR_TOOLS = {'geo_editor': schemas('geometry'), 'exc_editor': schemas('excellon')}
+BY_KIND = {'gerber': TOOLS, 'geometry': EDITOR_TOOLS['geo_editor'], 'excellon': EDITOR_TOOLS['exc_editor']}
+COMPACT = {name: TOOLS[name] for name in ('automation_search', 'automation_describe', 'automation_execute')}
+PROJECT_HANDLERS = {name: module for module in (ProjectObjects, Transforms) for name in module.TOOLS}
+TOOLS.update(ProjectObjects.TOOLS)
+TOOLS.update(Transforms.TOOLS)
+PROJECT_ONLY = ('flatcam_create_object', 'flatcam_select_object', 'flatcam_select_objects', 'flatcam_edit_objects',
+                *PROJECT_HANDLERS)
+PROJECT_MODULES = (Projects, Recovery, Files, GeometryOps, Inspection, Settings, Cam, Fabrication, Gcode, Workflows)
+SERVICES = {name: module for module in PROJECT_MODULES for name in module.TOOLS}
+EXTRA_PERMISSIONS = {'project_open': 'manage_project', 'project_restore_checkpoint': 'manage_project',
+                     'project_convert_units': 'modify',
+                     **{name: 'create' for name in Files.TOOLS if name.startswith('file_import')}}
+
+
+def tool_category(name):
+    module = SERVICES.get(name) or PROJECT_HANDLERS.get(name)
+    if module:
+        return module.__name__.rsplit('.', 1)[-1].lower()
+    return name.partition('_')[0]
 
 
 class Client:
     @property
     def tools(self):
-        if self.app.call_source == 'app':
-            return TOOLS
-        tools = EDITOR_TOOLS.get(self.app.call_source, TOOLS)
-        return {key: value for key, value in tools.items()
-                if key not in ('flatcam_create_object', 'flatcam_select_object')}
+        if getattr(self.runner, 'mcp_profile', 'full') == 'compact':
+            return COMPACT
+        return {**self.catalog(), **COMPACT}
+
+    def permitted_operations(self, operations):
+        return sorted(op for op in operations if self.runner.permissions.get(OPERATION_PERMISSION[op]))
+
+    def catalog(self, kind=None):
+        source = self.app.call_source
+        tools = BY_KIND[kind] if kind else EDITOR_TOOLS.get(source, TOOLS)
+        project = source == 'app' and not kind
+        allowed = self.runner.permissions.get
+        result = {}
+        for name, tool in tools.items():
+            if name in COMPACT or (not project and name in PROJECT_ONLY):
+                continue
+            if project and not name.startswith('flatcam_') and name not in BEGIN and name != 'app_get_capabilities':
+                continue
+            if name in PROJECT_HANDLERS:
+                if not allowed('inspect') or (name == 'flatcam_zoom_objects' and not self.runner.follow):
+                    continue
+                category = PROJECT_HANDLERS[name].PERMISSIONS[name]
+                if not allowed(category) and name in ('flatcam_transform_objects', 'flatcam_layout_objects'):
+                    schema = tool['inputSchema']
+                    fields = dict(schema['properties'], preview=dict(type='boolean', const=True))
+                    tool = dict(tool, inputSchema=dict(schema, properties=fields,
+                                                       required=[*schema['required'], 'preview']))
+                    category = 'inspect'
+            elif name == 'flatcam_create_object':
+                category = 'create'
+            elif name.startswith('canvas_capture'):
+                category = 'capture'
+            elif name in HISTORY:
+                category = 'modify'
+            else:
+                category = OPERATION_PERMISSION.get(name.partition('_')[2], 'inspect')
+            if not allowed(category):
+                continue
+            if name.startswith('canvas_zoom') and not self.runner.follow:
+                continue
+            if name in ('automation_execute_batch', 'flatcam_edit_objects'):
+                schema = tool['inputSchema']
+                fields = dict(schema['properties'])
+                operations = fields['operations']
+                item = operations['items']
+                props = item['properties']
+                ops = self.permitted_operations(props['op'].get('enum', OPERATION_PERMISSION))
+                if not ops:
+                    continue
+                fields['operations'] = dict(operations, items=dict(item, properties=dict(
+                    props, op=dict(type='string', enum=ops))))
+                if not allowed('capture'):
+                    fields.pop('capture', None)
+                tool = dict(tool, inputSchema=dict(schema, properties=fields))
+            result[name] = tool
+        if project and allowed('inspect'):
+            for name, module in SERVICES.items():
+                if allowed(module.PERMISSIONS[name]) and allowed(EXTRA_PERMISSIONS.get(name, 'inspect')):
+                    result[name] = module.TOOLS[name]
+        return result
 
     def __init__(self, app):
         self.app = app
@@ -174,16 +320,26 @@ class Client:
         self.loading = None
         self.finishing = None
         self.batch = None
+        self.sequence = None
+        self.closed = False
+        self.workflow = None
 
     def require(self, category):
+        if self.closed:
+            raise PermissionError('Client disconnected.')
         if not self.runner.permissions.get(category):
             raise PermissionError('%s is not permitted.' % category)
 
     def close(self):
+        self.closed = True
+        Settings.close(self)
+        if self.workflow is not None:
+            self.workflow.cancel()
+            self.workflow = None
         self.runner.disconnect_external(self.session)
         self.session = None
         self.entries.clear()
-        self.loading = self.batch = None
+        self.loading = self.batch = self.finishing = self.sequence = None
 
     def collection(self, name, args):
         app = self.app
@@ -191,6 +347,34 @@ class Client:
         objects = {o.obj_options['name']: o for o in app.collection.get_list()}
         if name == 'flatcam_list_objects':
             return dict(status='ok', objects=[dict(name=k, kind=o.kind) for k, o in objects.items()])
+        if name in ('flatcam_get_objects', 'flatcam_get_selection', 'flatcam_select_objects', 'flatcam_edit_objects'):
+            names = args.get('names')
+            if 'names' in args and (not names or any(not isinstance(n, str) or n not in objects for n in names)
+                                    or len(set(names)) != len(names)):
+                raise ValueError('Expected unique, existing object names.')
+            if name == 'flatcam_get_objects':
+                return dict(status='ok', objects=[dict(name=n, kind=objects[n].kind) for n in names])
+            selected = [o.obj_options['name'] for o in app.collection.get_selected()]
+            if name == 'flatcam_edit_objects':
+                if bool(names) == args.get('selected', False):
+                    raise ValueError('Supply names or selected:true.')
+                return self.edit_objects(args, objects, names or selected, selected)
+            if name == 'flatcam_select_objects':
+                action = args['action']
+                if action in ('all', 'clear') and names is None:
+                    wanted = list(objects) if action == 'all' else []
+                elif action in ('replace', 'add', 'remove', 'toggle') and names:
+                    wanted = [] if action == 'replace' else selected.copy()
+                    for target in names:
+                        if target in wanted and action in ('remove', 'toggle'):
+                            wanted.remove(target)
+                        elif target not in wanted and action != 'remove':
+                            wanted.append(target)
+                else:
+                    raise ValueError('Invalid selection action or names.')
+                self.select(wanted, objects)
+                selected = [o.obj_options['name'] for o in app.collection.get_selected()]
+            return dict(status='ok', objects=[dict(name=n, kind=objects[n].kind) for n in selected])
         target = args['name']
         if name == 'flatcam_create_object':
             if app.call_source != 'app' or target in objects or args['kind'] != 'gerber':
@@ -208,6 +392,55 @@ class Client:
             if app.collection.get_active() is not objects[target]:
                 raise ValueError('Could not select object.')
         return dict(status='ok', name=target, kind=objects[target].kind)
+
+    def targets(self, args):
+        collection = self.app.collection
+        if ('names' in args) == args.get('selected', False):
+            raise ValueError('Supply names or selected:true.')
+        if 'names' in args:
+            names = args['names']
+            objects = {o.obj_options['name']: o for o in collection.get_list()}
+            if not isinstance(names, list) or any(not isinstance(n, str) or n not in objects for n in names) or \
+                    len(set(names)) != len(names):
+                raise ValueError('Expected unique, existing object names.')
+            targets = [objects[n] for n in names]
+        else:
+            targets = list(collection.get_selected())
+        if not targets or any(getattr(obj, 'deleted', False) for obj in targets):
+            raise ValueError('Expected at least one live project object.')
+        return targets
+
+    def project_action(self, name, args):
+        if self.app.call_source != 'app' or self.runner.session or self.loading or self.finishing or self.batch:
+            raise ValueError('Expected an idle project.')
+        self.require('inspect')
+        if name in SERVICES:
+            module = SERVICES[name]
+            self.require(module.PERMISSIONS[name])
+            if name in EXTRA_PERMISSIONS:
+                self.require(EXTRA_PERMISSIONS[name])
+            return module.dispatch(self, name, args)
+        handler = PROJECT_HANDLERS[name]
+        if name not in ('flatcam_transform_objects', 'flatcam_layout_objects') or args.get('preview') is not True:
+            self.require(handler.PERMISSIONS[name])
+        if name == 'flatcam_zoom_objects' and not self.runner.follow:
+            raise PermissionError('Enable Follow before zooming.')
+        targets = []
+        if name in ('flatcam_transform_undo', 'flatcam_transform_redo') or (
+                name == 'flatcam_visibility' and args.get('action') == 'restore'):
+            if 'names' in args or 'selected' in args:
+                raise ValueError('This action takes no targets.')
+        else:
+            targets = self.targets(args)
+        return handler.dispatch(self, name, args, targets)
+
+    def select(self, names, objects):
+        collection = self.app.collection
+        collection.set_all_inactive()
+        for target in names:
+            collection.set_active(target)
+        if {id(o) for o in collection.get_selected()} != {id(objects[n]) for n in names}:
+            raise ValueError('Could not set project selection.')
 
     def begin(self, target):
         self.require('inspect')
@@ -275,6 +508,8 @@ class Client:
 
     def _attach(self, target):
         r = self.runner
+        if self.closed:
+            raise ValueError('Client disconnected.')
         self.session = r.begin(target)
         r.external_session = self.session
         r.external = True
@@ -286,7 +521,7 @@ class Client:
         self.call_source = self.app.call_source
         self.editor_session = self._editor_session()
         return dict(status='ok', session=self.session, target=target, revision=0, units=r.storage.units,
-                    operations=sorted(r.operations))
+                    operations=self.permitted_operations(r.operations))
 
     def _stack(self, redo=False):
         e = self.editor
@@ -333,15 +568,170 @@ class Client:
         self.revision += 1
         return dict(status='ok', revision=self.revision)
 
+    def edit_objects(self, args, objects, names, selected):
+        units, operations = args['units'], args['operations']
+        if self.runner.session or not names or not operations or units.upper() not in ('MM', 'IN', 'INCH'):
+            raise ValueError('Expected idle project, targets, operations and mm or in units.')
+        categories = {'inspect'}
+        checked = set()
+        for target in names:
+            kind = objects[target].kind
+            if kind not in BY_KIND:
+                raise ValueError('Not editable: %s' % target)
+            if kind in checked:
+                continue
+            checked.add(kind)
+            fields = BY_KIND[kind]['automation_execute_batch']['inputSchema']['properties']
+            supported = fields['operations']['items']['properties']['op']['enum']
+            aliases = {}
+            for item in operations:
+                op, _, alias = resolve(item, aliases, units, supported)
+                schema = BY_KIND[kind][kind + '_' + op]['inputSchema']['properties']['params']
+                params = item['params']
+                if not valid_parameter(params, schema):
+                    raise ValueError('Check %s parameters for %s.' % (op, target))
+                if op == 'add_arc' and not 0 < abs(params['stop'] - params['start']) <= 360:
+                    raise ValueError('Expected a nonzero sweep of at most one turn.')
+                if op == 'add_slot' and params['start'] == params['end']:
+                    raise ValueError('Slot endpoints must be distinct.')
+                if 'points' in params:
+                    points = _points(params, 1)
+                    if op == 'add_region' and points[0] != points[-1]:
+                        raise ValueError('Region requires a closed ring.')
+                    if op in ('add_polygon', 'add_region') and not Polygon(points).is_valid:
+                        raise ValueError('Expected a valid polygon.')
+                if alias:
+                    aliases[alias] = alias
+                categories.add(OPERATION_PERMISSION[op])
+        for category in categories:
+            self.require(category)
+        self.sequence = self._edit_each(objects, names, selected, units, operations, categories)
+        return self.operation_progress()
+
+    def _wait(self, response):
+        # Native load, batch and save each have their own pending state.
+        # Yield to the server's GUI timer rather than running a nested event loop.
+        while response is None:
+            yield
+            response = self._progress()
+        if self.closed:
+            raise ValueError('Client disconnected.')
+        return response
+
+    def _edit_each(self, objects, names, selected, units, operations, categories):
+        completed = []
+        report = dict(status='ok', completed=completed, remaining=[])
+        r = self.runner
+        for index, target in enumerate(names):
+            session = None
+            try:
+                if self.app.call_source != 'app' or r.session or \
+                        self.app.collection.get_by_name(target) is not objects[target]:
+                    raise ValueError('Project or target changed.')
+                for category in categories:
+                    self.require(category)
+                opened = yield from self._wait(self.begin(target))
+                session = opened['session']
+                if self.source is not objects[target] or not self.opened:
+                    raise ValueError('Target changed during loading.')
+                scope = dict(target=target, session=session, expected_revision=0, units=units)
+                request = dict(scope, operations=operations)
+                result = yield from self._wait(self._call('automation_execute_batch', request))
+                if result['status'] != 'ok':
+                    report.update(code=result['code'], index=result.get('index', len(result['results'])))
+                    raise ValueError(result['message'])
+                scope['expected_revision'] = result['revision']
+                if self.app.collection.get_by_name(target) is not objects[target]:
+                    raise ValueError('Project target changed before save.')
+                yield from self._wait(self._call(objects[target].kind + '_finish_edit', scope))
+                completed.append(target)
+            except Exception as exc:
+                report.update(status='error', message=str(exc), failed=target, remaining=names[index + 1:])
+                if isinstance(exc, PermissionError):
+                    report['code'] = 'permission_denied'
+                self.batch = self.loading = None
+                if not self.closed and session and session == self.session == r.session == r.external_session and r.external:
+                    try:
+                        self._check_exit()
+                        cancel = dict(target=target, session=session, expected_revision=r.revision, units=units)
+                        name = objects[target].kind + '_cancel_edit'
+                        yield from self._wait(self._call(name, cancel, cleanup=True))
+                    except Exception as cleanup:
+                        report['cleanup_error'] = str(cleanup)
+                break
+            if index + 1 < len(names):
+                yield
+        if not self.closed and self.app.call_source == 'app' and not r.session and all(
+                self.app.collection.get_by_name(n) is objects[n] for n in selected):
+            try:
+                self.select(selected, objects)
+            except Exception as exc:
+                report['selection_error'] = str(exc)
+        return report
+
     def call(self, name, args):
-        if name not in self.tools or not isinstance(args, dict):
+        if self.workflow is not None and self.workflow.state == 'running':
+            raise ValueError('Workflow in progress.')
+        if self.sequence is not None:
+            raise ValueError('Object edits are in progress.')
+        if self.closed or not isinstance(name, str):
+            raise ValueError('Inactive client or invalid tool name.')
+        if getattr(self.runner, 'mcp_profile', 'full') == 'compact' and name not in COMPACT:
+            raise ValueError('Use automation_execute.')
+        return self._call(name, args)
+
+    def _call(self, name, args, cleanup=False):
+        if isinstance(name, str) and name in SERVICES:
+            if not isinstance(args, dict) or not valid_parameter(args, SERVICES[name].TOOLS[name]['inputSchema']):
+                raise ValueError('Check project tool fields and argument types.')
+            return self.project_action(name, args)
+        tools = EDITOR_TOOLS.get(self.app.call_source, TOOLS)
+        if not isinstance(name, str) or name not in tools or not isinstance(args, dict) or (
+                self.app.call_source != 'app' and name in PROJECT_ONLY):
             raise ValueError('Unknown tool or invalid arguments.')
-        schema = self.tools[name]['inputSchema']
+        schema = tools[name]['inputSchema']
+        if name in PROJECT_HANDLERS:
+            if not valid_parameter(args, schema):
+                raise ValueError('Check project tool fields and argument types.')
+            return self.project_action(name, args)
         fields = schema['properties']
         if not set(schema['required']).issubset(args) or any(
                 k not in fields or type(v) is not TYPES[fields[k]['type']] or
                 (isinstance(v, str) and not v.strip()) for k, v in args.items()):
             raise ValueError('Check required fields and argument types.')
+        if name == 'automation_execute':
+            if args['name'] in COMPACT:
+                raise ValueError('Specify an executable tool.')
+            return self._call(args['name'], args.get('arguments', {}))
+        if name in COMPACT:
+            kind = args.get('kind')
+            if kind and kind not in BY_KIND:
+                raise ValueError('Unknown editor kind.')
+            catalog = self.catalog(kind)
+            if name == 'automation_search':
+                if not valid_parameter(args, schema):
+                    raise ValueError('Invalid discovery parameters.')
+                query = args['query'].casefold()
+                name_query = query.replace(' ', '_')
+                category = args.get('category', '').casefold().rstrip('_')
+                if category == 'workflow':
+                    category = 'workflows'
+                matches = [key for key, tool in catalog.items()
+                           if (not category or tool_category(key) == category) and (
+                               query == '*' or name_query in key or query in tool['description'].casefold())]
+                offset, limit = args.get('offset', 0), args.get('limit', len(matches))
+                result = dict(tools=matches[offset:offset + limit])
+                if offset + limit < len(matches):
+                    result['next_offset'] = offset + limit
+                return result
+            if args['name'] not in catalog:
+                raise ValueError('Unknown or unavailable tool.')
+            return catalog[args['name']]
+        if name == 'app_get_capabilities':
+            self.require('inspect')
+            catalog = self.catalog()
+            return dict(status='ok', context=self.app.call_source, total=len(catalog),
+                        categories=dict(Counter(tool_category(key) for key in catalog)))
         if name.startswith('flatcam_'):
             return self.collection(name, args)
         if name in BEGIN:
@@ -359,7 +749,10 @@ class Client:
         if not r.external or r.external_session != self.session or args['expected_revision'] != r.revision:
             raise ValueError('Stale revision or inactive client.')
         if name in COMMIT + ROLLBACK:
-            self.require('inspect')
+            # Only internal cancellation of this sequence's provisional edits
+            # may run after inspection permission was withdrawn.
+            if not cleanup or name not in ROLLBACK:
+                self.require('inspect')
             revision = r.revision
             exit_editor = self.opened and not name.startswith('automation_')
             if exit_editor:
@@ -381,6 +774,8 @@ class Client:
                 # Ending the session emits synchronous UI callbacks. They must
                 # not cause an editor opened in the meantime to be closed.
                 self._check_exit()
+                if self.closed:
+                    raise ValueError('Client disconnected before editor exit.')
                 # Inspection alone must not rewrite the object through a round trip.
                 action = 'save' if name in COMMIT and revision else 'discard'
                 self.session = None
@@ -404,9 +799,26 @@ class Client:
             self.require('capture')
         results = r.execute(self.session, args)
         self.batch = (results, len(args['operations']))
-        return self.progress()
+        return self._progress()
 
     def progress(self):
+        if self.workflow is not None and self.workflow.state == 'running':
+            return self.workflow.advance(self)
+        return self.operation_progress()
+
+    def operation_progress(self):
+        if self.sequence is None:
+            return self._progress()
+        try:
+            return next(self.sequence)
+        except StopIteration as done:
+            self.sequence = None
+            return done.value
+        except Exception:
+            self.sequence = None
+            raise
+
+    def _progress(self):
         if self.finishing is not None:
             revision, deadline = self.finishing
             editor = getattr(self, 'editor', self.runner.editor)

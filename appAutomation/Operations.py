@@ -10,6 +10,9 @@ OPERATIONS = {
     'add_text': ops.add_text, 'delete_shape': ops.delete_shape,
     'move_shape': ops.move_shape, 'resize_pad': ops.resize_pad, 'change_track_width': ops.change_track_width,
     'rotate': ops.rotate, 'mirror': ops.mirror, 'duplicate': ops.duplicate, 'delete_aperture': ops.delete_aperture,
+    'add_aperture': ops.add_aperture, 'edit_aperture': ops.edit_aperture,
+    'replace_path': ops.replace_path, 'edit_vertex': ops.edit_vertex, 'insert_vertex': ops.insert_vertex,
+    'delete_vertex': ops.delete_vertex, 'buffer_shape': ops.buffer_shape,
 }
 
 
@@ -42,7 +45,8 @@ def resolve(item, aliases, units, operations=OPERATIONS):
         raise ValueError('Unsupported operation for this target.')
     alias = item.get('as')
     if 'as' in item and (not isinstance(alias, str) or not alias or alias in aliases or
-                         name == 'add_tool' or not (name.startswith('add_') or name == 'duplicate')):
+                         name in ('add_tool', 'add_aperture') or
+                         not (name.startswith('add_') or name == 'duplicate')):
         raise ValueError('Expected a unique creation alias.')
     params = item.get('params')
     if not isinstance(params, dict) or 'units' in params:

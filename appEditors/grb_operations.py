@@ -495,3 +495,137 @@ def delete_aperture(storage, params, factor):
         return _error('in_use', 'Cannot delete an aperture still in use.')
     del storage.apertures[key]
     return dict(status='ok', created=[], changed=[], deleted=[], deleted_aperture=key, bounds=None, warnings=[])
+
+
+def _aperture_definition(params, factor):
+    kind = params['shape']
+    if kind == 'C' and not {'width', 'height'}.intersection(params):
+        return dict(type='C', size=_length(params['diameter'], factor))
+    if kind in ('R', 'O') and 'diameter' not in params:
+        width, height = _length(params['width'], factor), _length(params['height'], factor)
+        return dict(type=kind, width=width, height=height, size=_number(math.hypot(width, height)))
+    raise ValueError('Expected C with diameter or R/O with width and height.')
+
+
+@_operation('aperture', 'shape', 'diameter', 'width', 'height')
+def add_aperture(storage, params, factor):
+    key = params['aperture']
+    if type(key) is not int or key < 10 or key in numeric_aperture_codes(storage.apertures):
+        raise ValueError('Expected an unused integer aperture code of at least 10.')
+    definition = _aperture_definition(params, factor)
+    storage.apertures[key] = dict(definition, geometry=[])
+    return dict(status='ok', created=[], changed=[], deleted=[], created_aperture=key,
+                bounds=None, warnings=[])
+
+
+@_operation('aperture', 'shape', 'diameter', 'width', 'height')
+def edit_aperture(storage, params, factor):
+    key = params['aperture']
+    if type(key) not in (int, str) or key not in storage.apertures:
+        raise ValueError('Unknown aperture.')
+    definition = _aperture_definition(params, factor)
+    tool = storage.apertures[key]
+    if tool.get('type') not in ('C', 'R', 'O') or tool.get('hole'):
+        raise ValueError('Expected a simple native aperture without a hole.')
+    if tool['geometry'] and definition['type'] != tool['type']:
+        raise ValueError('Cannot change the type of an aperture in use.')
+    records = []
+    bounds = []
+    # Validate every replacement before touching the live layer. Each isolated
+    # resize uses the same native-flash checks as an individual resize.
+    for shape in tool['geometry']:
+        staged = copy(shape)
+        staged.geo = dict(shape.geo)
+        isolated = GerberStorage({key: dict(tool, geometry=[staged])}, storage.app, storage.units)
+        stroke = shape_kind(tool, shape.geo) == 'stroke'
+        if stroke:
+            follow = shape.geo['follow']
+            expected = follow.buffer(tool['size'] / 2, gerber_quad_segs(
+                storage.app.options, tool['size'] / 2, storage.units))
+            if not _matches_image(shape.geo.get('solid'), expected):
+                raise ValueError('Track geometry does not match the native aperture.')
+        dimensions = dict(params, id=shape_id(staged))
+        if stroke:
+            dimensions['width'] = dimensions.pop('diameter')
+        result = _resize(isolated, dimensions, factor, stroke)
+        if result['status'] != 'ok':
+            return result
+        records.append(staged.geo)
+        bounds.append(box(*result['bounds']))
+    changed = [shape_id(shape) for shape in tool['geometry']]
+    for shape, record in zip(tool['geometry'], records):
+        shape.geo = record
+    if definition['type'] == 'C':
+        tool.pop('width', None)
+        tool.pop('height', None)
+    tool.update(definition)
+    return dict(status='ok', created=[], changed=changed, deleted=[], changed_aperture=key,
+                bounds=total_bounds(bounds).tolist() if bounds else None, warnings=[])
+
+
+def _edit_track(storage, params, factor, operation):
+    tool, shape = _target(storage, params)
+    record = dict(shape.geo)
+    if tool.get('type') != 'C' or tool.get('hole') or shape_kind(tool, record) != 'stroke' or \
+            'solid' not in record or 'clear' in record:
+        raise ValueError('Expected a simple dark circular-aperture track.')
+    radius = _length(tool['size'], 1) / 2
+    quads = gerber_quad_segs(storage.app.options, radius, storage.units)
+    if not _matches_image(record['solid'], record['follow'].buffer(radius, quads)):
+        raise ValueError('Track geometry does not match the native aperture.')
+    points = list(record['follow'].coords)
+    if operation == 'replace':
+        points = _points(params, factor)
+    else:
+        index = params['index']
+        limit = len(points) + (operation == 'insert')
+        if type(index) is not int or not 0 <= index < limit:
+            raise ValueError('Expected an existing zero-based vertex index (or end index for insertion).')
+        if operation == 'insert':
+            points.insert(index, _point(params['position'], factor))
+        elif operation == 'edit':
+            points[index] = _point(params['position'], factor)
+        else:
+            del points[index]
+        points = _points(dict(points=points), 1)
+    record['follow'] = LineString(points)
+    record['solid'] = record['follow'].buffer(radius, quads)
+    return _replace(storage, params, tool, shape, record)
+
+
+@_operation('id', 'points', *_guard)
+def replace_path(storage, params, factor):
+    return _edit_track(storage, params, factor, 'replace')
+
+
+@_operation('id', 'index', 'position', *_guard)
+def edit_vertex(storage, params, factor):
+    return _edit_track(storage, params, factor, 'edit')
+
+
+@_operation('id', 'index', 'position', *_guard)
+def insert_vertex(storage, params, factor):
+    return _edit_track(storage, params, factor, 'insert')
+
+
+@_operation('id', 'index', *_guard)
+def delete_vertex(storage, params, factor):
+    return _edit_track(storage, params, factor, 'delete')
+
+
+@_operation('id', 'distance', *_guard)
+def buffer_shape(storage, params, factor):
+    tool, shape = _target(storage, params)
+    record = dict(shape.geo)
+    images = [key for key in ('solid', 'clear') if record.get(key) is not None]
+    if len(images) != 1:
+        raise ValueError('Expected one dark or clear image.')
+    distance = _number(_number(params['distance']) * factor)
+    if distance == 0:
+        raise ValueError('Expected a nonzero buffer distance.')
+    key = images[0]
+    record[key] = record[key].buffer(distance, gerber_quad_segs(
+        storage.app.options, abs(distance), storage.units))
+    record['follow'] = record[key].boundary
+    # Buffering changes the native aperture representation to a region.
+    return _replace(storage, params, tool, shape, record, dict(type='REG', size=0.0))

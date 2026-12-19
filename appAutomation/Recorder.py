@@ -39,7 +39,7 @@ def _locations(tools, identities):
 
 
 class EditDelta:
-    """Only changed records and membership, including exposure order frozen on first insertion."""
+    """Changed records, tool definitions and membership, including frozen exposure order."""
 
     def __init__(self, before, after, geos, result):
         identities = set(result['created'] + result['changed'] + result['deleted'])
@@ -49,6 +49,12 @@ class EditDelta:
             self.old = self.new = ()
         self.removed = [(i, k, dict(tool, geometry=[])) for i, (k, tool) in enumerate(before.items()) if k not in after]
         self.added = [(i, k, dict(tool, geometry=[])) for i, (k, tool) in enumerate(after.items()) if k not in before]
+        self.metadata = {}
+        for key in before.keys() & after.keys():
+            old = {k: v for k, v in before[key].items() if k != 'geometry'}
+            new = {k: v for k, v in after[key].items() if k != 'geometry'}
+            if old != new:
+                self.metadata[key] = (deepcopy(old), deepcopy(new))
         self.records = {shape: (geos.get(shape), shape.geo) for shape in shapes(after)
                         if geos.get(shape) is not shape.geo}
         for _, _, shape in self.old:
@@ -67,6 +73,10 @@ class EditDelta:
                 tools[later] = tools.pop(later)
         for key, index, shape in self.new if forward else self.old:
             tools[key]['geometry'].insert(index, shape)
+        for key, pair in self.metadata.items():
+            geometry = tools[key]['geometry']
+            tools[key].clear()
+            tools[key].update(deepcopy(pair[int(forward)]), geometry=geometry)
         for shape, pair in self.records.items():
             record = pair[int(forward)]
             if record is not None:

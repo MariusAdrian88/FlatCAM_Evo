@@ -17,8 +17,14 @@ from appAutomation.Operations import OPERATIONS, capture_policy, resolve, shapes
 from appAutomation.Recorder import EditDelta, Recorder, prepare, references, resolution
 from appEditors.grb_operations import GerberStorage, shape_id
 
-PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file')
+PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file',
+               'read_file', 'manage_project', 'settings')
 OPERATION_PERMISSION = {
+    'add_aperture': 'create', 'edit_aperture': 'modify', 'buffer_shape': 'modify',
+    'edit_slot': 'modify', 'select_features': 'modify',
+    'add_circle': 'create', 'array': 'create', 'replace_path': 'modify',
+    'edit_vertex': 'modify', 'insert_vertex': 'modify', 'delete_vertex': 'modify',
+    'scale': 'modify', 'resize_feature': 'modify', 'resize_tool': 'modify', 'delete_tool': 'remove_shape',
     'add_path': 'create', 'select_shape': 'modify',
     'add_tool': 'create', 'add_drill': 'create', 'add_slot': 'create',
     'add_pad': 'create', 'add_track': 'create', 'add_region': 'create', 'add_polygon': 'create',

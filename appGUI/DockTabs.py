@@ -6,7 +6,7 @@
 
 import sys
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtWidgets, sip
 
 from appGUI.GUIElements import FCDock
 
@@ -145,7 +145,12 @@ class DockTabs:
     def update_title_bars(self) -> None:
         """A dock that is a tab at the bottom shows no title bar; floating, alone or at another edge it shows one."""
         self._bars_pending = False
+        # A queued update can outlive the window or a dock during Qt teardown.
+        if sip.isdeleted(self.window):
+            return
         for dock in [self.home] + self.docks:
+            if sip.isdeleted(dock):
+                continue
             hide = self._at_bottom(dock) and bool(self.window.tabifiedDockWidgets(dock))
             bar = dock.titleBarWidget()
             if hide and bar is None:

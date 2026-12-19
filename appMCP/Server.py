@@ -25,7 +25,7 @@ def tool_result(result):
 
     text = json.dumps(result, default=encode, allow_nan=False, separators=(',', ':'))
     return dict(content=[dict(type='text', text=text), *images], structuredContent=json.loads(text),
-                isError=result['status'] == 'error')
+                isError=result.get('status') == 'error')
 
 
 class Server(QtCore.QObject):
@@ -164,11 +164,10 @@ class Server(QtCore.QObject):
         # invalidated immediately instead of lingering half-connected.
         if not self.pending:
             return
-        key = self.pending[0]
         self.pending = None
         self.timer.stop()
-        self._http_posts.pop(key, None)
         if self.transport == 'http':
+            # Explicit cancellation still needs to abort the original POST.
             self._terminate_http()
         elif self.client is not None:
             try:
@@ -313,6 +312,7 @@ class Server(QtCore.QObject):
             self.http_stream = socket
             socket.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
                          b'Connection: close\r\n\r\n')
+            self.check_tools()
             return
         if method == 'DELETE':
             if body:
@@ -384,6 +384,9 @@ class Server(QtCore.QObject):
             self.stream.write(b'event: message\ndata: ' + message + b'\n\n')
 
     def check_tools(self):
+        # Keep the last advertised catalog until GET reconnects or tools/list refreshes it.
+        if self.transport == 'http' and self.http_stream is None:
+            return
         if self.tools_timer.isActive() and self.client is not None:
             tools = self.client.tools
             if tools != self.last_tools:
@@ -473,6 +476,6 @@ class Server(QtCore.QObject):
         self.pending = None
         self.timer.stop()
         if response['isError']:
-            self.error.emit('%s: %s' % (result['code'], result.get('message', '')))
+            self.error.emit('%s: %s' % (result.get('code', 'operation_failed'), result.get('message', '')))
         self.send(key, result=response)
         self.check_tools()

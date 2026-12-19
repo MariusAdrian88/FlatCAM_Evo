@@ -8,7 +8,23 @@ CHANGELOG for FlatCAM Evo
 
 19.12.2026
 
+Automation (MCP):
+- added: Full and Compact tool lists. Full remains the default. Compact exposes three tools to search, describe and run operations. Search by category, name or description and page through the results. Both lists follow the current editor and local permissions
+- added: inspect the application and open projects, create, open, switch, save and close projects, convert units and save checkpoints. Restoring a checkpoint opens a separate project. Save As refuses to overwrite an existing file
+- added: identify files by extension, import boards and individual files, import a folder or a batch and export objects. File reading, project management and settings have separate local permissions, off by default
+- added: inspect and change the project selection, create, copy, rename, show, hide, zoom, merge, split, convert and delete objects. Preview transformations, choose the pivot, align, distribute, make arrays and undo or redo transformations
+- added: Boolean operations, clipping, buffering, simplification, repair, hulls, boundaries and bounding boxes. Measure distances, angles, clearance, area and length, inspect holes and overlaps and check physical connectivity, drill containment and spacing between objects
+- added: edit several objects in order. Targets are checked first. Each successful edit is saved independently. A failure stops the sequence and reports the unfinished targets
+- added: create and edit Gerber apertures, change tracks and vertices and buffer shapes. Edit Geometry paths, circles and rectangles, Excellon drills, slots and tools, duplicate features and make linear arrays. Undo, redo and replay preserve aperture changes
+- added: isolation, copper clearing, painting, cutout, drill and slot milling, panelization, follow, extraction, etch compensation, Gerber inversion, non-copper regions, fiducials and QR codes
+- added: inspect cutters, preprocessors and machine profiles. Override isolation passes and overlap for one connection without changing saved preferences
+- added: generate G-code from Geometry and Excellon objects, inspect sections, check against the active machine profile and export with local approval. Machine status uses cached data and sends no controller commands
+- added: validate and run ordered project workflows, pause between steps, resume, cancel remaining steps, inspect results and replay completed workflows. Earlier changes remain if a later step fails
+- fixed: the HTTP server reports tool list changes, releases pending requests on cancellation and returns structured Compact results
+- added: a filterable inventory of MCP tools, corresponding application commands and remaining gaps in docs/automation/FlatCAM-Automation-Inventory.xlsx
+
 Shell:
+- fixed: a queued title bar update skips docks and windows that Qt has already closed and deleted
 - changed: the TCL Shell and the System Shell are now two docks shown as tabs at the bottom of the window, not one dock with its own inner tabs. Each tab can be reordered, dragged out to float, docked at another edge or dropped on another dock group as a tab. Dragging it back onto the shell tabs joins the group again
 - changed: the bottom area is the home position of the shell docks. The close button of a dock that floats or sits at another edge moves it back to the bottom: it becomes a tab of the dock that is there (the TCL Shell first), else it docks there alone. The close button of a dock at the bottom does nothing, and a middle-click on the dock does the same as its close button. Only the Toggle Shell action (menu and shortcut) hides and shows the TCL Shell together with its tabs
 - changed: a shell dock that is a tab at the bottom has no title bar: its tab is the handle to drag it. A dock that floats, is alone at the bottom or sits at another edge keeps its title bar with the float and close buttons. A dragged out dock keeps the native window frame of the system and its theme, so in the Windows dark mode its title bar stays dark

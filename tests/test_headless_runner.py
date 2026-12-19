@@ -62,7 +62,7 @@ def _gui_script_app():
     from unittest.mock import create_autospec
     from appCommon.Common import AppLogging
     app = _app()
-    app.ui = SimpleNamespace(shell_dock=Mock())
+    app.ui = SimpleNamespace(shell_dock=Mock(), dock_tabs=Mock())
     app.shell.open_processing = Mock()
     app.shell.close_processing = Mock()
     app.shell.show_tcl_page = Mock()

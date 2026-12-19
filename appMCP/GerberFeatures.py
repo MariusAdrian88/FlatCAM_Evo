@@ -1,0 +1,38 @@
+"""Typed Gerber aperture, track and region adjustments."""
+
+
+POINT = dict(type='array', items=dict(type='number'), minItems=2, maxItems=2)
+IDENTITY = dict(type='string', minLength=1)
+POSITIVE = dict(type='number', exclusiveMinimum=0)
+INDEX = dict(type='integer', minimum=0)
+
+
+def _schema(fields, required, guarded=False):
+    fields = dict(fields)
+    if guarded:
+        fields.update(minimum=POSITIVE, against=dict(type='array', items=IDENTITY, minItems=1),
+                      exclude=dict(type='array', items=IDENTITY))
+    result = dict(type='object', properties=fields, required=required, additionalProperties=False)
+    if guarded:
+        result['dependentRequired'] = dict(minimum=['against'], against=['minimum'],
+                                           exclude=['minimum', 'against'])
+    return result
+
+
+SCHEMAS = {
+    'replace_path': _schema(dict(id=IDENTITY, points=dict(type='array', items=POINT, minItems=2)),
+                            ['id', 'points'], True),
+    'edit_vertex': _schema(dict(id=IDENTITY, index=INDEX, position=POINT), ['id', 'index', 'position'], True),
+    'insert_vertex': _schema(dict(id=IDENTITY, index=INDEX, position=POINT), ['id', 'index', 'position'], True),
+    'delete_vertex': _schema(dict(id=IDENTITY, index=INDEX), ['id', 'index'], True),
+    'buffer_shape': _schema(dict(id=IDENTITY, distance=dict(type='number')), ['id', 'distance'], True),
+}
+for _name in ('add_aperture', 'edit_aperture'):
+    SCHEMAS[_name] = _schema(dict(
+        aperture=dict(type='integer', minimum=10) if _name == 'add_aperture' else dict(type=['integer', 'string']),
+        shape=dict(type='string', enum=['C', 'R', 'O']), diameter=POSITIVE, width=POSITIVE, height=POSITIVE),
+        ['aperture', 'shape'])
+    SCHEMAS[_name]['oneOf'] = [
+        dict(required=['diameter'], properties=dict(shape=dict(const='C'), width=False, height=False)),
+        dict(required=['width', 'height'], properties=dict(shape=dict(enum=['R', 'O']), diameter=False)),
+    ]
