@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from PyQt6 import QtCore, QtWidgets
 from shapely import Point
 
-from tests.test_levelling_audit import make_audit_tool, FakeGrbl, emitted
+from tests.test_levelling_tool import make_audit_tool, FakeGrbl, emitted
 
 
 def gcode(count):

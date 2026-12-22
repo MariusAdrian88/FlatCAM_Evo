@@ -275,23 +275,24 @@ class ImageTraceTestCase(unittest.TestCase):
         self.assertEqual(shape.geom_type, 'MultiPolygon')
         self.assertEqual(len(shape.geoms), 2)
 
-    def test_red_artwork_is_traced_in_bw(self):
-        # the binary mode of vtracer looks only at the red channel: without the grayscale step this is empty
-        img = Image.new('RGB', (64, 64), 'white')
-        ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(220, 20, 60))
-        self.assertAlmostEqual(svg_to_shape(trace(self.save(img))).area, 24 * 24)
+    def test_red_artwork_transparent_background_and_threshold(self):
+        with self.subTest('red artwork is traced in bw'):
+            # the binary mode of vtracer looks only at the red channel: without the grayscale step this is empty
+            img = Image.new('RGB', (64, 64), 'white')
+            ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(220, 20, 60))
+            self.assertAlmostEqual(svg_to_shape(trace(self.save(img))).area, 24 * 24)
 
-    def test_transparent_background_is_white(self):
-        img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
-        ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(0, 0, 0, 255))
-        self.assertAlmostEqual(svg_to_shape(trace(self.save(img))).area, 24 * 24)
+        with self.subTest('transparent background is white'):
+            img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
+            ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(0, 0, 0, 255))
+            self.assertAlmostEqual(svg_to_shape(trace(self.save(img))).area, 24 * 24)
 
-    def test_threshold(self):
-        img = Image.new('RGB', (64, 64), 'white')
-        ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(150, 150, 150))
-        path = self.save(img)
-        self.assertEqual(trace(path, threshold=128).count('<path'), 0)
-        self.assertAlmostEqual(svg_to_shape(trace(path, threshold=200)).area, 24 * 24)
+        with self.subTest('threshold'):
+            img = Image.new('RGB', (64, 64), 'white')
+            ImageDraw.Draw(img).rectangle((20, 20, 43, 43), fill=(150, 150, 150))
+            path = self.save(img)
+            self.assertEqual(trace(path, threshold=128).count('<path'), 0)
+            self.assertAlmostEqual(svg_to_shape(trace(path, threshold=200)).area, 24 * 24)
 
     def test_native_tracer_panic_is_a_reportable_conversion_failure(self):
         class PanicException(BaseException):

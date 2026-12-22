@@ -6206,3 +6206,1191 @@ tests/test_proteus_import.py::test_wireless_openings_mask_custom_antenna_without
 tests/test_sprint_layout.py::TestSprintLayoutFixture::test_copper_matches_reference_gerbers  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
 tests/test_sprint_layout.py::TestSprintLayoutFixture::test_every_hole_matches_a_reference_hole  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
 tests/test_sprint_layout.py::TestSprintLayoutFixtureRoundTrip::test_copper_and_drill_group_survive_import_export_reimport  # Board-file test dropped after the importer work; the parser stays covered by synthetic cases.
+
+# Test pruning toward the 4500 budget: duplicates, same-branch cases, subtest merges, board importer safety nets.
+tests/ecut/test_ecut_continuous_sender.py::test_focus_loss_cancels_continuous_jog[25]  # cut params to 1 (same branch)
+tests/ecut/test_ecut_continuous_sender.py::test_live_app_units_change_stops_ecut_hold[None]  # cut params to 1 (same branch)
+tests/ecut/test_ecut_continuous_transport.py::test_invalid_continuous_request_is_rejected_before_worker[0-0-nan]  # cut params to 3 (duplicate axis/feed cases)
+tests/ecut/test_ecut_continuous_transport.py::test_invalid_continuous_request_is_rejected_before_worker[6-0-60]  # cut params to 3 (duplicate axis/feed cases)
+tests/ecut/test_ecut_continuous_transport.py::test_start_rejects_conflicting_controller_work[active]  # cut params to prepared,state
+tests/ecut/test_ecut_continuous_transport.py::test_start_rejects_conflicting_controller_work[check]  # cut params to prepared,state
+tests/ecut/test_ecut_continuous_transport.py::test_start_rejects_conflicting_controller_work[partial]  # cut params to prepared,state
+tests/ecut/test_ecut_controller.py::test_config  # merged into test_config_persistence (motion_period default assert kept)
+tests/ecut/test_ecut_controller.py::test_dwell_uses_deadline[State.IDLE]  # 2 params -> 1 (RUNNING only)
+tests/ecut/test_ecut_controller.py::test_dwell_uses_deadline[State.RUNNING]  # 2 params -> 1 (RUNNING only)
+tests/ecut/test_ecut_controller.py::test_enabled_mpg_refuses_a_setting_that_is_not_sent[lock_pin-6]  # cut params to 1 (same loop)
+tests/ecut/test_ecut_controller.py::test_enabled_mpg_refuses_a_setting_that_is_not_sent[reverse-True]  # cut params to 1 (same loop)
+tests/ecut/test_ecut_controller.py::test_enabled_mpg_refuses_a_setting_that_is_not_sent[x100_pin-5]  # cut params to 1 (same loop)
+tests/ecut/test_ecut_controller.py::test_enabled_mpg_refuses_a_setting_that_is_not_sent[x10_pin-4]  # cut params to 1 (same loop)
+tests/ecut/test_ecut_controller.py::test_enabled_mpg_refuses_a_setting_that_is_not_sent[x1_pin-3]  # cut params to 1 (same loop)
+tests/ecut/test_ecut_controller.py::test_feed_override_scales_timing  # planner property covered in planner tests
+tests/ecut/test_ecut_controller.py::test_gcode_parsing  # dup, calls private _exec_line
+tests/ecut/test_ecut_controller.py::test_mpg_port_select_outside_the_wire_range_is_refused[-1]  # cut params to 2
+tests/ecut/test_ecut_controller.py::test_mpg_port_select_outside_the_wire_range_is_refused[True]  # cut params to 2
+tests/ecut/test_ecut_controller.py::test_rapid_ignores_feed_but_respects_axis_velocity  # planner property covered in planner tests
+tests/ecut/test_ecut_controller.py::test_record_travel_never_exceeds_feed_times_period  # planner property covered in planner tests
+tests/ecut/test_ecut_controller.py::test_step_conversion  # pins private _acc
+tests/ecut/test_ecut_fixes.py::test_bad_interpolation_in_json_file_refused  # deleted (dup)
+tests/ecut/test_ecut_fixes.py::test_homing_and_probing_refused_without_writes  # deleted (dup)
+tests/ecut/test_ecut_fixes.py::test_inch_mode_keeps_the_rotary_feed_in_degrees_per_minute  # deleted (dup)
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[-1]  # cut params to 2
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[3]  # cut params to 2
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program0-line 1]  # [G1 X1] dropped (dup of controller test_g1_without_feed_refused); the other ids are only renumbered, cases kept
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program1-motion mode]  # [G1 X1] dropped (dup of controller test_g1_without_feed_refused); the other ids are only renumbered, cases kept
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program2-duplicate]  # [G1 X1] dropped (dup of controller test_g1_without_feed_refused); the other ids are only renumbered, cases kept
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program4-conflicting]  # [G1 X1] dropped (dup of controller test_g1_without_feed_refused); the other ids are only renumbered, cases kept
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program5-cannot parse]  # [G1 X1] dropped (dup of controller test_g1_without_feed_refused); the other ids are only renumbered, cases kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[G2 X1 Y1 I1-G2]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[G28-G28]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[G99-G99]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[N10 G0 X1-N10]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[S1000-S1000]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[T1.5-T1.5]  # G28/N10 folded into program_control param list; rest dropped; M3 kept
+tests/ecut/test_ecut_fixes.py::test_usb_send_checks_write_result[10]  # dropped [10] (same branch)
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[G2--1-1-radius]  # cut params to 2
+tests/ecut/test_ecut_gcode_engine.py::test_arc_p_word_adds_full_helical_turns[G3-1-1-center]  # cut params to 2
+tests/ecut/test_ecut_gcode_engine.py::test_joined_xyz_a_path_has_the_xyz_junction_speed_of_the_same_corner_without_a[1]  # cut params to 1
+tests/ecut/test_ecut_gcode_engine.py::test_joined_xyz_a_path_has_the_xyz_junction_speed_of_the_same_corner_without_a[90]  # cut params to 1
+tests/ecut/test_ecut_gcode_engine.py::test_manual_pause_waits_for_the_required_confirmation[2]  # dup of sender_port real-API manual tool cycle test
+tests/ecut/test_ecut_gcode_engine.py::test_manual_pause_waits_for_the_required_confirmation[None]  # dup of sender_port real-API manual tool cycle test
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines2-0.005]  # 2 cases dropped; remaining ids only renumbered (index-based ids), cases kept
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines3-0.00508]  # 2 cases dropped; remaining ids only renumbered (index-based ids), cases kept
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines4-0.01]  # 2 cases dropped; remaining ids only renumbered (index-based ids), cases kept
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines5-None]  # 2 cases dropped; remaining ids only renumbered (index-based ids), cases kept
+tests/ecut/test_ecut_gcode_engine.py::test_path_control_modes_set_corner_deviation[lines6-0.005]  # 2 cases dropped; remaining ids only renumbered (index-based ids), cases kept
+tests/ecut/test_ecut_gcode_engine.py::test_rotary_feed_ignores_a_units_change_for_console_and_prepared_program[G20-G20]  # dropped (G20,G20)
+tests/ecut/test_ecut_gcode_engine.py::test_startup_cannot_wait_for_unavailable_operator_confirmation[$N1=T1M6]  # cut params to 1
+tests/ecut/test_ecut_gcode_engine.py::test_verified_settings_map_exactly[100-120-steps_per_mm-120]  # deleted (dup)
+tests/ecut/test_ecut_gcode_engine.py::test_verified_settings_map_exactly[110-120-max_velocity_mm_s-2]  # deleted (dup)
+tests/ecut/test_ecut_gcode_engine.py::test_verified_settings_map_exactly[120-5-acceleration_mm_s2-5]  # deleted (dup)
+tests/ecut/test_ecut_machine_settings.py::test_calibration_bounds_fail_before_motion[0-1-inf]  # dropped (True,1,60) and (0,1,inf)
+tests/ecut/test_ecut_machine_settings.py::test_calibration_bounds_fail_before_motion[True-1-60]  # dropped (True,1,60) and (0,1,inf)
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[ENABLE0-values0]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[ENABLE1-values3]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[ENABLE1-values4]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[ENABLE1-values5]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[ENABLE7-values1]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_machine_settings.py::test_new_output_alias_validation_rejects_unknown_or_invalid_fields_before_usb[UNKNOWN_OUTPUT-values2]  # cut to 3 cases; kept cases only renumbered
+tests/ecut/test_ecut_motion_dialog.py::test_calibration_calculator_rejects_invalid_results[args2]  # cut params to 2
+tests/ecut/test_ecut_motion_dialog.py::test_calibration_calculator_rejects_invalid_results[args3]  # cut params to 2
+tests/ecut/test_ecut_motion_dialog.py::test_calibration_calculator_rejects_invalid_results[args4]  # cut params to 2
+tests/ecut/test_ecut_motion_dialog.py::test_candidate_rejects_unsupported_values[nan]  # cut params to 2
+tests/ecut/test_ecut_motion_dialog.py::test_motor_calculator_rejects_invalid_values[args2]  # cut params to 2
+tests/ecut/test_ecut_motion_settings.py::test_api_rejects_invalid_braking_before_mutating_configuration[-1]  # cut params to 3
+tests/ecut/test_ecut_motion_settings.py::test_api_rejects_invalid_braking_before_mutating_configuration[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]  # cut params to 3
+tests/ecut/test_ecut_motion_settings.py::test_independent_braking_persists_through_sender_settings  # deleted
+tests/ecut/test_ecut_motion_tuning.py::test_invalid_axis_braking_limit_is_refused[0]  # cut params to 3
+tests/ecut/test_ecut_motion_tuning.py::test_invalid_axis_braking_limit_is_refused[10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]  # cut params to 3
+tests/ecut/test_ecut_planner.py::test_invalid_per_move_corner_deviation_is_refused[True]  # cut params to 1
+tests/ecut/test_ecut_planner.py::test_invalid_per_move_corner_deviation_is_refused[nan]  # cut params to 1
+tests/ecut/test_ecut_planner.py::test_rejects_invalid_planning_settings[kwargs3]  # cut params to 3
+tests/ecut/test_ecut_planner.py::test_rejects_invalid_planning_settings[kwargs4]  # cut params to 3
+tests/ecut/test_ecut_planner.py::test_rejects_invalid_planning_settings[kwargs5]  # cut params to 3
+tests/ecut/test_ecut_planner.py::test_rejects_nonfinite_out_of_range_targets_and_bad_feeds[1-nan]  # dropped (1, nan) feed
+tests/ecut/test_ecut_planner.py::test_shared_timebase_empty_and_zero_deviation  # merged into test_zero_deviation_stops_collinear_blocks_and_samples_exact_targets
+tests/ecut/test_ecut_planner.py::test_start_position_requires_six_int32_counts[start1]  # cut params to 1
+tests/ecut/test_ecut_planner.py::test_start_position_requires_six_int32_counts[start2]  # cut params to 1
+tests/ecut/test_ecut_planner_integration.py::test_control_actions_are_stopped_path_boundaries[M0]  # cut params to 3
+tests/ecut/test_ecut_planner_integration.py::test_control_actions_are_stopped_path_boundaries[M5]  # cut params to 3
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[G4 G1 P1]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[G4 P-1]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[G4 P1 P2]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[G4 X1 P1]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[T-1]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[T1 M6 G0 X1]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_program_control.py::test_invalid_program_controls_refuse_before_earlier_writes[T1 T2]  # cut params 13 -> 6 (+G28, N10 folded in from fixes)
+tests/ecut/test_ecut_protocol.py::test_record_axis_range[axes2]  # cut params to 2
+tests/ecut/test_ecut_protocol.py::test_record_axis_range[axes3]  # cut params to 2
+tests/ecut/test_ecut_protocol.py::test_record_trajectory_bounds_ok  # merged into test_record_trajectory_range
+tests/ecut/test_ecut_protocol.py::test_record_trajectory_range[-1]  # 2 params -> 1 test (with bounds-ok)
+tests/ecut/test_ecut_protocol.py::test_record_trajectory_range[16777216]  # 2 params -> 1 test (with bounds-ok)
+tests/ecut/test_ecut_sender_integration.py::test_job_control_in_source_is_refused_before_any_controller_write[$13=1-False]  # cut params to $H and \x18
+tests/ecut/test_ecut_sender_integration.py::test_job_control_in_source_is_refused_before_any_controller_write[$C-False]  # cut params to $H and \x18
+tests/ecut/test_ecut_sender_integration.py::test_job_control_in_source_is_refused_before_any_controller_write[G1 X1!-True]  # cut params to $H and \x18
+tests/ecut/test_ecut_sender_integration.py::test_whole_job_preparation_is_only_for_ecut_and_preserves_completion[False-False]  # dropped (False,False)
+tests/ecut/test_ecut_sender_port.py::test_api_queue_state_is_idle_for_empty_and_refused_programs  # merged into test_api_queue_state_counts_down_to_idle_and_resets_on_abort
+tests/ecut/test_ecut_sender_port.py::test_failed_command_discards_host_queue_and_surfaces_alarm  # merged into test_usb_failures_surface_an_alarm_and_close_the_port (subtests)
+tests/ecut/test_ecut_sender_port.py::test_hold_with_stale_rx_frame_is_conservatively_draining  # merged with hold-without-rx test
+tests/ecut/test_ecut_sender_port.py::test_hold_without_any_rx_frame_is_conservatively_draining  # merged (renamed test_hold_without_a_fresh_rx_frame_is_conservatively_draining)
+tests/ecut/test_ecut_sender_port.py::test_idle_poll_error_is_visible_to_reader  # merged into test_usb_failures_surface_an_alarm_and_close_the_port (subtests)
+tests/ecut/test_ecut_sender_port.py::test_partial_real_upload_refuses_overrides_and_output_toggles[145]  # 2 params -> 1 test writing \x91\xa0 together
+tests/ecut/test_ecut_sender_port.py::test_partial_real_upload_refuses_overrides_and_output_toggles[160]  # 2 params -> 1 test writing \x91\xa0 together
+tests/ecut/test_ecut_sender_port.py::test_port_queue_state_after_close_is_not_idle  # merged into test_port_queue_state_shows_work_then_idle_and_clears_on_soft_reset
+tests/ecut/test_ecut_sender_port.py::test_prepare_timeout_frees_the_worker  # merged into test_preparation_timeout_discards_late_worker_result
+tests/ecut/test_ecut_sender_port.py::test_program_preparation_requires_worker_verified_idle_state[State.ESTOP]  # cut params to 1 (ESTOP dropped)
+tests/ecut/test_ecut_sender_port.py::test_realtime_usb_error_is_fatal  # merged into test_usb_failures_surface_an_alarm_and_close_the_port (subtests)
+tests/ecut/test_ecut_sender_port.py::test_sender_stream_lines_conforms_to_real_ecut_connection[False]  # kept True only
+tests/ecut/test_ecut_sender_port.py::test_tool_change_uses_confirmation_queue_and_announces_once  # merged into test_real_api_engine_motion_status_and_manual_tool_cycle
+tests/ecut/test_ecut_sensors.py::test_final_sensor_completion_cannot_publish_result_after_stop_or_reset[reset-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_final_sensor_completion_cannot_publish_result_after_stop_or_reset[reset-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_final_sensor_completion_cannot_publish_result_after_stop_or_reset[stop-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_final_sensor_completion_cannot_publish_result_after_stop_or_reset[stop-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_missing_contact_times_out_without_reusing_old_status[missing-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_missing_contact_times_out_without_reusing_old_status[missing-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_missing_contact_times_out_without_reusing_old_status[unchanged-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_missing_contact_times_out_without_reusing_old_status[unchanged-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[retract-estop-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[retract-estop-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[retract-stop-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[retract-stop-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[search-estop-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[search-estop-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[search-stop-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_search_and_retract_cancellation_never_sends_later_target[search-stop-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_usb_fault_never_replays_target_or_publishes_sample[ambiguous_write-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_usb_fault_never_replays_target_or_publishes_sample[ambiguous_write-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_usb_fault_never_replays_target_or_publishes_sample[removed_read-home]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_sensors.py::test_sensor_usb_fault_never_replays_target_or_publishes_sample[removed_read-probe]  # converted to subtests (all cases kept)
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[dwell_off_seconds-inf]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[pulses_per_revolution--1]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[pwm_period_counts-0]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[pwm_period_counts-True]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[speed_rpm_max-0]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_or_unverified_spindle_settings_are_rejected[speed_rpm_min--1]  # cut params to 4
+tests/ecut/test_ecut_spindle.py::test_invalid_rpm_is_rejected_before_any_writes[-1]  # cut params to 1
+tests/ecut/test_ecut_spindle.py::test_invalid_rpm_is_rejected_before_any_writes[nan]  # cut params to 1
+tests/ecut/test_ecut_streaming.py::test_compile_program_can_be_cancelled_without_finishing_the_file  # deleted
+tests/ecut/test_ecut_streaming.py::test_invalid_junction_deviation_refuses_before_writes[-1]  # cut params to 2
+tests/ecut/test_ecut_streaming.py::test_invalid_junction_deviation_refuses_before_writes[True]  # cut params to 2
+tests/ecut/test_ecut_streaming.py::test_zero_corner_tolerance_reaches_stop_at_each_corner  # deleted
+tests/ecut/test_ecut_usb_recovery.py::test_known_disconnection_is_fatal_without_retry_or_reconnect[19]  # merged with windows variant: 2 new params [errno],[winerror]
+tests/ecut/test_ecut_usb_recovery.py::test_known_disconnection_is_fatal_without_retry_or_reconnect[9]  # merged with windows variant: 2 new params [errno],[winerror]
+tests/ecut/test_ecut_usb_recovery.py::test_recovered_estop_status_latches_controller_and_healthy_status_cannot_clear_it[failure1]  # cut params to 1
+tests/ecut/test_ecut_usb_recovery.py::test_recovered_fault_frame_is_published_without_reading_past_it  # deleted
+tests/ecut/test_ecut_usb_recovery.py::test_windows_disconnected_handle_is_fatal_without_retry[1167]  # merged into test_known_disconnection...[winerror]
+tests/ecut/test_ecut_usb_recovery.py::test_windows_disconnected_handle_is_fatal_without_retry[6]  # merged into test_known_disconnection...[winerror]
+tests/ecut/test_ecut_verified.py::test_busy_target_is_not_completed  # merged into test_completion_requires_target_and_idle_instead_of_any_frame
+tests/ecut/test_ecut_verified.py::test_poll_does_not_wait_for_a_future_status_report  # deleted
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_16_x_data_is_routed_for_the_base_reader  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_a_clockwise_arc_takes_the_short_way  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_inner_pads_without_copper_of_their_net_follow_the_film_option  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_only_connected_inner_pads_keep_flash_records  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_rotated_filled_rectangles_keep_source_flashes  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_shape_symbol_pads_with_outline_only_sizes_keep_flashes  # board importer done: kept safety-net tests only
+tests/test_allegro16_parser.py::TestAllegro16Synthetic::test_vias_and_their_holes_but_not_the_footprint_definition_copper  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_arc_track_follows_the_circle  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_bottom_footprint_is_mirrored_then_rotated_and_lands_on_bottom_layers  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_copper_shape_fill_with_void  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_endless_segment_chain_raises  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_footprint_library_copies_are_not_placed  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_footprint_rotation_turns_pad_positions_and_shapes  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_outline_rectangle_and_board_outline  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_rotated_and_custom_padstacks_keep_all_openings  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_slotted_hole_becomes_a_slot_with_a_warning  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_track_and_round_pad_copper_mask_and_drill  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_unplated_hole_goes_to_npth_and_keeps_its_pad  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_via_span_decides_the_drill_group_and_mask_openings  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroGeometry::test_zone_without_a_stored_fill_raises  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroHeaderErrors::test_empty_file_and_garbage  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroHeaderErrors::test_releases_before_17_2_are_refused_by_name  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroRobustness::test_every_truncation_is_a_clean_error  # board importer done: kept safety-net tests only
+tests/test_allegro_brd.py::TestAllegroUntestedReleases::test_gate_catches_a_pad_outside_the_outline  # board importer done: kept safety-net tests only
+tests/test_app_history.py::test_document_selection_does_not_open_but_click_and_reclick_do[html]  # merged into subtests/loop of test_document_selection_does_not_open_but_click_and_reclick_do or deleted duplicate
+tests/test_app_history.py::test_document_selection_does_not_open_but_click_and_reclick_do[pdf]  # merged into subtests/loop of test_document_selection_does_not_open_but_click_and_reclick_do or deleted duplicate
+tests/test_app_history.py::test_document_selection_does_not_open_but_click_and_reclick_do[text]  # merged into subtests/loop of test_document_selection_does_not_open_but_click_and_reclick_do or deleted duplicate
+tests/test_app_history.py::test_invalid_matrix_prevalidated_before_any_mutation[matrix0]  # merged into subtests/loop of test_invalid_matrix_prevalidated_before_any_mutation or deleted duplicate
+tests/test_app_history.py::test_invalid_matrix_prevalidated_before_any_mutation[matrix1]  # merged into subtests/loop of test_invalid_matrix_prevalidated_before_any_mutation or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[copper_clear-gerber-settings1]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[cutout-gerber-settings3]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[etch_compensate-gerber-settings9]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[extract-gerber-settings8]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[follow-gerber-settings7]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[isolate-gerber-settings0]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[mill_drills-excellon-settings4]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[mill_slots-excellon-settings5]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[paint-geometry-settings2]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_cam.py::test_cam_creates_completed_native_objects[panelize-gerber-settings6]  # merged into subtests/loop of test_cam_creates_completed_native_objects or deleted duplicate
+tests/test_automation_editors.py::test_geometry_boolean_preserves_area_and_holes[difference-8]  # merged into subtests/loop of test_geometry_boolean_preserves_area_and_holes or deleted duplicate
+tests/test_automation_editors.py::test_geometry_boolean_preserves_area_and_holes[intersection-8]  # merged into subtests/loop of test_geometry_boolean_preserves_area_and_holes or deleted duplicate
+tests/test_automation_editors.py::test_geometry_boolean_preserves_area_and_holes[union-24]  # merged into subtests/loop of test_geometry_boolean_preserves_area_and_holes or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[connect-args0-on_grbl_connect]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[disconnect-args1-on_grbl_connect]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[hold-args3-_on_hold_button]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[jog-args6-on_grbl_jog]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[resume-args5-_on_resume_button]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[spindle-args7-on_spindle_button]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[spindle-args8-on_spindle_button]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[start-args2-on_start]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_gcode.py::test_machine_approved_native_actions[stop-args4-on_stream_stop]  # merged into subtests/loop of test_machine_approved_native_actions or deleted duplicate
+tests/test_automation_geometry.py::test_boolean_outputs_preserve_sources_and_undo[clip-2]  # merged into subtests/loop of test_boolean_outputs_preserve_sources_and_undo or deleted duplicate
+tests/test_automation_geometry.py::test_boolean_outputs_preserve_sources_and_undo[difference-2]  # merged into subtests/loop of test_boolean_outputs_preserve_sources_and_undo or deleted duplicate
+tests/test_automation_geometry.py::test_boolean_outputs_preserve_sources_and_undo[intersection-2]  # merged into subtests/loop of test_boolean_outputs_preserve_sources_and_undo or deleted duplicate
+tests/test_automation_geometry.py::test_boolean_outputs_preserve_sources_and_undo[union-6]  # merged into subtests/loop of test_boolean_outputs_preserve_sources_and_undo or deleted duplicate
+tests/test_automation_geometry.py::test_boolean_outputs_preserve_sources_and_undo[xor-4]  # merged into subtests/loop of test_boolean_outputs_preserve_sources_and_undo or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[boundaries-options5-expected5]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[bounding_box-options4-expected4]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[buffer-options0-expected0]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[hull-options3-expected3]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[repair-options2-expected2]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_geometry.py::test_geometry_processing_in_request_units[simplify-options1-expected1]  # merged into subtests/loop of test_geometry_processing_in_request_units or deleted duplicate
+tests/test_automation_projects.py::test_projects_refuse_nonlocal_or_special_paths[C:\\project.FlatPrj:stream.FlatPrj]  # merged into subtests/loop of test_projects_refuse_nonlocal_or_special_paths or deleted duplicate
+tests/test_automation_projects.py::test_projects_refuse_nonlocal_or_special_paths[\\\\?\\C:\\project.FlatPrj]  # merged into subtests/loop of test_projects_refuse_nonlocal_or_special_paths or deleted duplicate
+tests/test_automation_projects.py::test_projects_refuse_nonlocal_or_special_paths[\\\\server\\share\\project.FlatPrj]  # merged into subtests/loop of test_projects_refuse_nonlocal_or_special_paths or deleted duplicate
+tests/test_cadstar.py::test_hatched_pour_and_thermal_spokes_and_poured_plane_pads  # board importer done: kept safety-net tests only
+tests/test_cadstar.py::test_name_texts_follow_the_display_settings  # board importer done: kept safety-net tests only
+tests/test_cadstar.py::test_planes_without_poured_copper_keep_their_pads  # board importer done: kept safety-net tests only
+tests/test_clearing_engine.py::test_canvas_click_selection_is_ended_by_enter[ncc-int]  # dropped int/qt event formats
+tests/test_clearing_engine.py::test_canvas_click_selection_is_ended_by_enter[paint-qt]  # dropped int/qt event formats
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[ncc-click-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[ncc-exclusion-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[ncc-polygon-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[ncc-square-int]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[ncc-square-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[paint-click-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[paint-exclusion-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[paint-polygon-qt]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[paint-polygon-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_canvas_selection_escape_commit_and_the_next_selection[paint-square-vispy]  # 10 ids -> 1 per kind with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[climb-seed-False]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[climb-seed-True]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[climb-standard-False]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[climb-standard-True]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[conv-seed-False]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[conv-seed-True]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[conv-standard-False]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_engine.py::test_every_ring_is_cut_in_the_direction_at_every_depth[conv-standard-True]  # 8 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_adaptive_rest]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_cleanup_offsets]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_exclusion]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_isolation]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_methods]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_reference]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_click_rest]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_tcl_normal]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[ncc_tcl_rest]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_adaptive]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_all_methods]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_all_rest_cleanup]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_area]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_click]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_laser_lines]  # 16 cases merged into 1 test with subtests
+tests/test_clearing_golden.py::test_clearing_golden[paint_reference_rest]  # 16 cases merged into 1 test with subtests
+tests/test_clipper_fuse.py::TestSmallCases::test_gap_1e8_between_squares_is_closed  # merged as subtest into test_gap_and_neck_of_1e8_are_closed_and_split
+tests/test_clipper_fuse.py::TestSmallCases::test_hole_with_1e8_neck_is_split  # merged as subtest into test_gap_and_neck_of_1e8_are_closed_and_split
+tests/test_clipper_fuse.py::TestStructure::test_multipart_input  # merged as subtest into test_nested_levels_and_multipart_input
+tests/test_clipper_fuse.py::TestStructure::test_nested_three_levels  # merged as subtest into test_nested_levels_and_multipart_input
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[False-True-0.1]  # 4->2 (ccw,multi),(cw,single)
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_keep_direction_offset_ring_keeps_its_turn[True-False-0.1]  # 4->2 (ccw,multi),(cw,single)
+tests/test_cncjob_export_gcode.py::TestMillingGcodeFixes::test_multi_depth_with_zero_step_cuts_in_one_pass  # duplicate of test_milling test_legacy_multi_depth_zero_step_completes_to_one_pass
+tests/test_cncjob_export_gcode.py::test_fanuc_envelope_is_the_same_in_a_saved_file  # duplicate of Heidenhain saved-file test
+tests/test_cncjob_export_gcode.py::test_industrial_envelope_preserves_the_user_program_end[False-Fanuc]  # 4->2 (Fanuc,off),(Haas,on)
+tests/test_cncjob_export_gcode.py::test_industrial_envelope_preserves_the_user_program_end[False-Haas]  # 4->2 (Fanuc,off),(Haas,on)
+tests/test_cncjob_export_gcode.py::test_industrial_envelope_preserves_the_user_program_end[True-Fanuc]  # 4->2 (Fanuc,off),(Haas,on)
+tests/test_cncjob_export_gcode.py::test_industrial_envelope_preserves_the_user_program_end[True-Haas]  # 4->2 (Fanuc,off),(Haas,on)
+tests/test_cncjob_export_gcode.py::test_sinumerik_saved_file_matches_the_export_and_ends_after_the_postamble  # duplicate of test_sinumerik_complete_file...
+tests/test_dxf_import.py::DxfImportTest::test_circle  # merged as subtest into test_point_line_circle_and_lwpolyline
+tests/test_dxf_import.py::DxfImportTest::test_lwpolyline_bulge_and_closed  # merged as subtest into test_point_line_circle_and_lwpolyline
+tests/test_dxf_import.py::DxfImportTest::test_point_line  # merged as subtest into test_point_line_circle_and_lwpolyline
+tests/test_eagle_brd.py::TestEagleBrdImport::test_inch_project_converts_objects_to_inch  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleBrdImport::test_objects_are_named_from_layer_and_drill_group  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleElementPlacement::test_mirror_moves_top_objects_to_bottom  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleElementPlacement::test_rotation_r90_turns_the_pad_and_the_silkscreen  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleHolesAndDimensions::test_dimension_wires_form_the_board_outline  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleHolesAndDimensions::test_hole_is_npth_with_a_mask_opening  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleMutationFuzz::test_mutated_files_never_leak_internal_errors  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleParseErrors::test_malformed_xml_is_a_parse_error  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleParseErrors::test_non_eagle_root_is_rejected  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleParseErrors::test_rounded_mirrored_smd_keeps_copper_mask_and_paste_flashes  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleParseErrors::test_source_flash_and_stroke_records_preserve_geometry  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleSmdPads::test_smd_copper_stop_and_cream  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleThroughHolePads::test_pad_drill_and_stop_opening  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleThroughHolePads::test_round_pad_uses_restring_when_diameter_is_smaller  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleWiresAndVias::test_curved_wire_is_an_arc  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleWiresAndVias::test_via_on_top_and_bottom_is_a_pth_hole  # board importer done: kept safety-net tests only
+tests/test_eagle_brd.py::TestEagleWiresAndVias::test_wire_with_width_and_round_caps_on_top  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[bare_pcb_with_part]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[malformed_line]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[not_a_project]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[traversal]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[truncated_zip]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_bad_archives_raise_the_parse_error[zip_bomb]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_explicit_fill_shapes_keep_source_flashes_but_polygons_remain_regions  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_footprint_placement_at_a_non_zero_angle[bottom-2-Bottom Layer-<lambda>]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_footprint_placement_at_a_non_zero_angle[top-1-Top Layer-<lambda>]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_holes_plated_slot_and_non_plated  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_import_of_a_project_with_two_pcbs_asks_for_the_pcb  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_outline_with_cutout_and_keepout_warning  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_pour_uses_the_stored_fill  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_pour_without_stored_fill_fails  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_unsupported_copper_fails_by_name[blind via-records2-None-blind or buried]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_unsupported_copper_fails_by_name[grid fill-records3-None-grid or internal plane]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_unsupported_copper_fails_by_name[missing footprint-part-foot4-no footprint]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_unsupported_copper_fails_by_name[ngon pad-records0-foot0-unsupported shape]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_unsupported_copper_fails_by_name[special pad-records1-foot1-special pad]  # board importer done: kept safety-net tests only
+tests/test_easyeda_pro_parser.py::test_v2_apertures_use_source_dimensions_and_preserve_transformed_custom_pads  # board importer done: kept safety-net tests only
+tests/test_editor_common.py::TestAlignGerber::test_flash_gives_the_flash_point[click0-center0]  # two parametrized clicks merged as subtests
+tests/test_editor_common.py::TestAlignGerber::test_flash_gives_the_flash_point[click1-center1]  # two parametrized clicks merged as subtests
+tests/test_editor_common.py::TestFindPad::test_flash_in_a_selected_aperture  # merged as subtest into test_only_a_flash_in_a_selected_aperture_is_a_pad
+tests/test_editor_common.py::TestFindPad::test_track_and_region_are_not_pads  # merged as subtest into test_only_a_flash_in_a_selected_aperture_is_a_pad
+tests/test_editor_common.py::test_polar_hud_refreshes_on_toggle_and_motion_without_changing_coordinates[MM]  # MM/IN only change the unit label text; IN kept
+tests/test_excellon.py::TestExcellonTransforms::test_drill_and_slot_coordinates[mirror_x]  # same-branch case: all affine via _transform_tools + create_geometry
+tests/test_excellon.py::TestExcellonTransforms::test_drill_and_slot_coordinates[rotate]  # parametrize dropped: same transform path; kept as one unparametrized test
+tests/test_excellon.py::TestExcellonTransforms::test_drill_and_slot_coordinates[skew]  # same-branch case: all affine via _transform_tools + create_geometry
+tests/test_excellon.py::TestGuardsAlreadyPassing_0B::test_excellon_convert_units_round_trip_scales_once  # class renamed to TestExcellonConvertUnits (ticket name)
+tests/test_excellon.py::TestGuardsAlreadyPassing_0B::test_excellon_scale_negative_x_uses_signed_factor  # merged as subtest into ExcellonTransformsTest::test_scale_moves_holes_keeps_diameters
+tests/test_excellon.py::TestTclSites::test_add_drill_existing_diameter_appends_and_rejects_a_duplicate  # deleted: refactor before/after proof; test_tcl_* cover the commands
+tests/test_excellon.py::TestTclSites::test_add_slot_new_diameter_renumbers_by_diameter  # deleted: refactor before/after proof; test_tcl_* cover the commands
+tests/test_excellon.py::TestTclSites::test_aligndrillgrid_creates_one_tool_with_int_id  # deleted: refactor before/after proof; test_tcl_* cover the commands
+tests/test_excellon.py::TestTransformBugs_0B4::test_excellon_rotate_without_point_uses_bounds_center  # class renamed to TestExcellonRotate (ticket name)
+tests/test_fused_solid.py::TestNew::test_self_intersecting_no_longer_raises_and_keeps_both_lobes  # duplicate of NCC self-intersecting test (both call fused_solid)
+tests/test_fused_solid.py::TestNew_fused_solid_ncc::test_clear_polarity_is_kept  # duplicate of test_geometry_core TestFusedSolid::test_dark_clear_dark_equals_composed_geometry
+tests/test_gcode_import.py::test_native_convert_units_scales_string_positions_of_a_loaded_project  # merged as subtest into test_native_string_positions_of_a_loaded_project_stay_or_scale
+tests/test_gcode_import.py::test_native_offset_keeps_string_positions_of_a_loaded_project_and_the_machine_start_in_the_plot  # merged as subtest into test_native_string_positions_of_a_loaded_project_stay_or_scale
+tests/test_gcode_import.py::test_transform_of_arcs  # merged as subtest into test_transform_rewrites_the_coordinates_and_arcs
+tests/test_gcode_import.py::test_transform_rewrites_the_coordinates_and_keeps_the_rest_of_the_text  # merged as subtest into test_transform_rewrites_the_coordinates_and_arcs
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_declined_confirmation_does_not_start_the_stream  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_homing_is_not_blocked_by_the_correction  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_jog_is_not_blocked_by_the_correction  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_rejected_stream_does_not_start_and_start_is_free  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_tool_change_with_a_safe_tlo_resumes_through_every_route  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderMachineProfileBlockTest::test_tool_change_with_a_tlo_below_the_z_travel_refuses_every_resume_route  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderSmallUiFixesTest::test_sender_hud_buttons_have_rounded_corners  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderStartWorkflowTest::test_check_mode_without_a_map_never_probes  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_gcode_sender_workflow.py::SenderStartWorkflowTest::test_source_change_while_choosing_map_cancels_start  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_geda_pcb.py::TestGedaGeometry::test_arc_uses_radius_and_geda_angular_convention  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_bare_lengths_follow_each_record  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_board_outline_area_keeps_cutouts  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_bottom_element_and_numeric_flag_masks  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_clear_polygon_clears_traces_and_pads_and_keeps_thermal_spokes  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_drawing_and_fabrication_layers_stay_distinct  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_element_artwork_is_flipped_into_the_cam_frame  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_element_silk_labels  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_layer_groups_decide_the_copper_sides  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_native_font_glyphs_layout_scale_direction_and_fallback  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_octagon_pin_shape  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_pad_and_pin_flags  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_pads_vias_masks_and_drills  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_polygon_fills_keep_islands_and_small_polygons  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_polygon_hole_is_cut_out  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaGeometry::test_thermal_style_is_layer_selective  # board importer done: kept safety-net tests only
+tests/test_geda_pcb.py::TestGedaValidation::test_input_variants_are_read  # board importer done: kept safety-net tests only
+tests/test_geo_editor.py::test_editor_reopen_reads_the_shared_grid_and_snap_distance  # merged into subtests/loop of test_editor_reopen_reads_the_shared_grid_and_snap_distance or deleted duplicate
+tests/test_geo_editor.py::test_invalid_drag_does_not_change_the_shape  # merged into subtests/loop of test_invalid_drag_does_not_change_the_shape or deleted duplicate
+tests/test_geo_editor.py::test_resize_keeps_center_type_and_vertex_count[circle_polygon]  # merged into subtests/loop of test_resize_keeps_center_type_and_vertex_count or deleted duplicate
+tests/test_geo_editor.py::test_shared_corner_all_modes_and_directions[1-new0-expected0]  # merged into subtests/loop of test_shared_corner_all_modes_and_directions or deleted duplicate
+tests/test_geo_editor.py::test_shared_corner_all_modes_and_directions[2-new1-expected1]  # merged into subtests/loop of test_shared_corner_all_modes_and_directions or deleted duplicate
+tests/test_geo_editor.py::test_shared_corner_all_modes_and_directions[3-new2-expected2]  # merged into subtests/loop of test_shared_corner_all_modes_and_directions or deleted duplicate
+tests/test_geo_editor.py::test_shared_corner_all_modes_and_directions[5-new3-None]  # merged into subtests/loop of test_shared_corner_all_modes_and_directions or deleted duplicate
+tests/test_geo_editor.py::test_transform_buffer_that_erodes_a_shape_away_keeps_it  # merged into subtests/loop of test_transform_buffer_that_erodes_a_shape_away_keeps_it or deleted duplicate
+tests/test_geometry_core.py::ObjectBoundsTest::test_excellon  # deleted: vectorized-vs-old-walker design check
+tests/test_geometry_core.py::ObjectBoundsTest::test_geometry_single  # deleted: vectorized-vs-old-walker design check
+tests/test_geometry_core.py::TestRTreeStorageTies::test_grid_walk_same_for_both_builds  # two facets merged as subtests into test_ties_give_lowest_id_and_both_builds_walk_the_same_order
+tests/test_geometry_core.py::TestRTreeStorageTies::test_ties_give_lowest_id  # two facets merged as subtests into test_ties_give_lowest_id_and_both_builds_walk_the_same_order
+tests/test_geometry_core.py::test_deleted_geometry_ignores_a_name_change_of_its_source  # merged as subtest into test_geometry_provenance_follows_renames_and_deletion
+tests/test_geometry_core.py::test_geometry_provenance_records_a_rename_and_persists_the_source_name  # merged as subtest into test_geometry_provenance_follows_renames_and_deletion
+tests/test_geometry_core.py::test_geometry_provenance_survives_source_deletion_without_becoming_a_new_object  # merged as subtest into test_geometry_provenance_follows_renames_and_deletion
+tests/test_gerber_editor.py::TransformCase::test_buffer_distance  # merged into subtests/loop of test_buffer_distance or deleted duplicate
+tests/test_gerber_editor.py::TransformCase::test_flip_x_and_y  # merged into subtests/loop of test_flip_x_and_y or deleted duplicate
+tests/test_gerber_editor.py::TransformCase::test_offset  # merged into subtests/loop of test_offset or deleted duplicate
+tests/test_gerber_editor.py::TransformCase::test_rotate  # merged into subtests/loop of test_rotate or deleted duplicate
+tests/test_gerber_editor.py::test_chain_stops_at_a_junction_unless_branching[False-False]  # merged into subtests/loop of test_chain_stops_at_a_junction_unless_branching or deleted duplicate
+tests/test_gerber_editor.py::test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them[False-MoveEditorGrb-None]  # merged into subtests/loop of test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them or deleted duplicate
+tests/test_gerber_editor.py::test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them[True-CopyEditorGrb-None]  # merged into subtests/loop of test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them or deleted duplicate
+tests/test_gerber_editor.py::test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them[True-MoveEditorGrb-expected0]  # merged into subtests/loop of test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them or deleted duplicate
+tests/test_gerber_editor.py::test_size_ranges_are_inclusive_and_follow_length_is_not_solid_perimeter  # merged into subtests/loop of test_size_ranges_are_inclusive_and_follow_length_is_not_solid_perimeter or deleted duplicate
+tests/test_gerber_editor.py::test_transcode_flash_takes_the_target_shape_at_the_same_center  # merged into subtests/loop of test_transcode_flash_takes_the_target_shape_at_the_same_center or deleted duplicate
+tests/test_gerber_editor.py::test_transcode_refuses_regions_and_tracks_to_non_circular_apertures  # merged into subtests/loop of test_transcode_refuses_regions_and_tracks_to_non_circular_apertures or deleted duplicate
+tests/test_gerber_editor.py::test_transcoded_flash_saves_as_a_rectangular_flash  # merged into subtests/loop of test_transcoded_flash_saves_as_a_rectangular_flash or deleted duplicate
+tests/test_gerber_editor_clear.py::test_native_complex_flash_save_keeps_centres_and_copper[%ADD10C,3X1*%]  # merged into subtests/loop of test_native_complex_flash_save_keeps_centres_and_copper or deleted duplicate
+tests/test_gerber_editor_clear.py::test_native_complex_flash_save_keeps_centres_and_copper[%ADD10P,3X5X22*%]  # merged into subtests/loop of test_native_complex_flash_save_keeps_centres_and_copper or deleted duplicate
+tests/test_gerber_editor_clear.py::test_native_complex_flash_save_keeps_centres_and_copper[%ADD10R,3X2*%\n%LR37*%]  # merged into subtests/loop of test_native_complex_flash_save_keeps_centres_and_copper or deleted duplicate
+tests/test_gerber_editor_clear.py::test_native_complex_flash_save_keeps_centres_and_copper[%AMCUSTOM*1,1,3,0,0*1,0,1,0,0*%\n%ADD10CUSTOM*%]  # merged into subtests/loop of test_native_complex_flash_save_keeps_centres_and_copper or deleted duplicate
+tests/test_gerber_editor_clear.py::test_native_complex_flash_save_keeps_centres_and_copper[definition2]  # merged into subtests/loop of test_native_complex_flash_save_keeps_centres_and_copper or deleted duplicate
+tests/test_gerber_export.py::TestFlashes::test_file_round_trip[C-1.5]  # C flash round trip covered by test_gerber_native_apertures_round_trip; AM kept
+tests/test_gerber_export.py::TestGerberTransforms::test_composed_geometry_and_records_match_affine_copy[offset]  # same-branch case (rotate kept); dup of test_geometry_core TestAffineGeometry
+tests/test_gerber_export.py::TestGerberTransforms::test_composed_geometry_and_records_match_affine_copy[scale]  # same-branch case (rotate kept); dup of test_geometry_core TestAffineGeometry
+tests/test_gerber_export.py::TestLargeRegionExport::test_many_parts_export_the_same_copper[False-False]  # apart parts need no union whether Clipper2 is there or not: same branch as True-False
+tests/test_gerber_export.py::TestRegressionGerberFileRoundTripFixedInStage0C::test_dark_clear_dark_sequence_survives_the_gerber_export  # deleted: stage regression, covered by round-trip tests
+tests/test_gerber_export.py::test_export_roundtrip_after_matrix_undo_redo[scale]  # same matrix history path as quarter_turn; quarter_turn and skew kept
+tests/test_gerber_export.py::test_native_writer_mixed_follows_keep_exact_commands[True-L-0]  # leading-zero branch ignores fract: same branch as False-L-3
+tests/test_gerber_parser.py::test_no_attribute_gives_an_empty_list[outline_region_cutout.gbr]  # merged as subtest into test_file_function_attribute_is_stored_in_obj_options
+tests/test_gerber_parser.py::test_profile_attribute_is_stored_in_obj_options  # merged as subtest into test_file_function_attribute_is_stored_in_obj_options
+tests/test_gerber_parser.py::test_read_hpgl2_arcs_one_after_the_other  # merged as subtest into test_read_hpgl2_import
+tests/test_gerber_parser.py::test_read_hpgl2_with_several_tool_diameters  # merged as subtest into test_read_hpgl2_import
+tests/test_gerber_parser.py::test_read_hpgl2_without_pen_select_and_with_commands_on_one_line  # merged as subtest into test_read_hpgl2_import
+tests/test_grbl_console.py::TestActionRules::test_edge_zero_refused_after_reset_or_with_g92  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_edge_zero_refused_after_the_report_units_changed  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_edge_zero_uses_machine_position_in_changed_wcs  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_operation_during_tool_pause_blocks_the_pause_actions  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_pendant_coordinates_and_their_units_label_agree  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_pendant_request_of_an_older_machine_session_writes_nothing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_pendant_request_queued_before_switch_off_writes_nothing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_pendant_state_ages_and_goes_not_fresh  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_pendant_state_shows_the_recovery_need  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestActionRules::test_refused_zero_keeps_sessions  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_a_axis_is_not_scaled_in_inch_mode  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_capability_refresh_runs_on_the_gui_thread  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_estop_key_works_in_a_detached_tab_window  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_estop_key_works_in_a_text_field  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_idle_sim_does_not_intercept_disconnect_or_cancel  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_idle_sim_does_not_intercept_machine_stop  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_late_unlock_result_is_dropped_for_an_old_generation_or_a_deleted_strip  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestDockedJogPage::test_unlock_result_is_handled_once_after_rebuilds  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOStatusMonitor::test_a_new_alarm_without_recovery_is_still_latched  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOStatusMonitor::test_alarm_in_recovery_updates_the_inputs_and_home_still_runs  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOStatusMonitor::test_reset_pending_refuses_the_monitor_without_a_query  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_a_change_of_pin_reporting_in_the_configuration_is_read_again  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_a_partly_failed_macro_keeps_the_aux_state_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_a_replaced_page_drops_its_queued_request  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_a_request_that_became_blocked_before_the_write_writes_nothing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_a_retired_page_cannot_run_a_queued_ecut_output_write  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_an_unread_grblhal_reporting_mode_is_unknown_not_off  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_macro_with_an_output_word_clears_the_commanded_aux_state  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_opposite_spindle_readback_keeps_the_request_pending_until_the_timeout  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_console.py::TestIOTab::test_spindle_ok_is_not_on_and_an_error_keeps_the_output  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestBuildLevelledJobFrame::test_g54_map_with_g55_header_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestBuildLevelledJobFrame::test_g92_in_the_middle_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestLevelledStart::test_changed_work_offset_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestLevelledStart::test_g55_on_the_controller_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestLevelledStart::test_not_idle_refused_in_phase_1  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestLevelledStart::test_units_of_the_controller_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase1::test_map_replaced_during_frame  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase1::test_target_changed_during_frame  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase2::test_check_mode_not_entered_for_an_old_request  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase2::test_map_changed_during_final_frame_query  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase2::test_stale_after_check_alarm  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestRequestDroppedInPhase2::test_stale_after_check_idle  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestStrictMode::test_relative_move_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestStrictMode::test_unsplit_arc_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestTloChangeRefused::test_g43_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_frame.py::TestTloChangeRefused::test_tlo_change_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestAAxisRule::test_a_configuration_write_updates_the_rule_values  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestAAxisRule::test_a_configuration_write_with_a_failed_readback_leaves_the_rule_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestAAxisRule::test_a_failed_full_listing_leaves_the_keys_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestAAxisRule::test_stock_grbl_and_three_axis_grblhal_do_not_ask_for_the_full_listing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestCheckModeJob::test_start_does_not_parse_on_gui_thread  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestExitCheckMode::test_exit_no_banner  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestExitCheckMode::test_exit_no_status  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_a_is_not_scaled_by_a_unit_change  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_a_speed_caps_a_move  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_arc_turns_add_full_circles  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_feed_override_scales_only_the_feed_time  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_grblhal_inch_a_only_follows_the_revert_flag  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_grblhal_rotary_fix_times_the_xyz_path  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_grblhal_unknown_rotary_fix_only_matters_for_xyz_with_a  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_grblhal_without_rotary_fix_times_xyz_and_a_together  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_line_seconds  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_native_arcs_follow_the_selected_plane  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_rapid_override_scales_only_the_rapid_time  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_remaining_and_clock  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestJobEstimate::test_start_path_estimate_reads_lower_case  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestRestartPreamble::test_invalid_range_height_and_nonfinite_values_are_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestRestartPreamble::test_tool_length_offset_is_converted_to_the_active_units  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestRestartPreamble::test_undeclared_work_frame_refuses_reentry  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestRestartPreamble::test_units_change_converts_travel_height_and_modal_feed  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestRestartPreamble::test_unknown_position_and_side_effects_are_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestSenderRestart::test_cancel_precedes_automatic_probing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestSenderRestart::test_cancel_releases_the_reserved_operation_without_writing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestSenderRestart::test_source_edit_while_dialog_is_open_drops_the_request  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestSenderRestart::test_unknown_position_refuses_restart_without_writing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestStartDialog::test_new_height_map_offers_only_beginning_and_can_cancel  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestStartDialog::test_ok_and_cancel_return_the_selected_line_or_none  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_job_control.py::TestStreamAbort::test_reset_clears_dirty  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_arc_is_chord  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_basic  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_g92_then_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_no_move_no_segment  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_probe_then_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_relative  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_segments_start_after_all_axes_known  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_skips_g28_g92  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::ParseToolpathTest::test_unknown_start_no_segment  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestBicubic::test_close_to_bilinear_on_smooth_surface  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestBicubic::test_hits_grid_nodes  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestBicubic::test_nonuniform_not_supported  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestBicubic::test_plane_exact_at_border  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestBicubic::test_plane_is_exact  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestCleanLines::test_numbered_keeps_source_line  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestCleanLines::test_removes_comments  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblHalIdentity::test_capabilities_of_an_xyz_manual_tool_change_controller  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblHalIdentity::test_extra_axes_no_probe_and_automatic_tool_change  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblHalIdentity::test_identity_tags_are_read  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblIo::test_a_limit_pin_only_with_an_a_axis  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblIo::test_input_signal_list  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblIo::test_legacy_opt_letters_give_mist_and_spindle_direction  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestGrblIo::test_signals_and_aux_io  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestNeedsSegmentation::test_flag_false_or_missing  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestNeedsSegmentation::test_flag_true  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitLongMoves::test_g0_unchanged  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitLongMoves::test_g91_unchanged  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitLongMoves::test_other_words_unchanged  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitLongMoves::test_short_g1_unchanged  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitLongMoves::test_unknown_start_unchanged  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_axis_word_of_unknown_block_not_known  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_g53_makes_position_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_inherited_g91_not_split  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_other_g_words_in_block_not_split  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_program_end_and_dollar_lines  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_tlo_makes_z_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_unknown_g_makes_position_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestSplitStateRules::test_wcs_change_makes_position_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStallDetection::test_run_without_motion_is_not_a_stall  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_hold_substate  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_idle_wpos  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_not_a_report  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_run_mpos_fs_ov  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_tool_state_with_the_tool_change_protocol  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStatusReport::test_work_position_unknown  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_alarm_stops  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_buffer_fills_to_the_last_byte  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_buffer_never_overflows_and_is_used  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_dwell_extension_is_set_once_when_polled  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_dwell_starts_when_the_g4_is_the_oldest_line  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_error_stops  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_hold_refreshes_stall  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_line_limit_counts_the_line_end  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_long_dwell_not_polled  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_long_dwell_polled  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_moving_run_refreshes_stall  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_on_line_has_job_lines_and_replies_only  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_port_error_after_writes  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_port_error_on_poll_write  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_progress_and_status  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_readline_exception_is_port_error  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_stale_at_the_first_write  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_status_does_not_refresh_stall  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_stop_request  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_protocol.py::TestStream::test_timeout  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_outdated_connect_result_whose_port_did_not_stop_blocks_a_new_connection  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_port_that_did_not_stop_blocks_a_new_connection_until_released  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestResumeBypass::test_resume_blocked_after_stop  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestResumeBypass::test_resume_blocked_pending_reset  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_button_m5_is_allowed_in_recovery  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_button_sends_m3_and_turns_on_only_after_ok  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStaleHeightMesh::test_clear_probe_data_clears_mesh  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStaleHeightMesh::test_on_show_3d_failed_build_clears_mesh  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStaleHeightMesh::test_replacement_start_clears_mesh  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_plugin_close_during_motion_leaves_needs_home  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_plugin_close_resets_and_disconnects  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_reset_button_does_not_take_checked_as_keep_position  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_stop_when_idle_resets_and_keeps_the_position  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestUnexpectedReset::test_reset_after_check_preflight_prevents_first_job_write  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_audit_fixes.py::TestUnexpectedReset::test_unexpected_reset_full_worker  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_construct.py::TestBaudratePersists::test_custom_rate_is_added_and_selected  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_construct.py::TestSelectedExcellonAvoidance::test_grid_points_use_selected_object  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_sender_construct.py::TestSelectedExcellonAvoidance::test_manual_points_use_selected_object  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_simulation.py::TestVirtualBackends::test_check_mode_writes_the_stored_positions  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_simulation.py::TestVirtualGrbl::test_fixed_reference_in_other_units_is_stale  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_simulation.py::TestVirtualGrbl::test_units_relative_arc_and_dwell  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestHostToolChangePolicy::test_m6_policy_skip_and_send  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestHostToolChangePolicy::test_object_change_before_the_pause_completion_tells_the_operator  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestHostToolChangePolicy::test_stop_retires_a_delayed_tool_change_completion  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestHostToolChangePreamble::test_unknown_feed_before_an_inherited_feed_move_is_refused  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestToolChangeSender::test_g59_1_apply_writes_p7_and_keeps_the_machine_usable  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestToolChangeSender::test_stop_and_zero_invalidate_the_active_height_map  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_toolchange.py::TestToolChangeSender::test_zero_and_reset_invalidate_imported_or_unbound_maps  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::ReportUnitsTest::test_inches_report_mm_job  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::ReportUnitsTest::test_mm_report_inch_job  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::ReportUnitsTest::test_mpos_minus_wco_then_scaled  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_close_before_deferred_plot_does_not_reopen_tab  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_replacing_before_deferred_plot_does_not_open_tab  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderLifecycle3dTest::test_run_without_source_opens_empty_view_without_error  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderView3dTest::test_manual_selection_flashes_and_stops_when_cleared  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderView3dTest::test_manual_selection_is_red_and_not_cumulative  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::SenderView3dTest::test_set_accepted_uses_line_order  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::ShowIn3dTest::test_no_canvas_no_view  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::StaleVisualsTest::test_object_changed_without_view  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::StaleVisualsTest::test_valid_heights_make_the_mesh  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::StartReadsReportUnitsTest::test_plain_start_reads_13_before_c  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::WcoResetTest::test_connect_click  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::WcoResetTest::test_port_close  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::WcoResetTest::test_reset  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::WcoResetTest::test_start  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_grbl_view3d.py::WcoResetTest::test_zero  # merged into a sibling subtest test or deleted as duplicate (see audit)
+tests/test_headless_runner.py::test_a_failed_command_gives_exit_code_1_after_the_earlier_commands_ran  # merged as subtest into test_a_failed_command_and_the_prompt_in_a_real_process
+tests/test_headless_runner.py::test_exit_codes_of_a_failed_command_and_of_exit_n  # merged as subtest into test_the_runner_gives_exit_codes_and_reads_the_prompt
+tests/test_headless_runner.py::test_the_prompt_reads_complete_commands_from_stdin  # merged as subtest into test_the_runner_gives_exit_codes_and_reads_the_prompt
+tests/test_headless_runner.py::test_the_prompt_reads_stdin  # merged as subtest into test_a_failed_command_and_the_prompt_in_a_real_process
+tests/test_image.py::ImageTraceTestCase::test_red_artwork_is_traced_in_bw  # merged as subtest into test_red_artwork_transparent_background_and_threshold
+tests/test_image.py::ImageTraceTestCase::test_threshold  # merged as subtest into test_red_artwork_transparent_background_and_threshold
+tests/test_image.py::ImageTraceTestCase::test_transparent_background_is_white  # merged as subtest into test_red_artwork_transparent_background_and_threshold
+tests/test_ipc2581_parser.py::test_arc_direction_and_polyline_curves[false-expected0]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_arc_direction_and_polyline_curves[true-expected1]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_dictionary_primitives_line_descriptions_and_end_caps  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_entities_and_external_files_are_never_read  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_holes_are_split_in_plated_and_non_plated_and_slots_are_read  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[<IPC-2581 revision="A" xmlns="http://webstds.ipc.org/2581"/>-revision]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[<IPC-2581 revision="C" xmlns="http://webstds.ipc.org/2581"><Bom name="x"/></IPC-2581>-no Ecad]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[<IPC-2581 revision="C" xmlns="http://webstds.ipc.org/2581"><Content>-Malformed XML]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[<Other/>-Not an IPC-2581]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[text4-not a number]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[text5-Unknown StandardPrimitiveRef]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[text6-no manufacturing geometry]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_malformed_input_raises_ipc2581_parse_error[text7-unknown layer]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_nested_user_pad_holes_decorations_and_source_centres[INCH-25.4]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_nested_user_pad_holes_decorations_and_source_centres[MILLIMETER-1]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_polarity_of_sets_and_negative_layers  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_preserved_dictionary_primitives_transforms_and_clear  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_preserved_padstack_dictionary_reuse_and_negative_layer  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_profile_cutouts_make_holes_in_the_board  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[<Diamond width="2" height="4"/>-4.0]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[<Donut shape="ROUND" outerDiameter="2" innerDiameter="1"/>-2.356194490192345]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[<Oval width="3" height="1"/>-2.7853981633974483]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[<RectCham width="2" height="2" chamfer="0.5" upperRight="true"/>-3.875]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[shape0-1.946349540849362]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[shape5-7.424777960769379]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_standard_primitives_have_their_area[shape6-12.0]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_units_are_converted_to_mm_for_both_revisions[INCH-25.4-B]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_units_are_converted_to_mm_for_both_revisions[MICRON-0.001-C]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_units_are_converted_to_mm_for_both_revisions[MILLIMETER-1.0-C]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_unsupported_copper_fails_but_the_same_feature_on_silkscreen_is_a_warning[<Butterfly shape="ROUND" diameter="2"/>-Butterfly]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_unsupported_copper_fails_but_the_same_feature_on_silkscreen_is_a_warning[<Hexagon length="1"/>-Hexagon]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_unsupported_copper_fails_but_the_same_feature_on_silkscreen_is_a_warning[feature1-Text]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_unsupported_copper_fails_but_the_same_feature_on_silkscreen_is_a_warning[feature2-HATCH]  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_xform_is_mirror_then_rotation_then_offset_then_location  # board importer done: kept safety-net tests only
+tests/test_ipc2581_parser.py::test_zip_gzip_input_and_step_selection  # board importer done: kept safety-net tests only
+tests/test_isolation.py::test_band_between_the_last_passes_is_found_and_cleared  # duplicate (covered by test_isolate_adds_the_leftover_paths_after_the_passes)
+tests/test_isolation.py::test_headless_empty_tools_fails_without_publishing  # merged into one with subtests
+tests/test_isolation.py::test_headless_run_fails_when_no_object_was_made  # merged with 2 sibling tests into one with subtests
+tests/test_isolation.py::test_headless_uncombined_empty_copper_reports_failure  # merged into one with subtests
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.5-combined]  # 3 modes merged into 1 test with subtests
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.5-rest]  # 3 modes merged into 1 test with subtests
+tests/test_isolation.py::test_isolation_keepout_keeps_the_whole_cutter_out[0.5-separate]  # 3 modes merged into 1 test with subtests
+tests/test_isolation.py::test_isolation_zones_apply_without_keepout[combined]  # dropped [combined]
+tests/test_isolation.py::test_same_passes_as_the_pairwise_test[3-True-True]  # duplicate of dense/pairwise comparison
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[GRBL_laser-False]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[GRBL_laser_z-True]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[Marlin_laser_FAN_pin-True]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[Marlin_laser_Spindle_pin-False]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[Marlin_laser_z-True]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[default_laser-False]  # 7 posts merged into 1 test with subtests
+tests/test_laser.py::test_the_laser_is_off_for_every_travel_and_on_at_each_hole[grbl_laser_eleks_drd-False]  # 7 posts merged into 1 test with subtests
+tests/test_levelling_audit.py::TestGrblSession::test_recovery_blocks_motion_only  # deleted per audit
+tests/test_levelling_audit.py::TestGrblZero::test_zero_x_in_g55  # merged into test_zero_x_in_the_active_wcs with subtests
+tests/test_levelling_audit.py::TestGrblZero::test_zero_x_in_g59_1  # merged into test_zero_x_in_the_active_wcs with subtests
+tests/test_levelling_audit.py::TestResultPublication::test_probe_result_is_published_and_applied_to_the_owned_target  # deleted per audit
+tests/test_levelling_audit.py::TestTargetOwnership::test_deleting_the_target_clears_probe_shapes  # covered by project-removal test
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[ToolGCodeSender-delete_all]  # dropped cls param (on_object_deleted is in LevellingCoreMixin, collection loop is symmetric)
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[ToolGCodeSender-delete_by_name]  # dropped cls param (on_object_deleted is in LevellingCoreMixin, collection loop is symmetric)
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[ToolLevelling-delete_all]  # dropped cls param (on_object_deleted is in LevellingCoreMixin, collection loop is symmetric)
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[ToolLevelling-delete_by_name]  # dropped cls param (on_object_deleted is in LevellingCoreMixin, collection loop is symmetric)
+tests/test_librepcb_parser.py::test_board_uses_its_containing_project_not_an_unrelated_ancestor  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_circuit_net_connects_untraced_pad_to_plane  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_device_attribute_scopes_and_absolute_overridden_text  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_filled_footprint_circle_includes_stroke_width  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_folder_resource_limits[MAX_ENTRIES-2]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_folder_resource_limits[MAX_ENTRY_BYTES-8]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_folder_resource_limits[MAX_TOTAL_BYTES-16]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_footprint_npth_slot_mask_follows_mirror_rotation_and_translation  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_footprint_zone_mirror_rotation_and_design_only_rules  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_indexed_board_errors_and_ambiguous_wrapper  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_invalid_custom_pad_is_rejected  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_malformed_and_missing_project_raise  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_multi_board_metadata_and_selection  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_native_plane_clearance_disable_and_zero_distance  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_npth_slot_mask_sweeps_path_and_keeps_drills[-0.6-None]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_npth_slot_mask_sweeps_path_and_keeps_drills[0-0.5]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_npth_slot_mask_sweeps_path_and_keeps_drills[auto-0.6]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_npth_slot_mask_sweeps_path_and_keeps_drills[none-None]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_npth_slot_mask_sweeps_path_and_keeps_drills[off-None]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_obround_and_full_radius_pads_keep_their_geometry  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_plane_islands_connectivity_and_priority_clearance  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_plane_spokes_are_clipped_to_the_allowed_plane_region  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_plane_spokes_do_not_bridge_foreign_net_clearance  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_six_layer_stack_and_inner_via  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_slot_and_board_cutout  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_standalone_board_pads_and_text_or_zone_errors  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_technical_text_substitution_and_monospace_geometry  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_unfilled_polygons_do_not_become_solid_fills  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_via_exposure_uses_native_mask_config[0.2-0.3-0.7]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_via_exposure_uses_native_mask_config[auto-0.3-0.6]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_via_exposure_uses_native_mask_config[off-0.3-None]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_via_exposure_uses_native_mask_config[off-0.8-0.5]  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_zero_offset_openings_and_tht_paste_follow_native_rules  # board importer done: kept safety-net tests only
+tests/test_librepcb_parser.py::test_zone_only_blocks_generated_planes_on_selected_layers  # board importer done: kept safety-net tests only
+tests/test_machine_profile.py::test_calibration_refuses_bad_measurements[args2-triangle]  # dropped duplicate triangle case; ids renumbered
+tests/test_machine_profile.py::test_calibration_refuses_bad_measurements[args3-skew]  # dropped duplicate triangle case; ids renumbered
+tests/test_machine_profile.py::test_calibration_refuses_bad_measurements[args4-scale]  # dropped duplicate triangle case; ids renumbered
+tests/test_machine_profile.py::test_calibration_refuses_bad_measurements[args5-measure]  # dropped duplicate triangle case; ids renumbered
+tests/test_milling.py::test_an_invalid_active_method_setting_rejects_the_excellon_job[settings1]  # dropped spiral (covered by unknown-method validator test)
+tests/test_milling.py::test_cut_method_visibility_matrix[exc-True-helical-expected3]  # 8..6->3: exc pocket/helical + geo advanced covered by inactive-settings/laser tests; remaining ids may be renumbered
+tests/test_milling.py::test_cut_method_visibility_matrix[exc-True-pocket-expected2]  # 8..6->3: exc pocket/helical + geo advanced covered by inactive-settings/laser tests; remaining ids may be renumbered
+tests/test_milling.py::test_cut_method_visibility_matrix[geo-False-pocket-expected4]  # 8..6->3: exc pocket/helical + geo advanced covered by inactive-settings/laser tests; remaining ids may be renumbered
+tests/test_milling.py::test_cut_method_visibility_matrix[geo-True-pocket-expected5]  # 8..6->3: exc pocket/helical + geo advanced covered by inactive-settings/laser tests; remaining ids may be renumbered
+tests/test_milling.py::test_excellon_custom_offset_is_a_length_in_the_project_units[False-IN]  # 4->2 (MM,number),(IN,text)
+tests/test_milling.py::test_excellon_custom_offset_is_a_length_in_the_project_units[False-MM]  # 4->2 (MM,number),(IN,text)
+tests/test_milling.py::test_excellon_custom_offset_is_a_length_in_the_project_units[True-IN]  # 4->2 (MM,number),(IN,text)
+tests/test_milling.py::test_excellon_custom_offset_is_a_length_in_the_project_units[True-MM]  # 4->2 (MM,number),(IN,text)
+tests/test_milling.py::test_excellon_detours_between_features_without_splitting_cuts[contour]  # 3->1 (helical)
+tests/test_milling.py::test_excellon_detours_between_features_without_splitting_cuts[helical]  # 3->1 (helical)
+tests/test_milling.py::test_excellon_detours_between_features_without_splitting_cuts[pocket]  # 3->1 (helical)
+tests/test_milling.py::test_excellon_optimizers_keep_whole_ordered_features[B]  # 4 cases merged into 1 test with subtests
+tests/test_milling.py::test_excellon_optimizers_keep_whole_ordered_features[M]  # 4 cases merged into 1 test with subtests
+tests/test_milling.py::test_excellon_optimizers_keep_whole_ordered_features[R]  # 4 cases merged into 1 test with subtests
+tests/test_milling.py::test_excellon_optimizers_keep_whole_ordered_features[T]  # 4 cases merged into 1 test with subtests
+tests/test_milling.py::test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket[10.0-2.0-0.2-32]  # 5->3 (dropped overlap .2 and 6/1 hole)
+tests/test_milling.py::test_excellon_pocket_spiral_cutter_sweep_clears_the_pocket[6.0-1.0-0.0-64]  # 5->3 (dropped overlap .2 and 6/1 hole)
+tests/test_milling.py::test_excellon_rejects_excessive_path_expansion[helical-0.01-0-0-1000]  # dropped helical advance .01 (same branch as .25 with limit)
+tests/test_milling.py::test_inactive_method_settings_do_not_block_the_excellon_job[settings0]  # 3 cases merged into 1 test with subtests
+tests/test_milling.py::test_inactive_method_settings_do_not_block_the_excellon_job[settings1]  # 3 cases merged into 1 test with subtests
+tests/test_milling.py::test_inactive_method_settings_do_not_block_the_excellon_job[settings2]  # 3 cases merged into 1 test with subtests
+tests/test_milling.py::test_levelling_and_exclusion_sections_follow_their_checkboxes[exc-E-False-True]  # frames shared between targets: dropped target param
+tests/test_milling.py::test_levelling_and_exclusion_sections_follow_their_checkboxes[exc-E-True-False]  # frames shared between targets: dropped target param
+tests/test_milling.py::test_levelling_and_exclusion_sections_follow_their_checkboxes[geo-G-False-True]  # frames shared between targets: dropped target param
+tests/test_milling.py::test_levelling_and_exclusion_sections_follow_their_checkboxes[geo-G-True-False]  # frames shared between targets: dropped target param
+tests/test_milling.py::test_non_finite_or_out_of_range_active_method_settings_are_rejected[contour-changes4]  # dropped helical advance=-0.1 (same branch as nan); remaining ids renumbered
+tests/test_milling.py::test_non_finite_or_out_of_range_active_method_settings_are_rejected[helical-changes3]  # dropped helical advance=-0.1 (same branch as nan); remaining ids renumbered
+tests/test_milling.py::test_saved_geometry_output_provenance[False-None-True]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_milling.py::test_saved_geometry_output_provenance[False-None-hpgl]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_milling.py::test_saved_geometry_output_provenance[False-True-True]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_milling.py::test_saved_geometry_output_provenance[True-False-False]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_milling.py::test_saved_geometry_output_provenance[True-None-True]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_milling.py::test_saved_geometry_output_provenance[True-None-hpgl]  # toolchange pairing (8->4); the 4 kept ids are the paired cases
+tests/test_object_construction.py::test_document_save_uses_content_type_and_keeps_existing_file_on_failure[html-.html]  # merged into subtests/loop of test_document_save_uses_content_type_and_keeps_existing_file_on_failure or deleted duplicate
+tests/test_object_construction.py::test_document_save_uses_content_type_and_keeps_existing_file_on_failure[pdf-.pdf]  # merged into subtests/loop of test_document_save_uses_content_type_and_keeps_existing_file_on_failure or deleted duplicate
+tests/test_object_construction.py::test_document_save_uses_content_type_and_keeps_existing_file_on_failure[text-.txt]  # merged into subtests/loop of test_document_save_uses_content_type_and_keeps_existing_file_on_failure or deleted duplicate
+tests/test_object_construction.py::test_document_survives_a_project_save_and_load[html]  # merged into subtests/loop of test_document_survives_a_project_save_and_load or deleted duplicate
+tests/test_object_construction.py::test_document_survives_a_project_save_and_load[pdf]  # merged into subtests/loop of test_document_survives_a_project_save_and_load or deleted duplicate
+tests/test_object_construction.py::test_document_survives_a_project_save_and_load[text]  # merged into subtests/loop of test_document_survives_a_project_save_and_load or deleted duplicate
+tests/test_object_construction.py::test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty[False]  # merged into subtests/loop of test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty or deleted duplicate
+tests/test_object_construction.py::test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty[None]  # merged into subtests/loop of test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty or deleted duplicate
+tests/test_object_construction.py::test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty[True]  # merged into subtests/loop of test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty or deleted duplicate
+tests/test_object_construction.py::test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty[missing]  # merged into subtests/loop of test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty or deleted duplicate
+tests/test_object_construction.py::test_geometry_reload_preserves_tool_shapes_with_an_empty_legacy_aggregate  # merged into subtests/loop of test_geometry_reload_preserves_tool_shapes_with_an_empty_legacy_aggregate or deleted duplicate
+tests/test_object_construction.py::test_legacy_geometry_load_preserves_shared_shapes_and_saved_settings[False]  # merged into subtests/loop of test_legacy_geometry_load_preserves_shared_shapes_and_saved_settings or deleted duplicate
+tests/test_object_construction.py::test_legacy_geometry_load_preserves_shared_shapes_and_saved_settings[True]  # merged into subtests/loop of test_legacy_geometry_load_preserves_shared_shapes_and_saved_settings or deleted duplicate
+tests/test_object_construction.py::test_open_document_routes_content_and_rejects_invalid_input[.FlatDoc]  # merged into subtests/loop of test_open_document_routes_content_and_rejects_invalid_input or deleted duplicate
+tests/test_object_construction.py::test_open_document_routes_content_and_rejects_invalid_input[.PDF]  # merged into subtests/loop of test_open_document_routes_content_and_rejects_invalid_input or deleted duplicate
+tests/test_object_construction.py::test_open_document_routes_content_and_rejects_invalid_input[.html]  # merged into subtests/loop of test_open_document_routes_content_and_rejects_invalid_input or deleted duplicate
+tests/test_object_construction.py::test_open_document_routes_content_and_rejects_invalid_input[.log]  # merged into subtests/loop of test_open_document_routes_content_and_rejects_invalid_input or deleted duplicate
+tests/test_object_construction.py::test_open_document_routes_content_and_rejects_invalid_input[.txt]  # merged into subtests/loop of test_open_document_routes_content_and_rejects_invalid_input or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[document-command]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[excellon-command]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[excellon-object2]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[geometry-command]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[geometry-object2]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[gerber-command]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[gerber-object2]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_equals_source_on_every_attribute[script-command]  # merged into subtests/loop of test_copy_equals_source_on_every_attribute or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[excellon-command]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[excellon-object2]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[geometry-command]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[geometry-object2]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[gerber-command]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_is_independent[gerber-object2]  # merged into subtests/loop of test_copy_is_independent or deleted duplicate
+tests/test_object_copy.py::test_copy_keeps_the_exclusion_zones_in_its_own_list[geometry-command]  # merged into subtests/loop of test_copy_keeps_the_exclusion_zones_in_its_own_list or deleted duplicate
+tests/test_object_copy.py::test_copy_keeps_the_exclusion_zones_in_its_own_list[geometry-object2]  # merged into subtests/loop of test_copy_keeps_the_exclusion_zones_in_its_own_list or deleted duplicate
+tests/test_object_copy.py::test_copy_keeps_the_exclusion_zones_in_its_own_list[gerber-command]  # merged into subtests/loop of test_copy_keeps_the_exclusion_zones_in_its_own_list or deleted duplicate
+tests/test_object_copy.py::test_copy_keeps_the_exclusion_zones_in_its_own_list[gerber-object2]  # merged into subtests/loop of test_copy_keeps_the_exclusion_zones_in_its_own_list or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_falls_back_to_a_full_plot[excellon]  # merged into subtests/loop of test_copy_plot_falls_back_to_a_full_plot or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_falls_back_to_a_full_plot[geometry]  # merged into subtests/loop of test_copy_plot_falls_back_to_a_full_plot or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_falls_back_to_a_full_plot[gerber]  # merged into subtests/loop of test_copy_plot_falls_back_to_a_full_plot or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_is_independent_of_the_source  # merged into subtests/loop of test_copy_plot_is_independent_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[excellon-command]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[excellon-object2]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[geometry-command]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[geometry-object2]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[gerber-command]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_copy.py::test_copy_plot_reuses_the_triangulation_of_the_source[gerber-object2]  # merged into subtests/loop of test_copy_plot_reuses_the_triangulation_of_the_source or deleted duplicate
+tests/test_object_workflow.py::SenderKeptOnResetTests::test_off_cancel_resets_nothing  # merged into subtests/loop of test_off_cancel_resets_nothing or deleted duplicate
+tests/test_object_workflow.py::SenderKeptOnResetTests::test_off_stop_disconnects_and_replaces  # merged into subtests/loop of test_off_stop_disconnects_and_replaces or deleted duplicate
+tests/test_object_workflow.py::test_submit_returns_result  # merged into subtests/loop of test_submit_returns_result or deleted duplicate
+tests/test_odb_import.py::test_archive_limits_fail_the_import[tar_stream]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_archive_limits_fail_the_import[zip_size]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_cancel_at_the_step_prompt_imports_nothing  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_custom_decorated_resized_pads_keep_source_centres_through_repeats[INCH-0.03937007874015748-39.37007874015748]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_custom_decorated_resized_pads_keep_source_centres_through_repeats[MM-1-1000]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_drill_layer[INCH-25.4-sizes1]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_drill_layer[MM-1.0-sizes0]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[folder_features]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[folder_matrix]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[gnu_tar]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[tgz]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[v7_tar]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_every_input_form_opens_the_same_job[zip]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_later_copy_erases_earlier_copper  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_line_with_a_rect_symbol_is_skipped_with_a_warning  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_malformed_or_unfinished_records_fail_the_job[lines0]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_malformed_or_unfinished_records_fail_the_job[lines1]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_negative_feature_cuts_only_what_came_before  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_negative_plane_uses_the_layer_profile_and_the_step_holes  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_one_step_job_imports_without_a_step_prompt_and_keeps_its_kind[board.brd]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_one_step_job_imports_without_a_step_prompt_and_keeps_its_kind[board.dat]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_oval_drill_pads_are_slots  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_pad_orientation[1-90-False]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_pad_orientation[9 30-30-True]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_preserved_negative_layer_keeps_only_intact_source_features  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_preserved_primitives_nested_repeats_and_clear  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_profile_layer_is_a_thin_outline  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_surface_with_a_hole  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[INCH-donut_r100x40-expected4]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[INCH-r50-expected1]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[MM-donut_r1000x400-expected3]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[MM-r500-expected0]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[MM-rect1000x500xr100-None]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_size[MM-ths1000x600x0x4x100-expected5]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[cross1000x1000x200x200x500x500xr-inside4-outside4]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[cross1000x1000x200x200x500x500xs-inside5-outside5]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[cross1000x1000x200x200x500x500xs50-inside6-outside6]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[s_thr1000x600x45x4x100-inside2-outside2]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[s_ths1000x600x45x4x100-inside3-outside3]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[thr1000x600x0x4x100-inside0-outside0]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_symbol_variants_keep_their_shape[ths1000x600x0x4x100-inside1-outside1]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_text_first_character_placement[0-10.1]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_text_first_character_placement[1-10.2]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_two_step_job_asks_the_step_then_parses_it  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_unsafe_or_ambiguous_archives_are_refused[case_fold]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_unsafe_or_ambiguous_archives_are_refused[symlink]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_unsafe_or_ambiguous_archives_are_refused[two_roots]  # board importer done: kept safety-net tests only
+tests/test_odb_import.py::test_user_symbol_loop_is_stopped  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_2005_named_silk_layers_and_finger_drill_without_corner_field  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_2005_saved_copper_cutouts_route_arcs_and_via_drilling  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_2005_unsafe_artwork_is_not_silently_omitted  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_default_teardrop_is_regenerated_and_spans_short_collinear_segments[False]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_default_teardrop_is_regenerated_and_spans_short_collinear_segments[True]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_filled_copper_cutouts_are_local_to_their_item  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_invisible_label_draws_nothing_and_visibility_selects_name_or_value  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_multilayer_defaults_and_blind_via_span  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_native_binary_and_unrelated_asc_are_not_ascii_boards  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_reconstructed_pours_keep_foreign_clearance_voids_and_thermal_connections  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_ref_des_label_is_drawn_near_each_placed_part_on_its_side  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_rounded_and_chamfered_finger_pads[-0.2]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_rounded_and_chamfered_finger_pads[0.2]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_units_and_partial_routes[BASIC-38100000]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_units_and_partial_routes[METRIC-25.4]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*LINES*\nA COPPER 0 0 1 1\nCOPCLS 5 0 0 1\n0 0-truncated]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*PART*\nU1 MISSING 0 0 0 U N 0 -1 0 -1 0-part type]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*POUR*\nP saved-outline-only-pour]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*ROUTE*\n*SIGNAL* N\nU1.1 U2.1\n0 0 1 1 0-end]  # board importer done: kept safety-net tests only
+tests/test_pads_parser.py::test_unsafe_or_incomplete_geometry_is_rejected[*TEXT*\n0 0 0 1 1 0.1 N LEFT DOWN\nRegular PADS\nCOPPER-copper text]  # board importer done: kept safety-net tests only
+tests/test_pcb_viewer.py::test_pcb_export_mesh_roundtrip_preserves_precision_stack_and_sources[IN]  # parametrize dropped; same test kept unparametrized with IN
+tests/test_pcb_viewer.py::test_pcb_export_mesh_roundtrip_preserves_precision_stack_and_sources[MM]  # units only scale (one factor in export_meshes); IN kept
+tests/test_pcb_viewer.py::test_pcb_export_step_writes_closed_layer_solids_in_millimeters[IN]  # parametrize dropped; same test kept unparametrized with IN
+tests/test_pcb_viewer.py::test_pcb_export_step_writes_closed_layer_solids_in_millimeters[MM]  # units only scale (one factor in export_solids); IN kept
+tests/test_pdf_import.py::test_each_page_gets_its_suffix_and_a_blank_page_gives_nothing  # merged as subtest into test_page_suffixes_blank_page_and_failing_page
+tests/test_pdf_import.py::test_failing_page_does_not_stop_the_other_pages  # merged as subtest into test_page_suffixes_blank_page_and_failing_page
+tests/test_pdf_import.py::test_parser_even_odd_and_nonzero_winding  # merged as subtest into test_parser_winding_and_nested_transforms
+tests/test_pdf_import.py::test_parser_nested_q_q_transforms  # merged as subtest into test_parser_winding_and_nested_transforms
+tests/test_pdf_viewer.py::test_regional_bands_preserve_full_page_scale_and_edges[180]  # rotation 180/270 same branch as 0/90
+tests/test_pdf_viewer.py::test_regional_bands_preserve_full_page_scale_and_edges[270]  # rotation 180/270 same branch as 0/90
+tests/test_photo_carve.py::test_writer_milling_executed_blocks_and_safe_toolchange[default-True]  # dropped (default, True)
+tests/test_plot.py::test_excellon_outline_tools_match_individual_ring_rendering[False-False]  # merged into subtests/loop of test_excellon_outline_tools_match_individual_ring_rendering or deleted duplicate
+tests/test_plot.py::test_excellon_outline_tools_match_individual_ring_rendering[False-True]  # merged into subtests/loop of test_excellon_outline_tools_match_individual_ring_rendering or deleted duplicate
+tests/test_plot.py::test_excellon_outline_tools_match_individual_ring_rendering[True-False]  # merged into subtests/loop of test_excellon_outline_tools_match_individual_ring_rendering or deleted duplicate
+tests/test_plot.py::test_excellon_outline_tools_match_individual_ring_rendering[True-True]  # merged into subtests/loop of test_excellon_outline_tools_match_individual_ring_rendering or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[deleted-False]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[mismatch-False]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[mismatch-True]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[pending-False]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[pending-True]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[uncached-False]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[uncached-True]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[valid-False]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_excellon_panel_cached_plot_matches_fresh[valid-True]  # merged into subtests/loop of test_excellon_panel_cached_plot_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[deleted]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[fused]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[multi]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[own]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[partial]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[selected]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[shared_border]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[single]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[stale]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_geometry_panel_reuse_or_fallback_matches_fresh[uncached]  # merged into subtests/loop of test_geometry_panel_reuse_or_fallback_matches_fresh or deleted duplicate
+tests/test_plot.py::test_graphics_startup_selection[hardware-results0-hardware-windows]  # merged into subtests/loop of test_graphics_startup_selection or deleted duplicate
+tests/test_plot.py::test_graphics_startup_selection[hardware-results1-software-windows]  # merged into subtests/loop of test_graphics_startup_selection or deleted duplicate
+tests/test_plot.py::test_graphics_startup_selection[hardware-results2-None-windows]  # merged into subtests/loop of test_graphics_startup_selection or deleted duplicate
+tests/test_plot.py::test_graphics_startup_selection[hardware-results4-offscreen-offscreen]  # merged into subtests/loop of test_graphics_startup_selection or deleted duplicate
+tests/test_plot.py::test_graphics_startup_selection[software-results3-software-windows]  # merged into subtests/loop of test_graphics_startup_selection or deleted duplicate
+tests/test_plot.py::test_panel_cancellation_keeps_fresh_rendering_precision[excellon-False]  # merged into subtests/loop of test_panel_cancellation_keeps_fresh_rendering_precision or deleted duplicate
+tests/test_plot.py::test_panel_cancellation_keeps_fresh_rendering_precision[geometry-False]  # merged into subtests/loop of test_panel_cancellation_keeps_fresh_rendering_precision or deleted duplicate
+tests/test_plot.py::test_panel_cancellation_keeps_fresh_rendering_precision[geometry-True]  # merged into subtests/loop of test_panel_cancellation_keeps_fresh_rendering_precision or deleted duplicate
+tests/test_plot.py::test_panel_cancellation_keeps_fresh_rendering_precision[gerber-False]  # merged into subtests/loop of test_panel_cancellation_keeps_fresh_rendering_precision or deleted duplicate
+tests/test_plot.py::test_rebuilt_excellon_panel_uses_destination_rendering[diameter]  # merged into subtests/loop of test_rebuilt_excellon_panel_uses_destination_rendering or deleted duplicate
+tests/test_plot.py::test_rebuilt_excellon_panel_uses_destination_rendering[none]  # merged into subtests/loop of test_rebuilt_excellon_panel_uses_destination_rendering or deleted duplicate
+tests/test_plot.py::test_rebuilt_excellon_panel_uses_destination_rendering[resolution]  # merged into subtests/loop of test_rebuilt_excellon_panel_uses_destination_rendering or deleted duplicate
+tests/test_plot.py::test_rebuilt_excellon_panel_uses_destination_rendering[style]  # merged into subtests/loop of test_rebuilt_excellon_panel_uses_destination_rendering or deleted duplicate
+tests/test_plot.py::test_rebuilt_excellon_panel_uses_destination_rendering[tolerance]  # merged into subtests/loop of test_rebuilt_excellon_panel_uses_destination_rendering or deleted duplicate
+tests/test_plot.py::test_settings_migration[2D]  # merged into subtests/loop of test_settings_migration or deleted duplicate
+tests/test_plot.py::test_settings_migration[None]  # merged into subtests/loop of test_settings_migration or deleted duplicate
+tests/test_preferences.py::TestCopyNewer::test_file_is_copied_only_when_missing_or_newer[newer-source]  # merged into subtests/loop of test_file_is_copied_only_when_missing_or_newer or deleted duplicate
+tests/test_preferences.py::TestCopyNewer::test_file_is_copied_only_when_missing_or_newer[older-source]  # merged into subtests/loop of test_file_is_copied_only_when_missing_or_newer or deleted duplicate
+tests/test_preferences.py::TestCopyNewer::test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported[identical]  # merged into subtests/loop of test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported or deleted duplicate
+tests/test_preferences.py::TestCopyNewer::test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported[newer-destination]  # merged into subtests/loop of test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported or deleted duplicate
+tests/test_preferences.py::TestCopyNewer::test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported[newer-source]  # merged into subtests/loop of test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_factory_recovery_leaves_unrecognized_snapshots_alone[[]]  # merged into subtests/loop of test_factory_recovery_leaves_unrecognized_snapshots_alone or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_factory_recovery_leaves_unrecognized_snapshots_alone[not JSON]  # merged into subtests/loop of test_factory_recovery_leaves_unrecognized_snapshots_alone or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_factory_recovery_leaves_unrecognized_snapshots_alone[{}]  # merged into subtests/loop of test_factory_recovery_leaves_unrecognized_snapshots_alone or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_invalid_migration_source_does_not_create_preferences_snapshot[[]]  # merged into subtests/loop of test_invalid_migration_source_does_not_create_preferences_snapshot or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_invalid_migration_source_does_not_create_preferences_snapshot[not JSON]  # merged into subtests/loop of test_invalid_migration_source_does_not_create_preferences_snapshot or deleted duplicate
+tests/test_preferences.py::TestStartupDefaultsIsolation::test_invalid_migration_source_does_not_create_preferences_snapshot[{}]  # merged into subtests/loop of test_invalid_migration_source_does_not_create_preferences_snapshot or deleted duplicate
+tests/test_preferences.py::TestVersionIndependentPreferences::test_old_depth_checkboxes_migrate_to_depth_strategies[False-True]  # merged into subtests/loop of test_old_depth_checkboxes_migrate_to_depth_strategies or deleted duplicate
+tests/test_preferences.py::TestVersionIndependentPreferences::test_old_depth_checkboxes_migrate_to_depth_strategies[True-False]  # merged into subtests/loop of test_old_depth_checkboxes_migrate_to_depth_strategies or deleted duplicate
+tests/test_preferences.py::test_a_quit_is_not_cancelled_by_the_preferences_window_after_a_failed_switch  # merged into subtests/loop of test_a_quit_is_not_cancelled_by_the_preferences_window_after_a_failed_switch or deleted duplicate
+tests/test_preferences.py::test_automation_ai_instructions_persist_blank_and_reset  # merged into subtests/loop of test_automation_ai_instructions_persist_blank_and_reset or deleted duplicate
+tests/test_preferences.py::test_closing_after_a_failed_switch_keeps_the_window_open_and_working  # merged into subtests/loop of test_closing_after_a_failed_switch_keeps_the_window_open_and_working or deleted duplicate
+tests/test_preferences.py::test_is_portable_reads_the_configuration_file[None-False]  # merged into subtests/loop of test_is_portable_reads_the_configuration_file or deleted duplicate
+tests/test_preferences.py::test_is_portable_reads_the_configuration_file[\ufeffportable=True\n-True]  # merged into subtests/loop of test_is_portable_reads_the_configuration_file or deleted duplicate
+tests/test_preferences.py::test_is_portable_reads_the_configuration_file[junk=1\nportable = True\nother=keep\n-True]  # merged into subtests/loop of test_is_portable_reads_the_configuration_file or deleted duplicate
+tests/test_preferences.py::test_is_portable_reads_the_configuration_file[portable=False\n-False]  # merged into subtests/loop of test_is_portable_reads_the_configuration_file or deleted duplicate
+tests/test_preferences.py::test_load_replaces_the_broken_gerber_save_filters[legacy]  # merged into subtests/loop of test_load_replaces_the_broken_gerber_save_filters or deleted duplicate
+tests/test_preferences.py::test_load_replaces_the_broken_gerber_save_filters[valid]  # merged into subtests/loop of test_load_replaces_the_broken_gerber_save_filters or deleted duplicate
+tests/test_preferences.py::test_set_portable_keeps_the_other_configuration_lines[None-portable=True\n]  # merged into subtests/loop of test_set_portable_keeps_the_other_configuration_lines or deleted duplicate
+tests/test_preferences.py::test_set_portable_keeps_the_other_configuration_lines[\ufeffportable=False\nlast=1\n-portable=True\nlast=1\n]  # merged into subtests/loop of test_set_portable_keeps_the_other_configuration_lines or deleted duplicate
+tests/test_preferences.py::test_set_portable_keeps_the_other_configuration_lines[first=1\n# keep\nportable=False\nlast = value\n-first=1\n# keep\nportable=True\nlast = value\n]  # merged into subtests/loop of test_set_portable_keeps_the_other_configuration_lines or deleted duplicate
+tests/test_preferences.py::test_show_app_log_reports_real_open_result[missing]  # merged into subtests/loop of test_show_app_log_reports_real_open_result or deleted duplicate
+tests/test_preferences.py::test_show_app_log_reports_real_open_result[opened]  # merged into subtests/loop of test_show_app_log_reports_real_open_result or deleted duplicate
+tests/test_preferences.py::test_show_app_log_reports_real_open_result[rejected]  # merged into subtests/loop of test_show_app_log_reports_real_open_result or deleted duplicate
+tests/test_preferences.py::test_show_app_log_reports_real_open_result[unreadable]  # merged into subtests/loop of test_show_app_log_reports_real_open_result or deleted duplicate
+tests/test_preferences.py::test_the_user_is_never_trapped_in_the_window_after_a_failed_switch[recovery-failed]  # merged into subtests/loop of test_the_user_is_never_trapped_in_the_window_after_a_failed_switch or deleted duplicate
+tests/test_preferences.py::test_the_user_is_never_trapped_in_the_window_after_a_failed_switch[recovery-saved]  # merged into subtests/loop of test_the_user_is_never_trapped_in_the_window_after_a_failed_switch or deleted duplicate
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Berta_CNC]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Buildbotics]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Fanuc]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[FluidNC]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[GRBL_11_no_M6]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Haas]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Heidenhain_ISO]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[LinuxCNC]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Mach3]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Mach4]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Marlin_laser_z]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[PlanetCNC]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[Sinumerik]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[TinyG]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_preprocessors.py::test_end_xy_move_is_not_made_below_the_travel_z[UCCNC]  # merged into one test with subtests; 12 posts inherit end_code from GRBL_11/default/Fanuc/TinyG so dropped
+tests/test_project.py::test_cancelled_save_dialog_does_not_restart  # merged into subtests/loop of test_cancelled_save_dialog_does_not_restart or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[cncjob]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[cutout]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[drillcncjob]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[film_length_scale]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[gerber_buffer_render]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[isolate]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[ncc]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[paint]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_inch_project_output_equals_mm_output[text_pdf_margins]  # merged into subtests/loop of test_inch_project_output_equals_mm_output or deleted duplicate
+tests/test_project.py::test_running_save_is_not_killed_by_a_restart[language-worker]  # merged into subtests/loop of test_running_save_is_not_killed_by_a_restart or deleted duplicate
+tests/test_project.py::test_running_save_is_not_killed_by_a_restart[preferences-result]  # merged into subtests/loop of test_running_save_is_not_killed_by_a_restart or deleted duplicate
+tests/test_project.py::test_running_save_is_not_killed_by_a_restart[restart_program-result]  # merged into subtests/loop of test_running_save_is_not_killed_by_a_restart or deleted duplicate
+tests/test_project.py::test_running_save_is_not_killed_by_a_restart[restart_program-worker]  # merged into subtests/loop of test_running_save_is_not_killed_by_a_restart or deleted duplicate
+tests/test_proteus_import.py::test_identified_manufacturing_layers_are_default_but_unknown_graphics_are_not  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_only_hollow_board_circles_become_drills_anywhere[59-1]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[primitives-0-RSMPAD-mask_extensions0-GTP]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[primitives-1152921504606846976-RSMPAD-mask_extensions2-None]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[primitives-9223372036854841343-CPAD-mask_extensions1-None]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[regions-0-RSMPAD-mask_extensions0-GTP]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[regions-1152921504606846976-RSMPAD-mask_extensions2-None]  # board importer done: kept safety-net tests only
+tests/test_proteus_import.py::test_ordinary_native_pad_openings_follow_actual_side_and_radial_guard[regions-9223372036854841343-CPAD-mask_extensions1-None]  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_bad_signature_raises  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_mutated_files_never_leak_internal_errors  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_non_finite_and_huge_coordinates_raise  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_polygon_encoded_pad_is_flash_but_polygon_fill_is_region  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_source_flash_and_stroke_records_preserve_geometry  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutErrors::test_truncated_file_raises_and_clears_results  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutFrame::test_units_and_y_frame  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutGroundPlane::test_plane_is_board_minus_clearance_with_pad_island  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutImport::test_inch_import_scales_drill_tooldia_and_sets_units  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutImport::test_sprint_objects_are_named_from_layer_and_drill_group  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutLines::test_line_with_width_is_a_round_capped_stroke  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutPads::test_smd_pad_is_copper_and_mask_on_its_own_layer_only  # board importer done: kept safety-net tests only
+tests/test_sprint_layout.py::TestSprintLayoutPads::test_tht_pad_is_copper_on_both_sides_with_pth_drill  # board importer done: kept safety-net tests only
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[brd-allegro]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[brd-eagle]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[cadstar-uppercase]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[extension-of-many]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[librepcb-board-content]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[librepcb-project]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[librepcb-zip-uppercase]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[pcb-geda]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[pcb-pads]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_board_file_opens_with_the_importer_of_file_import[plain-extension]  # merged into subtests/loop of test_board_file_opens_with_the_importer_of_file_import or deleted duplicate
+tests/test_startup.py::TestFileType::test_unrelated_sources_do_not_dispatch_to_a_board_importer[folder]  # merged into subtests/loop of test_unrelated_sources_do_not_dispatch_to_a_board_importer or deleted duplicate
+tests/test_startup.py::TestFileType::test_unrelated_sources_do_not_dispatch_to_a_board_importer[unrelated.lp]  # merged into subtests/loop of test_unrelated_sources_do_not_dispatch_to_a_board_importer or deleted duplicate
+tests/test_startup.py::TestFileType::test_unrelated_sources_do_not_dispatch_to_a_board_importer[unrelated.zip]  # merged into subtests/loop of test_unrelated_sources_do_not_dispatch_to_a_board_importer or deleted duplicate
+tests/test_startup.py::test_invalid_recent_history_does_not_prevent_startup[None]  # merged into subtests/loop of test_invalid_recent_history_does_not_prevent_startup or deleted duplicate
+tests/test_startup.py::test_invalid_recent_history_does_not_prevent_startup[[null, {}, {"kind":"gerber", "filename":42}]]  # merged into subtests/loop of test_invalid_recent_history_does_not_prevent_startup or deleted duplicate
+tests/test_startup.py::test_invalid_recent_history_does_not_prevent_startup[{"bad":"shape"}]  # merged into subtests/loop of test_invalid_recent_history_does_not_prevent_startup or deleted duplicate
+tests/test_startup.py::test_invalid_recent_history_does_not_prevent_startup[{broken]  # merged into subtests/loop of test_invalid_recent_history_does_not_prevent_startup or deleted duplicate
+tests/test_startup.py::test_plot_drop_queues_native_project_once[native archive.LPPZ]  # merged into subtests/loop of test_plot_drop_queues_native_project_once or deleted duplicate
+tests/test_startup.py::test_plot_drop_queues_native_project_once[native board.lpp]  # merged into subtests/loop of test_plot_drop_queues_native_project_once or deleted duplicate
+tests/test_startup.py::test_plot_drop_queues_native_project_once[project folder]  # merged into subtests/loop of test_plot_drop_queues_native_project_once or deleted duplicate
+tests/test_startup.py::test_plot_drop_queues_native_project_once[wrapper]  # merged into subtests/loop of test_plot_drop_queues_native_project_once or deleted duplicate
+tests/test_startup.py::test_recent_geda_pcb_file_gets_a_menu_item_and_reopens_with_its_handler  # merged into subtests/loop of test_recent_geda_pcb_file_gets_a_menu_item_and_reopens_with_its_handler or deleted duplicate
+tests/test_startup.py::test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler[False]  # merged into subtests/loop of test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler or deleted duplicate
+tests/test_startup.py::test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler[True]  # merged into subtests/loop of test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[busy]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[command]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[headless]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[queued]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[received]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[shellfile]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_startup.py::test_startup_welcome_only_for_interactive_empty_launch[shellvar]  # merged into subtests/loop of test_startup_welcome_only_for_interactive_empty_launch or deleted duplicate
+tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell[[ERROR] boom-error-True]  # merged into subtests/loop of test_inform_routes_to_messages_not_tcl_shell or deleted duplicate
+tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell[[SUCCESS] done-success-False]  # merged into subtests/loop of test_inform_routes_to_messages_not_tcl_shell or deleted duplicate
+tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell[[WARNING_NOTCL] careful-warning-False]  # merged into subtests/loop of test_inform_routes_to_messages_not_tcl_shell or deleted duplicate
+tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell[plain note-output-False]  # merged into subtests/loop of test_inform_routes_to_messages_not_tcl_shell or deleted duplicate
+tests/test_tcl_commands.py::test_ncc_crosshatch_method_and_angle_reach_the_tool_data  # merged into subtests/loop of test_ncc_crosshatch_method_and_angle_reach_the_tool_data or deleted duplicate
+tests/test_tcl_commands.py::test_ncc_crosshatch_preference_honors_explicit_angle_and_validates_it  # merged into subtests/loop of test_ncc_crosshatch_preference_honors_explicit_angle_and_validates_it or deleted duplicate
+tests/test_tcl_commands.py::test_ncc_crosshatch_rejects_invalid_angles  # merged into subtests/loop of test_ncc_crosshatch_rejects_invalid_angles or deleted duplicate
+tests/test_tcl_commands.py::test_paint_crosshatch_method_and_angle_reach_the_tool_data  # merged into subtests/loop of test_paint_crosshatch_method_and_angle_reach_the_tool_data or deleted duplicate
+tests/test_tcl_commands.py::test_paint_crosshatch_rejects_invalid_angles  # merged into subtests/loop of test_paint_crosshatch_rejects_invalid_angles or deleted duplicate
+tests/test_tcl_commands.py::test_tcl_transform_of_a_gcode_job_moves_its_exported_text[TclCommandMirror-argv1-G0 X-1(\\.0*)? Y1]  # merged into subtests/loop of test_tcl_transform_of_a_gcode_job_moves_its_exported_text or deleted duplicate
+tests/test_tcl_commands.py::test_tcl_transform_of_a_gcode_job_moves_its_exported_text[TclCommandOffset-argv0-G0 X11(\\.0*)? Y6]  # merged into subtests/loop of test_tcl_transform_of_a_gcode_job_moves_its_exported_text or deleted duplicate
+tests/test_tcl_commands.py::test_tcl_transform_of_a_gcode_job_moves_its_exported_text[TclCommandSkew-argv2-G0 X1\\.17\\d* Y1]  # merged into subtests/loop of test_tcl_transform_of_a_gcode_job_moves_its_exported_text or deleted duplicate
+tests/test_tool_distance_snap.py::TestExcellon::test_click_inside_a_drill[click0-center0]  # merged as subtest into TestClickSnapsToTheCenter::test_pad_drill_and_slot
+tests/test_tool_distance_snap.py::TestExcellon::test_click_inside_a_slot_snaps_to_the_slot_centroid  # merged as subtest into TestClickSnapsToTheCenter::test_pad_drill_and_slot
+tests/test_tool_distance_snap.py::TestGerberPads::test_click_inside_a_pad_snaps_to_its_center[click0-center0]  # merged as subtest into TestClickSnapsToTheCenter::test_pad_drill_and_slot
+tests/test_tool_distance_snap.py::test_right_click_closes_the_measurement_and_keeps_the_tab_and_the_tool  # merged into one continuous test: first right click is the start of the second
+tests/test_tool_distance_snap.py::test_second_right_click_stops_the_tool_and_the_tab_keeps_the_last_result  # merged into one continuous test: first right click is the start of the second
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[geometry-mirror_x]  # mirror_x takes the same _affine_zones matrix path as scale
+tests/test_tool_transform.py::test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform[gerber-mirror_x]  # mirror_x takes the same _affine_zones matrix path as scale
+tests/updater/test_github.py::test_one_malformed_release_is_skipped_not_fatal[bad_asset_url]  # merged into subtests/loop of test_one_malformed_release_is_skipped_not_fatal or deleted duplicate
+tests/updater/test_github.py::test_one_malformed_release_is_skipped_not_fatal[bad_digest]  # merged into subtests/loop of test_one_malformed_release_is_skipped_not_fatal or deleted duplicate
+tests/updater/test_github.py::test_one_malformed_release_is_skipped_not_fatal[bad_zipball]  # merged into subtests/loop of test_one_malformed_release_is_skipped_not_fatal or deleted duplicate
+tests/updater/test_github.py::test_unsafe_zip_member_paths_are_rejected_even_when_excluded[../evil.py]  # merged into subtests/loop of test_unsafe_zip_member_paths_are_rejected_even_when_excluded or deleted duplicate
+tests/updater/test_github.py::test_unsafe_zip_member_paths_are_rejected_even_when_excluded[/absolute.py]  # merged into subtests/loop of test_unsafe_zip_member_paths_are_rejected_even_when_excluded or deleted duplicate
+tests/updater/test_github.py::test_windows_payload_metadata_is_strict_before_download[asset_overrides0]  # merged into subtests/loop of test_windows_payload_metadata_is_strict_before_download or deleted duplicate
+tests/updater/test_github.py::test_windows_payload_metadata_is_strict_before_download[asset_overrides1]  # merged into subtests/loop of test_windows_payload_metadata_is_strict_before_download or deleted duplicate
+
+# Audit-named test files folded into their topical files (tests moved, not removed).
+tests/ecut/test_ecut_fixes.py::test_pause_blocks_submission_until_resume  # moved to tests/ecut/test_ecut_program_control.py
+tests/ecut/test_ecut_fixes.py::test_stop_while_paused_ends_run  # moved to tests/ecut/test_ecut_program_control.py
+tests/ecut/test_ecut_fixes.py::test_estop_while_paused_stays_estop  # moved to tests/ecut/test_ecut_program_control.py
+tests/ecut/test_ecut_fixes.py::test_comments_and_blank_lines_are_skipped  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_g20_inches_and_g91_incremental  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_unsupported_word_refused_before_anything_is_sent[M3-M3]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program0-motion mode]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program1-duplicate]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program2-conflicting]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program3-conflicting]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_program_validation_errors[program4-cannot parse]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_m2_stops  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_unverified_dro_access_refused_without_writes  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_read_inputs_still_decodes_confirmed_input_bank  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[10]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_validated[True]  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_interpolation_index_direct_assignment_caught_on_use  # moved to tests/ecut/test_ecut_controller.py
+tests/ecut/test_ecut_fixes.py::test_usb_send_checks_write_result[None]  # moved to tests/ecut/test_ecut_protocol.py
+tests/ecut/test_ecut_fixes.py::test_usb_send_accepts_full_write  # moved to tests/ecut/test_ecut_protocol.py
+tests/ecut/test_ecut_fixes.py::test_old_json_with_removed_fields_still_loads  # moved to tests/ecut/test_ecut_controller.py
+tests/test_grbl_sender_audit_fixes.py::TestResumeBypass::test_emergency_stop_cancels_motion_before_guarded_reset  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestResumeBypass::test_healthy_active_hold_resume  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestResumeBypass::test_resume_blocked_after_a_stop_or_a_pending_reset  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestUnexpectedReset::test_fragmented_banner_stops_normal_stream  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestUnexpectedReset::test_reset_during_check_preflight_stops_writes_and_needs_reset  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestUnexpectedReset::test_reset_during_final_idle_query_is_not_success  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStaleHeightMesh::test_the_stale_mesh_is_cleared_by_probe_clear_failed_3d_build_and_replacement  # moved to tests/test_grbl_view3d.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_a_new_project_keeps_the_reset_need_and_the_plate_on_the_board  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_manual_reference_of_xyz_ends_needs_home  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_plugin_close_lets_the_stop_bytes_leave_and_never_hangs  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_plugin_close_resets_and_leaves_the_controller_state  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_reported_motion_or_no_fresh_report_never_keeps_the_position  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_stop_during_motion_resets_and_needs_home  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestStopResets::test_stop_when_idle_or_the_reset_button_never_keeps_the_position  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestWaitIdle::test_tool_state_is_a_wait_and_an_unknown_state_still_fails_safe  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestOldGrblConnect::test_grbl_09_gets_a_clear_message_and_no_motion  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_button_sends_m3_only_after_ok_and_m5_is_allowed_in_recovery  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_ecut_status_reports_the_spindle  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_idle_poll_reads_the_status  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_idle_poll_waits_in_recovery_and_during_operations  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSpindleButton::test_spindle_state_of_line  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_a_port_that_did_not_stop_blocks_a_new_connection_until_released  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_close_port_of_a_deleted_plugin_closes_the_port  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestDeletedQtObjects::test_stop_all_runs_then_removes_the_stop_of_a_deleted_plugin  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSenderAuditFixes::test_a_refused_resume_stays_refused_after_a_status_report  # moved to tests/test_grbl_toolchange.py
+tests/test_grbl_sender_audit_fixes.py::TestSenderAuditFixes::test_a_simulation_error_is_reported_with_its_line  # moved to tests/test_grbl_job_control.py
+tests/test_grbl_sender_audit_fixes.py::TestSenderAuditFixes::test_continuous_jog_click_in_the_tool_state_still_jogs_by_the_step  # moved to tests/test_grbl_console.py
+tests/test_grbl_sender_audit_fixes.py::TestSenderAuditFixes::test_zero_of_a_linear_a_axis_is_scaled_like_xyz  # moved to tests/test_grbl_console.py
+tests/test_levelling_audit.py::TestRadioSettings::test_user_edits_only_selected_target_and_a_b_a_restores  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestWordRegex::test_trailing_dot_number_is_replaced_whole  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestCannedCycles::test_canned_cycle_stops_g1_modal_levelling  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestDistanceMode::test_g91_moves_not_levelled_and_counted  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestDistanceMode::test_modal_setting_with_axis_words_under_modal_g1_is_levelled  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestAllG1Compensated::test_no_discontinuity_around_zero  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblConnect::test_disconnect_during_operation_waits_and_holds  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblConnect::test_reconnect_turns_needs_reset_into_needs_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblRealtime::test_reset_during_operation_needs_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblRealtime::test_stop_during_operation_cancels_and_blocks_next_write  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblCommands::test_busy_port_blocks_every_command  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblZero::test_bad_wcs_reply_sends_no_g10  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblZero::test_zero_x_in_the_active_wcs  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblHoming::test_stop_reset_home_ends_recovery  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestResultPublication::test_incomplete_heights_are_not_published  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestResultPublication::test_stale_generation_is_discarded  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_alarm_on_probe_stops  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_cancel_between_steps_writes_nothing_after_stop  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_failed_retract_is_reported_and_needs_recovery  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_invalid_inputs_schedule_nothing  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_not_idle_sends_no_motion  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_probe_record_at_wrong_position_stops  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_refused_move_retracts  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_success_publishes_heights_and_applies  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_timeout_holds_and_needs_recovery  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblProbeRun::test_unconfirmed_modes_send_no_motion  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_a_recoverable_failure_restores_the_original_modes_after_the_retract  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_an_alarm_with_changed_modes_requires_reset_and_restores_nothing  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_cancel_between_contacts_publishes_no_partial_result  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_centre_is_the_midpoint_of_opposed_contacts  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_directional_contact_is_published_in_work_units  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_nonzero_wcs_and_inch_report_convert_to_work_units  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_off_centre_start_pulls_off_to_the_start_not_the_opposite_wall  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_spindle_must_be_explicitly_off_before_motion  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestGrblEdgeProbe::test_unit_change_while_queued_or_running_stops_subsequent_motion  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestSignalsOnce::test_machine_safety_stops_every_controller  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestTargetOwnership::test_other_object_clears_probe_data  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPolygonsAndAdd::test_excellon_single_polygon_is_checked  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestConnectionRed::test_failed_handshake_read_blocks_motion_after_reconnect  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestConnectionRed::test_handshake_alarm_latches_recovery_even_after_ok  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestFragmentedHandshake::test_banner_retires_dirty_stream_for_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestFragmentedHandshake::test_clean_handshake_alarm_offers_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestFragmentedHandshake::test_fragmented_alarm_after_banner_blocks_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestNetworkConnection::test_invalid_network_endpoints_never_schedule_open  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_changed_frame_between_touches_holds_without_guessed_retract  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_contact_bounds_prevent_unsafe_intermediate_retract  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_fast_or_fine_failure_never_publishes_or_moves_laterally  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_inch_units_and_inch_reports  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_invalid_fine_measurements_never_publish  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_invalid_precision_settings_schedule_no_motion  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_sequence_publishes_only_fine_after_final_retract  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_unknown_modes_or_offset_after_touch_require_recovery  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::TestPrecisionProbing::test_work_offset_is_removed_before_contact_relative_retract  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_old_import_result_cannot_change_replacement[failed-b_completed]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_released_probe_evidence_is_checked_before_gui_storage_update[reset]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_released_probe_evidence_is_checked_before_gui_storage_update[cancel]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_released_current_probe_publishes_atomically_on_gui_thread  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_existing_point_units_cannot_be_reinterpreted[probe]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_existing_point_units_cannot_be_reinterpreted[gui_import]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[delete_by_name]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_audit.py::test_probe_data_is_forgotten_when_the_project_removes_the_target[delete_all]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_home_cancel_inside_final_read[reset]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_probe_cancel_inside_final_read[reset]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_failure_blocks_next_motion[typed-timeout]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_failure_blocks_next_motion[jog-alarm]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_failure_blocks_next_motion[home-port_error]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_queued_alarm_between_transactions_is_not_flushed  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_uncertain_probe_record_sends_hold[[PRB:bad,0,0:1]]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_duplicate_probe_records_require_recovery  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_probe_refused_when_pin_is_active[<Idle|MPos:0.000,0.000,5.000|WCO:0.000,0.000,0.000|Pn:P>-already_triggered]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_probe_refused_when_pin_is_active[<Idle|MPos:0.000,0.000,-1.500|WCO:0.000,0.000,0.000>-below_depth]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_captured_units_drive_probe_scaling  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_nonzero_wcs_g92_tlo_offsets  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_waits_through_run_until_idle[typed]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_waits_through_run_until_idle[jog]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_alarm_queued_after_final_ok_blocks_home_success  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_motion_port_replacement_blocks_without_writing_replacement[True]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_delayed_old_ok_without_banner_cannot_acknowledge_home  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_alarm_or_missing_banner_sends_no_home[reset_lines0]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_alarm_or_missing_banner_sends_no_home[reset_lines1]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_long_run_past_two_minutes_is_not_a_timeout  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_outside_samples_need_a_confirmation[False]  # moved to tests/test_levelling_tool.py
+tests/test_levelling_safety.py::test_outside_samples_need_a_confirmation[True]  # moved to tests/test_levelling_tool.py
+tests/test_tcl_audit_regressions.py::test_actual_commands_preserve_supported_bare_options[Cncjob-keys0]  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_real_tcl_catch_preserves_literal_error_message  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_signaled_command_timeout_keeps_pending_handle  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_aperture_ids_are_integer_unique_and_start_at_ten  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_signaled_command_error_has_original_traceback_and_no_gui_message  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_a_command_returns_the_names_of_the_objects_it_created[names0-False]  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_a_command_returns_the_names_of_the_objects_it_created[names1-True]  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_audit_regressions.py::test_a_command_warns_when_the_name_of_its_new_object_was_in_use  # moved to tests/test_tcl_small_commands.py
+tests/test_tcl_commands.py::test_dock_close_sends_the_dock_to_the_bottom_and_title_bars_follow  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_saved_layouts_regroup_old_and_split_states  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_messages_page_shows_the_tcl_shell_view_without_a_command_line  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_messages_page_copy_select_all_clear_find_and_autoscroll  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_messages_dock_is_the_default_home_tab_of_the_lower_group  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_shell_toggle_uses_the_group_and_focuses_the_displayed_messages_page  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_system_shell_page_lifecycle  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_system_terminal_survives_dock_moves_and_new_project_and_stops_on_quit  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_terminal_keys_bypass_only_terminal_and_tcl_display_paths  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_inform_no_echo_routes_to_messages_without_display  # moved to tests/test_system_terminal.py
+tests/test_tcl_commands.py::test_info_shell_and_app_logs_route_to_messages_not_tcl_shell  # moved to tests/test_system_terminal.py

@@ -286,7 +286,7 @@ def panel_editor():
     return editor, runner
 
 
-def test_panel_session_controls(subtests):
+def test_panel_session_controls(subtests, monkeypatch):
     from PyQt6 import QtGui
 
     from appPlugins.ToolAutomation.Tool import ToolAutomation
@@ -353,6 +353,7 @@ def test_panel_session_controls(subtests):
     tool.stop_button.click()
     assert not runner.running
     assert not tool.pause_button.isEnabled() and tool.pause_button.text() == 'Pause'
+    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: True)
     tool.rollback_button.click()
     with subtests.test('rollback removes the pending work'):
         assert runner.session is None and not editor.storage_dict
@@ -572,6 +573,11 @@ def test_grouped_and_per_operation_undo(subtests):
     runner.rollback(session)
     with subtests.test('per-operation rollback restores the complete baseline'):
         assert not editor.storage_dict and len(editor.history.undo_stack) == steps
+
+
+@pytest.fixture(autouse=True)
+def isolated_automation_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv('FLATCAM_DATA_PATH', str(tmp_path / 'data'))
 
 
 def test_external_permissions_and_confirmation(subtests, tmp_path):
@@ -1724,7 +1730,7 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
         runner.permissions.update(inspect=False, create=False)
 
 
-def test_geometry_path_replay(real_app):
+def test_geometry_path_replay(real_app, monkeypatch):
     import io
     import json
     import ezdxf
@@ -1835,6 +1841,7 @@ def test_geometry_path_replay(real_app):
         {'op': 'add_polygon', 'params': {'points': [[0, 0], [1, 0], [0, 1]]}}]))
     assert changed[2]['deleted'] == [identity] and changed[2]['bounds'] == (-2, -4, 2, -1)
     assert list(editor.storage.get_objects())[-1].geo.geom_type == 'LinearRing'
+    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: True)
     tool.rollback_button.click()
     assert [s.geo for s in editor.storage.get_objects()] == [manual]
     runner.replay_permissions.update(create=True, modify=True)
@@ -1963,7 +1970,7 @@ def test_excellon_slot_undo(real_app, tmp_path, monkeypatch):
     app.qapp.processEvents()
 
 
-def test_editor_local_panel_on_real_app(real_app, subtests):
+def test_editor_local_panel_on_real_app(real_app, subtests, monkeypatch):
     app = real_app
     tool = app.automation_tool
     app.app_obj.new_gerber_object('top')
@@ -2031,6 +2038,7 @@ def test_editor_local_panel_on_real_app(real_app, subtests):
     assert stored() == 0
     session = app.automation.begin('top')
     execute_pad(session, x=20)
+    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: True)
     tool.rollback_button.click()
     with subtests.test('rollback restores the baseline while the panel stays open'):
         assert app.automation.session is None and stored() == 0 and panel_in_editor()

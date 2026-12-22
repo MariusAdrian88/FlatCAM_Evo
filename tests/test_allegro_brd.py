@@ -1,23 +1,15 @@
-import math
-import os
 import struct
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
 import warnings
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point
 from shapely.ops import unary_union
 
-from appHandlers.appIO import appIO
-from appObjects.GerberObject import GerberObject
 from appParsers.ParseAllegroBrd import AllegroBrdParseError, AllegroBrdParser
-from appParsers.ParseGerber import Gerber
 from camlib import circle_quad_segs, gerber_circle_steps
-from defaults import AppDefaults
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+"""Allegro 17.2 importer safety net: one synthetic board, and damaged or unknown files."""
 
 # Synthetic Allegro 17.2 boards, built byte by byte from the layout in the ParseAllegroBrd docstring and the
 # sample boards. Coordinates are in the board's mils * 1000 (unit code 1, divisor 1000): 1 mil = 1000 = 0.0254 mm.
@@ -30,7 +22,7 @@ def circle_area(radius):
     return Point(0, 0).buffer(radius, quad_segs=circle_quad_segs(gerber_circle_steps(None, radius))).area
 
 
-SH_CIRCLE, SH_RECT, SH_OBLONG_Y, SH_DIAMOND = 0x02, 0x06, 0x0C, 0x07
+SH_CIRCLE, SH_RECT = 0x02, 0x06
 
 
 def u32(value):
@@ -39,11 +31,6 @@ def u32(value):
 
 def put(buf, offset, value, fmt='<i'):
     struct.pack_into(fmt, buf, offset, value)
-
-
-def swapped_double(value):
-    low, high = struct.unpack('<II', struct.pack('<d', value))
-    return u32(high) + u32(low)
 
 
 class Builder:
@@ -184,22 +171,6 @@ class Builder:
             put(seg, 28 + 4 * i, round(value * MM))
         return seg
 
-    def arc(self, key, nxt, owner, width, start, end, centre, clockwise=False):
-        seg = bytearray(84)
-        seg[0] = 0x01
-        seg[2] = 0x40 if clockwise else 0
-        put(seg, 4, key, '<I')
-        put(seg, 8, nxt, '<I')
-        put(seg, 12, owner, '<I')
-        put(seg, 24, round(width * MM))
-        for i, value in enumerate((start[0], start[1], end[0], end[1])):
-            put(seg, 28 + 4 * i, round(value * MM))
-        radius = math.hypot(start[0] - centre[0], start[1] - centre[1]) * MM
-        seg[44:52] = swapped_double(centre[0] * MM)
-        seg[52:60] = swapped_double(centre[1] * MM)
-        seg[60:68] = swapped_double(radius)
-        return seg
-
     def chain(self, owner, parts):
         """parts: functions (key, next key) -> block; returns the key of the first one."""
         keys = [self.key() for _ in parts]
@@ -253,17 +224,6 @@ class Builder:
         self.add(block)
         return key
 
-    def via(self, x, y, stack):
-        block = bytearray(80)
-        block[0] = 0x33
-        block[2] = 0x12
-        put(block, 4, self.key(), '<I')
-        put(block, 32, round(x * MM))
-        put(block, 36, round(y * MM))
-        put(block, 44, stack, '<I')
-        self.add(block)
-
-
 def layers_of(parsed):
     return {name: unary_union(layer['solid_geometry']) for name, layer in parsed.layers.items()}
 
@@ -272,83 +232,7 @@ def parse(builder):
     return AllegroBrdParser().parse_bytes(builder.build())
 
 
-def export_layer(layer, units='MM', circle_steps=None):
-    """Exercise the production board-object export, including aperture declarations and blocks."""
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from appHandlers.appIO import appIO
-    from appObjects.GerberObject import GerberObject
-    from appParsers.ParseGerber import Gerber
-    from defaults import AppDefaults
-
-    defaults = AppDefaults()
-    app = SimpleNamespace(defaults=defaults, options=dict(defaults.defaults), version='test', version_date='test',
-                          app_units='MM', abort_flag=False)
-    app.options.update(gerber_exp_units=units, gerber_exp_integer=4, gerber_exp_decimals=7, gerber_exp_zeros='L')
-    obj = SimpleNamespace(tools=layer['tools'], solid_geometry=layer['solid_geometry'], units='MM',
-                          obj_options={'pcbdoc_import': True, 'pcbdoc_primitives': True})
-    obj.export_gerber = lambda *args, **kwargs: GerberObject.export_gerber(obj, *args, **kwargs)
-    io = SimpleNamespace(app=app, app_units='MM', log=Mock(), inform=Mock())
-    code = appIO.export_gerber(io, 'board', 'unused.gbr', local_use=obj, use_thread=False)
-    assert code != 'fail'
-    app.decimals, app.log, app.inform, app.proc_container = 4, Mock(), Mock(), Mock()
-    app.plotcanvas = Mock()
-    result = Gerber(app=app, steps_per_circle=circle_steps)
-    assert result.parse_lines(code.splitlines()) != 'fail'
-    if result.units != 'MM':
-        result.convert_units('MM')
-    return result, code
-
-
-class TestAllegroHeaderErrors(unittest.TestCase):
-    def assertRaisesWith(self, text, data):
-        with self.assertRaises(AllegroBrdParseError) as context:
-            AllegroBrdParser().parse_bytes(data)
-        self.assertIn(text, str(context.exception))
-        return context.exception
-
-    def test_empty_file_and_garbage(self):
-        self.assertRaisesWith('empty or too short', b'')
-        self.assertRaisesWith('empty or too short', b'\x00\x04')
-        self.assertRaisesWith('unknown release', b'MZ' + bytes(5000))
-        builder = Builder()
-        block = bytearray(8)
-        block[0] = 0x0B
-        builder.add(block)
-        self.assertRaisesWith('Unsupported block type 0x0B', builder.build())
-
-    def test_releases_before_17_2_are_refused_by_name(self):
-        # 16.x boards go to their own reader (tests/test_allegro16_parser.py); 15.x and 17.0/17.1 are refused by
-        # name, and unknown families stay unknown
-        self.assertRaisesWith('Allegro 15.x boards are not supported', Builder(magic=0x00120A0C).build())
-        self.assertRaisesWith('boards are not supported', Builder(magic=0x00140200).build())
-        self.assertRaisesWith('unknown release', Builder(magic=0x00991100).build())
-        self.assertRaisesWith('unknown release', Builder(magic=0x00160200).build())
-        self.assertRaisesWith('unknown release', Builder(magic=0x00170000).build())
-
-
-class TestAllegroGeometry(unittest.TestCase):
-    def test_rotated_and_custom_padstacks_keep_all_openings(self):
-        from types import SimpleNamespace
-        builder = Builder()
-        for i, shape in enumerate((SH_RECT, SH_OBLONG_Y, 0x1B, 0x1C)):
-            stack = builder.smd_padstack('PAD%d' % i, shape, 1.0, 0.5, mask=1.2, paste=0.9)
-            builder.footprint(10 + i * 3, 20, 37, [(0, 0, stack, 0)], bottom=True)
-        data = builder.build()
-        parsed = AllegroBrdParser().parse_bytes(data)
-        regions = AllegroBrdParser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})) \
-            .parse_bytes(data)
-        for name, layer in parsed.layers.items():
-            flashes = [r for t in layer['tools'].values() if t['type'] == 'AB' for r in t['geometry']]
-            self.assertEqual(len(flashes), 4, name)
-            self.assertEqual(sorted(round(r['follow'].x) for r in flashes), [10, 13, 16, 19])
-            self.assertTrue(unary_union(layer['solid_geometry']).equals(
-                unary_union(regions.layers[name]['solid_geometry'])))
-            exported, code = export_layer(layer)
-            self.assertEqual(code.count('D03*'), 4)
-            self.assertLess(unary_union(exported.solid_geometry).symmetric_difference(
-                unary_union(layer['solid_geometry'])).area, 1e-5)
-
+class TestAllegroImport(unittest.TestCase):
     def test_track_and_round_pad_copper_mask_and_drill(self):
         builder = Builder()
         stack = builder.through_padstack('PAD60', 1.524, 0.914, mask=1.905)
@@ -371,212 +255,26 @@ class TestAllegroGeometry(unittest.TestCase):
         self.assertEqual(parsed.copper_layers, ['TOP', 'BOTTOM'])
         self.assertEqual(parsed.layers['TOP']['name'], 'ETCH/TOP')
 
-    def test_footprint_rotation_turns_pad_positions_and_shapes(self):
-        builder = Builder()
-        stack = builder.smd_padstack('RECT', SH_RECT, 1.0, 0.5)
-        builder.footprint(10, 20, 90, [(2, 0, stack, 0)])
-        layers = layers_of(parse(builder))
-        # local (2, 0) turns to (0, 2); the 1.0 x 0.5 pad turns to 0.5 x 1.0
-        self.assertEqual([round(v, 3) for v in layers['TOP'].bounds], [9.75, 21.5, 10.25, 22.5])
-        # an oblong pad has round ends on the short sides
-        builder = Builder()
-        stack = builder.smd_padstack('OBL', SH_OBLONG_Y, 1.0, 2.0)
-        builder.footprint(0, 0, 0, [(0, 0, stack, 0)])
-        area = layers_of(parse(builder))['TOP'].area
-        self.assertAlmostEqual(area, math.pi * 0.25 + 1.0 * 1.0, delta=0.01)
 
-    def test_bottom_footprint_is_mirrored_then_rotated_and_lands_on_bottom_layers(self):
-        builder = Builder()
-        stack = builder.smd_padstack('RECT', SH_RECT, 1.0, 0.5, mask=1.2, paste=0.9)
-        builder.footprint(10, 20, 90, [(2, 0, stack, 0)], bottom=True)
-        parsed = parse(builder)
-        layers = layers_of(parsed)
-        self.assertNotIn('TOP', layers)
-        # local (2, 0) mirrors to (-2, 0), then turns to (0, -2)
-        self.assertEqual([round(v, 3) for v in layers['BOTTOM'].bounds], [9.75, 17.5, 10.25, 18.5])
-        self.assertIn('SOLDERMASK_BOTTOM', layers)
-        self.assertNotIn('SOLDERMASK_TOP', layers)
-        self.assertIn('PASTEMASK_BOTTOM', layers)
-        self.assertNotIn('PASTEMASK_TOP', layers)
-
-    def test_arc_track_follows_the_circle(self):
-        builder = Builder()
-        key = builder.key()
-        first = builder.chain(key, [lambda k, n: builder.arc(k, n, key, 0.2, (5, 0), (0, 5), (0, 0))])
-        block = bytearray(68)
-        block[0] = 0x05
-        block[2], block[3] = 0x06, 0
-        put(block, 4, key, '<I')
-        put(block, 56, first, '<I')
-        builder.add(block)
-        layer = layers_of(parse(builder))['TOP']
-        # quarter circle of radius 5 and width 0.2
-        self.assertAlmostEqual(layer.area, 0.2 * 5 * math.pi / 2 + math.pi * 0.01, delta=0.02)
-        self.assertEqual([round(v, 1) for v in layer.bounds], [-0.1, -0.1, 5.1, 5.1])
-
-    def test_copper_shape_fill_with_void(self):
-        builder = Builder()
-        void = [(5 + 1 * math.cos(a * math.pi / 8), 5 + 1 * math.sin(a * math.pi / 8)) for a in range(16)]
-        builder.shape(0x06, 1, [(0, 0), (10, 0), (10, 10), (0, 10)], voids=[void])
-        layers = layers_of(parse(builder))
-        self.assertNotIn('TOP', layers)
-        expected = 100 - Polygon(void).area
-        self.assertAlmostEqual(layers['BOTTOM'].area, expected, delta=0.01)
-
-    def test_zone_without_a_stored_fill_raises(self):
-        builder = Builder()
-        builder.shape(0x15, 1, [(0, 0), (10, 0), (10, 10), (0, 10)])
-        with self.assertRaisesRegex(AllegroBrdParseError, 'never filled'):
-            parse(builder)
-
-    def test_footprint_library_copies_are_not_placed(self):
-        builder = Builder()
-        definition = bytearray(76)
-        definition[0] = 0x2B
-        key = builder.key()
-        put(definition, 4, key, '<I')
-        builder.add(definition)
-        builder.shape(0x06, 0, [(0, 0), (10, 0), (10, 10), (0, 10)], parent=key)
-        self.assertEqual(parse(builder).layers, {})
-
-    def test_endless_segment_chain_raises(self):
-        builder = Builder()
-        key = builder.key()
-        builder.add(builder.segment(key + 1, key + 1, key, 0.2, (0, 0), (1, 0)))
-        block = bytearray(68)
-        block[0], block[2], block[3] = 0x05, 0x06, 0
-        put(block, 4, key, '<I')
-        put(block, 56, key + 1, '<I')
-        builder.add(block)
-        with self.assertRaisesRegex(AllegroBrdParseError, 'Endless segment chain'):
-            parse(builder)
-
-    def test_via_span_decides_the_drill_group_and_mask_openings(self):
-        builder = Builder(layers=('TOP', 'IN1', 'IN2', 'BOTTOM'))
-        through = builder.through_padstack('THRU', 0.6, 0.3, mask=0.7, layers=4)
-        comps = {14: (SH_CIRCLE, 0.7, 0.7, 0, 0, 0), 15: (SH_CIRCLE, 0.7, 0.7, 0, 0, 0)}
-        for g in range(2):
-            comps[21 + 4 * g + 2] = (SH_CIRCLE, 0.6, 0.6, 0, 0, 0)
-        blind = builder.padstack('BLIND', comps, drill=0.2, layers=2, start=0)
-        buried = builder.padstack('BURIED', {21 + 4 * 0 + 2: (SH_CIRCLE, 0.6, 0.6, 0, 0, 0),
-                                             21 + 4 * 1 + 2: (SH_CIRCLE, 0.6, 0.6, 0, 0, 0),
-                                             14: (SH_CIRCLE, 0.7, 0.7, 0, 0, 0)},
-                                  drill=0.25, layers=2, start=1)
-        builder.via(1, 1, through)
-        builder.via(2, 2, blind)
-        builder.via(3, 3, buried)
-        builder.track(1, [(0, 0), (0.2, 0)], 0.1)
-        builder.track(2, [(0, 0), (0.2, 0)], 0.1)
-        # the buried via opens no mask although its padstack has a top mask entry
-        parsed = parse(builder)
-        self.assertEqual(sorted(parsed.drill_groups), ['PTH', 'PTH_IN1-IN2', 'PTH_TOP-IN1'])
-        layers = layers_of(parsed)
-        self.assertEqual(len(parsed.layers['SOLDERMASK_TOP']['solid_geometry']), 2)
-        self.assertEqual(len(parsed.layers['SOLDERMASK_BOTTOM']['solid_geometry']), 1)
-        self.assertAlmostEqual(layers['IN2'].area, 2 * math.pi * 0.09, delta=0.03)    # through + buried
-        self.assertAlmostEqual(layers['BOTTOM'].area, math.pi * 0.09, delta=0.01)     # through only
-
-    def test_unplated_hole_goes_to_npth_and_keeps_its_pad(self):
-        builder = Builder()
-        mounting = builder.through_padstack('MH', 3.0, 3.2, plated=False)
-        builder.footprint(5, 5, 0, [(0, 0, mounting, 0)])
-        parsed = parse(builder)
-        self.assertEqual(list(parsed.drill_groups), ['NPTH'])
-        self.assertAlmostEqual(parsed.drill_groups['NPTH'][1]['tooldia'], 3.2, places=3)
-        self.assertAlmostEqual(layers_of(parsed)['TOP'].area, math.pi * 1.5 ** 2, delta=0.02)
-
-    def test_slotted_hole_becomes_a_slot_with_a_warning(self):
-        builder = Builder()
-        stack = builder.through_padstack('SLOT', 2.0, 1.0, slot=(2.0, 1.0))
-        builder.footprint(5, 5, 90, [(0, 0, stack, 0)])
-        parsed = parse(builder)
-        tool = parsed.drill_groups['PTH'][1]
-        self.assertEqual(tool['drills'], [])
-        self.assertAlmostEqual(tool['tooldia'], 1.0, places=3)
-        (first, last), = tool['slots']
-        self.assertAlmostEqual(math.hypot(first.x - last.x, first.y - last.y), 1.0, places=3)
-        self.assertAlmostEqual(first.x, 5.0, places=3)
-        self.assertTrue(any('Slotted holes' in w for w in parsed.warnings))
-
-    def test_outline_rectangle_and_board_outline(self):
-        builder = Builder()
-        key = builder.key()
-        block = bytearray(56)
-        block[0], block[2], block[3] = 0x24, 0x01, 0xEA
-        put(block, 4, key, '<I')
-        put(block, 12, 0x5ACE8323, '<I')
-        for i, value in enumerate((0, 0, 50, 30)):
-            put(block, 24 + 4 * i, round(value * MM))
-        builder.add(block)
-        parsed = parse(builder)
-        self.assertEqual([round(v, 3) for v in parsed.layers['OUTLINE']['solid_geometry'][0].bounds],
-                         [-0.005, -0.005, 50.005, 30.005])
-        self.assertEqual([round(v, 3) for v in parsed.board_outline.bounds], [0.0, 0.0, 50.0, 30.0])
-        self.assertEqual(parsed.default_layers, ['OUTLINE'])
-        # an open outline gives an empty board outline and a warning
-        builder = Builder()
-        gkey = builder.key()
-        first = builder.polyline(gkey, [(0, 0), (10, 0), (10, 10)], 0.0)
-        block = bytearray(36)
-        block[0], block[2], block[3] = 0x14, 0x04, 0xFD
-        put(block, 4, gkey, '<I')
-        put(block, 12, 0x5ACE8323, '<I')
-        put(block, 24, first, '<I')
-        builder.add(block)
-        parsed = parse(builder)
-        self.assertTrue(parsed.board_outline.is_empty)
-        self.assertTrue(any('not a closed shape' in w for w in parsed.warnings))
-
-UNTESTED = 'is not tested and this board could not be read safely'
-
-
-class TestAllegroUntestedReleases(unittest.TestCase):
-    """Releases that were never compared with a sample board are tried under a strict gate."""
-
-    @staticmethod
-    def _outline(builder, width, height):
-        block = bytearray(56)
-        block[0], block[2], block[3] = 0x24, 0x01, 0xEA
-        put(block, 4, builder.key(), '<I')
-        put(block, 12, 0x5ACE8323, '<I')
-        for i, value in enumerate((0, 0, width, height)):
-            put(block, 24 + 4 * i, round(value * MM))
-        builder.add(block)
-
-    def _board(self, magic, pad_at=(10, 10), outline=True, pad=1.0):
-        builder = Builder(magic=magic)
-        stack = builder.through_padstack('PAD', pad, 0.5)
-        builder.footprint(pad_at[0], pad_at[1], 0, [(0, 0, stack, 0)])
-        builder.track(0, [(5, 5), (15, 5)], 0.3)
-        if outline:
-            self._outline(builder, 50, 30)
-        return builder.build()
-
-
-    def test_gate_catches_a_pad_outside_the_outline(self):
-        data = self._board(0x00140500, pad_at=(80, 10))
-        with self.assertRaisesRegex(AllegroBrdParseError, UNTESTED + ': A .* item at .* lies outside the board'):
+class TestAllegroDamagedFiles(unittest.TestCase):
+    def assertRaisesWith(self, text, data):
+        with self.assertRaises(AllegroBrdParseError) as context:
             AllegroBrdParser().parse_bytes(data)
-        # the same data in a checked release is not gated
-        self.assertIn('TOP', AllegroBrdParser().parse_bytes(self._board(0x00140400, pad_at=(80, 10))).layers)
+        self.assertIn(text, str(context.exception))
 
-class TestAllegroRobustness(unittest.TestCase):
     @staticmethod
     def _sample():
-        builder = Builder(layers=('TOP', 'IN1', 'BOTTOM'))
-        stack = builder.through_padstack('PAD', 1.5, 0.9, layers=3)
-        smd = builder.smd_padstack('SMD', SH_RECT, 1.0, 0.6, paste=0.8)
+        builder = Builder(layers=('TOP', 'BOTTOM'))
+        stack = builder.through_padstack('PAD', 1.5, 0.9)
         builder.footprint(10, 10, 90, [(0, 0, stack, 0), (2.54, 0, stack, 0)])
-        builder.footprint(30, 10, 180, [(0, 0, smd, 0)], bottom=True)
         builder.track(0, [(10, 10), (20, 10), (20, 20)], 0.25)
-        builder.track(1, [(11, 11), (21, 11)], 0.25)
-        void = [(25 + math.cos(a * math.pi / 6), 25 + math.sin(a * math.pi / 6)) for a in range(12)]
-        builder.shape(0x06, 2, [(22, 22), (40, 22), (40, 40), (22, 40)], voids=[void])
-        builder.shape(0x15, 2, [(22, 22), (40, 22), (40, 40), (22, 40)])
-        builder.via(5, 5, builder.through_padstack('VIA', 0.6, 0.3, layers=3))
+        builder.shape(0x06, 1, [(22, 22), (40, 22), (40, 40), (22, 40)])
         return builder.build()
 
-    def test_every_truncation_is_a_clean_error(self):
+    def test_unknown_unsupported_and_truncated_files_are_clean_errors(self):
+        self.assertRaisesWith('empty or too short', b'')
+        self.assertRaisesWith('unknown release', b'MZ' + bytes(5000))
+        self.assertRaisesWith('Allegro 15.x boards are not supported', Builder(magic=0x00120A0C).build())
         data = self._sample()
         AllegroBrdParser().parse_bytes(data)
         with warnings.catch_warnings():

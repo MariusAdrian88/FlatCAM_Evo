@@ -371,7 +371,7 @@ class TestNoDefaultStart(unittest.TestCase):
 
 class TestToolPassesTheUnits(unittest.TestCase):
     def tool_and_target(self, gcode, units='MM', **target_attrs):
-        from tests.test_levelling_audit import make_audit_tool
+        from tests.test_levelling_tool import make_audit_tool
         tool = make_audit_tool(units=units or 'MM')
         tool._al_prepare_interp = MagicMock(return_value=True)
         tool._al_offset_fn = up
@@ -384,7 +384,7 @@ class TestToolPassesTheUnits(unittest.TestCase):
 
 
     def test_strict_rejects_an_unsupported_cycle(self):
-        from tests.test_levelling_audit import emitted
+        from tests.test_levelling_tool import emitted
         tool, target = self.tool_and_target(
             'G21\nG0 X0 Y0 Z5\nG81 X1 Y1 Z-1 R1\n', units='MM')
         self.assertIsNone(tool.autolevell_gcode(target, 'v', strict=True))
@@ -424,7 +424,7 @@ class TestToolPassesTheUnits(unittest.TestCase):
                             self.assertEqual(output.count('G4 P0.5000'), 2)
 
     def test_strict_rejects_a_cycle_without_a_provable_traverse_clearance(self):
-        from tests.test_levelling_audit import emitted
+        from tests.test_levelling_tool import emitted
         tool, target = self.tool_and_target(
             'G21\nG0 X0 Y0 Z5\nG81 X1 Y1 Z-1 R1 F100\n', units='MM')
         # no probe point: there is no provable ceiling of the XY segment

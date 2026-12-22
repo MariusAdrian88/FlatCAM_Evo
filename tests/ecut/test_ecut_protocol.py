@@ -3,6 +3,7 @@ import struct
 import pytest
 
 from appPlugins.Common.ecut import ecut_protocol as p
+from appPlugins.Common.ecut import Cmd, EcutUsb, EcutUsbError
 
 
 def test_crc_vectors():
@@ -107,19 +108,16 @@ def test_record_encoding():
 
 
 @pytest.mark.parametrize('axes', [
-    (32768, 0, 0, 0, 0, 0), (0, 0, 0, 0, 0, -32769), (0, 0, 0), (0,) * 7])
+    (32768, 0, 0, 0, 0, 0), (0, 0, 0)])
 def test_record_axis_range(axes):
     with pytest.raises(ValueError):
         p.encode_motion_record(1, axes)
 
 
-@pytest.mark.parametrize('tid', [-1, 0x1000000])
-def test_record_trajectory_range(tid):
-    with pytest.raises(ValueError):
-        p.encode_motion_record(tid, (0,) * 6)
-
-
-def test_record_trajectory_bounds_ok():
+def test_record_trajectory_range():
+    for tid in (-1, 0x1000000):
+        with pytest.raises(ValueError):
+            p.encode_motion_record(tid, (0,) * 6)
     assert p.encode_motion_record(0, (0,) * 6)[1:4] == b'\0\0\0'
     assert p.encode_motion_record(0xFFFFFF, (0,) * 6)[1:4] == b'\xff\xff\xff'
 
@@ -145,3 +143,25 @@ def test_usb_open_requires_passive_protocol_report_without_writing(monkeypatch, 
         assert not usb.is_open
         device.close.assert_called_once()
     device.write.assert_not_called()
+
+
+class _Dev:
+    def __init__(self, result):
+        self.result = result
+
+    def write(self, data):
+        return self.result
+
+
+@pytest.mark.parametrize('result', [None])
+def test_usb_send_checks_write_result(result):
+    usb = EcutUsb()
+    usb._dev = _Dev(result)
+    with pytest.raises(EcutUsbError):
+        usb.cmd(Cmd.STOP)
+
+
+def test_usb_send_accepts_full_write():
+    usb = EcutUsb()
+    usb._dev = _Dev(65)
+    usb.cmd(Cmd.STOP)

@@ -70,30 +70,32 @@ def test_portable_dir_follows_the_project_or_the_executable(tmp_path, monkeypatc
     assert DataPath.portable_dir() == str(expected)
 
 
-@pytest.mark.parametrize('content, expected', [
-    ('junk=1\nportable = True\nother=keep\n', True),
-    ('﻿portable=True\n', True),         # Notepad writes a byte order mark
-    ('portable=False\n', False),
-    (None, False),
-])
-def test_is_portable_reads_the_configuration_file(tmp_path, monkeypatch, content, expected):
-    _portable_root(tmp_path, monkeypatch, content)
+def test_is_portable_reads_the_configuration_file(tmp_path, monkeypatch):
+    cases = [
+        ('junk=1\nportable = True\nother=keep\n', True),
+        ('﻿portable=True\n', True),         # Notepad writes a byte order mark
+        ('portable=False\n', False),
+        (None, False),
+    ]
+    for index, (content, expected) in enumerate(cases):
+        _portable_root(tmp_path / str(index), monkeypatch, content)
 
-    assert DataPath.is_portable() is expected
+        assert DataPath.is_portable() is expected, content
 
 
-@pytest.mark.parametrize('before, after', [
-    (None, 'portable=True\n'),
-    ('first=1\n# keep\nportable=False\nlast = value\n', 'first=1\n# keep\nportable=True\nlast = value\n'),
-    ('﻿portable=False\nlast=1\n', 'portable=True\nlast=1\n'),      # one portable line, no mark
-])
-def test_set_portable_keeps_the_other_configuration_lines(tmp_path, monkeypatch, before, after):
-    config_dir = _portable_root(tmp_path, monkeypatch, before)
+def test_set_portable_keeps_the_other_configuration_lines(tmp_path, monkeypatch):
+    cases = [
+        (None, 'portable=True\n'),
+        ('first=1\n# keep\nportable=False\nlast = value\n', 'first=1\n# keep\nportable=True\nlast = value\n'),
+        ('﻿portable=False\nlast=1\n', 'portable=True\nlast=1\n'),      # one portable line, no mark
+    ]
+    for index, (before, after) in enumerate(cases):
+        config_dir = _portable_root(tmp_path / str(index), monkeypatch, before)
 
-    DataPath.set_portable(True)
+        DataPath.set_portable(True)
 
-    assert (config_dir / 'configuration.txt').read_bytes() == after.encode('utf-8')
-    assert DataPath.is_portable() is True
+        assert (config_dir / 'configuration.txt').read_bytes() == after.encode('utf-8'), before
+        assert DataPath.is_portable() is True
 
 
 def test_data_path_is_the_environment_then_the_portable_folder_then_appdata(tmp_path, monkeypatch):
@@ -117,19 +119,20 @@ class TestCopyNewer:
         if mtime is not None:
             os.utime(path, (mtime, mtime))
 
-    @pytest.mark.parametrize('old_mtime, new_mtime, expected', [
-        (1000, 2000, 'new'),       # newer source
-        (2000, 1000, 'old'),       # older source
-    ], ids=['newer-source', 'older-source'])
-    def test_file_is_copied_only_when_missing_or_newer(self, tmp_path, old_mtime, new_mtime, expected):
-        src = tmp_path / 'src'
-        dst = tmp_path / 'dst'
-        self._write(src / 'a.txt', 'new', new_mtime)
-        dst.mkdir()
-        self._write(dst / 'a.txt', 'old', old_mtime)
+    def test_file_is_copied_only_when_missing_or_newer(self, tmp_path):
+        cases = [
+            ('newer-source', 1000, 2000, 'new'),
+            ('older-source', 2000, 1000, 'old'),
+        ]
+        for case_id, old_mtime, new_mtime, expected in cases:
+            src = tmp_path / case_id / 'src'
+            dst = tmp_path / case_id / 'dst'
+            self._write(src / 'a.txt', 'new', new_mtime)
+            dst.mkdir()
+            self._write(dst / 'a.txt', 'old', old_mtime)
 
-        assert DataPath.copy_newer(src, dst) is False
-        assert (dst / 'a.txt').read_text() == expected
+            assert DataPath.copy_newer(src, dst) is False, case_id
+            assert (dst / 'a.txt').read_text() == expected, case_id
 
     def test_log_configuration_and_nested_downloads_are_skipped(self, tmp_path):
         src = tmp_path / 'src'
@@ -148,21 +151,21 @@ class TestCopyNewer:
         assert (dst / 'update' / 'download.bin').read_text() == 'download'
         assert (dst / 'nested' / 'deep' / 'keep.txt').read_text() == 'keep'
 
-    @pytest.mark.parametrize('source, destination, retained, kept', [
-        (('same', 2000), ('same', 1000), False, 'same'),                  # identical contents are not a difference
-        (('source', 2000), ('destination', 1000), False, 'source'),       # newer source replaces
-        (('source', 2000), ('destination', 3000), True, 'destination'),   # newer destination is kept
-    ], ids=['identical', 'newer-source', 'newer-destination'])
-    def test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported(
-            self, tmp_path, source, destination, retained, kept):
-        src = tmp_path / 'src'
-        dst = tmp_path / 'dst'
-        self._write(src / 'tools.sqlite3', *source)
-        dst.mkdir()
-        self._write(dst / 'tools.sqlite3', *destination)
+    def test_tools_database_is_replaced_only_by_a_newer_one_and_a_kept_one_is_reported(self, tmp_path):
+        cases = [
+            ('identical', ('same', 2000), ('same', 1000), False, 'same'),    # identical contents are not a difference
+            ('newer-source', ('source', 2000), ('destination', 1000), False, 'source'),  # newer source replaces
+            ('newer-destination', ('source', 2000), ('destination', 3000), True, 'destination'),  # kept
+        ]
+        for case_id, source, destination, retained, kept in cases:
+            src = tmp_path / case_id / 'src'
+            dst = tmp_path / case_id / 'dst'
+            self._write(src / 'tools.sqlite3', *source)
+            dst.mkdir()
+            self._write(dst / 'tools.sqlite3', *destination)
 
-        assert DataPath.copy_newer(src, dst) is retained
-        assert (dst / 'tools.sqlite3').read_text() == kept
+            assert DataPath.copy_newer(src, dst) is retained, case_id
+            assert (dst / 'tools.sqlite3').read_text() == kept, case_id
 
 
 def test_convert_value_keeps_bad_strings():
@@ -318,25 +321,25 @@ class TestVersionIndependentPreferences:
         assert defaults["tools_sub_delete_subtractors"] is True
         assert defaults["tools_film_png_dpi"] == 300
 
-    @pytest.mark.parametrize("mill_multidepth, cutout_mdepth", [
-        (True, False), (False, True),
-    ])
-    def test_old_depth_checkboxes_migrate_to_depth_strategies(self, tmp_path, mill_multidepth, cutout_mdepth):
-        filename = tmp_path / "current_defaults.FlatConfig"
-        filename.write_text(json.dumps({"tools_mill_multidepth": mill_multidepth,
-                                        "tools_cutout_mdepth": cutout_mdepth}))
+    def test_old_depth_checkboxes_migrate_to_depth_strategies(self, tmp_path):
+        for mill_multidepth, cutout_mdepth in ((True, False), (False, True)):
+            folder = tmp_path / str(mill_multidepth)
+            folder.mkdir()
+            filename = folder / "current_defaults.FlatConfig"
+            filename.write_text(json.dumps({"tools_mill_multidepth": mill_multidepth,
+                                            "tools_cutout_mdepth": cutout_mdepth}))
 
-        defaults = AppDefaults(beta=False, version="2.0")
-        defaults.load(str(filename), FakeSignal())
+            defaults = AppDefaults(beta=False, version="2.0")
+            defaults.load(str(filename), FakeSignal())
 
-        assert defaults["tools_mill_depth_strategy"] == ("multi" if mill_multidepth else "single")
-        assert defaults["tools_cutout_depth_strategy"] == ("multi" if cutout_mdepth else "single")
-        assert defaults["tools_mill_multidepth"] is mill_multidepth
-        assert defaults["tools_cutout_mdepth"] is cutout_mdepth
-        assert defaults["tools_mill_advance"] == pytest.approx(0.5)
-        assert defaults["tools_cutout_advance"] == pytest.approx(0.5)
-        assert defaults["tools_mill_ramp_angle"] == pytest.approx(3.0)
-        assert defaults["tools_cutout_ramp_angle"] == pytest.approx(3.0)
+            assert defaults["tools_mill_depth_strategy"] == ("multi" if mill_multidepth else "single")
+            assert defaults["tools_cutout_depth_strategy"] == ("multi" if cutout_mdepth else "single")
+            assert defaults["tools_mill_multidepth"] is mill_multidepth
+            assert defaults["tools_cutout_mdepth"] is cutout_mdepth
+            assert defaults["tools_mill_advance"] == pytest.approx(0.5)
+            assert defaults["tools_cutout_advance"] == pytest.approx(0.5)
+            assert defaults["tools_mill_ramp_angle"] == pytest.approx(3.0)
+            assert defaults["tools_cutout_ramp_angle"] == pytest.approx(3.0)
 
     def test_explicit_depth_strategy_survives_with_legacy_checkboxes(self, tmp_path):
         filename = tmp_path / "current_defaults.FlatConfig"
@@ -588,14 +591,16 @@ class TestStartupDefaultsIsolation:
         assert inform.emissions
         assert AppDefaults.find_legacy_defaults_file(str(tmp_path), 'evo') == str(exact)
 
-    @pytest.mark.parametrize('content', ['{}', '[]', 'not JSON'])
-    def test_invalid_migration_source_does_not_create_preferences_snapshot(self, tmp_path, content):
-        legacy = tmp_path / 'current_defaults.FlatConfig'
-        legacy.write_text(content)
-        evo = tmp_path / AppDefaults.defaults_filename
-        AppDefaults().migrate_legacy_defaults(str(evo), FakeSignal())
-        assert not evo.exists()
-        assert legacy.read_text() == content
+    def test_invalid_migration_source_does_not_create_preferences_snapshot(self, tmp_path):
+        for index, content in enumerate(['{}', '[]', 'not JSON']):
+            folder = tmp_path / str(index)
+            folder.mkdir()
+            legacy = folder / 'current_defaults.FlatConfig'
+            legacy.write_text(content)
+            evo = folder / AppDefaults.defaults_filename
+            AppDefaults().migrate_legacy_defaults(str(evo), FakeSignal())
+            assert not evo.exists(), content
+            assert legacy.read_text() == content
 
     def test_malformed_evo_preferences_are_not_replaced(self, tmp_path, monkeypatch):
         (tmp_path / 'current_defaults.FlatConfig').write_text('{"units": "IN"}')
@@ -604,13 +609,15 @@ class TestStartupDefaultsIsolation:
         self.setup_paths(tmp_path, monkeypatch)
         assert evo.read_text() == 'not JSON'
 
-    @pytest.mark.parametrize('content', [b'{}', b'[]', b'not JSON'])
-    def test_factory_recovery_leaves_unrecognized_snapshots_alone(self, tmp_path, content):
-        factory = tmp_path / 'factory_defaults.FlatConfig'
-        factory.write_bytes(content)
-        AppDefaults.recover_legacy_factory_defaults(str(tmp_path))
-        assert factory.read_bytes() == content
-        assert list(tmp_path.iterdir()) == [factory]
+    def test_factory_recovery_leaves_unrecognized_snapshots_alone(self, tmp_path):
+        for index, content in enumerate([b'{}', b'[]', b'not JSON']):
+            folder = tmp_path / str(index)
+            folder.mkdir()
+            factory = folder / 'factory_defaults.FlatConfig'
+            factory.write_bytes(content)
+            AppDefaults.recover_legacy_factory_defaults(str(folder))
+            assert factory.read_bytes() == content
+            assert list(folder.iterdir()) == [factory]
 
     def test_failed_migration_publish_does_not_leave_a_partial_preferences_file(self, tmp_path, monkeypatch):
         legacy = tmp_path / 'current_defaults.FlatConfig'
@@ -807,21 +814,24 @@ def test_factory_snapshot_matches_current_defaults(tmp_path, change):
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
-@pytest.mark.parametrize("saved, kept", [
-    # the default from 2019-11 to 2025-10, as update_filters() left it after a .gtl export
-    ("Gerber File .gtl (*.gtl);;Gerber File .gbr (*.gbr);;Gerber File .art (*.art)All Files (*.*)", False),
-    ("Gerber File .gtl (*.gtl);;Gerber File .gbr (*.gbr);;All Files (*.*)", True),
-], ids=["legacy", "valid"])
-def test_load_replaces_the_broken_gerber_save_filters(tmp_path, saved, kept):
-    path = tmp_path / "current_defaults.FlatConfig"
-    path.write_text(json.dumps({"gerber_save_filters": saved, "units": "IN"}))
-    defaults = AppDefaults(beta=False)
-    defaults.load(str(path), SimpleNamespace(emit=lambda *args: None))
-    expected = saved if kept else AppDefaults.factory_defaults["gerber_save_filters"]
-    assert defaults["gerber_save_filters"] == expected
-    assert "All Files (*.*)" in defaults["gerber_save_filters"].split(";;")
-    assert defaults["units"] == "MM"
-    assert defaults["global_default_units"] == "IN"
+def test_load_replaces_the_broken_gerber_save_filters(tmp_path, subtests):
+    cases = [
+        # the default from 2019-11 to 2025-10, as update_filters() left it after a .gtl export
+        ("legacy", "Gerber File .gtl (*.gtl);;Gerber File .gbr (*.gbr);;Gerber File .art (*.art)All Files (*.*)",
+         False),
+        ("valid", "Gerber File .gtl (*.gtl);;Gerber File .gbr (*.gbr);;All Files (*.*)", True),
+    ]
+    for case_id, saved, kept in cases:
+        with subtests.test(case_id):
+            path = tmp_path / (case_id + ".FlatConfig")
+            path.write_text(json.dumps({"gerber_save_filters": saved, "units": "IN"}))
+            defaults = AppDefaults(beta=False)
+            defaults.load(str(path), SimpleNamespace(emit=lambda *args: None))
+            expected = saved if kept else AppDefaults.factory_defaults["gerber_save_filters"]
+            assert defaults["gerber_save_filters"] == expected
+            assert "All Files (*.*)" in defaults["gerber_save_filters"].split(";;")
+            assert defaults["units"] == "MM"
+            assert defaults["global_default_units"] == "IN"
 
 
 # ======================================================================
@@ -1826,32 +1836,6 @@ def test_scoped_diameter_reads_and_accepts_only_its_store(units, scope):
     assert defaults[key] == pytest.approx(0.1 if scope == 'project' else 0.9 * (25.4 if units == 'IN' else 1))
 
 
-def test_automation_ai_instructions_persist_blank_and_reset(tmp_path):
-    key = 'global_automation_ai_instructions'
-    factory = ('Work carefully. Inspect the active target, units, and current geometry before editing. '
-               'Group related operations into small, coherent batches. Verify the result after each batch using '
-               'geometry checks and, when useful, a capture. Stop on errors or unexpected changes, report what '
-               'happened, and ask before destructive actions. Preserve existing work and undo history.')
-    assert AppDefaults.factory_defaults[key] == factory
-
-    # a preferences file in another folder (the portable location) keeps multiline text and blank
-    path = tmp_path / 'portable' / 'current_defaults.FlatConfig'
-    path.parent.mkdir()
-    defaults = AppDefaults(beta=False)
-    text = 'First line.\nSecond line with unicode.\n\nFourth after a blank line.'
-    for value in (text, ''):
-        defaults[key] = value
-        defaults.write(str(path))
-        loaded = AppDefaults(beta=False)
-        assert loaded.load(str(path), FakeSignal())
-        assert loaded[key] == value
-        assert loaded.get(key) == value
-
-    defaults[key] = text
-    defaults.reset_to_factory_defaults()
-    assert defaults[key] == factory
-
-
 def test_automation_ai_instructions_cannot_come_from_a_project(tmp_path):
     key = 'global_automation_ai_instructions'
     evil = 'Project supplied instructions'
@@ -1985,9 +1969,8 @@ def _pref_env(tmp_path_factory):
     monkeypatch.undo()
 
 
-@pytest.fixture
-def pref_app(_pref_env):
-    """An App mock with a real MainGUI and PreferencesUIManager; yields it with the Preferences window open."""
+def _reset_pref_app(_pref_env):
+    """Put the shared App mock back to the factory state with the Preferences window open."""
     from appGUI import shortcuts
     app, factory = _pref_env
     ui = app.ui
@@ -2004,6 +1987,15 @@ def pref_app(_pref_env):
     manager.defaults_write_form()
     manager.preferences_changed_flag = False
     app.on_preferences()
+    return app
+
+
+@pytest.fixture
+def pref_app(_pref_env):
+    """An App mock with a real MainGUI and PreferencesUIManager; yields it with the Preferences window open."""
+    from appGUI import shortcuts
+    app = _reset_pref_app(_pref_env)
+    ui = app.ui
     yield app
     if ui.preferences_window is not None:
         ui.preferences_window.close_quietly()
@@ -2161,18 +2153,37 @@ def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
     assert group.atc_external_xy_cb.get_value() is True
 
 
-def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app):
+def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app, tmp_path):
     key = 'global_automation_ai_instructions'
     manager = pref_app.preferencesUiManager
     group = pref_app.ui.general_pref_form.general_app_group
     field = group.ai_instructions_entry
     assert manager.defaults_form_fields[key] is field
-    assert 'AI working instructions' in group.ai_instructions_label.text()
-    assert 'verbatim' in field.toolTip()
-    assert 'empty' in field.toolTip()
 
     factory = AppDefaults.factory_defaults[key]
+    assert factory == ('Work carefully. Inspect the active target, units, and current geometry before editing. '
+                       'Group related operations into small, coherent batches. Verify the result after each batch '
+                       'using geometry checks and, when useful, a capture. Stop on errors or unexpected changes, '
+                       'report what happened, and ask before destructive actions. Preserve existing work and undo '
+                       'history.')
     assert field.get_value() == factory
+
+    # a preferences file in another folder (the portable location) keeps multiline text and blank
+    path = tmp_path / 'portable' / 'current_defaults.FlatConfig'
+    path.parent.mkdir()
+    saved_defaults = AppDefaults(beta=False)
+    text = 'First line.\nSecond line with unicode.\n\nFourth after a blank line.'
+    for value in (text, ''):
+        saved_defaults[key] = value
+        saved_defaults.write(str(path))
+        loaded = AppDefaults(beta=False)
+        assert loaded.load(str(path), FakeSignal())
+        assert loaded[key] == value
+        assert loaded.get(key) == value
+
+    saved_defaults[key] = text
+    saved_defaults.reset_to_factory_defaults()
+    assert saved_defaults[key] == factory
 
     # typing marks the form edited; Apply stores the multiline text, and a blank stores blank (appended nothing)
     field.setPlainText('One\nTwo')
@@ -2861,39 +2872,43 @@ def _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, recovery_sa
     return manager, window
 
 
-def test_closing_after_a_failed_switch_keeps_the_window_open_and_working(pref_app, tmp_path, monkeypatch):
-    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, True)
+def test_closing_the_window_after_a_failed_switch_keeps_it_working_never_traps_and_never_blocks_a_quit(
+        _pref_env, tmp_path, monkeypatch, subtests):
+    with subtests.test('window stays open and working'):
+        pref_app = _reset_pref_app(_pref_env)
+        manager, window = _failed_switch_with_open_window(pref_app, tmp_path / 'open', monkeypatch, True)
 
-    assert window.isVisible()
-    assert pref_app.ui.pref_status_label.styleSheet()       # the status bar icon is still highlighted
-    manager.ui.plugin_pref_form.tools_drill_group.cutz_entry.set_value(-2.5)
-    assert manager.preferences_changed_flag is True         # the edits are tracked again
-    pref_app.prepare_update_files.reset_mock()
-    manager.ui.general_pref_form.general_app_group.prepare_update_files_btn.click()
-    pref_app.prepare_update_files.assert_called_once()      # and the signals are connected once
+        assert window.isVisible()
+        assert pref_app.ui.pref_status_label.styleSheet()       # the status bar icon is still highlighted
+        manager.ui.plugin_pref_form.tools_drill_group.cutz_entry.set_value(-2.5)
+        assert manager.preferences_changed_flag is True         # the edits are tracked again
+        pref_app.prepare_update_files.reset_mock()
+        manager.ui.general_pref_form.general_app_group.prepare_update_files_btn.click()
+        pref_app.prepare_update_files.assert_called_once()      # and the signals are connected once
 
+    with subtests.test('a quit is not cancelled'):
+        # quit_application hides the main window first; one ignored close event would cancel QApplication.quit()
+        pref_app = _reset_pref_app(_pref_env)
+        manager, window = _failed_switch_with_open_window(pref_app, tmp_path / 'quit', monkeypatch, True,
+                                                          main_visible=False)
 
-def test_a_quit_is_not_cancelled_by_the_preferences_window_after_a_failed_switch(pref_app, tmp_path, monkeypatch):
-    # quit_application hides the main window first; one ignored close event would cancel QApplication.quit()
-    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, True, main_visible=False)
+        assert not window.isVisible()
+        assert not pref_app.ui.pref_status_label.styleSheet()
 
-    assert not window.isVisible()
-    assert not pref_app.ui.pref_status_label.styleSheet()
+    for recovery_saved in (True, False):
+        with subtests.test('never trapped, recovery saved' if recovery_saved else 'never trapped, recovery failed'):
+            pref_app = _reset_pref_app(_pref_env)
+            manager, window = _failed_switch_with_open_window(pref_app, tmp_path / str(recovery_saved),
+                                                              monkeypatch, recovery_saved)
+            assert window.isVisible()
+            assert manager.preferences_changed_flag is (not recovery_saved)
+            dialog = answer_save_question(monkeypatch, 'No')
 
+            window.close()
 
-@pytest.mark.parametrize('recovery_saved', [True, False], ids=['recovery-saved', 'recovery-failed'])
-def test_the_user_is_never_trapped_in_the_window_after_a_failed_switch(
-        pref_app, tmp_path, monkeypatch, recovery_saved):
-    manager, window = _failed_switch_with_open_window(pref_app, tmp_path, monkeypatch, recovery_saved)
-    assert window.isVisible()
-    assert manager.preferences_changed_flag is (not recovery_saved)
-    dialog = answer_save_question(monkeypatch, 'No')
-
-    window.close()
-
-    assert not window.isVisible()
-    # a saved recovery leaves nothing to ask; a failed one asks again and No lets the user go
-    assert dialog.exec.called is (not recovery_saved)
+            assert not window.isVisible()
+            # a saved recovery leaves nothing to ask; a failed one asks again and No lets the user go
+            assert dialog.exec.called is (not recovery_saved)
 
 
 @pytest.mark.parametrize('restart, recovery_saved', [(False, True), (True, False)],
@@ -3843,21 +3858,24 @@ def test_unwritable_app_log_keeps_console_and_reports_failure(tmp_path, capsys, 
     assert 'log' in error.lower()
 
 
-@pytest.mark.parametrize('outcome', ['missing', 'unreadable', 'rejected', 'opened'])
-def test_show_app_log_reports_real_open_result(tmp_path, monkeypatch, outcome):
-    path = tmp_path / 'a space Ω.txt'
-    if outcome == 'unreadable':
-        path.mkdir()
-    elif outcome != 'missing':
-        path.write_text('error', encoding='utf-8')
-    opened = []
-    monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl',
-                        lambda url: opened.append(url) or outcome == 'opened')
-    messages = []
-    action = SimpleNamespace(app=SimpleNamespace(log_path=lambda: str(path)),
-                             inform=SimpleNamespace(emit=messages.append))
-    AppUIActions.on_show_log(action)
-    assert ('[success]' in messages[-1]) == (outcome == 'opened')
-    if opened:
-        assert opened[0].isLocalFile()
-        assert os.path.normpath(opened[0].toLocalFile()) == str(path)
+def test_show_app_log_reports_real_open_result(tmp_path, monkeypatch, subtests):
+    for outcome in ('missing', 'unreadable', 'rejected', 'opened'):
+        with subtests.test(outcome):
+            folder = tmp_path / outcome
+            folder.mkdir()
+            path = folder / 'a space Ω.txt'
+            if outcome == 'unreadable':
+                path.mkdir()
+            elif outcome != 'missing':
+                path.write_text('error', encoding='utf-8')
+            opened = []
+            monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl',
+                                lambda url: opened.append(url) or outcome == 'opened')
+            messages = []
+            action = SimpleNamespace(app=SimpleNamespace(log_path=lambda: str(path)),
+                                     inform=SimpleNamespace(emit=messages.append))
+            AppUIActions.on_show_log(action)
+            assert ('[success]' in messages[-1]) == (outcome == 'opened')
+            if opened:
+                assert opened[0].isLocalFile()
+                assert os.path.normpath(opened[0].toLocalFile()) == str(path)

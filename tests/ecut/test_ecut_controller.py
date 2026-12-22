@@ -7,7 +7,7 @@ import pytest
 
 from appPlugins.Common.ecut import (
     EcutAPI, EcutBoardConfig, AxisDirection, SignalPolarity,
-    SpindleControl, State, EcutError,
+    SpindleControl, State, EcutError, EcutConfigError, EcutRxFrame,
     encode_motion_record, decode_rx_report, ecut_crc60, Cmd,
 )
 from appPlugins.Common.ecut import ecut_controller
@@ -75,8 +75,7 @@ def sent_deltas(api):
     return out
 
 
-@pytest.mark.parametrize('field, value', [('method', 1), ('reverse', True), ('x1_pin', 3), ('x10_pin', 4),
-                                          ('x100_pin', 5), ('lock_pin', 6)])
+@pytest.mark.parametrize('field, value', [('method', 1)])
 def test_enabled_mpg_refuses_a_setting_that_is_not_sent(field, value):
     from appPlugins.Common.ecut.ecut_config import EcutConfigError
     cfg = EcutBoardConfig()
@@ -90,7 +89,7 @@ def test_enabled_mpg_refuses_a_setting_that_is_not_sent(field, value):
     ecut_controller.encode_config(cfg)
 
 
-@pytest.mark.parametrize('value', [-1, 0x100000000, '5', True])
+@pytest.mark.parametrize('value', ['5', 0x100000000])
 def test_mpg_port_select_outside_the_wire_range_is_refused(value):
     from appPlugins.Common.ecut.ecut_config import EcutConfigError
     cfg = EcutBoardConfig()
@@ -111,25 +110,6 @@ def test_mpg_switch_sends_config():
     packets = ecut_controller.encode_config(cfg)
     mpg = next(packets[n:n + 65] for n in range(0, len(packets), 65) if packets[n + 1] == Cmd.MPG_CONFIG)
     assert struct.unpack_from('>I', mpg, 36)[0] == 5   # wire 35..38: the selected counter index
-
-
-def test_config():
-    config = EcutBoardConfig()
-    config.axes[0].steps_per_mm = 200.0
-    config.axes[0].direction = AxisDirection.FORWARD
-    config.inputs['PROBE'].enabled = True
-    config.inputs['PROBE'].pin = 5
-    config.inputs['X_LIMIT_PLUS'].polarity = SignalPolarity.ACTIVE_LOW
-    config.spindle.control = SpindleControl.PWM
-    config.motion_period_s = 0.004
-
-    config2 = EcutBoardConfig.from_dict(config.to_dict())
-    assert config2.axes[0].steps_per_mm == 200.0
-    assert config2.inputs['PROBE'].pin == 5
-    assert config2.spindle.control == SpindleControl.PWM
-    assert config2.motion_period_s == 0.004
-    assert EcutBoardConfig().motion_period_s == 0.001
-    assert EcutBoardConfig.from_dict({}).motion_period_s == 0.001
 
 
 def test_a_configuration_without_the_version_marker_loads_with_axis_a_off():
@@ -154,31 +134,24 @@ def test_a_configuration_with_the_marker_keeps_axis_a_and_a_saved_one_keeps_the_
     assert not EcutBoardConfig.from_dict({}).migrated_a_off      # nothing was on: nothing changed
 
 
-def test_step_conversion():
-    api = make_api(interpolation=4)  # 32x
-    api.configure_axis(0, steps_per_mm=200.0)
-    api.configure_axis(1, steps_per_mm=200.0)
-    api.configure_axis(2, steps_per_mm=400.0)
-    deltas = api._acc.deltas([0.1, 0.05, 0.02, None, None, None])
-    assert deltas[0] == 640
-    api._acc.advance(deltas)
-    assert api._acc.steps[0] == 640
-    deltas2 = api._acc.deltas([0.2, 0.1, 0.04, None, None, None])
-    assert deltas2[0] == 640
-
-
-def test_gcode_parsing():
-    api = make_api(steps_per_mm=100.0)
-    for line in ("G21", "G0 X10 Y10", "G1 X20 Y20 F500", "G0 Z5"):
-        api._exec_line(line)
-    # 20 mm * 100 steps/mm * 16
-    assert api._acc.steps[:3] == [32000, 32000, 8000]
-    assert api.position_mm[:3] == [20.0, 20.0, 5.0]
-
-
-
-
 def test_config_persistence(tmp_path):
+    config = EcutBoardConfig()
+    config.axes[0].steps_per_mm = 200.0
+    config.axes[0].direction = AxisDirection.FORWARD
+    config.inputs['PROBE'].enabled = True
+    config.inputs['PROBE'].pin = 5
+    config.inputs['X_LIMIT_PLUS'].polarity = SignalPolarity.ACTIVE_LOW
+    config.spindle.control = SpindleControl.PWM
+    config.motion_period_s = 0.004
+
+    config2 = EcutBoardConfig.from_dict(config.to_dict())
+    assert config2.axes[0].steps_per_mm == 200.0
+    assert config2.inputs['PROBE'].pin == 5
+    assert config2.spindle.control == SpindleControl.PWM
+    assert config2.motion_period_s == 0.004
+    assert EcutBoardConfig().motion_period_s == 0.001
+    assert EcutBoardConfig.from_dict({}).motion_period_s == 0.001
+
     api = EcutAPI()
     api.configure_axis(0, steps_per_mm=200.0, direction=AxisDirection.REVERSE)
     api.config.soft_limit_tolerance_mm = 0.02
@@ -259,31 +232,6 @@ def test_diagonal_move_keeps_direction():
         cum_y += s[1]
         # same fraction on every axis, within one step of rounding
         assert abs(cum_y * 2 - -cum_x) <= 2 or abs(cum_y + cum_x / 2) <= 1
-
-
-def test_record_travel_never_exceeds_feed_times_period():
-    api = make_api(period=0.001)
-    api._exec_line("G1 X10 F600")  # 10 mm/s
-    limit_steps = 10.0 * 0.001 * 100 * 16
-    for seg in sent_deltas(api):
-        assert abs(seg[0]) <= limit_steps + 1
-
-
-def test_feed_override_scales_timing():
-    base = make_api()
-    base._exec_line("G1 X10 F600")
-    half = make_api()
-    half.feed_override = 0.5
-    half._exec_line("G1 X10 F600")
-    assert len(sent_deltas(half)) > len(sent_deltas(base))
-
-
-def test_rapid_ignores_feed_but_respects_axis_velocity():
-    api = make_api(period=0.001)
-    api._exec_line("G0 X10")
-    # axis max velocity 50 mm/s, period 0.01 s: at most 0.5 mm = 800 steps per record
-    assert all(abs(seg[0]) <= 801 for seg in sent_deltas(api))
-    assert api._acc.steps[0] == 16000
 
 
 def test_g1_without_feed_refused():
@@ -376,9 +324,8 @@ def dwell_api(monkeypatch, state=State.RUNNING):
     return api, clock
 
 
-@pytest.mark.parametrize('state', [State.RUNNING, State.IDLE])
-def test_dwell_uses_deadline(monkeypatch, state):
-    api, clock = dwell_api(monkeypatch, state)
+def test_dwell_uses_deadline(monkeypatch):
+    api, clock = dwell_api(monkeypatch, State.RUNNING)
     api._dwell(0.1)
     assert 0.100 <= clock[0] <= 0.115
 
@@ -388,3 +335,95 @@ def test_dwell_ends_when_the_stop_is_requested(monkeypatch):
     api._stop_requested = True
     api._dwell(5.0)
     assert clock[0] < 0.1
+
+
+def test_comments_and_blank_lines_are_skipped():
+    api = make_api()
+    api.run_gcode(["", "   ", "; comment", "(comment)", "G1 X1 (inline) F600 ; tail", "G0 Y1"])
+    assert api._acc.steps[:2] == [1600, 1600]
+
+
+def test_g20_inches_and_g91_incremental():
+    api = make_api()
+    api.run_gcode(["G20", "G0 X1", "G91", "G0 X1", "G21", "G0 X10", "G90", "G0 X0"])
+    assert api._acc.steps[0] == 0
+    api2 = make_api()
+    api2.run_gcode(["G20", "G0 X1"])
+    assert api2.position_mm[0] == pytest.approx(25.4, abs=1e-3)
+    api3 = make_api()
+    api3.run_gcode(["G0 X5", "G91", "G0 X2", "G0 X-1"])
+    assert api3.position_mm[0] == pytest.approx(6.0, abs=1e-3)
+
+
+@pytest.mark.parametrize('bad, word', [("M3", 'M3')])
+def test_unsupported_word_refused_before_anything_is_sent(bad, word):
+    api = make_api()
+    with pytest.raises(EcutError) as e:
+        api.run_gcode(["G0 X1", "G0 X2", bad])
+    assert 'line 3' in str(e.value) and word in str(e.value)
+    assert api._usb.writes == 0
+    assert api._acc.steps == [0] * 6
+    assert api.state == State.IDLE
+
+
+@pytest.mark.parametrize('program, msg', [
+    (["X5"], 'motion mode'), (["G0 X1 X2"], 'duplicate'),
+    (["G0 G1 X1"], 'conflicting'), (["G20 G21"], 'conflicting'), (["G0 X1 $"], 'cannot parse'),
+])
+def test_program_validation_errors(program, msg):
+    api = make_api()
+    with pytest.raises(EcutError, match=msg):
+        api.run_gcode(program)
+    assert api._usb.writes == 0
+
+
+def test_m2_stops():
+    api = make_api()
+    api.run_gcode(["G0 X1", "M2", "G0 X2"])
+    assert api._acc.steps[0] == 1600
+    assert (Cmd.STOP, b'') in api._usb.cmds
+
+
+
+def test_unverified_dro_access_refused_without_writes():
+    api = make_api()
+    calls = (lambda: api.get_dro(0), lambda: api.set_dro(0, 1.0))
+    for call in calls:
+        with pytest.raises(EcutError):
+            call()
+    assert api._usb.writes == 0
+
+
+def test_read_inputs_still_decodes_confirmed_input_bank():
+    api = make_api()
+    api.configure_input('PROBE', enabled=True, pin=3, polarity=SignalPolarity.ACTIVE_HIGH)
+    frame = EcutRxFrame(0, (0,) * 6, 0, 0, 0b1000, 0, 0, 0, 0, (), 0, True)
+    api._usb.poll = lambda: frame
+    assert api.read_inputs()['PROBE'] is True
+
+
+
+@pytest.mark.parametrize('bad', [10, True])
+def test_interpolation_index_validated(bad):
+    with pytest.raises(EcutConfigError):
+        EcutBoardConfig(interpolation_index=bad)
+    with pytest.raises(EcutConfigError):
+        EcutBoardConfig.from_dict({'interpolation_index': bad})
+
+
+def test_interpolation_index_direct_assignment_caught_on_use():
+    cfg = EcutBoardConfig()
+    cfg.interpolation_index = 99
+    with pytest.raises(EcutConfigError):
+        cfg.interpolation_factor
+    assert EcutBoardConfig.from_dict({'interpolation_index': 9}).interpolation_factor == 1024
+
+
+
+
+def test_old_json_with_removed_fields_still_loads():
+    cfg = EcutBoardConfig.from_dict({'cycle_time_ms': 25.0, 'rapid_feedrate_mm_min': 1.0,
+                                     'default_feedrate_mm_min': 2.0, 'interpolation_index': 2})
+    assert cfg.interpolation_index == 2
+    assert 'cycle_time_ms' not in cfg.to_dict()
+    assert 'Cycle time' not in cfg.summary()

@@ -38,28 +38,16 @@ def objs(gerber, excellon):
     return [gerber, excellon]
 
 
-class TestGerberPads:
-    @pytest.mark.parametrize('click, center', [
-        ((5.2, 5.1), (5.0, 5.0)),         # C flash
-    ])
-    def test_click_inside_a_pad_snaps_to_its_center(self, objs, click, center):
-        result, jump = snap([objs[0]], click)
-        assert result == pytest.approx(center)
-        assert jump == pytest.approx(center)
-
-class TestExcellon:
-    @pytest.mark.parametrize('click, center', [
-        ((5.1, 12.1), (5.0, 12.0)),       # T2 drill
-    ])
-    def test_click_inside_a_drill(self, objs, click, center):
-        result, jump = snap([objs[1]], click)
-        assert result == pytest.approx(center)
-        assert jump == pytest.approx(center)
-
-    def test_click_inside_a_slot_snaps_to_the_slot_centroid(self, objs):
-        result, jump = snap([objs[1]], (24.0, 12.2))      # T2 slot (20,12)-(28,12)
-        assert result == pytest.approx((24.0, 12.0))
-        assert jump == pytest.approx((24.0, 12.0))
+class TestClickSnapsToTheCenter:
+    def test_pad_drill_and_slot(self, objs, subtests):
+        for name, target, click, center in (
+                ('C flash pad', objs[0], (5.2, 5.1), (5.0, 5.0)),
+                ('T2 drill', objs[1], (5.1, 12.1), (5.0, 12.0)),
+                ('T2 slot centroid, slot (20,12)-(28,12)', objs[1], (24.0, 12.2), (24.0, 12.0))):
+            with subtests.test(name):
+                result, jump = snap([target], click)
+                assert result == pytest.approx(center)
+                assert jump == pytest.approx(center)
 
 @pytest.fixture
 def measuring(_headless_qt):
@@ -193,27 +181,22 @@ def total(tool):
     return tool.ui.total_distance_entry.text()
 
 
-def test_right_click_closes_the_measurement_and_keeps_the_tab_and_the_tool(dist):
-    release(dist, (0, 0))
-    release(dist, (3, 4))
-    release(dist, button=2)
-    assert dist.active
-    assert total(dist) == '5.0000'
-    assert dist.dims.segments == [((0, 0), (3, 4), '5.0000')]
-
-
-def test_second_right_click_stops_the_tool_and_the_tab_keeps_the_last_result(dist):
+def test_right_click_closes_and_a_second_right_click_stops_the_tool(dist):
     notebook = dist.app.ui.notebook
     dist.app.ui.plugin_scroll_area.widget.return_value = dist
     notebook.indexOf.return_value = 2
     release(dist, (0, 0))
     release(dist, (3, 4))
     release(dist, button=2)
+    # the first right click closes the measurement and keeps the tab and the tool
+    assert dist.active
+    assert total(dist) == '5.0000'
+    assert dist.dims.segments == [((0, 0), (3, 4), '5.0000')]
     notebook.removeTab.assert_not_called()
     release(dist, button=2)
     notebook.removeTab.assert_called_once_with(2)      # the Plugin tab closes
     assert not dist.active
-    assert total(dist) == '5.0000'
+    assert total(dist) == '5.0000'        # the tab keeps the last result
     assert dist.dims.segments == []
     assert dist.ui.measure_btn.isEnabled()
 

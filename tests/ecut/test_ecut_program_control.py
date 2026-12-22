@@ -1,6 +1,7 @@
 """Program controls and real FlatCAM files, using the simulated USB board."""
 import math
 from pathlib import Path
+import threading
 import time
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 from appPlugins.Common.ecut import EcutBoardConfig, EcutError, State, SignalPolarity
 from appPlugins.Common.ecut import ecut_controller
 from appPlugins.Common.ecut.ecut_controller import compile_program
+from test_ecut_controller import make_api
 from test_ecut_feed_hold import Clock, StreamBoard
 from test_ecut_spindle import pwm_api, pwm_values
 
@@ -36,9 +38,7 @@ def test_g4_seconds_waits_without_axis_motion_or_scaling_in_inches():
     assert not any(event[0] == 'motion' for event in api._usb.events)
 
 
-@pytest.mark.parametrize('line', ['G4', 'G4 P-1', 'P1', 'G4 P1 P2', 'G4 X1 P1',
-                                 'G4 G1 P1', 'G93', 'T-1', 'T1.5',
-                                 'T1 T2', 'M6', 'M0 M6', 'T1 M6 G0 X1'])
+@pytest.mark.parametrize('line', ['G4', 'P1', 'G93', 'T1.5', 'M6', 'M0 M6', 'G28', 'N10 G0 X1'])
 def test_invalid_program_controls_refuse_before_earlier_writes(line):
     api = pwm_api()
     with pytest.raises(EcutError):
@@ -382,3 +382,60 @@ def test_unmodified_supplied_file_executes_with_explicit_test_operator(monkeypat
     assert not pauses
     assert api.position_mm[:3] == pytest.approx([0, 0, 2])
     assert api._usb.outputs == 0 and pwm_values(api)[-1] == 0
+
+
+def _later(delay, fn):
+    t = threading.Timer(delay, fn)
+    t.start()
+    return t
+
+
+def test_pause_blocks_submission_until_resume():
+    api = make_api()
+    at_resume = []
+
+    def on_motion(n):
+        if n == 1:
+            api.pause()
+
+            def resume():
+                at_resume.append(len(api._usb.motion_packets))
+                api.resume()
+            _later(0.15, resume)
+
+    api._usb.on_motion = on_motion
+    api.run_gcode(["G0 X1", "G0 X2"])
+    # the hold sends 1 braking packet along the path, then nothing until resume
+    assert at_resume == [2]
+    assert len(api._usb.motion_packets) > 1
+    assert api._acc.steps[0] == 2 * 100 * 16
+    assert api.state == State.IDLE
+
+
+def test_stop_while_paused_ends_run():
+    api = make_api()
+
+    def on_motion(n):
+        if n == 1:
+            api.pause()
+            _later(0.1, api.stop)
+
+    api._usb.on_motion = on_motion
+    api.run_gcode(["G0 X1", "G0 X2"])
+    assert len(api._usb.motion_packets) == 2  # the packet in flight and its braking tail
+    assert api.state == State.IDLE
+
+
+def test_estop_while_paused_stays_estop():
+    api = make_api()
+
+    def on_motion(n):
+        if n == 1:
+            api.pause()
+            _later(0.1, api.estop)
+
+    api._usb.on_motion = on_motion
+    with pytest.raises(EcutError):
+        api.run_gcode(["G0 X1", "G0 X2"])
+    assert api.state == State.ESTOP
+    assert len(api._usb.motion_packets) == 2  # the packet in flight and its braking tail

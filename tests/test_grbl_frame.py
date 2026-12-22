@@ -17,12 +17,12 @@ from unittest.mock import MagicMock, patch
 
 from PyQt6 import QtWidgets
 
-from test_levelling_audit import make_audit_tool
+from test_levelling_tool import make_audit_tool
 from test_levelling_tool import make_tool
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender, _StartRequest
 from appPlugins.ToolGcodeSender import SenderGen
 import appPlugins.ToolGcodeSender.Sender  # noqa: F401
-from tests.test_levelling_audit import emitted
+from tests.test_levelling_tool import emitted
 from tests.test_grbl_job_control import fast_timeouts
 from tests.grbl_stream_helpers import (
     FRAME, JOB, make_storage, make_job_target, make_stream_tool, make_levelled_stream_tool, ended_how, CheckFake,
@@ -56,16 +56,31 @@ class TestBuildLevelledJobFrame(unittest.TestCase):
         self.assertEqual(messages(tool, '[ERROR_NOTCL]'), [])
         self.assertEqual(tool.job_map_generation, tool._al_generation)
 
-    def test_g54_map_with_g55_header_refused(self):
-        tool, _target = make_sender("G90 G21 G55\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X10 Y0\n")
-        self.assertFalse(tool.build_levelled_job())
-        self.assertEqual(len(messages(tool, '[ERROR_NOTCL]')), 1)
-
-    def test_g92_in_the_middle_refused(self):
-        tool, _target = make_sender(
-            "G90 G21 G54\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X5 Y0\nG92 X0 Y0\nG1 X10 Y0\nG1 X10 Y5\n")
-        self.assertFalse(tool.build_levelled_job())
-        self.assertEqual(len(messages(tool, '[ERROR_NOTCL]')), 1)
+    def test_refuses_an_unsafe_program(self):
+        tlo_frame = ('G54', (0.0, 0.0, -1.5), False)
+        tlo_program = "G90 G21 G54\nG0 X0 Y0 Z5\n%s\nG0 X0 Y0 Z5\nG1 X10 Y0 Z0\n"
+        cases = [
+            ('a G54 map with a G55 header', FRAME,
+             "G90 G21 G55\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X10 Y0\n", ()),
+            ('G92 in the middle', FRAME,
+             "G90 G21 G54\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X5 Y0\nG92 X0 Y0\nG1 X10 Y0\nG1 X10 Y5\n", ()),
+            ('an unsplit arc', FRAME, "G90 G21 G54\nG18\nG0 X0 Y0 Z0\nG2 X10 Z0 I5 K0\n", ()),
+            ('a relative move', FRAME, "G90 G21 G54\nG91\nG1 X5 Y0 Z-1 F100\n", ()),
+            ('a rotary axis', FRAME, "G90 G21 G54\nG0 X0 Y0 Z5\nG1 X5 Y0 Z-1 A90 F100\n", ('A axis',)),
+            ('a TLO change with G49', tlo_frame, tlo_program % 'G49', ('tool length offset', 'line 3')),
+            ('a TLO change with G43.1 Z2', tlo_frame, tlo_program % 'G43.1 Z2',
+             ('tool length offset', 'line 3')),
+            ('a TLO change with G43 H1', tlo_frame, tlo_program % 'G43 H1',
+             ('tool length offset', 'line 3')),
+        ]
+        for name, frame, text, fragments in cases:
+            with self.subTest(name=name):
+                tool, _target = make_sender(text, frame=frame)
+                self.assertFalse(tool.build_levelled_job())
+                errors = messages(tool, '[ERROR_NOTCL]')
+                self.assertEqual(len(errors), 1)
+                for fragment in fragments:
+                    self.assertIn(fragment, errors[0])
 
     def test_unbound_map_does_not_guess_the_wcs(self):
         # an imported map that is not bound yet: the first WCS word of the program declares it
@@ -75,22 +90,6 @@ class TestBuildLevelledJobFrame(unittest.TestCase):
 
 
 class TestStrictMode(unittest.TestCase):
-    def test_unsplit_arc_refused(self):
-        tool, _target = make_sender("G90 G21 G54\nG18\nG0 X0 Y0 Z0\nG2 X10 Z0 I5 K0\n")
-        self.assertFalse(tool.build_levelled_job())
-        self.assertEqual(len(messages(tool, '[ERROR_NOTCL]')), 1)
-
-    def test_relative_move_refused(self):
-        tool, _target = make_sender("G90 G21 G54\nG91\nG1 X5 Y0 Z-1 F100\n")
-        self.assertFalse(tool.build_levelled_job())
-        self.assertEqual(len(messages(tool, '[ERROR_NOTCL]')), 1)
-        # an A word: the height map has no rotary axis
-        tool, _target = make_sender("G90 G21 G54\nG0 X0 Y0 Z5\nG1 X5 Y0 Z-1 A90 F100\n")
-        self.assertFalse(tool.build_levelled_job())
-        errors = messages(tool, '[ERROR_NOTCL]')
-        self.assertEqual(len(errors), 1)
-        self.assertIn('A axis', errors[0])
-
     def test_tool_levelling_stays_lenient(self):
         # without the strict keyword, the same program only warns (a relative move at an unknown position)
         tool = make_tool(units='MM', storage=make_storage())
@@ -98,26 +97,6 @@ class TestStrictMode(unittest.TestCase):
         self.assertIsNotNone(tool.autolevell_gcode(target, 'b'))
         self.assertEqual(messages(tool, '[ERROR_NOTCL]'), [])
         self.assertEqual(len(messages(tool, '[WARNING_NOTCL]')), 1)
-
-
-class TestTloChangeRefused(unittest.TestCase):
-    def check(self, tlo_line):
-        # a map probed with a TLO of 1.5; the program changes the tool length offset
-        frame = ('G54', (0.0, 0.0, -1.5), False)
-        text = "G90 G21 G54\nG0 X0 Y0 Z5\n%s\nG0 X0 Y0 Z5\nG1 X10 Y0 Z0\n" % tlo_line
-        tool, _target = make_sender(text, frame=frame)
-        self.assertFalse(tool.build_levelled_job())
-        errors = messages(tool, '[ERROR_NOTCL]')
-        self.assertEqual(len(errors), 1)
-        self.assertIn('tool length offset', errors[0])
-        self.assertIn('line 3', errors[0])
-
-    def test_tlo_change_refused(self):
-        self.check('G49')
-        self.check('G43.1 Z2')
-
-    def test_g43_refused(self):
-        self.check('G43 H1')
 
 
 class TestNoNewKeywords(unittest.TestCase):
@@ -229,49 +208,47 @@ class TestLevelledStart(unittest.TestCase):
         self.assertFalse(tool._grbl_stream_dirty)
         self.assertIsNone(tool._grbl_recovery)
 
-    def test_g55_on_the_controller_refused(self):
-        # the map was probed in G54; GRBL is in G55 now
-        fake = CheckFake(replies={
-            '$G': ['[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]', 'ok'],
-            '$#': ['[G54:0.000,0.000,0.000]', '[G55:0.000,0.000,0.000]', '[G92:0.000,0.000,0.000]',
-                   '[TLO:0.000]', 'ok']})
-        tool, _target = make_levelled_stream_tool(fake)
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.assertEqual(names, ['frame'])
-        self.assertEqual(job_commands(fake), [])
-        self.assertEqual(tool.job_lines, [])
-        self.assertTrue(any('machine frame' in text for text in emitted(tool)))
-        self.assertIsNone(tool._grbl_op)
-        self.assertFalse(tool._grbl_stream_dirty)
-
-    def test_changed_work_offset_refused(self):
-        fake = CheckFake(replies={
-            '$#': ['[G54:0.500,0.000,0.000]', '[G92:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']})
-        tool, _target = make_levelled_stream_tool(fake)
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.assertEqual(names, ['frame'])
-        self.assertEqual(job_commands(fake), [])
-        self.assertTrue(any('machine frame' in text for text in emitted(tool)))
-
-    def test_units_of_the_controller_refused(self):
-        fake = CheckFake(replies={'$G': ['[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]', 'ok']})
-        tool, _target = make_levelled_stream_tool(fake)
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.assertEqual(names, ['frame'])
-        self.assertEqual(job_commands(fake), [])
-        self.assertTrue(any('not in the units' in text for text in emitted(tool)))
-
-    def test_not_idle_refused_in_phase_1(self):
-        fake = CheckFake(state='Run')
-        tool, _target = make_levelled_stream_tool(fake)
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.assertEqual(names, ['frame'])
-        self.assertEqual([c for c in fake.commands() if c != '?'], [])
-        self.assertTrue(any('must be Idle' in text for text in emitted(tool)))
+    def test_refuses_a_mismatched_controller_state(self):
+        with self.subTest('the controller is in G55'):
+            # the map was probed in G54; GRBL is in G55 now
+            fake = CheckFake(replies={
+                '$G': ['[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]', 'ok'],
+                '$#': ['[G54:0.000,0.000,0.000]', '[G55:0.000,0.000,0.000]', '[G92:0.000,0.000,0.000]',
+                       '[TLO:0.000]', 'ok']})
+            tool, _target = make_levelled_stream_tool(fake)
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.assertEqual(names, ['frame'])
+            self.assertEqual(job_commands(fake), [])
+            self.assertEqual(tool.job_lines, [])
+            self.assertTrue(any('machine frame' in text for text in emitted(tool)))
+            self.assertIsNone(tool._grbl_op)
+            self.assertFalse(tool._grbl_stream_dirty)
+        with self.subTest('the work offset changed'):
+            fake = CheckFake(replies={
+                '$#': ['[G54:0.500,0.000,0.000]', '[G92:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']})
+            tool, _target = make_levelled_stream_tool(fake)
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.assertEqual(names, ['frame'])
+            self.assertEqual(job_commands(fake), [])
+            self.assertTrue(any('machine frame' in text for text in emitted(tool)))
+        with self.subTest('the controller is not in the job units'):
+            fake = CheckFake(replies={'$G': ['[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]', 'ok']})
+            tool, _target = make_levelled_stream_tool(fake)
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.assertEqual(names, ['frame'])
+            self.assertEqual(job_commands(fake), [])
+            self.assertTrue(any('not in the units' in text for text in emitted(tool)))
+        with self.subTest('the controller is not Idle'):
+            fake = CheckFake(state='Run')
+            tool, _target = make_levelled_stream_tool(fake)
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.assertEqual(names, ['frame'])
+            self.assertEqual([c for c in fake.commands() if c != '?'], [])
+            self.assertTrue(any('must be Idle' in text for text in emitted(tool)))
 
     def test_imported_map_no(self):
         fake = CheckFake()
@@ -333,30 +310,30 @@ class TestRequestDroppedInPhase1(unittest.TestCase):
         self.assertIsNone(tool._grbl_recovery)
         self.assertTrue(any('Start request is old' in text for text in emitted(tool)))
 
-    def test_map_replaced_during_frame(self):
-        # the map A was imported and is not bound; the user imports the map B while phase 1 runs
-        fake = HookFake()
-        tool, _target = make_levelled_stream_tool(fake, imported=True)
-        fake.actions[('$#', 1)] = lambda: import_map_b(tool, self.temp.name)
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.check_dropped(tool, fake, names)
-        # the frame of phase 1 was not bound to the new map
-        self.assertIsNone(tool._al_map_frame)
-        self.assertTrue(tool._al_map_imported)
+    def test_changes_during_the_frame_query_drop_the_request(self):
+        with self.subTest('the map is replaced'):
+            # the map A was imported and is not bound; the user imports the map B while phase 1 runs
+            fake = HookFake()
+            tool, _target = make_levelled_stream_tool(fake, imported=True)
+            fake.actions[('$#', 1)] = lambda: import_map_b(tool, self.temp.name)
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.check_dropped(tool, fake, names)
+            # the frame of phase 1 was not bound to the new map
+            self.assertIsNone(tool._al_map_frame)
+            self.assertTrue(tool._al_map_imported)
+        with self.subTest('the target changes'):
+            fake = HookFake()
+            tool, _target = make_levelled_stream_tool(fake)
+            patch_object_changed(tool)
 
-    def test_target_changed_during_frame(self):
-        fake = HookFake()
-        tool, _target = make_levelled_stream_tool(fake)
-        patch_object_changed(tool)
-
-        def change_target():
-            tool.app.collection.get_by_name.return_value = fresh_target()
-            tool.on_object_changed()
-        fake.actions[('$#', 1)] = change_target
-        names = spy_reserve(tool)
-        tool.on_start()
-        self.check_dropped(tool, fake, names)
+            def change_target():
+                tool.app.collection.get_by_name.return_value = fresh_target()
+                tool.on_object_changed()
+            fake.actions[('$#', 1)] = change_target
+            names = spy_reserve(tool)
+            tool.on_start()
+            self.check_dropped(tool, fake, names)
 
     def test_map_replaced_during_dialog(self):
         fake = CheckFake()
@@ -386,25 +363,25 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         self.assertFalse(any('job finished' in text or 'found no error' in text for text in emitted(tool)))
         self.assertTrue(any('Start request is old' in text for text in emitted(tool)))
 
-    def test_map_changed_during_final_frame_query(self):
-        fake = HookFake()
-        tool, _target = make_levelled_stream_tool(fake)
-        with tempfile.TemporaryDirectory() as directory:
-            # the 2nd $# is the last frame query of phase 2
-            fake.actions[('$#', 2)] = lambda: import_map_b(tool, directory)
+    def test_the_final_frame_query_drops_the_request(self):
+        with self.subTest('the map changed during the final frame query'):
+            fake = HookFake()
+            tool, _target = make_levelled_stream_tool(fake)
+            with tempfile.TemporaryDirectory() as directory:
+                # the 2nd $# is the last frame query of phase 2
+                fake.actions[('$#', 2)] = lambda: import_map_b(tool, directory)
+                tool.on_start()
+            self.assertEqual(fake.counts['$#'], 2)
+            self.check_stale(tool, fake)
+        with self.subTest('the check mode is not entered for an old request'):
+            # the request gets old during the last frame query: no $C is sent (A8.3 step 4.3)
+            fake = HookFake()
+            tool, _target = make_levelled_stream_tool(fake, check_mode=True)
+            fake.actions[('$#', 2)] = tool._invalidate_start_requests
             tool.on_start()
-        self.assertEqual(fake.counts['$#'], 2)
-        self.check_stale(tool, fake)
-
-    def test_check_mode_not_entered_for_an_old_request(self):
-        # the request gets old during the last frame query: no $C is sent (A8.3 step 4.3)
-        fake = HookFake()
-        tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-        fake.actions[('$#', 2)] = tool._invalidate_start_requests
-        tool.on_start()
-        self.assertNotIn('$C', fake.commands())
-        self.assertFalse(fake.in_check)
-        self.check_stale(tool, fake)
+            self.assertNotIn('$C', fake.commands())
+            self.assertFalse(fake.in_check)
+            self.check_stale(tool, fake)
 
     def test_target_changed_before_first_write(self):
         fake = CheckFake()
@@ -464,32 +441,32 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         self.assertEqual(job_commands(fake), [])
         self.assertEqual(tool._grbl_recovery, 'needs_reset')
 
-    def test_stale_after_check_alarm(self):
-        # the request is invalidated after $C was confirmed and before the first job line;
-        # GRBL leaves check mode in Alarm
-        fake = HookFake()
-        fake.after_exit_state = 'Alarm'
-        tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-        fake.actions[('$C', 1)] = tool._invalidate_start_requests
-        tool.on_start()
-        self.assertEqual(job_commands(fake), [])
-        self.assertEqual(fake.commands().count('$C'), 2)
-        self.assertEqual(ended_how(tool), 'stale_needs_home')
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertTrue(any('Home' in text and 'request is old' in text for text in emitted(tool)))
-        self.assertFalse(any('[success]' in text for text in emitted(tool)))
-
-    def test_stale_after_check_idle(self):
-        fake = HookFake()
-        tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-        fake.actions[('$C', 1)] = tool._invalidate_start_requests
-        tool.on_start()
-        self.assertEqual(job_commands(fake), [])
-        self.assertEqual(ended_how(tool), 'stale')
-        self.assertIsNone(tool._grbl_recovery)
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertFalse(fake.in_check)
+    def test_stale_after_check_exit(self):
+        with self.subTest('GRBL is Idle'):
+            fake = HookFake()
+            tool, _target = make_levelled_stream_tool(fake, check_mode=True)
+            fake.actions[('$C', 1)] = tool._invalidate_start_requests
+            tool.on_start()
+            self.assertEqual(job_commands(fake), [])
+            self.assertEqual(ended_how(tool), 'stale')
+            self.assertIsNone(tool._grbl_recovery)
+            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertFalse(fake.in_check)
+        with self.subTest('GRBL leaves check mode in Alarm'):
+            # the request is invalidated after $C was confirmed and before the first job line;
+            # GRBL leaves check mode in Alarm
+            fake = HookFake()
+            fake.after_exit_state = 'Alarm'
+            tool, _target = make_levelled_stream_tool(fake, check_mode=True)
+            fake.actions[('$C', 1)] = tool._invalidate_start_requests
+            tool.on_start()
+            self.assertEqual(job_commands(fake), [])
+            self.assertEqual(fake.commands().count('$C'), 2)
+            self.assertEqual(ended_how(tool), 'stale_needs_home')
+            self.assertEqual(tool._grbl_recovery, 'needs_home')
+            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertTrue(any('Home' in text and 'request is old' in text for text in emitted(tool)))
+            self.assertFalse(any('[success]' in text for text in emitted(tool)))
 
     def test_stale_check_exit_failed_keeps_the_stream_dirty(self):
         fake = HookFake()

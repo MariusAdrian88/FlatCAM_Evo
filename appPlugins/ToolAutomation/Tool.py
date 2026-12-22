@@ -50,7 +50,10 @@ class ToolAutomation(AppTool):
         self._copied_setup_hash = None
         self._mcp_descriptor_available = False
         self._mcp_signals_connected = False
+        self._permissions_unreviewed = False
         self._mcp_port = self._load_mcp_port()
+        permissions_path = os.path.join(self._mcp_data_dir(), 'mcp', 'permissions.ini')
+        self._permission_settings = QtCore.QSettings(permissions_path, QtCore.QSettings.Format.IniFormat)
         self.ui.mcp_profile_combo.currentIndexChanged.connect(self._mcp_profile_changed)
         self.mcp = None
         # Remote batches can start or stop without a session change or a result.
@@ -442,10 +445,29 @@ class ToolAutomation(AppTool):
         if self.mcp.listener.isListening():
             self.mcp.stop()  # the stopped signal clears any copied setup
         else:
+            if not self._confirm_restored_permissions():
+                return
             if self.runner is not None:
                 self.runner.mcp_profile = self.ui.mcp_profile_combo.currentData()
             self.mcp.start(port=self._mcp_port)
         self.refresh()
+
+    def _confirm_restored_permissions(self):
+        if not self._permissions_unreviewed:
+            return True
+        runner = self.runner
+        labels = []
+        for key, widget in PERMISSION_WIDGETS:
+            if runner is not None and runner.permissions.get(key):
+                labels.append(getattr(self.ui, widget).text().replace('<', r'\x3c'))
+        if not labels:
+            return True
+        text = _("External permissions were restored from the previous session:\n%s\n\n"
+                 "Start MCP with these permissions?") % '\n'.join('- ' + label for label in labels)
+        if not self._confirm_dialog(text):
+            return False
+        self._permissions_unreviewed = False
+        return True
 
     def _client_changed(self, name):
         self._mcp_client_name = str(name) if name else ""
@@ -480,11 +502,25 @@ class ToolAutomation(AppTool):
         lines += [
             '',
             _("Instructions:"),
-            _("- Add this server to your MCP client configuration; preserve all other existing "
-              "servers and settings and do not replace or remove unrelated configuration."),
+            _("- Configure this server in memory only. If your client requires saving the token, "
+              "use a temporary HTTP client instead. Preserve existing servers and settings."),
             _("- Use the token only in memory for this running session: do not persist it to disk "
               "or a file, and do not echo, print, or log it."),
+            _("- For a temporary client, run the entire check in one script invocation: initialize "
+              "once, send notifications/initialized, call tools/list, discover schemas, query project "
+              "objects and close the session before returning any results. Do not split these steps "
+              "across separate executions or initialize again to fetch schemas."),
+            _("- Reuse your active session. When initializing, keep the Mcp-Session-Id response "
+              "header in memory and send it on every subsequent request in that session."),
+            _("- FlatCAM accepts one client at a time. On HTTP 409 during initialization, report "
+              "the busy session and stop. Do not retry while it is active or send a session-less DELETE."),
+            _("- For a temporary verification session, use a finally block to send DELETE to the "
+              "MCP endpoint with authorization and that session's Mcp-Session-Id, even after errors. "
+              "Report cleanup failures. Never close another client's session."),
             _("- Call tools/list. Refresh after state changes and discover tools on demand."),
+            _("- If permission is denied, report the required checkbox under Automation > External "
+              "permissions ('inspect' requires Inspection). Leave permissions unchanged and "
+              "report inaccessible project objects as unknown, not as an empty project."),
             _("- Verify read-only with current permissions. Report connection status, endpoint, "
               "tool count (not the catalog) and project objects. Never report the token."),
         ]
@@ -554,10 +590,22 @@ class ToolAutomation(AppTool):
         self.ui.mcp_button.setIcon(self.ui.mcp_stop_icon if running else self.ui.mcp_start_icon)
         self.ui.copy_ai_button.setEnabled(running)
 
+    def restore_permissions(self):
+        for key, _widget in PERMISSION_WIDGETS:
+            if self._permission_settings.contains(key):
+                self.runner.permissions[key] = self._permission_settings.value(key, type=str) == 'true'
+        self._permissions_unreviewed = any(self.runner.permissions.get(key) for key, _widget in PERMISSION_WIDGETS)
+        self.refresh()
+
     def _permission_changed(self, key, checked):
+        self._permissions_unreviewed = False
         runner = self.runner
         if runner is not None:
             runner.permissions[key] = bool(checked)
+            self._permission_settings.setValue(key, bool(checked))
+            self._permission_settings.sync()
+            if self._permission_settings.status() != QtCore.QSettings.Status.NoError:
+                self._set_error(_("Could not save external permissions. Previous settings may return on restart."))
             if not checked and self._mcp_connected():
                 # Immediate disconnect (either transport); the server detaches
                 # the client and rolls its session back, as an SSE abort did.
@@ -598,9 +646,11 @@ class ToolAutomation(AppTool):
 
     def _refresh_pause(self):
         runner = self.runner
-        running = bool(runner and runner.session and runner.running)
+        active = bool(runner and runner.session)
+        running = bool(active and getattr(runner, 'running', False))
         self.ui.pause_button.setEnabled(running)
-        self.ui.pause_button.setText(_("Resume") if running and runner.paused else _("Pause"))
+        self.ui.pause_button.setText(_("Resume") if running and getattr(runner, 'paused', False) else _("Pause"))
+        self.ui.accept_button.setEnabled(active and not running)
 
     def _toggle_pause(self):
         runner = self.runner
@@ -628,19 +678,40 @@ class ToolAutomation(AppTool):
 
     def _accept(self):
         runner = self.runner
-        if runner is not None and runner.session:
+        if runner is not None and runner.session and not getattr(runner, 'running', False):
             runner.commit(runner.session)
             self.activity.append(_("Accepted"))
             self.ui.activity_list.addItem(_("Accepted"))
         self.refresh()
 
+    @staticmethod
+    def _has_pending_changes(runner):
+        return bool(getattr(runner, 'revision', 0)) or bool(getattr(runner, 'running', False))
+
     def _rollback(self):
         runner = self.runner
-        if runner is not None and runner.session:
-            runner.rollback(runner.session)
+        if runner is None or not runner.session:
+            self.refresh()
+            return
+        session = runner.session
+        paused_by_us = False
+        if getattr(runner, 'running', False) and not getattr(runner, 'paused', False):
+            runner.pause()
+            paused_by_us = bool(getattr(runner, 'paused', False))
+        try:
+            if self._has_pending_changes(runner) and not self._confirm_dialog(
+                    _("Roll back the pending automation session and discard its changes?")):
+                if paused_by_us and self.runner is runner and runner.session == session \
+                        and getattr(runner, 'running', False) and getattr(runner, 'paused', False):
+                    runner.resume()
+                return
+            if self.runner is not runner or runner.session != session:
+                return
+            runner.rollback(session)
             self.activity.append(_("Rolled back"))
             self.ui.activity_list.addItem(_("Rolled back"))
-        self.refresh()
+        finally:
+            self.refresh()
 
     def _activity_text(self, result, items=None):
         index = result.get('index') if isinstance(result, dict) else None
@@ -694,8 +765,7 @@ class ToolAutomation(AppTool):
             self._playback_timer.start()
         else:
             self._playback_timer.stop()
-        for button in (self.ui.step_button,
-                       self.ui.stop_button, self.ui.accept_button, self.ui.rollback_button):
+        for button in (self.ui.step_button, self.ui.stop_button, self.ui.rollback_button):
             button.setEnabled(active)
         self.ui.grouped_cb.setEnabled(not active)
         self.ui.recording_button.setEnabled(active)

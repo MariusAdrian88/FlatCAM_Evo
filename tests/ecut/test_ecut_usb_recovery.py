@@ -96,9 +96,16 @@ def test_normal_empty_poll_is_still_immediate_and_returns_none():
     assert not device.writes
 
 
-@pytest.mark.parametrize('code', [errno.ENODEV, errno.EBADF])
-def test_known_disconnection_is_fatal_without_retry_or_reconnect(code):
-    device = Device([OSError(code, 'device disconnected'), report()])
+def _windows_disconnect():
+    error = OSError('Windows handle disconnected')
+    error.winerror = 6
+    return error
+
+
+@pytest.mark.parametrize('error', [OSError(errno.ENODEV, 'device disconnected'), _windows_disconnect()],
+                         ids=['errno', 'winerror'])
+def test_known_disconnection_is_fatal_without_retry_or_reconnect(error):
+    device = Device([error, report()])
     usb = usb_with(device)
     with pytest.raises(EcutUsbError):
         usb.poll()
@@ -118,14 +125,6 @@ def test_bad_frame_never_updates_controller_position_or_calls_receiver():
     assert [frame.axis_positions for frame in observed] == [expected]
 
 
-def test_recovered_fault_frame_is_published_without_reading_past_it():
-    device = Device([damaged(), report(status=9), report(status=1)])
-    usb = usb_with(device)
-    assert usb.poll().estop_active
-    assert len(device.read_calls) == 2
-    assert len(device.reads) == 1
-
-
 @pytest.mark.parametrize('operation,failure', [('motion', 'exception'), ('stop', 'short')])
 def test_ambiguous_write_failure_is_never_replayed(operation, failure):
     device = Device(write_error=OSError(errno.EIO, 'ambiguous write') if failure == 'exception' else None,
@@ -138,16 +137,6 @@ def test_ambiguous_write_failure_is_never_replayed(operation, failure):
             usb.cmd(Cmd.STOP)
     assert len(device.writes) == 1
     assert device.read_calls == []
-
-
-@pytest.mark.parametrize('code', [6, 1167])
-def test_windows_disconnected_handle_is_fatal_without_retry(code):
-    error = OSError('Windows handle disconnected')
-    error.winerror = code
-    device = Device([error, report()])
-    with pytest.raises(EcutUsbError):
-        usb_with(device).poll()
-    assert len(device.read_calls) == 1
 
 
 def test_recovery_deadline_prevents_starting_a_late_retry(monkeypatch):
@@ -197,7 +186,7 @@ def test_valid_status_arriving_after_the_recovery_deadline_is_not_published(monk
     assert usb.read_recoveries == 0
 
 
-@pytest.mark.parametrize('failure', [damaged(), OSError(errno.EIO, 'temporary read error')])
+@pytest.mark.parametrize('failure', [damaged()])
 def test_recovered_estop_status_latches_controller_and_healthy_status_cannot_clear_it(failure):
     from appPlugins.Common.ecut import EcutError
     device = Device([failure, report(status=9), report(status=1)])

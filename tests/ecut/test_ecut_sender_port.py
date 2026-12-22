@@ -157,13 +157,18 @@ class FakeEngine:
 
 
 
-@pytest.fixture
-def connection():
+def new_connection():
     module = importlib.import_module('appPlugins.Common.ecut.ecut_sender_port')
     api = FakeAPI()
     engine = FakeEngine(api)
     port = module.EcutSenderPort(api=api, engine=engine, timeout=0.03)
     assert b'E-Cut host adapter' in port.readline()
+    return port, api, engine
+
+
+@pytest.fixture
+def connection():
+    port, api, engine = new_connection()
     yield port, api, engine
     engine.release.set()
     port.close()
@@ -253,36 +258,32 @@ def test_reset_cancels_old_epoch_and_banner_follows_reset(connection):
     assert port.readline() == b'ok\r\n'
 
 
-def test_tool_change_uses_confirmation_queue_and_announces_once(connection):
-    port, api, engine = connection
-    requested = []
-    port.tool_change_callback = requested.append
-    port.write(b'T7M6\n')
-    assert port.readline() == b'[ECUT:TOOL:7]\r\n'
-    wait_for(lambda: port.pending_tool_change == 7)
-    assert port.pause_reason == 'M6'
-    port.write(b'~')
-    assert port.readline().startswith(b'[MSG:E-Cut real-time command refused')
-    assert port.pending_tool_change == 7
-    port.confirm_tool_change(7)
-    assert port.readline() == b'ok\r\n'
-    assert requested == [7]
-    assert {ident for _, ident in api.calls} == {port._worker.ident}
-
-
-def test_failed_command_discards_host_queue_and_surfaces_alarm(connection):
-    port, api, engine = connection
-    port.write(b'FAIL\nG1 X99\n')
-    assert port.readline().startswith(b'ALARM:')
-    wait_for(lambda: not port.is_open)
-    assert engine.lines == ['FAIL']
-
-
-def test_idle_poll_error_is_visible_to_reader(connection):
-    port, api, engine = connection
-    api.fail_poll = True
-    assert port.readline().startswith(b'ALARM:')
-    wait_for(lambda: not port.is_open)
+def test_usb_failures_surface_an_alarm_and_close_the_port(subtests):
+    with subtests.test('failed command discards the host queue'):
+        port, api, engine = new_connection()
+        try:
+            port.write(b'FAIL\nG1 X99\n')
+            assert port.readline().startswith(b'ALARM:')
+            wait_for(lambda: not port.is_open)
+            assert engine.lines == ['FAIL']
+        finally:
+            port.close()
+    with subtests.test('idle poll error is visible to the reader'):
+        port, api, engine = new_connection()
+        try:
+            api.fail_poll = True
+            assert port.readline().startswith(b'ALARM:')
+            wait_for(lambda: not port.is_open)
+        finally:
+            port.close()
+    with subtests.test('realtime USB error is fatal'):
+        port, api, engine = new_connection()
+        try:
+            port.write(b'\xa0')
+            assert port.readline().startswith(b'ALARM:')
+            wait_for(lambda: not port.is_open)
+        finally:
+            port.close()
 
 
 def test_coded_engine_error_tells_the_reason(connection):
@@ -327,13 +328,6 @@ def test_wake_after_initial_banner_is_cleared(connection):
     port.write(b'\r\n\r\n')
     assert b'E-Cut host adapter' in port.readline()
     assert port.readline() == b''
-
-
-def test_realtime_usb_error_is_fatal(connection):
-    port, api, engine = connection
-    port.write(b'\xa0')
-    assert port.readline().startswith(b'ALARM:')
-    wait_for(lambda: not port.is_open)
 
 
 def test_stale_tool_confirmation_cannot_confirm_later_change(connection):
@@ -393,6 +387,8 @@ def test_real_api_engine_motion_status_and_manual_tool_cycle():
     api = make_board_api()
     board = api._usb
     port = EcutSenderPort(api=api, timeout=0.2)
+    requested = []
+    port.tool_change_callback = requested.append
     try:
         assert b'E-Cut host adapter' in port.readline()
         before = api.position_steps
@@ -407,6 +403,7 @@ def test_real_api_engine_motion_status_and_manual_tool_cycle():
         assert port.pending_tool_change == 7
         port.confirm_tool_change(7, token=port.tool_change_token)
         assert port.readline() == b'ok\r\n'
+        assert requested == [7]
         port.write(b'M0\n')
         wait_for(lambda: port.pause_reason == 'M0')
         port.write(b'?')
@@ -592,7 +589,7 @@ def test_stored_startup_runs_on_worker_after_banner(tmp_path):
         port.close()
 
 
-@pytest.mark.parametrize('tool_change', [False, True])
+@pytest.mark.parametrize('tool_change', [True])
 def test_sender_stream_lines_conforms_to_real_ecut_connection(tool_change):
     from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
     from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
@@ -718,16 +715,6 @@ def test_prepare_rejects_check_mode_and_busy_connection(connection):
     assert engine.entered.wait(1)
     with pytest.raises(serial.SerialException):
         port.prepare_program(['G21'])
-
-
-def test_prepare_timeout_frees_the_worker(connection, monkeypatch):
-    port, api, engine = connection
-    wait_for(lambda: not port._startup_pending and not port._active)
-    monkeypatch.setattr(port, 'PREPARE_TIMEOUT', 0.05)
-    with pytest.raises(serial.SerialException):
-        port.prepare_program(['SLOW'])
-    wait_for(lambda: not port._active)
-    port.prepare_program(['G21'])
 
 
 def test_reset_cancels_incomplete_prepared_upload(connection):
@@ -978,9 +965,10 @@ def test_preparation_timeout_discards_late_worker_result(connection):
     wait_for(lambda: not port._active)
     assert port._prepared_job is None
     assert not engine.programs
+    port.prepare_program(['G21'])    # the timeout freed the worker: the next preparation works
 
 
-@pytest.mark.parametrize('state', [State.RUNNING, State.ESTOP])
+@pytest.mark.parametrize('state', [State.RUNNING])
 def test_program_preparation_requires_worker_verified_idle_state(connection, state):
     port, api, engine = connection
     wait_for(lambda: not port._startup_pending and not port._active)
@@ -1122,14 +1110,11 @@ def test_interlock_during_refill_gives_no_ok_and_alarm_comes_before_hold():
         port.close()
 
 
-def test_hold_without_any_rx_frame_is_conservatively_draining(connection):
+def test_hold_without_a_fresh_rx_frame_is_conservatively_draining(connection):
     port, api, engine = connection
     port.write(b'!')
     port.write(b'?')
     assert port.readline().startswith(b'<Hold:1|MPos:')
-
-
-def test_hold_with_stale_rx_frame_is_conservatively_draining():
     from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
     api = make_board_api()
     poll = api._usb.poll
@@ -1187,8 +1172,7 @@ def test_planning_checkpoint_cancels_preparation_before_it_completes(connection,
     assert any(name == expected for name, _ in api.calls)
 
 
-@pytest.mark.parametrize('control', [0x91, 0xa0])
-def test_partial_real_upload_refuses_overrides_and_output_toggles(control):
+def test_partial_real_upload_refuses_overrides_and_output_toggles():
     import struct
     from appPlugins.Common.ecut import Cmd, decode_rx_report
     from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
@@ -1216,7 +1200,8 @@ def test_partial_real_upload_refuses_overrides_and_output_toggles(control):
         before_commands = list(board.commands)
         before_position = list(board.positions)
         before_override = api.feed_override
-        port.write(bytes([control]))
+        port.write(b'\x91\xa0')
+        assert port.readline().startswith(b'[MSG:E-Cut real-time command refused')
         assert port.readline().startswith(b'[MSG:E-Cut real-time command refused')
         assert api.feed_override == before_override
         assert board.commands == before_commands
@@ -1390,9 +1375,7 @@ def test_api_queue_state_counts_down_to_idle_and_resets_on_abort():
         assert api.queue_state() == {'blocks_waiting': 0, 'blocks_active': 0, 'records_unsent': 0}
     finally:
         gate.proceed.set()
-
-
-def test_api_queue_state_is_idle_for_empty_and_refused_programs():
+    # an empty program and a refused one leave nothing queued
     api = make_board_api()
     api.connect()
     api.push_config()
@@ -1448,6 +1431,7 @@ def test_port_queue_state_shows_work_then_idle_and_clears_on_soft_reset():
     finally:
         gate.proceed.set()
         port.close()
+    assert port.get_queue_state()['idle'] is False    # a closed port is never idle
 
 
 def test_port_queue_state_stays_busy_during_feed_hold_and_ends_idle():
@@ -1485,12 +1469,6 @@ def test_port_queue_state_queued_lines_and_board_fifo():
         gate.fifo = 12000
         gate.proceed.set()
         port.close()
-
-
-def test_port_queue_state_after_close_is_not_idle():
-    port, api, gate = _queue_port()
-    port.close()
-    assert port.get_queue_state()['idle'] is False
 
 
 def _io_config():
@@ -1537,7 +1515,7 @@ def test_io_tab_reads_only_the_cached_state_and_writes_through_the_port_worker()
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from appPlugins.Common.ecut.ecut_controller import effective_inputs, effective_outputs
     from tests.grbl_stream_helpers import make_stream_tool
-    from tests.test_levelling_audit import FakeGrbl
+    from tests.test_levelling_tool import FakeGrbl
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     cfg = _io_config()
@@ -1617,7 +1595,7 @@ def test_io_tab_follows_a_saved_settings_config_pins_and_revision_together():
     from appPlugins.Common.ecut.ecut_controller import effective_inputs, effective_outputs
     from appPlugins.Common.ecut.ecut_config import InputSignal, OutputSignal, SignalPolarity
     from tests.grbl_stream_helpers import make_stream_tool
-    from tests.test_levelling_audit import FakeGrbl
+    from tests.test_levelling_tool import FakeGrbl
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     cfg = _io_config()

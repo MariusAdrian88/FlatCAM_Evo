@@ -72,42 +72,36 @@ class TestParseModal(unittest.TestCase):
 
 
 class TestStatusReport(unittest.TestCase):
-    def test_run_mpos_fs_ov(self):
-        rep = parse_grbl_status_report(
-            '<Run|MPos:1.000,2.000,-0.500|FS:500,10000|Ov:100,100,100|WCO:0.000,0.000,0.000>')
-        self.assertEqual(rep['state'], 'Run')
-        self.assertEqual(rep['mpos'], (1.0, 2.0, -0.5))
-        self.assertEqual(rep['feed'], 500.0)
-        self.assertEqual(rep['spindle'], 10000.0)
-        self.assertEqual(rep['ov'], (100, 100, 100))
-
-    def test_idle_wpos(self):
-        rep = parse_grbl_status_report('<Idle|WPos:0.000,0.000,0.000|FS:0,0>')
-        self.assertEqual(rep['state'], 'Idle')
-        self.assertEqual(rep['wpos'], (0.0, 0.0, 0.0))
-
-    def test_hold_substate(self):
-        self.assertEqual(parse_grbl_status_report('<Hold:0|MPos:0,0,0>')['state'], 'Hold')
-
-    def test_not_a_report(self):
-        for text in ('ok', '', None, '<Idle|MPos:1,2>'):
-            self.assertIsNone(parse_grbl_status_report(text))
-
     def test_work_position_from_wco(self):
         self.assertEqual(work_position({'mpos': (10.0, 10.0, 0.0)}, last_wco=(1.0, 2.0, 3.0)),
                          (9.0, 8.0, -3.0))
-
-    def test_work_position_unknown(self):
-        self.assertIsNone(work_position({'mpos': (1, 2, 3)}))
-
-    def test_tool_state_with_the_tool_change_protocol(self):
-        rep = parse_grbl_status_report('<Tool|MPos:0.000,0.000,0.000|FS:0,0,0|A:T|MPG:0>')
-        self.assertEqual(rep['state'], 'Tool')
-        self.assertTrue(rep['tool_pending'])
-        self.assertEqual(rep['spindle_actual'], 0.0)
-        self.assertFalse(rep['mpg'])
+        with self.subTest(case='unknown_position'):
+            self.assertIsNone(work_position({'mpos': (1, 2, 3)}))
 
     def test_actual_spindle_alarm_substate_and_extra_axes(self):
+        with self.subTest(case='run_mpos_fs_ov'):
+            rep = parse_grbl_status_report(
+                '<Run|MPos:1.000,2.000,-0.500|FS:500,10000|Ov:100,100,100|WCO:0.000,0.000,0.000>')
+            self.assertEqual(rep['state'], 'Run')
+            self.assertEqual(rep['mpos'], (1.0, 2.0, -0.5))
+            self.assertEqual(rep['feed'], 500.0)
+            self.assertEqual(rep['spindle'], 10000.0)
+            self.assertEqual(rep['ov'], (100, 100, 100))
+        with self.subTest(case='idle_wpos'):
+            rep = parse_grbl_status_report('<Idle|WPos:0.000,0.000,0.000|FS:0,0>')
+            self.assertEqual(rep['state'], 'Idle')
+            self.assertEqual(rep['wpos'], (0.0, 0.0, 0.0))
+        with self.subTest(case='hold_substate'):
+            self.assertEqual(parse_grbl_status_report('<Hold:0|MPos:0,0,0>')['state'], 'Hold')
+        with self.subTest(case='not_a_report'):
+            for text in ('ok', '', None, '<Idle|MPos:1,2>'):
+                self.assertIsNone(parse_grbl_status_report(text))
+        with self.subTest(case='tool_state_with_the_tool_change_protocol'):
+            rep = parse_grbl_status_report('<Tool|MPos:0.000,0.000,0.000|FS:0,0,0|A:T|MPG:0>')
+            self.assertEqual(rep['state'], 'Tool')
+            self.assertTrue(rep['tool_pending'])
+            self.assertEqual(rep['spindle_actual'], 0.0)
+            self.assertFalse(rep['mpg'])
         rep = parse_grbl_status_report('<Run|MPos:0,0,0|FS:500,10000,9800>')
         self.assertEqual((rep['spindle'], rep['spindle_actual']), (10000.0, 9800.0))
         rep = parse_grbl_status_report('<Alarm:4|MPos:0,0,0>')
@@ -146,33 +140,32 @@ class TestGrblHalIdentity(unittest.TestCase):
               '[SIGNALS:P,D,H,R,S]\n'
               'ok\n')
 
-    def test_identity_tags_are_read(self):
-        identity = parse_grbl_identity(self.ANSWER)
-        self.assertEqual(identity['firmware'], 'grblHAL')
-        self.assertEqual(identity['axes'], 3)
-        self.assertEqual(identity['axis_letters'], 'XYZ')
-        self.assertIn('TC', identity['options'])
-        self.assertIn('RT-', identity['options'])
-        for text in ('', None, 'error:3', '[MSG:no report]\nok'):
-            self.assertIsNone(parse_grbl_identity(text))
-
-    def test_capabilities_of_an_xyz_manual_tool_change_controller(self):
-        caps = grbl_capabilities(parse_grbl_identity(self.ANSWER))
-        self.assertTrue(caps['grblhal'])
-        self.assertTrue(caps['xyz_only'])
-        self.assertTrue(caps['manual_tool_change'])
-        self.assertFalse(caps['automatic_tool_change'])
-        self.assertTrue(caps['probe'])
-        self.assertTrue(caps['top_bit_realtime'])
-
-    def test_extra_axes_no_probe_and_automatic_tool_change(self):
-        text = '[AXS:4:XYZU]\n[NEWOPT:RT+,NOPROBE,ATC=1]\n[FIRMWARE:grblHAL]\nok\n'
-        caps = grbl_capabilities(parse_grbl_identity(text))
-        self.assertFalse(caps['xyz_only'])
-        self.assertFalse(caps['probe'])
-        self.assertFalse(caps['top_bit_realtime'])
-        self.assertFalse(caps['manual_tool_change'])
-        self.assertTrue(caps['automatic_tool_change'])
+    def test_identity_tags_and_capabilities(self):
+        with self.subTest(case='identity_tags_are_read'):
+            identity = parse_grbl_identity(self.ANSWER)
+            self.assertEqual(identity['firmware'], 'grblHAL')
+            self.assertEqual(identity['axes'], 3)
+            self.assertEqual(identity['axis_letters'], 'XYZ')
+            self.assertIn('TC', identity['options'])
+            self.assertIn('RT-', identity['options'])
+            for text in ('', None, 'error:3', '[MSG:no report]\nok'):
+                self.assertIsNone(parse_grbl_identity(text))
+        with self.subTest(case='xyz_manual_tool_change_capabilities'):
+            caps = grbl_capabilities(parse_grbl_identity(self.ANSWER))
+            self.assertTrue(caps['grblhal'])
+            self.assertTrue(caps['xyz_only'])
+            self.assertTrue(caps['manual_tool_change'])
+            self.assertFalse(caps['automatic_tool_change'])
+            self.assertTrue(caps['probe'])
+            self.assertTrue(caps['top_bit_realtime'])
+        with self.subTest(case='extra_axes_no_probe_and_automatic_tool_change'):
+            text = '[AXS:4:XYZU]\n[NEWOPT:RT+,NOPROBE,ATC=1]\n[FIRMWARE:grblHAL]\nok\n'
+            caps = grbl_capabilities(parse_grbl_identity(text))
+            self.assertFalse(caps['xyz_only'])
+            self.assertFalse(caps['probe'])
+            self.assertFalse(caps['top_bit_realtime'])
+            self.assertFalse(caps['manual_tool_change'])
+            self.assertTrue(caps['automatic_tool_change'])
 
     def test_identity_buffer_size(self):
         for text, expected in (('[OPT:VL,35,1024,3]', 1024), ('[OPT:V,15,128]', 128), ('[OPT:VN,35,128,3,0]', 128),
@@ -217,37 +210,36 @@ class TestGrblIo(unittest.TestCase):
     def caps(self, text):
         return grbl_capabilities(parse_grbl_identity(text))
 
-    def test_legacy_opt_letters_give_mist_and_spindle_direction(self):
-        caps = self.caps('[OPT:VM,15,128]\nok')
-        self.assertIs(caps['mist'], True)
-        self.assertIs(caps['spindle_dir'], True)
-        caps = self.caps('[OPT:VD,15,128]\nok')
-        self.assertIs(caps['mist'], False)
-        self.assertIs(caps['spindle_dir'], False)
-        caps = self.caps('[NEWOPT:RT+]\n[FIRMWARE:grblHAL]')
-        self.assertIsNone(caps['mist'])
-        self.assertIsNone(caps['spindle_dir'])
-        self.assertIsNone(self.caps('[NEWOPT:RT+]')['control_signals'])
-        self.assertEqual(grbl_capabilities(None)['aux_out'], 0)
+    def test_legacy_opt_and_signals_and_aux_io(self):
+        with self.subTest(case='legacy_opt_letters'):
+            caps = self.caps('[OPT:VM,15,128]\nok')
+            self.assertIs(caps['mist'], True)
+            self.assertIs(caps['spindle_dir'], True)
+            caps = self.caps('[OPT:VD,15,128]\nok')
+            self.assertIs(caps['mist'], False)
+            self.assertIs(caps['spindle_dir'], False)
+            caps = self.caps('[NEWOPT:RT+]\n[FIRMWARE:grblHAL]')
+            self.assertIsNone(caps['mist'])
+            self.assertIsNone(caps['spindle_dir'])
+            self.assertIsNone(self.caps('[NEWOPT:RT+]')['control_signals'])
+            self.assertEqual(grbl_capabilities(None)['aux_out'], 0)
+        with self.subTest(case='signals_and_aux_io'):
+            caps = self.caps('[SIGNALS:RHSD]\n[AUX IO:0,4,1,0]\n[FIRMWARE:grblHAL]')
+            self.assertEqual(caps['control_signals'], {'R', 'H', 'S', 'D'})
+            self.assertEqual(caps['aux_out'], 4)
+            self.assertEqual(self.caps('[SIGNALS:P,D]')['control_signals'], {'P', 'D'})
+            self.assertEqual(self.caps('[AUX IO:bad]\n[FIRMWARE:grblHAL]')['aux_out'], 0)
 
-    def test_signals_and_aux_io(self):
-        caps = self.caps('[SIGNALS:RHSD]\n[AUX IO:0,4,1,0]\n[FIRMWARE:grblHAL]')
-        self.assertEqual(caps['control_signals'], {'R', 'H', 'S', 'D'})
-        self.assertEqual(caps['aux_out'], 4)
-        self.assertEqual(self.caps('[SIGNALS:P,D]')['control_signals'], {'P', 'D'})
-        self.assertEqual(self.caps('[AUX IO:bad]\n[FIRMWARE:grblHAL]')['aux_out'], 0)
-
-    def test_input_signal_list(self):
-        grbl = grbl_io_signals(self.caps('[OPT:V,15,128]'))
-        self.assertEqual(grbl, ['X Limit', 'Y Limit', 'Z Limit', 'Probe', 'Door', 'Hold', 'Reset', 'Cycle Start'])
-        hal = grbl_io_signals(self.caps('[SIGNALS:RHSD]\n[FIRMWARE:grblHAL]'))
-        self.assertEqual(hal, ['X Limit', 'Y Limit', 'Z Limit', 'Probe', 'Door', 'Hold', 'Reset', 'Cycle Start'])
-        hal = grbl_io_signals(self.caps('[SIGNALS:P,E,X]\n[NEWOPT:NOPROBE]\n[FIRMWARE:grblHAL]'))
-        self.assertEqual(hal, ['X Limit', 'Y Limit', 'Z Limit', 'E-stop'])
-
-    def test_a_limit_pin_only_with_an_a_axis(self):
+    def test_input_signal_list_and_a_limit_pin(self):
+        with self.subTest(case='input_signal_list'):
+            grbl = grbl_io_signals(self.caps('[OPT:V,15,128]'))
+            self.assertEqual(grbl, ['X Limit', 'Y Limit', 'Z Limit', 'Probe', 'Door', 'Hold', 'Reset', 'Cycle Start'])
+            hal = grbl_io_signals(self.caps('[SIGNALS:RHSD]\n[FIRMWARE:grblHAL]'))
+            self.assertEqual(hal, ['X Limit', 'Y Limit', 'Z Limit', 'Probe', 'Door', 'Hold', 'Reset', 'Cycle Start'])
+            hal = grbl_io_signals(self.caps('[SIGNALS:P,E,X]\n[NEWOPT:NOPROBE]\n[FIRMWARE:grblHAL]'))
+            self.assertEqual(hal, ['X Limit', 'Y Limit', 'Z Limit', 'E-stop'])
         for ident, has_a in (('[AXS:4:XYZA]\n[FIRMWARE:grblHAL]', True), ('[AXS:3:XYZ]\n[FIRMWARE:grblHAL]', False)):
-            with self.subTest(has_a=has_a):
+            with self.subTest(case='a_limit_pin_only_with_an_a_axis', has_a=has_a):
                 signals = grbl_io_signals(self.caps(ident))
                 self.assertEqual('A Limit' in signals, has_a)
                 states, reason = decode_grbl_pins('<Idle|MPos:0,0,0,0|Pn:A>', signals, False)
@@ -338,18 +330,20 @@ def grid_points(fn, n=5, step=10.0):
 
 
 class TestBicubic(unittest.TestCase):
-    def test_hits_grid_nodes(self):
-        g = build_bilinear_grid(grid_points(lambda x, y: 0.01 * x * y))
-        self.assertAlmostEqual(bicubic_offset(g, 20.0, 30.0), 0.01 * 20.0 * 30.0, places=9)
-
-    def test_plane_is_exact(self):
-        g = build_bilinear_grid(grid_points(lambda x, y: 0.2 * x - 0.1 * y + 1.0))
-        self.assertAlmostEqual(bicubic_offset(g, 13.0, 27.0), 0.2 * 13.0 - 0.1 * 27.0 + 1.0, places=9)
-
-    def test_plane_exact_at_border(self):
-        g = build_bilinear_grid(grid_points(lambda x, y: x))
-        self.assertAlmostEqual(bicubic_offset(g, 2.5, 20.0), 2.5, places=9)
-        self.assertAlmostEqual(bicubic_offset(g, 37.5, 20.0), 37.5, places=9)
+    def test_exact_on_bilinear_grid(self):
+        with self.subTest(case='hits_grid_nodes'):
+            g = build_bilinear_grid(grid_points(lambda x, y: 0.01 * x * y))
+            self.assertAlmostEqual(bicubic_offset(g, 20.0, 30.0), 0.01 * 20.0 * 30.0, places=9)
+        with self.subTest(case='plane_is_exact'):
+            g = build_bilinear_grid(grid_points(lambda x, y: 0.2 * x - 0.1 * y + 1.0))
+            self.assertAlmostEqual(bicubic_offset(g, 13.0, 27.0), 0.2 * 13.0 - 0.1 * 27.0 + 1.0, places=9)
+        with self.subTest(case='plane_exact_at_border'):
+            g = build_bilinear_grid(grid_points(lambda x, y: x))
+            self.assertAlmostEqual(bicubic_offset(g, 2.5, 20.0), 2.5, places=9)
+            self.assertAlmostEqual(bicubic_offset(g, 37.5, 20.0), 37.5, places=9)
+        with self.subTest(case='close_to_bilinear_on_smooth_surface'):
+            g = build_bilinear_grid(grid_points(lambda x, y: 0.001 * (x - 20.0) ** 2))
+            self.assertLess(abs(bicubic_offset(g, 15.0, 15.0) - bilinear_offset(g, 15.0, 15.0)), 0.05)
 
     def test_clamped_outside(self):
         g = build_bilinear_grid(grid_points(lambda x, y: x + y))
@@ -357,19 +351,17 @@ class TestBicubic(unittest.TestCase):
         self.assertAlmostEqual(bicubic_offset(g, 500.0, 500.0), bicubic_offset(g, 40.0, 40.0), places=9)
 
     def test_supported_needs_4x4(self):
-        self.assertTrue(bicubic_supported(build_bilinear_grid(grid_points(lambda x, y: 0.0, n=4))))
-        self.assertFalse(bicubic_supported(build_bilinear_grid(grid_points(lambda x, y: 0.0, n=3))))
-        self.assertFalse(bicubic_supported(None))
-
-    def test_nonuniform_not_supported(self):
-        xs = [0.0, 1.0, 3.0, 6.0, 10.0]
-        ys = [0.0, 10.0, 20.0, 30.0, 40.0]
-        grid = [[0.0] * len(xs) for _ in ys]
-        self.assertIs(bicubic_supported((xs, ys, grid)), False)
-
-    def test_close_to_bilinear_on_smooth_surface(self):
-        g = build_bilinear_grid(grid_points(lambda x, y: 0.001 * (x - 20.0) ** 2))
-        self.assertLess(abs(bicubic_offset(g, 15.0, 15.0) - bilinear_offset(g, 15.0, 15.0)), 0.05)
+        with self.subTest(case='4x4_supported'):
+            self.assertTrue(bicubic_supported(build_bilinear_grid(grid_points(lambda x, y: 0.0, n=4))))
+        with self.subTest(case='3x3_not_supported'):
+            self.assertFalse(bicubic_supported(build_bilinear_grid(grid_points(lambda x, y: 0.0, n=3))))
+        with self.subTest(case='none_not_supported'):
+            self.assertFalse(bicubic_supported(None))
+        with self.subTest(case='nonuniform_not_supported'):
+            xs = [0.0, 1.0, 3.0, 6.0, 10.0]
+            ys = [0.0, 10.0, 20.0, 30.0, 40.0]
+            grid = [[0.0] * len(xs) for _ in ys]
+            self.assertIs(bicubic_supported((xs, ys, grid)), False)
 
 
 # ---- merged from test_grbl_toolpath.py ----
@@ -391,41 +383,36 @@ from appPlugins.Common.gcode_segment import parse_toolpath
 
 class ParseToolpathTest(unittest.TestCase):
 
-    def test_basic(self):
-        segs = parse_toolpath(['G0 X1 Y1', 'G1 Z-1', 'G1 X2'], start=(0, 0, 0))
-        self.assertEqual([s[0] for s in segs], [0, 1, 2])
-        self.assertEqual([s[3] for s in segs], [True, False, False])
-        self.assertEqual(segs[-1][2], (2.0, 1.0, -1.0))
+    def test_segments_from_known_start(self):
+        with self.subTest(case='basic'):
+            segs = parse_toolpath(['G0 X1 Y1', 'G1 Z-1', 'G1 X2'], start=(0, 0, 0))
+            self.assertEqual([s[0] for s in segs], [0, 1, 2])
+            self.assertEqual([s[3] for s in segs], [True, False, False])
+            self.assertEqual(segs[-1][2], (2.0, 1.0, -1.0))
+        with self.subTest(case='relative'):
+            segs = parse_toolpath(['G91', 'G1 X1', 'G1 X1'], start=(0, 0, 0))
+            self.assertEqual(segs[-1][2], (2.0, 0.0, 0.0))
+        with self.subTest(case='arc_is_chord'):
+            segs = parse_toolpath(['G2 X2 Y0 I1 J0'], start=(0, 0, 0))
+            self.assertEqual(segs, [(0, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), False)])
+        with self.subTest(case='segments_start_after_all_axes_known'):
+            segs = parse_toolpath(['G1 X5 F100', 'G1 Y5', 'G1 Z2', 'G1 X9'])
+            self.assertEqual([s[0] for s in segs], [3])
+            self.assertEqual(segs[0][1:3], ((5.0, 5.0, 2.0), (9.0, 5.0, 2.0)))
 
-    def test_relative(self):
-        segs = parse_toolpath(['G91', 'G1 X1', 'G1 X1'], start=(0, 0, 0))
-        self.assertEqual(segs[-1][2], (2.0, 0.0, 0.0))
-
-    def test_no_move_no_segment(self):
-        self.assertEqual(parse_toolpath(['G1 X0'], start=(0, 0, 0)), [])
-
-    def test_skips_g28_g92(self):
-        self.assertEqual(parse_toolpath(['G92 X5', 'G28 X0'], start=(0, 0, 0)), [])
-
-    def test_unknown_start_no_segment(self):
-        self.assertEqual(parse_toolpath(['G1 X5 F100', 'G1 Y5', 'G1 X9']), [])
-
-    def test_segments_start_after_all_axes_known(self):
-        segs = parse_toolpath(['G1 X5 F100', 'G1 Y5', 'G1 Z2', 'G1 X9'])
-        self.assertEqual([s[0] for s in segs], [3])
-        self.assertEqual(segs[0][1:3], ((5.0, 5.0, 2.0), (9.0, 5.0, 2.0)))
-
-    def test_g92_then_unknown(self):
-        segs = parse_toolpath(['G1 X1 Y1 Z1', 'G92 X0', 'G1 X5'], start=(0, 0, 0))
-        self.assertEqual([s[0] for s in segs], [0])
-
-    def test_probe_then_unknown(self):
-        segs = parse_toolpath(['G38.2 Z-5 F10', 'G1 X5', 'G1 Y5'], start=(0, 0, 0))
-        self.assertEqual(segs, [])
-
-    def test_arc_is_chord(self):
-        segs = parse_toolpath(['G2 X2 Y0 I1 J0'], start=(0, 0, 0))
-        self.assertEqual(segs, [(0, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), False)])
+    def test_no_segment_without_a_known_start(self):
+        with self.subTest(case='no_move'):
+            self.assertEqual(parse_toolpath(['G1 X0'], start=(0, 0, 0)), [])
+        with self.subTest(case='skips_g28_g92'):
+            self.assertEqual(parse_toolpath(['G92 X5', 'G28 X0'], start=(0, 0, 0)), [])
+        with self.subTest(case='unknown_start'):
+            self.assertEqual(parse_toolpath(['G1 X5 F100', 'G1 Y5', 'G1 X9']), [])
+        with self.subTest(case='g92_then_unknown'):
+            segs = parse_toolpath(['G1 X1 Y1 Z1', 'G92 X0', 'G1 X5'], start=(0, 0, 0))
+            self.assertEqual([s[0] for s in segs], [0])
+        with self.subTest(case='probe_then_unknown'):
+            segs = parse_toolpath(['G38.2 Z-5 F10', 'G1 X5', 'G1 Y5'], start=(0, 0, 0))
+            self.assertEqual(segs, [])
 
 
 # ---- merged from test_grbl_sender_gen.py ----
@@ -439,21 +426,20 @@ from appPlugins.ToolGcodeSender import SenderGen
 
 
 class TestCleanLines(unittest.TestCase):
-    def test_removes_comments(self):
-        self.assertEqual(SenderGen.clean_lines('G1 X1 (cut)\n; note\nG0 Z5 ;up\n%\n\n'), ['G1 X1', 'G0 Z5'])
-
-
-    def test_numbered_keeps_source_line(self):
-        self.assertEqual(SenderGen.clean_lines_numbered('(a)\nG0 X1\n\n; c\nG1 X2\n'), [(2, 'G0 X1'), (5, 'G1 X2')])
+    def test_clean_lines(self):
+        with self.subTest(case='removes_comments'):
+            self.assertEqual(SenderGen.clean_lines('G1 X1 (cut)\n; note\nG0 Z5 ;up\n%\n\n'), ['G1 X1', 'G0 Z5'])
+        with self.subTest(case='numbered_keeps_source_line'):
+            self.assertEqual(SenderGen.clean_lines_numbered('(a)\nG0 X1\n\n; c\nG1 X2\n'), [(2, 'G0 X1'), (5, 'G1 X2')])
 
 
 class TestNeedsSegmentation(unittest.TestCase):
-    def test_flag_true(self):
-        self.assertFalse(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=True)))
-
-    def test_flag_false_or_missing(self):
-        self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=False)))
-        self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace()))
+    def test_needs_segmentation(self):
+        with self.subTest(case='flag_true'):
+            self.assertFalse(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=True)))
+        with self.subTest(case='flag_false_or_missing'):
+            self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=False)))
+            self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace()))
 
 
 class TestSplitArcs(unittest.TestCase):
@@ -527,29 +513,6 @@ class TestSplitLongMoves(unittest.TestCase):
         self.assertEqual(out[:3], lines[:3])
         self.assertEqual(out[-1], 'G1 X10.0000 Y0.0000 Z-0.1000')
 
-    def test_short_g1_unchanged(self):
-        lines = ['G0 X0 Y0 Z-0.1', 'G1 X1 Y0']
-        out, count = split_long_moves(lines, 2)
-        self.assertEqual(out, lines)
-        self.assertEqual(count, 0)
-
-    def test_g0_unchanged(self):
-        lines = ['G0 X0 Y0 Z1', 'G0 X100']
-        out, count = split_long_moves(lines, 2)
-        self.assertEqual(out, lines)
-        self.assertEqual(count, 0)
-
-    def test_g91_unchanged(self):
-        lines = ['G90', 'G1 X0 Y0 Z0', 'G91', 'G1 X50']
-        out, count = split_long_moves(lines, 2)
-        self.assertEqual(out, lines)
-        self.assertEqual(count, 0)
-
-    def test_unknown_start_unchanged(self):
-        out, count = split_long_moves(['G1 X50 Y0'], 2)
-        self.assertEqual(out, ['G1 X50 Y0'])
-        self.assertEqual(count, 0)
-
     def test_feed_on_first_piece_only(self):
         out, count = split_long_moves(['G0 X0 Y0 Z0', 'G1 X10 F300'], 2)
         pieces = out[1:]
@@ -558,12 +521,6 @@ class TestSplitLongMoves(unittest.TestCase):
         self.assertTrue(pieces[0].endswith('F300.00'))
         for piece in pieces[1:]:
             self.assertNotIn('F', piece)
-
-    def test_other_words_unchanged(self):
-        lines = ['G0 X0 Y0 Z0', 'G1 X50 S1000']
-        out, count = split_long_moves(lines, 2)
-        self.assertEqual(out, lines)
-        self.assertEqual(count, 0)
 
     def test_bad_max_len(self):
         with self.assertRaises(ValueError):
@@ -578,6 +535,29 @@ class TestSplitStateRules(unittest.TestCase):
         self.assertEqual(out, lines)
         self.assertEqual(count, 0)
 
+
+    def test_split_long_moves_leaves_these_unchanged(self):
+        for name, lines in (('short_g1', ['G0 X0 Y0 Z-0.1', 'G1 X1 Y0']),
+                            ('g0', ['G0 X0 Y0 Z1', 'G0 X100']),
+                            ('g91', ['G90', 'G1 X0 Y0 Z0', 'G91', 'G1 X50']),
+                            ('unknown_start', ['G1 X50 Y0']),
+                            ('other_words', ['G0 X0 Y0 Z0', 'G1 X50 S1000']),
+                            ('tlo_g43_1', ['G0 X0 Y0 Z0', 'G43.1 Z1', 'G1 X10 Y0 F100']),
+                            ('tlo_g49', ['G0 X0 Y0 Z0', 'G49', 'G1 X10 Y0 F100']),
+                            ('g53', ['G0 X0 Y0 Z0', 'G53 G0 Z0', 'G1 X10 Y0 F100']),
+                            ('g55', ['G0 X0 Y0 Z0', 'G55', 'G1 X10 Y0 F100']),
+                            ('g59_1', ['G0 X0 Y0 Z0', 'G59.1', 'G1 X10 Y0 F100']),
+                            ('unknown_g', ['G0 X0 Y0 Z0', 'G12 I5', 'G1 X10 Y0 F100']),
+                            ('inherited_g91', ['G0 X0 Y0 Z0', 'G91', 'G1 X10 F100']),
+                            ('other_g_words_g18', ['G0 X0 Y0 Z0', 'G18 G1 X10 Y0 F100']),
+                            ('other_g_words_g61', ['G0 X0 Y0 Z0', 'G61 G1 X10 Y0 F100']),
+                            ('program_end_m30', ['G0 X0 Y0 Z0', 'M30', 'G1 X10 Y0 F100']),
+                            ('program_end_dollar', ['G0 X0 Y0 Z0', '$H', 'G1 X10 Y0 F100']),
+                            ('axis_word_of_unknown_block', ['G1 X0 Y0 Z0 F100', 'G92 X0 Y0', 'G1 X10 Y0']),
+                            ('axis_word_of_unknown_block_twice',
+                             ['G1 X0 Y0 Z0 F100', 'G92 X0 Y0', 'G1 X10 Y0', 'G1 X20 Y0'])):
+            with self.subTest(case=name):
+                self._unchanged(lines)
 
     def test_same_block_g90_kept(self):
         # the G90 in the block of the move is the distance mode of the move
@@ -601,17 +581,6 @@ class TestSplitStateRules(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(len(out), 4 + 2)
 
-    def test_tlo_makes_z_unknown(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'G43.1 Z1', 'G1 X10 Y0 F100'])
-        self._unchanged(['G0 X0 Y0 Z0', 'G49', 'G1 X10 Y0 F100'])
-
-    def test_g53_makes_position_unknown(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'G53 G0 Z0', 'G1 X10 Y0 F100'])
-
-    def test_wcs_change_makes_position_unknown(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'G55', 'G1 X10 Y0 F100'])
-        self._unchanged(['G0 X0 Y0 Z0', 'G59.1', 'G1 X10 Y0 F100'])
-
     def test_units_change_makes_position_unknown(self):
         self._unchanged(['G21', 'G0 X0 Y0 Z0', 'G20', 'G1 X10 Y0 F100'])
         # the same units again keep the position
@@ -625,9 +594,6 @@ class TestSplitStateRules(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(len(out), 4 + 2)
 
-    def test_unknown_g_makes_position_unknown(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'G12 I5', 'G1 X10 Y0 F100'])
-
     def test_modal_g1_without_word_split(self):
         lines = ['G1 X0 Y0 Z0 F100', 'X50']
         out, count = split_long_moves(lines, 10)
@@ -635,23 +601,6 @@ class TestSplitStateRules(unittest.TestCase):
         self.assertEqual(out[0], lines[0])
         self.assertEqual(len(out), 1 + 5)
         self.assertEqual(out[-1], 'G1 X50.0000 Y0.0000 Z0.0000')
-
-    def test_inherited_g91_not_split(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'G91', 'G1 X10 F100'])
-
-    def test_other_g_words_in_block_not_split(self):
-        # only G1, G17, G90 and G94 are allowed in the block of a split move
-        self._unchanged(['G0 X0 Y0 Z0', 'G18 G1 X10 Y0 F100'])
-        self._unchanged(['G0 X0 Y0 Z0', 'G61 G1 X10 Y0 F100'])
-
-    def test_program_end_and_dollar_lines(self):
-        self._unchanged(['G0 X0 Y0 Z0', 'M30', 'G1 X10 Y0 F100'])
-        self._unchanged(['G0 X0 Y0 Z0', '$H', 'G1 X10 Y0 F100'])
-
-    def test_axis_word_of_unknown_block_not_known(self):
-        # G92 names X and Y: they are not known after it, even if G1 is the modal mode
-        self._unchanged(['G1 X0 Y0 Z0 F100', 'G92 X0 Y0', 'G1 X10 Y0'])
-        self._unchanged(['G1 X0 Y0 Z0 F100', 'G92 X0 Y0', 'G1 X10 Y0', 'G1 X20 Y0'])
 
 
 # ---- merged from test_grbl_stream.py ----
@@ -1236,25 +1185,30 @@ class TestStream(unittest.TestCase):
         self.assertEqual(res['in_flight'], 0)
         self.assertEqual([d.decode().strip() for d in port.written], lines)
 
-    def test_buffer_never_overflows_and_is_used(self):
-        lines = ['G1 X%d.123456 Y%d.654321 F1000' % (i, i) for i in range(100)]
-        port = FakeStreamPort()
-        run(port, lines)
-        self.assertLessEqual(port.max_used, 127)
-        self.assertGreater(port.max_used, 60)
+    def test_buffer_is_used_and_fills_to_the_last_byte(self):
+        with self.subTest(case='never_overflows_and_is_used'):
+            lines = ['G1 X%d.123456 Y%d.654321 F1000' % (i, i) for i in range(100)]
+            port = FakeStreamPort()
+            run(port, lines)
+            self.assertLessEqual(port.max_used, 127)
+            self.assertGreater(port.max_used, 60)
+        with self.subTest(case='fills_to_the_last_byte'):
+            # 2 lines of 10 bytes fit in 20 bytes: the fill condition is 'used + len > rx_size'
+            port = FakeStreamPort(rx_size=20)
+            res = run(port, ['G1 X1 Y12'] * 6, rx_size=20)
+            self.assertEqual(res['status'], 'finished')
+            self.assertEqual(port.max_used, 20)
 
-    def test_buffer_fills_to_the_last_byte(self):
-        # 2 lines of 10 bytes fit in 20 bytes: the fill condition is 'used + len > rx_size'
-        port = FakeStreamPort(rx_size=20)
-        res = run(port, ['G1 X1 Y12'] * 6, rx_size=20)
-        self.assertEqual(res['status'], 'finished')
-        self.assertEqual(port.max_used, 20)
-
-    def test_error_stops(self):
-        port = FakeStreamPort(errors={5: 'error:20', 8: 'error:33'})
-        res = run(port, ['G1 X%d' % i for i in range(20)])
-        self.assertEqual(res['status'], 'error')
-        self.assertEqual(res['errors'], [(5, 'error:20')])
+    def test_error_and_alarm_stop(self):
+        with self.subTest(case='error_stops'):
+            port = FakeStreamPort(errors={5: 'error:20', 8: 'error:33'})
+            res = run(port, ['G1 X%d' % i for i in range(20)])
+            self.assertEqual(res['status'], 'error')
+            self.assertEqual(res['errors'], [(5, 'error:20')])
+        with self.subTest(case='alarm_stops'):
+            port = FakeStreamPort(alarm_at=3)
+            res = run(port, ['G1 X%d' % i for i in range(10)])
+            self.assertEqual(res['status'], 'alarm')
 
     def test_check_mode_counts_errors(self):
         port = FakeStreamPort(errors={2: 'error:20', 7: 'error:33'})
@@ -1262,97 +1216,91 @@ class TestStream(unittest.TestCase):
         self.assertEqual(res['status'], 'finished')
         self.assertEqual([e[0] for e in res['errors']], [2, 7])
 
-    def test_alarm_stops(self):
-        port = FakeStreamPort(alarm_at=3)
-        res = run(port, ['G1 X%d' % i for i in range(10)])
-        self.assertEqual(res['status'], 'alarm')
+    def test_stop_request_and_stale_at_the_first_write(self):
+        with self.subTest(case='stop_request'):
+            port = FakeStreamPort()
+            calls = []
 
-    def test_stop_request(self):
-        port = FakeStreamPort()
-        calls = []
+            def write(data):
+                calls.append(data)
+                if len(calls) > 3:
+                    return 'cancelled'
+                return port.write(data)
 
-        def write(data):
-            calls.append(data)
-            if len(calls) > 3:
-                return 'cancelled'
-            return port.write(data)
+            res = stream_lines(['G1 X%d' % i for i in range(500)], write, port.readline)
+            self.assertEqual(res['status'], 'cancelled')
+            # nothing is written after the status 'cancelled'
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(port.written), 3)
+        with self.subTest(case='stale_at_the_first_write'):
+            calls = []
 
-        res = stream_lines(['G1 X%d' % i for i in range(500)], write, port.readline)
-        self.assertEqual(res['status'], 'cancelled')
-        # nothing is written after the status 'cancelled'
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(len(port.written), 3)
+            def write(data):
+                calls.append(data)
+                return 'stale'
 
-    def test_stale_at_the_first_write(self):
-        calls = []
+            def readline():
+                raise AssertionError("nothing was written, so nothing is read")
 
-        def write(data):
-            calls.append(data)
-            return 'stale'
+            res = stream_lines(['G1 X1', 'G1 X2'], write, readline, poll_status=True)
+            self.assertEqual(res['status'], 'stale')
+            self.assertEqual(res['done'], 0)
+            self.assertEqual(res['in_flight'], 0)
+            self.assertEqual(len(calls), 1)
 
-        def readline():
-            raise AssertionError("nothing was written, so nothing is read")
+    def test_port_errors_are_reported(self):
+        with self.subTest(case='after_writes'):
+            port = FakeStreamPort()
+            calls = []
 
-        res = stream_lines(['G1 X1', 'G1 X2'], write, readline, poll_status=True)
-        self.assertEqual(res['status'], 'stale')
-        self.assertEqual(res['done'], 0)
-        self.assertEqual(res['in_flight'], 0)
-        self.assertEqual(len(calls), 1)
+            def write(data):
+                calls.append(data)
+                if len(calls) == 4:
+                    return 'port_error'
+                return port.write(data)
 
-    def test_port_error_after_writes(self):
-        port = FakeStreamPort()
-        calls = []
+            res = stream_lines(['G1 X%d' % i for i in range(20)], write, port.readline)
+            self.assertEqual(res['status'], 'port_error')
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(res['in_flight'], 3)
+        with self.subTest(case='on_poll_write'):
+            port = FakeStreamPort()
 
-        def write(data):
-            calls.append(data)
-            if len(calls) == 4:
-                return 'port_error'
-            return port.write(data)
+            def write(data):
+                return 'port_error' if data == b'?' else port.write(data)
 
-        res = stream_lines(['G1 X%d' % i for i in range(20)], write, port.readline)
-        self.assertEqual(res['status'], 'port_error')
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(res['in_flight'], 3)
+            res = stream_lines(['G1 X1'], write, port.readline, poll_status=True)
+            self.assertEqual(res['status'], 'port_error')
+        with self.subTest(case='readline_exception'):
+            port = FakeStreamPort()
 
-    def test_port_error_on_poll_write(self):
-        port = FakeStreamPort()
+            def readline():
+                raise serial.SerialException("device lost")
 
-        def write(data):
-            return 'port_error' if data == b'?' else port.write(data)
+            self.assertEqual(stream_lines(['G1 X1'], port.write, readline)['status'], 'port_error')
 
-        res = stream_lines(['G1 X1'], write, port.readline, poll_status=True)
-        self.assertEqual(res['status'], 'port_error')
+            def readline_os():
+                raise OSError("device lost")
 
-    def test_readline_exception_is_port_error(self):
-        port = FakeStreamPort()
+            self.assertEqual(stream_lines(['G1 X1'], port.write, readline_os)['status'], 'port_error')
 
-        def readline():
-            raise serial.SerialException("device lost")
-
-        self.assertEqual(stream_lines(['G1 X1'], port.write, readline)['status'], 'port_error')
-
-        def readline_os():
-            raise OSError("device lost")
-
-        self.assertEqual(stream_lines(['G1 X1'], port.write, readline_os)['status'], 'port_error')
-
-    def test_progress_and_status(self):
-        progress, status = [], []
-        port = FakeStreamPort()
-        run(port, ['G1 X1', 'G1 X2'], on_progress=lambda d, t: progress.append((d, t)),
-            poll_status=True, poll_interval=0.0, on_status=status.append)
-        self.assertEqual(progress[-1], (2, 2))
-        self.assertTrue(status)
-        self.assertGreaterEqual(port.polls, 1)
-
-    def test_on_line_has_job_lines_and_replies_only(self):
-        seen = []
-        port = FakeStreamPort()
-        run(port, ['G1 X1', 'G1 X2'], on_line=seen.append, poll_status=True, poll_interval=0.0)
-        self.assertEqual(seen.count('G1 X1'), 1)
-        self.assertEqual(seen.count('G1 X2'), 1)
-        self.assertEqual(seen.count('ok'), 2)
-        self.assertEqual(len(seen), 4)
+    def test_progress_status_and_on_line(self):
+        with self.subTest(case='progress_and_status'):
+            progress, status = [], []
+            port = FakeStreamPort()
+            run(port, ['G1 X1', 'G1 X2'], on_progress=lambda d, t: progress.append((d, t)),
+                poll_status=True, poll_interval=0.0, on_status=status.append)
+            self.assertEqual(progress[-1], (2, 2))
+            self.assertTrue(status)
+            self.assertGreaterEqual(port.polls, 1)
+        with self.subTest(case='on_line_has_job_lines_and_replies_only'):
+            seen = []
+            port = FakeStreamPort()
+            run(port, ['G1 X1', 'G1 X2'], on_line=seen.append, poll_status=True, poll_interval=0.0)
+            self.assertEqual(seen.count('G1 X1'), 1)
+            self.assertEqual(seen.count('G1 X2'), 1)
+            self.assertEqual(seen.count('ok'), 2)
+            self.assertEqual(len(seen), 4)
 
     def test_long_line_rejected(self):
         lines = ['G1 X%d' % i for i in range(10)]
@@ -1364,11 +1312,6 @@ class TestStream(unittest.TestCase):
         # the check is before the first write
         self.assertEqual(port.written, [])
         self.assertEqual(port.polls, 0)
-
-    def test_line_limit_counts_the_line_end(self):
-        port = FakeStreamPort()
-        self.assertEqual(run(port, ['G' * 79])['status'], 'finished')
-        self.assertEqual(run(FakeStreamPort(), ['G' * 80])['status'], 'line_too_long')
 
     def test_validate_stream_lines(self):
         self.assertIsNone(validate_stream_lines(['G1 X1', 'G' * 79]))
@@ -1391,98 +1334,96 @@ class TestStream(unittest.TestCase):
         self.assertEqual(dwell_seconds('M3 S1000'), 0.0)
         self.assertEqual(dwell_seconds('(G4 P60)'), 0.0)
 
-    def test_timeout(self):
-        clock = FakeClock()
-        port = TimedPort(clock)
-        res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0)
-        self.assertEqual(res['status'], 'timeout')
-        self.assertEqual(res['in_flight'], 1)
-        self.assertGreater(clock.now, 30.0)
-        self.assertLessEqual(clock.now, 32.0)
-
-    def test_status_does_not_refresh_stall(self):
-        # an Idle report is not progress
-        for report in (lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>',):
+    def test_dwell_when_polled(self):
+        with self.subTest(case='long_dwell_polled'):
             clock = FakeClock()
-            port = TimedPort(clock, report=report)
-            res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
+            port = TimedPort(clock, ack_at=70.0, report=lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>')
+            res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=True)
+            self.assertEqual(res['status'], 'finished')
+        with self.subTest(case='dwell_extension_is_set_once_when_polled'):
+            clock = FakeClock()
+            port = TimedPort(clock, report=lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>')
+            res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=True)
             self.assertEqual(res['status'], 'timeout')
-            self.assertLessEqual(clock.now, 33.0)
+            self.assertGreater(clock.now, 90.0)
+            self.assertLessEqual(clock.now, 93.0)
 
-    def test_moving_run_refreshes_stall(self):
-        clock = FakeClock()
-        port = TimedPort(clock, ack_at=100.0, report=lambda now: '<Run|MPos:%.3f,0.000,0.000|FS:500,0>' % now)
-        res = run(port, ['G1 X500'], clock=clock, stall_timeout=30.0, poll_status=True)
-        self.assertEqual(res['status'], 'finished')
-
-
-    def test_hold_refreshes_stall(self):
-        for state in ('Hold:0', 'Door:1', 'Jog', 'Home'):
+    def test_dwell_when_not_polled(self):
+        with self.subTest(case='long_dwell_not_polled'):
             clock = FakeClock()
-            port = TimedPort(clock, ack_at=100.0, report=lambda now, s=state: '<%s|MPos:0.000,0.000,0.000>' % s)
-            res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
-            self.assertEqual(res['status'], 'finished', state)
+            port = TimedPort(clock, ack_at=70.0)
+            res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
+            self.assertEqual(res['status'], 'finished')
+            self.assertEqual(port.polls, 0)
+            clock = FakeClock()
+            port = TimedPort(clock, ack_at=100.0)
+            res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
+            self.assertEqual(res['status'], 'timeout')
+            self.assertGreater(clock.now, 90.0)
+            self.assertLessEqual(clock.now, 92.0)
+        with self.subTest(case='dwell_starts_when_the_g4_is_the_oldest_line'):
+            # not polled: line 0 is acknowledged at 20 s, then the G4 gets its 60 s from that time
+            clock = FakeClock()
 
-    def test_long_dwell_polled(self):
-        clock = FakeClock()
-        port = TimedPort(clock, ack_at=70.0, report=lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>')
-        res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=True)
-        self.assertEqual(res['status'], 'finished')
+            class Port(TimedPort):
+                def readline(self):
+                    self.clock.now += self.step
+                    assert self.clock.now <= self.limit, "the streamer did not time out"
+                    if self.pending and self.clock.now in (20.0, 100.0):
+                        self.pending.pop(0)
+                        return b'ok\r\n'
+                    return b''
 
-    def test_dwell_extension_is_set_once_when_polled(self):
-        clock = FakeClock()
-        port = TimedPort(clock, report=lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>')
-        res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=True)
-        self.assertEqual(res['status'], 'timeout')
-        self.assertGreater(clock.now, 90.0)
-        self.assertLessEqual(clock.now, 93.0)
-
-    def test_long_dwell_not_polled(self):
-        clock = FakeClock()
-        port = TimedPort(clock, ack_at=70.0)
-        res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
-        self.assertEqual(res['status'], 'finished')
-        self.assertEqual(port.polls, 0)
-        clock = FakeClock()
-        port = TimedPort(clock, ack_at=100.0)
-        res = run(port, ['G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
-        self.assertEqual(res['status'], 'timeout')
-        self.assertGreater(clock.now, 90.0)
-        self.assertLessEqual(clock.now, 92.0)
-
-    def test_dwell_starts_when_the_g4_is_the_oldest_line(self):
-        # not polled: line 0 is acknowledged at 20 s, then the G4 gets its 60 s from that time
-        clock = FakeClock()
-
-        class Port(TimedPort):
-            def readline(self):
-                self.clock.now += self.step
-                assert self.clock.now <= self.limit, "the streamer did not time out"
-                if self.pending and self.clock.now in (20.0, 100.0):
-                    self.pending.pop(0)
-                    return b'ok\r\n'
-                return b''
-
-        res = run(Port(clock), ['G1 X1', 'G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
-        self.assertEqual(res['status'], 'finished')
+            res = run(Port(clock), ['G1 X1', 'G4 P60'], clock=clock, stall_timeout=30.0, poll_status=False)
+            self.assertEqual(res['status'], 'finished')
 
 
 class TestStallDetection(unittest.TestCase):
-    def test_run_without_motion_is_not_a_stall(self):
-        # a status report with the state Run means the controller is alive, also if the position is the same
-        clock = FakeClock()
-        port = TimedPort(clock, ack_at=60.0, report=lambda now: '<Run|MPos:5.000,0.000,0.000|FS:500,0>')
-        res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
-        self.assertEqual(res['status'], 'finished')
-        self.assertGreaterEqual(clock.now, 60.0)
+    def test_stall_times_out(self):
+        with self.subTest(case='timeout_waits_for_stall_timeout'):
+            clock = FakeClock()
+            port = TimedPort(clock)
+            res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0)
+            self.assertEqual(res['status'], 'timeout')
+            self.assertEqual(res['in_flight'], 1)
+            self.assertGreater(clock.now, 30.0)
+            self.assertLessEqual(clock.now, 32.0)
+        with self.subTest(case='idle_status_does_not_refresh_stall'):
+            # an Idle report is not progress
+            for report in (lambda now: '<Idle|MPos:0.000,0.000,0.000|FS:0,0>',):
+                clock = FakeClock()
+                port = TimedPort(clock, report=report)
+                res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
+                self.assertEqual(res['status'], 'timeout')
+                self.assertLessEqual(clock.now, 33.0)
+        with self.subTest(case='silent_port_times_out_early'):
+            # a silent port: no line of any kind for reply_timeout s gives a timeout, long before stall_timeout
+            clock = FakeClock()
+            port = TimedPort(clock)
+            res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
+            self.assertEqual(res['status'], 'timeout')
+            self.assertGreater(clock.now, 5.0)
+            self.assertLessEqual(clock.now, 7.0)
 
-        # a silent port: no line of any kind for reply_timeout s gives a timeout, long before stall_timeout
-        clock = FakeClock()
-        port = TimedPort(clock)
-        res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
-        self.assertEqual(res['status'], 'timeout')
-        self.assertGreater(clock.now, 5.0)
-        self.assertLessEqual(clock.now, 7.0)
+    def test_stream_activity_keeps_it_alive(self):
+        with self.subTest(case='run_without_motion_is_not_a_stall'):
+            # a status report with the state Run means the controller is alive, also if the position is the same
+            clock = FakeClock()
+            port = TimedPort(clock, ack_at=60.0, report=lambda now: '<Run|MPos:5.000,0.000,0.000|FS:500,0>')
+            res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
+            self.assertEqual(res['status'], 'finished')
+            self.assertGreaterEqual(clock.now, 60.0)
+        with self.subTest(case='moving_run_refreshes_stall'):
+            clock = FakeClock()
+            port = TimedPort(clock, ack_at=100.0, report=lambda now: '<Run|MPos:%.3f,0.000,0.000|FS:500,0>' % now)
+            res = run(port, ['G1 X500'], clock=clock, stall_timeout=30.0, poll_status=True)
+            self.assertEqual(res['status'], 'finished')
+        with self.subTest(case='hold_refreshes_stall'):
+            for state in ('Hold:0', 'Door:1', 'Jog', 'Home'):
+                clock = FakeClock()
+                port = TimedPort(clock, ack_at=100.0, report=lambda now, s=state: '<%s|MPos:0.000,0.000,0.000>' % s)
+                res = run(port, ['G1 X1'], clock=clock, stall_timeout=30.0, poll_status=True)
+                self.assertEqual(res['status'], 'finished', state)
 
 
 if __name__ == '__main__':

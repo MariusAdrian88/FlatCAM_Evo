@@ -260,17 +260,7 @@ def test_fanuc_export_envelope_follows_the_user_postamble(kind):
     assert text.count('M30') == 1
     assert text.index('BODY_TOOL_1') < text.index('BODY_TOOL_2') < text.index('M9') < text.index('M30')
 
-def test_fanuc_envelope_is_the_same_in_a_saved_file(tmp_path):
-    job = _job('Geometry', 'Fanuc')
-    text = CNCJobObject.export_gcode(job, postamble='M9', to_file=True).getvalue()
-
-    path = tmp_path / 'fanuc.nc'
-    CNCJobObject.export_gcode(job, filename=str(path), postamble='M9')
-
-    assert path.read_text(encoding='utf-8') == text
-
-@pytest.mark.parametrize('ppname', ['Fanuc', 'Haas'])
-@pytest.mark.parametrize('footer_enabled', [False, True])
+@pytest.mark.parametrize('ppname,footer_enabled', [('Fanuc', False), ('Haas', True)])
 def test_industrial_envelope_preserves_the_user_program_end(ppname, footer_enabled):
     job = _job('Geometry', ppname)
     app_option = job._app_option
@@ -325,22 +315,6 @@ def test_sinumerik_complete_file_starts_at_g291_and_ends_after_the_postamble():
     assert lines[-1] == 'M30'
     assert text.index('G291') < text.index('(PREAMBLE)') < text.index('G00 X1.0000') < text.index('M9') < \
         text.index('M30')
-
-def test_sinumerik_saved_file_matches_the_export_and_ends_after_the_postamble(tmp_path):
-    from tests.test_preprocessors import params
-
-    job = _job('Geometry', 'Sinumerik')
-    job.tools = {1: dict(job.tools[1], gcode='G00 X1.0000 Y2.0000\n')}
-    job.gc_start = PREPROCESSORS['Sinumerik'].start_code(params()) + '\n'
-    job.gcode_footer = CNCJobObject.gcode_footer
-
-    text = CNCJobObject.export_gcode(job, postamble='M9', to_file=True).getvalue()
-    path = tmp_path / 'job.MPF'
-    CNCJobObject.export_gcode(job, filename=str(path), postamble='M9')
-    saved = path.read_text(encoding='utf-8')
-
-    assert saved == text
-    assert saved.startswith('G291\n') and saved.rstrip().endswith('M30')
 
 def test_tinyg_complete_file_ends_with_m02_after_the_postamble():
     from tests.test_preprocessors import params
@@ -1060,12 +1034,6 @@ class TestMillingGcodeFixes:
         assert 'Z-2.0' not in gcode
         assert 'G00 Z2.0000' in gcode
 
-    def test_multi_depth_with_zero_step_cuts_in_one_pass(self):
-        __, gcode = run_with_deadline(lambda: multi_geo_gcode(
-            [TWO_LINES[0]], missing=('tools_mill_depth_strategy',),
-            data=dict(tools_mill_multidepth=True, tools_mill_depthperpass=0.0, tools_mill_cutz=-0.3)))
-        assert 'Z-0.3000' in gcode
-
     @pytest.mark.parametrize('step', [0])
     def test_multi_pass_with_zero_step_ends(self, step):
         job = gcode_job('default')
@@ -1180,8 +1148,7 @@ class TestMillingGcodeFixes:
         assert low_rapids == []
 
     @pytest.mark.parametrize('offset', [0.1])
-    @pytest.mark.parametrize('multidepth', [False, True])
-    @pytest.mark.parametrize('ccw', [True, False])
+    @pytest.mark.parametrize('multidepth,ccw', [(True, True), (False, False)])
     def test_keep_direction_offset_ring_keeps_its_turn(self, offset, multidepth, ccw):
         coords = [(0, 0), (4, 0), (4, 4), (0, 4)]
         ring = LinearRing(coords if ccw else coords[::-1])

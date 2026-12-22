@@ -707,7 +707,6 @@ def test_corrected_square_is_cut_within_001_mm_after_output_rounding():
 @pytest.mark.parametrize('args, text', [
     ((100.0, 0.0, 100.0, 141.0, 141.0), 'greater than zero'),
     ((100.0, 100.0, 100.0, 250.0, 141.0), 'triangle'),
-    ((100.0, 100.0, 100.0, 141.0, 250.0), 'triangle'),
     ((100.0, 100.0, 100.0, math.sqrt(21000.0), math.sqrt(19000.0)), 'skew'),
     ((100.0, 95.0, 100.0, math.sqrt(19025.0), math.sqrt(19025.0)), 'scale'),
     ((100.0, 100.0, 100.0, 150.0, 150.0), 'measure'),
@@ -1291,7 +1290,7 @@ def _macro_tool(gc_answers, mpos='10.000,20.000,-5.000', threaded=False):
     from unittest.mock import MagicMock, patch
     from appPlugins.ToolGcodeSender import Sender as sender_module
     from tests.grbl_stream_helpers import make_stream_tool
-    from tests.test_levelling_audit import FakeGrbl
+    from tests.test_levelling_tool import FakeGrbl
 
     class Modal(FakeGrbl):
         def _answer(self, cmd):

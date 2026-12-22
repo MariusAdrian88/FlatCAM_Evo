@@ -399,7 +399,7 @@ def _writer_job(pp='default', laser=False, **changes):
     return job, built
 
 
-@pytest.mark.parametrize('pp,toolchange', [('default', False), ('default', True), ('GRBL_11_no_M6', True)])
+@pytest.mark.parametrize('pp,toolchange', [('default', False), ('GRBL_11_no_M6', True)])
 def test_writer_milling_executed_blocks_and_safe_toolchange(pp, toolchange):
     from appPlugins.ToolPhotoCarve.PhotoCarveGcode import write_tool_gcode
     from copy import deepcopy

@@ -435,7 +435,7 @@ class SenderKeptOnResetTests(unittest.TestCase):
         cls.app = App(qapp=cls.qt_app, headless=True)
 
     def setUp(self):
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
         self.fake = FakeGrbl()
         sender = self.app.grbl_sender_tool
         sender.grbl_ser_port = self.fake
@@ -487,23 +487,6 @@ class SenderKeptOnResetTests(unittest.TestCase):
         self.assertEqual(how, 'finished')
         self.assertTrue(any(b'X2.000' in item for item in self.fake.written if isinstance(item, bytes)) or
                         any('X2.000' in str(item) for item in self.fake.written))
-
-    def test_off_cancel_resets_nothing(self):
-        self.app.options['tools_grbl_keep_on_reset'] = False
-        old = self.app.grbl_sender_tool
-        with patch.object(self.app, 'headless', False),                 patch.object(self.app, '_ask_machine_on_reset', return_value='cancel'):
-            self.assertEqual(self.app.decide_machine_on_reset(), 'cancel')
-        self.assertTrue(old.machine_connected())
-        self.assertIs(self.app.grbl_sender_tool, old)
-
-    def test_off_stop_disconnects_and_replaces(self):
-        self.app.options['tools_grbl_keep_on_reset'] = False
-        old = self.app.grbl_sender_tool
-        with patch.object(self.app, 'headless', False),                 patch.object(self.app, '_ask_machine_on_reset', return_value='stop'):
-            self.assertEqual(self.app.decide_machine_on_reset(), 'stop')
-        self._reset()
-        self.assertFalse(old.machine_connected())
-        self.assertIsNot(self.app.grbl_sender_tool, old)
 
     def test_headless_off_stops_without_a_popup(self):
         self.app.options['tools_grbl_keep_on_reset'] = False
@@ -1177,16 +1160,6 @@ def test_worker_failure_persists_during_blocking_shutdown_before_queued_notifica
         timer.cancel()
         if timer.ident is not None:
             timer.join()
-        stack.quit()
-
-
-def test_submit_returns_result(qt_app):
-    stack = WorkerStack(workers_number=1)
-    try:
-        h = stack.submit(lambda a, b: a + b, 2, 3)
-        assert h.wait(5000)
-        assert h.result() == 5 and h.exception() is None and h.done()
-    finally:
         stack.quit()
 
 

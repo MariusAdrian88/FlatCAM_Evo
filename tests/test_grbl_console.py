@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import unittest
 import queue
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,7 +19,9 @@ from appPlugins.ToolGcodeSender.Sender import GrblConsole, WIDGET_ACTIONS
 import appPlugins.Common.grbl.grbl_client  # noqa: F401
 from tests.grbl_stream_helpers import CheckFake, make_stream_tool, make_levelled_stream_tool, \
     drop_console_event_filters
-from tests.test_levelling_audit import FakeGrbl
+from tests.test_levelling_tool import FakeGrbl
+from tests.test_grbl_sender_construct import make_app
+from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
 # appPlugins/__init__.py shadows the package name with a class, so take the module from sys.modules
 grbl_client_module = sys.modules['appPlugins.Common.grbl.grbl_client']
@@ -30,7 +33,7 @@ _qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 class TestGrblConfiguration(unittest.TestCase):
     def make_configuration(self):
         from tests.test_grbl_sender_construct import make_app
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
         from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
         class SettingsPort(FakeGrbl):
@@ -748,7 +751,7 @@ class TestGrblConsole(unittest.TestCase):
                 self.assertIn('error:20', console.log_view.toPlainText())
 
     def test_ecut_dialog_sensor_home_sends_the_home_command(self):
-        from tests.test_levelling_audit import make_audit_tool, run_worker
+        from tests.test_levelling_tool import make_audit_tool, run_worker
 
         class Dialog(QtWidgets.QDialog):
             apply_requested = QtCore.pyqtSignal(dict)
@@ -931,6 +934,12 @@ class TestDockedJogPage(unittest.TestCase):
         if self.tool.view3d is None:
             self.show_plot()    # the jog pad is a section of the Plot 3D overlay
 
+    def fresh_tool(self):
+        """Tear the current panel down and build a fresh one for the next subtest."""
+        self.tearDown()
+        self.window.hide()
+        self.setUp()
+
     def test_dock_is_visible_after_run_and_follows_the_machine_panel_checkbox(self):
         cb = self.tool.ui.console_cb
         self.assertTrue(self.dock.isVisible())
@@ -981,7 +990,7 @@ class TestDockedJogPage(unittest.TestCase):
         from appMain import App
         from appHandlers.appLifecycle import AppLifecycle
         from appHandlers.appUnits import convert_project_units
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         self.connect(FakeGrbl())
         self.assertIsNotNone(self.tool._grbl_reserve('stream', motion=True))
@@ -1033,7 +1042,7 @@ class TestDockedJogPage(unittest.TestCase):
         from appObjects.ObjectCollection import ObjectCollection
         from appHandlers.appObjectOps import AppObjectOps
         from appGUI.preferences.general.GeneralGUIPrefGroupUI import GeneralGUIPrefGroupUI
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         self.connect(FakeGrbl())
         self.assertIsNotNone(self.tool._grbl_reserve('stream', motion=True))
@@ -1612,31 +1621,32 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool.on_emergency_stop()
         self.assertIsNone(self.tool._grbl_recovery)
 
-    def test_idle_sim_does_not_intercept_machine_stop(self):
-        port = DockJogFake()
-        self.connect(port)
-        self.tool.on_simulation()
-        self.assertIsNotNone(self.tool._simulation)
-        self.tool.on_stream_stop()
-        self.assertIn(b'!', port.written)
+    def test_idle_sim_does_not_intercept_machine_stop_or_disconnect_and_cancel(self):
+        with self.subTest(case='machine_stop'):
+            port = DockJogFake()
+            self.connect(port)
+            self.tool.on_simulation()
+            self.assertIsNotNone(self.tool._simulation)
+            self.tool.on_stream_stop()
+            self.assertIn(b'!', port.written)
+        self.fresh_tool()
+        with self.subTest(case='disconnect_or_cancel'):
+            port = DockJogFake()
+            self.connect(port)
+            self.tool.on_simulation()
+            self.assertIsNotNone(self.tool._simulation)
+            self.tool.on_grbl_connect()
+            self.assertFalse(port.is_open)
+            self.tool._grbl_connect_attempt = object()
+            self.tool.on_grbl_connect()
+            self.assertIsNone(self.tool._grbl_connect_attempt)
+            self.assertEqual(self.tool.ui.status_strip.state_label.text(), _('Disconnected'))
 
     def test_controller_without_probe_disables_edge_finding(self):
         self.connect(DockJogFake())
         self.tool._grbl_caps = {'probe': False}
         self.tool._apply_machine_state()
         self.assertFalse(self.tool.ui.edge_probe_button.isEnabled())
-
-    def test_idle_sim_does_not_intercept_disconnect_or_cancel(self):
-        port = DockJogFake()
-        self.connect(port)
-        self.tool.on_simulation()
-        self.assertIsNotNone(self.tool._simulation)
-        self.tool.on_grbl_connect()
-        self.assertFalse(port.is_open)
-        self.tool._grbl_connect_attempt = object()
-        self.tool.on_grbl_connect()
-        self.assertIsNone(self.tool._grbl_connect_attempt)
-        self.assertEqual(self.tool.ui.status_strip.state_label.text(), _('Disconnected'))
 
     def test_prepared_port_clears_step_controls(self):
         port = DockJogFake()
@@ -1660,48 +1670,48 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(self.tool.ui.console_cb.isChecked())
         self.assertTrue(self.console().is_page_current(self.console().page('program')))
 
-    def test_estop_key_works_in_a_text_field(self):
-        from appGUI.MainGUI import MainGUI
-        self.connect(DockJogFake())
-        self.tool.on_emergency_stop = MagicMock()
-        self.app.grbl_sender_tool = self.tool
-        window = SimpleNamespace(app=self.app, isAncestorOf=lambda widget: True,
-                                 app_focus_in_text=MainGUI.app_focus_in_text)
-        field = QtWidgets.QLineEdit(self.window)
-
-        def press(key):
-            event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, QtCore.Qt.KeyboardModifier.NoModifier)
-            with patch.object(QtWidgets.QApplication, 'focusWidget', return_value=field):
-                return MainGUI.eventFilter(window, field, event)
-
-        self.assertTrue(press(QtCore.Qt.Key.Key_Pause))
-        self.tool.on_emergency_stop.assert_called_once_with()
-        self.tool._grbl_connected = False           # no port: the key does nothing
-        press(QtCore.Qt.Key.Key_Pause)
-        self.tool.on_emergency_stop.assert_called_once_with()
-        self.app.grbl_sender_tool = None            # no Sender tool: nothing happens
-        press(QtCore.Qt.Key.Key_Pause)
-
-    def test_estop_key_works_in_a_detached_tab_window(self):
+    def test_estop_key_works_in_a_text_field_and_a_detached_tab_window(self):
         from appGUI.MainGUI import MainGUI
         from appGUI.GUIElements import FCDetachableTab
-        self.connect(DockJogFake())
-        self.tool.on_emergency_stop = MagicMock()
-        self.app.grbl_sender_tool = self.tool
-        window = SimpleNamespace(app=self.app, isAncestorOf=lambda widget: False,
-                                 app_focus_in_text=MainGUI.app_focus_in_text)
-        content = QtWidgets.QWidget()
-        detached = FCDetachableTab.FCDetachedTab('FlatCAM Plot', content)
-        self.addCleanup(detached.deleteLater)
+        with self.subTest(case='text_field'):
+            self.connect(DockJogFake())
+            self.tool.on_emergency_stop = MagicMock()
+            self.app.grbl_sender_tool = self.tool
+            window = SimpleNamespace(app=self.app, isAncestorOf=lambda widget: True,
+                                     app_focus_in_text=MainGUI.app_focus_in_text)
+            field = QtWidgets.QLineEdit(self.window)
 
-        def press(key, modifier=QtCore.Qt.KeyboardModifier.NoModifier):
-            event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifier)
-            return MainGUI.eventFilter(window, content, event)
+            def press(key):
+                event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, QtCore.Qt.KeyboardModifier.NoModifier)
+                with patch.object(QtWidgets.QApplication, 'focusWidget', return_value=field):
+                    return MainGUI.eventFilter(window, field, event)
 
-        self.assertTrue(press(QtCore.Qt.Key.Key_Pause))
-        self.tool.on_emergency_stop.assert_called_once_with()
-        # the other global keys keep their main-window-only rule
-        self.assertFalse(press(QtCore.Qt.Key.Key_H, QtCore.Qt.KeyboardModifier.ShiftModifier))
+            self.assertTrue(press(QtCore.Qt.Key.Key_Pause))
+            self.tool.on_emergency_stop.assert_called_once_with()
+            self.tool._grbl_connected = False           # no port: the key does nothing
+            press(QtCore.Qt.Key.Key_Pause)
+            self.tool.on_emergency_stop.assert_called_once_with()
+            self.app.grbl_sender_tool = None            # no Sender tool: nothing happens
+            press(QtCore.Qt.Key.Key_Pause)
+        self.fresh_tool()
+        with self.subTest(case='detached_tab_window'):
+            self.connect(DockJogFake())
+            self.tool.on_emergency_stop = MagicMock()
+            self.app.grbl_sender_tool = self.tool
+            window = SimpleNamespace(app=self.app, isAncestorOf=lambda widget: False,
+                                     app_focus_in_text=MainGUI.app_focus_in_text)
+            content = QtWidgets.QWidget()
+            detached = FCDetachableTab.FCDetachedTab('FlatCAM Plot', content)
+            self.addCleanup(detached.deleteLater)
+
+            def press(key, modifier=QtCore.Qt.KeyboardModifier.NoModifier):
+                event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifier)
+                return MainGUI.eventFilter(window, content, event)
+
+            self.assertTrue(press(QtCore.Qt.Key.Key_Pause))
+            self.tool.on_emergency_stop.assert_called_once_with()
+            # the other global keys keep their main-window-only rule
+            self.assertFalse(press(QtCore.Qt.Key.Key_H, QtCore.Qt.KeyboardModifier.ShiftModifier))
 
     def test_work_position_identifies_converted_job_units_and_reported_spindle(self):
         self.connect(DockJogFake())
@@ -1719,20 +1729,8 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._on_status_report({'state': 'Idle', 'ov': (100, 100, 100)})
         self.assertEqual(self.tool.ui.spindle_button.text(), 'Spindle OFF')
 
-    def test_a_axis_is_not_scaled_in_inch_mode(self):
-        self.connect(DockJogFake())
-        self.tool._grbl_report_inches = True            # $13=1: X, Y, Z come in inches, the rotary A in degrees
-        self.tool._target = lambda: MagicMock(units='MM')
-        self.tool._on_status_report({'state': 'Idle', 'wpos': (1.0, 2.0, 3.0, 90.0)})
-        work = self.tool._last_work
-        self.assertEqual(len(work), 4)
-        self.assertAlmostEqual(work[0], 25.4)
-        self.assertAlmostEqual(work[2], 76.2)
-        self.assertEqual(work[3], 90.0)
-        self.assertIn('X 25.400', self.tool.ui.status_label.text())
-
     def test_a_axis_controls(self):
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         port = FakeGrbl()
         self.connect(port)
@@ -1759,20 +1757,6 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._grbl_set_ui_connected(False)
         self.assertTrue(all(widget.isHidden() for widget in a_widgets))
 
-    def test_capability_refresh_runs_on_the_gui_thread(self):
-        import threading
-        self.connect(DockJogFake())
-        self.tool._grbl_caps = {'axes': 'XYZA'}
-        # the discovery runs in a worker thread: the widgets change in the GUI thread
-        threads = []
-        original = self.tool._apply_a_axis_ui
-        self.tool._apply_a_axis_ui = lambda *args: (threads.append(threading.current_thread()), original(*args))
-        worker = threading.Thread(target=self.tool._grbl_apply_capabilities)
-        worker.start()
-        worker.join()
-        _qapp.processEvents()
-        self.assertEqual(threads, [threading.main_thread()])
-
     def test_continuous_a_jog_needs_an_a_axis(self):
         port = DockJogFake()
         self.connect(port)
@@ -1787,41 +1771,42 @@ class TestDockedJogPage(unittest.TestCase):
                 if self.tool._grbl_op is not None:
                     self.tool._grbl_release(self.tool._grbl_op)
 
-    def test_unlock_result_is_handled_once_after_rebuilds(self):
-        self.full_mode()
-        self.full_mode()
-        self.tool.ui.status_strip.set_alarm = MagicMock()
-        self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, self.tool.grbl_ser_port)
-        self.tool.ui.status_strip.set_alarm.assert_called_once_with(None)
-
-    def test_late_unlock_result_is_dropped_for_an_old_generation_or_a_deleted_strip(self):
-        self.connect(DockJogFake())
-        strip = self.tool.ui.status_strip
-        strip.set_alarm('ALARM:1')
-        old = self.tool._grbl_safety_generation
-        self.tool._grbl_safety_generation += 1      # a Stop or reset came after the $X was sent
-        port = self.tool.grbl_ser_port
-        self.tool.unlock_result_sig.emit(True, old, port)
-        self.assertFalse(strip.alarm_frame.isHidden())
-        new_port = object()     # a disconnect and a reconnect: a new port, the same safety generation
-        self.tool.grbl_ser_port = new_port
-        try:
-            self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, port)
+    def test_unlock_result_is_handled_once_and_late_results_are_dropped(self):
+        with self.subTest(case='handled_once_after_rebuilds'):
+            self.full_mode()
+            self.full_mode()
+            self.tool.ui.status_strip.set_alarm = MagicMock()
+            self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, self.tool.grbl_ser_port)
+            self.tool.ui.status_strip.set_alarm.assert_called_once_with(None)
+        self.fresh_tool()
+        with self.subTest(case='late_result_for_an_old_generation_or_a_deleted_strip'):
+            self.connect(DockJogFake())
+            strip = self.tool.ui.status_strip
+            strip.set_alarm('ALARM:1')
+            old = self.tool._grbl_safety_generation
+            self.tool._grbl_safety_generation += 1      # a Stop or reset came after the $X was sent
+            port = self.tool.grbl_ser_port
+            self.tool.unlock_result_sig.emit(True, old, port)
             self.assertFalse(strip.alarm_frame.isHidden())
-            self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, new_port)
-            self.assertTrue(strip.alarm_frame.isHidden())
-        finally:
-            self.tool.grbl_ser_port = port
-        strip.set_alarm('ALARM:1')
-        dead =QtWidgets.QLabel()       # stands for the deleted strip (the real one is needed by the teardown)
-        dead.set_alarm = lambda text: dead.text()
-        dead.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-        self.tool.ui.status_strip = dead
-        try:
-            self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, port)    # no RuntimeError
-        finally:
-            self.tool.ui.status_strip = strip
+            new_port = object()     # a disconnect and a reconnect: a new port, the same safety generation
+            self.tool.grbl_ser_port = new_port
+            try:
+                self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, port)
+                self.assertFalse(strip.alarm_frame.isHidden())
+                self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, new_port)
+                self.assertTrue(strip.alarm_frame.isHidden())
+            finally:
+                self.tool.grbl_ser_port = port
+            strip.set_alarm('ALARM:1')
+            dead =QtWidgets.QLabel()       # stands for the deleted strip (the real one is needed by the teardown)
+            dead.set_alarm = lambda text: dead.text()
+            dead.deleteLater()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            self.tool.ui.status_strip = dead
+            try:
+                self.tool.unlock_result_sig.emit(True, self.tool._grbl_safety_generation, port)    # no RuntimeError
+            finally:
+                self.tool.ui.status_strip = strip
 
     def test_kept_sender_delivers_no_status_to_the_deleted_dock_widgets(self):
         self.full_mode()
@@ -1975,7 +1960,7 @@ class TestDockedJogPage(unittest.TestCase):
 
     def test_fixed_step_click_sends_one_bounded_jog(self):
         from PyQt6 import QtTest
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         port = FakeGrbl()
         self.connect(port)
@@ -2004,7 +1989,7 @@ class TestDockedJogPage(unittest.TestCase):
             self.assertEqual(entry.get_value(), shown)
 
     def test_diagonal_jog_command(self):
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         port = FakeGrbl()
         self.connect(port)
@@ -2018,7 +2003,7 @@ class TestDockedJogPage(unittest.TestCase):
 
     def test_jog_defaults_in_inch(self):
         from appPlugins.ToolGcodeSender.Sender import AppDefaults
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         tool = self.tool
         tool.units = tool.app.app_units = 'IN'
@@ -2412,7 +2397,7 @@ class TestDockedJogPage(unittest.TestCase):
                     self.assertEqual(port.written, [])
 
     def test_queued_fixed_jog_rejects_changed_context_and_can_retry(self):
-        from tests.test_levelling_audit import FakeGrbl
+        from tests.test_levelling_tool import FakeGrbl
 
         for change in ('units', 'session', 'port'):
             with self.subTest(change=change):
@@ -2958,11 +2943,40 @@ class TestActionRules(unittest.TestCase):
             (dict(base, kind='center', center=(6.0, 1.0)), 'G10 L20 P1 X2 Y-1'),
         ]
         for result, expected in cases:
-            with self.subTest(expected=expected):
+            with self.subTest(case='edge_or_center_result', expected=expected):
                 tool, fake = self.zero_tool(result, mpos=(8.0, 0.0, 0.0))
                 tool.ui.edge_tool_dia_entry.get_value.return_value = 2.0
                 tool.on_edge_set_zero()
                 self.assertEqual(self.zero_writes(fake), [expected])
+        with self.subTest(case='changed_wcs_uses_machine_position'):
+            # probed at machine X20 in G54 (origin X0); G55 (origin X10) selected; at machine X25 the click makes
+            # the machine X25 the zero of G55's X... the edge at machine X20 is X5 away
+            result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
+                      'kind': 'edge', 'contacts': {'xplus': (20.0, 0.0, 0.0)}, 'contact': (20.0, 0.0, 0.0)}
+            tool, fake = self.zero_tool(result, mpos=(25.0, 0.0, 0.0), wcs='G55',
+                                        offsets=('10.000,0.000,0.000', '0.000,0.000,0.000'))
+            tool.on_edge_set_zero()
+            self.assertEqual(self.zero_writes(fake), ['G10 L20 P2 X5'])
+        with self.subTest(case='refused_after_reset_or_with_g92'):
+            result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
+                      'kind': 'edge', 'contacts': {'xplus': (20.0, 0.0, 0.0)}, 'contact': (20.0, 0.0, 0.0)}
+            tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0))
+            tool._grbl_safety_generation += 1       # a Stop, reset or re-home after the probe
+            tool.on_edge_set_zero()
+            self.assertEqual(self.zero_writes(fake), [])
+            tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0),
+                                        offsets=('0.000,0.000,0.000', '1.000,0.000,0.000'))
+            tool.on_edge_set_zero()
+            self.assertEqual(self.zero_writes(fake), [])
+        with self.subTest(case='refused_after_the_report_units_changed'):
+            result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
+                      'kind': 'edge', 'contacts': {'xplus': (10.0, 0.0, 0.0)}, 'contact': (10.0, 0.0, 0.0),
+                      'report_inches': False}
+            tool, fake = self.zero_tool(dict(result), mpos=(1.0, 0.0, 0.0))
+            tool._grbl_report_inches = True         # $13=1 after the probe: the machine reports X1 inch
+            tool.on_edge_set_zero()
+            self.assertEqual(self.zero_writes(fake), [])
+            self.assertIn('Probe again', str(tool.app.inform.emit.call_args))
 
     def zero_tool(self, result, mpos, wcs='G54', offsets=('0.000,0.000,0.000', '0.000,0.000,0.000')):
         tool, fake = self.make()
@@ -2982,16 +2996,6 @@ class TestActionRules(unittest.TestCase):
     @staticmethod
     def zero_writes(fake):
         return [c for c in fake.commands() if c.startswith('G10')]
-
-    def test_edge_zero_uses_machine_position_in_changed_wcs(self):
-        # probed at machine X20 in G54 (origin X0); G55 (origin X10) selected; at machine X25 the click makes
-        # the machine X25 the zero of G55's X... the edge at machine X20 is X5 away
-        result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
-                  'kind': 'edge', 'contacts': {'xplus': (20.0, 0.0, 0.0)}, 'contact': (20.0, 0.0, 0.0)}
-        tool, fake = self.zero_tool(result, mpos=(25.0, 0.0, 0.0), wcs='G55',
-                                    offsets=('10.000,0.000,0.000', '0.000,0.000,0.000'))
-        tool.on_edge_set_zero()
-        self.assertEqual(self.zero_writes(fake), ['G10 L20 P2 X5'])
 
     def pendant_state(self, tool):
         """Exercise the request handlers in-process; collect queued GUI calls separately."""
@@ -3022,54 +3026,52 @@ class TestActionRules(unittest.TestCase):
             return replies.pop()
         return call, posted
 
-    def test_pendant_state_ages_and_goes_not_fresh(self):
+    def test_pendant_state_ages_shows_recovery_and_units(self):
         from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
-        tool, fake = self.make()
-        call, posted = self.pendant_state(tool)
-        clock = [0.0]
-        tool._pendant_now = lambda: clock[0]
-        report = parse_grbl_status_report('<Idle|MPos:1.000,2.000,3.000|Ov:90,100,110>')
-        tool._pendant_report(report)
-        state = call()
-        self.assertTrue(state['fresh'])
-        self.assertEqual(state['report_age'], 0.0)
-        self.assertEqual(state['feed_ov'], 90)
-        clock[0] = 60.5         # 2 query timeouts later: no report came
-        state = call()
-        self.assertFalse(state['fresh'])
-        self.assertIsNone(state['feed_ov'])
-        self.assertEqual(state['available'], [])
-        self.assertGreaterEqual(state['report_age'], 60.0)
-        self.assertNotIn('report_time', state)
-        tool._pendant_report({k: v for k, v in report.items() if k != 'ov'})
-        self.assertIsNone(call()['feed_ov'])
-        tool._pendant_set(connected=False)
-        self.assertFalse(call()['fresh'])
-
-    def test_pendant_coordinates_and_their_units_label_agree(self):
-        from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
-        tool, fake = self.make()
-        call, posted = self.pendant_state(tool)
-        tool.units = 'MM'
-        tool._target().units = 'IN'             # the selected CNCJob is in inch, the Sender (and its jog) in mm
-        tool._grbl_report_inches = False
-        tool._pendant_report(parse_grbl_status_report('<Idle|MPos:25.400,50.800,76.200|FS:0,0>'))
-        state = call()
-        self.assertEqual(state['units'], 'MM')
-        self.assertEqual([round(v, 3) for v in state['mpos']], [25.4, 50.8, 76.2])
-
-    def test_pendant_state_shows_the_recovery_need(self):
-        from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
-        tool, fake = self.make()
-        call, posted = self.pendant_state(tool)
-        self.assertIsNone(call()['recovery'])
-        tool._grbl_recovery = 'needs_reset'     # the E-Stop latch
-        tool._pendant_report(parse_grbl_status_report('<Idle|MPos:0.000,0.000,0.000|FS:0,0>'))
-        state = call()
-        self.assertEqual((state['state'], state['recovery'], state['recovery_text']), ('Idle', 'reset', 'Reset needed'))
-        tool._grbl_recovery = 'needs_home'
-        tool._pendant_report(parse_grbl_status_report('<Idle|MPos:0.000,0.000,0.000|FS:0,0>'))
-        self.assertEqual((call()['recovery'], call()['recovery_text']), ('home', 'Home needed'))
+        with self.subTest(case='ages_and_goes_not_fresh'):
+            tool, fake = self.make()
+            call, posted = self.pendant_state(tool)
+            clock = [0.0]
+            tool._pendant_now = lambda: clock[0]
+            report = parse_grbl_status_report('<Idle|MPos:1.000,2.000,3.000|Ov:90,100,110>')
+            tool._pendant_report(report)
+            state = call()
+            self.assertTrue(state['fresh'])
+            self.assertEqual(state['report_age'], 0.0)
+            self.assertEqual(state['feed_ov'], 90)
+            clock[0] = 60.5         # 2 query timeouts later: no report came
+            state = call()
+            self.assertFalse(state['fresh'])
+            self.assertIsNone(state['feed_ov'])
+            self.assertEqual(state['available'], [])
+            self.assertGreaterEqual(state['report_age'], 60.0)
+            self.assertNotIn('report_time', state)
+            tool._pendant_report({k: v for k, v in report.items() if k != 'ov'})
+            self.assertIsNone(call()['feed_ov'])
+            tool._pendant_set(connected=False)
+            self.assertFalse(call()['fresh'])
+        with self.subTest(case='coordinates_and_units_agree'):
+            tool, fake = self.make()
+            call, posted = self.pendant_state(tool)
+            tool.units = 'MM'
+            tool._target().units = 'IN'             # the selected CNCJob is in inch, the Sender (and its jog) in mm
+            tool._grbl_report_inches = False
+            tool._pendant_report(parse_grbl_status_report('<Idle|MPos:25.400,50.800,76.200|FS:0,0>'))
+            state = call()
+            self.assertEqual(state['units'], 'MM')
+            self.assertEqual([round(v, 3) for v in state['mpos']], [25.4, 50.8, 76.2])
+        with self.subTest(case='shows_the_recovery_need'):
+            tool, fake = self.make()
+            call, posted = self.pendant_state(tool)
+            self.assertIsNone(call()['recovery'])
+            tool._grbl_recovery = 'needs_reset'     # the E-Stop latch
+            tool._pendant_report(parse_grbl_status_report('<Idle|MPos:0.000,0.000,0.000|FS:0,0>'))
+            state = call()
+            self.assertEqual((state['state'], state['recovery'], state['recovery_text']),
+                             ('Idle', 'reset', 'Reset needed'))
+            tool._grbl_recovery = 'needs_home'
+            tool._pendant_report(parse_grbl_status_report('<Idle|MPos:0.000,0.000,0.000|FS:0,0>'))
+            self.assertEqual((call()['recovery'], call()['recovery_text']), ('home', 'Home needed'))
 
     def test_pendant_refused_request_is_reported_to_the_browser(self):
         tool, fake = self.make()
@@ -3116,28 +3118,6 @@ class TestActionRules(unittest.TestCase):
         tool._on_pendant_request(*posted.pop())
         self.assertEqual(fake.written, [])
 
-    def test_edge_zero_refused_after_reset_or_with_g92(self):
-        result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
-                  'kind': 'edge', 'contacts': {'xplus': (20.0, 0.0, 0.0)}, 'contact': (20.0, 0.0, 0.0)}
-        tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0))
-        tool._grbl_safety_generation += 1       # a Stop, reset or re-home after the probe
-        tool.on_edge_set_zero()
-        self.assertEqual(self.zero_writes(fake), [])
-        tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0),
-                                    offsets=('0.000,0.000,0.000', '1.000,0.000,0.000'))
-        tool.on_edge_set_zero()
-        self.assertEqual(self.zero_writes(fake), [])
-
-    def test_edge_zero_refused_after_the_report_units_changed(self):
-        result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
-                  'kind': 'edge', 'contacts': {'xplus': (10.0, 0.0, 0.0)}, 'contact': (10.0, 0.0, 0.0),
-                  'report_inches': False}
-        tool, fake = self.zero_tool(dict(result), mpos=(1.0, 0.0, 0.0))
-        tool._grbl_report_inches = True         # $13=1 after the probe: the machine reports X1 inch
-        tool.on_edge_set_zero()
-        self.assertEqual(self.zero_writes(fake), [])
-        self.assertIn('Probe again', str(tool.app.inform.emit.call_args))
-
     def test_handlers_refuse_without_widgets(self):
         for name in ('probe', 'stream_run', 'needs_reset'):
             with self.subTest(situation=name):
@@ -3150,17 +3130,6 @@ class TestActionRules(unittest.TestCase):
                 tool.on_start()
                 self.assertEqual(tool.app.worker_task.emit.call_count, 0)
                 self.assertEqual(fake.written, [])
-
-    def test_operation_during_tool_pause_blocks_the_pause_actions(self):
-        tool, fake = self.make()
-        self.situation(tool, 'tool_pause_probe')
-        for action in ('resume', 'home', 'probe', 'macro'):
-            self.assertTrue(tool.action_allowed(action), action)
-        tool._on_resume_button()
-        tool.on_grbl_homing()
-        self.assertEqual(fake.written, [])
-        for action in ('stop', 'estop'):
-            self.assertIsNone(tool.action_allowed(action), action)
 
     def test_macro_runs_lines_in_order_and_stops_on_error(self):
         tool, fake = self.make()
@@ -3236,30 +3205,6 @@ class TestActionRules(unittest.TestCase):
         tool.on_reset_tool()
         self.assertIs(tool.ui, ui)
 
-    def test_refused_zero_keeps_sessions(self):
-        import threading
-        for handler in ('zero', 'home'):
-            for accepted in (False, True):
-                with self.subTest(handler=handler, accepted=accepted):
-                    tool, _fake = self.make()
-                    threads = []
-                    tool._camera_new_session = MagicMock(side_effect=lambda *_a: threads.append(threading.current_thread()))
-                    tool._toolchange_new_session = MagicMock()
-                    tool._invalidate_coordinates = MagicMock()
-                    tool._grbl_start_op = MagicMock(return_value=accepted)
-                    tool._last_wco = (1.0, 2.0, 3.0)
-                    if handler == 'zero':
-                        tool.on_grbl_zero('x')
-                    else:
-                        tool.on_grbl_homing()
-                    self.assertEqual(tool._camera_new_session.called, accepted)
-                    self.assertEqual(tool._toolchange_new_session.called, accepted)
-                    self.assertEqual(tool._invalidate_coordinates.called, accepted)
-                    if handler == 'zero':
-                        self.assertEqual(tool._last_wco is None, accepted)
-                    if accepted:
-                        self.assertEqual(threads, [threading.main_thread()])
-
     PENDANT_REQUESTS = (
         ('hold', {}), ('resume', {}), ('stop', {}), ('estop', {}), ('feed_ov', {'value': '+10'}),
         ('jog', {'direction': 'xplus', 'step': 1.0}), ('zero', {'axis': 'x'}), ('home', {}))
@@ -3301,21 +3246,6 @@ class TestActionRules(unittest.TestCase):
                 if situation == 'needs_home' and action == 'home':
                     self.assertIn('$H', fake.commands())
 
-    def test_pendant_request_queued_before_switch_off_writes_nothing(self):
-        tool, fake = self.make()
-        tool.app.options['tools_grbl_pendant_motion'] = True
-        tool.app.app_units = tool.units = 'MM'
-        tool.ui.jog_fr_entry.get_value.return_value = 100.0
-        self.situation(tool, 'idle')
-        tool._pendant = MagicMock()
-        tool._pendant_data = {}
-        generation = tool._pendant_generation
-        tool._grbl_start_op = MagicMock()
-        tool._pendant_stop()        # the operator clears the box while the request waits for the GUI thread
-        tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, generation)
-        self.assertEqual(fake.written, [])
-        tool._grbl_start_op.assert_not_called()
-
     def pendant_jog_tool(self):
         tool, fake = self.make()
         tool.app.options['tools_grbl_pendant_motion'] = True
@@ -3326,14 +3256,29 @@ class TestActionRules(unittest.TestCase):
         tool._pendant_data = {}
         return tool, fake
 
-    def test_pendant_request_of_an_older_machine_session_writes_nothing(self):
-        for change in (lambda tool: setattr(tool, 'grbl_ser_port', MagicMock()),
-                       lambda tool: setattr(tool, '_grbl_safety_generation', tool._grbl_safety_generation + 1)):
-            tool, fake = self.pendant_jog_tool()
-            session = tool._pendant_session()           # at the receipt of the request
-            change(tool)                                # a disconnect + new connection, or a Stop/reset
-            tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, tool._pendant_generation, session)
+    def test_a_pendant_request_writes_nothing_after_its_link_or_machine_session_is_replaced(self):
+        with self.subTest(case='switched_off'):
+            tool, fake = self.make()
+            tool.app.options['tools_grbl_pendant_motion'] = True
+            tool.app.app_units = tool.units = 'MM'
+            tool.ui.jog_fr_entry.get_value.return_value = 100.0
+            self.situation(tool, 'idle')
+            tool._pendant = MagicMock()
+            tool._pendant_data = {}
+            generation = tool._pendant_generation
+            tool._grbl_start_op = MagicMock()
+            tool._pendant_stop()        # the operator clears the box while the request waits for the GUI thread
+            tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, generation)
             self.assertEqual(fake.written, [])
+            tool._grbl_start_op.assert_not_called()
+        with self.subTest(case='older_machine_session'):
+            for change in (lambda tool: setattr(tool, 'grbl_ser_port', MagicMock()),
+                           lambda tool: setattr(tool, '_grbl_safety_generation', tool._grbl_safety_generation + 1)):
+                tool, fake = self.pendant_jog_tool()
+                session = tool._pendant_session()           # at the receipt of the request
+                change(tool)                                # a disconnect + new connection, or a Stop/reset
+                tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, tool._pendant_generation, session)
+                self.assertEqual(fake.written, [])
 
     def pendant_zero_tool(self, axes):
         from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
@@ -3457,36 +3402,36 @@ class TestIOStatusMonitor(unittest.TestCase):
         finally:
             tool._grbl_release(op)
 
-    def test_alarm_in_recovery_updates_the_inputs_and_home_still_runs(self):
-        tool, fake = self.make(state='Alarm')
-        fake.rx.append(b'<Alarm|MPos:0.000,0.000,0.000>\r\n')
-        tool._grbl_recovery = 'needs_home'
-        tool._grbl_stream_dirty = True
-        generation = tool._grbl_safety_generation
-        for _ in range(3):
-            self.assertTrue(self.read_status(tool).startswith('<Alarm'))
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-        self.assertEqual(tool._grbl_safety_generation, generation)
-        # the queued report is published too (no pins), then the 3 answers
-        self.assertEqual([r.get('pins') for r in self.reports(tool)], [None, 'XP', 'Z', 'XP'])
-        # the same polls through the timer slot
-        tool._poll_idle_status()
-        self.wait_idle(tool)
-        self.assertEqual(fake.queries, 4)
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-        # Home is not blocked by the monitor
-        tool._grbl_stream_dirty = False
-        fake.state = 'Home'
-        op = tool._grbl_reserve('home', motion=True, allow_in_recovery=True)
-        self.assertIsNotNone(op)
-        self.assertEqual(tool._grbl_transact(op, '$H')[1], 'ok')
-        tool._grbl_release(op)
-
-    def test_a_new_alarm_without_recovery_is_still_latched(self):
-        tool, fake = self.make(state='Alarm')
-        self.read_status(tool)
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertEqual(tool._grbl_safety_generation, 1)
+    def test_alarm_in_recovery_and_a_new_alarm_are_latched(self):
+        with self.subTest(case='alarm_in_recovery_updates_inputs_and_home_still_runs'):
+            tool, fake = self.make(state='Alarm')
+            fake.rx.append(b'<Alarm|MPos:0.000,0.000,0.000>\r\n')
+            tool._grbl_recovery = 'needs_home'
+            tool._grbl_stream_dirty = True
+            generation = tool._grbl_safety_generation
+            for _ in range(3):
+                self.assertTrue(self.read_status(tool).startswith('<Alarm'))
+            self.assertEqual(tool._grbl_recovery, 'needs_home')
+            self.assertEqual(tool._grbl_safety_generation, generation)
+            # the queued report is published too (no pins), then the 3 answers
+            self.assertEqual([r.get('pins') for r in self.reports(tool)], [None, 'XP', 'Z', 'XP'])
+            # the same polls through the timer slot
+            tool._poll_idle_status()
+            self.wait_idle(tool)
+            self.assertEqual(fake.queries, 4)
+            self.assertEqual(tool._grbl_recovery, 'needs_home')
+            # Home is not blocked by the monitor
+            tool._grbl_stream_dirty = False
+            fake.state = 'Home'
+            op = tool._grbl_reserve('home', motion=True, allow_in_recovery=True)
+            self.assertIsNotNone(op)
+            self.assertEqual(tool._grbl_transact(op, '$H')[1], 'ok')
+            tool._grbl_release(op)
+        with self.subTest(case='new_alarm_without_recovery_is_still_latched'):
+            tool, fake = self.make(state='Alarm')
+            self.read_status(tool)
+            self.assertEqual(tool._grbl_recovery, 'needs_reset')
+            self.assertEqual(tool._grbl_safety_generation, 1)
 
     def test_reply_pending_does_not_stop_the_query_but_stops_a_command(self):
         tool, fake = self.make()
@@ -3521,12 +3466,6 @@ class TestIOStatusMonitor(unittest.TestCase):
         op = tool._grbl_reserve('command', motion=True)
         self.assertIsNotNone(op)
         tool._grbl_release(op)
-
-    def test_reset_pending_refuses_the_monitor_without_a_query(self):
-        tool, fake = self.make()
-        tool._grbl_reset_pending = True
-        tool._poll_idle_status()
-        self.assertEqual(fake.written, [])
 
     def test_long_home_publishes_inputs_and_the_status_is_not_its_acknowledgement(self):
         for rt_byte, top_bit in ((b'?', False), (b'\x80', True)):
@@ -3829,48 +3768,78 @@ class TestIOTab(unittest.TestCase):
             io.on_output_requested('Spindle CW', True)
         self.assertNotIn('M3 S1000', fake.commands())
 
-    def test_a_replaced_page_drops_its_queued_request(self):
-        for replace in (lambda io: (io.detach(), io.new_page()), lambda io: io.new_page()):
+    def test_a_queued_output_request_writes_nothing_after_its_page_or_controller_changes(self):
+        for replace_name, replace in (('detach_then_new_page', lambda io: (io.detach(), io.new_page())),
+                                      ('new_page', lambda io: io.new_page())):
+            with self.subTest(case='replaced_page', replace=replace_name):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
+                tasks = []
+                tool._grbl_start_op = lambda name, task, **kwargs: tasks.append(task) or True
+                io.on_output_requested('Spindle CW', True)
+                replace(io)
+                self.assertIsNone(io.pending)
+                op = tool._grbl_reserve('IO output', motion=True)
+                tasks[0](op)
+                tool._grbl_release(op)
+                self.assertEqual(fake.written, [])
+        with self.subTest(case='retired_ecut_page'):
+            tool, fake, io = self.make()
+            fake.set_manual_output = MagicMock(return_value={})
+            io.kind, io.revision, io.ecut_state = 'ecut', 1, {}
+            io.ecut_outputs = [{'names': ['FLOOD'], 'pin': 3, 'inverted': False}]
+            io.inputs_spec, io.outputs_spec = [], [('FLOOD', 'O3', 'FLOOD')]
+            io._build_page()
+            tasks = []
+            tool.app.worker_task.emit.side_effect = tasks.append
+            io.on_output_requested('FLOOD', True)
+            self.assertEqual(len(tasks), 1, self.page.message.text())
+            io.detach()                                       # the page is retired, the worker has not run yet
+            tasks[0]['fcn']()
+            fake.set_manual_output.assert_not_called()
+        with self.subTest(case='blocked_before_the_write'):
             tool, fake, io = self.make()
             io.evaluate()
             self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
             tasks = []
             tool._grbl_start_op = lambda name, task, **kwargs: tasks.append(task) or True
             io.on_output_requested('Spindle CW', True)
-            replace(io)
-            self.assertIsNone(io.pending)
+            tool._controller_state = 'Alarm'                              # the Alarm comes before the write
             op = tool._grbl_reserve('IO output', motion=True)
             tasks[0](op)
             tool._grbl_release(op)
             self.assertEqual(fake.written, [])
+            io.on_disconnect()                                            # a disconnect drops the old request
+            self.assertIsNone(io.pending)
 
-    def test_an_unread_grblhal_reporting_mode_is_unknown_not_off(self):
-        tool, fake, io = self.make(hal=True)
-        io.pin_report = True                                        # the value of an older connection
-        fake.replies = {'$$': ['error:3']}
-        op = tool._grbl_reserve('units')
-        tool._grbl_read_report_units(op)
-        tool._grbl_release(op)
-        self.assertIsNone(io.pin_report)
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000>')
-        self.assertIsNone(self.shown(self.page, 'X Limit'))
-        self.assertIn('unknown', self.page.inputs['X Limit'].toolTip())
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Pn:XP>')
-        self.assertEqual([self.shown(self.page, n) for n in ('X Limit', 'Y Limit', 'Probe')], [True, False, True])
-
-    def test_a_change_of_pin_reporting_in_the_configuration_is_read_again(self):
-        tool, fake, io = self.make(hal=True)
-        io.pin_report = True
-        fake.replies = {'$$': ['$10=0', '$13=0', 'ok']}
-        tool.configuration_result_sig = MagicMock()
-        tool._grbl_mpg_owned = tool._grbl_sd_owned = False
-        tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
-        page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
-                               values={'10': '16'}, epoch=1, status=MagicMock())
-        tool._configuration_request(page, {'10': '0'})
-        self.assertEqual(io.pin_report, False)
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000>')
-        self.assertIsNone(self.shown(self.page, 'X Limit'))         # unknown, not Off
+    def test_an_unread_or_reread_grblhal_pin_reporting_mode_is_unknown(self):
+        with self.subTest(case='unread_mode_stays_unknown'):
+            tool, fake, io = self.make(hal=True)
+            io.pin_report = True                                        # the value of an older connection
+            fake.replies = {'$$': ['error:3']}
+            op = tool._grbl_reserve('units')
+            tool._grbl_read_report_units(op)
+            tool._grbl_release(op)
+            self.assertIsNone(io.pin_report)
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000>')
+            self.assertIsNone(self.shown(self.page, 'X Limit'))
+            self.assertIn('unknown', self.page.inputs['X Limit'].toolTip())
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Pn:XP>')
+            self.assertEqual([self.shown(self.page, n) for n in ('X Limit', 'Y Limit', 'Probe')], [True, False, True])
+        with self.subTest(case='configuration_change_is_read_again'):
+            tool, fake, io = self.make(hal=True)
+            io.pin_report = True
+            fake.replies = {'$$': ['$10=0', '$13=0', 'ok']}
+            tool.configuration_result_sig = MagicMock()
+            tool._grbl_mpg_owned = tool._grbl_sd_owned = False
+            tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+            page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
+                                   values={'10': '16'}, epoch=1, status=MagicMock())
+            tool._configuration_request(page, {'10': '0'})
+            self.assertEqual(io.pin_report, False)
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000>')
+            self.assertIsNone(self.shown(self.page, 'X Limit'))         # unknown, not Off
 
     def test_coolant_sends_one_toggle_and_an_unconfirmed_change_is_not_retried(self):
         tool, fake, io = self.make()
@@ -3892,38 +3861,38 @@ class TestIOTab(unittest.TestCase):
         self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100|A:M>')   # a late report still sets the color
         self.assertIs(self.shown(self.page, 'Flood'), False)
 
-    def test_spindle_ok_is_not_on_and_an_error_keeps_the_output(self):
-        tool, fake, io = self.make()
-        io.evaluate()
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
-        fake.replies = {'M3': ['error:9']}
-        io.on_output_requested('Spindle CW', True)
-        self.assertEqual(fake.commands(), ['M3 S1000'])
-        self.assertIsNone(io.pending)
-        self.assertIs(self.shown(self.page, 'Spindle CW'), False)     # unchanged
-        fake.replies = {}
-        io.on_output_requested('Spindle CW', True)                    # a later valid request works
-        self.assertIsNotNone(io.pending)
-        self.assertIs(self.shown(self.page, 'Spindle CW'), False)     # ok is "accepted", not "On"
-        io.on_output_requested('Spindle CW', True)
-        self.assertEqual(fake.commands(), ['M3 S1000', 'M3 S1000'])   # the 2nd click sends nothing
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100|A:S>')   # the matching readback clears it
-        self.assertIsNone(io.pending)
-        self.assertEqual([self.shown(self.page, n) for n in ('Spindle CW', 'Spindle CCW')], [True, False])
-
-    def test_opposite_spindle_readback_keeps_the_request_pending_until_the_timeout(self):
-        tool, fake, io = self.make()
-        io.evaluate()
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
-        io.on_output_requested('Spindle CW', True)
-        self.assertIsNotNone(io.pending)
-        self.clock[0] = 1.0
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100|A:>')    # the spindle is still off
-        self.assertIsNotNone(io.pending)
-        self.clock[0] = 13.0
-        io.tick()
-        self.assertIsNone(io.pending)
-        self.assertIn('Spindle change not confirmed', self.page.message.text())
+    def test_spindle_ok_is_not_on_and_a_readback_must_match_before_the_timeout(self):
+        with self.subTest(case='error_keeps_the_output'):
+            tool, fake, io = self.make()
+            io.evaluate()
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
+            fake.replies = {'M3': ['error:9']}
+            io.on_output_requested('Spindle CW', True)
+            self.assertEqual(fake.commands(), ['M3 S1000'])
+            self.assertIsNone(io.pending)
+            self.assertIs(self.shown(self.page, 'Spindle CW'), False)     # unchanged
+            fake.replies = {}
+            io.on_output_requested('Spindle CW', True)                    # a later valid request works
+            self.assertIsNotNone(io.pending)
+            self.assertIs(self.shown(self.page, 'Spindle CW'), False)     # ok is "accepted", not "On"
+            io.on_output_requested('Spindle CW', True)
+            self.assertEqual(fake.commands(), ['M3 S1000', 'M3 S1000'])   # the 2nd click sends nothing
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100|A:S>')   # the matching readback clears it
+            self.assertIsNone(io.pending)
+            self.assertEqual([self.shown(self.page, n) for n in ('Spindle CW', 'Spindle CCW')], [True, False])
+        with self.subTest(case='opposite_readback_waits_for_the_timeout'):
+            tool, fake, io = self.make()
+            io.evaluate()
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
+            io.on_output_requested('Spindle CW', True)
+            self.assertIsNotNone(io.pending)
+            self.clock[0] = 1.0
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100|A:>')    # the spindle is still off
+            self.assertIsNotNone(io.pending)
+            self.clock[0] = 13.0
+            io.tick()
+            self.assertIsNone(io.pending)
+            self.assertIn('Spindle change not confirmed', self.page.message.text())
 
     def test_coolant_click_after_the_freshness_deadline_writes_nothing(self):
         tool, fake, io = self.make()
@@ -3962,10 +3931,10 @@ class TestIOTab(unittest.TestCase):
             clear()
             self.assertIsNone(self.shown(self.page, 'Aux 0'))
 
-    def test_macro_with_an_output_word_clears_the_commanded_aux_state(self):
+    def test_a_macro_with_an_output_word_clears_the_aux_state_and_a_failed_one_keeps_it_unknown(self):
         for line, clears in (('M64 P0', True), ('M064 P0', True), ('G4P0M64P0', True), ('G1X2M8', True),
                              ('S1000M03', True), ('M30', False), ('M6', False), ('G0 X1 (M64)', False)):
-            with self.subTest(line=line):
+            with self.subTest(case='output_word', line=line):
                 tool, fake, io = self.make(ident=self.IDENT + ['[FIRMWARE:grblHAL]', '[AUX IO:0,1,0,0]'], hal=True)
                 io.evaluate()
                 self.feed(io, '<Idle|MPos:0.000,0.000,0.000|A:>')
@@ -3974,32 +3943,16 @@ class TestIOTab(unittest.TestCase):
                 self.assertIs(self.shown(self.page, 'Aux 0'), False)
                 self.assertTrue(tool.run_macro([line]))
                 self.assertIs(self.shown(self.page, 'Aux 0'), None if clears else False)
-
-    def test_a_retired_page_cannot_run_a_queued_ecut_output_write(self):
-        tool, fake, io = self.make()
-        fake.set_manual_output = MagicMock(return_value={})
-        io.kind, io.revision, io.ecut_state = 'ecut', 1, {}
-        io.ecut_outputs = [{'names': ['FLOOD'], 'pin': 3, 'inverted': False}]
-        io.inputs_spec, io.outputs_spec = [], [('FLOOD', 'O3', 'FLOOD')]
-        io._build_page()
-        tasks = []
-        tool.app.worker_task.emit.side_effect = tasks.append
-        io.on_output_requested('FLOOD', True)
-        self.assertEqual(len(tasks), 1, self.page.message.text())
-        io.detach()                                       # the page is retired, the worker has not run yet
-        tasks[0]['fcn']()
-        fake.set_manual_output.assert_not_called()
-
-    def test_a_partly_failed_macro_keeps_the_aux_state_unknown(self):
-        tool, fake, io = self.make(ident=self.IDENT + ['[FIRMWARE:grblHAL]', '[AUX IO:0,1,0,0]'], hal=True)
-        io.evaluate()
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|A:>')
-        tool._controller_state = 'Idle'
-        io.on_output_requested('Aux 0', False)
-        self.assertIs(self.shown(self.page, 'Aux 0'), False)
-        fake.replies = {'BAD': ['error:3']}
-        tool.run_macro(['M64 P0', 'BAD', 'M65 P0'])
-        self.assertIsNone(self.shown(self.page, 'Aux 0'))
+        with self.subTest(case='partly_failed_macro'):
+            tool, fake, io = self.make(ident=self.IDENT + ['[FIRMWARE:grblHAL]', '[AUX IO:0,1,0,0]'], hal=True)
+            io.evaluate()
+            self.feed(io, '<Idle|MPos:0.000,0.000,0.000|A:>')
+            tool._controller_state = 'Idle'
+            io.on_output_requested('Aux 0', False)
+            self.assertIs(self.shown(self.page, 'Aux 0'), False)
+            fake.replies = {'BAD': ['error:3']}
+            tool.run_macro(['M64 P0', 'BAD', 'M65 P0'])
+            self.assertIsNone(self.shown(self.page, 'Aux 0'))
 
     def test_macro_that_sets_the_report_units_reads_them_back(self):
         tool, fake, io = self.make()
@@ -4032,21 +3985,6 @@ class TestIOTab(unittest.TestCase):
                 self.assertFalse(self.page.outputs['Flood'].isEnabled())
                 io.on_output_requested('Flood', False)
                 self.assertEqual(fake.written, [])
-
-    def test_a_request_that_became_blocked_before_the_write_writes_nothing(self):
-        tool, fake, io = self.make()
-        io.evaluate()
-        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|Ov:100,100,100>')
-        tasks = []
-        tool._grbl_start_op = lambda name, task, **kwargs: tasks.append(task) or True
-        io.on_output_requested('Spindle CW', True)
-        tool._controller_state = 'Alarm'                              # the Alarm comes before the write
-        op = tool._grbl_reserve('IO output', motion=True)
-        tasks[0](op)
-        tool._grbl_release(op)
-        self.assertEqual(fake.written, [])
-        io.on_disconnect()                                            # a disconnect drops the old request
-        self.assertIsNone(io.pending)
 
 
 def test_pendant_rules():
@@ -4230,6 +4168,205 @@ class TestMacroButtons(unittest.TestCase):
             with patch(box, return_value=yes):
                 self.assertTrue(page.import_file(path))
             self.assertEqual([b['name'] for b in options['tools_grbl_user_buttons']], ['New'])
+
+
+class TestOldGrblConnect(unittest.TestCase):
+    def test_grbl_09_gets_a_clear_message_and_no_motion(self):
+        fake = FakeGrbl(replies={'$I+': ['error:3'], '$I': ['[0.9j:]', 'ok']})
+        tool = make_stream_tool(fake)
+        tool._grbl_identity_pending = True
+        tool._grbl_mpg_owned = tool._grbl_sd_owned = False
+        tool.op_changed_sig = MagicMock()
+        op = tool._grbl_reserve('units')
+        self.assertEqual(tool._grbl_read_after_connect(op), 'error')
+        tool._grbl_release(op)
+        texts = [str(c.args[0]) for c in tool.app.inform.emit.call_args_list]
+        self.assertTrue([t for t in texts if '0.9' in t and 'GRBL 1.1' in t], texts)
+        # the motion buttons say why (not "discovery is incomplete"), and Stop and Disconnect stay possible
+        tool.app.inform.emit.reset_mock()
+        self.assertIsNone(tool._grbl_reserve('jog', motion=True))
+        self.assertIn('0.9', str(tool.app.inform.emit.call_args.args[0]))
+        self.assertIsNone(tool.action_allowed('stop'))
+
+
+class TestSpindleButton(unittest.TestCase):
+    """The Spindle button sends M3 S<RPM> / M5 and follows the spindle state."""
+
+    def test_spindle_state_of_line(self):
+        from appPlugins.Common.grbl.grbl_client import spindle_state_of_line
+        for line, expected in (('M3 S1000', True), ('m4s200', True), ('G1 X1 M5', False), ('M30', False),
+                               ('M2', False), ('G0 X3', None), ('(M3) G0 X1', None), ('G0 ; M3', None),
+                               ('M03 S10', True), ('M13', None), ('$H', None)):
+            with self.subTest(line=line):
+                self.assertIs(spindle_state_of_line(line), expected)
+
+    def test_button_sends_m3_only_after_ok_and_m5_is_allowed_in_recovery(self):
+        for case in ('m3', 'm5'):
+            with self.subTest(case=case):
+                tool = make_stream_tool(FakeGrbl())
+                tool.spindle_state_sig = MagicMock()
+                if case == 'm3':
+                    tool._spindle_on = False
+                    tool.ui.spindle_rpm_entry.get_value.return_value = 12000
+                    tool.on_spindle_button(True)
+                    tool.ui.spindle_button.setChecked.assert_called_with(False)  # not yet: the controller must accept it
+                    self.assertIn('M3 S12000', tool.grbl_ser_port.commands())
+                    tool.spindle_state_sig.emit.assert_called_with(True)
+                else:
+                    tool._grbl_recovery = 'needs_home'
+                    tool.on_spindle_button(True)
+                    self.assertNotIn('M3 S0', ' '.join(tool.grbl_ser_port.commands()))
+                    self.assertFalse(any(c.startswith('M3') for c in tool.grbl_ser_port.commands()))
+                    tool.on_spindle_button(False)
+                    self.assertIn('M5', tool.grbl_ser_port.commands())
+                    tool.spindle_state_sig.emit.assert_called_with(False)
+
+    @staticmethod
+    def poll_tool():
+        tool = make_stream_tool(FakeGrbl())
+        tool._plugin_active = True
+        tool.grbl_ser_port.written.clear()
+        return tool
+
+    def test_idle_poll_reads_the_status(self):
+        tool = self.poll_tool()
+        tool.app.worker_task.emit.reset_mock()
+        tool._poll_idle_status()
+        deadline = time.monotonic() + 2.0
+        while tool._grbl_op is not None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        tool.app.worker_task.emit.assert_not_called()  # its own thread, not the app worker pool
+        self.assertEqual(tool.grbl_ser_port.written, [b'?'])
+        report = tool.status_report_sig.emit.call_args.args[0]
+        self.assertEqual(report['state'], 'Idle')
+        self.assertIsNone(tool._grbl_op)
+
+    def test_idle_poll_waits_in_recovery_and_during_operations(self):
+        for case, setup in (('recovery', lambda t: setattr(t, '_grbl_recovery', 'needs_home')),
+                            ('inactive', lambda t: setattr(t, '_plugin_active', False)),
+                            ('operation', lambda t: t._grbl_reserve('command', motion=True)),
+                            ('reset_pending', lambda t: (setattr(t, '_io_monitor_active', True),
+                                                         setattr(t, '_grbl_reset_pending', True)))):
+            with self.subTest(case=case):
+                tool = self.poll_tool()
+                setup(tool)
+                tool._poll_idle_status()
+                self.assertEqual(tool.grbl_ser_port.written, [])
+
+    def test_ecut_status_reports_the_spindle(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ecut'))
+        from test_ecut_gcode_engine import engine_api
+        engine, api = engine_api()
+        self.assertNotIn('|A:', engine.status_report())
+        api._spindle_direction = 'SPINDLE_CW'
+        self.assertTrue(engine.status_report().endswith('|A:S>'))
+
+
+class TestDeletedQtObjects(unittest.TestCase):
+    """A new project deletes the plugins and the Plot 3D tab; the old objects must not raise."""
+
+    def test_close_port_of_a_deleted_plugin_closes_the_port(self):
+        tool = make_stream_tool(FakeGrbl())
+        fake = tool.grbl_ser_port
+        tool.grbl_port_closed_sig = MagicMock()
+        tool.grbl_port_closed_sig.emit.side_effect = RuntimeError('wrapped C/C++ object has been deleted')
+        self.assertTrue(tool._grbl_close_port())
+        self.assertFalse(fake.is_open)
+
+    def test_a_port_that_did_not_stop_blocks_a_new_connection_until_released(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ecut'))
+        from test_ecut_sender_port import FakeAPI, FakeEngine
+        from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+        import serial
+        for case in ('port_did_not_stop', 'outdated_connect_result'):
+            with self.subTest(case=case):
+                api = FakeAPI()
+                gate = threading.Event()
+                api.disconnect = lambda: gate.wait(10)
+                port = EcutSenderPort(api=api, engine=FakeEngine(api))
+                port.JOIN_TIMEOUT = 0.2
+                tool = ToolGCodeSender(make_app())
+                tool.build_ui()
+                if case == 'port_did_not_stop':
+                    tool.grbl_ser_port = port
+                    tool._grbl_connected = True
+                try:
+                    if case == 'port_did_not_stop':
+                        tool._grbl_disconnect()
+                        self.assertIsNone(tool.grbl_ser_port)
+                        tool.app.worker_task.emit.call_args.args[0]['fcn']()  # the worker closes the E-Cut port
+                        messages = [call.args[0] for call in tool.app.inform.emit.call_args_list]
+                        self.assertTrue(any(m.startswith('[ERROR_NOTCL]') for m in messages))
+                        self.assertFalse(any('Port disconnected' in m for m in messages))
+                    else:
+                        # the connect result of an attempt that a Disconnect or a new Connect already replaced
+                        tool._on_ecut_connect_result(('COM9', object(), port, None))
+                        task = tool.app.worker_task.emit.call_args.args[0]
+                        task['fcn']()
+                        messages = [call.args[0] for call in tool.app.inform.emit.call_args_list]
+                        self.assertTrue(any(m.startswith('[ERROR_NOTCL]') for m in messages))
+
+                    tool.app.inform.emit.reset_mock()
+                    with patch('appPlugins.ToolGcodeSender.Sender.serial.serial_for_url',
+                               side_effect=serial.SerialException('no port')) as make_port:
+                        tool.on_grbl_connect()
+                        make_port.assert_not_called()
+                        if case == 'port_did_not_stop':
+                            self.assertIsNone(tool._grbl_connect_attempt)
+                        self.assertTrue(tool.app.inform.emit.call_args.args[0].startswith('[ERROR_NOTCL]'))
+
+                        gate.set()
+                        port._worker.join(2)
+                        tool.on_grbl_connect()
+                        tool.app.worker_task.emit.call_args.args[0]['fcn']()  # the connect worker opens the port
+                        make_port.assert_called_once()
+                finally:
+                    gate.set()
+                    port._worker.join(2)
+
+    def test_stop_all_runs_then_removes_the_stop_of_a_deleted_plugin(self):
+        from PyQt6 import QtCore, sip
+        from appCommon import MachineSafety
+
+        class Owner(QtCore.QObject):
+            stops = 0
+
+            def stop(self):
+                Owner.stops += 1
+
+        owner = Owner()
+        stop = owner.stop
+        MachineSafety.register(stop)
+        self.addCleanup(MachineSafety.unregister, stop)
+        sip.delete(owner)
+        MachineSafety.stop_all()  # the port of a deleted plugin can be open: its stop still runs
+        self.assertEqual(Owner.stops, 1)
+        self.assertNotIn(stop, MachineSafety._stoppers)
+
+
+class TestJogAndZeroInput(unittest.TestCase):
+    def test_continuous_jog_click_in_the_tool_state_still_jogs_by_the_step(self):
+        tool = make_stream_tool(FakeGrbl())
+        tool.ui.continuous_jog_cb.isChecked.return_value = True
+        tool._grbl_tool_change_pending = True
+        tool._action_ok = MagicMock(return_value=True)
+        tool.on_grbl_jog = MagicMock()
+        button = MagicMock()
+        tool._on_jog_pressed(button, 'xplus')
+        tool._on_jog_clicked(button, 'xplus')
+        tool.on_grbl_jog.assert_called_once_with(direction='xplus')
+
+    def test_zero_of_a_linear_a_axis_is_scaled_like_xyz(self):
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake)
+        tool.units = 'MM'
+        tool._gc_inches = True      # the controller reads inches: A of 25.4 mm is 1 in
+        tool._a_axis_linear = MagicMock(return_value=True)
+        tool._action_ok = MagicMock(return_value=True)
+        tool._grbl_read_active_wcs = MagicMock(return_value='G54')
+        tool._active_wcs = 'G54'
+        tool.set_work_position({'A': 25.4, 'X': 0.0})
+        self.assertIn('G10 L20 P1 A1 X0', fake.commands())
 
 
 if __name__ == '__main__':

@@ -183,30 +183,32 @@ class ClipperTestCase(unittest.TestCase):
 
 class TestSmallCases(ClipperTestCase):
 
-    def test_gap_1e8_between_squares_is_closed(self):
-        self.assert_same_as_geos([sq(0, 0, 1, 1), sq(1 + 1e-8, 0, 2 + 1e-8, 1)], expected=(1, 0))
+    def test_gap_and_neck_of_1e8_are_closed_and_split(self):
+        with self.subTest('gap 1e-8 between squares is closed'):
+            self.assert_same_as_geos([sq(0, 0, 1, 1), sq(1 + 1e-8, 0, 2 + 1e-8, 1)], expected=(1, 0))
 
-    def test_hole_with_1e8_neck_is_split(self):
-        hole = [(2, 2), (4, 2), (4, 3), (6, 3), (6, 2), (8, 2), (8, 4), (6, 4), (6, 3 + 1e-8), (4, 3 + 1e-8), (4, 4),
-                (2, 4)]
-        part = Polygon(sq(0, 0, 10, 10).exterior.coords, [hole])
-        self.assertTrue(part.is_valid)
-        self.assert_same_as_geos([part], expected=(1, 2))
+        with self.subTest('hole with a 1e-8 neck is split'):
+            hole = [(2, 2), (4, 2), (4, 3), (6, 3), (6, 2), (8, 2), (8, 4), (6, 4), (6, 3 + 1e-8), (4, 3 + 1e-8),
+                    (4, 4), (2, 4)]
+            part = Polygon(sq(0, 0, 10, 10).exterior.coords, [hole])
+            self.assertTrue(part.is_valid)
+            self.assert_same_as_geos([part], expected=(1, 2))
 
 class TestStructure(ClipperTestCase):
 
-    def test_nested_three_levels(self):
-        base = sq(0, 0, 30, 30).difference(sq(3, 3, 12, 12)).difference(sq(18, 18, 27, 27))
-        island_in_hole = sq(5, 5, 10, 10).difference(sq(7, 7, 8, 8))
-        result = self.assert_same_as_geos([base, island_in_hole], expected=(2, 3))
-        # the hole in the island must not be filled
-        self.assertFalse(MultiPolygon(result).intersects(Point(7.5, 7.5)))
-        self.assertTrue(MultiPolygon(result).intersects(Point(5.5, 5.5)))
+    def test_nested_levels_and_multipart_input(self):
+        with self.subTest('nested three levels'):
+            base = sq(0, 0, 30, 30).difference(sq(3, 3, 12, 12)).difference(sq(18, 18, 27, 27))
+            island_in_hole = sq(5, 5, 10, 10).difference(sq(7, 7, 8, 8))
+            result = self.assert_same_as_geos([base, island_in_hole], expected=(2, 3))
+            # the hole in the island must not be filled
+            self.assertFalse(MultiPolygon(result).intersects(Point(7.5, 7.5)))
+            self.assertTrue(MultiPolygon(result).intersects(Point(5.5, 5.5)))
 
-    def test_multipart_input(self):
-        multi = MultiPolygon([sq(0, 0, 1, 1), sq(1 + 1e-8, 0, 2, 1), sq(5, 5, 6, 6)])
-        result = self.assert_same_as_geos([multi, sq(5.5, 5.5, 7, 7)], expected=(2, 0))
-        self.assertAlmostEqual(sum(p.area for p in result), 2 + 1 + 2.25 - 0.25, places=6)
+        with self.subTest('multipart input'):
+            multi = MultiPolygon([sq(0, 0, 1, 1), sq(1 + 1e-8, 0, 2, 1), sq(5, 5, 6, 6)])
+            result = self.assert_same_as_geos([multi, sq(5.5, 5.5, 7, 7)], expected=(2, 0))
+            self.assertAlmostEqual(sum(p.area for p in result), 2 + 1 + 2.25 - 0.25, places=6)
 
 
 class TestClipperOps(ClipperTestCase):

@@ -175,39 +175,19 @@ COMBOS = [(k, 'command') for k in SOURCES] + [(k, 'object2') for k in ('gerber',
 # tests
 # ---------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('kind,path', [pytest.param(k, p, id='%s-%s' % (k, p)) for k, p in COMBOS])
-def test_copy_equals_source_on_every_attribute(app, kind, path):
-    source = SOURCES[kind](app)
-    attrs = [a for a in ATTRS[kind] if (kind, path, a) != ('excellon', 'object2', 'source_file')]
-    before = {a: norm(getattr(source, a)) for a in attrs}
-    clone = run_path(app, source, kind, path)
-    assert {a: norm(getattr(clone, a, None)) for a in attrs} == before
-    assert {a: norm(getattr(source, a)) for a in attrs} == before   # the copy did not touch the source
+def test_copy_equals_source_on_every_attribute(app, subtests):
+    for kind, path in COMBOS:
+        with subtests.test('%s-%s' % (kind, path)):
+            source = SOURCES[kind](app)
+            attrs = [a for a in ATTRS[kind] if (kind, path, a) != ('excellon', 'object2', 'source_file')]
+            before = {a: norm(getattr(source, a)) for a in attrs}
+            clone = run_path(app, source, kind, path)
+            assert {a: norm(getattr(clone, a, None)) for a in attrs} == before
+            assert {a: norm(getattr(source, a)) for a in attrs} == before   # the copy did not touch the source
 
 
-@pytest.mark.parametrize('kind,path', [pytest.param(k, p, id='%s-%s' % (k, p)) for k, p in COMBOS
-                                       if k in ('gerber', 'geometry')])
-def test_copy_keeps_the_exclusion_zones_in_its_own_list(app, kind, path):
-    source = SOURCES[kind](app)
-    source.exclusion_zones = {'ncc': [box(1, 1, 2, 2), box(5, 5, 6, 7)]}
-    source.zones_always_drawn = True
-    clone = run_path(app, source, kind, path)
-    assert [z.wkb for z in clone.zones_of('ncc')] == [z.wkb for z in source.zones_of('ncc')]
-    assert clone.zones_always_drawn is True
-    clone.exclusion_zones['ncc'].append(box(9, 9, 10, 10))
-    assert len(source.exclusion_zones['ncc']) == 2
-
-
-@pytest.mark.parametrize('kind,path', [pytest.param(k, p, id='%s-%s' % (k, p)) for k, p in COMBOS
-                                       if k in ('gerber', 'excellon', 'geometry')])
-def test_copy_is_independent(app, kind, path):
+def test_copy_is_independent(app, subtests):
     """Mutate the source deeply, the copy stays; mutate the copy deeply, the source stays."""
-    attrs = [a for a in ATTRS[kind] if a not in ('source_file', 'units')]
-    source = SOURCES[kind](app)
-    clone = run_path(app, source, kind, path)
-    snap_clone = {a: norm(getattr(clone, a, None)) for a in attrs}
-    snap_source = {a: norm(getattr(source, a, None)) for a in attrs}
-
     def mutate(obj):
         obj.solid_geometry.append(Point(100, 100).buffer(3))
         for tool in obj.tools.values():
@@ -228,15 +208,34 @@ def test_copy_is_independent(app, kind, path):
         obj.solid_geometry[0] = Point(-50, -50).buffer(2)
         del obj.tools[max(obj.tools)]
 
-    # a copy that lost an attribute (None / empty) is covered by the equality test; skip the missing parts here
-    mutate(source)
-    assert {a: norm(getattr(clone, a, None)) for a in attrs} == snap_clone
-    mutate(clone)
-    # the source only gets its own mutation: re-apply to a fresh source and compare
-    reference = SOURCES[kind](app)
-    mutate(reference)
-    assert {a: norm(getattr(source, a, None)) for a in attrs} == {a: norm(getattr(reference, a, None)) for a in attrs}
-    assert snap_source != {a: norm(getattr(source, a, None)) for a in attrs}   # the mutation was effective
+    for kind, path in [(k, p) for k, p in COMBOS if k in ('gerber', 'excellon', 'geometry')]:
+        with subtests.test('%s-%s' % (kind, path)):
+            attrs = [a for a in ATTRS[kind] if a not in ('source_file', 'units')]
+            source = SOURCES[kind](app)
+            if kind in ('gerber', 'geometry'):
+                source.exclusion_zones = {'ncc': [box(1, 1, 2, 2), box(5, 5, 6, 7)]}
+                source.zones_always_drawn = True
+            clone = run_path(app, source, kind, path)
+            if kind in ('gerber', 'geometry'):
+                # the exclusion zones are copied into the copy's own list
+                assert [z.wkb for z in clone.zones_of('ncc')] == [z.wkb for z in source.zones_of('ncc')]
+                assert clone.zones_always_drawn is True
+                clone.exclusion_zones['ncc'].append(box(9, 9, 10, 10))
+                assert len(source.exclusion_zones['ncc']) == 2
+                clone.exclusion_zones['ncc'].pop()
+            snap_clone = {a: norm(getattr(clone, a, None)) for a in attrs}
+            snap_source = {a: norm(getattr(source, a, None)) for a in attrs}
+
+            # a copy that lost an attribute (None / empty) is covered by the equality test; skip the missing parts
+            mutate(source)
+            assert {a: norm(getattr(clone, a, None)) for a in attrs} == snap_clone
+            mutate(clone)
+            # the source only gets its own mutation: re-apply to a fresh source and compare
+            reference = SOURCES[kind](app)
+            mutate(reference)
+            assert ({a: norm(getattr(source, a, None)) for a in attrs} ==
+                    {a: norm(getattr(reference, a, None)) for a in attrs})
+            assert snap_source != {a: norm(getattr(source, a, None)) for a in attrs}   # the mutation was effective
 
 
 def test_gerber_without_apertures_fails_in_object2(app):
@@ -386,23 +385,28 @@ def copy_plot(app, source, kind, path):
     return clone, built.call_count
 
 
-@pytest.mark.parametrize('kind,path', PLOT_COMBOS)
-def test_copy_plot_reuses_the_triangulation_of_the_source(app, canvas, kind, path):
-    source = SOURCES[kind](app)
-    plot_into(source, kind, shared_plot_app(app))
-    source_plot = plotted(source)
+def test_copy_plot_reuses_the_triangulation_of_the_source(app, canvas, subtests):
+    for param in PLOT_COMBOS:
+        kind, path = param.values
+        with subtests.test('%s-%s' % (kind, path)):
+            source = SOURCES[kind](app)
+            plot_into(source, kind, shared_plot_app(app))
+            source_plot = plotted(source)
 
-    clone, triangulated = copy_plot(app, source, kind, path)
-    assert triangulated == 0
+            clone, triangulated = copy_plot(app, source, kind, path)
+            assert triangulated == 0
 
-    # the same buffers as a normal full plot of the copy (nothing to reuse any more), with the colors of the copy
-    got = plotted(clone)
-    plot_into(clone, kind, shared_plot_app(app), **COPY_COLORS)
-    assert_same_plot(got, plotted(clone))
-    assert_same_plot(plotted(source), source_plot)
+            # the same buffers as a normal full plot of the copy (nothing to reuse any more), with the copy colors
+            got = plotted(clone)
+            plot_into(clone, kind, shared_plot_app(app), **COPY_COLORS)
+            assert_same_plot(got, plotted(clone))
+            assert_same_plot(plotted(source), source_plot)
+
+            if (kind, path) == ('gerber', 'command'):
+                check_copy_plot_is_independent_of_the_source(app)
 
 
-def test_copy_plot_is_independent_of_the_source(app, canvas):
+def check_copy_plot_is_independent_of_the_source(app):
     from appObjects.AppObjectTemplate import plot_transformed_many
     collection = shared_plot_app(app)
     source = SOURCES['gerber'](app)
@@ -430,41 +434,43 @@ def test_copy_plot_is_independent_of_the_source(app, canvas):
     assert all(i in collection.data for i in clone.shapes._indexes)
 
 
-@pytest.mark.parametrize('kind', ['gerber', 'excellon', 'geometry'])
-def test_copy_plot_falls_back_to_a_full_plot(app, canvas, kind):
+def test_copy_plot_falls_back_to_a_full_plot(app, canvas, subtests):
     from appObjects.AppObjectTemplate import plot_transformed_many
-    collection = shared_plot_app(app)
 
-    def full_plot_of_moved_copy(clone):
-        reference = SOURCES[kind](app)
-        reference.offset((4.0, 2.0))
-        plot_into(reference, kind, shared_plot_app(app), **COPY_COLORS)
-        assert_same_plot(plotted(clone), plotted(reference))
+    for kind in ('gerber', 'excellon', 'geometry'):
+        with subtests.test(kind):
+            collection = shared_plot_app(app)
 
-    # the source was never plotted
-    source = SOURCES[kind](app)
-    source.offset((4.0, 2.0))
-    clone, triangulated = copy_plot(app, source, kind, 'command')
-    assert triangulated > 0
-    full_plot_of_moved_copy(clone)
+            def full_plot_of_moved_copy(clone):
+                reference = SOURCES[kind](app)
+                reference.offset((4.0, 2.0))
+                plot_into(reference, kind, shared_plot_app(app), **COPY_COLORS)
+                assert_same_plot(plotted(clone), plotted(reference))
 
-    # the geometry of the source changed after its plot, without a new plot: the copy of the new geometry
-    # must not get the old buffers
-    source = SOURCES[kind](app)
-    plot_into(source, kind, collection)
-    source.offset((4.0, 2.0))
-    clone, triangulated = copy_plot(app, source, kind, 'command')
-    assert triangulated > 0
-    full_plot_of_moved_copy(clone)
+            # the source was never plotted
+            source = SOURCES[kind](app)
+            source.offset((4.0, 2.0))
+            clone, triangulated = copy_plot(app, source, kind, 'command')
+            assert triangulated > 0
+            full_plot_of_moved_copy(clone)
 
-    # the plot of the source was mapped by the move: no plot to trust for the copy
-    source = SOURCES[kind](app)
-    plot_into(source, kind, collection)
-    source.offset((4.0, 2.0))
-    plot_transformed_many([source], (1.0, 0.0, 0.0, 1.0, 4.0, 2.0))
-    clone, triangulated = copy_plot(app, source, kind, 'command')
-    assert triangulated > 0
-    full_plot_of_moved_copy(clone)
+            # the geometry of the source changed after its plot, without a new plot: the copy of the new geometry
+            # must not get the old buffers
+            source = SOURCES[kind](app)
+            plot_into(source, kind, collection)
+            source.offset((4.0, 2.0))
+            clone, triangulated = copy_plot(app, source, kind, 'command')
+            assert triangulated > 0
+            full_plot_of_moved_copy(clone)
+
+            # the plot of the source was mapped by the move: no plot to trust for the copy
+            source = SOURCES[kind](app)
+            plot_into(source, kind, collection)
+            source.offset((4.0, 2.0))
+            plot_transformed_many([source], (1.0, 0.0, 0.0, 1.0, 4.0, 2.0))
+            clone, triangulated = copy_plot(app, source, kind, 'command')
+            assert triangulated > 0
+            full_plot_of_moved_copy(clone)
 
 
 # ---------------------------------------------------------------------------------------------------------------

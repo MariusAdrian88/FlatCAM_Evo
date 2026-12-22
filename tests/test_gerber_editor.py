@@ -623,19 +623,6 @@ def range_editor():
     return editor, first, second, missing
 
 
-def test_size_ranges_are_inclusive_and_follow_length_is_not_solid_perimeter():
-    editor, first, second, missing = range_editor()
-    editor.ui.size_select_btn.click()
-    assert editor.selected == [first]
-    editor.selected = []
-    editor.ui.size_length_chk.setChecked(False)
-    editor.ui.size_length_min_entry.setText('invalid disabled value')
-    assert editor.on_select_by_size() == [first, missing]
-    editor.selected = [second]
-    # Select searches the whole board, not only the current selection
-    assert editor.on_select_by_size() == [first, missing]
-
-
 def test_filtered_delete_is_one_step_with_original_selection_and_aperture_ownership():
     editor, first, second, missing = range_editor()
     editor.selected = [first, second]
@@ -911,6 +898,17 @@ def test_size_filters_combine_and_select_searches_whole_board():
     editor.ui.size_height_entry.setText('8')
     assert editor.on_select_by_size() == []
 
+    # the ranges are inclusive and the follow length is not the solid perimeter
+    editor, first, second, missing = range_editor()
+    editor.ui.size_select_btn.click()
+    assert editor.selected == [first]
+    editor.selected = []
+    editor.ui.size_length_chk.setChecked(False)
+    editor.ui.size_length_min_entry.setText('invalid disabled value')
+    assert editor.on_select_by_size() == [first, missing]
+    editor.selected = [second]
+    assert editor.on_select_by_size() == [first, missing]
+
 
 @pytest.mark.parametrize('field,value', [
     ('size_width_entry', 'nan'),
@@ -1094,31 +1092,34 @@ class TransformCase(unittest.TestCase):
         self.assertEqual(host.messages, [])
         return host, editor, shapes
 
-    def test_rotate(self):
-        self.check(lambda h: h.on_rotate_action(33.0, (1.5, -2.0)), lambda g: rotate(g, -33.0, origin=(1.5, -2.0)))
+    def test_rotate_flip_offset_and_buffer(self):
+        with self.subTest('rotate'):
+            self.check(lambda h: h.on_rotate_action(33.0, (1.5, -2.0)),
+                       lambda g: rotate(g, -33.0, origin=(1.5, -2.0)))
 
-    def test_flip_x_and_y(self):
-        self.check(lambda h: h.on_flip('X', (1.0, 2.0)), lambda g: scale(g, 1, -1, origin=(1.0, 2.0)))
-        self.check(lambda h: h.on_flip('Y', (1.0, 2.0)), lambda g: scale(g, -1, 1, origin=(1.0, 2.0)))
+        with self.subTest('flip x and y'):
+            self.check(lambda h: h.on_flip('X', (1.0, 2.0)), lambda g: scale(g, 1, -1, origin=(1.0, 2.0)))
+            self.check(lambda h: h.on_flip('Y', (1.0, 2.0)), lambda g: scale(g, -1, 1, origin=(1.0, 2.0)))
 
-    def test_offset(self):
-        self.check(lambda h: h.on_offset('X', 3.25), lambda g: translate(g, 3.25, 0))
-        self.check(lambda h: h.on_offset('Y', -1.5), lambda g: translate(g, 0, -1.5))
+        with self.subTest('offset'):
+            self.check(lambda h: h.on_offset('X', 3.25), lambda g: translate(g, 3.25, 0))
+            self.check(lambda h: h.on_offset('Y', -1.5), lambda g: translate(g, 0, -1.5))
 
-    def test_buffer_distance(self):
-        host, editor, shapes = build()
-        before = snapshot(shapes)
-        selected = list(editor.selected)
-        host.on_buffer_action(0.2, 'round')
-        for shape, old in zip(shapes, before):
-            if shape in selected:
-                same_geo(self, shape.geo['solid'], old['solid'].buffer(0.2, quad_segs=16, join_style='round'))
-                self.assertIs(shape.geo['follow'], old['follow'])
-                if 'clear' in old:
-                    same_geo(self, shape.geo['clear'], old['clear'].buffer(0.2, quad_segs=16, join_style='round'))
-        self.assertEqual(editor.plot_count, 1)
-        self.assertEqual(editor.selected, selected)
-        self.assertEqual(host.messages, [])
+        with self.subTest('buffer distance'):
+            host, editor, shapes = build()
+            before = snapshot(shapes)
+            selected = list(editor.selected)
+            host.on_buffer_action(0.2, 'round')
+            for shape, old in zip(shapes, before):
+                if shape in selected:
+                    same_geo(self, shape.geo['solid'], old['solid'].buffer(0.2, quad_segs=16, join_style='round'))
+                    self.assertIs(shape.geo['follow'], old['follow'])
+                    if 'clear' in old:
+                        same_geo(self, shape.geo['clear'],
+                                 old['clear'].buffer(0.2, quad_segs=16, join_style='round'))
+            self.assertEqual(editor.plot_count, 1)
+            self.assertEqual(editor.selected, selected)
+            self.assertEqual(host.messages, [])
 
 
 def test_scaling_eroded_pad_keeps_empty_solid_and_finite_follow():
@@ -1514,20 +1515,21 @@ def test_move_and_copy_keep_the_to_id_and_undo_restores_it(family):
     assert [shape.geo.get('to') for shape in editor.storage_dict[10]['geometry']] == [3]
 
 
-@pytest.mark.parametrize('select_all, tool_class, expected', [
-    (True, MoveEditorGrb, (1, 0, 0, 1, 0, 5)), (False, MoveEditorGrb, None), (True, CopyEditorGrb, None)])
-def test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them(select_all, tool_class, expected):
+def test_move_of_all_shapes_moves_the_exclusion_zones_and_undo_restores_them(subtests):
     from camlib import AFFINE_IDENTITY
-    editor, first, second = scene()
-    editor.selected = [first, second] if select_all else [first]
-    editor.sync_aperture_rows({10, 11} if select_all else {10})
-    tool = tool_class(editor)
-    editor.active_tool = tool
-    tool.origin, tool.destination = (0, 0), (0, 5)
-    tool.make()
-    assert tuple(editor.zone_matrix) == (expected or AFFINE_IDENTITY)
-    assert editor.undo()
-    assert tuple(editor.zone_matrix) == AFFINE_IDENTITY
+    cases = [(True, MoveEditorGrb, (1, 0, 0, 1, 0, 5)), (False, MoveEditorGrb, None), (True, CopyEditorGrb, None)]
+    for select_all, tool_class, expected in cases:
+        with subtests.test(select_all=select_all, tool=tool_class.__name__):
+            editor, first, second = scene()
+            editor.selected = [first, second] if select_all else [first]
+            editor.sync_aperture_rows({10, 11} if select_all else {10})
+            tool = tool_class(editor)
+            editor.active_tool = tool
+            tool.origin, tool.destination = (0, 0), (0, 5)
+            tool.make()
+            assert tuple(editor.zone_matrix) == (expected or AFFINE_IDENTITY)
+            assert editor.undo()
+            assert tuple(editor.zone_matrix) == AFFINE_IDENTITY
 
 
 def test_region_union_keeps_the_to_id_only_when_all_the_merged_records_have_it():
@@ -1614,17 +1616,15 @@ def test_chain_follows_connected_tracks_and_skips_the_far_one():
     selection_module.select_chain(editor, (2, 0.1), 0.5, add=True)
     assert ids(editor.selected) == ids([far, t1, t2, t3])
 
-
-@pytest.mark.parametrize('branching, far_selected', [(False, False)])
-def test_chain_stops_at_a_junction_unless_branching(branching, far_selected):
+    # the chain stops at a junction unless branching
     a = track([(0, 0), (5, 0)])
     b = track([(5, 0), (5, 5)])
     c = track([(5, 0), (9, -3)])
     d = track([(5, 5), (9, 5)])
     editor = editor_for({10: {'type': 'C', 'size': 2, 'geometry': [a, b, c, d]}})
-    selection_module.select_chain(editor, (2, 0.1), 0.5, branching=branching)
+    selection_module.select_chain(editor, (2, 0.1), 0.5, branching=False)
     assert has(editor, a)
-    assert has(editor, d) is far_selected
+    assert has(editor, d) is False
 
 
 def test_step_repeat_makes_the_grid_and_undo_restores_the_source():
@@ -1642,32 +1642,41 @@ def test_step_repeat_makes_the_grid_and_undo_restores_the_source():
     assert len(editor.history.undo_stack) == 1
 
 
-def test_transcode_flash_takes_the_target_shape_at_the_same_center():
-    a = flash_at(3, 4)
-    editor = editor_for({10: {'type': 'C', 'size': 2, 'geometry': [a]},
-                         11: {'type': 'R', 'size': 0, 'width': 1, 'height': 3, 'geometry': []}},
-                        selected=[a])
-    assert selection_module.apply_transcode(editor, 11) != 'fail'
-    assert editor.storage_dict[10]['geometry'] == []
-    (moved,) = editor.storage_dict[11]['geometry']
-    assert moved.geo['solid'].bounds == pytest.approx((2.5, 2.5, 3.5, 5.5))
-    assert len(editor.history.undo_stack) == 1
+def test_transcode_takes_the_target_shape_refuses_regions_and_tracks_and_saves_as_a_flash(app, subtests):
+    with subtests.test('flash takes the target shape at the same center'):
+        a = flash_at(3, 4)
+        editor = editor_for({10: {'type': 'C', 'size': 2, 'geometry': [a]},
+                             11: {'type': 'R', 'size': 0, 'width': 1, 'height': 3, 'geometry': []}},
+                            selected=[a])
+        assert selection_module.apply_transcode(editor, 11) != 'fail'
+        assert editor.storage_dict[10]['geometry'] == []
+        (moved,) = editor.storage_dict[11]['geometry']
+        assert moved.geo['solid'].bounds == pytest.approx((2.5, 2.5, 3.5, 5.5))
+        assert len(editor.history.undo_stack) == 1
 
+    with subtests.test('regions and tracks are refused for non-circular apertures'):
+        for source in ('region', 'track'):
+            rect = {11: {'type': 'R', 'size': 0, 'width': 1, 'height': 3, 'geometry': []}}
+            if source == 'region':
+                shape = region([(0, 0), (4, 0), (4, 4)])
+                storage = {0: {'type': 'REG', 'size': 0, 'geometry': [shape]}, **rect}
+            else:
+                shape = track([(0, 0), (10, 0)])
+                storage = {10: {'type': 'C', 'size': 2, 'geometry': [shape]}, **rect}
+            editor = editor_for(storage, selected=[shape])
+            before = storage_ids(editor)
+            assert selection_module.apply_transcode(editor, 11) == 'fail', source
+            assert storage_ids(editor) == before
+            assert not editor.history.undo_stack
 
-def test_transcode_refuses_regions_and_tracks_to_non_circular_apertures():
-    for source in ('region', 'track'):
-        rect = {11: {'type': 'R', 'size': 0, 'width': 1, 'height': 3, 'geometry': []}}
-        if source == 'region':
-            shape = region([(0, 0), (4, 0), (4, 4)])
-            storage = {0: {'type': 'REG', 'size': 0, 'geometry': [shape]}, **rect}
-        else:
-            shape = track([(0, 0), (10, 0)])
-            storage = {10: {'type': 'C', 'size': 2, 'geometry': [shape]}, **rect}
-        editor = editor_for(storage, selected=[shape])
-        before = storage_ids(editor)
-        assert selection_module.apply_transcode(editor, 11) == 'fail', source
-        assert storage_ids(editor) == before
-        assert not editor.history.undo_stack
+    with subtests.test('a transcoded flash saves as a rectangular flash'):
+        flash = flash_at(5, 5)
+        editor = editor_for({10: {'type': 'C', 'size': 2, 'geometry': [flash]},
+                             11: {'type': 'R', 'size': 2.5, 'width': 2, 'height': 1.5, 'geometry': []}},
+                            selected=[flash])
+        assert selection_module.apply_transcode(editor, 11) != 'fail'
+        assert not editor.loaded_as_regions
+        assert_saved_as_flashes(app, editor)
 
 
 def test_snap_to_grid_moves_flash_centers_and_track_vertices():
@@ -1696,16 +1705,6 @@ def assert_saved_as_flashes(app, editor):
     assert parsed.parse_lines(result['obj'].source_file.splitlines()) is None
     assert any(isinstance(record['follow'], Point) for aperture in parsed.tools.values()
                if aperture.get('type') in ('R', 'O') for record in aperture['geometry'])
-
-
-def test_transcoded_flash_saves_as_a_rectangular_flash(app):
-    flash = flash_at(5, 5)
-    editor = editor_for({10: {'type': 'C', 'size': 2, 'geometry': [flash]},
-                         11: {'type': 'R', 'size': 2.5, 'width': 2, 'height': 1.5, 'geometry': []}},
-                        selected=[flash])
-    assert selection_module.apply_transcode(editor, 11) != 'fail'
-    assert not editor.loaded_as_regions
-    assert_saved_as_flashes(app, editor)
 
 
 def test_database_autoloads_only_checked_apertures_with_converted_dimensions(tmp_path):

@@ -43,26 +43,33 @@ def create(client, name, geometry):
     return client.app.collection.get_by_name(name)
 
 
-@pytest.mark.parametrize('operation,area', [
-    ('union', 6), ('difference', 2), ('intersection', 2), ('xor', 4), ('clip', 2)])
-def test_boolean_outputs_preserve_sources_and_undo(geometry_client, operation, area):
+def reset_client(client):
+    assert _pump_until(lambda: not client.app.projects.is_busy())
+    client.app.collection.delete_all()
+    client.app.history.clear()
+
+
+def test_boolean_outputs_preserve_sources_and_undo(geometry_client, subtests):
     from appMCP.GeometryOps import dispatch
 
     client = geometry_client
-    first = create(client, 'first', box(0, 0, 2, 2))
-    second = create(client, 'second', box(1, 0, 3, 2))
-    source = first.source_file
-    result = dispatch(client, 'flatcam_geometry_operation',
-                      dict(names=['first', 'second'], operation=operation, outname='result', units='mm'))
-    assert result['status'] == 'ok', result
-    output = client.app.collection.get_by_name('result')
-    assert unary_union(output.solid_geometry).area == pytest.approx(area)
-    assert unary_union(first.solid_geometry).equals(box(0, 0, 2, 2))
-    assert first.source_file == source and second in client.app.collection.get_list()
-    assert client.app.history.undo(), client.app.history.blocked_reason()
-    assert client.app.collection.get_by_name('result') is None
-    assert client.app.history.redo()
-    assert unary_union(client.app.collection.get_by_name('result').solid_geometry).area == pytest.approx(area)
+    for operation, area in [('union', 6), ('difference', 2), ('intersection', 2), ('xor', 4), ('clip', 2)]:
+        with subtests.test(operation):
+            reset_client(client)
+            first = create(client, 'first', box(0, 0, 2, 2))
+            second = create(client, 'second', box(1, 0, 3, 2))
+            source = first.source_file
+            result = dispatch(client, 'flatcam_geometry_operation',
+                              dict(names=['first', 'second'], operation=operation, outname='result', units='mm'))
+            assert result['status'] == 'ok', result
+            output = client.app.collection.get_by_name('result')
+            assert unary_union(output.solid_geometry).area == pytest.approx(area)
+            assert unary_union(first.solid_geometry).equals(box(0, 0, 2, 2))
+            assert first.source_file == source and second in client.app.collection.get_list()
+            assert client.app.history.undo(), client.app.history.blocked_reason()
+            assert client.app.collection.get_by_name('result') is None
+            assert client.app.history.redo()
+            assert unary_union(client.app.collection.get_by_name('result').solid_geometry).area == pytest.approx(area)
 
 
 def test_creation_units_drills_conversion_and_safe_properties(geometry_client):
@@ -114,25 +121,28 @@ def test_invalid_requests_do_not_create_or_modify(geometry_client):
     assert len(client.app.history.undo_stack) == before
 
 
-@pytest.mark.parametrize('operation,options,expected', [
-    ('buffer', dict(distance=1 / 25.4), box(-1, -1, 3, 3).bounds),
-    ('simplify', dict(tolerance=0.01), box(0, 0, 2, 2).bounds),
-    ('repair', {}, box(0, 0, 2, 2).bounds),
-    ('hull', {}, box(0, 0, 2, 2).bounds),
-    ('bounding_box', {}, box(0, 0, 2, 2).bounds),
-    ('boundaries', {}, box(0, 0, 2, 2).bounds)])
-def test_geometry_processing_in_request_units(geometry_client, operation, options, expected):
+def test_geometry_processing_in_request_units(geometry_client, subtests):
     from appMCP.GeometryOps import dispatch
 
     client = geometry_client
-    create(client, 'source', box(0, 0, 2, 2))
-    result = dispatch(client, 'flatcam_geometry_operation', dict(
-        names=['source'], operation=operation, outname='processed', units='in', **options))
-    assert result['status'] == 'ok', result
-    geometry = unary_union(client.app.collection.get_by_name('processed').solid_geometry)
-    assert geometry.bounds == pytest.approx(expected)
-    if operation == 'boundaries':
-        assert geometry.area == 0 and geometry.length == pytest.approx(8)
+    cases = [
+        ('buffer', dict(distance=1 / 25.4), box(-1, -1, 3, 3).bounds),
+        ('simplify', dict(tolerance=0.01), box(0, 0, 2, 2).bounds),
+        ('repair', {}, box(0, 0, 2, 2).bounds),
+        ('hull', {}, box(0, 0, 2, 2).bounds),
+        ('bounding_box', {}, box(0, 0, 2, 2).bounds),
+        ('boundaries', {}, box(0, 0, 2, 2).bounds)]
+    for operation, options, expected in cases:
+        with subtests.test(operation):
+            reset_client(client)
+            create(client, 'source', box(0, 0, 2, 2))
+            result = dispatch(client, 'flatcam_geometry_operation', dict(
+                names=['source'], operation=operation, outname='processed', units='in', **options))
+            assert result['status'] == 'ok', result
+            geometry = unary_union(client.app.collection.get_by_name('processed').solid_geometry)
+            assert geometry.bounds == pytest.approx(expected)
+            if operation == 'boundaries':
+                assert geometry.area == 0 and geometry.length == pytest.approx(8)
 
 
 @pytest.mark.parametrize('kind', ['geometry', 'gerber', 'excellon'])

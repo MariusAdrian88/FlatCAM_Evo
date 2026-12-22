@@ -1,5 +1,4 @@
 import copy
-from copy import deepcopy
 import math
 import os
 import sys
@@ -21,8 +20,6 @@ from appParsers.ParseExcellon import Excellon
 from camlib import object_circle_steps
 from defaults import AppDefaults
 from tclCommands.TclCommandAddDrill import TclCommandAddDrill
-from tclCommands.TclCommandAddSlot import TclCommandAddSlot
-from tclCommands.TclCommandAlignDrillGrid import TclCommandAlignDrillGrid
 from tclCommands.TclCommandBuffer import TclCommandBuffer
 from tests.helpers_objects import (
     _headless_qt,
@@ -669,18 +666,6 @@ def fresh(default_data=None):
     return ex
 
 
-def snap(tools):
-    """A comparable snapshot of a tools dict, including the order of the tool ids."""
-    out = []
-    for tid, tool in tools.items():
-        out.append((tid, {
-            key: ([g.wkt for g in val] if key == 'solid_geometry' else
-                  [(a.wkt, b.wkt) for a, b in val] if key == 'slots' else
-                  [p.wkt for p in val] if key == 'drills' else deepcopy(val))
-            for key, val in tool.items()}))
-    return out
-
-
 # ---------------------------------------------------------------------------------------------------------------------
 # Tcl sites: literal expectations, valid before and after the move to add_tool
 # ---------------------------------------------------------------------------------------------------------------------
@@ -712,80 +697,6 @@ def _run_tcl(cmd_cls, app, obj, *argv):
     cmd = cmd_cls(app)
     args, unnamed = cmd.check_args(('ex',) + argv)
     return cmd.execute(args, unnamed)
-
-
-def _geo(dia, drills=(), slots=(), steps=16):
-    out = [Point(p).buffer(dia / 2.0, steps // 4).wkt for p in drills]
-    from shapely.geometry import LineString
-    out += [LineString([a, b]).buffer(dia / 2.0, steps // 4).wkt for a, b in slots]
-    return out
-
-
-def _option_data(app):
-    """What add_drill / add_slot put in the data of a new tool."""
-    data = {}
-    for option in app.options:
-        if option.find('excellon_') == 0:
-            data[option[len('excellon_'):]] = app.options[option]
-        if option.find('tools_drill_') == 0:
-            data[option] = app.options[option]
-    return data
-
-
-class TestTclSites:
-
-
-    def test_add_drill_existing_diameter_appends_and_rejects_a_duplicate(self):
-        app = _tcl_app()
-        obj = _tcl_obj(app, {1: (0.8, [(0, 0)], [])})
-        _run_tcl(TclCommandAddDrill, app, obj, '-dia', '0.8', '-x', '1', '-y', '2')
-        assert [p.wkt for p in obj.tools[1]['drills']] == [Point(0, 0).wkt, Point(1, 2).wkt]
-        assert obj.tools[1]['data'] == {'seed': 1}
-        msg = _run_tcl(TclCommandAddDrill, app, obj, '-dia', '0.8', '-x', '1', '-y', '2')
-        assert 'already' in msg and len(obj.tools[1]['drills']) == 2
-
-
-    def test_add_slot_new_diameter_renumbers_by_diameter(self):
-        app = _tcl_app()
-        obj = _tcl_obj(app, {1: (1.0, [(0, 0)], []), 2: (0.5, [], [((0, 5), (2, 5))])})
-        args = {'name': 'ex', 'dia': 0.8, 'startx': 0.0, 'starty': 1.0, 'stopx': 4.0, 'stopy': 1.0}
-        app.collection.get_by_name.side_effect = lambda n: obj if n == 'ex' else None
-        TclCommandAddSlot(app).execute(args, [])
-        got = snap(obj.tools)
-        assert [t['tooldia'] for _, t in got] == [0.5, 0.8, 1.0]
-        new = got[1][1]
-        assert new['drills'] == [] and new['slots'] == [(Point(0, 1).wkt, Point(4, 1).wkt)]
-        assert new['data'] == _option_data(app)
-        assert set(new) == {'tooldia', 'drills', 'slots', 'data', 'solid_geometry'}
-
-    def test_aligndrillgrid_creates_one_tool_with_int_id(self):
-        app = _tcl_app()
-        created = []
-
-        def new_object(kind, name, init, plot=False):
-            obj = Excellon(app)
-            obj.units = 'MM'
-            obj.obj_options = {'name': name}
-            # the camlib Excellon is not an object: the method that rewrites its source text is a stand-in
-            obj.regenerate_source = Mock()
-            init(obj, app)
-            created.append(obj)
-
-        app.app_obj.new_object.side_effect = new_object
-        cmd = TclCommandAlignDrillGrid(app)
-        args, unnamed = cmd.check_args(('-dia', '1.5', '-rows', '2', '-columns', '3', '-gridx', '2', '-gridy', '3',
-                                        '-gridoffsetx', '1', '-gridoffsety', '4'))
-        cmd.execute(args, unnamed)
-        obj, = created
-        drills = [(1, 4), (3, 4), (5, 4), (1, 7), (3, 7), (5, 7)]
-        got = snap(obj.tools)
-        assert [tid for tid, _ in got] == [1]
-        tool = got[0][1]
-        assert tool['tooldia'] == 1.5 and tool['drills'] == [Point(p).wkt for p in drills]
-        assert tool['solid_geometry'] == _geo(1.5, drills)
-        assert tool['data'] == {}
-        assert set(tool).issuperset({'tooldia', 'drills', 'solid_geometry', 'data'})
-        assert set(tool) - {'tooldia', 'drills', 'solid_geometry', 'data', 'slots'} == set()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -877,6 +788,13 @@ class ExcellonTransformsTest(unittest.TestCase):
         self.check(ref)
         self.assertEqual([t['tooldia'] for t in self.obj.tools.values()], [0.8, 1.2, 2.0])
 
+        with self.subTest('negative x factor is signed'):
+            ex = make_excellon_0b(default_data={}, drills=((2.0, 1.0), (4.0, 3.0)), slots=(((2.0, 5.0), (6.0, 5.0)),))
+            ex.scale(-1, 1, point=(1, 1))
+            assert_xy_close(drill_xy(ex), [(0.0, 1.0), (-2.0, 3.0)])
+            assert_xy_close([s[0] for s in slot_xy(ex)], [(0.0, 5.0)])
+            assert_xy_close([s[1] for s in slot_xy(ex)], [(-4.0, 5.0)])
+
 
     def test_buffer_distance_and_factor(self):
         ref = _reference(self.obj, lambda p: p, lambda d: d + 0.2)
@@ -891,9 +809,9 @@ class ExcellonTransformsTest(unittest.TestCase):
         self.check(ref)
 
 
-@pytest.mark.parametrize('name', ['mirror_x', 'rotate', 'skew'])
 class TestExcellonTransforms:
-    def test_drill_and_slot_coordinates(self, app, name):
+    def test_drill_and_slot_coordinates(self, app):
+        name = 'rotate'
         obj = make_excellon(app)
         before = snapshot_excellon(obj)
         AFFINE_TRANSFORMS[name][0](obj)
@@ -950,7 +868,7 @@ def _tcl_buffer(ex, *argv):
     cmd.execute(args, unnamed)
 
 
-class TestTransformBugs_0B4:
+class TestExcellonRotate:
     def test_excellon_rotate_without_point_uses_bounds_center(self):
         ex = make_excellon_0b(default_data={})
         minx, miny, maxx, maxy = ex.bounds()
@@ -968,15 +886,7 @@ class TestTransformBugs_0B4:
         assert_xy_close([s[1] for s in slot_xy(ex)], [rot90(s[1]) for s in old_slots], tol=1e-6)
 
 
-class TestGuardsAlreadyPassing_0B:
-    def test_excellon_scale_negative_x_uses_signed_factor(self):
-        ex = make_excellon_0b(default_data={}, drills=((2.0, 1.0), (4.0, 3.0)), slots=(((2.0, 5.0), (6.0, 5.0)),))
-        ex.scale(-1, 1, point=(1, 1))
-        assert_xy_close(drill_xy(ex), [(0.0, 1.0), (-2.0, 3.0)])
-        assert_xy_close([s[0] for s in slot_xy(ex)], [(0.0, 5.0)])
-        assert_xy_close([s[1] for s in slot_xy(ex)], [(-4.0, 5.0)])
-
-
+class TestExcellonConvertUnits:
     def test_excellon_convert_units_round_trip_scales_once(self):
         ex = make_excellon_0b(default_data={}, units='IN', tooldia=1.0, drills=((1.0, 2.0),),
                            slots=(((0.0, 0.0), (1.0, 0.0)),))

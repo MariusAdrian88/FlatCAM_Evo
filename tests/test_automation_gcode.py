@@ -8,7 +8,7 @@ from test_automation import real_app
 
 @pytest.mark.parametrize('kind', ['geometry', 'excellon'])
 def test_generate_and_inspect_job(real_app, kind, monkeypatch, tmp_path):
-    from appMCP import Gcode
+    from appMCP import Files, Gcode
     from appMCP.Gerber import Client
 
     app = real_app
@@ -42,19 +42,19 @@ def test_generate_and_inspect_job(real_app, kind, monkeypatch, tmp_path):
     assert call('check_gcode', **target)['check'] == 'not_checked'
     assert call('machine_status')['cached'] is True
     path = tmp_path / (name + '.nc')
-    monkeypatch.setattr(app.automation_tool, '_confirm_dialog', lambda text: False)
+    monkeypatch.setattr(Files, '_confirm', lambda *args: False)
     assert call('export_gcode', **target, path=str(path))['status'] == 'error'
     assert not path.exists()
 
-    def revoke(text):
+    def revoke(*args):
         client.runner.permissions['save_file'] = False
         return True
 
-    monkeypatch.setattr(app.automation_tool, '_confirm_dialog', revoke)
+    monkeypatch.setattr(Files, '_confirm', revoke)
     assert call('export_gcode', **target, path=str(path))['status'] == 'error'
     assert not path.exists()
     client.runner.permissions['save_file'] = True
-    monkeypatch.setattr(app.automation_tool, '_confirm_dialog', lambda text: True)
+    monkeypatch.setattr(Files, '_confirm', lambda *args: True)
     assert call('export_gcode', **target, path=str(path))['status'] == 'ok'
     assert path.read_text(encoding='utf-8').splitlines()[1:3] == section['lines']
     assert call('export_gcode', **target, path=str(path))['status'] == 'error'
@@ -101,32 +101,34 @@ def machine_client():
     return client, sender, job, calls
 
 
-@pytest.mark.parametrize('action,args,method', [
-    ('connect', {}, 'on_grbl_connect'), ('disconnect', {}, 'on_grbl_connect'),
-    ('start', dict(job='checked'), 'on_start'), ('hold', {}, '_on_hold_button'),
-    ('stop', {}, 'on_stream_stop'), ('resume', {}, '_on_resume_button'),
-    ('jog', dict(direction='xplus', step_mm=2), 'on_grbl_jog'),
-    ('spindle', dict(enabled=True), 'on_spindle_button'),
-    ('spindle', dict(enabled=False), 'on_spindle_button'),
-])
-def test_machine_approved_native_actions(monkeypatch, action, args, method):
+def test_machine_approved_native_actions(monkeypatch, subtests):
     from appMCP import Machine
 
-    client, sender, job, calls = machine_client()
-    if action == 'connect':
-        sender._grbl_connected, sender.grbl_ser_port = False, None
-        sender._grbl_connect_attempt = None
     monkeypatch.setattr(Machine, '_checked_job', lambda job, text: ('checked', text))
-    prompts = []
-    client.app.automation_tool._confirm_dialog = lambda text: prompts.append(text) or True
-    result = Machine.dispatch(client, 'flatcam_machine_' + action, args)
-    assert result['status'] == 'ok', result
-    assert len(calls) == 1 and calls[0][0] == method
-    assert bool(prompts) == (action not in ('hold', 'stop'))
-    if action == 'jog':
-        assert calls[0][2] == dict(direction='xplus', step=2)
-    if prompts:
-        assert action in prompts[0] and 'virtual_grbl' in prompts[0]
+    cases = [
+        ('connect', {}, 'on_grbl_connect'), ('disconnect', {}, 'on_grbl_connect'),
+        ('start', dict(job='checked'), 'on_start'), ('hold', {}, '_on_hold_button'),
+        ('stop', {}, 'on_stream_stop'), ('resume', {}, '_on_resume_button'),
+        ('jog', dict(direction='xplus', step_mm=2), 'on_grbl_jog'),
+        ('spindle', dict(enabled=True), 'on_spindle_button'),
+        ('spindle', dict(enabled=False), 'on_spindle_button'),
+    ]
+    for action, args, method in cases:
+        with subtests.test(action + str(args)):
+            client, sender, job, calls = machine_client()
+            if action == 'connect':
+                sender._grbl_connected, sender.grbl_ser_port = False, None
+                sender._grbl_connect_attempt = None
+            prompts = []
+            client.app.automation_tool._confirm_dialog = lambda text: prompts.append(text) or True
+            result = Machine.dispatch(client, 'flatcam_machine_' + action, args)
+            assert result['status'] == 'ok', result
+            assert len(calls) == 1 and calls[0][0] == method
+            assert bool(prompts) == (action not in ('hold', 'stop'))
+            if action == 'jog':
+                assert calls[0][2] == dict(direction='xplus', step=2)
+            if prompts:
+                assert action in prompts[0] and 'virtual_grbl' in prompts[0]
 
 
 def test_machine_approval_rejects_changed_context(monkeypatch):
@@ -466,6 +468,7 @@ def test_gcode_reviewed_edit_copy(real_app, monkeypatch, tmp_path):
     from copy import deepcopy
     from types import SimpleNamespace
     from appCommon.machine_profile.profile import MachineProfile, save_profile
+    from appMCP import Files
     from appMCP.Gerber import Client
     from appParsers.ParseGCode import parse_gcode
 
@@ -526,6 +529,7 @@ def test_gcode_reviewed_edit_copy(real_app, monkeypatch, tmp_path):
     section = client.call('flatcam_gcode_section', dict(names=['reviewed_copy']))
     assert any('X3' in line for line in section['lines'])
     output = tmp_path / 'reviewed.nc'
+    monkeypatch.setattr(Files, '_confirm', lambda *args: True)
     assert client.call('flatcam_export_gcode', dict(names=['reviewed_copy'], path=str(output)))['status'] == 'ok'
     assert 'X3' in output.read_text()
     snippet = client.call('flatcam_edit_gcode_copy', dict(

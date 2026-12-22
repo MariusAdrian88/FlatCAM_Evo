@@ -82,41 +82,63 @@ def test_blank_geometry_factory_accepts_a_diameter_list(no_shape_collection):
     assert created[0].tools[1]['data']['name'] == 'blank'
 
 
-@pytest.mark.parametrize('has_tools', [True, False])
-def test_legacy_geometry_load_preserves_shared_shapes_and_saved_settings(no_shape_collection, has_tools):
+def test_geometry_load_and_reload_preserve_shared_shapes_and_saved_settings(no_shape_collection, subtests):
     from appObjects.GeometryObject import GeometryObject
     from tests.helpers_objects import make_app_0b
-    from shapely.geometry import LineString
-    geo = GeometryObject('geometry', make_app_0b())
-    shapes = [LineString([(0, 0), (1, 0)]), LineString([(0, 1), (1, 1)])]
-    # an old copy in a tool: the old app scaled, moved and edited only the shared shapes
-    stale = [LineString([(5, 5), (6, 6)])]
-    tools = {'3': {'tooldia': 0.5, 'data': {'cutz': -0.25, 'endz': 15}, 'solid_geometry': stale},
-             '7': {'tooldia': 1.0, 'data': {'cutz': -0.5}, 'solid_geometry': []}} if has_tools else {}
-    saved = dict(geo.to_dict(), multigeo=False, tools=tools, solid_geometry=shapes)
-    saved.pop('source_file', None)
-    geo.from_dict(saved)
-    assert list(geo.tools) == (['3', '7'] if has_tools else [1])
-    for tool in geo.tools.values():
-        assert tool['solid_geometry'] == shapes
-    # every tool mills the shapes, the object holds each shape 1 time
-    assert geo.solid_geometry == shapes
-    assert geo.bounds() == (0.0, 0.0, 1.0, 1.0)
-    if has_tools:
-        assert geo.tools['3']['data'] == {'cutz': -0.25, 'endz': 15}
-    assert geo.source_file == ''
+    from shapely import LineString
 
+    for has_tools in (True, False):
+        with subtests.test('legacy load, tools=%s' % has_tools):
+            geo = GeometryObject('geometry', make_app_0b())
+            shapes = [LineString([(0, 0), (1, 0)]), LineString([(0, 1), (1, 1)])]
+            # an old copy in a tool: the old app scaled, moved and edited only the shared shapes
+            stale = [LineString([(5, 5), (6, 6)])]
+            tools = {'3': {'tooldia': 0.5, 'data': {'cutz': -0.25, 'endz': 15}, 'solid_geometry': stale},
+                     '7': {'tooldia': 1.0, 'data': {'cutz': -0.5}, 'solid_geometry': []}} if has_tools else {}
+            saved = dict(geo.to_dict(), multigeo=False, tools=tools, solid_geometry=shapes)
+            saved.pop('source_file', None)
+            geo.from_dict(saved)
+            assert list(geo.tools) == (['3', '7'] if has_tools else [1])
+            for tool in geo.tools.values():
+                assert tool['solid_geometry'] == shapes
+            # every tool mills the shapes, the object holds each shape 1 time
+            assert geo.solid_geometry == shapes
+            assert geo.bounds() == (0.0, 0.0, 1.0, 1.0)
+            if has_tools:
+                assert geo.tools['3']['data'] == {'cutz': -0.25, 'endz': 15}
+            assert geo.source_file == ''
 
-def test_geometry_reload_preserves_tool_shapes_with_an_empty_legacy_aggregate(no_shape_collection):
-    from appObjects.GeometryObject import GeometryObject
-    from tests.helpers_objects import make_app_0b
-    from shapely.geometry import LineString
-    geo = GeometryObject('geometry', make_app_0b())
-    shapes = [LineString([(0, 0), (1, 2)])]
-    geo.tools[1]['solid_geometry'] = shapes
-    restored = GeometryObject('restored', geo.app)
-    restored.from_dict(geo.to_dict())
-    assert restored.tools[1]['solid_geometry'] == shapes
+    with subtests.test('reload with an empty legacy aggregate'):
+        geo = GeometryObject('geometry', make_app_0b())
+        shapes = [LineString([(0, 0), (1, 2)])]
+        geo.tools[1]['solid_geometry'] = shapes
+        restored = GeometryObject('restored', geo.app)
+        restored.from_dict(geo.to_dict())
+        assert restored.tools[1]['solid_geometry'] == shapes
+
+    for mode in ('missing', None, False, True):
+        with subtests.test('load without mode, multigeo=%s' % mode):
+            app = make_app_0b()
+            source = GeometryObject('source', app)
+            top = LineString([(1, 2), (3, 4)])
+            own = LineString([(10, 20), (30, 40)])
+            saved = source.to_dict()
+            saved.update(solid_geometry=[top], tools={1: dict(source.default_tool(), solid_geometry=[])})
+            if mode == 'missing':
+                # a file of an old release without the key (a new save always holds it)
+                saved.pop('multigeo', None)
+            else:
+                saved['multigeo'] = mode
+            restored = GeometryObject('loaded', app)
+            restored.from_dict(saved)
+            if mode is not True:
+                assert len(restored.solid_geometry) == 1
+                assert restored.solid_geometry[0].equals_exact(top, 0)
+            saved['tools'][1]['solid_geometry'] = [own]
+            restored.from_dict(saved)
+            assert len(restored.solid_geometry) == 1
+            # a single-geo object milled its shared shapes; the copy in its tool could be older
+            assert restored.solid_geometry[0].equals_exact(top if mode is False else own, 0)
 
 
 def test_script_edits_survive_load_serialization_and_copy(tmp_path, monkeypatch, no_shape_collection):
@@ -230,8 +252,15 @@ def test_document_saves_html_with_formatting_and_the_toolbar_follows_the_cursor(
     app2.ui.close()
 
 
-@pytest.mark.parametrize('document_type', ['text', 'html', 'pdf'])
-def test_document_survives_a_project_save_and_load(tmp_path, no_shape_collection, document_type):  # noqa: F811
+def test_document_survives_a_project_save_and_load(tmp_path, no_shape_collection, subtests):  # noqa: F811
+    for document_type in ('text', 'html', 'pdf'):
+        with subtests.test(document_type):
+            folder = tmp_path / document_type
+            folder.mkdir()
+            _check_document_survives_a_project_save_and_load(folder, document_type)
+
+
+def _check_document_survives_a_project_save_and_load(tmp_path, document_type):
     # DocumentObject.set_ui() replaced ser_attrs with an 'options' attribute that FlatCAM objects do not have: with a
     # Document in the project, to_dict() raised and every project save (and autosave) failed with "Failed."
     from appCommon.ProjectFile import load_project_file
@@ -278,8 +307,15 @@ def test_document_survives_a_project_save_and_load(tmp_path, no_shape_collection
     app.ui.close()
 
 
-@pytest.mark.parametrize('suffix', ['.PDF', '.txt', '.html', '.FlatDoc', '.log'])
-def test_open_document_routes_content_and_rejects_invalid_input(tmp_path, no_shape_collection, suffix):
+def test_open_document_routes_content_and_rejects_invalid_input(tmp_path, no_shape_collection, subtests):
+    for suffix in ('.PDF', '.txt', '.html', '.FlatDoc', '.log'):
+        with subtests.test(suffix):
+            folder = tmp_path / suffix.strip('.')
+            folder.mkdir()
+            _check_open_document_routes_content(folder, suffix)
+
+
+def _check_open_document_routes_content(tmp_path, suffix):
     from appGUI.ObjectUI import DocumentObjectUI
     from appHandlers.appIO import appIO
     from tests.test_pdf_viewer import pdf_bytes
@@ -316,9 +352,16 @@ def test_open_document_routes_content_and_rejects_invalid_input(tmp_path, no_sha
     app.ui.close()
 
 
-@pytest.mark.parametrize('document_type,suffix', [('pdf', '.pdf'), ('text', '.txt'), ('html', '.html')])
 def test_document_save_uses_content_type_and_keeps_existing_file_on_failure(
-        tmp_path, monkeypatch, no_shape_collection, document_type, suffix):
+        tmp_path, monkeypatch, no_shape_collection, subtests):
+    for document_type, suffix in [('pdf', '.pdf'), ('text', '.txt'), ('html', '.html')]:
+        with subtests.test(document_type):
+            folder = tmp_path / document_type
+            folder.mkdir()
+            _check_document_save_uses_content_type(folder, monkeypatch, document_type, suffix)
+
+
+def _check_document_save_uses_content_type(tmp_path, monkeypatch, document_type, suffix):
     from tests.test_pdf_viewer import pdf_bytes
     qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     content = pdf_bytes() if document_type == 'pdf' else 'café <b>board</b>'
@@ -498,35 +541,6 @@ def test_geometry_one_shot_conversion_keeps_shared_shapes_once(target_kind, no_s
         assert len(drills) == 2
         assert drills[0].distance(Point(2, 3)) < 1e-9
         assert drills[1].distance(Point(7, 3)) < 1e-9
-
-
-@pytest.mark.parametrize('mode', ['missing', None, False, True])
-def test_geometry_load_without_mode_preserves_top_shapes_only_when_tools_are_empty(mode, no_shape_collection):
-    from appObjects.GeometryObject import GeometryObject
-    from shapely import LineString
-    from tests.helpers_objects import make_app_0b
-
-    app = make_app_0b()
-    source = GeometryObject('source', app)
-    top = LineString([(1, 2), (3, 4)])
-    own = LineString([(10, 20), (30, 40)])
-    saved = source.to_dict()
-    saved.update(solid_geometry=[top], tools={1: dict(source.default_tool(), solid_geometry=[])})
-    if mode == 'missing':
-        # a file of an old release without the key (a new save always holds it)
-        saved.pop('multigeo', None)
-    else:
-        saved['multigeo'] = mode
-    restored = GeometryObject('loaded', app)
-    restored.from_dict(saved)
-    if mode is not True:
-        assert len(restored.solid_geometry) == 1
-        assert restored.solid_geometry[0].equals_exact(top, 0)
-    saved['tools'][1]['solid_geometry'] = [own]
-    restored.from_dict(saved)
-    assert len(restored.solid_geometry) == 1
-    # a single-geo object milled its shared shapes; the copy in its tool could be older
-    assert restored.solid_geometry[0].equals_exact(top if mode is False else own, 0)
 
 
 def _code_editor_saving_to(output, monkeypatch, text):

@@ -171,12 +171,48 @@ def _validated_capture_options(options):
     return clean
 
 
+_GEOMETRY_SELECTION_RESETS = frozenset({'select_shape', 'select_by_size'})
+_GEOMETRY_SELECTION_USES = frozenset({'invert_selection', 'delete_by_size'})
+
+
+def _selection_dependent(entries, operations):
+    """Whether a selection-dependent operation can see the initial selection.
+
+    A full selection reset makes later operations independent of the baseline.
+    Partial selection edits keep the baseline dependence until a reset.
+    """
+    for entry in entries:
+        name = entry.get('op') if isinstance(entry, dict) else None
+        if not isinstance(name, str) or name not in operations:
+            continue
+        if name in _GEOMETRY_SELECTION_RESETS:
+            return False
+        if name in _GEOMETRY_SELECTION_USES:
+            return True
+    return False
+
+
+def _selection_references(storage, names):
+    selected = []
+    for shape in getattr(storage, 'selected', ()):
+        alias = names.get(shape_id(shape))
+        if alias is None:
+            return None
+        selected.append(alias)
+    return selected
+
+
 class Recorder:
     def __init__(self, storage):
         self.data = dict(version=1, units=storage.units, baseline=fingerprint(storage.apertures, storage.units),
                          resolution=resolution(storage.app.options, storage),
                          operations=[], checkpoints=[], checkpoint_options={})
         self.names = {value: key for key, value in references(storage.apertures).items()}
+        if getattr(storage, 'kind', None) == 'geometry':
+            selected = _selection_references(storage, self.names)
+            if selected is None:
+                raise ValueError('Geometry selection does not match the baseline shapes.')
+            self.data['selection'] = selected
         self.resolution_changed = False
 
     def validate_resolution(self):
@@ -224,14 +260,20 @@ def prepare(recording, editor, permission, font, adapter=None):
         if not isinstance(data, dict) or not {
                 'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints'} <= set(data) or \
                 set(data) - {'version', 'units', 'baseline', 'resolution', 'operations', 'checkpoints',
-                             'checkpoint_options'}:
+                             'selection', 'checkpoint_options'}:
             raise ValueError('Invalid recording.')
         if type(data['version']) is not int or data['version'] != 1:
             raise ValueError('Unsupported recording version.')
+        if 'selection' in data and (not isinstance(data['selection'], list) or any(
+                not isinstance(value, str) or not value for value in data['selection'])):
+            raise ValueError('Invalid recording selection.')
         baseline = adapter.baseline if adapter else editor.storage_dict
-        if data['units'] != editor.units or data['resolution'] != resolution(editor.app.options, adapter) or \
-                data['baseline'] != fingerprint(baseline, editor.units):
-            raise ValueError('Recording baseline does not match this layer.')
+        if data['units'] != editor.units:
+            raise ValueError('Recording baseline units do not match this layer.')
+        if data['resolution'] != resolution(editor.app.options, adapter):
+            raise ValueError('Recording baseline resolution does not match this layer.')
+        if data['baseline'] != fingerprint(baseline, editor.units):
+            raise ValueError('Recording baseline content does not match this layer.')
         entries = data['operations']
         checkpoints = data['checkpoints']
         if not isinstance(entries, list) or not entries or not isinstance(checkpoints, list) or any(
@@ -259,6 +301,14 @@ def prepare(recording, editor, permission, font, adapter=None):
             storage = GerberStorage(tools, editor.app, editor.units)
             operations = OPERATIONS
         aliases = references(storage.apertures)
+        if adapter and getattr(adapter, 'kind', None) == 'geometry' and \
+                _selection_dependent(entries, operations):
+            if 'selection' not in data:
+                raise ValueError('Recording has no baseline selection for selection-dependent operations.')
+            names = {identity: alias for alias, identity in aliases.items()}
+            current = _selection_references(storage, names)
+            if current is None or set(current) != set(data['selection']):
+                raise ValueError('Recording baseline selection does not match this layer.')
         items = []
         units = []
         for index, entry in enumerate(entries):

@@ -14,7 +14,7 @@ from shapely import Point
 from tests.grbl_stream_helpers import make_levelled_stream_tool, spy_reserve, JOB
 from tests.test_grbl_sender_construct import make_app
 from tests.test_grbl_view3d import show_tool, fake_canvas, SPLIT_ARC_JOB
-from tests.test_levelling_audit import FakeGrbl
+from tests.test_levelling_tool import FakeGrbl
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
 
@@ -273,18 +273,17 @@ class SenderStartWorkflowTest(unittest.TestCase):
                     self.assertEqual(ToolGCodeSender._choose_height_map(tool), choice)
                 box.setDefaultButton.assert_called_once_with(buttons[2])
 
-    def test_source_change_while_choosing_map_cancels_start(self):
-        tool, _target, fake = self.make_tool()
-        tool._choose_height_map.side_effect = lambda: (tool._clear_probe_data(), 'existing')[1]
-        tool.on_start()
-        self.assertEqual(fake.commands(), [])
-
-    def test_check_mode_without_a_map_never_probes(self):
-        tool, _target, fake = self.make_tool()
-        tool.al_heights_valid = False
-        tool.ui.check_mode_cb.get_value.return_value = True
-        tool.on_start()
-        self.assertEqual(fake.commands(), [])
+    def test_check_mode_without_a_map_and_source_change_while_choosing_never_start(self):
+        for case in ('check mode without a map', 'source change while choosing'):
+            with self.subTest(case=case):
+                tool, _target, fake = self.make_tool()
+                if case == 'check mode without a map':
+                    tool.al_heights_valid = False
+                    tool.ui.check_mode_cb.get_value.return_value = True
+                else:
+                    tool._choose_height_map.side_effect = lambda: (tool._clear_probe_data(), 'existing')[1]
+                tool.on_start()
+                self.assertEqual(fake.commands(), [])
 
     def test_close_during_probe_prevents_stream(self):
         tool, _target, fake = self.make_tool()
@@ -417,15 +416,25 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             tool.on_start()
             self.assertEqual(tool.job_lines, ['G21', 'G90', 'G0 X10 Y10', 'G0 X0 Y0', 'M6', 'G1 X20 Y10 F100'])
 
-    def test_rejected_stream_does_not_start_and_start_is_free(self):
+    def test_rejected_stream_and_declined_confirmation_do_not_start_the_stream(self):
         import tempfile
-        for correction in (True, False):
-            with self.subTest(correction=correction), tempfile.TemporaryDirectory() as folder:
-                tool, fake = self.make_stream(folder, correction, self.OUT_OF_BED)
-                tool.on_start()
-                self.assertEqual(self.streamed(fake), [])
-                self.assertIsNone(tool._grbl_op)
-                self.assertTrue([m for m in tool.app.inform.emit.call_args_list if 'not started' in str(m)])
+        for case in ('rejected stream', 'declined confirmation'):
+            corrections = (True, False) if case == 'rejected stream' else (True,)
+            for correction in corrections:
+                with self.subTest(case=case, correction=correction), tempfile.TemporaryDirectory() as folder:
+                    source = self.OUT_OF_BED if case == 'rejected stream' else self.MARKED
+                    tool, fake = self.make_stream(folder, correction, source)
+                    if case == 'rejected stream':
+                        tool.on_start()
+                        self.assertEqual(self.streamed(fake), [])
+                        self.assertIsNone(tool._grbl_op)
+                        self.assertTrue([m for m in tool.app.inform.emit.call_args_list if 'not started' in str(m)])
+                    else:
+                        tool._confirm_profile_stream.return_value = False
+                        tool.on_start()
+                        self.assertTrue(tool._confirm_profile_stream.called)
+                        self.assertEqual(self.streamed(fake), [])
+                        self.assertIsNone(tool._grbl_op)
 
     def test_start_checks_inherited_incremental_mode_and_keeps_unknown_modes_unverified(self):
         import tempfile
@@ -446,16 +455,6 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             outcome = tool._profile_compute('G0 X10 Y10\n', tool._target(), active_profile_of(tool.app), op)
             self.assertIsNot(outcome.result.status, CheckStatus.CHECKED)
             tool._grbl_release(op)
-
-    def test_declined_confirmation_does_not_start_the_stream(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            tool, fake = self.make_stream(folder, True, self.MARKED)
-            tool._confirm_profile_stream.return_value = False
-            tool.on_start()
-            self.assertTrue(tool._confirm_profile_stream.called)
-            self.assertEqual(self.streamed(fake), [])
-            self.assertIsNone(tool._grbl_op)
 
     def test_restart_keeps_the_prepared_program_and_is_not_corrected_again(self):
         import tempfile
@@ -588,33 +587,28 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 if not rejected:
                     self.assertEqual(ended_how(tool), 'finished')
 
-    def test_tool_change_with_a_tlo_below_the_z_travel_refuses_every_resume_route(self):
-        import tempfile
-        from tests.test_grbl_job_control import ToolChangeFake
-        for name, route in self.RESUME_ROUTES:
-            with self.subTest(route=name), tempfile.TemporaryDirectory() as folder:
-                tool, fake = self.make_stream(folder, False, self.TOOL_CHANGE, ToolChangeFake)
-                tool._confirm_profile_resume = MagicMock(return_value=True)
-                self.run_tool_change(tool, fake, 'G43.1 Z-15', route)       # machine Z -45, travel is 40
-                self.assertNotIn(b'~', fake.written)
-                self.assertNotIn(b'G0 Z-10\n', fake.written)
-                texts = [str(m) for m in tool.app.inform.emit.call_args_list]
-                self.assertTrue([t for t in texts if 'resume refused' in t and 'Line 6' in t and 'z_travel' in t], texts)
-                tool.ui.hold_button.setDisabled.assert_called_with(True)
-                tool._confirm_profile_resume.assert_not_called()
-
-    def test_tool_change_with_a_safe_tlo_resumes_through_every_route(self):
+    def test_tool_change_resume_route_checks_the_tlo_against_the_z_travel(self):
         import tempfile
         from tests.test_grbl_job_control import ToolChangeFake
         from tests.grbl_stream_helpers import ended_how
-        for name, route in self.RESUME_ROUTES:
-            with self.subTest(route=name), tempfile.TemporaryDirectory() as folder:
-                tool, fake = self.make_stream(folder, False, self.TOOL_CHANGE, ToolChangeFake)
-                tool._confirm_profile_resume = MagicMock(return_value=True)
-                self.run_tool_change(tool, fake, 'G43.1 Z-2', route)
-                self.assertEqual(fake.written.count(b'~'), 1)
-                self.assertIn(b'G0 Z-10\n', fake.written)
-                self.assertEqual(ended_how(tool), 'finished')
+        for situation, command in (('below travel', 'G43.1 Z-15'), ('safe', 'G43.1 Z-2')):
+            for name, route in self.RESUME_ROUTES:
+                with self.subTest(situation=situation, route=name), tempfile.TemporaryDirectory() as folder:
+                    tool, fake = self.make_stream(folder, False, self.TOOL_CHANGE, ToolChangeFake)
+                    tool._confirm_profile_resume = MagicMock(return_value=True)
+                    # a TLO below the travel puts the machine Z at -45: travel is 40
+                    self.run_tool_change(tool, fake, command, route)
+                    if situation == 'below travel':
+                        self.assertNotIn(b'~', fake.written)
+                        self.assertNotIn(b'G0 Z-10\n', fake.written)
+                        texts = [str(m) for m in tool.app.inform.emit.call_args_list]
+                        self.assertTrue([t for t in texts if 'resume refused' in t and 'Line 6' in t and 'z_travel' in t], texts)
+                        tool.ui.hold_button.setDisabled.assert_called_with(True)
+                        tool._confirm_profile_resume.assert_not_called()
+                    else:
+                        self.assertEqual(fake.written.count(b'~'), 1)
+                        self.assertIn(b'G0 Z-10\n', fake.written)
+                        self.assertEqual(ended_how(tool), 'finished')
 
     def test_tool_change_resume_asks_when_the_recheck_has_warnings(self):
         import tempfile
@@ -845,84 +839,80 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             self.assertEqual(self.streamed(fake), [])
             self.assertFalse(tool.build_job())
 
-    def test_homing_is_not_blocked_by_the_correction(self):
+    def test_homing_and_jog_are_not_blocked_by_the_correction(self):
         import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            tool, fake = self.make_tool(folder, True)
-            tool.on_grbl_homing()
-            self.assertIn('$H', fake.commands())
-            self.assertFalse(self.refused(tool))
-
-    def test_jog_is_not_blocked_by_the_correction(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            tool, fake = self.make_tool(folder, True)
-            tool.ui.jog_step_entry.get_value.return_value = 1.0
-            tool.ui.jog_fr_entry.get_value.return_value = 100.0
-            tool.on_grbl_jog('xplus')
-            self.assertTrue(any(cmd.startswith('$J=') for cmd in fake.commands()), fake.commands())
-            self.assertFalse(self.refused(tool))
+        for action in ('homing', 'jog'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as folder:
+                tool, fake = self.make_tool(folder, True)
+                if action == 'homing':
+                    tool.on_grbl_homing()
+                    self.assertIn('$H', fake.commands())
+                else:
+                    tool.ui.jog_step_entry.get_value.return_value = 1.0
+                    tool.ui.jog_fr_entry.get_value.return_value = 100.0
+                    tool.on_grbl_jog('xplus')
+                    self.assertTrue(any(cmd.startswith('$J=') for cmd in fake.commands()), fake.commands())
+                self.assertFalse(self.refused(tool))
 
 
 class SenderSmallUiFixesTest(unittest.TestCase):
     def test_badges_and_coordinate_text_are_rendered_with_requested_shape(self):
+        from PyQt6 import QtCore
         from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel, SenderStatusStrip
 
-        strip = SenderStatusStrip()
-        panel = DroPanel()
-        self.addCleanup(strip.deleteLater)
-        self.addCleanup(panel.deleteLater)
-        strip.show()
-        panel.show()
-        QtWidgets.QApplication.processEvents()
-        for state in (None, 'Idle', 'Run', 'Hold', 'Alarm'):
-            strip.set_state(state)
+        with self.subTest('badges and coordinate text'):
+            strip = SenderStatusStrip()
+            panel = DroPanel()
+            self.addCleanup(strip.deleteLater)
+            self.addCleanup(panel.deleteLater)
+            strip.show()
+            panel.show()
             QtWidgets.QApplication.processEvents()
-            image = strip.grab().toImage()
-            ratio = image.devicePixelRatio()
-            label = strip.state_label
-            x, y = int(label.x() * ratio), int(label.y() * ratio)
-            self.assertNotEqual(image.pixelColor(x, y),
-                                image.pixelColor(x + int(label.width() * ratio / 2), y + 1))
-
-        toggle = panel.coordinate_mode_button
-        toggle.setFixedSize(toggle.size())
-        toggle.clearFocus()
-        text_image = toggle.grab().toImage()
-        toggle.setText('')
-        empty_image = toggle.grab().toImage()
-        points = [(x, y) for x in range(text_image.width()) for y in range(text_image.height())
-                  if text_image.pixel(x, y) != empty_image.pixel(x, y)]
-        self.assertTrue(points)
-        self.assertGreater(max(y for x, y in points) - min(y for x, y in points),
-                           max(x for x, y in points) - min(x for x, y in points))
-
-    def test_sender_hud_buttons_have_rounded_corners(self):
-        from PyQt6 import QtCore
-        from appPlugins.ToolGcodeSender.SenderStatusUI import DroPanel
-
-        tool = ToolGCodeSender(make_app())
-        tool.build_ui()
-        header = tool.ui.operate_header
-        panel = DroPanel()
-        self.addCleanup(header.deleteLater)
-        self.addCleanup(panel.deleteLater)
-        header.show()
-        panel.show()
-        QtWidgets.QApplication.processEvents()
-        for parent, button in ((header, tool.ui.start_button), (header, tool.ui.hold_button),
-                               (panel, panel.coordinate_mode_button)):
-            for checked in ((False, True) if button.isCheckable() else (False,)):
-                if button.isCheckable():
-                    button.setChecked(checked)
+            for state in (None, 'Idle', 'Run', 'Hold', 'Alarm'):
+                strip.set_state(state)
                 QtWidgets.QApplication.processEvents()
-                image = parent.grab().toImage()
+                image = strip.grab().toImage()
                 ratio = image.devicePixelRatio()
-                pos = button.mapTo(parent, QtCore.QPoint(0, 0))
-                x, y = round(pos.x() * ratio), round(pos.y() * ratio)
+                label = strip.state_label
+                x, y = int(label.x() * ratio), int(label.y() * ratio)
                 self.assertNotEqual(image.pixelColor(x, y),
-                                    image.pixelColor(x + round(button.width() * ratio / 2), y + 1),
-                                    (button.text(), checked))
+                                    image.pixelColor(x + int(label.width() * ratio / 2), y + 1))
+
+            toggle = panel.coordinate_mode_button
+            toggle.setFixedSize(toggle.size())
+            toggle.clearFocus()
+            text_image = toggle.grab().toImage()
+            toggle.setText('')
+            empty_image = toggle.grab().toImage()
+            points = [(x, y) for x in range(text_image.width()) for y in range(text_image.height())
+                      if text_image.pixel(x, y) != empty_image.pixel(x, y)]
+            self.assertTrue(points)
+            self.assertGreater(max(y for x, y in points) - min(y for x, y in points),
+                               max(x for x, y in points) - min(x for x, y in points))
+
+        with self.subTest('rounded HUD buttons'):
+            tool = ToolGCodeSender(make_app())
+            tool.build_ui()
+            header = tool.ui.operate_header
+            panel = DroPanel()
+            self.addCleanup(header.deleteLater)
+            self.addCleanup(panel.deleteLater)
+            header.show()
+            panel.show()
+            QtWidgets.QApplication.processEvents()
+            for parent, button in ((header, tool.ui.start_button), (header, tool.ui.hold_button),
+                                   (panel, panel.coordinate_mode_button)):
+                for checked in ((False, True) if button.isCheckable() else (False,)):
+                    if button.isCheckable():
+                        button.setChecked(checked)
+                    QtWidgets.QApplication.processEvents()
+                    image = parent.grab().toImage()
+                    ratio = image.devicePixelRatio()
+                    pos = button.mapTo(parent, QtCore.QPoint(0, 0))
+                    x, y = round(pos.x() * ratio), round(pos.y() * ratio)
+                    self.assertNotEqual(image.pixelColor(x, y),
+                                        image.pixelColor(x + round(button.width() * ratio / 2), y + 1),
+                                        (button.text(), checked))
 
     def test_jog_dock_hides_zero_controls_but_keeps_homing_and_wcs(self):
         tool = ToolGCodeSender(make_app())

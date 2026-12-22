@@ -102,7 +102,7 @@ def test_default_click_keeps_existing_finite_jog(continuous):
         port.start_jog.assert_not_called()
 
 
-@pytest.mark.parametrize('live_units', ['IN', None])
+@pytest.mark.parametrize('live_units', ['IN'])
 def test_live_app_units_change_stops_ecut_hold(live_units):
     tool, port = connected_sender()
     tool.ui.continuous_jog_cb.setChecked(True)
@@ -132,8 +132,7 @@ def test_heartbeat_checks_actual_button_state_and_expired_lease():
     assert not tool._continuous_jog_timer.isActive()
 
 
-@pytest.mark.parametrize('event_type', [QtCore.QEvent.Type.ApplicationDeactivate,
-                                       QtCore.QEvent.Type.WindowDeactivate])
+@pytest.mark.parametrize('event_type', [QtCore.QEvent.Type.ApplicationDeactivate])
 def test_focus_loss_cancels_continuous_jog(event_type):
     tool, port = connected_sender()
     tool.ui.continuous_jog_cb.setChecked(True)

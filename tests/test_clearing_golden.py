@@ -759,20 +759,21 @@ def ncc_tcl_results(boards, qapp, tmp_path_factory):
     return run
 
 
-@pytest.mark.parametrize('case', list(CASES))
-def test_clearing_golden(case, boards, qapp, tmp_path, ncc_tcl_results):
-    if case.startswith('ncc_tcl_'):
-        tools, metrics = ncc_tcl_results(case.removeprefix('ncc_tcl_'))
-    else:
-        plugin, (region, forbidden) = CASES[case](boards, qapp, tmp_path)
-        try:
-            output = plugin.result()
-            tools = tools_snapshot(output)
-            metrics = metrics_of(output, region, forbidden)
-        finally:
-            plugin.close()
-    assert tools, 'the run made no tool'
-    check_golden(case, tools, metrics)
+def test_clearing_golden(boards, qapp, tmp_path, ncc_tcl_results, subtests):
+    for case in CASES:
+        with subtests.test(case=case):
+            if case.startswith('ncc_tcl_'):
+                tools, metrics = ncc_tcl_results(case.removeprefix('ncc_tcl_'))
+            else:
+                plugin, (region, forbidden) = CASES[case](boards, qapp, tmp_path / case)
+                try:
+                    output = plugin.result()
+                    tools = tools_snapshot(output)
+                    metrics = metrics_of(output, region, forbidden)
+                finally:
+                    plugin.close()
+            assert tools, 'the run made no tool'
+            check_golden(case, tools, metrics)
 
 
 @pytest.mark.parametrize('job', list(TCL_JOBS))

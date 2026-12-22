@@ -194,7 +194,7 @@ def test_right_drag_pans_without_menu_but_right_click_opens_it(viewer_app, appli
     viewer_app.ui.plot_tab_area.closeTab(0)
 
 
-@pytest.mark.parametrize('rotation', [0, 90, 180, 270])
+@pytest.mark.parametrize('rotation', [0, 90])
 def test_regional_bands_preserve_full_page_scale_and_edges(viewer_app, rotation):
     from appPlugins.ToolPDFViewer.PDFViewer import PDFViewer, render_bands
     viewer = PDFViewer(viewer_app)

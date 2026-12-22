@@ -187,23 +187,24 @@ def test_geometry_arc_bend_split_join_and_selection():
     assert storage.apertures['geometry']['geometry'] == before
 
 
-@pytest.mark.parametrize('operation, area', [('union', 24), ('intersection', 8), ('difference', 8)])
-def test_geometry_boolean_preserves_area_and_holes(operation, area):
+def test_geometry_boolean_preserves_area_and_holes(subtests):
     from shapely import Polygon
 
-    storage = target('geometry')
-    first = run(storage, 'add_rectangle', start=[0, 0], end=[4, 4])['created'][0]
-    second = run(storage, 'add_rectangle', start=[2, 0], end=[6, 4])['created'][0]
-    scratch = storage.detached()
-    result = run(scratch, operation, ids=[first, second])
-    assert result['deleted'] == [first, second]
-    assert sum(shape.geo.area if isinstance(shape.geo, Polygon) else Polygon(shape.geo).area
-               for shape in scratch.apertures['geometry']['geometry']) == pytest.approx(area)
-    assert len(storage.apertures['geometry']['geometry']) == 2
-    inner = run(storage, 'add_rectangle', start=[1, 1], end=[3, 3])['created'][0]
-    run(storage, 'difference', ids=[first, inner])
-    polygon = storage.apertures['geometry']['geometry'][-1].geo
-    assert polygon.area == 12 and len(polygon.interiors) == 1
+    for operation, area in [('union', 24), ('intersection', 8), ('difference', 8)]:
+        with subtests.test(operation):
+            storage = target('geometry')
+            first = run(storage, 'add_rectangle', start=[0, 0], end=[4, 4])['created'][0]
+            second = run(storage, 'add_rectangle', start=[2, 0], end=[6, 4])['created'][0]
+            scratch = storage.detached()
+            result = run(scratch, operation, ids=[first, second])
+            assert result['deleted'] == [first, second]
+            assert sum(shape.geo.area if isinstance(shape.geo, Polygon) else Polygon(shape.geo).area
+                       for shape in scratch.apertures['geometry']['geometry']) == pytest.approx(area)
+            assert len(storage.apertures['geometry']['geometry']) == 2
+            inner = run(storage, 'add_rectangle', start=[1, 1], end=[3, 3])['created'][0]
+            run(storage, 'difference', ids=[first, inner])
+            polygon = storage.apertures['geometry']['geometry'][-1].geo
+            assert polygon.area == 12 and len(polygon.interiors) == 1
 
 
 def test_geometry_buffer_simplify_explode_and_invalid_join():

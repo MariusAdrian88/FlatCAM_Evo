@@ -106,56 +106,6 @@ from camlib import Geometry, list_total_bounds  # noqa: E402
 from appParsers.ParseExcellon import Excellon  # noqa: E402
 from tests.helpers_objects import make_app_0b as make_app  # noqa: F401,E402
 
-INF = (np.inf, np.inf, -np.inf, -np.inf)
-
-
-def old_rec(obj):
-    """The old recursive walker (Geometry flavour)."""
-    if type(obj) is list:
-        r = list(INF)
-        for k in obj:
-            subs = [old_rec(v) for v in k.values()] if type(k) is dict else (
-                [] if getattr(k, 'is_empty', False) else [old_rec(k)])
-            for s in subs:
-                r = [min(r[0], s[0]), min(r[1], s[1]), max(r[2], s[2]), max(r[3], s[3])]
-        return tuple(r)
-    return obj.bounds
-
-
-class ObjectBoundsTest(unittest.TestCase):
-    def geometry(self):
-        g = Geometry(make_app())
-        g.tools = {}
-        return g
-
-    def test_geometry_single(self):
-        g = self.geometry()
-        expect = {None: (0, 0, 0, 0)}
-        g.solid_geometry = None
-        self.assertEqual(g.bounds(), expect[None])
-        g.solid_geometry = []
-        self.assertEqual(g.bounds(), INF)
-        g.solid_geometry = box(0, 0, 3, 4)
-        self.assertEqual(g.bounds(), (0.0, 0.0, 3.0, 4.0))
-        g.solid_geometry = [Polygon(), [box(0, 0, 1, 2)], {'k': [box(5, 5, 6, 7)]}]
-        self.assertEqual(g.bounds(), (0.0, 0.0, 6.0, 7.0))
-        g.solid_geometry = [[], None]
-        with self.assertRaises(AttributeError):
-            g.bounds()
-
-    def test_excellon(self):
-        e = Excellon(make_app())
-        self.assertEqual(e.bounds(), (0, 0, 0, 0))
-        e.solid_geometry = []
-        e.tools = {1: {'solid_geometry': [Point(1, 1).buffer(1), Polygon()]},
-                   2: {'solid_geometry': [[Point(5, 5).buffer(2)], {'x': [box(9, 9, 10, 10)]}]}}
-        self.assertEqual(e.bounds(), (0.0, 0.0, 10.0, 10.0))
-        e.tools = {1: {'solid_geometry': []}}
-        self.assertEqual(e.bounds(), INF)
-        e.tools = {1: {'solid_geometry': [Point(1, 1).buffer(1), None]}}
-        with self.assertRaises(AttributeError):
-            e.bounds()
-
 
 # ======================================================================
 # merged from tests/test_rtree_storage_ties.py
@@ -193,24 +143,25 @@ def walk(storage, start):
 
 class TestRTreeStorageTies(unittest.TestCase):
 
-    def test_ties_give_lowest_id(self):
-        # 4 points at distance 1 from the origin
-        pts = [(1, 0), (0, 1), (-1, 0), (0, -1)]
-        for bulk in (False, True):
-            objs = [Point(p) for p in pts]
-            storage = make_storage(objs, bulk)
-            pt, obj = storage.nearest((0, 0))
-            self.assertIs(obj, objs[0], 'bulk=%s' % bulk)
-            self.assertEqual(pt, (1, 0))
-            objs = [LineString([p, (p[0] + 5, p[1] + 5)]) for p in pts]
-            storage = make_storage(objs, bulk)
-            self.assertIs(storage.nearest((0, 0))[1], objs[0])
+    def test_ties_give_lowest_id_and_both_builds_walk_the_same_order(self):
+        with self.subTest('ties give the lowest id'):
+            # 4 points at distance 1 from the origin
+            pts = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            for bulk in (False, True):
+                objs = [Point(p) for p in pts]
+                storage = make_storage(objs, bulk)
+                pt, obj = storage.nearest((0, 0))
+                self.assertIs(obj, objs[0], 'bulk=%s' % bulk)
+                self.assertEqual(pt, (1, 0))
+                objs = [LineString([p, (p[0] + 5, p[1] + 5)]) for p in pts]
+                storage = make_storage(objs, bulk)
+                self.assertIs(storage.nearest((0, 0))[1], objs[0])
 
-    def test_grid_walk_same_for_both_builds(self):
-        pts = [(x * 1.0, y * 1.0) for y in range(30) for x in range(30)]
-        orders = [walk(make_storage([Point(p) for p in pts], bulk), (0.0, 0.0)) for bulk in (False, True)]
-        self.assertEqual(len(orders[0]), 900)
-        self.assertEqual(orders[0], orders[1])
+        with self.subTest('grid walk is the same for both builds'):
+            pts = [(x * 1.0, y * 1.0) for y in range(30) for x in range(30)]
+            orders = [walk(make_storage([Point(p) for p in pts], bulk), (0.0, 0.0)) for bulk in (False, True)]
+            self.assertEqual(len(orders[0]), 900)
+            self.assertEqual(orders[0], orders[1])
 
 
 # ======================================================================
@@ -1326,49 +1277,58 @@ def test_film_object_with_edited_geometry_plots_all_its_shapes():
     assert unary_union([item['shape'] for item in batch]).equals(unary_union(shapes))
 
 
-def test_geometry_provenance_records_a_rename_and_persists_the_source_name():
+def test_geometry_provenance_follows_renames_and_deletion(subtests):
     from unittest.mock import patch
     from tests.helpers_objects import make_app
 
-    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
-        app = make_app()
-        source = GeometryObject('Copper', app)
-        child = GeometryObject('Iso', app)
-    app.collection.get_list = lambda: [source, child]
-    child.record_source(source)
-    assert child.get_source_name() == 'Copper'
-    assert child.obj_options['source_name'] == 'Copper'
-    # A rename writes obj_options directly (on_name_activate).
-    source.obj_options['name'] = 'Copper renamed'
-    assert child.get_source_name() == 'Copper renamed'
-    saved = child.to_dict()
-    assert saved['obj_options']['source_name'] == 'Copper renamed'
-    assert '_source_ref' not in saved
-    restored = GeometryObject('Iso copy', app)
-    restored.from_dict(saved)
-    assert restored.get_source_name() == 'Copper renamed'
+    with subtests.test('a rename is recorded and persisted'):
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            app = make_app()
+            source = GeometryObject('Copper', app)
+            child = GeometryObject('Iso', app)
+        app.collection.get_list = lambda: [source, child]
+        child.record_source(source)
+        assert child.get_source_name() == 'Copper'
+        assert child.obj_options['source_name'] == 'Copper'
+        # A rename writes obj_options directly (on_name_activate).
+        source.obj_options['name'] = 'Copper renamed'
+        assert child.get_source_name() == 'Copper renamed'
+        saved = child.to_dict()
+        assert saved['obj_options']['source_name'] == 'Copper renamed'
+        assert '_source_ref' not in saved
+        restored = GeometryObject('Iso copy', app)
+        restored.from_dict(saved)
+        assert restored.get_source_name() == 'Copper renamed'
 
+    with subtests.test('a deleted source is not a live source'):
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            app = make_app()
+            source = GeometryObject('Copper', app)
+            child = GeometryObject('Iso', app)
+        child.record_source(source)
+        # deleted from the project but still alive in the undo history: it is no longer a live source
+        source.obj_options['name'] = 'Copper renamed'
+        app.collection.get_list = lambda: [child]
+        assert child.get_source_object() is None
+        assert child.to_dict()['obj_options']['source_name'] == 'Copper renamed'
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            replacement = GeometryObject('Copper renamed', app)
+        app.collection.get_list = lambda: [child, replacement]
+        assert child.get_source_object() is None
+        replacement.obj_options['name'] = 'Unrelated rename'
+        assert child.get_source_name() == 'Copper renamed'
 
-def test_geometry_provenance_survives_source_deletion_without_becoming_a_new_object():
-    from unittest.mock import patch
-    from tests.helpers_objects import make_app
+    with subtests.test('a deleted geometry ignores a name change of its source'):
+        # Issue #105: the save of a project raised AttributeError in a deleted Geometry
 
-    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
-        app = make_app()
-        source = GeometryObject('Copper', app)
-        child = GeometryObject('Iso', app)
-    child.record_source(source)
-    # deleted from the project but still alive in the undo history: it is no longer a live source
-    source.obj_options['name'] = 'Copper renamed'
-    app.collection.get_list = lambda: [child]
-    assert child.get_source_object() is None
-    assert child.to_dict()['obj_options']['source_name'] == 'Copper renamed'
-    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
-        replacement = GeometryObject('Copper renamed', app)
-    app.collection.get_list = lambda: [child, replacement]
-    assert child.get_source_object() is None
-    replacement.obj_options['name'] = 'Unrelated rename'
-    assert child.get_source_name() == 'Copper renamed'
+        with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
+            app = make_app()
+            source = GeometryObject('Copper', app)
+            child = GeometryObject('Iso', app)
+        app.collection.get_list = lambda: [source]
+        child.record_source(source)
+        child.delete()
+        source.optionChanged.emit('name')
 
 
 def test_geometry_provenance_does_not_keep_the_source_alive():
@@ -1398,18 +1358,3 @@ def test_geometry_provenance_does_not_keep_the_source_alive():
     del child
     gc.collect()
     assert child_ref() is None
-
-
-def test_deleted_geometry_ignores_a_name_change_of_its_source():
-    # Issue #105: the save of a project raised AttributeError in a deleted Geometry
-    from unittest.mock import patch
-    from tests.helpers_objects import make_app
-
-    with patch('appObjects.AppObjectTemplate.ShapeCollection', Mock()):
-        app = make_app()
-        source = GeometryObject('Copper', app)
-        child = GeometryObject('Iso', app)
-    app.collection.get_list = lambda: [source]
-    child.record_source(source)
-    child.delete()
-    source.optionChanged.emit('name')

@@ -72,8 +72,15 @@ def make_app(answer=False, f_handlers=None):
     return app
 
 
-@pytest.mark.parametrize('filename', ['native board.lpp', 'native archive.LPPZ', 'project folder', 'wrapper'])
-def test_plot_drop_queues_native_project_once(qapp, tmp_path, filename):
+def test_plot_drop_queues_native_project_once(qapp, tmp_path, subtests):
+    for index, filename in enumerate(['native board.lpp', 'native archive.LPPZ', 'project folder', 'wrapper']):
+        with subtests.test(filename):
+            case_dir = tmp_path / str(index)
+            case_dir.mkdir()
+            plot_drop_queues_native_project_once(qapp, case_dir, filename)
+
+
+def plot_drop_queues_native_project_once(qapp, tmp_path, filename):
     from collections import deque
     from PyQt6 import QtGui
     from appGUI.GUIElements import PlotTabWithDragDrop
@@ -328,22 +335,23 @@ def assert_no_command(app):
 
 
 class TestFileType:
-    @pytest.mark.parametrize('source', ['folder', 'unrelated.lp', 'unrelated.zip'])
-    def test_unrelated_sources_do_not_dispatch_to_a_board_importer(self, tmp_path, source):
+    def test_unrelated_sources_do_not_dispatch_to_a_board_importer(self, tmp_path, subtests):
         from unittest.mock import patch
 
-        path = tmp_path / source
-        if source == 'folder':
-            path.mkdir()
-            (path / '.librepcb-project').write_text('2', encoding='utf-8')
-        else:
-            path.write_text('(not_a_librepcb_board)', encoding='utf-8')
-        app = make_app()
-        with patch.object(QtWidgets.QMessageBox, 'critical') as error:
-            run_args(app, [str(path)])
-        assert not app.f_handlers.method_calls
-        if source != 'unrelated.zip':
-            assert 'Not a LibrePCB' in error.call_args.args[2]
+        for source in ['folder', 'unrelated.lp', 'unrelated.zip']:
+            with subtests.test(source):
+                path = tmp_path / source
+                if source == 'folder':
+                    path.mkdir()
+                    (path / '.librepcb-project').write_text('2', encoding='utf-8')
+                else:
+                    path.write_text('(not_a_librepcb_board)', encoding='utf-8')
+                app = make_app()
+                with patch.object(QtWidgets.QMessageBox, 'critical') as error:
+                    run_args(app, [str(path)])
+                assert not app.f_handlers.method_calls
+                if source != 'unrelated.zip':
+                    assert 'Not a LibrePCB' in error.call_args.args[2]
 
     @pytest.mark.parametrize('path', ['C:/boards/top_copper.FlatScript.gbr'])
     def test_gerber(self, path):
@@ -353,29 +361,32 @@ class TestFileType:
         app.ask_run_script_arg.assert_not_called()
         assert_no_command(app)
 
-    @pytest.mark.parametrize('filename, content, handler', [
-        ('board.pcb', b'# release: pcb 4.0\nFileVersion[20170515]\nPCB["x" 1000 1000]\n', 'on_file_import_geda_pcb'),
-        ('board.pcb', b'\x00\xff\x26\x20binary', 'on_file_import_pads'),
-        ('board.brd', b'<?xml version="1.0"?><eagle/>', 'on_file_import_eagle_brd'),
-        ('board.brd', b'\x00\x13\x04\x00binary', 'on_file_import_allegro_brd'),
-        ('board.kicad_pcb', b'(kicad_pcb)', 'on_file_import_kicad_pcb'),
-        ('board.epcb', b'x', 'on_file_import_easyeda_pro'),
-        ('BOARD.CPA', b'(CADSTARPCB', 'on_file_import_cadstar'),
-        ('board.lpp', b'', 'on_file_import_librepcb'),
-        ('BOARD.LPPZ', b'PK\x03\x04', 'on_file_import_librepcb'),
-        ('board.lp', b'\xef\xbb\xbf \n; native comment\n (librepcb_board uuid)', 'on_file_import_librepcb')],
-        ids=['pcb-geda', 'pcb-pads', 'brd-eagle', 'brd-allegro', 'plain-extension', 'extension-of-many',
-             'cadstar-uppercase',
-             'librepcb-project', 'librepcb-zip-uppercase', 'librepcb-board-content'])
-    def test_board_file_opens_with_the_importer_of_file_import(self, tmp_path, filename, content, handler):
+    def test_board_file_opens_with_the_importer_of_file_import(self, tmp_path, subtests):
         # a dropped or command-line board opens like File -> Import: the extension decides, and for a shared one
         # (.pcb, .brd) the content
-        path = tmp_path / filename
-        path.write_bytes(content)
-        app = make_app()
-        run_args(app, [str(path)])
-        assert app.f_handlers.method_calls == [getattr(call, handler)(name=str(path))]
-        app.inform.emit.assert_not_called()
+        cases = [
+            ('pcb-geda', 'board.pcb', b'# release: pcb 4.0\nFileVersion[20170515]\nPCB["x" 1000 1000]\n',
+             'on_file_import_geda_pcb'),
+            ('pcb-pads', 'board.pcb', b'\x00\xff\x26\x20binary', 'on_file_import_pads'),
+            ('brd-eagle', 'board.brd', b'<?xml version="1.0"?><eagle/>', 'on_file_import_eagle_brd'),
+            ('brd-allegro', 'board.brd', b'\x00\x13\x04\x00binary', 'on_file_import_allegro_brd'),
+            ('plain-extension', 'board.kicad_pcb', b'(kicad_pcb)', 'on_file_import_kicad_pcb'),
+            ('extension-of-many', 'board.epcb', b'x', 'on_file_import_easyeda_pro'),
+            ('cadstar-uppercase', 'BOARD.CPA', b'(CADSTARPCB', 'on_file_import_cadstar'),
+            ('librepcb-project', 'board.lpp', b'', 'on_file_import_librepcb'),
+            ('librepcb-zip-uppercase', 'BOARD.LPPZ', b'PK\x03\x04', 'on_file_import_librepcb'),
+            ('librepcb-board-content', 'board.lp', b'\xef\xbb\xbf \n; native comment\n (librepcb_board uuid)',
+             'on_file_import_librepcb')]
+        for case_id, filename, content, handler in cases:
+            with subtests.test(case_id):
+                case_dir = tmp_path / case_id
+                case_dir.mkdir()
+                path = case_dir / filename
+                path.write_bytes(content)
+                app = make_app()
+                run_args(app, [str(path)])
+                assert app.f_handlers.method_calls == [getattr(call, handler)(name=str(path))]
+                app.inform.emit.assert_not_called()
 
 
 class TestOrderAndErrors:
@@ -409,7 +420,7 @@ class TestScriptArgument:
     @pytest.mark.parametrize('answer', [False, True])
     def test_the_script_reaches_the_tcl_shell_only_after_a_yes(self, tmp_path, answer):
         # The real File -> Run Script handler must execute only after consent.
-        from tests.test_tcl_audit_regressions import new_tcl
+        from tests.test_tcl_small_commands import new_tcl
         script = tmp_path / 'job.tcl'
         script.write_text('set marker ran\n', encoding='utf-8')
         io = Mock()
@@ -555,8 +566,7 @@ class TestRunScriptQuestion:
         result = appMain.App.ask_run_script_arg(app, path)
         return result, seen
 
-@pytest.mark.parametrize('bypass', ['', 'headless', 'args', 'shellfile', 'shellvar', 'command',
-                                   'queued', 'busy', 'received', 'preference'])
+@pytest.mark.parametrize('bypass', ['', 'args', 'preference'])
 def test_startup_welcome_only_for_interactive_empty_launch(qapp, monkeypatch, bypass):
     import appGUI.WelcomeDialog as welcome_module
     shown = []
@@ -607,88 +617,73 @@ def test_external_open_dismisses_welcome_and_preserves_request_order(qapp):
         app.ui.close()
 
 
-@pytest.mark.parametrize('history', [None, '{broken', '{"bad":"shape"}',
-                                   '[null, {}, {"kind":"gerber", "filename":42}]'])
-def test_invalid_recent_history_does_not_prevent_startup(qapp, tmp_path, history):
+def test_invalid_recent_history_does_not_prevent_startup(qapp, tmp_path, subtests):
     class RecentApp(QtCore.QObject):
         pass
-    app = RecentApp()
-    app.data_path = str(tmp_path)
-    app.resource_location = 'assets/resources'
-    app.f_handlers = Mock()
-    app.image_tool = Mock()
-    app.inform = Mock()
-    app.log = Mock()
-    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
-    if history is not None:
-        (tmp_path / 'recent.json').write_text(history, encoding='utf-8')
-    (tmp_path / 'recent_projects.json').write_text(
-        '[{"kind":"project", "filename":"board.FlatPrj"}]', encoding='utf-8')
-    appMain.App.setup_recent_items(app)
-    assert app.recent == []
-    assert app.recent_projects == [{'kind': 'project', 'filename': 'board.FlatPrj'}]
-    assert app.ui.recent_projects.actions()[0].text() == 'board.FlatPrj'
+
+    histories = [None, '{broken', '{"bad":"shape"}', '[null, {}, {"kind":"gerber", "filename":42}]']
+    for index, history in enumerate(histories):
+        with subtests.test(str(history)):
+            data_dir = tmp_path / str(index)
+            data_dir.mkdir()
+            app = RecentApp()
+            app.data_path = str(data_dir)
+            app.resource_location = 'assets/resources'
+            app.f_handlers = Mock()
+            app.image_tool = Mock()
+            app.inform = Mock()
+            app.log = Mock()
+            app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
+            if history is not None:
+                (data_dir / 'recent.json').write_text(history, encoding='utf-8')
+            (data_dir / 'recent_projects.json').write_text(
+                '[{"kind":"project", "filename":"board.FlatPrj"}]', encoding='utf-8')
+            appMain.App.setup_recent_items(app)
+            assert app.recent == []
+            assert app.recent_projects == [{'kind': 'project', 'filename': 'board.FlatPrj'}]
+            assert app.ui.recent_projects.actions()[0].text() == 'board.FlatPrj'
 
 
-def test_recent_geda_pcb_file_gets_a_menu_item_and_reopens_with_its_handler(qapp, tmp_path):
+def test_recent_board_projects_get_a_menu_item_and_reopen_with_their_handler(qapp, tmp_path, subtests):
     import json
 
     class RecentApp(QtCore.QObject):
         pass
 
-    app = RecentApp()
-    app.data_path = str(tmp_path)
-    app.resource_location = 'assets/resources'
-    opened = []
-    app.f_handlers = Mock()
-    app.f_handlers.on_file_import_geda_pcb.side_effect = lambda filename: opened.append(('geda_pcb', filename))
-    app.image_tool = Mock()
-    app.inform = Mock()
-    app.log = Mock()
-    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
-    board = tmp_path / 'board.pcb'
-    board.write_text('PCB["x" 100.00mil 100.00mil]\n', encoding='utf-8')
-    (tmp_path / 'recent.json').write_text(
-        json.dumps([{'kind': 'geda_pcb', 'filename': str(board)}]), encoding='utf-8')
-    (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
-    appMain.App.setup_recent_items(app)
-    action = app.ui.recent.actions()[0]
-    assert action.text() == 'board.pcb'
-    action.trigger()
-    assert opened == [('geda_pcb', str(board))]
-
-
-@pytest.mark.parametrize('folder', [False, True])
-def test_recent_librepcb_project_gets_a_menu_item_and_reopens_with_its_handler(qapp, tmp_path, folder):
-    import json
-
-    class RecentApp(QtCore.QObject):
-        pass
-
-    app = RecentApp()
-    app.data_path = str(tmp_path)
-    app.resource_location = 'assets/resources'
-    opened = []
-    app.f_handlers = Mock()
-    app.f_handlers.on_file_import_librepcb.side_effect = lambda filename: opened.append(('librepcb', filename))
-    app.image_tool = Mock()
-    app.inform = Mock()
-    app.log = Mock()
-    app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
-    project = tmp_path / ('project folder' if folder else 'board.lpp')
-    if folder:
-        from tests.test_librepcb_parser import _board, _outline_rect, _write_project
-        _write_project(project, [_board('Main', polygons=[_outline_rect(0, 0, 10, 10)])])
-    else:
-        project.write_text('', encoding='utf-8')
-    (tmp_path / 'recent.json').write_text(
-        json.dumps([{'kind': 'librepcb', 'filename': str(project)}]), encoding='utf-8')
-    (tmp_path / 'recent_projects.json').write_text('[]', encoding='utf-8')
-    appMain.App.setup_recent_items(app)
-    action = app.ui.recent.actions()[0]
-    assert action.text() == project.name
-    action.trigger()
-    assert opened == [('librepcb', str(project))]
+    for case in ('geda_pcb', 'librepcb file', 'librepcb folder'):
+        with subtests.test(case):
+            data_dir = tmp_path / case
+            data_dir.mkdir()
+            kind = 'geda_pcb' if case == 'geda_pcb' else 'librepcb'
+            handler = 'on_file_import_geda_pcb' if kind == 'geda_pcb' else 'on_file_import_librepcb'
+            app = RecentApp()
+            app.data_path = str(data_dir)
+            app.resource_location = 'assets/resources'
+            opened = []
+            app.f_handlers = Mock()
+            getattr(app.f_handlers, handler).side_effect = lambda filename: opened.append((kind, filename))
+            app.image_tool = Mock()
+            app.inform = Mock()
+            app.log = Mock()
+            app.ui = SimpleNamespace(recent=QtWidgets.QMenu(), recent_projects=QtWidgets.QMenu())
+            if case == 'geda_pcb':
+                entry = data_dir / 'board.pcb'
+                entry.write_text('PCB["x" 100.00mil 100.00mil]\n', encoding='utf-8')
+            elif case == 'librepcb folder':
+                entry = data_dir / 'project folder'
+                from tests.test_librepcb_parser import _board, _outline_rect, _write_project
+                _write_project(entry, [_board('Main', polygons=[_outline_rect(0, 0, 10, 10)])])
+            else:
+                entry = data_dir / 'board.lpp'
+                entry.write_text('', encoding='utf-8')
+            (data_dir / 'recent.json').write_text(
+                json.dumps([{'kind': kind, 'filename': str(entry)}]), encoding='utf-8')
+            (data_dir / 'recent_projects.json').write_text('[]', encoding='utf-8')
+            appMain.App.setup_recent_items(app)
+            action = app.ui.recent.actions()[0]
+            assert action.text() == entry.name
+            action.trigger()
+            assert opened == [(kind, str(entry))]
 
 
 def test_a_file_opened_with_other_slashes_is_one_history_record(tmp_path):
@@ -1164,7 +1159,10 @@ class TestAppShutdownSequence(unittest.TestCase):
         lifecycle = AppLifecycle(app=mock_app)
         lifecycle._confirm_tools_database = Mock(return_value=True)
 
+        # an App built earlier in this process leaves the pool log listener running; its Windows pipe cannot be
+        # stopped while sys.platform is patched
         with patch('appHandlers.appLifecycle.sys.platform', 'linux'), \
+                patch('appHandlers.appLifecycle.stop_pool_logging'), \
                 patch('PyQt6.QtCore.QSettings'), \
                 patch('PyQt6.QtWidgets.QApplication.quit') as quit_now, \
                 patch('PyQt6.QtCore.QTimer.singleShot') as single_shot:

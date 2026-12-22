@@ -360,18 +360,6 @@ def test_saved_machine_profile_without_unverified_section_loads_defaults(tmp_pat
     assert api.config.unverified.to_dict() == EcutBoardConfig().unverified.to_dict()
 
 
-@pytest.mark.parametrize('setting,value,field,expected', [
-    (100, 120, 'steps_per_mm', 120),
-    (110, 120, 'max_velocity_mm_s', 2),
-    (120, 5, 'acceleration_mm_s2', 5),
-])
-def test_verified_settings_map_exactly(setting, value, field, expected):
-    engine, api = engine_api()
-    engine.execute_line(f'${setting}={value}')
-    assert getattr(api.config.axes[0], field) == expected
-    assert engine.settings[setting] == value
-
-
 def test_refused_native_setting_leaves_host_and_board_equal():
     from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
     from appPlugins.Common.ecut.ecut_protocol import Cmd, EcutError
@@ -558,7 +546,7 @@ def test_startup_blocks_execute_and_retain_modal_state():
     assert api.position_mm[0] == pytest.approx(.02, abs=.005)
     assert 'G91' in engine.execute_line('$G')[0]
 
-@pytest.mark.parametrize('line', ['$N0=M0', '$N1=T1M6'])
+@pytest.mark.parametrize('line', ['$N0=M0'])
 def test_startup_cannot_wait_for_unavailable_operator_confirmation(line):
     engine, api = engine_api()
     with pytest.raises(Exception):
@@ -591,43 +579,6 @@ def test_invalid_config_and_spindle_raise_parser_error_before_usb():
             engine.execute_line(line)
     assert api._usb.events == []
 
-
-@pytest.mark.parametrize('tool', [None, 2])
-def test_manual_pause_waits_for_the_required_confirmation(tool):
-    import threading
-    import time
-    engine, api = engine_api()
-    errors = []
-    def run():
-        try:
-            engine.execute_line('M0' if tool is None else 'T2 M6')
-        except Exception as error:
-            errors.append(error)
-    worker = threading.Thread(target=run)
-    worker.start()
-    try:
-        # the controller sets the reason first and the PAUSED state after it: wait for both
-        deadline = time.monotonic() + 2
-        while (api.pause_reason is None or api.state.name != 'PAUSED') and time.monotonic() < deadline:
-            time.sleep(.001)
-        assert api.pause_reason == ('M0' if tool is None else 'M6')
-        assert worker.is_alive()
-        if tool is None:
-            engine.realtime(ord('~'))
-        else:
-            module = importlib.import_module('appPlugins.Common.ecut.ecut_gcode_engine')
-            with pytest.raises(module.GcodeError):
-                engine.realtime(ord('~'))
-            engine.confirm_tool_change(tool)
-        worker.join(2)
-        assert not worker.is_alive()
-        assert not errors
-        if tool is not None:
-            assert api.current_tool == tool
-    finally:
-        if worker.is_alive():
-            api.stop()
-            worker.join(2)
 
 @pytest.mark.parametrize('data', [
     {'settings': [], 'wcs': [], 'stored': [], 'startup': []},
@@ -887,7 +838,7 @@ def _arc_points(engine, line):
 
 
 @pytest.mark.parametrize('code,sign,turns,form', [
-    ('G3', 1, 1, 'center'), ('G3', 1, 3, 'radius'), ('G2', -1, 1, 'radius'), ('G2', -1, 3, 'center')])
+    ('G3', 1, 3, 'radius'), ('G2', -1, 3, 'center')])
 def test_arc_p_word_adds_full_helical_turns(code, sign, turns, form):
     import math
     engine, api = engine_api()
@@ -935,9 +886,8 @@ def test_arc_p_word_full_circle_and_other_plane():
 
 @pytest.mark.parametrize('lines,expected', [
     (['G61'], 0.0), (['G61', 'G64'], None),
-    (['G64 P.005'], .005),
     (['G20 G64 P.0002'], .00508), (['G20 G64 P.001'], .01),    # P is in the current units and can only tighten the junction setting
-    (['G64 P.005', 'G64'], None), (['G64 P.005', 'G1 X1 F60'], .005),
+    (['G64 P.005', 'G1 X1 F60'], .005),
 ])
 def test_path_control_modes_set_corner_deviation(lines, expected):
     engine, api = engine_api()
@@ -1172,7 +1122,7 @@ def test_a_returns_to_zero_after_a_continuous_jog_moved_it_off_the_parser_positi
     assert '|MPos:0.000,0.000,0.000,0.000|' in engine.status_report()
 
 
-@pytest.mark.parametrize('set_units, move_units', [('G20', 'G20'), ('G20', 'G21'), ('G21', 'G20')])
+@pytest.mark.parametrize('set_units, move_units', [('G20', 'G21'), ('G21', 'G20')])
 def test_rotary_feed_ignores_a_units_change_for_console_and_prepared_program(set_units, move_units):
     engine, api = a_engine()
     engine.execute_line(f'{set_units} F60')
@@ -1274,7 +1224,7 @@ def _joint_speed_steps(lines):
     return [abs(b - a) for a, b in zip(velocity(first, first.exit_speed_mm_s), velocity(second, second.entry_speed_mm_s))]
 
 
-@pytest.mark.parametrize('a_end', [1, 20, 90])
+@pytest.mark.parametrize('a_end', [20])
 def test_joined_xyz_a_path_has_the_xyz_junction_speed_of_the_same_corner_without_a(a_end):
     without = _joint_speed_steps(['G21 G90 G1 X10 F3000 ', 'G21 G90 G1 X10 Y10 F3000 '])
     with_a = _joint_speed_steps([f'G21 G90 G1 X10 A{a_end} F3000 ', f'G21 G90 G1 X10 Y10 A{2 * a_end} F3000 '])

@@ -28,15 +28,25 @@ SLOT = Point(15, 33)        # on the track of the 6.0 aperture, cut by the clear
 REFILLED = Point(15, 35)    # the later dark disc fills the middle again
 
 
-@pytest.mark.parametrize('definition', [
+NATIVE_FLASH_DEFINITIONS = [
     '%ADD10P,3X5X22*%',
     '%AMCUSTOM*1,1,3,0,0*1,0,1,0,0*%\n%ADD10CUSTOM*%',
     '%ABD10*%\nG36*\nX-1000000Y-1000000D02*\nX1000000Y-1000000D01*\n'
     'X1000000Y1000000D01*\nX-1000000Y1000000D01*\nX-1000000Y-1000000D01*\nG37*\n%AB*%',
     '%ADD10C,3X1*%',
     '%ADD10R,3X2*%\n%LR37*%',
-])
-def test_native_complex_flash_save_keeps_centres_and_copper(app, tmp_path, definition):
+]
+
+
+def test_native_complex_flash_save_keeps_centres_and_copper(app, tmp_path, subtests):
+    for index, definition in enumerate(NATIVE_FLASH_DEFINITIONS):
+        with subtests.test(definition.splitlines()[0]):
+            folder = tmp_path / str(index)
+            folder.mkdir()
+            _check_native_complex_flash_save(app, folder, definition)
+
+
+def _check_native_complex_flash_save(app, tmp_path, definition):
     path = tmp_path / 'complex.gbr'
     path.write_text('%FSLAX46Y46*%\n%MOMM*%\n' + definition +
                     '\nD10*\nX5000000Y5000000D03*\nM02*')

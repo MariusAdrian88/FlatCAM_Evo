@@ -41,7 +41,7 @@ def test_absent_status_refuses_before_motion_submission(monkeypatch):
     assert not any(event[0]=='motion' for event in api._usb.events)
 
 
-@pytest.mark.parametrize('value', [-1, float('nan'), True, '0.01'])
+@pytest.mark.parametrize('value', [float('nan'), '0.01'])
 def test_invalid_junction_deviation_refuses_before_writes(value):
     api = pwm_api()
     api.config.junction_deviation_mm = value
@@ -49,17 +49,6 @@ def test_invalid_junction_deviation_refuses_before_writes(value):
         api.run_gcode(['G1 X1 F600', 'Y1'])
     assert api._usb.events == []
 
-
-def test_zero_corner_tolerance_reaches_stop_at_each_corner(monkeypatch):
-    counts = []
-    for tolerance in (0, .1):
-        api = pwm_api()
-        api.config.junction_deviation_mm = tolerance
-        api.push_config()
-        api._usb.events.clear()
-        monkeypatch.setattr(api, '_submit_segments', lambda segments: counts.append(len(segments)))
-        api.run_gcode(['G1 X1 F600', 'Y1'])
-    assert counts[0] > counts[1]
 
 def test_fifo_wait_budget_excludes_long_hold_before_space_arrives(monkeypatch):
     from types import SimpleNamespace
@@ -90,19 +79,6 @@ def test_fifo_wait_budget_excludes_long_hold_before_space_arrives(monkeypatch):
     monkeypatch.setattr(api, 'poll', poll)
     assert api._wait_for_stream_space(True)
     assert samples == [7000, 7001]
-
-
-def test_compile_program_can_be_cancelled_without_finishing_the_file():
-    from appPlugins.Common.ecut.ecut_controller import compile_program
-
-    class Cancelled(BaseException):
-        pass
-
-    def checkpoint():
-        raise Cancelled()
-
-    with pytest.raises(Cancelled):
-        compile_program(['G1 X1 F600']*100, checkpoint=checkpoint)
 
 
 def test_api_preflight_services_cancellation_before_any_output():

@@ -1373,6 +1373,12 @@ class App(QtCore.QObject):
             self.log.error("appMain.__init__() --> Gerber Editor Error: %s" % str(es))
 
         try:
+            if getattr(self, 'automation_tool', None):
+                self.automation_tool.restore_permissions()
+        except Exception as es:
+            self.log.error("appMain.__init__() --> Automation permissions restore Error: %s" % str(es))
+
+        try:
             self.gcode_editor = AppGCodeEditor(self)
         except Exception as es:
             self.log.error("appMain.__init__() --> GCode Editor Error: %s" % str(es))

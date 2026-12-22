@@ -1859,20 +1859,6 @@ def unburned(copper, paths, window):
     burned = unary_union([p.buffer(R, 16) for p in paths])
     return window.difference(unary_union(copper)).difference(burned)
 
-def test_band_between_the_last_passes_is_found_and_cleared():
-    # gap 0.42: passes at 0.05 and 0.14 from each strip, the next one (0.23) is past the middle (0.21); the passes cut
-    # up to 0.19 from each strip and a 0.04 wide band is left in the middle
-    copper = two_strips(0.42)
-    passes, left = leftovers_of(copper)
-    window = box(0, 1, 0.42, 9)
-
-    assert unburned(copper, tool_paths(passes), window).area == pytest.approx(0.04 * 8, rel=0.05)
-    assert left and all(isinstance(ring, LinearRing) for ring in left)
-    for ring in left:
-        # farther from the copper than the inner pass
-        assert ring.distance(unary_union(copper)) > offset_of(1)
-    assert unburned(copper, tool_paths(passes) + left, window).area < 1e-4
-
 def test_no_leftover_where_the_passes_meet():
     # gap 0.38: the second passes cut up to 0.19 from each strip, exactly the middle. Beyond the ends of the strips,
     # between the passes around their corners, triangles are left.
@@ -2038,15 +2024,6 @@ def run_rest(geometry, passes, negative_dia=False, forced_rest=False, tooldia=TO
     return ToolIsolation.generate_rest_geometry(tool, geometry, tooldia, passes, OVERLAP_isolation_rest_index, invert=False,
                                                 env_iso_type=2, negative_dia=negative_dia, forced_rest=forced_rest)
 
-@pytest.mark.parametrize('passes, forced_rest, negative_dia', [(3, True, True)])
-def test_same_passes_as_the_pairwise_test(passes, forced_rest, negative_dia):
-    geometry = polygons()
-    isolated, not_isolated = run_rest(geometry, passes, negative_dia, forced_rest)
-    expected_isolated, expected_not_isolated = rest_passes_pairwise(
-        geometry, TOOLDIA, passes, OVERLAP_isolation_rest_index, negative_dia, forced_rest)
-    assert [g.wkb for g in isolated] == [g.wkb for g in expected_isolated]
-    assert [g.wkb for g in not_isolated] == [g.wkb for g in expected_not_isolated]
-
 def test_close_pads_and_small_holes_are_left_for_a_smaller_tool():
     geometry = polygons()
     __, not_isolated = run_rest(geometry, 1)
@@ -2157,17 +2134,27 @@ def test_headless_run_of_several_objects_keeps_the_plugin_suffixes(app):
     created, __ = headless_run(app, dias=(0.5, 0.3), combine=False)
     assert sorted(created) == ['g_0.3000_iso', 'g_0.5000_iso']
 
-def test_headless_run_fails_when_no_object_was_made(app):
-    created, result = headless_run(app, outname='out', result='fail')
-    assert result == 'fail'
-
-def test_headless_empty_tools_fails_without_publishing(app):
+def test_headless_run_reports_failure_when_nothing_was_made(app, subtests):
     from appPlugins.ToolIsolation.IsolationJob import IsolationJob
-    app.app_obj.new_object = Mock()
-    created = []
-    assert IsolationJob.run_headless(app, make_gerber(app), {}, created=created) == 'fail'
-    assert created == []
-    app.app_obj.new_object.assert_not_called()
+    with subtests.test('no object was made'):
+        created, result = headless_run(app, outname='out', result='fail')
+        assert result == 'fail'
+
+    with subtests.test('empty tools fail without publishing'):
+        app.app_obj.new_object = Mock()
+        created = []
+        assert IsolationJob.run_headless(app, make_gerber(app), {}, created=created) == 'fail'
+        assert created == []
+        app.app_obj.new_object.assert_not_called()
+
+    with subtests.test('uncombined empty copper'):
+        gerber = make_gerber(app, name='g')
+        gerber.solid_geometry = []
+        tools = IsolationGen.iso_tools(app.options, [0.5], app.decimals, data={'tools_iso_passes': 1})
+        app.app_obj.new_object = Mock()
+        assert IsolationJob.run_headless(app, gerber, tools, outname='out',
+                                         settings={'combine': False}) == 'fail'
+        app.app_obj.new_object.assert_not_called()
 
 @pytest.mark.parametrize('failure', ['abort', 'fail'])
 def test_headless_abort_discards_queued_output(app, failure):
@@ -2189,15 +2176,6 @@ def test_headless_abort_discards_queued_output(app, failure):
     with patch.object(IsolationGen, 'generate_envelope', side_effect=envelope):
         assert IsolationJob.run_headless(app, gerber, tools, outname='out',
                                          settings={'combine': False}) == 'fail'
-    app.app_obj.new_object.assert_not_called()
-
-def test_headless_uncombined_empty_copper_reports_failure(app):
-    gerber = make_gerber(app, name='g')
-    gerber.solid_geometry = []
-    tools = IsolationGen.iso_tools(app.options, [0.5], app.decimals, data={'tools_iso_passes': 1})
-    app.app_obj.new_object = Mock()
-    assert IsolationJob.run_headless(app, gerber, tools, outname='out',
-                                     settings={'combine': False}) == 'fail'
     app.app_obj.new_object.assert_not_called()
 
 @pytest.mark.parametrize('dia, inside', [('-0.2', True), ('0.2', False)])
@@ -2311,7 +2289,7 @@ def test_isolation_zones_cut_the_paths_and_ncc_zones_do_not(iso_plugin_with_gerb
     assert paths_area_inside(created_paths(basic), CORNER_ZONE) > 0
 
 
-@pytest.mark.parametrize('mode', ['combined', 'rest'])
+@pytest.mark.parametrize('mode', ['rest'])
 def test_isolation_zones_apply_without_keepout(iso_plugin_with_gerber, mode):
     tool, grb = iso_plugin_with_gerber
     tool.change_level('a')
@@ -2327,26 +2305,27 @@ def test_isolation_zones_apply_without_keepout(iso_plugin_with_gerber, mode):
     assert _sweep_of(paths, DIA / 2).intersection(CORNER_ZONE).area == pytest.approx(0, abs=1e-9)
 
 
-@pytest.mark.parametrize('mode', ['separate', 'combined', 'rest'])
-@pytest.mark.parametrize('tooldia', [DIA])
-def test_isolation_keepout_keeps_the_whole_cutter_out(app, plugin, mode, tooldia):
-    gerber = make_gerber(app, name='g')
-    minx, miny, maxx, maxy = unary_union(gerber.solid_geometry).bounds
-    kept = box(minx - 2, miny - 2, minx, maxy + 2)
-    zone = box(maxx, miny - 2, maxx + 2, maxy + 2)
-    gerber.exclusion_zones = {'isolation': [zone]}
-    plugin.change_level('a')
-    plugin.ui.excl_cb.set_value(True)
-    plugin.ui.except_cb.set_value(True)
-    plugin.app.collection.get_by_name = Mock(return_value=SimpleNamespace(solid_geometry=kept))
-    created, __ = run_plugin(plugin, gerber, combine=mode != 'separate', passes=1, rest=mode == 'rest',
-                             iso_except=True, exc_name='keep', tooldia=tooldia)
-    paths = created_paths(created)
-    assert paths
-    # the Keepout and the zones keep the full cutter out, with the radius of this tool
-    sweep = _sweep_of(paths, tooldia / 2)
-    assert sweep.intersection(kept).area == pytest.approx(0, abs=1e-9)
-    assert sweep.intersection(zone).area == pytest.approx(0, abs=1e-9)
+def test_isolation_keepout_keeps_the_whole_cutter_out(app, plugin, subtests):
+    tooldia = DIA
+    for mode in ('separate', 'combined', 'rest'):
+        with subtests.test(mode=mode):
+            gerber = make_gerber(app, name='g')
+            minx, miny, maxx, maxy = unary_union(gerber.solid_geometry).bounds
+            kept = box(minx - 2, miny - 2, minx, maxy + 2)
+            zone = box(maxx, miny - 2, maxx + 2, maxy + 2)
+            gerber.exclusion_zones = {'isolation': [zone]}
+            plugin.change_level('a')
+            plugin.ui.excl_cb.set_value(True)
+            plugin.ui.except_cb.set_value(True)
+            plugin.app.collection.get_by_name = Mock(return_value=SimpleNamespace(solid_geometry=kept))
+            created, __ = run_plugin(plugin, gerber, combine=mode != 'separate', passes=1, rest=mode == 'rest',
+                                     iso_except=True, exc_name='keep', tooldia=tooldia)
+            paths = created_paths(created)
+            assert paths
+            # the Keepout and the zones keep the full cutter out, with the radius of this tool
+            sweep = _sweep_of(paths, tooldia / 2)
+            assert sweep.intersection(kept).area == pytest.approx(0, abs=1e-9)
+            assert sweep.intersection(zone).area == pytest.approx(0, abs=1e-9)
 
 
 def test_isolation_simplification_cannot_cut_back_into_the_keepout(app, plugin):

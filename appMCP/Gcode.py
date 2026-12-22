@@ -350,6 +350,7 @@ def _section(lines, args):
 
 
 def _export(client, job, path, gate, text):
+    from appMCP import Files
     from appObjects.CNCJobObject import gcode_file_options
 
     if not gate.ok or gate.ask_source:
@@ -364,8 +365,11 @@ def _export(client, job, path, gate, text):
     name = job.obj_options['name']
     check = gate.result.status.value if gate.result else 'not_checked'
     prompt = "Export CNC job %r to %s?\nProfile: %s\n%s" % (name, destination, check, gate.note or '')
-    prompt = prompt.replace('<', r'\x3c')
-    if not app.automation_tool._confirm_dialog(prompt):
+    try:
+        approved = Files._confirm(app, prompt)
+    except Files.ApprovalTimeout:
+        return _error('cancelled', 'Export approval timed out.')
+    if not approved:
         return _error('cancelled', 'Export declined.')
     client.require('inspect')
     client.require('save_file')

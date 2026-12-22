@@ -19,8 +19,8 @@ from vispy import scene
 from vispy.gloo.context import FakeCanvas, set_current_canvas
 from appGUI.VisPyVisuals import ShapeCollection
 
-from tests.test_levelling_audit import FakeGrbl, make_audit_tool, sg_module
-from tests.grbl_stream_helpers import make_stream_tool, make_storage, CheckFake
+from tests.test_levelling_tool import FakeGrbl, make_audit_tool, sg_module
+from tests.grbl_stream_helpers import make_stream_tool, make_levelled_stream_tool, make_storage, CheckFake
 from appPlugins.Common.levelling_interp import build_bilinear_grid
 from appPlugins.ToolGcodeSender import SenderView3d as view3d_module
 from appPlugins.ToolGcodeSender.SenderView3d import SenderView3d, ACCEPTED_COLOR, CHORD_COLOR, CUT_COLOR
@@ -88,50 +88,75 @@ class SenderView3dTest(unittest.TestCase):
         self.assertEqual(tuple(view.path.color[2]), CUT_COLOR)
 
     def test_set_accepted(self):
-        view = SenderView3d(fake_canvas())
-        view.set_toolpath(SEGMENTS)
-        self.assertEqual(view.accepted.pos.shape, (0, 3))
-        view.set_accepted(1)
-        self.assertEqual(view.accepted.pos.dtype, np.float32)
-        self.assertEqual(view.accepted.pos.shape, (4, 3))
-        self.assertEqual(tuple(view.accepted.color), ACCEPTED_COLOR)
-        view.set_accepted(-1)
-        self.assertEqual(view.accepted.pos.shape, (0, 3))
-
-    def test_set_accepted_uses_line_order(self):
-        segments = [(0, (0, 0, 0), (1, 0, 0), True), (0, (1, 0, 0), (2, 0, 0), False),
-                    (1, (2, 0, 0), (3, 0, 0), False), (3, (3, 0, 0), (4, 0, 0), False)]
-        view = SenderView3d(fake_canvas())
-        view.set_toolpath(segments)
-        view.set_accepted(1)
-        self.assertEqual(view.accepted.pos.shape, (6, 3))
-        with patch.object(view.accepted, 'set_data') as set_data:
+        with self.subTest('marks the done lines and clears with -1'):
+            view = SenderView3d(fake_canvas())
+            view.set_toolpath(SEGMENTS)
+            self.assertEqual(view.accepted.pos.shape, (0, 3))
             view.set_accepted(1)
-            set_data.assert_not_called()
-            view.set_accepted(3)
-            set_data.assert_called_once()
-        # a new toolpath starts again
-        view.set_toolpath(segments)
-        view.set_accepted(1)
-        self.assertEqual(view.accepted.pos.shape, (6, 3))
+            self.assertEqual(view.accepted.pos.dtype, np.float32)
+            self.assertEqual(view.accepted.pos.shape, (4, 3))
+            self.assertEqual(tuple(view.accepted.color), ACCEPTED_COLOR)
+            view.set_accepted(-1)
+            self.assertEqual(view.accepted.pos.shape, (0, 3))
+        with self.subTest('counts the lines in stream order'):
+            segments = [(0, (0, 0, 0), (1, 0, 0), True), (0, (1, 0, 0), (2, 0, 0), False),
+                        (1, (2, 0, 0), (3, 0, 0), False), (3, (3, 0, 0), (4, 0, 0), False)]
+            view = SenderView3d(fake_canvas())
+            view.set_toolpath(segments)
+            view.set_accepted(1)
+            self.assertEqual(view.accepted.pos.shape, (6, 3))
+            with patch.object(view.accepted, 'set_data') as set_data:
+                view.set_accepted(1)
+                set_data.assert_not_called()
+                view.set_accepted(3)
+                set_data.assert_called_once()
+            # a new toolpath starts again
+            view.set_toolpath(segments)
+            view.set_accepted(1)
+            self.assertEqual(view.accepted.pos.shape, (6, 3))
 
-    def test_manual_selection_is_red_and_not_cumulative(self):
-        view = SenderView3d(fake_canvas())
-        view.set_toolpath(SEGMENTS)
-        view.set_accepted(1)
-        accepted = view.accepted.pos.copy()
-        for index in (2, 0, 1):
-            view.set_selected_line(index)
-            np.testing.assert_allclose(view.selected.pos, SEGMENTS[index][1:3])
-            np.testing.assert_allclose(view.selected.color, (0.9, 0.1, 0.1, 1.0))
+    def test_manual_selection_is_red_not_cumulative_and_flashes(self):
+        with self.subTest('selects one line at a time and clears it'):
+            view = SenderView3d(fake_canvas())
+            view.set_toolpath(SEGMENTS)
+            view.set_accepted(1)
+            accepted = view.accepted.pos.copy()
+            for index in (2, 0, 1):
+                view.set_selected_line(index)
+                np.testing.assert_allclose(view.selected.pos, SEGMENTS[index][1:3])
+                np.testing.assert_allclose(view.selected.color, (0.9, 0.1, 0.1, 1.0))
+                np.testing.assert_array_equal(view.accepted.pos, accepted)
+            view.set_selected_line(10)
+            self.assertEqual(view.selected.pos.shape, (0, 3))
+            view.set_selected_line(0)
+            view.set_toolpath(SEGMENTS)
+            self.assertEqual(view.selected.pos.shape, (0, 3))
+            view.clear()
+            self.assertIsNone(view.selected.parent)
+        with self.subTest('flashes until the selection or the toolpath changes'):
+            view = SenderView3d(fake_canvas())
+            self.addCleanup(view.clear)
+            view.set_toolpath(SEGMENTS)
+            view.set_accepted(1)
+            accepted = view.accepted.pos.copy()
+            view.set_selected_line(2)
+            self.assertTrue(view.selected.visible)
+
+            view._selection_timer.timeout.emit()
+            self.assertFalse(view.selected.visible)
+            view._selection_timer.timeout.emit()
+            self.assertTrue(view.selected.visible)
             np.testing.assert_array_equal(view.accepted.pos, accepted)
-        view.set_selected_line(10)
-        self.assertEqual(view.selected.pos.shape, (0, 3))
-        view.set_selected_line(0)
-        view.set_toolpath(SEGMENTS)
-        self.assertEqual(view.selected.pos.shape, (0, 3))
-        view.clear()
-        self.assertIsNone(view.selected.parent)
+            view.set_selected_line(0)
+            self.assertTrue(view.selected.visible)
+            view.set_selected_line(None)
+            self.assertFalse(view._selection_timer.isActive())
+            view.set_selected_line(1)
+            view.set_toolpath(SEGMENTS)
+            self.assertFalse(view._selection_timer.isActive())
+            view.set_selected_line(1)
+            view.clear()
+            self.assertFalse(view._selection_timer.isActive())
 
     def test_height_map_faces(self):
         canvas = fake_canvas()
@@ -147,31 +172,6 @@ class SenderView3dTest(unittest.TestCase):
         view.set_height_map(None)
         self.assertIsNone(view.mesh)
         self.assertIsNone(old.parent)
-
-    def test_manual_selection_flashes_and_stops_when_cleared(self):
-        view = SenderView3d(fake_canvas())
-        self.addCleanup(view.clear)
-        view.set_toolpath(SEGMENTS)
-        view.set_accepted(1)
-        accepted = view.accepted.pos.copy()
-        view.set_selected_line(2)
-        self.assertTrue(view.selected.visible)
-
-        view._selection_timer.timeout.emit()
-        self.assertFalse(view.selected.visible)
-        view._selection_timer.timeout.emit()
-        self.assertTrue(view.selected.visible)
-        np.testing.assert_array_equal(view.accepted.pos, accepted)
-        view.set_selected_line(0)
-        self.assertTrue(view.selected.visible)
-        view.set_selected_line(None)
-        self.assertFalse(view._selection_timer.isActive())
-        view.set_selected_line(1)
-        view.set_toolpath(SEGMENTS)
-        self.assertFalse(view._selection_timer.isActive())
-        view.set_selected_line(1)
-        view.clear()
-        self.assertFalse(view._selection_timer.isActive())
 
     def test_clear_twice(self):
         canvas = fake_canvas()
@@ -261,17 +261,28 @@ class ReportUnitsTest(unittest.TestCase):
         self.assertEqual(tool.view3d.set_coordinates.call_args.args, (None, None, None))
 
 
-    def test_inches_report_mm_job(self):
-        tool = status_tool('MM', True)
-        tool._on_status_report(wpos_report(1.0, 2.0, 3.0))
-        pos = tool.view3d.set_tool_position.call_args.args[0]
-        self.assertAlmostEqual(pos[0], 25.4)
-        self.assertAlmostEqual(pos[1], 50.8)
-        self.assertAlmostEqual(pos[2], 76.2)
-        work, _, units = tool.view3d.set_coordinates.call_args.args
-        np.testing.assert_allclose(work, (25.4, 50.8, 76.2))
-        self.assertEqual(units, 'MM')
-        self.assertNotIn('X 25.400', tool.ui.status_label.setText.call_args.args[0])
+    def test_reported_units_are_converted_to_the_job_units(self):
+        with self.subTest('an inches report on an mm job'):
+            tool = status_tool('MM', True)
+            tool._on_status_report(wpos_report(1.0, 2.0, 3.0))
+            pos = tool.view3d.set_tool_position.call_args.args[0]
+            self.assertAlmostEqual(pos[0], 25.4)
+            self.assertAlmostEqual(pos[1], 50.8)
+            self.assertAlmostEqual(pos[2], 76.2)
+            work, _, units = tool.view3d.set_coordinates.call_args.args
+            np.testing.assert_allclose(work, (25.4, 50.8, 76.2))
+            self.assertEqual(units, 'MM')
+            self.assertNotIn('X 25.400', tool.ui.status_label.setText.call_args.args[0])
+        with self.subTest('an mm report on an inch job'):
+            tool = status_tool('IN', False)
+            tool._on_status_report(wpos_report(25.4, 0.0, 0.0))
+            pos = tool.view3d.set_tool_position.call_args.args[0]
+            self.assertAlmostEqual(pos[0], 1.0)
+        with self.subTest('mpos minus wco is scaled'):
+            tool = status_tool('MM', True)
+            tool._on_status_report({'state': 'Idle', 'mpos': (3.0, 3.0, 3.0), 'wco': (1.0, 1.0, 1.0)})
+            pos = tool.view3d.set_tool_position.call_args.args[0]
+            self.assertAlmostEqual(pos[0], 2.0 * 25.4)
 
     def test_the_fourth_axis_is_degrees_and_never_scaled(self):
         tool = status_tool('MM', True)
@@ -281,18 +292,6 @@ class ReportUnitsTest(unittest.TestCase):
         self.assertAlmostEqual(work[0], 25.4)
         self.assertAlmostEqual(work[3], 90.0)        # degrees: an inch report does not scale A
         self.assertAlmostEqual(machine[3], 45.0)
-
-    def test_mm_report_inch_job(self):
-        tool = status_tool('IN', False)
-        tool._on_status_report(wpos_report(25.4, 0.0, 0.0))
-        pos = tool.view3d.set_tool_position.call_args.args[0]
-        self.assertAlmostEqual(pos[0], 1.0)
-
-    def test_mpos_minus_wco_then_scaled(self):
-        tool = status_tool('MM', True)
-        tool._on_status_report({'state': 'Idle', 'mpos': (3.0, 3.0, 3.0), 'wco': (1.0, 1.0, 1.0)})
-        pos = tool.view3d.set_tool_position.call_args.args[0]
-        self.assertAlmostEqual(pos[0], 2.0 * 25.4)
 
     def test_unknown_setting_shows_no_position(self):
         tool = status_tool('MM', None)
@@ -304,29 +303,30 @@ class ReportUnitsTest(unittest.TestCase):
 
     def test_unit_read_sets_state(self):
         for report_inches, expected in ((True, True), (False, False)):
-            tool = make_stream_tool(FakeGrbl(report_inches=report_inches))
+            with self.subTest(report_inches=report_inches):
+                tool = make_stream_tool(FakeGrbl(report_inches=report_inches))
+                tool.on_start()
+                self.assertEqual(tool._grbl_report_inches, expected)
+        with self.subTest('no report setting'):
+            fake = FakeGrbl(has_report_setting=False)
+            tool = make_stream_tool(fake)
+            tool._grbl_report_inches = True
             tool.on_start()
-            self.assertEqual(tool._grbl_report_inches, expected)
-        fake = FakeGrbl(has_report_setting=False)
-        tool = make_stream_tool(fake)
-        tool._grbl_report_inches = True
-        tool.on_start()
-        self.assertIsNone(tool._grbl_report_inches)
-        self.assertIn('$$', fake.commands())
+            self.assertIsNone(tool._grbl_report_inches)
+            self.assertIn('$$', fake.commands())
+        with self.subTest('a plain start reads 13 before C'):
+            fake = CheckFake(report_inches=True)
+            tool = make_stream_tool(fake, check_mode=True)
+            tool.on_start()
+            commands = fake.commands()
+            self.assertIn('$$', commands)
+            self.assertIn('$C', commands)
+            self.assertLess(commands.index('$$'), commands.index('$C'))
+            self.assertIs(tool._grbl_report_inches, True)
+            self.assertIsNone(tool._grbl_op)
 
 
 class StartReadsReportUnitsTest(unittest.TestCase):
-
-    def test_plain_start_reads_13_before_c(self):
-        fake = CheckFake(report_inches=True)
-        tool = make_stream_tool(fake, check_mode=True)
-        tool.on_start()
-        commands = fake.commands()
-        self.assertIn('$$', commands)
-        self.assertIn('$C', commands)
-        self.assertLess(commands.index('$$'), commands.index('$C'))
-        self.assertIs(tool._grbl_report_inches, True)
-        self.assertIsNone(tool._grbl_op)
 
     def test_levelled_phase_reads_13(self):
         from tests.grbl_stream_helpers import make_levelled_stream_tool
@@ -385,87 +385,75 @@ class WcoResetTest(unittest.TestCase):
         tool._grbl_connected = True
         return tool
 
-    def test_start(self):
-        tool = self.connected_tool()
-        tool._last_wco = self.OLD
-        tool.build_stream_job = MagicMock(return_value=False)
-        tool.ui.autolevel_cb.get_value.return_value = False
-        tool.on_start()
-        self.assertIsNone(tool._last_wco)
-
-    def test_zero(self):
-        tool = self.connected_tool()
-        tool._last_wco = self.OLD
-        tool._grbl_start_op = MagicMock()
-        tool.on_grbl_zero('x')
-        self.assertIsNone(tool._last_wco)
-
-    def test_reset(self):
-        tool = self.connected_tool()
-        tool._last_wco = self.OLD
-        tool.on_grbl_reset()
-        self.assertIsNone(tool._last_wco)
-
-    def test_connect_click(self):
-        tool = status_tool()
-        tool._last_wco = self.OLD
-        tool._grbl_report_inches = True
-        tool.ui.com_list_combo.currentText.return_value = 'COM3'
-        tool.ui.baudrates_list_combo.currentText.return_value = '115200'
-        with patch.object(sg_module.serial, 'serial_for_url', side_effect=OSError('no port')):
-            tool.on_grbl_connect()
-        self.assertIsNone(tool._last_wco)
-        self.assertIsNone(tool._grbl_report_inches)
-
-    def test_port_close(self):
-        tool = status_tool()
-        tool.grbl_ser_port = FakeGrbl()
-        tool._grbl_connected = True
-        tool._last_wco = self.OLD
-        tool._grbl_report_inches = False
-        tool._grbl_close_port()
-        self.assertIsNone(tool._last_wco)
-        self.assertIsNone(tool._grbl_report_inches)
+    def test_every_entry_point_resets_the_wco(self):
+        with self.subTest('start'):
+            tool = self.connected_tool()
+            tool._last_wco = self.OLD
+            tool.build_stream_job = MagicMock(return_value=False)
+            tool.ui.autolevel_cb.get_value.return_value = False
+            tool.on_start()
+            self.assertIsNone(tool._last_wco)
+        with self.subTest('zero'):
+            tool = self.connected_tool()
+            tool._last_wco = self.OLD
+            tool._grbl_start_op = MagicMock()
+            tool.on_grbl_zero('x')
+            self.assertIsNone(tool._last_wco)
+        with self.subTest('reset'):
+            tool = self.connected_tool()
+            tool._last_wco = self.OLD
+            tool.on_grbl_reset()
+            self.assertIsNone(tool._last_wco)
+        with self.subTest('connect click'):
+            tool = status_tool()
+            tool._last_wco = self.OLD
+            tool._grbl_report_inches = True
+            tool.ui.com_list_combo.currentText.return_value = 'COM3'
+            tool.ui.baudrates_list_combo.currentText.return_value = '115200'
+            with patch.object(sg_module.serial, 'serial_for_url', side_effect=OSError('no port')):
+                tool.on_grbl_connect()
+            self.assertIsNone(tool._last_wco)
+            self.assertIsNone(tool._grbl_report_inches)
+        with self.subTest('port close'):
+            tool = status_tool()
+            tool.grbl_ser_port = FakeGrbl()
+            tool._grbl_connected = True
+            tool._last_wco = self.OLD
+            tool._grbl_report_inches = False
+            tool._grbl_close_port()
+            self.assertIsNone(tool._last_wco)
+            self.assertIsNone(tool._grbl_report_inches)
 
 
 class StaleVisualsTest(unittest.TestCase):
 
     def test_object_changed_clears_job_and_toolpath(self):
-        tool = status_tool()
-        tool.job_lines = ['G0 X1']
-        tool.job_line_numbers = [1]
-        tool.job_map_generation = 3
-        other = SimpleNamespace(kind='geometry')
-        tool.app.collection.get_by_name.return_value = other
-        tool._al_target_name = 'job'
-        tool._al_target_obj = other
-        tool.ui.object_combo.currentText.return_value = 'job'
-        tool.on_object_changed()
-        self.assertEqual(tool.job_lines, [])
-        self.assertEqual(tool.job_line_numbers, [])
-        self.assertIsNone(tool.job_map_generation)
-        tool.view3d.set_toolpath.assert_called_once_with([])
-
-    def test_object_changed_without_view(self):
-        tool = status_tool()
-        tool.view3d = None
-        tool.job_lines = ['G0 X1']
-        other = SimpleNamespace(kind='geometry')
-        tool.app.collection.get_by_name.return_value = other
-        tool._al_target_name = 'job'
-        tool._al_target_obj = other
-        tool.ui.object_combo.currentText.return_value = 'job'
-        tool.on_object_changed()
-        self.assertEqual(tool.job_lines, [])
-
-    def test_valid_heights_make_the_mesh(self):
-        tool = status_tool()
-        tool.al_voronoi_geo_storage = make_storage()
-        tool.al_heights_valid = True
-        tool._update_3d_height_map()
-        grid_data = tool.view3d.set_height_map.call_args.args[0]
-        self.assertEqual(len(grid_data[0]), 3)
-        self.assertEqual(len(grid_data[1]), 3)
+        with self.subTest('with a view'):
+            tool = status_tool()
+            tool.job_lines = ['G0 X1']
+            tool.job_line_numbers = [1]
+            tool.job_map_generation = 3
+            other = SimpleNamespace(kind='geometry')
+            tool.app.collection.get_by_name.return_value = other
+            tool._al_target_name = 'job'
+            tool._al_target_obj = other
+            tool.ui.object_combo.currentText.return_value = 'job'
+            tool.on_object_changed()
+            self.assertEqual(tool.job_lines, [])
+            self.assertEqual(tool.job_line_numbers, [])
+            self.assertIsNone(tool.job_map_generation)
+            tool.view3d.set_toolpath.assert_called_once_with([])
+        with self.subTest('without a view'):
+            tool = status_tool()
+            tool.view3d = None
+            tool.job_lines = ['G0 X1']
+            other = SimpleNamespace(kind='geometry')
+            tool.app.collection.get_by_name.return_value = other
+            tool._al_target_name = 'job'
+            tool._al_target_obj = other
+            tool.ui.object_combo.currentText.return_value = 'job'
+            tool.on_object_changed()
+            self.assertEqual(tool.job_lines, [])
 
 
 ARC_JOB = ['G21', 'G90', 'G18', 'G0 X0 Y0 Z0', 'G2 X10 Z0 I5 K0 F100', 'X20 Z0 I5 K0', 'G17', 'G1 X30',
@@ -603,22 +591,22 @@ class ShowIn3dTest(unittest.TestCase):
         self.assertTrue(tool.job_lines)
 
     def test_opens_the_3d_tab_if_needed(self):
-        tool = show_tool(SPLIT_ARC_JOB, 'send')
-        canvas = tool.app.plotcanvas3d
-        tool.app.plotcanvas3d = None
+        with self.subTest('opens the tab'):
+            tool = show_tool(SPLIT_ARC_JOB, 'send')
+            canvas = tool.app.plotcanvas3d
+            tool.app.plotcanvas3d = None
 
-        def open_tab():
-            tool.app.plotcanvas3d = canvas
-        tool.app.on_3d_area.side_effect = open_tab
-        tool.on_show_3d()
-        tool.app.on_3d_area.assert_called_once()
-        self.assertIs(tool.view3d.canvas, canvas)
-
-    def test_no_canvas_no_view(self):
-        tool = show_tool(SPLIT_ARC_JOB, 'send')
-        tool.app.plotcanvas3d = None
-        tool.on_show_3d()
-        self.assertIsNone(tool.view3d)
+            def open_tab():
+                tool.app.plotcanvas3d = canvas
+            tool.app.on_3d_area.side_effect = open_tab
+            tool.on_show_3d()
+            tool.app.on_3d_area.assert_called_once()
+            self.assertIs(tool.view3d.canvas, canvas)
+        with self.subTest('no canvas leaves no view'):
+            tool = show_tool(SPLIT_ARC_JOB, 'send')
+            tool.app.plotcanvas3d = None
+            tool.on_show_3d()
+            self.assertIsNone(tool.view3d)
 
     def test_height_map_hook_updates_the_mesh(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
@@ -698,43 +686,43 @@ class SenderLifecycle3dTest(unittest.TestCase):
         QtWidgets.QApplication.processEvents()
 
     def test_run_opens_and_loads_source_after_ui_setup(self):
-        tool = self.make_tool()
-        tool.run()
-        self.process_events()
-        self.assertIsNotNone(tool.view3d)
-        self.assertTrue(tool.view3d._segments)
-        self.assertEqual(tool.job_lines, SPLIT_ARC_JOB)
-        self.assertIs(tool.app.ui.plot_tab_area.currentWidget(), tool.app.area_3d_tab)
+        with self.subTest('with a source'):
+            tool = self.make_tool()
+            tool.run()
+            self.process_events()
+            self.assertIsNotNone(tool.view3d)
+            self.assertTrue(tool.view3d._segments)
+            self.assertEqual(tool.job_lines, SPLIT_ARC_JOB)
+            self.assertIs(tool.app.ui.plot_tab_area.currentWidget(), tool.app.area_3d_tab)
+        with self.subTest('without a source'):
+            tool = self.make_tool(source=False)
+            tool.run()
+            self.process_events()
+            self.assertIsNotNone(tool.view3d)
+            self.assertEqual(tool.view3d._segments, [])
+            self.assertFalse(any('[ERROR' in str(c) for c in tool.app.inform.emit.call_args_list))
 
-    def test_close_before_deferred_plot_does_not_reopen_tab(self):
-        tool = self.make_tool()
-        tool.run()
-        tool.on_plugin_cleanup()
-        self.process_events()
-        self.assertIsNone(tool.view3d)
-        tool.app.on_3d_area.assert_not_called()
+    def test_deferred_plot_is_dropped_when_the_sender_closes_or_is_replaced(self):
+        with self.subTest('closed before the deferred plot'):
+            tool = self.make_tool()
+            tool.run()
+            tool.on_plugin_cleanup()
+            self.process_events()
+            self.assertIsNone(tool.view3d)
+            tool.app.on_3d_area.assert_not_called()
+        with self.subTest('replaced before the deferred plot'):
+            from appTool import AppTool
 
-    def test_replacing_before_deferred_plot_does_not_open_tab(self):
-        from appTool import AppTool
-
-        tool = self.make_tool()
-        tool.run()
-        tool.al_heights_valid = True
-        other = AppTool(tool.app)
-        other.pluginName = 'Other plugin'
-        other.run()
-        self.process_events()
-        self.assertIsNone(tool.view3d)
-        self.assertFalse(tool.al_heights_valid)
-        tool.app.on_3d_area.assert_not_called()
-
-    def test_run_without_source_opens_empty_view_without_error(self):
-        tool = self.make_tool(source=False)
-        tool.run()
-        self.process_events()
-        self.assertIsNotNone(tool.view3d)
-        self.assertEqual(tool.view3d._segments, [])
-        self.assertFalse(any('[ERROR' in str(c) for c in tool.app.inform.emit.call_args_list))
+            tool = self.make_tool()
+            tool.run()
+            tool.al_heights_valid = True
+            other = AppTool(tool.app)
+            other.pluginName = 'Other plugin'
+            other.run()
+            self.process_events()
+            self.assertIsNone(tool.view3d)
+            self.assertFalse(tool.al_heights_valid)
+            tool.app.on_3d_area.assert_not_called()
 
     def test_cleanup_clears_visuals_and_closes_tab_once(self):
         tool = self.make_tool()
@@ -837,6 +825,38 @@ class SenderLifecycle3dTest(unittest.TestCase):
         tool.run()
         tool.app.on_3d_area.assert_not_called()
         tool.set_tool_ui.assert_not_called()
+
+
+class TestStaleHeightMesh(unittest.TestCase):
+    @staticmethod
+    def make_display_tool():
+        tool, _target = make_levelled_stream_tool(FakeGrbl())
+        canvas = MagicMock()
+        tool.app.plotcanvas3d = canvas
+        tool.view3d = SimpleNamespace(canvas=canvas, set_height_map=MagicMock(), set_toolpath=MagicMock(),
+                                      probing_shapes=MagicMock(), excellon_shapes=MagicMock())
+        tool._update_3d_height_map()
+        tool.view3d.set_height_map.reset_mock()
+        return tool
+
+    def test_the_stale_mesh_is_cleared_by_probe_clear_failed_3d_build_and_replacement(self):
+        for case in ('probe_clear', 'failed_3d_build', 'replacement'):
+            with self.subTest(case=case):
+                tool = self.make_display_tool()
+                if case == 'probe_clear':
+                    tool._clear_probe_data()
+                    self.assertFalse(tool.al_heights_valid)
+                    tool.view3d.set_height_map.assert_called_once_with(None)
+                elif case == 'failed_3d_build':
+                    tool.al_heights_valid = False
+                    tool.app.collection.get_by_name.return_value = None
+                    tool.on_show_3d()
+                    tool.view3d.set_toolpath.assert_called_once_with([])
+                    tool.view3d.set_height_map.assert_called_once_with(None)
+                else:
+                    self.assertIsNotNone(tool._al_capture_context(replacement=True))
+                    self.assertFalse(tool.al_heights_valid)
+                    tool.view3d.set_height_map.assert_called_once_with(None)
 
 
 if __name__ == '__main__':

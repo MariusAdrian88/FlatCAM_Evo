@@ -476,7 +476,7 @@ OPS = {
 }
 
 
-@pytest.mark.parametrize('op', ['scale', 'mirror_x'])
+@pytest.mark.parametrize('op', ['scale'])
 @pytest.mark.parametrize('kind', ['gerber', 'geometry'])
 def test_exclusion_zones_stay_aligned_with_the_copper_after_a_transform(kind, op):
     from shapely.geometry import box

@@ -448,8 +448,16 @@ def _click_document(fc, doc):
     QtWidgets.QApplication.processEvents()
 
 
-@pytest.mark.parametrize('document_type', ['pdf', 'text', 'html'])
-def test_document_selection_does_not_open_but_click_and_reclick_do(fc, no_plot, document_type):
+def test_document_selection_does_not_open_but_click_and_reclick_do(fc, no_plot, subtests):
+    for document_type in ('pdf', 'text', 'html'):
+        with subtests.test(document_type):
+            for _ in range(20):
+                QtWidgets.QApplication.processEvents()
+            _settle(fc)
+            _check_document_selection_does_not_open(fc, document_type)
+
+
+def _check_document_selection_does_not_open(fc, document_type):
     from tests.test_pdf_viewer import pdf_bytes
     context = fc.projects.new()
     try:
@@ -2192,14 +2200,15 @@ def setup_history():
     return h, objects
 
 
-@pytest.mark.parametrize('matrix', [(np.nan, 0, 0, 1, 0, 0), (1, 0, 0, 1)])
-def test_invalid_matrix_prevalidated_before_any_mutation(matrix):
-    h, objects = setup_history()
-    original = objects[0].solid_geometry[0]
-    h.push(MatrixStep('bad', [('a', (1, 0, 0, 1, 3, 0)), ('b', matrix)]))
-    assert not h.undo()
-    assert objects[0].solid_geometry[0] is original
-    assert h.can_undo() and not h.can_redo()
+def test_invalid_matrix_prevalidated_before_any_mutation(subtests):
+    for matrix in [(np.nan, 0, 0, 1, 0, 0), (1, 0, 0, 1)]:
+        with subtests.test(matrix=matrix):
+            h, objects = setup_history()
+            original = objects[0].solid_geometry[0]
+            h.push(MatrixStep('bad', [('a', (1, 0, 0, 1, 3, 0)), ('b', matrix)]))
+            assert not h.undo()
+            assert objects[0].solid_geometry[0] is original
+            assert h.can_undo() and not h.can_redo()
 
 
 def test_partial_group_rolls_back_and_can_retry():

@@ -32,7 +32,7 @@ def source(app, name, kind='gerber'):
     return app.app_obj.new_object(kind, name, initialize, plot=False)
 
 
-@pytest.mark.parametrize('operation,kind,settings', [
+CAM_OPERATIONS = [
     ('isolate', 'gerber', dict(dia=[0.2], passes=1, combine=True, check_valid=False)),
     ('copper_clear', 'gerber', dict(tooldia=[0.5], margin=1.0, all=True, method='seed')),
     ('paint', 'geometry', dict(tooldia=[0.5], all=True, method='seed')),
@@ -43,29 +43,34 @@ def source(app, name, kind='gerber'):
     ('follow', 'gerber', dict(tooldia=0.2)),
     ('extract', 'gerber', dict(type='drills', method='fixed', dia=0.8)),
     ('etch_compensate', 'gerber', dict(mode='manual', offset=12.0)),
-])
-def test_cam_creates_completed_native_objects(real_app, operation, kind, settings):
+]
+
+
+def test_cam_creates_completed_native_objects(real_app, subtests):
     from appMCP.Cam import dispatch
 
     app = real_app
-    src = source(app, 'cam_' + operation, kind)
-    outname = 'cam_result_' + operation
-    result = dispatch(cam_client(app), 'flatcam_' + operation,
-                      dict(names=[src.obj_options['name']], outnames=[outname], units='mm', settings=settings))
-    assert result['status'] == 'ok', result
-    assert result['created']
-    for name in result['created']:
-        obj = app.collection.get_by_name(name)
-        assert obj is not None
-        assert obj.bounds()[2] > obj.bounds()[0]
-    assert src in app.collection.get_list()
-    if operation == 'panelize':
-        assert obj.bounds() == pytest.approx((0, 0, 17, 13))
-    elif operation == 'extract':
-        assert obj.kind == 'excellon'
-        assert next(iter(obj.tools.values()))['tooldia'] == pytest.approx(0.8)
-    elif operation == 'etch_compensate':
-        assert obj.bounds()[0] < src.bounds()[0]
+    for operation, kind, settings in CAM_OPERATIONS:
+        with subtests.test(operation):
+            src = source(app, 'cam_' + operation, kind)
+            outname = 'cam_result_' + operation
+            result = dispatch(cam_client(app), 'flatcam_' + operation,
+                              dict(names=[src.obj_options['name']], outnames=[outname], units='mm',
+                                   settings=settings))
+            assert result['status'] == 'ok', result
+            assert result['created']
+            for name in result['created']:
+                obj = app.collection.get_by_name(name)
+                assert obj is not None
+                assert obj.bounds()[2] > obj.bounds()[0]
+            assert src in app.collection.get_list()
+            if operation == 'panelize':
+                assert obj.bounds() == pytest.approx((0, 0, 17, 13))
+            elif operation == 'extract':
+                assert obj.kind == 'excellon'
+                assert next(iter(obj.tools.values()))['tooldia'] == pytest.approx(0.8)
+            elif operation == 'etch_compensate':
+                assert obj.bounds()[0] < src.bounds()[0]
 
 
 def test_cam_validation_is_before_creation(real_app):

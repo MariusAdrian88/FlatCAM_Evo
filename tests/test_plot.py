@@ -34,10 +34,16 @@ def setUpModule():
     _fake_canvas = FakeCanvas()
 
 
-@pytest.mark.parametrize('solid, cache', [
-    pytest.param(solid, cache, id='%s-%s' % (cache, solid)) for solid in (False, True)
-    for cache in ('valid', 'uncached', 'deleted', 'mismatch', 'pending') if (solid, cache) != (True, 'deleted')])
-def test_excellon_panel_cached_plot_matches_fresh(solid, cache):
+@pytest.mark.parametrize('cache', ['valid', 'uncached', 'deleted', 'mismatch', 'pending'])
+def test_excellon_panel_cached_plot_matches_fresh(cache, subtests):
+    for solid in (False, True):
+        if (solid, cache) == (True, 'deleted'):
+            continue
+        with subtests.test(solid=solid):
+            _check_excellon_panel_cached_plot(solid, cache)
+
+
+def _check_excellon_panel_cached_plot(solid, cache):
     from copy import deepcopy
     from shapely.affinity import translate
     from tests.test_object_copy import plotted, assert_close_plot
@@ -93,10 +99,14 @@ def test_excellon_panel_cached_plot_matches_fresh(solid, cache):
     assert all(not entry['visible'] for entry in plotted(panel))
 
 
-@pytest.mark.parametrize('kind,overflow', [('geometry', False), ('excellon', False),
-                                         ('gerber', False), ('geometry', True)])
 @pytest.mark.filterwarnings('error::RuntimeWarning')
-def test_panel_cancellation_keeps_fresh_rendering_precision(kind, overflow):
+def test_panel_cancellation_keeps_fresh_rendering_precision(subtests):
+    for kind, overflow in [('geometry', False), ('excellon', False), ('gerber', False), ('geometry', True)]:
+        with subtests.test(kind=kind, overflow=overflow):
+            _check_panel_cancellation_precision(kind, overflow)
+
+
+def _check_panel_cancellation_precision(kind, overflow):
     from shapely import LineString
     from shapely.affinity import translate
     from vispy.gloo.context import FakeCanvas
@@ -130,8 +140,13 @@ def test_panel_cancellation_keeps_fresh_rendering_precision(kind, overflow):
     assert polygon.wkb == original
 
 
-@pytest.mark.parametrize('change', ['none', 'diameter', 'resolution', 'style', 'tolerance'])
-def test_rebuilt_excellon_panel_uses_destination_rendering(change):
+def test_rebuilt_excellon_panel_uses_destination_rendering(subtests):
+    for change in ['none', 'diameter', 'resolution', 'style', 'tolerance']:
+        with subtests.test(change=change):
+            _check_rebuilt_excellon_panel_rendering(change)
+
+
+def _check_rebuilt_excellon_panel_rendering(change):
     from shapely import Point
     from vispy.gloo.context import FakeCanvas
     from unittest.mock import patch
@@ -173,9 +188,14 @@ def test_rebuilt_excellon_panel_uses_destination_rendering(change):
     assert [shape.wkb for shape in panel.solid_geometry] == geometry
 
 
-@pytest.mark.parametrize('hidden', [False, True])
 @pytest.mark.parametrize('no_mp', [False, True])
-def test_excellon_outline_tools_match_individual_ring_rendering(hidden, no_mp):
+def test_excellon_outline_tools_match_individual_ring_rendering(no_mp, subtests):
+    for hidden in (False, True):
+        with subtests.test(hidden=hidden):
+            _check_excellon_outline_tools_rendering(hidden, no_mp)
+
+
+def _check_excellon_outline_tools_rendering(hidden, no_mp):
     from vispy.gloo.context import FakeCanvas
     from tests.test_object_copy import plotted, assert_close_plot
     canvas = FakeCanvas()
@@ -209,9 +229,14 @@ def test_excellon_outline_tools_match_individual_ring_rendering(hidden, no_mp):
     assert obj.shape_indexes_dict == {}
 
 
-@pytest.mark.parametrize('mode', ['single', 'multi', 'fused', 'shared_border',
-                                 'uncached', 'deleted', 'stale', 'partial', 'selected', 'own'])
-def test_geometry_panel_reuse_or_fallback_matches_fresh(mode):
+def test_geometry_panel_reuse_or_fallback_matches_fresh(subtests):
+    for mode in ['single', 'multi', 'fused', 'shared_border',
+                 'uncached', 'deleted', 'stale', 'partial', 'selected', 'own']:
+        with subtests.test(mode=mode):
+            _check_geometry_panel_reuse_or_fallback(mode)
+
+
+def _check_geometry_panel_reuse_or_fallback(mode):
     from shapely import LineString
     from vispy.gloo.context import FakeCanvas
     from tests.test_object_copy import geometry_source, plotted, assert_close_plot
@@ -1448,30 +1473,31 @@ class TestPlotTransformedMany(unittest.TestCase):
 ZONE_PLOT_OPTS = {"global_graphic_engine_3d_no_mp": True, "global_backface_culling": True}
 
 
-@pytest.mark.parametrize('engine', [None, '2D'])
-def test_settings_migration(tmp_path, engine):
-    payload = {'global_graphic_engine_3d_no_mp': True, 'unrelated_setting': {'value': 7}}
-    if engine is not None:
-        payload['global_graphic_engine'] = engine
-    filename = tmp_path / 'settings.FlatConfig'
-    filename.write_text(json.dumps(payload))
-    inform = MagicMock()
-    defaults = AppDefaults(beta=False)
-    defaults.load(str(filename), inform)
-    options = AppOptions(version='test', baseline=payload)
-    for snapshot in (AppDefaults.factory_defaults, defaults.defaults, defaults.current_defaults,
-                     options.baseline, options.options, options.current_options):
-        assert 'global_graphic_engine' not in snapshot
-    options.load(str(filename), inform, baseline=payload)
-    for snapshot in (defaults.defaults, defaults.current_defaults, options.baseline,
-                     options.options, options.current_options):
-        assert 'global_graphic_engine' not in snapshot
-        assert snapshot['global_graphic_engine_3d_no_mp'] is True
-        assert snapshot['unrelated_setting'] == {'value': 7}
-    assert ('global_graphic_engine' in payload) is (engine is not None)
-    options.load(str(filename), inform)
-    assert 'global_graphic_engine' not in options.current_options
-    assert 'global_graphic_engine' not in AppOptions(version='test').baseline
+def test_settings_migration(tmp_path, subtests):
+    for engine in (None, '2D'):
+        with subtests.test(engine=engine):
+            payload = {'global_graphic_engine_3d_no_mp': True, 'unrelated_setting': {'value': 7}}
+            if engine is not None:
+                payload['global_graphic_engine'] = engine
+            filename = tmp_path / ('settings_%s.FlatConfig' % engine)
+            filename.write_text(json.dumps(payload))
+            inform = MagicMock()
+            defaults = AppDefaults(beta=False)
+            defaults.load(str(filename), inform)
+            options = AppOptions(version='test', baseline=payload)
+            for snapshot in (AppDefaults.factory_defaults, defaults.defaults, defaults.current_defaults,
+                             options.baseline, options.options, options.current_options):
+                assert 'global_graphic_engine' not in snapshot
+            options.load(str(filename), inform, baseline=payload)
+            for snapshot in (defaults.defaults, defaults.current_defaults, options.baseline,
+                             options.options, options.current_options):
+                assert 'global_graphic_engine' not in snapshot
+                assert snapshot['global_graphic_engine_3d_no_mp'] is True
+                assert snapshot['unrelated_setting'] == {'value': 7}
+            assert ('global_graphic_engine' in payload) is (engine is not None)
+            options.load(str(filename), inform)
+            assert 'global_graphic_engine' not in options.current_options
+            assert 'global_graphic_engine' not in AppOptions(version='test').baseline
 
 
 @pytest.fixture
@@ -1591,38 +1617,42 @@ def test_fit_view_uses_the_bounds_of_a_pending_deferred_redraw(blocking):
     assert not canvas.shape_collection.update_lock.locked()
 
 
-@pytest.mark.parametrize('mode,results,expected,qpa', [
-    ('hardware', [True], 'hardware', 'windows'),
-    ('hardware', [False, True], 'software', 'windows'),
-    ('hardware', [False, False], None, 'windows'),
-    ('software', [True], 'software', 'windows'),
-    ('hardware', [False, False], 'offscreen', 'offscreen'),     # no display: no probe, the start goes on
-])
-def test_graphics_startup_selection(monkeypatch, tmp_path, mode, results, expected, qpa):
+def test_graphics_startup_selection(monkeypatch, tmp_path, subtests):
     from appCommon import GraphicsRuntime as runtime
+    cases = [
+        ('hardware', [True], 'hardware', 'windows'),
+        ('hardware', [False, True], 'software', 'windows'),
+        ('hardware', [False, False], None, 'windows'),
+        ('software', [True], 'software', 'windows'),
+        ('hardware', [False, False], 'offscreen', 'offscreen'),     # no display: no probe, the start goes on
+    ]
     monkeypatch.setattr(runtime.os, 'environ', os.environ.copy())
-    monkeypatch.setenv('QT_OPENGL', 'unchanged')
-    monkeypatch.setenv('QT_QPA_PLATFORM', qpa)
     monkeypatch.setattr(runtime.sys, 'platform', 'win32')
     monkeypatch.setattr(runtime, '_cache_key', lambda: 'key')
     monkeypatch.setattr(runtime, '_backend_environment',
                         lambda backend: {'QT_OPENGL': 'desktop' if backend == 'hardware' else 'software'})
-    probes = []
+    for index, (mode, results, expected, qpa) in enumerate(cases):
+        with subtests.test(mode=mode, results=results, qpa=qpa):
+            monkeypatch.setenv('QT_OPENGL', 'unchanged')
+            monkeypatch.setenv('QT_QPA_PLATFORM', qpa)
+            probes = []
 
-    def probe(backend, environment):
-        probes.append(backend)
-        return results[len(probes) - 1], 'test driver'
+            def probe(backend, environment):
+                probes.append(backend)
+                return results[len(probes) - 1], 'test driver'
 
-    monkeypatch.setattr(runtime, '_probe', probe)
-    assert runtime.prepare_graphics(mode, tmp_path, Mock()) is (expected is not None)
-    if expected == 'offscreen':
-        assert probes == [] and os.environ['QT_OPENGL'] == 'unchanged'
-        return
-    assert probes == (['software'] if mode == 'software' else ['hardware', 'software'][:len(results)])
-    if expected:
-        assert os.environ['QT_OPENGL'] == ('desktop' if expected == 'hardware' else 'software')
-    else:
-        assert os.environ['QT_OPENGL'] == 'unchanged'
+            monkeypatch.setattr(runtime, '_probe', probe)
+            cache_dir = tmp_path / str(index)
+            cache_dir.mkdir()
+            assert runtime.prepare_graphics(mode, cache_dir, Mock()) is (expected is not None)
+            if expected == 'offscreen':
+                assert probes == [] and os.environ['QT_OPENGL'] == 'unchanged'
+                continue
+            assert probes == (['software'] if mode == 'software' else ['hardware', 'software'][:len(results)])
+            if expected:
+                assert os.environ['QT_OPENGL'] == ('desktop' if expected == 'hardware' else 'software')
+            else:
+                assert os.environ['QT_OPENGL'] == 'unchanged'
 
 
 @pytest.mark.parametrize('staged,limit', [(True, '_RENDER_TIMEOUT'), (False, '_IMPORT_TIMEOUT')])

@@ -6,6 +6,18 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+22.12.2026
+
+Automation (MCP):
+- added: the external permissions of the Automation plugin are kept between sessions. Before, each start of FlatCAM cleared them. After a restart, the first Start MCP lists the restored permissions and asks for confirmation before the server starts. If FlatCAM cannot save a permission, the plugin shows an error
+- added: the local approval dialogs for file import and export, documents, scripts, G-code export and project files close after 60 seconds without an answer. The AI client gets a "cancelled" result, so it can tell a missing answer from a refusal. In a batch import, the result still lists the files that were imported before
+- changed: Roll Back in the Automation plugin asks for confirmation if the session has changes. A running batch pauses while the question is open and continues if the answer is No. Before, one click discarded all the changes
+- changed: Accept is available only when no batch runs, so a half-finished batch cannot be accepted
+- changed: a canvas capture of a CNC job draws the travel moves and the cut moves in their Preferences colors. Before, all moves had the same color and an AI client could not tell them apart
+- fixed: a recording of Geometry edits stores the initial selection. A replay that depends on the selection (invert selection, delete by size) stops if the selection of the layer is different. Before, it could change the wrong shapes
+- changed: a replay that does not match the layer reports the reason: the units, the resolution or the content
+- changed: the copied AI setup instructions tell the client to reuse one session, to close a temporary session, to stop if a different client is connected and to name the missing permission checkbox
+
 20.12.2026
 
 Automation (MCP):

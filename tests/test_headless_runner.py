@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from appCommon.Headless import HeadlessRunner
-from tests.test_tcl_audit_regressions import new_tcl
+from tests.test_tcl_small_commands import new_tcl
 
 
 def _app(**options):
@@ -29,21 +29,21 @@ def _run(app, stdin=''):
     return code, out.getvalue(), err.getvalue()
 
 
-def test_exit_codes_of_a_failed_command_and_of_exit_n():
-    code, out, err = _run(_app(command='no_such_command'))
-    assert code == 1
-    assert 'invalid command name "no_such_command"' in err
-    code, out, err = _run(_app(command='exit 3; set never 1'))
-    assert code == 3
-    assert err == ''
+def test_the_runner_gives_exit_codes_and_reads_the_prompt(subtests):
+    with subtests.test('exit codes of a failed command and of exit n'):
+        code, out, err = _run(_app(command='no_such_command'))
+        assert code == 1
+        assert 'invalid command name "no_such_command"' in err
+        code, out, err = _run(_app(command='exit 3; set never 1'))
+        assert code == 3
+        assert err == ''
 
-
-def test_the_prompt_reads_complete_commands_from_stdin():
-    stdin = 'set x {\n1 2\n}\nllength $x\nno_such_command\nset y 1\n'
-    code, out, err = _run(_app(), stdin=stdin)
-    assert '2\n' in out
-    assert 'invalid command name' in err
-    assert code == 1   # a command failed; the prompt went on with the next one
+    with subtests.test('the prompt reads complete commands from stdin'):
+        stdin = 'set x {\n1 2\n}\nllength $x\nno_such_command\nset y 1\n'
+        code, out, err = _run(_app(), stdin=stdin)
+        assert '2\n' in out
+        assert 'invalid command name' in err
+        assert code == 1   # a command failed; the prompt went on with the next one
 
 
 def test_puts_preserves_procedure_loop_channel_and_nonewline_output(tmp_path):
@@ -402,18 +402,18 @@ def runs(tmp_path_factory):
                 'prompt': (prompt, jobs['prompt'].result())}
 
 
-def test_a_failed_command_gives_exit_code_1_after_the_earlier_commands_ran(runs):
-    folder, result = runs['failed']
-    assert result.returncode == 1
-    assert 'invalid command name "no_such_command"' in result.stderr
-    assert (folder / 'out.FlatPrj').is_file()
+def test_a_failed_command_and_the_prompt_in_a_real_process(runs,subtests):
+    with subtests.test('a failed command gives exit code 1 after the earlier commands ran'):
+        folder, result = runs['failed']
+        assert result.returncode == 1
+        assert 'invalid command name "no_such_command"' in result.stderr
+        assert (folder / 'out.FlatPrj').is_file()
 
-
-def test_the_prompt_reads_stdin(runs):
-    folder, result = runs['prompt']
-    assert result.returncode == 0, result.stderr
-    assert 'hello' in result.stdout
-    assert (folder / 'r.FlatPrj').is_file()
+    with subtests.test('the prompt reads stdin'):
+        folder, result = runs['prompt']
+        assert result.returncode == 0, result.stderr
+        assert 'hello' in result.stdout
+        assert (folder / 'r.FlatPrj').is_file()
 
 
 def test_gerber_to_gcode(runs):

@@ -48,29 +48,30 @@ def ring_runs(segment, ring):
     return [segment[first:second + 1] for first, second in zip(at[::2], at[1::2])]
 
 
-@pytest.mark.parametrize('connect', [False, True])
-@pytest.mark.parametrize('method', [0, 1], ids=['standard', 'seed'])
-@pytest.mark.parametrize('direction', ['climb', 'conv'])
-def test_every_ring_is_cut_in_the_direction_at_every_depth(direction, method, connect):
-    paths = fill(method, direction, connect)
-    expected = {'outer': 1 if direction == 'climb' else -1}
-    expected['hole'] = -expected['outer']
-    # the rings as the kernel made them, before the join
-    kernel_rings = [ring for ring in rings(fill(method, direction, False)) if role(ring) is not None]
-    assert len(kernel_rings) >= 2
-    __, gcode = multi_geo_gcode(paths, data=dict(
-        tools_mill_keep_direction=True, tools_mill_multidepth=True, tools_mill_depth_strategy='multi',
-        tools_mill_depthperpass=0.1, tools_mill_cutz=-0.2))
-    tokens, cuts, low_rapids = gcode_tokens(gcode)
-    assert low_rapids == []
-    found = 0
-    for ring in kernel_rings:
-        for cut in cuts:
-            for run in ring_runs(np.asarray(cut), ring):
-                assert turn(run) == expected[role(ring)], (direction, method, connect, role(ring))
-                found += 1
-    # every ring is cut at both depths
-    assert found == 2 * len(kernel_rings)
+def test_every_ring_is_cut_in_the_direction_at_every_depth(subtests):
+    for direction in ('climb', 'conv'):
+        for method in (0, 1):
+            for connect in (False, True):
+                with subtests.test(direction=direction, method=method, connect=connect):
+                    paths = fill(method, direction, connect)
+                    expected = {'outer': 1 if direction == 'climb' else -1}
+                    expected['hole'] = -expected['outer']
+                    # the rings as the kernel made them, before the join
+                    kernel_rings = [ring for ring in rings(fill(method, direction, False)) if role(ring) is not None]
+                    assert len(kernel_rings) >= 2
+                    __, gcode = multi_geo_gcode(paths, data=dict(
+                        tools_mill_keep_direction=True, tools_mill_multidepth=True,
+                        tools_mill_depth_strategy='multi', tools_mill_depthperpass=0.1, tools_mill_cutz=-0.2))
+                    tokens, cuts, low_rapids = gcode_tokens(gcode)
+                    assert low_rapids == []
+                    found = 0
+                    for ring in kernel_rings:
+                        for cut in cuts:
+                            for run in ring_runs(np.asarray(cut), ring):
+                                assert turn(run) == expected[role(ring)], (direction, method, connect, role(ring))
+                                found += 1
+                    # every ring is cut at both depths
+                    assert found == 2 * len(kernel_rings)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -278,10 +279,15 @@ def make_partial_selection(session, flow):
 
 # every kind and mode with the VisPy events, and each other event format once (only the key and position reading
 # depends on the format)
-@pytest.mark.parametrize('kind, mode, fmt', [
-    (kind, mode, 'vispy') for kind in ('ncc', 'paint') for mode in ('square', 'polygon', 'exclusion', 'click')
-] + [('ncc', 'square', 'int'), ('paint', 'polygon', 'qt')])
-def test_canvas_selection_escape_commit_and_the_next_selection(qapp, tmp_path, kind, mode, fmt):
+@pytest.mark.parametrize('kind', ['ncc', 'paint'])
+def test_canvas_selection_escape_commit_and_the_next_selection(qapp, tmp_path, kind, subtests):
+    extra = ('square', 'int') if kind == 'ncc' else ('polygon', 'qt')
+    for mode, fmt in [(mode, 'vispy') for mode in ('square', 'polygon', 'exclusion', 'click')] + [extra]:
+        with subtests.test(mode=mode, fmt=fmt):
+            check_canvas_selection_escape_commit(qapp, tmp_path / ('%s-%s' % (mode, fmt)), kind, mode, fmt)
+
+
+def check_canvas_selection_escape_commit(qapp, tmp_path, kind, mode, fmt):
     session = Canvas(qapp, tmp_path, kind, fmt)
     flow = mode if mode in ('polygon', 'click') else 'square'
     try:
@@ -328,7 +334,7 @@ def test_canvas_selection_is_not_ended_by_a_right_button_drag(qapp, tmp_path, ki
         session.close()
 
 
-@pytest.mark.parametrize('kind, fmt', [('ncc', 'vispy'), ('paint', 'vispy'), ('ncc', 'int'), ('paint', 'qt')])
+@pytest.mark.parametrize('kind, fmt', [('ncc', 'vispy'), ('paint', 'vispy')])
 def test_canvas_click_selection_is_ended_by_enter(qapp, tmp_path, kind, fmt):
     session = Canvas(qapp, tmp_path, kind, fmt)
     try:

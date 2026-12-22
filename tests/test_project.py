@@ -216,11 +216,16 @@ def unit_workflow_apps(qt_app, tmp_path_factory):
     return apps
 
 
-@pytest.mark.parametrize('workflow', [
-    'isolate', 'ncc', 'paint', 'cutout', 'drillcncjob', 'cncjob', 'film_length_scale', 'text_pdf_margins',
-    'gerber_buffer_render',
-])
-def test_inch_project_output_equals_mm_output(workflow, unit_workflow_apps, monkeypatch, tmp_path):
+def test_inch_project_output_equals_mm_output(unit_workflow_apps, monkeypatch, tmp_path, subtests):
+    for workflow in ['isolate', 'ncc', 'paint', 'cutout', 'drillcncjob', 'cncjob', 'film_length_scale',
+                     'text_pdf_margins', 'gerber_buffer_render']:
+        with subtests.test(workflow):
+            folder = tmp_path / workflow
+            folder.mkdir()
+            _check_inch_project_output_equals_mm_output(workflow, unit_workflow_apps, monkeypatch, folder)
+
+
+def _check_inch_project_output_equals_mm_output(workflow, unit_workflow_apps, monkeypatch, tmp_path):
     from tests.helpers_objects import assert_inch_geometry, inch_twin
 
     if workflow == 'cncjob':
@@ -2131,21 +2136,23 @@ def test_yes_restarts_only_after_the_project_file_is_written(restart, has_file):
     assert s.save_dialog.call_count == (0 if has_file else 1)
 
 
-def test_cancelled_save_dialog_does_not_restart(restart):
+def test_failed_save_does_not_restart(restart, monkeypatch, subtests):
     s = restart
-    s.chosen['path'] = ''
-    s.dialogs.answers = [YES]
+    chosen_path = s.chosen['path']
 
-    appTranslation.restart_program(app=s.app)
+    with subtests.test('cancelled save dialog'):
+        s.chosen['path'] = ''
+        s.dialogs.answers = [YES]
 
-    assert s.dialogs.unexpected == []
-    s.save_dialog.assert_called_once()
-    assert_no_restart(s)
-    assert s.app.should_we_save is True
+        appTranslation.restart_program(app=s.app)
 
+        assert s.dialogs.unexpected == []
+        s.save_dialog.assert_called_once()
+        assert_no_restart(s)
+        assert s.app.should_we_save is True
 
-def test_failed_save_does_not_restart(restart, monkeypatch):
-    s = restart
+    s.chosen['path'] = chosen_path
+    s.save_dialog.reset_mock()
 
     def denied(*args, **kwargs):
         raise PermissionError('the file is open in another application')
@@ -2185,40 +2192,48 @@ def test_changed_inactive_project_is_saved_before_the_restart(restart):
     assert s.app.collection is start.collection
 
 
-@pytest.mark.parametrize('entry, state', [('restart_program', 'worker'), ('restart_program', 'result'),
-                                          ('language', 'worker'), ('preferences', 'result')])
-def test_running_save_is_not_killed_by_a_restart(restart, monkeypatch, entry, state):
+def test_running_save_is_not_killed_by_a_restart(restart, monkeypatch, subtests):
     """Every caller of restart_program(): a save that runs (File -> Save, Save As) is never cut by a restart."""
     s = restart
-    # _queue_project_save() cleared the dirty flag, the worker writes the file
-    s.app.should_we_save = False
-    s.app.project_save_pending = True
-    # the worker ended but the GUI does not have the result yet
-    s.app.save_in_progress = state == 'worker'
-    s.dialogs.answers = [YES]
+    for entry, state in [('restart_program', 'worker'), ('restart_program', 'result'),
+                         ('language', 'worker'), ('preferences', 'result')]:
+        with subtests.test(entry=entry, state=state):
+            s.restarts.clear()
+            s.app.trayIcon.reset_mock()
+            s.dialogs.asked = 0
+            s.dialogs.unexpected.clear()
+            s.app.new_launch.reset_mock()
+            s.app.preferencesUiManager.reset_mock()
+            s.save_dialog.reset_mock()
+            # _queue_project_save() cleared the dirty flag, the worker writes the file
+            s.app.should_we_save = False
+            s.app.project_save_pending = True
+            # the worker ended but the GUI does not have the result yet
+            s.app.save_in_progress = state == 'worker'
+            s.dialogs.answers = [YES]
 
-    if entry == 'restart_program':
-        appTranslation.restart_program(app=s.app)
-    elif entry == 'language':
-        FakeSettings.values['language'] = 'English'
-        appTranslation.on_language_apply_click(app=s.app, restart=True)
-        assert s.dialogs.asked == 1
-        assert FakeSettings.values['language'] == 'Deutsch'
-    elif entry == 'font_size':
-        import appGUI.preferences.general.GeneralGUIPrefGroupUI as gui_prefs
-        monkeypatch.setattr(gui_prefs, 'QSettings', FakeSettings)
-        gui_prefs.GeneralGUIPrefGroupUI.handle_font_size(s.app, 12)
-        assert FakeSettings.values['font_size'] == '12'
-    else:
-        # Preferences -> Save with a new appearance, style or title bar, and the icon color
-        AppLifecycle(s.app).on_app_restart()
-        s.app.trayIcon.hide.assert_called_once_with()
+            if entry == 'restart_program':
+                appTranslation.restart_program(app=s.app)
+            elif entry == 'language':
+                FakeSettings.values['language'] = 'English'
+                appTranslation.on_language_apply_click(app=s.app, restart=True)
+                assert s.dialogs.asked == 1
+                assert FakeSettings.values['language'] == 'Deutsch'
+            elif entry == 'font_size':
+                import appGUI.preferences.general.GeneralGUIPrefGroupUI as gui_prefs
+                monkeypatch.setattr(gui_prefs, 'QSettings', FakeSettings)
+                gui_prefs.GeneralGUIPrefGroupUI.handle_font_size(s.app, 12)
+                assert FakeSettings.values['font_size'] == '12'
+            else:
+                # Preferences -> Save with a new appearance, style or title bar, and the icon color
+                AppLifecycle(s.app).on_app_restart()
+                s.app.trayIcon.hide.assert_called_once_with()
 
-    assert s.dialogs.unexpected == []
-    assert_no_restart(s)
-    # the tray icon is shown again when the app does not restart
-    s.app.trayIcon.show.assert_called_once_with()
-    s.save_dialog.assert_not_called()
+            assert s.dialogs.unexpected == []
+            assert_no_restart(s)
+            # the tray icon is shown again when the app does not restart
+            s.app.trayIcon.show.assert_called_once_with()
+            s.save_dialog.assert_not_called()
 
 
 def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatch, subtests, tmp_path):
@@ -2231,7 +2246,7 @@ def test_project_unit_conversion_entrypoints(unit_conversion_project, monkeypatc
     from appObjects.GeometryObject import GeometryObject
     from tests.test_cncjob_export_gcode import gcode_job
     from tests.test_isolation import _two_bodies, run_isolate
-    from tests.test_tcl_audit_regressions import make_app as make_tcl_app
+    from tests.test_tcl_small_commands import make_app as make_tcl_app
     from tclCommands import register_all_commands
 
     app, _, _ = unit_conversion_project

@@ -1,4 +1,5 @@
 """Firmware-command sequences with synthetic switch status; no hardware opens."""
+import itertools
 import struct
 
 import pytest
@@ -268,9 +269,13 @@ def test_probe_release_at_endpoint_waits_for_configured_debounce():
     assert api.probe(2, -.005)[2] == -.0025
 
 
-@pytest.mark.parametrize('operation', ['home', 'probe'])
-@pytest.mark.parametrize('interrupt', ['stop', 'reset'])
-def test_final_sensor_completion_cannot_publish_result_after_stop_or_reset(operation, interrupt):
+def test_final_sensor_completion_cannot_publish_result_after_stop_or_reset(subtests):
+    for operation, interrupt in itertools.product(['home', 'probe'], ['stop', 'reset']):
+        with subtests.test(operation=operation, interrupt=interrupt):
+            _final_sensor_completion_cannot_publish_result(operation, interrupt)
+
+
+def _final_sensor_completion_cannot_publish_result(operation, interrupt):
     from appPlugins.Common.ecut import Cmd
     api = sensor_api()
     api._usb.commands.clear()
@@ -300,10 +305,13 @@ def test_final_sensor_completion_cannot_publish_result_after_stop_or_reset(opera
         assert not any(int(op) in (Cmd.PROBE, Cmd.HOME, Cmd.JOG_ON) for op, _ in api._usb.commands[triggered[0]:])
 
 
-@pytest.mark.parametrize('operation', ['home', 'probe'])
-@pytest.mark.parametrize('interrupt', ['stop', 'estop'])
-@pytest.mark.parametrize('boundary', ['search', 'retract'])
-def test_sensor_search_and_retract_cancellation_never_sends_later_target(operation, interrupt, boundary):
+def test_sensor_search_and_retract_cancellation_never_sends_later_target(subtests):
+    for operation, interrupt, boundary in itertools.product(['home', 'probe'], ['stop', 'estop'], ['search', 'retract']):
+        with subtests.test(operation=operation, interrupt=interrupt, boundary=boundary):
+            _sensor_cancellation_never_sends_later_target(operation, interrupt, boundary)
+
+
+def _sensor_cancellation_never_sends_later_target(operation, interrupt, boundary):
     from appPlugins.Common.ecut import Cmd
     api = sensor_api()
     api._usb.commands.clear()
@@ -339,9 +347,13 @@ def test_sensor_search_and_retract_cancellation_never_sends_later_target(operati
                    for op, _ in api._usb.commands[after_interrupt[0]:])
 
 
-@pytest.mark.parametrize('operation', ['home', 'probe'])
-@pytest.mark.parametrize('status', ['missing', 'unchanged'])
-def test_sensor_missing_contact_times_out_without_reusing_old_status(monkeypatch, operation, status):
+def test_sensor_missing_contact_times_out_without_reusing_old_status(monkeypatch, subtests):
+    for operation, status in itertools.product(['home', 'probe'], ['missing', 'unchanged']):
+        with subtests.test(operation=operation, status=status):
+            _sensor_missing_contact_times_out(monkeypatch, operation, status)
+
+
+def _sensor_missing_contact_times_out(monkeypatch, operation, status):
     from types import SimpleNamespace
     from appPlugins.Common.ecut import ecut_controller, Cmd
     api = sensor_api(contact=False)
@@ -369,9 +381,13 @@ def test_sensor_missing_contact_times_out_without_reusing_old_status(monkeypatch
     assert sum(int(op) in (Cmd.PROBE, Cmd.HOME, Cmd.JOG_ON) for op, _ in api._usb.commands) == 1
 
 
-@pytest.mark.parametrize('operation', ['home', 'probe'])
-@pytest.mark.parametrize('failure', ['removed_read', 'ambiguous_write'])
-def test_sensor_usb_fault_never_replays_target_or_publishes_sample(monkeypatch, operation, failure):
+def test_sensor_usb_fault_never_replays_target_or_publishes_sample(monkeypatch, subtests):
+    for operation, failure in itertools.product(['home', 'probe'], ['removed_read', 'ambiguous_write']):
+        with subtests.test(operation=operation, failure=failure):
+            _sensor_usb_fault_never_replays_target(monkeypatch, operation, failure)
+
+
+def _sensor_usb_fault_never_replays_target(monkeypatch, operation, failure):
     from appPlugins.Common.ecut import Cmd, EcutUsbError
     api = sensor_api()
     api._usb.commands.clear()

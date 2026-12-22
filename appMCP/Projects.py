@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from PyQt6 import QtCore, QtWidgets
 
 from appHandlers.appUnits import convert_project_units
+from appMCP import Files
 
 
 TOOLS = {}
@@ -148,12 +149,26 @@ def _confirm(client, context, permissions, text, action):
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
     result.confirmation = box  # keep the modeless dialog alive through its completion
+    expired = False
+    timer = QtCore.QTimer(box)
+    timer.setSingleShot(True)
+
+    def expire():
+        nonlocal expired
+        expired = True
+        box.reject()
+
+    timer.timeout.connect(expire)
 
     def finished(answer):
         box.finished.disconnect(finished)
+        timer.stop()
         result.confirmation = None
         box.deleteLater()
         if result.done():
+            return
+        if expired:
+            result.set_result(_error('cancelled', 'Local approval timed out.'))
             return
         if answer != int(QtWidgets.QMessageBox.StandardButton.Yes):
             result.set_result(_error('cancelled', 'Local approval was declined.'))
@@ -181,6 +196,8 @@ def _confirm(client, context, permissions, text, action):
             QtCore.QMetaObject.invokeMethod(dialog, 'reject', QtCore.Qt.ConnectionType.QueuedConnection)
 
     result.add_done_callback(cancelled)
+    if any(permission in ('read_file', 'save_file') for permission in permissions):
+        timer.start(Files.APPROVAL_TIMEOUT_MS)
     box.open()
     return result
 

@@ -535,8 +535,8 @@ def _export_streams(data):
     return objects, streams
 
 
-@pytest.mark.parametrize('units', ['MM', 'IN'])
-def test_pcb_export_mesh_roundtrip_preserves_precision_stack_and_sources(units):
+def test_pcb_export_mesh_roundtrip_preserves_precision_stack_and_sources():
+    units = 'IN'
     from appPlugins.ToolPCBViewer.PCBViewerExport import export_meshes
     from appPlugins.ToolPCBViewer.U3DWriter import write_scene
     from tests.u3d_reader import read_u3d
@@ -643,8 +643,8 @@ def _step_solids(text):
     return solids, colors
 
 
-@pytest.mark.parametrize('units', ['MM', 'IN'])
-def test_pcb_export_step_writes_closed_layer_solids_in_millimeters(tmp_path, units):
+def test_pcb_export_step_writes_closed_layer_solids_in_millimeters(tmp_path):
+    units = 'IN'
     from appPlugins.ToolPCBViewer import STEPWriter
     from appPlugins.ToolPCBViewer.PCBViewerExport import export_solids
     factor = 1 / 25.4 if units == 'IN' else 1

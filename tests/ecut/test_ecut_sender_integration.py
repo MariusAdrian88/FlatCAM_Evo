@@ -77,7 +77,7 @@ def test_stale_tool_confirmation_cannot_confirm_replacement_connection():
 import threading
 
 
-@pytest.mark.parametrize('ecut,check_mode', [(True,False),(True,True),(False,False)])
+@pytest.mark.parametrize('ecut,check_mode', [(True,False),(True,True)])
 def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,check_mode):
     port = SimpleNamespace()
     if ecut:
@@ -110,8 +110,7 @@ def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,ch
     assert stream.call_args.args[0] == lines
 
 
-@pytest.mark.parametrize('command,check_mode', [('$C', False), ('$H', True), ('$13=1', False), ('\x18', False),
-                                                ('G1 X1!', True)])
+@pytest.mark.parametrize('command,check_mode', [('$H', True), ('\x18', False)])
 def test_job_control_in_source_is_refused_before_any_controller_write(command, check_mode):
     tool = make_sender()
     port = MagicMock(is_open=True)

@@ -152,15 +152,12 @@ def test_project_save_rejects_file_created_or_changed_during_serialization(
         ['new.FlatPrj', 'original.FlatPrj'] if operation == 'project_save_as' else ['original.FlatPrj'])
 
 
-@pytest.mark.parametrize('path', [
-    r'\\server\share\project.FlatPrj',
-    r'C:\project.FlatPrj:stream.FlatPrj',
-    r'\\?\C:\project.FlatPrj',
-])
-def test_projects_refuse_nonlocal_or_special_paths(real_app, path):
+def test_projects_refuse_nonlocal_or_special_paths(real_app, subtests):
     from appMCP.Projects import dispatch
 
-    assert dispatch(_client(real_app), 'project_save_as', {'path': path})['status'] == 'error'
+    for path in (r'\\server\share\project.FlatPrj', r'C:\project.FlatPrj:stream.FlatPrj', r'\\?\C:\project.FlatPrj'):
+        with subtests.test(path):
+            assert dispatch(_client(real_app), 'project_save_as', {'path': path})['status'] == 'error'
 
 
 def test_projects_refuse_reparse_directory(real_app, tmp_path):

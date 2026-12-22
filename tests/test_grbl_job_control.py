@@ -6,14 +6,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import collections
 import time
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
 from tests.test_grbl_protocol import FakeClock
-from tests.test_levelling_audit import emitted, FakeGrbl
+from tests.test_levelling_tool import emitted, FakeGrbl
 from tests.grbl_stream_helpers import (
     make_stream_tool, make_levelled_stream_tool, ended_how, has_success, CheckFake, gcode)
+from tests.test_grbl_sender_construct import make_app
+from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+from appPlugins.Common.grbl.grbl_client import stream_lines
 
 
 def fast_timeouts(tool):
@@ -73,29 +77,29 @@ class TestExitCheckMode(unittest.TestCase):
         self.assertEqual(tool._grbl_recovery, 'needs_reset')
         self.assertTrue(op.failed)
 
-    def test_exit_no_banner(self):
-        fake = CheckFake()
-        fake.exit_lines = ['[MSG:Disabled]', 'ok']
-        tool = make_stream_tool(fake, check_mode=True)
-        fast_timeouts(tool)
-        results = record_exit(tool)
-        tool.on_start()
-        self.assertEqual(results, ['failed'])
-        self.assertEqual(ended_how(tool), 'check_exit_failed')
-        self.assertFalse(has_success(tool))
-        self.assertIn('needs_reset', (tool._grbl_recovery,))
-
-    def test_exit_no_status(self):
-        fake = CheckFake()
-        fake.mute_status_after_exit = True
-        tool = make_stream_tool(fake, check_mode=True)
-        fast_timeouts(tool)
-        results = record_exit(tool)
-        tool.on_start()
-        self.assertEqual(results, ['failed'])
-        self.assertEqual(ended_how(tool), 'check_exit_failed')
-        self.assertFalse(has_success(tool))
-        self.assertIsNotNone(tool._grbl_recovery)
+    def test_exit_without_banner_or_status_fails(self):
+        with self.subTest('no banner'):
+            fake = CheckFake()
+            fake.exit_lines = ['[MSG:Disabled]', 'ok']
+            tool = make_stream_tool(fake, check_mode=True)
+            fast_timeouts(tool)
+            results = record_exit(tool)
+            tool.on_start()
+            self.assertEqual(results, ['failed'])
+            self.assertEqual(ended_how(tool), 'check_exit_failed')
+            self.assertFalse(has_success(tool))
+            self.assertIn('needs_reset', (tool._grbl_recovery,))
+        with self.subTest('no status'):
+            fake = CheckFake()
+            fake.mute_status_after_exit = True
+            tool = make_stream_tool(fake, check_mode=True)
+            fast_timeouts(tool)
+            results = record_exit(tool)
+            tool.on_start()
+            self.assertEqual(results, ['failed'])
+            self.assertEqual(ended_how(tool), 'check_exit_failed')
+            self.assertFalse(has_success(tool))
+            self.assertIsNotNone(tool._grbl_recovery)
 
     def test_exit_cancelled(self):
         fake = CheckFake()
@@ -182,41 +186,6 @@ class TestCheckModeJob(unittest.TestCase):
                 self.assertTrue(tabs.isTabEnabled(0))
                 tabs.setCurrentWidget(editor)
                 self.assertIs(tabs.currentWidget(), editor)
-
-    def test_start_does_not_parse_on_gui_thread(self):
-        import threading
-        from unittest.mock import patch
-        from appPlugins.ToolGcodeSender import Sender as sender_module
-
-        fake = CheckFake()
-        tool = make_stream_tool(fake)
-        tool.view3d = MagicMock()
-        results = []
-        tool.preview_ready_sig = MagicMock()
-        tool.preview_ready_sig.emit.side_effect = results.append
-
-        def run_in_thread(task):
-            thread = threading.Thread(target=task['fcn'])
-            thread.start()
-            thread.join()
-        tool.app.worker_task.emit.side_effect = run_in_thread
-        # the real signal is queued: the GUI thread makes the console, a worker must not touch a widget
-        prepared = []
-        tool.job_prepared_sig.emit.side_effect = prepared.append
-        threads = []
-        real_parse = sender_module.parse_toolpath
-
-        def recording_parse(*args, **kwargs):
-            threads.append(threading.current_thread())
-            return real_parse(*args, **kwargs)
-        with patch.object(sender_module, 'parse_toolpath', recording_parse):
-            tool.on_start()
-            tool._on_job_prepared(prepared.pop())
-        self.assertTrue(threads)
-        self.assertNotIn(threading.main_thread(), threads)
-        self.assertEqual(len(results), 1)
-        self.assertTrue(results[0]['stream'])
-        tool.view3d.set_toolpath.assert_not_called()
 
     def test_start_pipeline_runs_off_gui_thread(self):
         import threading
@@ -433,7 +402,7 @@ import unittest
 
 import serial
 
-from tests.test_levelling_audit import FakeGrbl, emitted
+from tests.test_levelling_tool import FakeGrbl, emitted
 from PyQt6 import QtWidgets
 from tests.grbl_stream_helpers import make_stream_tool, make_levelled_stream_tool, ended_how, has_success, gcode
 
@@ -767,26 +736,26 @@ class TestStreamAbort(unittest.TestCase):
         self.assertEqual(fake.written, before)
         self.assertTrue(any('lines of the stopped job' in text for text in emitted(tool)))
 
-    def test_reset_clears_dirty(self):
-        tool, fake = self._error_run()
-        self.assertTrue(tool._grbl_stream_dirty)
-        tool.on_grbl_reset()
-        # the reset worker (inline here) reads the banner that the fake sends for the reset byte
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertFalse(tool._grbl_reset_pending)
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-
     def test_home_is_permitted_after_a_job_error_and_reset(self):
-        # the last report of the job said Run; after the reset GRBL is in Alarm (homing lock)
-        tool, fake = self._error_run()
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        tool.status_report_sig.emit.side_effect = tool._on_status_report
-        tool._on_status_report({'state': 'Run', 'mpos': (1.0, 0.0, 0.0)})
-        fake.state = 'Alarm'
-        tool.on_grbl_reset()
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-        self.assertIn('Alarm', tool.ui.status_label.setText.call_args.args[0])
-        self.assertIsNotNone(tool._grbl_reserve('home', motion=True, allow_in_recovery=True))
+        with self.subTest('the reset clears the dirty stream'):
+            tool, fake = self._error_run()
+            self.assertTrue(tool._grbl_stream_dirty)
+            tool.on_grbl_reset()
+            # the reset worker (inline here) reads the banner that the fake sends for the reset byte
+            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertFalse(tool._grbl_reset_pending)
+            self.assertEqual(tool._grbl_recovery, 'needs_home')
+        with self.subTest('home is then permitted'):
+            # the last report of the job said Run; after the reset GRBL is in Alarm (homing lock)
+            tool, fake = self._error_run()
+            self.assertEqual(tool._grbl_recovery, 'needs_reset')
+            tool.status_report_sig.emit.side_effect = tool._on_status_report
+            tool._on_status_report({'state': 'Run', 'mpos': (1.0, 0.0, 0.0)})
+            fake.state = 'Alarm'
+            tool.on_grbl_reset()
+            self.assertEqual(tool._grbl_recovery, 'needs_home')
+            self.assertIn('Alarm', tool.ui.status_label.setText.call_args.args[0])
+            self.assertIsNotNone(tool._grbl_reserve('home', motion=True, allow_in_recovery=True))
 
     def test_reset_during_final_wait_kept(self):
         fake = FakeGrbl()
@@ -966,7 +935,7 @@ class TestRestartPreamble(unittest.TestCase):
     def test_beginning_does_not_require_a_position_or_travel_height(self):
         self.assertEqual(self.preamble(['G1 X1'], 1, None), [])
 
-    def test_unknown_position_and_side_effects_are_refused(self):
+    def test_unknown_position_and_invalid_reentry_are_refused(self):
         cases = [(['G21', 'G90', 'G1 X1', 'G1 X2'], 4),
                  (['G21', 'G1 X1 Y2 Z3 F100', 'G1 X2'], 3),
                  (['G90', 'G1 X1 Y2 Z3 F100', 'G1 X2'], 3),
@@ -979,12 +948,14 @@ class TestRestartPreamble(unittest.TestCase):
             with self.subTest(lines=lines):
                 with self.assertRaises(ValueError):
                     self.preamble(lines, start)
-
-    def test_invalid_range_height_and_nonfinite_values_are_refused(self):
         for start, travel in ((0, 3), (13, 3), (10, float('nan')), (10, -1)):
             with self.subTest(start=start, travel=travel):
                 with self.assertRaises(ValueError):
                     self.preamble(start=start, travel=travel)
+        with self.subTest('undeclared work frame'):
+            lines = [s for s in PROGRAM if s != 'G54']
+            with self.assertRaises(ValueError):
+                self.preamble(lines, 9)
 
     def test_spindle_and_coolant_use_final_state_without_replaying_stops(self):
         lines = PROGRAM[:9] + ['M5', 'M3 S9000', 'M8', 'M9', 'M7', 'G1 X2']
@@ -993,22 +964,17 @@ class TestRestartPreamble(unittest.TestCase):
         self.assertNotIn('M8', result)
         self.assertIn('M7', result)
 
-    def test_units_change_converts_travel_height_and_modal_feed(self):
-        lines = PROGRAM[:9] + ['G20', 'G0 X1 Y2 Z0.1', 'G1 X2']
-        result = self.preamble(lines, len(lines), 25.4)
-        self.assertIn('G20', result)
-        self.assertIn('G0 Z1.0000', result)
-        self.assertIn('G1 Z0.1000 F3.9370', result)
-
-    def test_undeclared_work_frame_refuses_reentry(self):
-        lines = [s for s in PROGRAM if s != 'G54']
-        with self.assertRaises(ValueError):
-            self.preamble(lines, 9)
-
-    def test_tool_length_offset_is_converted_to_the_active_units(self):
-        lines = PROGRAM[:9] + ['G43.1 Z25.4', 'G20', 'G0 X1 Y2 Z0.1', 'G1 X2']
-        result = self.preamble(lines, len(lines), 25.4)
-        self.assertIn('G43.1 Z1.0000', result)
+    def test_units_change_converts_travel_height_feed_and_tool_length_offset(self):
+        with self.subTest('travel height and modal feed'):
+            lines = PROGRAM[:9] + ['G20', 'G0 X1 Y2 Z0.1', 'G1 X2']
+            result = self.preamble(lines, len(lines), 25.4)
+            self.assertIn('G20', result)
+            self.assertIn('G0 Z1.0000', result)
+            self.assertIn('G1 Z0.1000 F3.9370', result)
+        with self.subTest('tool length offset'):
+            lines = PROGRAM[:9] + ['G43.1 Z25.4', 'G20', 'G0 X1 Y2 Z0.1', 'G1 X2']
+            result = self.preamble(lines, len(lines), 25.4)
+            self.assertIn('G43.1 Z1.0000', result)
 
     def test_first_cut_can_supply_its_own_feed_when_no_reentry_plunge_is_needed(self):
         lines = ['G21 G94 G17 G54 G49 M9', 'G90', 'M3 S12000', 'G0 X1 Y2 Z3', 'G1 Z-0.2 F100']
@@ -1020,25 +986,42 @@ class TestRestartPreamble(unittest.TestCase):
 
 class TestStartDialog(unittest.TestCase):
 
-    def test_new_height_map_offers_only_beginning_and_can_cancel(self):
+    def test_new_height_map_and_start_dialog_return_the_selected_line_or_none(self):
         from PyQt6 import QtCore, QtWidgets
         from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
         from tests.grbl_stream_helpers import CheckFake, make_stream_tool
-        tool = make_stream_tool(CheckFake())
-        tool.app.ui = QtWidgets.QMainWindow()
-        self.addCleanup(tool.app.ui.deleteLater)
-        observed = []
-        for accepted in (True, False):
-            def finish():
-                dialog = QtWidgets.QApplication.activeModalWidget()
-                observed.append(dialog.start_radio.isEnabled())
-                observed.append(dialog.line_entry.isVisible())
-                dialog.accept() if accepted else dialog.reject()
+        with self.subTest('new height map offers only beginning and can cancel'):
+            tool = make_stream_tool(CheckFake())
+            tool.app.ui = QtWidgets.QMainWindow()
+            self.addCleanup(tool.app.ui.deleteLater)
+            observed = []
+            for accepted in (True, False):
+                def finish():
+                    dialog = QtWidgets.QApplication.activeModalWidget()
+                    observed.append(dialog.start_radio.isEnabled())
+                    observed.append(dialog.line_entry.isVisible())
+                    dialog.accept() if accepted else dialog.reject()
 
-            QtCore.QTimer.singleShot(0, finish)
-            result = ToolGCodeSender._choose_start_line(tool, 10, beginning_only=True)
-            self.assertEqual(result, 1 if accepted else None)
-        self.assertEqual(observed, [False, False, False, False])
+                QtCore.QTimer.singleShot(0, finish)
+                result = ToolGCodeSender._choose_start_line(tool, 10, beginning_only=True)
+                self.assertEqual(result, 1 if accepted else None)
+            self.assertEqual(observed, [False, False, False, False])
+        with self.subTest('ok and cancel'):
+            tool = make_stream_tool(CheckFake())
+            tool.app.ui = QtWidgets.QMainWindow()
+            self.addCleanup(tool.app.ui.deleteLater)
+            for choice, expected in (('beginning', 1), ('line', 7), ('cancel', None)):
+                def finish(choice=choice):
+                    dialog = QtWidgets.QApplication.activeModalWidget()
+                    if choice == 'cancel':
+                        dialog.reject()
+                    else:
+                        dialog.start_radio.set_value(choice)
+                        dialog.line_entry.set_value(7)
+                        dialog.accept()
+
+                QtCore.QTimer.singleShot(0, finish)
+                self.assertEqual(ToolGCodeSender._choose_start_line(tool, 10), expected)
 
 
     def test_start_dialog_says_what_happens_to_the_tool_changes(self):
@@ -1068,27 +1051,6 @@ class TestStartDialog(unittest.TestCase):
                 else:
                     self.assertEqual(len(notes), 1)
                     self.assertIn(expected, notes[0])
-
-    def test_ok_and_cancel_return_the_selected_line_or_none(self):
-        from PyQt6 import QtCore, QtWidgets
-        from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
-        from tests.grbl_stream_helpers import CheckFake, make_stream_tool
-        tool = make_stream_tool(CheckFake())
-        tool.app.ui = QtWidgets.QMainWindow()
-        self.addCleanup(tool.app.ui.deleteLater)
-        for choice, expected in (('beginning', 1), ('line', 7), ('cancel', None)):
-            def finish(choice=choice):
-                dialog = QtWidgets.QApplication.activeModalWidget()
-                if choice == 'cancel':
-                    dialog.reject()
-                else:
-                    dialog.start_radio.set_value(choice)
-                    dialog.line_entry.set_value(7)
-                    dialog.accept()
-
-            QtCore.QTimer.singleShot(0, finish)
-            self.assertEqual(ToolGCodeSender._choose_start_line(tool, 10), expected)
-
 
 class TestSenderRestart(unittest.TestCase):
 
@@ -1174,40 +1136,38 @@ class TestSenderRestart(unittest.TestCase):
                     self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in commands))
                     self.assertIn('ERROR', str(tool.app.inform.emit.call_args_list[-1]))
 
-    def test_cancel_releases_the_reserved_operation_without_writing(self):
-        tool, fake = self.make_tool(None)
-        tool.on_start()
-        self.assertEqual(fake.written, [])
-        self.assertIsNone(tool._grbl_op)
-        self.assertIsNone(tool.action_allowed('start'))
+    def test_a_cancelled_or_unknown_restart_writes_nothing(self):
+        with self.subTest('cancel releases the reserved operation'):
+            tool, fake = self.make_tool(None)
+            tool.on_start()
+            self.assertEqual(fake.written, [])
+            self.assertIsNone(tool._grbl_op)
+            self.assertIsNone(tool.action_allowed('start'))
+        with self.subTest('source edit while the dialog is open drops the request'):
+            tool, fake = self.make_tool()
 
-    def test_source_edit_while_dialog_is_open_drops_the_request(self):
-        tool, fake = self.make_tool()
+            def choose(count):
+                tool._target().source_file += '\nG0 X99'
+                return 10
 
-        def choose(count):
-            tool._target().source_file += '\nG0 X99'
-            return 10
-
-        tool._choose_start_line.side_effect = choose
-        tool.on_start()
-        self.assertEqual(fake.written, [])
-        self.assertIsNone(tool._grbl_op)
-
-    def test_unknown_position_refuses_restart_without_writing(self):
-        tool, fake = self.make_tool(3)
-        tool.on_start()
-        # only the reads of the controller state: no motion
-        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
-        self.assertIsNone(tool._grbl_op)
-
-    def test_cancel_precedes_automatic_probing(self):
-        tool, fake = self.make_tool(None)
-        tool.ui.autolevel_cb.get_value.return_value = True
-        tool.al_heights_valid = False
-        tool._queue_probe = MagicMock()
-        tool.on_start()
-        tool._queue_probe.assert_not_called()
-        self.assertEqual(fake.written, [])
+            tool._choose_start_line.side_effect = choose
+            tool.on_start()
+            self.assertEqual(fake.written, [])
+            self.assertIsNone(tool._grbl_op)
+        with self.subTest('unknown position refuses the restart'):
+            tool, fake = self.make_tool(3)
+            tool.on_start()
+            # only the reads of the controller state: no motion
+            self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
+            self.assertIsNone(tool._grbl_op)
+        with self.subTest('cancel precedes automatic probing'):
+            tool, fake = self.make_tool(None)
+            tool.ui.autolevel_cb.get_value.return_value = True
+            tool.al_heights_valid = False
+            tool._queue_probe = MagicMock()
+            tool.on_start()
+            tool._queue_probe.assert_not_called()
+            self.assertEqual(fake.written, [])
 
     def test_restart_error_highlights_the_selected_console_row(self):
         tool, fake = self.make_tool()
@@ -2111,37 +2071,37 @@ class TestAAxisRule(unittest.TestCase):
         self.assertEqual(fake.commands().count('$+'), 1)
         self.assertEqual(tool._a_axis_rule(), rule)
 
-    def test_a_configuration_write_with_a_failed_readback_leaves_the_rule_unknown(self):
-        tool, fake = self.make(replies=dict(self.SETTINGS))
-        self.read(tool)
-        self.assertEqual(tool._a_axis_rule().a_max_deg_min, 500.0)
-        fake.replies['$$'] = ['error:3']
-        tool.configuration_result_sig = MagicMock()
-        tool._grbl_mpg_owned = tool._grbl_sd_owned = False
-        tool._grbl_identity_pending = False
-        tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
-        page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
-                               values={'113': '500'}, epoch=1, status=MagicMock())
-        tool._configuration_request(page, {'113': '250'})
-        self.assertIn('$113=250', fake.commands())
-        self.assertIsNone(tool._grbl_settings[113])
-        self.assertIsNone(tool._a_axis_rule())
-
-    def test_a_configuration_write_updates_the_rule_values(self):
-        tool, fake = self.make(replies=dict(self.SETTINGS))
-        self.read(tool)
-        self.assertEqual((tool._grbl_settings[110], tool._grbl_settings[113]), (3000.0, 500.0))
-        fake.replies['$$'] = ['$13=0', '$110=1200', '$113=250', 'ok']
-        tool.configuration_result_sig = MagicMock()
-        tool._grbl_mpg_owned = tool._grbl_sd_owned = False
-        tool._grbl_identity_pending = False
-        tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
-        page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
-                               values={'113': '500', '110': '3000'}, epoch=1, status=MagicMock())
-        tool._configuration_request(page, {'113': '250', '110': '1200'})
-        self.assertEqual((tool._grbl_settings[110], tool._grbl_settings[113]), (1200.0, 250.0))
-        self.assertEqual((tool._grbl_settings[376], tool._grbl_settings[701]), (1.0, 1.0))
-        self.assertEqual(tool._a_axis_rule().a_max_deg_min, 250.0)
+    def test_a_configuration_write_updates_the_rule_or_leaves_it_unknown(self):
+        with self.subTest('failed readback leaves the rule unknown'):
+            tool, fake = self.make(replies=dict(self.SETTINGS))
+            self.read(tool)
+            self.assertEqual(tool._a_axis_rule().a_max_deg_min, 500.0)
+            fake.replies['$$'] = ['error:3']
+            tool.configuration_result_sig = MagicMock()
+            tool._grbl_mpg_owned = tool._grbl_sd_owned = False
+            tool._grbl_identity_pending = False
+            tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+            page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
+                                   values={'113': '500'}, epoch=1, status=MagicMock())
+            tool._configuration_request(page, {'113': '250'})
+            self.assertIn('$113=250', fake.commands())
+            self.assertIsNone(tool._grbl_settings[113])
+            self.assertIsNone(tool._a_axis_rule())
+        with self.subTest('the readback updates the rule values'):
+            tool, fake = self.make(replies=dict(self.SETTINGS))
+            self.read(tool)
+            self.assertEqual((tool._grbl_settings[110], tool._grbl_settings[113]), (3000.0, 500.0))
+            fake.replies['$$'] = ['$13=0', '$110=1200', '$113=250', 'ok']
+            tool.configuration_result_sig = MagicMock()
+            tool._grbl_mpg_owned = tool._grbl_sd_owned = False
+            tool._grbl_identity_pending = False
+            tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+            page = SimpleNamespace(tool=tool, identity=(tool.grbl_ser_port, tool._grbl_safety_generation),
+                                   values={'113': '500', '110': '3000'}, epoch=1, status=MagicMock())
+            tool._configuration_request(page, {'113': '250', '110': '1200'})
+            self.assertEqual((tool._grbl_settings[110], tool._grbl_settings[113]), (1200.0, 250.0))
+            self.assertEqual((tool._grbl_settings[376], tool._grbl_settings[701]), (1.0, 1.0))
+            self.assertEqual(tool._a_axis_rule().a_max_deg_min, 250.0)
 
     def test_rule_of_a_grblhal_follows_the_settings(self):
         tool, _fake = self.make()
@@ -2170,19 +2130,19 @@ class TestAAxisRule(unittest.TestCase):
         settings['hardware']['axes'][3]['enabled'] = False
         self.assertIsNone(tool._a_axis_rule())
 
-    def test_a_failed_full_listing_leaves_the_keys_unknown(self):
-        tool, fake = self.make(replies={'$$': ['$13=0', '$113=500', 'ok'], '$+': ['error:3']})
-        self.assertEqual(self.read(tool), 'ok')
-        self.assertEqual(tool._grbl_report_inches, False)
-        self.assertEqual((tool._grbl_settings[113], tool._grbl_settings[376], tool._grbl_settings[701]),
-                         (500.0, None, None))
-        self.assertIsNone(tool._a_axis_rule())
-
-    def test_stock_grbl_and_three_axis_grblhal_do_not_ask_for_the_full_listing(self):
-        for identity in ('[VER:1.1h:]\n[OPT:V,15,128]', '[FIRMWARE:grblHAL]\n[AXS:3:XYZ]'):
-            tool, fake = self.make(identity=identity)
+    def test_the_full_listing_is_only_asked_of_a_fourth_axis_grblhal(self):
+        with self.subTest('a failed full listing leaves the keys unknown'):
+            tool, fake = self.make(replies={'$$': ['$13=0', '$113=500', 'ok'], '$+': ['error:3']})
             self.assertEqual(self.read(tool), 'ok')
-            self.assertNotIn('$+', fake.commands())
+            self.assertEqual(tool._grbl_report_inches, False)
+            self.assertEqual((tool._grbl_settings[113], tool._grbl_settings[376], tool._grbl_settings[701]),
+                             (500.0, None, None))
+            self.assertIsNone(tool._a_axis_rule())
+        for identity in ('[VER:1.1h:]\n[OPT:V,15,128]', '[FIRMWARE:grblHAL]\n[AXS:3:XYZ]'):
+            with self.subTest('no full listing asked', identity=identity):
+                tool, fake = self.make(identity=identity)
+                self.assertEqual(self.read(tool), 'ok')
+                self.assertNotIn('$+', fake.commands())
 
     def test_a_console_setting_of_the_rule_is_read_back(self):
         tool, fake = self.make(replies={'$$': ['$13=0', '$113=500', 'ok'],
@@ -2250,35 +2210,39 @@ class TestJobEstimate(unittest.TestCase):
         # an arc that leaves along the line before it does not stop the machine
         self.assertAlmostEqual(sum(seconds(['G21', 'G1 X60 F600', 'G3 X70 Y10 I0 J10'])), 6 + 1.5708 + 1.0, delta=1e-3)
 
-    def test_line_seconds(self):
-        from appPlugins.ToolGcodeSender.SenderEstimate import line_seconds
-        self.assertAlmostEqual(line_seconds(['G21', 'G1 X60 F600'], 3000, 'MM')[1], 6.0)
-        self.assertAlmostEqual(line_seconds(['G21', 'G1 X60 F600', 'G0 X0'], 3000, 'MM')[2], 1.2)
-        self.assertAlmostEqual(line_seconds(['G4 P2'], 3000, 'MM')[0], 2.0)
-        self.assertAlmostEqual(line_seconds(['G20', 'G1 X1 F10'], 3000, 'MM')[1], 6.0)
-        self.assertAlmostEqual(line_seconds(['G21', 'G2 X20 I10 F600'], 3000, 'MM')[1], 3.14159, delta=0.01)
-        # inverse time: 60 / F seconds for each feed block, rapids keep the rapid rate, G94 returns
-        seconds = line_seconds(['G21', 'G93 G1 X10 F2', 'G0 X20', 'G94 G1 X30 F600'], 3000, 'MM')
-        self.assertAlmostEqual(seconds[1], 30.0)
-        self.assertAlmostEqual(seconds[2], 0.2)
-        self.assertAlmostEqual(seconds[3], 1.0)
-        self.assertIsNone(line_seconds(['G21', 'G1 X1 A90 F100'], 3000, 'MM'))
-        # a native full circle has no axis word
-        self.assertAlmostEqual(line_seconds(['G21', 'G2 I-10 J0 F600'], 3000, 'MM')[1], 6.2832, delta=0.01)
-        # the modal feed keeps its physical value when the units change
-        self.assertAlmostEqual(line_seconds(['G21', 'G1 X25.4 F600', 'G20', 'G1 X0'], 3000, 'MM')[3], 2.54)
-
-    def test_native_arcs_follow_the_selected_plane(self):
+    def test_line_seconds_with_native_arc_planes_and_turns(self):
         import math
         from appPlugins.ToolGcodeSender.SenderEstimate import line_seconds
-        # a full circle of radius 10 in the ZX plane (center words I, K), then in the YZ plane (J, K)
-        seconds = line_seconds(['G21 G90', 'G18', 'G0 X0 Y0 Z0', 'G2 I0 K10 F600'], 3000, 'MM')
-        self.assertAlmostEqual(seconds[3], 6.2832, delta=0.01)
-        seconds = line_seconds(['G21 G90', 'G19', 'G0 X0 Y0 Z0', 'G3 J0 K10 F600'], 3000, 'MM')
-        self.assertAlmostEqual(seconds[3], 6.2832, delta=0.01)
-        # a half circle in the ZX plane with a helix of 10 mm in Y: hypot(10 pi, 10) at 600 mm/min
-        seconds = line_seconds(['G21 G90', 'G18', 'G0 X0 Y0 Z0', 'G2 X0 Y10 Z20 K10 F600'], 3000, 'MM')
-        self.assertAlmostEqual(seconds[3], math.hypot(10 * math.pi, 10.0) / 10.0, delta=0.01)
+        with self.subTest('line seconds'):
+            self.assertAlmostEqual(line_seconds(['G21', 'G1 X60 F600'], 3000, 'MM')[1], 6.0)
+            self.assertAlmostEqual(line_seconds(['G21', 'G1 X60 F600', 'G0 X0'], 3000, 'MM')[2], 1.2)
+            self.assertAlmostEqual(line_seconds(['G4 P2'], 3000, 'MM')[0], 2.0)
+            self.assertAlmostEqual(line_seconds(['G20', 'G1 X1 F10'], 3000, 'MM')[1], 6.0)
+            self.assertAlmostEqual(line_seconds(['G21', 'G2 X20 I10 F600'], 3000, 'MM')[1], 3.14159, delta=0.01)
+            # inverse time: 60 / F seconds for each feed block, rapids keep the rapid rate, G94 returns
+            seconds = line_seconds(['G21', 'G93 G1 X10 F2', 'G0 X20', 'G94 G1 X30 F600'], 3000, 'MM')
+            self.assertAlmostEqual(seconds[1], 30.0)
+            self.assertAlmostEqual(seconds[2], 0.2)
+            self.assertAlmostEqual(seconds[3], 1.0)
+            self.assertIsNone(line_seconds(['G21', 'G1 X1 A90 F100'], 3000, 'MM'))
+            # a native full circle has no axis word
+            self.assertAlmostEqual(line_seconds(['G21', 'G2 I-10 J0 F600'], 3000, 'MM')[1], 6.2832, delta=0.01)
+            # the modal feed keeps its physical value when the units change
+            self.assertAlmostEqual(line_seconds(['G21', 'G1 X25.4 F600', 'G20', 'G1 X0'], 3000, 'MM')[3], 2.54)
+        with self.subTest('native arcs follow the selected plane'):
+            # a full circle of radius 10 in the ZX plane (center words I, K), then in the YZ plane (J, K)
+            seconds = line_seconds(['G21 G90', 'G18', 'G0 X0 Y0 Z0', 'G2 I0 K10 F600'], 3000, 'MM')
+            self.assertAlmostEqual(seconds[3], 6.2832, delta=0.01)
+            seconds = line_seconds(['G21 G90', 'G19', 'G0 X0 Y0 Z0', 'G3 J0 K10 F600'], 3000, 'MM')
+            self.assertAlmostEqual(seconds[3], 6.2832, delta=0.01)
+            # a half circle in the ZX plane with a helix of 10 mm in Y: hypot(10 pi, 10) at 600 mm/min
+            seconds = line_seconds(['G21 G90', 'G18', 'G0 X0 Y0 Z0', 'G2 X0 Y10 Z20 K10 F600'], 3000, 'MM')
+            self.assertAlmostEqual(seconds[3], math.hypot(10 * math.pi, 10.0) / 10.0, delta=0.01)
+        with self.subTest('arc turns add full circles'):
+            # a full circle of radius 1 mm at F60: 2 pi s per turn; a P that is not a whole number >= 1 is not read
+            for turns, seconds in (('', 2 * math.pi), (' P1', 2 * math.pi), (' P3', 6 * math.pi), (' P2.5', 0.0)):
+                self.assertAlmostEqual(self.total(['G21', 'G2 X0 Y0 I1 J0%s F60' % turns], None), seconds, places=3,
+                                       msg=turns)
 
     @staticmethod
     def hal(a_max=100000.0, fix=True, revert=None):
@@ -2291,36 +2255,34 @@ class TestJobEstimate(unittest.TestCase):
         seconds = line_seconds(lines, rapid, units, rule)
         return None if seconds is None else sum(seconds)
 
-    def test_grblhal_rotary_fix_times_the_xyz_path(self):
-        rule = self.hal(fix=True)
-        self.assertAlmostEqual(self.total(['G21', 'G1 X10 A90 F600'], rule), 1.0)
-        self.assertAlmostEqual(self.total(['G21', 'G1 A90 F600'], rule), 9.0)
-        self.assertAlmostEqual(self.total(['G20', 'G1 X1 A90 F60'], rule), 1.0)
+    def test_grblhal_rotary_fix_and_revert_rules(self):
+        with self.subTest('rotary fix times the xyz path'):
+            rule = self.hal(fix=True)
+            self.assertAlmostEqual(self.total(['G21', 'G1 X10 A90 F600'], rule), 1.0)
+            self.assertAlmostEqual(self.total(['G21', 'G1 A90 F600'], rule), 9.0)
+            self.assertAlmostEqual(self.total(['G20', 'G1 X1 A90 F60'], rule), 1.0)
+        with self.subTest('without rotary fix xyz and a are timed together'):
+            self.assertAlmostEqual(self.total(['G21', 'G1 X10 A90 F600'], self.hal(fix=False)),
+                                   (100 + 8100) ** 0.5 / 600 * 60, places=4)
+        with self.subTest('inch a only follows the revert flag'):
+            lines = ['G20', 'G1 A90 F60']
+            self.assertAlmostEqual(self.total(lines, self.hal(revert=False)), 90 / (60 * 25.4) * 60, places=4)
+            self.assertAlmostEqual(self.total(lines, self.hal(revert=True)), 90.0, places=3)
+            self.assertIsNone(self.total(lines, self.hal(revert=None)))
+            self.assertAlmostEqual(self.total(['G21', 'G1 A90 F60'], self.hal(revert=None)), 90.0)
+        with self.subTest('unknown rotary fix only matters for xyz with a'):
+            rule = self.hal(fix=None)
+            self.assertIsNone(self.total(['G21', 'G1 X10 A90 F600'], rule))
+            self.assertAlmostEqual(self.total(['G21', 'G1 A90 F600'], rule), 9.0)
+            self.assertAlmostEqual(self.total(['G21', 'G1 X10 F600'], rule), 1.0)
 
-    def test_grblhal_without_rotary_fix_times_xyz_and_a_together(self):
-        self.assertAlmostEqual(self.total(['G21', 'G1 X10 A90 F600'], self.hal(fix=False)),
-                               (100 + 8100) ** 0.5 / 600 * 60, places=4)
-
-    def test_grblhal_inch_a_only_follows_the_revert_flag(self):
-        lines = ['G20', 'G1 A90 F60']
-        self.assertAlmostEqual(self.total(lines, self.hal(revert=False)), 90 / (60 * 25.4) * 60, places=4)
-        self.assertAlmostEqual(self.total(lines, self.hal(revert=True)), 90.0, places=3)
-        self.assertIsNone(self.total(lines, self.hal(revert=None)))
-        self.assertAlmostEqual(self.total(['G21', 'G1 A90 F60'], self.hal(revert=None)), 90.0)
-
-    def test_grblhal_unknown_rotary_fix_only_matters_for_xyz_with_a(self):
-        rule = self.hal(fix=None)
-        self.assertIsNone(self.total(['G21', 'G1 X10 A90 F600'], rule))
-        self.assertAlmostEqual(self.total(['G21', 'G1 A90 F600'], rule), 9.0)
-        self.assertAlmostEqual(self.total(['G21', 'G1 X10 F600'], rule), 1.0)
-
-    def test_a_speed_caps_a_move(self):
-        self.assertAlmostEqual(self.total(['G21', 'G1 A90 F6000'], self.hal(a_max=500.0)), 10.8)
-        self.assertAlmostEqual(self.total(['G21', 'G93', 'G1 A90 F60'], self.hal(a_max=500.0)), 10.8)
-
-    def test_a_is_not_scaled_by_a_unit_change(self):
-        seconds = self.total(['G21', 'G1 A90 F600', 'G20', 'G1 A180 F600'], self.hal(revert=False))
-        self.assertAlmostEqual(seconds, 9.0 + 90 / (600 * 25.4) * 60, places=4)
+    def test_a_speed_cap_and_unit_change(self):
+        with self.subTest('a speed caps a move'):
+            self.assertAlmostEqual(self.total(['G21', 'G1 A90 F6000'], self.hal(a_max=500.0)), 10.8)
+            self.assertAlmostEqual(self.total(['G21', 'G93', 'G1 A90 F60'], self.hal(a_max=500.0)), 10.8)
+        with self.subTest('a is not scaled by a unit change'):
+            seconds = self.total(['G21', 'G1 A90 F600', 'G20', 'G1 A180 F600'], self.hal(revert=False))
+            self.assertAlmostEqual(seconds, 9.0 + 90 / (600 * 25.4) * 60, places=4)
 
     def test_rapid_with_a_takes_the_slower_axis_and_follows_the_rapid_override(self):
         from appPlugins.ToolGcodeSender.SenderEstimate import cumulative, line_parts, remaining
@@ -2346,13 +2308,6 @@ class TestJobEstimate(unittest.TestCase):
         for lines, engine in ((['G20', 'G1 X.0000001 A90 F600'], 9.0), (['G20', 'G1 X1 A90 F60'], 1.0)):
             self.assertAlmostEqual(self.total(lines, counted, rapid=60000.0), engine, delta=engine * 0.02, msg=lines)
 
-    def test_arc_turns_add_full_circles(self):
-        # a full circle of radius 1 mm at F60: 2 pi s per turn; a P that is not a whole number >= 1 is not read
-        import math
-        for turns, seconds in (('', 2 * math.pi), (' P1', 2 * math.pi), (' P3', 6 * math.pi), (' P2.5', 0.0)):
-            self.assertAlmostEqual(self.total(['G21', 'G2 X0 Y0 I1 J0%s F60' % turns], None), seconds, places=3,
-                                   msg=turns)
-
     def test_time_label_and_end_message(self):
         tool = make_stream_tool(CheckFake(), source=gcode(5))
         tool._console = lambda: MagicMock()
@@ -2361,14 +2316,6 @@ class TestJobEstimate(unittest.TestCase):
         texts = [call.args[0] for call in tool.ui.time_label.setText.call_args_list]
         self.assertTrue(any('Estimated remaining:' in text and '≈' in text for text in texts))
         self.assertTrue(any('Time elapsed' in text for text in emitted(tool)))
-
-    def test_remaining_and_clock(self):
-        from appPlugins.ToolGcodeSender.SenderEstimate import remaining, clock_text
-        feed_only = [(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (6.0, 0.0, 0.0)]
-        self.assertAlmostEqual(remaining(feed_only, 1, 100), 5.0)
-        self.assertAlmostEqual(remaining(feed_only, 1, 200), 2.5)
-        self.assertEqual(clock_text(3723), '01:02:03')
-        self.assertEqual(clock_text(None), '--:--:--')
 
     def test_lower_case_program_has_the_upper_case_estimate(self):
         from appPlugins.ToolGcodeSender.SenderEstimate import line_seconds
@@ -2381,52 +2328,56 @@ class TestJobEstimate(unittest.TestCase):
         # a line that is not read gives no estimate, not a silent 0
         self.assertIsNone(line_seconds(['G21', 'G1 X[#1+5] F60'], 3000, 'MM'))
 
-    def test_start_path_estimate_reads_lower_case(self):
-        from appPlugins.ToolGcodeSender import SenderGen, SenderEstimate
-        for arc_mode in ('off', 'split'):
-            inputs = SenderGen._StartInputs(
-                op=None, target=None, source='g21 g90\ng1 x10 f60\n', check_mode=False, autolevel=False,
-                arc_mode=arc_mode, arc_segment=0.5, units='MM', decimals=4, profile=None, poll_ms=20, seq=0,
-                generation=0)
-            prepared = SenderGen.prepare_job(inputs, None)
-            self.assertAlmostEqual(SenderEstimate.remaining(prepared.cumulative, 0, 100), 10.0, msg=arc_mode)
-
     def test_bom_is_not_part_of_the_program(self):
         from appPlugins.ToolGcodeSender import SenderGen, SenderEstimate
         self.assertEqual(SenderGen.clean_lines('\ufeffG21 G90\nG1 X10 F600\n')[0], 'G21 G90')
         self.assertEqual(SenderGen.clean_lines('G21\nG1\ufeff X10\n'), ['G21', 'G1 X10'])
         for arc_mode in ('off', 'split'):
-            inputs = SenderGen._StartInputs(
-                op=None, target=None, source='\ufeffG21 G90\nG1 X10 F600\n', check_mode=False, autolevel=False,
-                arc_mode=arc_mode, arc_segment=0.5, units='MM', decimals=4, profile=None, poll_ms=20, seq=0,
-                generation=0)
-            prepared = SenderGen.prepare_job(inputs, None)
-            self.assertFalse(any('\ufeff' in line for line in prepared.lines), arc_mode)
-            self.assertAlmostEqual(SenderEstimate.remaining(prepared.cumulative, 0, 100), 1.0, msg=arc_mode)
+            with self.subTest('bom', arc_mode=arc_mode):
+                inputs = SenderGen._StartInputs(
+                    op=None, target=None, source='\ufeffG21 G90\nG1 X10 F600\n', check_mode=False, autolevel=False,
+                    arc_mode=arc_mode, arc_segment=0.5, units='MM', decimals=4, profile=None, poll_ms=20, seq=0,
+                    generation=0)
+                prepared = SenderGen.prepare_job(inputs, None)
+                self.assertFalse(any('\ufeff' in line for line in prepared.lines), arc_mode)
+                self.assertAlmostEqual(SenderEstimate.remaining(prepared.cumulative, 0, 100), 1.0, msg=arc_mode)
+        for arc_mode in ('off', 'split'):
+            with self.subTest('lower case start path', arc_mode=arc_mode):
+                inputs = SenderGen._StartInputs(
+                    op=None, target=None, source='g21 g90\ng1 x10 f60\n', check_mode=False, autolevel=False,
+                    arc_mode=arc_mode, arc_segment=0.5, units='MM', decimals=4, profile=None, poll_ms=20, seq=0,
+                    generation=0)
+                prepared = SenderGen.prepare_job(inputs, None)
+                self.assertAlmostEqual(SenderEstimate.remaining(prepared.cumulative, 0, 100), 10.0, msg=arc_mode)
 
-    def test_feed_override_scales_only_the_feed_time(self):
-        from appPlugins.ToolGcodeSender.SenderEstimate import cumulative, line_parts, remaining
+    def test_overrides_scale_only_their_time_and_the_remaining_clock(self):
+        from appPlugins.ToolGcodeSender.SenderEstimate import cumulative, line_parts, remaining, clock_text
+        with self.subTest('feed override scales only the feed time'):
 
-        def left(lines, pct, done=0):
-            return remaining(cumulative(line_parts(lines, 3000, 'MM')), done, pct)
+            def left(lines, pct, done=0):
+                return remaining(cumulative(line_parts(lines, 3000, 'MM')), done, pct)
 
-        self.assertAlmostEqual(left(['G4 P60'], 200), 60.0)
-        self.assertAlmostEqual(left(['G21', 'G0 X100'], 200), 2.0)
-        job = ['G21', 'G1 X60 F60', 'G4 P60', 'G0 X0']       # 60 s feed + 60 s dwell + 1.2 s rapid
-        self.assertAlmostEqual(left(job, 100), 121.2)
-        self.assertAlmostEqual(left(job, 200), 91.2)
-        self.assertAlmostEqual(left(job, 200, done=2), 61.2)
-        # G93 blocks are feed controlled
-        self.assertAlmostEqual(left(['G21', 'G93 G1 X10 F2'], 200), 15.0)
-
-    def test_rapid_override_scales_only_the_rapid_time(self):
-        from appPlugins.ToolGcodeSender.SenderEstimate import cumulative, line_parts, remaining
-        total = cumulative(line_parts(['G21', 'G1 X60 F600', 'G0 X0', 'G4 P2'], 3000, 'MM'))     # 6 s, 1.2 s, 2 s
-        self.assertAlmostEqual(remaining(total, 0, 100, 100), 9.2)
-        self.assertAlmostEqual(remaining(total, 0, 100, 25), 6.0 + 4.8 + 2.0)
-        self.assertAlmostEqual(remaining(total, 0, 50, 100), 12.0 + 1.2 + 2.0)
-        self.assertAlmostEqual(remaining(total, 0, 100, None), 9.2)
-        self.assertAlmostEqual(remaining(total, 0, 100), 9.2)
+            self.assertAlmostEqual(left(['G4 P60'], 200), 60.0)
+            self.assertAlmostEqual(left(['G21', 'G0 X100'], 200), 2.0)
+            job = ['G21', 'G1 X60 F60', 'G4 P60', 'G0 X0']       # 60 s feed + 60 s dwell + 1.2 s rapid
+            self.assertAlmostEqual(left(job, 100), 121.2)
+            self.assertAlmostEqual(left(job, 200), 91.2)
+            self.assertAlmostEqual(left(job, 200, done=2), 61.2)
+            # G93 blocks are feed controlled
+            self.assertAlmostEqual(left(['G21', 'G93 G1 X10 F2'], 200), 15.0)
+        with self.subTest('rapid override scales only the rapid time'):
+            parts = cumulative(line_parts(['G21', 'G1 X60 F600', 'G0 X0', 'G4 P2'], 3000, 'MM'))     # 6 s, 1.2 s, 2 s
+            self.assertAlmostEqual(remaining(parts, 0, 100, 100), 9.2)
+            self.assertAlmostEqual(remaining(parts, 0, 100, 25), 6.0 + 4.8 + 2.0)
+            self.assertAlmostEqual(remaining(parts, 0, 50, 100), 12.0 + 1.2 + 2.0)
+            self.assertAlmostEqual(remaining(parts, 0, 100, None), 9.2)
+            self.assertAlmostEqual(remaining(parts, 0, 100), 9.2)
+        with self.subTest('remaining and clock'):
+            feed_only = [(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (6.0, 0.0, 0.0)]
+            self.assertAlmostEqual(remaining(feed_only, 1, 100), 5.0)
+            self.assertAlmostEqual(remaining(feed_only, 1, 200), 2.5)
+            self.assertEqual(clock_text(3723), '01:02:03')
+            self.assertEqual(clock_text(None), '--:--:--')
 
 
 class TestJobTextAndReplies(unittest.TestCase):
@@ -2450,6 +2401,346 @@ class TestJobTextAndReplies(unittest.TestCase):
                               reply_timeout=1.0)
         self.assertEqual(result['status'], 'error')
         self.assertEqual(len([line for line in written if line.startswith(b'G1')]), 1)
+
+
+class TestResumeBypass(unittest.TestCase):
+    def test_emergency_stop_cancels_motion_before_guarded_reset(self):
+        tool, fake = self.make_button_tool()
+        tool._grbl_set_ui_connected(True)
+        self.assertTrue(tool.ui.estop_button.isEnabled())
+        op = tool._grbl_reserve('probe', motion=True)
+        callbacks = []
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
+                   side_effect=lambda delay, callback: callbacks.append((delay, callback))):
+            tool.ui.estop_button.click()
+        self.assertTrue(op.cancel.is_set())
+        self.assertEqual(fake.written, [b'!'])
+        tool._apply_machine_state()
+        self.assertFalse(tool.ui.hold_button.isEnabled())
+        tool.ui.hold_button.click()
+        self.assertFalse(tool._on_resume_button())
+        self.assertEqual(fake.written, [b'!'])
+        # the probe never ends: the reset byte follows after the 2 s of retries (40 x 50 ms)
+        self.assertEqual(callbacks[0][0], 50)
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
+                   side_effect=lambda delay, callback: callbacks.append((delay, callback))):
+            while callbacks and b'\x18' not in fake.written:
+                callbacks.pop(0)[1]()
+        self.assertEqual(fake.written.count(b'\x18'), 1)
+        tool.grbl_ser_port = None
+        tool._grbl_set_ui_connected(False)
+        # E-Stop stays enabled when not connected (it stops a simulation); the status bar button hides
+        self.assertTrue(tool.ui.estop_button.isEnabled())
+
+    @staticmethod
+    def make_button_tool():
+        tool = ToolGCodeSender(make_app())
+        tool.build_ui()
+        fake = FakeGrbl()
+        tool.grbl_ser_port = fake
+        tool._grbl_connected = True
+        return tool, fake
+
+    def test_resume_blocked_after_a_stop_or_a_pending_reset(self):
+        for case in ('after_stop', 'pending_reset'):
+            with self.subTest(case=case):
+                tool, fake = self.make_button_tool()
+                if case == 'after_stop':
+                    tool._grbl_stream_dirty = True
+                    tool.on_grbl_stop()
+                else:
+                    tool._grbl_reset_pending = True
+                tool._apply_machine_state()
+                self.assertFalse(tool.ui.hold_button.isEnabled())
+                tool.ui.hold_button.click()
+                self.assertFalse(tool._on_resume_button())
+                self.assertEqual(fake.written, [b'!'] if case == 'after_stop' else [])
+
+    def test_healthy_active_hold_resume(self):
+        tool, fake = self.make_button_tool()
+        op = tool._grbl_reserve('stream', motion=True)
+        self.assertIsNotNone(op)
+        tool._grbl_stream_dirty = True
+        tool._apply_machine_state()
+        tool.ui.hold_button.click()
+        tool._on_status_report({'state': 'Hold', 'substate': '0'})
+        self.assertTrue(tool.ui.hold_button.isChecked())
+        tool.ui.hold_button.click()
+        self.assertEqual(fake.written, [b'!', b'~'])
+        # no stream any more, the controller is still on hold
+        tool._grbl_release(op)
+        tool._grbl_stream_dirty = False
+        tool._apply_machine_state()
+        tool.ui.hold_button.click()
+        self.assertEqual(fake.written, [b'!', b'~', b'~'])
+
+
+class ResetDuringCheckFake(CheckFake):
+    def __init__(self):
+        super().__init__()
+        self.g1_count = 0
+        self.banner_seen = False
+        self.writes_after_banner = []
+
+    def _answer(self, cmd):
+        if cmd.startswith('G1 '):
+            self.g1_count += 1
+            if self.g1_count == 3:
+                self.rx.clear()
+                self.in_check = False
+                self.state = 'Idle'
+                self._send("Grbl 1.1h ['$' for help]")
+            if self.banner_seen:
+                self.writes_after_banner.append(cmd)
+        super()._answer(cmd)
+
+    def readline(self):
+        chunk = super().readline()
+        if chunk.startswith(b'Grbl '):
+            self.banner_seen = True
+        return chunk
+
+
+class TestUnexpectedReset(unittest.TestCase):
+    def test_reset_during_check_preflight_stops_writes_and_needs_reset(self):
+        for case in ('full_worker', 'after_check_preflight'):
+            with self.subTest(case=case):
+                if case == 'full_worker':
+                    fake = ResetDuringCheckFake()
+                    tool = make_stream_tool(fake, source=gcode(20), check_mode=True)
+
+                    def short_timeout(*args, **kwargs):
+                        return stream_lines(*args, **kwargs, stall_timeout=0.02)
+
+                    with patch('appPlugins.ToolGcodeSender.Sender.stream_lines', side_effect=short_timeout):
+                        tool.on_start()
+                    self.assertTrue(fake.banner_seen)
+                    self.assertEqual(fake.writes_after_banner, [])
+                    self.assertEqual(ended_how(tool), 'unexpected_reset')
+                else:
+                    class ResetAfterCheckReport(CheckFake):
+                        def _answer(self, cmd):
+                            was_check = self.in_check
+                            super()._answer(cmd)
+                            if cmd == '?' and was_check:
+                                self.in_check = False
+                                self.state = 'Idle'
+                                self._send("Grbl 1.1h ['$' for help]")
+
+                    fake = ResetAfterCheckReport()
+                    tool = make_stream_tool(fake, check_mode=True)
+                    tool.on_start()
+                    self.assertFalse(any(cmd.startswith('G1 ') for cmd in fake.commands()))
+                self.assertEqual(tool._grbl_recovery, 'needs_reset')
+                self.assertTrue(tool._grbl_stream_dirty)
+                self.assertFalse(has_success(tool))
+
+    def test_fragmented_banner_stops_normal_stream(self):
+        chunks = iter([b'Gr', b"bl 1.1h ['$' for help]\r\n"])
+        writes = []
+
+        def write(data):
+            writes.append(data)
+            return 'ok'
+
+        result = stream_lines(['G1 X1 F100', 'G1 X2 F100'], write, lambda: next(chunks), rx_size=12)
+        self.assertEqual(result['status'], 'unexpected_reset')
+        self.assertEqual(writes, [b'G1 X1 F100\n'])
+
+    def test_reset_during_final_idle_query_is_not_success(self):
+        class ResetAtCompletion(FakeGrbl):
+            def _answer(self, cmd):
+                if cmd == '?' and any(line.startswith('G1 ') for line in self.commands()):
+                    self._send("Grbl 1.1h ['$' for help]")
+                super()._answer(cmd)
+
+        tool = make_stream_tool(ResetAtCompletion(), source='G1 X1 F100\n')
+        tool.on_start()
+        self.assertNotEqual(ended_how(tool), 'finished')
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool._grbl_stream_dirty)
+        self.assertFalse(has_success(tool))
+
+
+class TestStopResets(unittest.TestCase):
+    """Stop = feed hold, then a soft reset (it stops the spindle); an idle machine keeps its position."""
+
+    @staticmethod
+    def make_tool():
+        tool = make_stream_tool(FakeGrbl())
+        tool.grbl_ser_port.written.clear()
+        tool.grbl_port_closed_sig = MagicMock()
+        return tool, tool.grbl_ser_port
+
+    def stop(self, tool):
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot', side_effect=lambda _ms, fn: fn()):
+            tool.on_stream_stop()
+
+    def test_stop_when_idle_or_the_reset_button_never_keeps_the_position(self):
+        for case in ('stop_when_idle', 'reset_button'):
+            with self.subTest(case=case):
+                tool, fake = self.make_tool()
+                if case == 'stop_when_idle':
+                    self.stop(tool)
+                    self.assertEqual(fake.written[:2], [b'!', b'\x18'])
+                    self.assertIsNone(tool._grbl_recovery)
+                    self.assertFalse(tool._grbl_reset_pending)
+                    self.assertIsNone(tool._grbl_op)
+                else:
+                    tool.on_grbl_reset()
+                    self.assertIsNone(tool._grbl_recovery)
+
+    def test_stop_during_motion_resets_and_needs_home(self):
+        tool, fake = self.make_tool()
+        op = tool._grbl_reserve('command', motion=True)
+        self.assertIsNotNone(op)
+        with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot') as timer:
+            tool.on_stream_stop()
+        # waits for the port, then for the end of the feed hold (the GUI watchdog timers have other delays)
+        retries = [call.args[1] for call in timer.call_args_list if call.args[0] == 50]
+        self.assertEqual(len(retries), 1)
+        tool._grbl_release(op)
+        retries[0]()
+        self.assertIn(b'\x18', fake.written)
+        self.assertEqual(tool._grbl_recovery, 'needs_home')
+
+    def test_reported_motion_or_no_fresh_report_never_keeps_the_position(self):
+        # motion that the sender did not start (pendant, SD card, an accepted jog): only the report shows it
+        cases = [(action, 'Run', None) for action in ('on_stream_stop', 'on_emergency_stop', 'on_grbl_reset')]
+        cases.append(('on_grbl_reset', 'Idle', float('-inf')))  # an old Idle report is not evidence
+        for action, state, report_time in cases:
+            with self.subTest(action=action, state=state):
+                tool, fake = self.make_tool()
+                tool._controller_state = state
+                if action == 'on_grbl_reset':
+                    fake.state = state      # a refusal asks the controller first
+                if report_time is not None:
+                    tool._controller_state_time = report_time
+                with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
+                           side_effect=lambda _ms, fn: fn()):
+                    getattr(tool, action)()
+                if action == 'on_grbl_reset' and state == 'Run':
+                    # During external motion the operator can Stop or E-stop, but not Reset.
+                    self.assertEqual(set(fake.written), {b'?'})
+                    self.assertIsNone(tool._grbl_recovery)
+                    continue
+                self.assertIn(b'\x18', fake.written)
+                self.assertIsNotNone(tool._grbl_recovery)
+                if action != 'on_grbl_reset':
+                    # the hold wait read a status report before the reset byte
+                    self.assertLess(fake.written.index(b'?'), fake.written.index(b'\x18'))
+
+    def test_plugin_close_resets_and_leaves_the_controller_state(self):
+        for case in ('resets_and_disconnects', 'during_motion'):
+            with self.subTest(case=case):
+                tool, fake = self.make_tool()
+                if case == 'resets_and_disconnects':
+                    tool._grbl_recovery = 'needs_reset'
+                    tool._grbl_shutdown()
+                    self.assertEqual(fake.written[:2], [b'!', b'\x18'])
+                    self.assertFalse(fake.is_open)
+                    self.assertIsNone(tool.grbl_ser_port)
+                    self.assertFalse(tool._grbl_connected)
+                    # no banner and no Home confirmed the reset: a second close keeps that too
+                    tool._grbl_shutdown()
+                    self.assertEqual(tool._grbl_recovery, 'needs_reset')
+                else:
+                    self.assertIsNotNone(tool._grbl_reserve('command', motion=True))
+                    tool._grbl_shutdown()
+                    self.assertIn(b'\x18', fake.written)
+                    self.assertEqual(tool._grbl_recovery, 'needs_home')
+
+    def test_a_new_project_keeps_the_reset_need_and_the_plate_on_the_board(self):
+        app = make_app()
+        old = ToolGCodeSender(app)
+        old._grbl_recovery = 'needs_reset'
+        old._plate_on_board = True
+        old.uninstall()
+        new = ToolGCodeSender(app)
+        self.addCleanup(new.deleteLater)
+        self.assertEqual(new._grbl_recovery, 'needs_reset')
+        self.assertTrue(new._plate_on_board)
+        # a healthy machine hands over nothing
+        new._grbl_recovery, new._plate_on_board = None, False
+        new.uninstall()
+        last = ToolGCodeSender(app)
+        self.addCleanup(last.deleteLater)
+        self.assertIsNone(last._grbl_recovery)
+        self.assertFalse(last._plate_on_board)
+
+    def test_plugin_close_lets_the_stop_bytes_leave_and_never_hangs(self):
+        class SlowPort(FakeGrbl):
+            """The output buffer empties after 3 looks; `stuck`: it never empties (a dead port)."""
+            looks = 0
+            stuck = False
+            closed_after = None
+
+            @property
+            def out_waiting(self):
+                self.looks += 1
+                return 2 if self.stuck or self.looks <= 3 else 0
+
+            def close(self):
+                self.closed_after = self.looks
+                super().close()
+        for stuck in (False, True):
+            with self.subTest(stuck=stuck):
+                port = SlowPort()
+                port.stuck = stuck
+                tool = make_stream_tool(port)
+                tool.grbl_port_closed_sig = MagicMock()
+                started = time.monotonic()
+                tool._grbl_shutdown()
+                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertFalse(port.is_open)
+                self.assertEqual(port.written[-2:], [b'!', b'\x18'])
+                if not stuck:
+                    self.assertGreater(port.closed_after, 3)
+
+    def test_manual_reference_of_xyz_ends_needs_home(self):
+        tool, fake = self.make_tool()
+        tool._grbl_recovery = 'needs_home'
+        fake.reference_axes = MagicMock(return_value=None)
+        tool.ecut_motion_result_sig = MagicMock()
+        for axes, expected in (([0, 1], 'needs_home'), ([0, 1, 2], None)):
+            op = tool._grbl_reserve('E-Cut settings')
+            tool._ecut_settings_task(op, None, 'reference', (axes,))
+            self.assertEqual(tool._grbl_recovery, expected)
+
+
+class TestWaitIdle(unittest.TestCase):
+    def test_tool_state_is_a_wait_and_an_unknown_state_still_fails_safe(self):
+        from tests.test_levelling_tool import motion_tool, wait_idle_result
+        # a grblHAL M6 from the console: the controller waits for the tool change, then runs on
+        tool, op = motion_tool()
+        self.assertTrue(wait_idle_result(tool, op, ['Run', 'Tool', 'Tool', 'Run', 'Idle']))
+        self.assertIsNone(tool._grbl_recovery)
+        tool, op = motion_tool()
+        self.assertFalse(wait_idle_result(tool, op, ['Run', 'Bogus']))
+        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+
+
+class TestSimulationErrorReport(unittest.TestCase):
+    def test_a_simulation_error_is_reported_with_its_line(self):
+        from appPlugins.ToolGcodeSender import Sender as sender_module
+        tool = make_stream_tool(FakeGrbl())
+        controller = MagicMock()
+        controller.cancel = threading.Event()
+        controller.port = SimpleNamespace()
+        controller.wait_idle.return_value = True
+        controller.position = (0, 0, 0)
+        tool.simulation_event_sig = MagicMock()
+        target = SimpleNamespace(units='mm', coords_decimals=4)
+        failed = {'status': 'error', 'done': 0, 'errors': [(1, 'error:20')], 'last_text': 'error:20'}
+        with patch.object(sender_module, 'stream_lines', return_value=failed), \
+                patch.object(tool, '_console', MagicMock()):
+            tool._run_simulation(MagicMock(), controller, target, ['G0 X1', 'G1 X2'], [], [], [], False,
+                                 'ignore', {}, 128, 80)
+        results = [call.args[2] for call in tool.simulation_event_sig.emit.call_args_list
+                   if call.args[1] == 'finished']
+        self.assertEqual(results[0]['status'], 'error')
+        self.assertEqual(results[0]['error'][1], 'error:20')
+        self.assertNotIn('NameError', str(results[0].get('last_text', '')))
 
 
 if __name__ == '__main__':

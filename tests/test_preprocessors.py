@@ -786,19 +786,19 @@ def rapid_moves(gcode, start):
         pos = new
     return moves
 
-@pytest.mark.parametrize('name', PREPROCESSORS_preprocessor_end_move[::5] + ['Buildbotics', 'Fanuc', 'Haas', 'Sinumerik', 'TinyG', 'FluidNC',
-                                                      'LinuxCNC', 'Mach3', 'Mach4', 'PlanetCNC', 'UCCNC',
-                                                      'Heidenhain_ISO'])
-def test_end_xy_move_is_not_made_below_the_travel_z(name):
-    gcode = preprocessor(name).end_code(params_preprocessor_end_move(z_end=0.5))
-    moves = rapid_moves(gcode, LAST_POINT + (TRAVEL_Z,))
+def test_end_xy_move_is_not_made_below_the_travel_z(subtests):
+    # only the posts with their own end_code(); the others inherit one of these
+    for name in ('default', 'GRBL_11', 'GRBL_11_no_M6', 'Berta_CNC', 'Marlin', 'Marlin_laser_z', 'Toolchange_Manual'):
+        with subtests.test(name=name):
+            gcode = preprocessor(name).end_code(params_preprocessor_end_move(z_end=0.5))
+            moves = rapid_moves(gcode, LAST_POINT + (TRAVEL_Z,))
 
-    xy_moves = [(a, b) for a, b in moves if a[:2] != b[:2]]
-    assert xy_moves, gcode
-    for a, b in xy_moves:
-        assert min(a[2], b[2]) >= TRAVEL_Z, '%s: X-Y move from %s to %s\n%s' % (name, a, b, gcode)
-    # parked at the end position and at End Z
-    assert moves[-1][1] == END_XY + (0.5,), gcode
+            xy_moves = [(a, b) for a, b in moves if a[:2] != b[:2]]
+            assert xy_moves, gcode
+            for a, b in xy_moves:
+                assert min(a[2], b[2]) >= TRAVEL_Z, '%s: X-Y move from %s to %s\n%s' % (name, a, b, gcode)
+            # parked at the end position and at End Z
+            assert moves[-1][1] == END_XY + (0.5,), gcode
 
 # the 29 posts that write a milling move (the laser, hpgl, Check_points and Paste posts write none)
 HELICAL_POSTS = {'Berta_CNC', 'Buildbotics', 'Default_no_M6', 'Fanuc', 'FluidNC', 'GRBL_11', 'GRBL_11_no_M6', 'Haas',

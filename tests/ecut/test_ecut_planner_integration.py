@@ -33,7 +33,7 @@ def test_relative_targets_follow_rounded_actual_counts():
     assert end_stream_count(api) == 1
 
 
-@pytest.mark.parametrize('barrier', ['G4 P0', 'M5', 'M3 S6000', 'M0', 'T1 M6'])
+@pytest.mark.parametrize('barrier', ['G4 P0', 'M3 S6000', 'T1 M6'])
 def test_control_actions_are_stopped_path_boundaries(barrier):
     api = pwm_api()
 

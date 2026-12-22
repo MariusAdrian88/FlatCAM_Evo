@@ -365,23 +365,23 @@ def test_staging_directory_must_stay_outside_the_installation(monkeypatch, tmp_p
     assert transport.calls == []
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["../evil.py", "/absolute.py"],
-)
-def test_unsafe_zip_member_paths_are_rejected_even_when_excluded(monkeypatch, tmp_path, name):
-    entries = _source_entries(extra=[(_info(WRAPPER + "/" + name), b"evil")])
-    with pytest.raises(StagingError, match="unsafe|backslashes|invalid name|drive prefix"):
-        _stage(
-            monkeypatch,
-            tmp_path,
-            _linux_payload(),
-            _zip_bytes(entries),
-            platform="linux",
-            frozen=False,
-        )
+def test_unsafe_zip_member_paths_are_rejected_even_when_excluded(monkeypatch, tmp_path, subtests):
+    for index, name in enumerate(["../evil.py", "/absolute.py"]):
+        with subtests.test(name):
+            case_dir = tmp_path / str(index)
+            case_dir.mkdir()
+            entries = _source_entries(extra=[(_info(WRAPPER + "/" + name), b"evil")])
+            with pytest.raises(StagingError, match="unsafe|backslashes|invalid name|drive prefix"):
+                _stage(
+                    monkeypatch,
+                    case_dir,
+                    _linux_payload(),
+                    _zip_bytes(entries),
+                    platform="linux",
+                    frozen=False,
+                )
 
-    assert list((tmp_path / "stagebase").iterdir()) == []
+            assert list((case_dir / "stagebase").iterdir()) == []
 
 
 @pytest.mark.parametrize("kind", ["symlink"])
@@ -591,30 +591,28 @@ def test_windows_archives_reject_windows_incompatible_components(monkeypatch, tm
         )
 
 
-@pytest.mark.parametrize(
-    "asset_overrides",
-    [{"name": "other.zip"}, {"sha256": "nothex"}],
-)
-def test_windows_payload_metadata_is_strict_before_download(
-    monkeypatch, tmp_path, asset_overrides
-):
-    body = _zip_bytes(_windows_entries())
-    payload = _windows_payload(body)
-    payload["asset"].update(asset_overrides)
-    transport = FakeTransport(body)
-    with pytest.raises(StagingError):
-        _stage(
-            monkeypatch,
-            tmp_path,
-            payload,
-            body,
-            platform="win32",
-            frozen=True,
-            x64=True,
-            transport=transport,
-        )
-    assert transport.calls == []
-    assert not (tmp_path / "stagebase").exists()
+def test_windows_payload_metadata_is_strict_before_download(monkeypatch, tmp_path, subtests):
+    for index, asset_overrides in enumerate([{"name": "other.zip"}, {"sha256": "nothex"}]):
+        with subtests.test(str(asset_overrides)):
+            case_dir = tmp_path / str(index)
+            case_dir.mkdir()
+            body = _zip_bytes(_windows_entries())
+            payload = _windows_payload(body)
+            payload["asset"].update(asset_overrides)
+            transport = FakeTransport(body)
+            with pytest.raises(StagingError):
+                _stage(
+                    monkeypatch,
+                    case_dir,
+                    payload,
+                    body,
+                    platform="win32",
+                    frozen=True,
+                    x64=True,
+                    transport=transport,
+                )
+            assert transport.calls == []
+            assert not (case_dir / "stagebase").exists()
 
 
 # ======================================================================
@@ -1213,12 +1211,13 @@ def _malformed_entries():
     }
 
 
-@pytest.mark.parametrize("key", sorted(_malformed_entries()))
-def test_one_malformed_release_is_skipped_not_fatal(key):
-    entries = [_malformed_entries()[key], _release_json("v2.0")]
-    releases = GitHubReleaseTransport(opener=FakeOpener([_releases_response(entries)])).list_releases()
+def test_one_malformed_release_is_skipped_not_fatal(subtests):
+    for key in sorted(_malformed_entries()):
+        with subtests.test(key):
+            entries = [_malformed_entries()[key], _release_json("v2.0")]
+            releases = GitHubReleaseTransport(opener=FakeOpener([_releases_response(entries)])).list_releases()
 
-    assert [release.tag for release in releases] == ["v2.0"]
+            assert [release.tag for release in releases] == ["v2.0"]
 
 
 def test_download_archive_streams_verifies_and_replaces(tmp_path):

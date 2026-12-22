@@ -191,7 +191,11 @@ def _approved(client, name, args):
         action += '\n' + str(path)
     if script:
         action += _script_review(text)
-    if not Files._confirm(app, action):
+    try:
+        approved = Files._confirm(app, action)
+    except Files.ApprovalTimeout as exc:
+        return dict(status='error', code='cancelled', message=str(exc))
+    if not approved:
         raise PermissionError('File access declined.')
     if check() != (obj, text):
         raise ValueError('Document changed during confirmation.')

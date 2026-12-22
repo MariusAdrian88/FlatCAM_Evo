@@ -196,28 +196,29 @@ def laser_state(line):
         return True
     return None
 
-@pytest.mark.parametrize('pp_name,toolchange', [(pp, i % 2 == 1) for i, pp in enumerate(LASER_PREPROCESSORS)])
-def test_the_laser_is_off_for_every_travel_and_on_at_each_hole(pp_name, toolchange):
-    blocks, travels = drilling_gcode(pp_name, toolchange, 250)
+def test_the_laser_is_off_for_every_travel_and_on_at_each_hole(subtests):
+    for i, pp_name in enumerate(LASER_PREPROCESSORS):
+        with subtests.test(pp_name=pp_name):
+            blocks, travels = drilling_gcode(pp_name, i % 2 == 1, 250)
 
-    holes = 0
-    for gcode in blocks:
-        laser_on = False
-        after_travel = False
-        for line in gcode.splitlines():
-            line = line.strip()
-            state = laser_state(line)
-            if state is not None:
-                if after_travel:
-                    # the hole: the down code turns the laser ON
-                    assert state is True, gcode
-                    holes += 1
-                    after_travel = False
-                laser_on = state
-            elif line in travels:
-                assert not laser_on, 'the laser is ON for the travel %r:\n%s' % (line, gcode)
-                after_travel = True
-    assert holes == sum(len(pts) for __, pts in DRILLS.values())
+            holes = 0
+            for gcode in blocks:
+                laser_on = False
+                after_travel = False
+                for line in gcode.splitlines():
+                    line = line.strip()
+                    state = laser_state(line)
+                    if state is not None:
+                        if after_travel:
+                            # the hole: the down code turns the laser ON
+                            assert state is True, gcode
+                            holes += 1
+                            after_travel = False
+                        laser_on = state
+                    elif line in travels:
+                        assert not laser_on, 'the laser is ON for the travel %r:\n%s' % (line, gcode)
+                        after_travel = True
+            assert holes == sum(len(pts) for __, pts in DRILLS.values())
 
 @pytest.mark.parametrize('toolchange', [False, True])
 def test_grbl_laser_does_not_turn_the_laser_on_before_the_first_travel_of_a_tool(toolchange):

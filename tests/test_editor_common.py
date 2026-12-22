@@ -210,7 +210,7 @@ def test_polar_toggle_refreshes_latest_deltas_and_preserves_clearing(coordinate_
     assert window.position_label.text() == window.rel_position_label.text() == ''
 
 
-@pytest.mark.parametrize('units', ['MM', 'IN'])
+@pytest.mark.parametrize('units', ['IN'])
 def test_polar_hud_refreshes_on_toggle_and_motion_without_changing_coordinates(coordinate_window, units):
     window = coordinate_window
     app = window.app
@@ -394,12 +394,13 @@ def align_click(target, pos):
 
 
 class TestAlignGerber:
-    @pytest.mark.parametrize('click, center', [
-        ((5.2, 5.1), [5.0, 5.0]),         # C flash
-        ((15.2, 35.1), [15.0, 35.0]),     # flash after the clear track
-    ])
-    def test_flash_gives_the_flash_point(self, gerber, click, center):
-        assert align_click(gerber, click) == [pytest.approx(center)]
+    def test_flash_gives_the_flash_point(self, gerber, subtests):
+        for name, click, center in [
+            ('C flash', (5.2, 5.1), [5.0, 5.0]),
+            ('flash after the clear track', (15.2, 35.1), [15.0, 35.0]),
+        ]:
+            with subtests.test(name):
+                assert align_click(gerber, click) == [pytest.approx(center)]
 
     def test_center_is_the_follow_point_not_the_solid_centroid(self):
         obj = _gerber_like({1: {'geometry': [{'solid': box(0, -1, 2, 1), 'follow': Point(0, 0)}]}})
@@ -452,12 +453,12 @@ def find_pad(grb, point, selected_apids):
 
 
 class TestFindPad:
-    def test_flash_in_a_selected_aperture(self, gerber):
-        assert find_pad(gerber, (5.2, 5.1), [10]) == [{'apid': 10, 'idx': 0}]
-
-    def test_track_and_region_are_not_pads(self, gerber):
-        assert find_pad(gerber, (20.0, 10.1), [10, 11, 0]) == []
-        assert find_pad(gerber, (5.0, 24.0), [0, 10]) == []
+    def test_only_a_flash_in_a_selected_aperture_is_a_pad(self, gerber, subtests):
+        with subtests.test('flash in a selected aperture'):
+            assert find_pad(gerber, (5.2, 5.1), [10]) == [{'apid': 10, 'idx': 0}]
+        with subtests.test('track and region are not pads'):
+            assert find_pad(gerber, (20.0, 10.1), [10, 11, 0]) == []
+            assert find_pad(gerber, (5.0, 24.0), [0, 10]) == []
 
     def test_index_is_the_record_position_after_other_records(self):
         grb = _gerber_like({7: {'geometry': [

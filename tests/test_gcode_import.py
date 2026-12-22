@@ -409,48 +409,48 @@ MIRROR_Y = (-1, 0, 0, 1, 0, 0)       # the X coordinates change sign
 SKEW = (1, 0.5, 0, 1, 0, 0)
 
 
-def test_transform_rewrites_the_coordinates_and_keeps_the_rest_of_the_text():
-    # integer coordinates move, the incremental ones stay; a G28 with an axis is not transformed and said so
-    out, warns = transform_gcode("G0 X10 Y2\nG91\nG1 X1 Y1\nG90\nG1 X20\nG28 X0\n", OFFSET)
-    assert out.splitlines() == ["G0 X15.0000 Y9.0000", "G91", "G1 X1 Y1", "G90", "G1 X25.0000", "G28 X0"]
-    assert len(warns) == 1
-    # a rotation writes the axis the line did not have
-    out, _ = transform_gcode("G90\nG0 X10 Y2\nG1 Y5\n(X7 stays)\nG91\nG1 X3\n", ROT90, decimals=2)
-    assert out.splitlines() == ["G90", "G0 X-2.00 Y10.00", "G1 X-5.00 Y10.00", "(X7 stays)", "G91", "G1 X0.00 Y3.00"]
-    # comments, CRLF and the words it does not change stay
-    text = "%\r\n(Tool: 1 -> Dia: 0.8 X5)\r\nN10 G21 G90 ; X1\r\nG1 X1 Y1 F100 S500\r\nM3\r\n"
-    out, _ = transform_gcode(text, OFFSET)
-    assert out == "%\r\n(Tool: 1 -> Dia: 0.8 X5)\r\nN10 G21 G90 ; X1\r\nG1 X6.0000 Y8.0000 F100 S500\r\nM3\r\n"
-    assert transform_gcode(text, (1, 0, 0, 1, 0, 0)) == (text, [])
+def test_transform_rewrites_the_coordinates_and_arcs(subtests):
+    with subtests.test('coordinates and the rest of the text'):
+        # integer coordinates move, the incremental ones stay; a G28 with an axis is not transformed and said so
+        out, warns = transform_gcode("G0 X10 Y2\nG91\nG1 X1 Y1\nG90\nG1 X20\nG28 X0\n", OFFSET)
+        assert out.splitlines() == ["G0 X15.0000 Y9.0000", "G91", "G1 X1 Y1", "G90", "G1 X25.0000", "G28 X0"]
+        assert len(warns) == 1
+        # a rotation writes the axis the line did not have
+        out, _ = transform_gcode("G90\nG0 X10 Y2\nG1 Y5\n(X7 stays)\nG91\nG1 X3\n", ROT90, decimals=2)
+        assert out.splitlines() == ["G90", "G0 X-2.00 Y10.00", "G1 X-5.00 Y10.00", "(X7 stays)", "G91", "G1 X0.00 Y3.00"]
+        # comments, CRLF and the words it does not change stay
+        text = "%\r\n(Tool: 1 -> Dia: 0.8 X5)\r\nN10 G21 G90 ; X1\r\nG1 X1 Y1 F100 S500\r\nM3\r\n"
+        out, _ = transform_gcode(text, OFFSET)
+        assert out == "%\r\n(Tool: 1 -> Dia: 0.8 X5)\r\nN10 G21 G90 ; X1\r\nG1 X6.0000 Y8.0000 F100 S500\r\nM3\r\n"
+        assert transform_gcode(text, (1, 0, 0, 1, 0, 0)) == (text, [])
 
-
-def test_transform_of_arcs():
-    # the mirror swaps the arc direction and the centre offset
-    out, warns = transform_gcode("G90\nG0 X5 Y0\nG2 X0 Y5 I-5 J0 F100\n", MIRROR_Y)
-    assert out.splitlines()[2] == "G3 X0 Y5 I5.0000 J0 F100" and warns == []
-    out, _ = transform_gcode("G90\nG0 X5 Y0\nG2 X0 Y5 R5\n", (2, 0, 0, 2, 0, 0))
-    assert out.splitlines()[2] == "G2 X0 Y10.0000 R10.0000"
-    # a skew replaces the arc by straight segments and warns
-    text = "G90\nG0 X5 Y0\nG3 X0 Y5 I-5 J0 F100 (quarter)\nG0 Z5\n"
-    out, warns = transform_gcode(text, SKEW, steps_per_circle=16)
-    lines = out.splitlines()
-    assert len(warns) == 1 and 'G2' not in out and 'G3' not in out
-    assert lines[2].startswith("G1 ") and "F100" in lines[2] and "(quarter)" in lines[2]
-    assert lines[-1] == "G0 Z5" and lines[-2].startswith("G1 X2.5000 Y5")      # (0, 5) skewed
-    arc = parse_gcode(text, steps_per_circle=16)['tools'][1]['gcode_parsed'][-1]['geom']
-    new = parse_gcode(out, steps_per_circle=16)['tools'][1]['gcode_parsed'][-1]['geom']
-    assert new.bounds == pytest.approx(shapely.affinity.affine_transform(arc, SKEW).bounds, abs=1e-3)
-    # an arc in another plane: a translation keeps it, a rotation takes it out of its plane
-    text = "G21 G90 G18\nG0 X0 Y0 Z0\nG2 X10 Y4 Z0 I5 K0 F10\n"
-    out, warns = transform_gcode(text, OFFSET)
-    assert out.splitlines()[2] == "G2 X15.0000 Y11.0000 Z0 I5 K0 F10" and warns == []
-    out, warns = transform_gcode(text, ROT90, steps_per_circle=64)
-    assert warns and not re.search(r'G[23]\b', out)
-    old = parse_gcode(text, steps_per_circle=64)
-    new = parse_gcode(out, steps_per_circle=64)
-    rotated = shapely.affinity.affine_transform(old['tools'][1]['gcode_parsed'][-1]['geom'], ROT90)
-    assert new['tools'][1]['gcode_parsed'][-1]['geom'].bounds == pytest.approx(rotated.bounds, abs=1e-3)
-    assert new['travel_distance'] == pytest.approx(old['travel_distance'], rel=1e-3)
+    with subtests.test('arcs'):
+        # the mirror swaps the arc direction and the centre offset
+        out, warns = transform_gcode("G90\nG0 X5 Y0\nG2 X0 Y5 I-5 J0 F100\n", MIRROR_Y)
+        assert out.splitlines()[2] == "G3 X0 Y5 I5.0000 J0 F100" and warns == []
+        out, _ = transform_gcode("G90\nG0 X5 Y0\nG2 X0 Y5 R5\n", (2, 0, 0, 2, 0, 0))
+        assert out.splitlines()[2] == "G2 X0 Y10.0000 R10.0000"
+        # a skew replaces the arc by straight segments and warns
+        text = "G90\nG0 X5 Y0\nG3 X0 Y5 I-5 J0 F100 (quarter)\nG0 Z5\n"
+        out, warns = transform_gcode(text, SKEW, steps_per_circle=16)
+        lines = out.splitlines()
+        assert len(warns) == 1 and 'G2' not in out and 'G3' not in out
+        assert lines[2].startswith("G1 ") and "F100" in lines[2] and "(quarter)" in lines[2]
+        assert lines[-1] == "G0 Z5" and lines[-2].startswith("G1 X2.5000 Y5")      # (0, 5) skewed
+        arc = parse_gcode(text, steps_per_circle=16)['tools'][1]['gcode_parsed'][-1]['geom']
+        new = parse_gcode(out, steps_per_circle=16)['tools'][1]['gcode_parsed'][-1]['geom']
+        assert new.bounds == pytest.approx(shapely.affinity.affine_transform(arc, SKEW).bounds, abs=1e-3)
+        # an arc in another plane: a translation keeps it, a rotation takes it out of its plane
+        text = "G21 G90 G18\nG0 X0 Y0 Z0\nG2 X10 Y4 Z0 I5 K0 F10\n"
+        out, warns = transform_gcode(text, OFFSET)
+        assert out.splitlines()[2] == "G2 X15.0000 Y11.0000 Z0 I5 K0 F10" and warns == []
+        out, warns = transform_gcode(text, ROT90, steps_per_circle=64)
+        assert warns and not re.search(r'G[23]\b', out)
+        old = parse_gcode(text, steps_per_circle=64)
+        new = parse_gcode(out, steps_per_circle=64)
+        rotated = shapely.affinity.affine_transform(old['tools'][1]['gcode_parsed'][-1]['geom'], ROT90)
+        assert new['tools'][1]['gcode_parsed'][-1]['geom'].bounds == pytest.approx(rotated.bounds, abs=1e-3)
+        assert new['travel_distance'] == pytest.approx(old['travel_distance'], rel=1e-3)
 
 
 # ---------------------------------------------------------------- CNCjob native transforms
@@ -704,36 +704,36 @@ def test_native_transforms_keep_the_toolchange_and_end_positions(transform):
         assert w['X'] == pytest.approx(ex) and w['Y'] == pytest.approx(ey)
 
 
-def test_native_offset_keeps_string_positions_of_a_loaded_project_and_the_machine_start_in_the_plot():
-    # after a project load the positions are strings ('5,6'): the tool change and end moves still stay
-    text = "G21 G90\nG00 X5 Y6\nM6\nG00 X1 Y2\nG1 Z-0.1 F50\nG1 X3 Y4 F100\nG00 Z5\nG00 X-7 Y8\n"
-    job = _native_job(text)
-    job.xy_toolchange = '5.0,6.0'
-    job.xy_end = '(-7, 8)'
-    job.offset((10, 20))
-    lines = _native_text(job).splitlines()
-    assert (_native_words(lines[1])['X'], _native_words(lines[1])['Y']) == pytest.approx((5, 6))
-    assert (_native_words(lines[7])['X'], _native_words(lines[7])['Y']) == pytest.approx((-7, 8))
-    assert (_native_words(lines[3])['X'], _native_words(lines[3])['Y']) == pytest.approx((11, 22))
-    # the plot is parsed again (kept lines): its first travel still starts at the machine start (0, 0)
-    first = job.tools[1]['gcode_parsed'][0]['geom']
-    assert first.coords[0][:2] == pytest.approx((0, 0)) and (5, 6) in [c[:2] for c in first.coords]
-    # without kept lines the plot follows the matrix, except the start point of the first travel
-    job = _native_job("G21 G90\nG00 X2 Y3\nG1 Z-0.1 F50\nG1 X4 Y3 F100\n")
-    job.tools[1]['gcode_parsed'].insert(0, {'geom': shapely.geometry.LineString([(0, 0), (2, 3)]), 'kind': ['T', 'F']})
-    job.offset((10, 20))
-    first = job.tools[1]['gcode_parsed'][0]['geom']
-    assert first.coords[0][:2] == pytest.approx((0, 0)) and first.coords[-1][:2] == pytest.approx((12, 23))
+def test_native_string_positions_of_a_loaded_project_stay_or_scale(subtests):
+    with subtests.test('offset keeps string positions and the machine start'):
+        # after a project load the positions are strings ('5,6'): the tool change and end moves still stay
+        text = "G21 G90\nG00 X5 Y6\nM6\nG00 X1 Y2\nG1 Z-0.1 F50\nG1 X3 Y4 F100\nG00 Z5\nG00 X-7 Y8\n"
+        job = _native_job(text)
+        job.xy_toolchange = '5.0,6.0'
+        job.xy_end = '(-7, 8)'
+        job.offset((10, 20))
+        lines = _native_text(job).splitlines()
+        assert (_native_words(lines[1])['X'], _native_words(lines[1])['Y']) == pytest.approx((5, 6))
+        assert (_native_words(lines[7])['X'], _native_words(lines[7])['Y']) == pytest.approx((-7, 8))
+        assert (_native_words(lines[3])['X'], _native_words(lines[3])['Y']) == pytest.approx((11, 22))
+        # the plot is parsed again (kept lines): its first travel still starts at the machine start (0, 0)
+        first = job.tools[1]['gcode_parsed'][0]['geom']
+        assert first.coords[0][:2] == pytest.approx((0, 0)) and (5, 6) in [c[:2] for c in first.coords]
+        # without kept lines the plot follows the matrix, except the start point of the first travel
+        job = _native_job("G21 G90\nG00 X2 Y3\nG1 Z-0.1 F50\nG1 X4 Y3 F100\n")
+        job.tools[1]['gcode_parsed'].insert(0, {'geom': shapely.geometry.LineString([(0, 0), (2, 3)]), 'kind': ['T', 'F']})
+        job.offset((10, 20))
+        first = job.tools[1]['gcode_parsed'][0]['geom']
+        assert first.coords[0][:2] == pytest.approx((0, 0)) and first.coords[-1][:2] == pytest.approx((12, 23))
 
-
-def test_native_convert_units_scales_string_positions_of_a_loaded_project():
-    job = _native_job("G20\nG1 X1 Y2 F10\n")
-    job.units = 'IN'
-    job.xy_toolchange = '5.0,6.0'
-    job.xy_end = '(-7, 8)'
-    job.convert_units('MM')
-    assert job.xy_toolchange == pytest.approx([127.0, 152.4])
-    assert job.xy_end == pytest.approx([-177.8, 203.2])
+    with subtests.test('convert units scales string positions'):
+        job = _native_job("G20\nG1 X1 Y2 F10\n")
+        job.units = 'IN'
+        job.xy_toolchange = '5.0,6.0'
+        job.xy_end = '(-7, 8)'
+        job.convert_units('MM')
+        assert job.xy_toolchange == pytest.approx([127.0, 152.4])
+        assert job.xy_end == pytest.approx([-177.8, 203.2])
 
 
 def test_imported_offset_keeps_the_park_moves_and_moves_the_approach_and_the_cuts():

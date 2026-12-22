@@ -32,20 +32,6 @@ class TestVirtualGrbl(unittest.TestCase):
         controller.write(b'?')
         self.assertIn(b'<Idle|MPos:60.000000,0.000000,0.000000', controller.readline())
 
-    def test_units_relative_arc_and_dwell(self):
-        now = [0.0]
-        controller = VirtualGrbl(clock=lambda: now[0])
-        for command, seconds in ((b'G20 G91 G1 X1 F60\n', 1),
-                                 (b'G21 G90 G3 X0 Y25.4 I-25.4 J0 F60\n', 40),
-                                 (b'G4 P2\n', 2)):
-            controller.write(command)
-            controller.advance()
-            now[0] += seconds
-            controller.advance()
-            self.assertEqual(controller.readline(), b'ok\n')
-        self.assertAlmostEqual(controller.position[0], 0)
-        self.assertAlmostEqual(controller.position[1], 25.4)
-
     def test_stop_cancels_pending_motion(self):
         controller = VirtualGrbl()
         controller.write(b'G1 X100 F1\n')
@@ -55,19 +41,33 @@ class TestVirtualGrbl(unittest.TestCase):
 
     def test_arc_interpolates_and_unsupported_motion_is_rejected(self):
         import math
-        now = [0.0]
-        controller = VirtualGrbl(clock=lambda: now[0])
-        controller.write(b'G2 X2 Y0 I1 J0 F60\n')
-        controller.advance()
-        now[0] = math.pi / 2
-        controller.advance()
-        self.assertAlmostEqual(controller.position[0], 1)
-        self.assertAlmostEqual(controller.position[1], 1)
-        now[0] = math.pi
-        controller.advance()
-        self.assertEqual(controller.readline(), b'ok\n')
-        controller.write(b'G38.2 Z-1 F10\n')
-        self.assertEqual(controller.readline(), b'error:20\n')
+        with self.subTest(case='arc_interpolation_and_unsupported_motion'):
+            now = [0.0]
+            controller = VirtualGrbl(clock=lambda: now[0])
+            controller.write(b'G2 X2 Y0 I1 J0 F60\n')
+            controller.advance()
+            now[0] = math.pi / 2
+            controller.advance()
+            self.assertAlmostEqual(controller.position[0], 1)
+            self.assertAlmostEqual(controller.position[1], 1)
+            now[0] = math.pi
+            controller.advance()
+            self.assertEqual(controller.readline(), b'ok\n')
+            controller.write(b'G38.2 Z-1 F10\n')
+            self.assertEqual(controller.readline(), b'error:20\n')
+        with self.subTest(case='units_relative_arc_and_dwell'):
+            now = [0.0]
+            controller = VirtualGrbl(clock=lambda: now[0])
+            for command, seconds in ((b'G20 G91 G1 X1 F60\n', 1),
+                                     (b'G21 G90 G3 X0 Y25.4 I-25.4 J0 F60\n', 40),
+                                     (b'G4 P2\n', 2)):
+                controller.write(command)
+                controller.advance()
+                now[0] += seconds
+                controller.advance()
+                self.assertEqual(controller.readline(), b'ok\n')
+            self.assertAlmostEqual(controller.position[0], 0)
+            self.assertAlmostEqual(controller.position[1], 25.4)
 
     def test_streamer_uses_virtual_replies(self):
         from appPlugins.Common.grbl.grbl_client import stream_lines
@@ -120,20 +120,6 @@ class TestVirtualGrbl(unittest.TestCase):
         replies = [controller.readline(), controller.readline()]
         self.assertIn(b'error:31\n', replies)
         self.assertEqual(controller.position, (0, 0, 0))
-
-    def test_fixed_reference_in_other_units_is_stale(self):
-        from appPlugins.ToolGcodeSender.ToolChange import (PLATE_FIXED, ToolChangeMeasurement,
-                                                           ToolChangeSettings)
-        settings = ToolChangeSettings(10.0, 5.0, 25.0, 1.0, 1.0)
-        measurement = ToolChangeMeasurement()
-        measurement.configure(PLATE_FIXED, settings)
-        measurement.start_session(1)
-        measurement.record_reference(-40.0, (10.0, 20.0), -50.0, 'G54', 'MM', 1, settings)
-        measurement.record_measurement(-38.0, (10.0, 20.0), -50.0, 'G54', 'IN', 1)
-        ok, reason, delta = measurement.fixed_delta(settings, 1, 'IN')
-        self.assertFalse(ok)
-        self.assertIsNone(delta)
-
 
 class TestVirtualBackends(unittest.TestCase):
     def test_predefined_machine_positions_and_intermediate_rapid(self):
@@ -378,6 +364,18 @@ $130=200.000'''.splitlines()
             replies = b''.join(port.readlines())
             self.assertIn(b'G1 G54 G17 G20 G90 G94 M5 M9', replies)
             self.assertIn(b'[G55:3.000,', replies)
+        for hal in (False, True):
+            with self.subTest(check_mode_stored_positions_hal=hal):
+                port, send = self._ports(hal)
+                send('G10 L2 P1 X3')
+                send('$C')
+                send('G0 X7')
+                send('G10 L2 P2 X5')
+                send('G28.1')
+                send('$C')
+                reply = send('$#')
+                self.assertRegex(reply, r'\[G55:5\.0+,')
+                self.assertRegex(reply, r'\[G28:10\.0+,')
 
     def test_grbl_protocol_motion_and_rejection_are_memory_only(self):
         from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
@@ -620,19 +618,6 @@ $130=200.000'''.splitlines()
             send('G3 X0 Y0.000001 I-10 F600')
             send('', 10)
             self.assertLess(port.position[0], -5)
-
-    def test_check_mode_writes_the_stored_positions(self):
-        for hal in (False, True):
-            port, send = self._ports(hal)
-            send('G10 L2 P1 X3')
-            send('$C')
-            send('G0 X7')
-            send('G10 L2 P2 X5')
-            send('G28.1')
-            send('$C')
-            reply = send('$#')
-            self.assertRegex(reply, r'\[G55:5\.0+,')
-            self.assertRegex(reply, r'\[G28:10\.0+,')
 
     def test_grblhal_stop_bytes_m61_and_warm_reset(self):
         port, send = self._ports(True)

@@ -24,6 +24,11 @@ FORMATS = {
     'jpeg': 'jpg jpeg', 'bmp': 'bmp',
 }
 EXTENSIONS = {'.' + ext: kind for kind, extensions in FORMATS.items() for ext in extensions.split()}
+APPROVAL_TIMEOUT_MS = 60000
+
+
+class ApprovalTimeout(PermissionError):
+    pass
 
 
 def _schema(required, **properties):
@@ -66,7 +71,25 @@ def _confirm(app, message):
     buttons = QtWidgets.QMessageBox.StandardButton
     box.setStandardButtons(buttons.Yes | buttons.No)
     box.setDefaultButton(buttons.No)
-    return box.exec() == buttons.Yes
+    expired = False
+    timer = QtCore.QTimer(box)
+    timer.setSingleShot(True)
+
+    def expire():
+        nonlocal expired
+        expired = True
+        box.reject()
+
+    timer.timeout.connect(expire)
+    timer.start(APPROVAL_TIMEOUT_MS)
+    try:
+        approved = box.exec() == buttons.Yes
+    finally:
+        timer.stop()
+        box.deleteLater()
+    if expired:
+        raise ApprovalTimeout('File approval timed out.')
+    return approved
 
 
 def _path(value):
@@ -327,5 +350,7 @@ def dispatch(client, name, args):
                     raise ValueError('Could not import %s.' % path.name) from exc
             completed.append(dict(path=str(path), format=kind, **details))
         return dict(status='ok', completed=completed)
+    except ApprovalTimeout as exc:
+        return dict(status='error', code='cancelled', message=str(exc), completed=completed)
     except Exception as exc:
         return dict(status='error', code='file_error', message=str(exc), completed=completed)

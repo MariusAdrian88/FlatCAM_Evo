@@ -1118,8 +1118,7 @@ def test_transform_buffer_offsets_a_polygon_outline():
         assert len(editor.selected) == 1 and editor.selected[0].geo.geom_type == 'LinearRing'
         assert editor.selected[0].geo.bounds == pytest.approx(expected)
 
-
-def test_transform_buffer_that_erodes_a_shape_away_keeps_it():
+    # a buffer that erodes a shape away keeps it
     editor, tool, shape = transformation_tool(box(2, 3, 6, 9).exterior)
     assert tool.on_buffer_action(-3, 2) == 'fail'
     assert list(editor.storage.get_objects()) == [shape] and editor.selected == [shape]
@@ -1621,9 +1620,9 @@ SHARED = [
 ]
 
 
-@pytest.mark.parametrize('mode, new, expected', SHARED[::8])
-def test_shared_corner_all_modes_and_directions(mode, new, expected):
-    assert corner(mode, (0, 0), new) == expected
+def test_shared_corner_all_modes_and_directions():
+    for mode, new, expected in SHARED[::8]:
+        assert corner(mode, (0, 0), new) == expected, (mode, new)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1858,9 +1857,12 @@ def test_grid_link_and_grid_corner_competition_regressions():
     assert editor.snap(0.01, 0.01) == (0, 0)
 
 
-def test_editor_reopen_reads_the_shared_grid_and_snap_distance():
+def test_editor_grid_snap_uses_the_refreshed_grid_after_a_reopen():
     from shapely.geometry import Point
+    from appGUI.GUIElements import FCEntry2
+    from appHandlers.appUnits import refresh_unit_views
 
+    # a reopen reads the shared grid and snap distance
     editor = snapping_editor([Point(0, 0)], grid_snap=False, corner_snap=True,
                              global_gridx=1.0, global_gridy=1.0, global_snap_max=0.05)
     entry = lambda text: SimpleNamespace(text=lambda: text)
@@ -1874,11 +1876,6 @@ def test_editor_reopen_reads_the_shared_grid_and_snap_distance():
     # The refreshed max distance lets the corner snap win where the stale 0.05 did not.
     assert editor.snap(0.2, 0) == (0, 0)
     assert editor.snap(0.3, 0) == (0.3, 0)
-
-
-def test_editor_grid_snap_uses_the_refreshed_grid_after_a_reopen():
-    from appGUI.GUIElements import FCEntry2
-    from appHandlers.appUnits import refresh_unit_views
 
     editor = snapping_editor([], grid_snap=True, global_gridx=1.0, global_gridy=1.0)
     editor.app.headless = False
@@ -2182,18 +2179,6 @@ def last_message(editor):
     return editor.app.inform.emit.call_args.args[0]
 
 
-@pytest.mark.parametrize('make', [circle_polygon])
-def test_resize_keeps_center_type_and_vertex_count(make):
-    original = make()
-    result = geo.resized_circle(original, 10.0)
-    assert type(result) is type(original)
-    assert len(result.exterior.coords if isinstance(result, Polygon) else result.coords) == \
-        len(original.exterior.coords if isinstance(original, Polygon) else original.coords)
-    (cx, cy), radius = geo.circle_of(result)
-    assert (cx, cy) == pytest.approx((3.0, 4.0))
-    assert radius == pytest.approx(5.0)
-
-
 def test_mixed_selection_skips_non_circles_and_keeps_selection():
     editor, shapes = circle_editor([circle_polygon(), box(0, 0, 1, 1), circle_outline((9, 9), 1.0)])
     geo.AppGeoEditor.apply_resize_circles(editor, 6.0)
@@ -2209,6 +2194,16 @@ def test_mixed_selection_skips_non_circles_and_keeps_selection():
 
 
 def test_resize_is_one_undo_step():
+    # the resize keeps the center, the type and the vertex count
+    original = circle_polygon()
+    result = geo.resized_circle(original, 10.0)
+    assert type(result) is type(original)
+    assert len(result.exterior.coords if isinstance(result, Polygon) else result.coords) == \
+        len(original.exterior.coords if isinstance(original, Polygon) else original.coords)
+    (cx, cy), radius = geo.circle_of(result)
+    assert (cx, cy) == pytest.approx((3.0, 4.0))
+    assert radius == pytest.approx(5.0)
+
     editor, shapes = circle_editor([circle_polygon(), circle_polygon((10, 10), 1.0)])
     before = [s.geo.wkt for s in shapes]
     geo.AppGeoEditor.apply_resize_circles(editor, 8.0)
@@ -2471,8 +2466,7 @@ def test_one_drag_is_one_undo_step():
     assert editor.undo()
     assert editor.selected == [original]
 
-
-def test_invalid_drag_does_not_change_the_shape():
+    # an invalid drag does not change the shape
     editor, original = drag_editor(box(0, 0, 4, 4))
     grips = editor.vertex_grips
     assert grips.press((0, 0), (4, 0), QtCore.Qt.KeyboardModifier.NoModifier)

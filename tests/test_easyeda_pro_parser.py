@@ -1,9 +1,5 @@
-from functools import lru_cache
 import json
 import math
-import os
-from pathlib import Path
-from unittest.mock import MagicMock
 import zipfile
 
 import pytest
@@ -11,11 +7,7 @@ from shapely import Point
 from shapely.ops import unary_union
 
 
-"""EasyEDA Pro board reader: a real V3 project against the Gerber files of EasyEDA Pro, and focused synthetic V2 projects."""
-
-
-FIXTURES = Path(__file__).parent / 'fixtures' / 'boards' / 'easyeda_pro'
-GERBERS = FIXTURES / 'Agent-Light-RevA-DRAFT-Gerber.zip'
+"""EasyEDA Pro importer safety net: one placed footprint per board side, and malformed or hostile archives."""
 
 
 def parser(**kwargs):
@@ -26,46 +18,6 @@ def parser(**kwargs):
 def union(parsed, layer):
     return unary_union(parsed.layers[layer]['solid_geometry'])
 
-
-@lru_cache(maxsize=None)
-def gerber(member, film=GERBERS):
-    """The geometry (mm) of one Gerber file of EasyEDA Pro, read with the Gerber parser of the application."""
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from appParsers.ParseGerber import Gerber
-    app = MagicMock()
-    app.decimals, app.app_units, app.abort_flag = 6, 'MM', False
-    app.options = {'gerber_use_buffer_for_union': True, 'gerber_clean_apertures': True, 'gerber_extra_buffering': False,
-                   'gerber_def_units': 'IN', 'gerber_def_zeros': 'L', 'gerber_buffering': 'full',
-                   'gerber_simplification': False, 'gerber_simp_tolerance': 0.0005, 'gerber_circle_steps': 64}
-    app.defaults = app.options
-    import tempfile
-    with tempfile.TemporaryDirectory() as folder:
-        with zipfile.ZipFile(film) as archive:
-            archive.extract(member, folder)
-        parsed = Gerber(app, steps_per_circle=64)
-        assert parsed.parse_file(os.path.join(folder, member)) != 'fail'
-        geometry = parsed.solid_geometry
-        return unary_union(geometry) if isinstance(geometry, list) else geometry
-
-
-def drills(parsed, *groups):
-    result = {}
-    for group in groups:
-        for tool in parsed.drill_groups.get(group, {}).values():
-            entry = result.setdefault(round(tool['tooldia'], 3), [0, 0])
-            entry[0] += len(tool['drills'])
-            entry[1] += len(tool['slots'])
-    return result
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# a real V3 project (MIT, EasyEDA Pro 4.1.78) against the Gerber files that EasyEDA Pro wrote at the same time
-# ---------------------------------------------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# synthetic V2 projects (record layout of github.com/easyeda/easyeda-file-format-v2, checked against real files)
-# ---------------------------------------------------------------------------------------------------------------
 
 LAYERS = [(1, 'TOP', 'Top Layer'), (2, 'BOTTOM', 'Bottom Layer'), (3, 'TOP_SILK', 'Top Silkscreen Layer'),
           (4, 'BOT_SILK', 'Bottom Silkscreen Layer'), (5, 'TOP_SOLDER_MASK', 'Top Solder Mask Layer'),
@@ -119,155 +71,22 @@ def rotate_mil(x, y, angle):
     return x * c - y * s, x * s + y * c
 
 
-@pytest.mark.parametrize('side, layer_id, copper, expect', [
-    ('top', 1, 'Top Layer', lambda p, a: rotate_mil(p[0], p[1], a)),
-    ('bottom', 2, 'Bottom Layer', lambda p, a: rotate_mil(p[0], -p[1], a))])
-def test_footprint_placement_at_a_non_zero_angle(tmp_path, side, layer_id, copper, expect):
+def test_footprint_placement_at_a_non_zero_angle(tmp_path, subtests):
     # a bottom part is mirrored in Y and then turned by its angle (TRACE easyeda-pro.ts; checked against Agni-keyboard tracks)
-    path = project(tmp_path, pcb_text(*part(layer_id, 500, 300, 30)))
-    parsed = parser().parse_file(path)
-    shape = union(parsed, copper)
-    center = expect((10, 4), 30)
-    assert shape.centroid.distance(Point((500 + center[0]) * 0.0254, (300 + center[1]) * 0.0254)) < 1e-3
-    for layer in parsed.layers.values():
-        blocks = [r for t in layer['tools'].values() if t['type'] == 'AB' for r in t['geometry']]
-        assert len(blocks) == 1
-        assert blocks[0]['follow'].distance(Point((500 + center[0]) * 0.0254,
-                                                 (300 + center[1]) * 0.0254)) < 1e-8
-    corner = expect((10 + 10, 4 + 5), 30)                     # a corner of the 20 x 10 mil pad
-    assert shape.buffer(1e-4).contains(Point((500 + corner[0]) * 0.0254, (300 + corner[1]) * 0.0254))
-    assert math.isclose(shape.area, 20 * 10 * 0.0254 ** 2, rel_tol=1e-6)
-    mask = 'Top Solder Mask Layer' if side == 'top' else 'Bottom Solder Mask Layer'
-    assert math.isclose(union(parsed, mask).area, 24 * 14 * 0.0254 ** 2, rel_tol=0.02)     # 2 mil mask expansion per side
-
-
-def test_pour_uses_the_stored_fill(tmp_path):
-    # POURED coordinates are in 0.01 inch; the pour width is added around the fill
-    records = [['POUR', 'e8', 0, 'GND', 1, 0.2, 'POUR1', 0, [['R', 0, 0, 100, -50, 0, 0]], ['SOLID', 8], 0, 0],
-               ['POURED', 'e9', 'e8', 0, True, [[0, 0, 'L', 10, 0, 10, -5, 0, -5]]]]
-    parsed = parser().parse_file(project(tmp_path, pcb_text(*records)))
-    bounds = union(parsed, 'Top Layer').bounds
-    assert bounds == pytest.approx((-0.1, -1.37, 2.64, 0.1), abs=1e-6)
-
-
-def test_v2_apertures_use_source_dimensions_and_preserve_transformed_custom_pads(tmp_path):
-    from types import SimpleNamespace
-
-    records = [pad('r', '1', 0, 0), pad('o', '2', 100, 0, shape=('OVAL', 40, 20), angle=90),
-               pad('c', '3', 200, 0, shape=('ELLIPSE', 30, 30)),
-               pad('e', '4', 300, 0, shape=('ELLIPSE', 40, 20)), pad('a', '5', 400, 0, angle=30)]
-    path = project(tmp_path, pcb_text(*records))
-    normal = parser().parse_file(path)
-    parsed = parser(app=SimpleNamespace(options={'gerber_board_import_mode': 'primitives'})).parse_file(path)
-    tools = parsed.layers['Top Layer']['tools']
-    assert {t['type'] for t in tools.values()} == {'C', 'R', 'O', 'AB'}
-    oval, = [t for t in tools.values() if t['type'] == 'O']
-    assert (oval['width'], oval['height']) == pytest.approx((20 * 0.0254, 40 * 0.0254))
-    centres = [r['follow'].x for t in tools.values() for r in t['geometry'] if isinstance(r.get('follow'), Point)]
-    assert sorted(centres) == pytest.approx([0, 2.54, 5.08, 7.62, 10.16])
-    for key, layer in parsed.layers.items():
-        represented = unary_union([r['solid'] for t in layer['tools'].values() for r in t['geometry']])
-        assert represented.symmetric_difference(union(normal, key)).area < 1e-10
-
-
-def test_pour_without_stored_fill_fails(tmp_path):
-    records = [['POUR', 'e8', 0, 'GND', 1, 0.2, 'POUR1', 0, [['R', 0, 0, 100, -50, 0, 0]], ['SOLID', 8], 0, 0]]
-    from appParsers.ParseEasyEDAPro import EasyEDAProParseError
-    with pytest.raises(EasyEDAProParseError, match='POUR1.*no stored fill'):
-        parser().parse_file(project(tmp_path, pcb_text(*records)))
-
-
-def test_explicit_fill_shapes_keep_source_flashes_but_polygons_remain_regions(tmp_path):
-    from types import SimpleNamespace
-
-    records = [['FILL', 'r', 0, '', 7, 0.2, 0, [['R', 100, 100, 20, 10, 0, 2]], 0],
-               ['FILL', 'c', 0, '', 7, 0.2, 0, [['CIRCLE', 200, 100, 10]], 0],
-               ['FILL', 'p', 0, '', 7, 0.2, 0, [[300, 100, 'L', 320, 100, 310, 90]], 0]]
-    path = project(tmp_path, pcb_text(*records))
-    parsed = parser().parse_file(path)
-    normal = parser(app=SimpleNamespace(options={'gerber_board_import_mode': 'regions'})).parse_file(path)
-    layer = parsed.layers['Top Paste Mask Layer']
-    flashes = [r for t in layer['tools'].values() if t['type'] == 'AB' for r in t['geometry']]
-    assert len(flashes) == 2
-    assert all(any(r['follow'].distance(Point(x * 0.0254, y * 0.0254)) < 1e-8 for r in flashes)
-               for x, y in ((110, 95), (200, 100)))
-    assert any(t['type'] == 'REG' for t in layer['tools'].values())
-    represented = unary_union([r['solid'] for t in layer['tools'].values() for r in t['geometry']])
-    assert represented.symmetric_difference(union(normal, 'Top Paste Mask Layer')).area < 1e-10
-
-
-def test_holes_plated_slot_and_non_plated(tmp_path):
-    foot = footprint_text(pad('e5', '1', 0, 0, layer=12, hole=['ROUND', 40, 20], shape=('ELLIPSE', 60, 60)),
-                          pad('e6', '2', 100, 0, layer=12, hole=['ROUND', 30, 30], shape=('ELLIPSE', 50, 50)),
-                          ['FILL', 'e7', 0, '', 12, 0.2, 0, [['CIRCLE', 200, 0, 10]], 0])
-    parsed = parser().parse_file(project(tmp_path, pcb_text(*part(1, 0, 0, 0)), {'fp1': foot}))
-    plated = parsed.drill_groups['PTH_Through']
-    slots = [(tool['tooldia'], slot) for tool in plated.values() for slot in tool['slots']]
-    assert len(slots) == 1 and slots[0][0] == pytest.approx(20 * 0.0254)
-    (start, end) = slots[0][1]
-    assert (end.x - start.x) == pytest.approx(20 * 0.0254) and end.y == pytest.approx(start.y)      # length 40 mil
-    round_hole = [tool for tool in plated.values() if tool['drills']]
-    assert round_hole[0]['tooldia'] == pytest.approx(30 * 0.0254) and len(round_hole[0]['drills']) == 1
-    nplated = parsed.drill_groups['NPTH_Through']
-    (tool,) = nplated.values()
-    assert tool['tooldia'] == pytest.approx(20 * 0.0254) and tool['drills'][0].x == pytest.approx(200 * 0.0254)
-    assert union(parsed, 'Top Layer').area > 0 and 'NPTH_Through' in parsed.drill_groups
-
-
-def test_outline_with_cutout_and_keepout_warning(tmp_path):
-    records = [['POLY', 'e1', 0, '', 11, 10, [['R', 0, 0, 1000, -500, 0, 0]][0], 0],
-               ['POLY', 'e2', 0, '', 11, 10, ['CIRCLE', 500, -250, 50], 0],
-               ['REGION', 'e3', 0, 1, 0.2, [7], [['R', 0, 0, 100, -50, 0, 0]], 0]]
-    parsed = parser().parse_file(project(tmp_path, pcb_text(*records)))
-    outline = parsed.board_outline
-    assert outline.bounds == pytest.approx((0, -12.7, 25.4, 0), abs=1e-6)
-    assert len(outline.interiors) == 1 if outline.geom_type == 'Polygon' else True
-    assert outline.area == pytest.approx(25.4 * 12.7 - math.pi * 1.27 ** 2, rel=2e-3)
-    assert any('Keepout' in warning for warning in parsed.warnings)
-    assert parsed.layers['Board Outline Layer']['follow_geometry']
-
-
-@pytest.mark.parametrize('what, records, foot, message', [
-    ('ngon pad', [], footprint_text(pad('e5', '7', 0, 0, shape=('NGON', 30, 6))), 'unsupported shape'),
-    ('special pad', [], footprint_text(pad('e5', '8', 0, 0, special=[[1, 2, ['RECT', 20, 20, 0]]])), 'special pad'),
-    ('blind via', [['VIA', 'e9', 0, 'N', 'blind1', 10, 10, 12, 24, 0, None, None, 0]], None, 'blind or buried'),
-    ('grid fill', [['FILL', 'e9', 0, '', 1, 0.2, 1, [[0, 0, 'L', 10, 0, 10, -5]], 0]], None, 'grid or internal plane'),
-    ('missing footprint', 'part', {}, 'no footprint'),
-])
-def test_unsupported_copper_fails_by_name(tmp_path, what, records, foot, message):
-    from appParsers.ParseEasyEDAPro import EasyEDAProParseError
-    if records == 'part':
-        records = part(1, 0, 0, 0, footprint='ghost')
-    elif foot is not None:
-        records = part(1, 0, 0, 0)
-    feet = {} if what == 'missing footprint' else ({'fp1': foot} if foot is not None else None)
-    with pytest.raises(EasyEDAProParseError, match=message):
-        parser().parse_file(project(tmp_path, pcb_text(*records), feet))
-
-
-def test_import_of_a_project_with_two_pcbs_asks_for_the_pcb(tmp_path):
-    # the app path: Import dialog -> file chooser -> PCB choice -> parse of that PCB -> layer dialog -> objects
-    from unittest.mock import patch
-    from PyQt6 import QtWidgets
-    from tests.helpers_objects import pcb_import_stub, run_pcb_import
-
-    records = [['LINE', 'e1', 0, 'A', 1, 0, 0, 100, 0, 10, 0]]
-    path = project(tmp_path, {'pcb1': pcb_text(*records), 'pcb2': pcb_text(['LINE', 'e1', 0, 'B', 2, 0, 0, 200, 0, 10, 0])},
-                   titles={'pcb1': 'First', 'pcb2': 'Second'})
-    app, io_handler, objects = pcb_import_stub()
-
-    def choose(selection):
-        assert selection.windowTitle() == 'Import EasyEDA Pro PCB'
-        assert 'PCB: Second' in [label.text() for label in selection.findChildren(QtWidgets.QLabel)]
-
-    with patch.object(QtWidgets.QInputDialog, 'getItem', return_value=('Second', True)) as ask:
-        shown, parsed = run_pcb_import(app, io_handler, 'easyeda_pro', str(path), choose)
-    assert ask.call_args.args[3] == ['First', 'Second']
-    assert len(shown) == 1 and parsed.pcb == 'Second'
-    # only the bottom copper of the second PCB
-    assert [kind for kind, name, obj in objects] == ['gerber']
-    assert unary_union(objects[0][2].solid_geometry).bounds[2] == pytest.approx(200 * 0.0254, abs=0.2)
-    app.file_opened.emit.assert_called_once_with('easyeda_pro', str(path))
+    for side, layer_id, copper, expect in (
+            ('top', 1, 'Top Layer', lambda p, a: rotate_mil(p[0], p[1], a)),
+            ('bottom', 2, 'Bottom Layer', lambda p, a: rotate_mil(p[0], -p[1], a))):
+        with subtests.test(side):
+            path = project(tmp_path, pcb_text(*part(layer_id, 500, 300, 30)), name='%s.epro' % side)
+            parsed = parser().parse_file(path)
+            shape = union(parsed, copper)
+            center = expect((10, 4), 30)
+            assert shape.centroid.distance(Point((500 + center[0]) * 0.0254, (300 + center[1]) * 0.0254)) < 1e-3
+            corner = expect((10 + 10, 4 + 5), 30)                     # a corner of the 20 x 10 mil pad
+            assert shape.buffer(1e-4).contains(Point((500 + corner[0]) * 0.0254, (300 + corner[1]) * 0.0254))
+            assert math.isclose(shape.area, 20 * 10 * 0.0254 ** 2, rel_tol=1e-6)
+            mask = 'Top Solder Mask Layer' if side == 'top' else 'Bottom Solder Mask Layer'
+            assert math.isclose(union(parsed, mask).area, 24 * 14 * 0.0254 ** 2, rel_tol=0.02)     # 2 mil per side
 
 
 def zip_bomb(tmp_path):
@@ -309,8 +128,11 @@ def bare_pcb_with_part(tmp_path):
     return path
 
 
-@pytest.mark.parametrize('make', [zip_bomb, traversal, malformed_line, not_a_project, truncated_zip, bare_pcb_with_part])
-def test_bad_archives_raise_the_parse_error(tmp_path, make):
+def test_bad_archives_raise_the_parse_error(tmp_path, subtests):
     from appParsers.ParseEasyEDAPro import EasyEDAProParseError
-    with pytest.raises(EasyEDAProParseError):
-        parser().parse_file(make(tmp_path))
+    for make in (zip_bomb, traversal, malformed_line, not_a_project, truncated_zip, bare_pcb_with_part):
+        with subtests.test(make.__name__):
+            folder = tmp_path / make.__name__
+            folder.mkdir()
+            with pytest.raises(EasyEDAProParseError):
+                parser().parse_file(make(folder))

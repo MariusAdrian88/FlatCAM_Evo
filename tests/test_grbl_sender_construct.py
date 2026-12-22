@@ -176,7 +176,7 @@ class TestGrblSenderConstruct(unittest.TestCase):
 class TestSelectedExcellonAvoidance(unittest.TestCase):
 
     def make_tool(self):
-        from tests.test_levelling_audit import make_audit_tool
+        from tests.test_levelling_tool import make_audit_tool
 
         tool = make_audit_tool()
         selected = SimpleNamespace(kind='excellon', obj_options={'plot': False},
@@ -202,27 +202,27 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
         self.assertTrue(tool.check_point_over_excellon(Point(5, 5).buffer(0.1), True).is_empty)
         self.assertTrue(tool.check_point_over_excellon(Point(8, 8).buffer(0.1), False).is_empty)
 
-    def test_manual_points_use_selected_object(self):
-        tool = self.make_tool()
-        for xy, expected_count in (((5, 5), 0), ((8, 8), 1)):
-            tool.app.plotcanvas.translate_coords.return_value = xy
-            tool.app.geo_editor.snap.return_value = xy
-            tool.on_mouse_click_release(SimpleNamespace(pos=xy, button=1))
-            self.assertEqual(len(tool.al_voronoi_geo_storage), expected_count)
-
-    def test_grid_points_use_selected_object(self):
-        tool = self.make_tool()
-        tool.ui.avoid_exc_holes_size_entry.get_value.return_value = 0.5
-        tool.ui.al_columns_entry.get_value.return_value = 11
-        tool.ui.al_rows_entry.get_value.return_value = 11
-        tool.ui.al_method_radio.get_value.return_value = 'b'
-        tool.app.dec_format.side_effect = lambda value, decimals: round(value, decimals)
-        tool.generate_bilinear_geometry = MagicMock()
-        tool.probing_gcode = MagicMock(return_value='')
-        tool.on_add_grid_points()
-        points = [(v['point'].x, v['point'].y) for v in tool.al_voronoi_geo_storage.values()]
-        self.assertNotIn((5, 5), points)
-        self.assertIn((8, 8), points)
+    def test_manual_and_grid_points_use_selected_object(self):
+        with self.subTest('manual points'):
+            tool = self.make_tool()
+            for xy, expected_count in (((5, 5), 0), ((8, 8), 1)):
+                tool.app.plotcanvas.translate_coords.return_value = xy
+                tool.app.geo_editor.snap.return_value = xy
+                tool.on_mouse_click_release(SimpleNamespace(pos=xy, button=1))
+                self.assertEqual(len(tool.al_voronoi_geo_storage), expected_count)
+        with self.subTest('grid points'):
+            tool = self.make_tool()
+            tool.ui.avoid_exc_holes_size_entry.get_value.return_value = 0.5
+            tool.ui.al_columns_entry.get_value.return_value = 11
+            tool.ui.al_rows_entry.get_value.return_value = 11
+            tool.ui.al_method_radio.get_value.return_value = 'b'
+            tool.app.dec_format.side_effect = lambda value, decimals: round(value, decimals)
+            tool.generate_bilinear_geometry = MagicMock()
+            tool.probing_gcode = MagicMock(return_value='')
+            tool.on_add_grid_points()
+            points = [(v['point'].x, v['point'].y) for v in tool.al_voronoi_geo_storage.values()]
+            self.assertNotIn((5, 5), points)
+            self.assertIn((8, 8), points)
 
     def test_missing_or_wrong_object_blocks_generation_and_manual_clicks(self):
         for name in ('', 'deleted', 'job'):
@@ -256,22 +256,22 @@ class TestBaudratePersists(unittest.TestCase):
             tool._populate_tool_ui()
         return tool
 
-    def test_custom_rate_is_added_and_selected(self):
-        app = make_app()
-        app.options["tools_grbl_baudrate"] = '256000'
-        tool = self.populate(app)
-        combo = tool.ui.baudrates_list_combo
-        self.assertEqual(combo.currentText(), '256000')
-        self.assertEqual([combo.itemText(i) for i in range(combo.count())].count('256000'), 1)
-
-    def test_selection_and_an_added_rate_are_saved(self):
-        app = make_app()
-        tool = self.populate(app)
-        tool.ui.baudrates_list_combo.setCurrentText('9600')
-        self.assertEqual(app.options["tools_grbl_baudrate"], '9600')
-        # 250000 is not in the default list, so the menu action adds it
-        tool.on_grbl_add_baudrate(250000)
-        self.assertEqual(app.options["tools_grbl_baudrate"], '250000')
+    def test_baudrate_is_added_selected_and_saved(self):
+        with self.subTest('a custom rate is added and selected'):
+            app = make_app()
+            app.options["tools_grbl_baudrate"] = '256000'
+            tool = self.populate(app)
+            combo = tool.ui.baudrates_list_combo
+            self.assertEqual(combo.currentText(), '256000')
+            self.assertEqual([combo.itemText(i) for i in range(combo.count())].count('256000'), 1)
+        with self.subTest('the selection and an added rate are saved'):
+            app = make_app()
+            tool = self.populate(app)
+            tool.ui.baudrates_list_combo.setCurrentText('9600')
+            self.assertEqual(app.options["tools_grbl_baudrate"], '9600')
+            # 250000 is not in the default list, so the menu action adds it
+            tool.on_grbl_add_baudrate(250000)
+            self.assertEqual(app.options["tools_grbl_baudrate"], '250000')
 
 
 if __name__ == '__main__':

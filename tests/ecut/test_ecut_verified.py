@@ -78,6 +78,11 @@ def test_completion_requires_target_and_idle_instead_of_any_frame():
     api._usb.poll = lambda: decode_rx_report(report())
     with pytest.raises(EcutError, match='timeout'):
         api._wait_for_motion(timeout=0.01)
+    busy = EcutAPI()
+    busy._usb = Board()
+    busy._usb.poll = lambda: decode_rx_report(report(status=0x81))
+    with pytest.raises(EcutError, match='timeout'):
+        busy._wait_for_motion(timeout=0.01)
 
 
 def test_uninitialized_motion_is_refused_without_writes():
@@ -149,24 +154,6 @@ def test_failed_stop_latches_error_and_prevents_more_motion():
     assert api.state == State.ERROR
     with pytest.raises(EcutError):
         api.jog_step(0, 0.01)
-
-
-def test_busy_target_is_not_completed():
-    api = EcutAPI()
-    api._usb = Board()
-    api._usb.poll = lambda: decode_rx_report(report(status=0x81))
-    with pytest.raises(EcutError, match='timeout'):
-        api._wait_for_motion(timeout=0.01)
-
-
-def test_poll_does_not_wait_for_a_future_status_report():
-    usb = EcutUsb()
-    class Device:
-        def read(self, size, timeout):
-            assert timeout == 0
-            return []
-    usb._dev = Device()
-    assert usb.poll() is None
 
 
 def test_switch_enables_sensor_cycles():

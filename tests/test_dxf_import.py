@@ -28,37 +28,38 @@ def new_doc():
 
 class DxfImportTest(unittest.TestCase):
 
-    def test_point_line(self):
-        doc, msp = new_doc()
-        msp.add_point((3, 4))
-        msp.add_line((0, 0), (10, 0))
-        msp.add_line((1, 1), (1, 1))  # zero length: skipped
-        shapes = dxf_to_shapes(doc)
-        self.assertEqual(sorted(s.geom_type for s in shapes), ['LineString', 'Polygon'])
-        poly = [s for s in shapes if s.geom_type == 'Polygon'][0]
-        self.assertAlmostEqual(poly.centroid.x, 3, places=3)
-        self.assertAlmostEqual(poly.area, math.pi * 0.01 ** 2, places=4)
+    def test_point_line_circle_and_lwpolyline(self):
+        with self.subTest('point and line'):
+            doc, msp = new_doc()
+            msp.add_point((3, 4))
+            msp.add_line((0, 0), (10, 0))
+            msp.add_line((1, 1), (1, 1))  # zero length: skipped
+            shapes = dxf_to_shapes(doc)
+            self.assertEqual(sorted(s.geom_type for s in shapes), ['LineString', 'Polygon'])
+            poly = [s for s in shapes if s.geom_type == 'Polygon'][0]
+            self.assertAlmostEqual(poly.centroid.x, 3, places=3)
+            self.assertAlmostEqual(poly.area, math.pi * 0.01 ** 2, places=4)
 
-    def test_circle(self):
-        doc, msp = new_doc()
-        msp.add_circle((1, 2), 5)
-        (poly,) = dxf_to_shapes(doc)
-        self.assertEqual(poly.geom_type, 'Polygon')
-        self.assertAlmostEqual(poly.area, 78.54, delta=0.3)
-        self.assertGreaterEqual(len(poly.exterior.coords) - 1, 100)
-        self.assertAlmostEqual(poly.centroid.x, 1, places=3)
+        with self.subTest('circle'):
+            doc, msp = new_doc()
+            msp.add_circle((1, 2), 5)
+            (poly,) = dxf_to_shapes(doc)
+            self.assertEqual(poly.geom_type, 'Polygon')
+            self.assertAlmostEqual(poly.area, 78.54, delta=0.3)
+            self.assertGreaterEqual(len(poly.exterior.coords) - 1, 100)
+            self.assertAlmostEqual(poly.centroid.x, 1, places=3)
 
-    def test_lwpolyline_bulge_and_closed(self):
-        doc, msp = new_doc()
-        # half circle of diameter 10 (bulge 1): length = pi * 5
-        msp.add_lwpolyline([(0, 0, 0, 0, 1), (10, 0)])
-        msp.add_lwpolyline([(0, 0), (4, 0), (4, 3)], close=True)
-        half, tri = dxf_to_shapes(doc)
-        self.assertEqual(half.geom_type, 'LineString')
-        self.assertAlmostEqual(half.length, math.pi * 5, delta=0.03)
-        self.assertEqual(tri.geom_type, 'LineString')
-        self.assertTrue(tri.is_ring)
-        self.assertAlmostEqual(tri.length, 12, places=6)
+        with self.subTest('lwpolyline bulge and closed'):
+            doc, msp = new_doc()
+            # half circle of diameter 10 (bulge 1): length = pi * 5
+            msp.add_lwpolyline([(0, 0, 0, 0, 1), (10, 0)])
+            msp.add_lwpolyline([(0, 0), (4, 0), (4, 3)], close=True)
+            half, tri = dxf_to_shapes(doc)
+            self.assertEqual(half.geom_type, 'LineString')
+            self.assertAlmostEqual(half.length, math.pi * 5, delta=0.03)
+            self.assertEqual(tri.geom_type, 'LineString')
+            self.assertTrue(tri.is_ring)
+            self.assertAlmostEqual(tri.length, 12, places=6)
 
     def test_insert_transform(self):
         doc, msp = new_doc()

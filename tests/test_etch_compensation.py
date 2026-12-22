@@ -9,7 +9,7 @@ from shapely.ops import unary_union
 
 from appPlugins.ToolEtchCompensation import ToolEtchCompensation
 from test_tcl_commands import factory_app
-from test_tcl_audit_regressions import FCShell
+from test_tcl_small_commands import FCShell
 from appPlugins.ToolEtchCompensation.EtchCompensationGen import compensate_geometry, lateral_offset_um
 
 FIXED_16 = {'gerber_circle_steps_mode': 'fixed', 'gerber_circle_steps': 16}

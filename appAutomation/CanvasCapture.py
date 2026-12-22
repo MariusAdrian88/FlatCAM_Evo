@@ -6,6 +6,7 @@ from PyQt6 import QtCore, QtGui
 from vispy.util.event import EventEmitter
 
 from appEditors.appGerberEditor import is_clear_record
+from defaults import AppDefaults
 
 
 
@@ -25,6 +26,31 @@ def _parts(geometry):
             yield from _parts(item)
     elif geometry is not None and not geometry.is_empty:
         yield geometry
+
+
+def _kind(entry):
+    kind = entry.get('kind')
+    flag = kind[0] if isinstance(kind, (list, tuple, str)) and kind else None
+    return 'travel' if flag == 'T' else 'cut' if flag == 'C' else None
+
+
+def _color(app, key):
+    for source in (getattr(app, 'options', None), getattr(app, 'defaults', None), AppDefaults.factory_defaults):
+        try:
+            value = source.get(key)
+        except (AttributeError, TypeError):
+            continue
+        if isinstance(value, str) and len(value) in (7, 9) and value.startswith('#'):
+            try:
+                int(value[1:7], 16)
+                alpha = int(value[7:9], 16) if len(value) == 9 else 255
+            except ValueError:
+                continue
+            color = QtGui.QColor(value[:7])
+            if color.isValid():
+                color.setAlpha(alpha)
+                return color
+    return None
 
 
 class CanvasCapture:
@@ -279,25 +305,34 @@ class CanvasCapture:
         for name in names:
             if name == r.target and getattr(r, 'adapter', None):
                 geometry = [s.geo for tool in r.storage.apertures.values() for s in tool['geometry']]
+                layer = [(geo, None) for geo in _parts(geometry)]
             elif name == r.target:
                 # The editor already subtracts later clears from dark records.
                 # Clear outlines remain in the mapping but are not copper.
                 geometry = [geo for shape, geo in r.editor.shown_geometries().items()
                             if not is_clear_record(shape.geo)]
+                layer = [(geo, None) for geo in _parts(geometry)]
             elif name in objects and getattr(objects[name], 'kind', None) == 'cncjob':
                 job = objects[name]
-                paths = [entry['geom'] for tool in (getattr(job, 'tools', None) or {}).values()
-                         if isinstance(tool, dict) for entry in tool.get('gcode_parsed') or () if entry.get('geom')]
-                if not paths:
-                    paths = [entry['geom'] for entry in getattr(job, 'gcode_parsed', ()) or () if entry.get('geom')]
-                geometry = paths or getattr(job, 'solid_geometry', None)
+                parsed = [entry for tool in (getattr(job, 'tools', None) or {}).values()
+                          if isinstance(tool, dict) for entry in tool.get('gcode_parsed') or () if entry.get('geom')]
+                if not parsed:
+                    parsed = [entry for entry in getattr(job, 'gcode_parsed', ()) or () if entry.get('geom')]
+                layer = []
+                if parsed:
+                    colors = {'travel': _color(r.editor.app, 'cncjob_travel_line'),
+                              'cut': _color(r.editor.app, 'cncjob_plot_line')}
+                    layer = [(geo, colors.get(_kind(entry))) for entry in parsed
+                             for geo in _parts(entry['geom'])]
+                if not layer:
+                    layer = [(geo, None) for geo in _parts(getattr(job, 'solid_geometry', None))]
             elif name in objects and hasattr(objects[name], 'solid_geometry'):
-                geometry = objects[name].solid_geometry
+                layer = [(geo, None) for geo in _parts(objects[name].solid_geometry)]
             else:
                 return dict(status='error', code='independent_render_unavailable', layer=name)
-            layers[name] = list(_parts(geometry))
+            layers[name] = layer
         if bounds is None:
-            bounds = _extent(g.bounds for layer in layers.values() for g in layer)
+            bounds = _extent(g.bounds for layer in layers.values() for g, _ in layer)
         left, bottom, right, top = bounds
         w, h = resolution
         scale = max((right - left) / w, (top - bottom) / h)
@@ -324,9 +359,13 @@ class CanvasCapture:
                 painter.drawLine(QtCore.QLineF(left, 0, right, 0))
                 painter.drawLine(QtCore.QLineF(0, bottom, 0, top))
             for name, layer in layers.items():
-                color = QtGui.QColor('#116644' if name == r.target else '#885533')
-                painter.setPen(QtGui.QPen(color, 0))
-                for geo in layer:
+                default = QtGui.QColor('#116644' if name == r.target else '#885533')
+                color = None
+                for geo, selected in layer:
+                    selected = default if selected is None else selected
+                    if selected != color:
+                        color = selected
+                        painter.setPen(QtGui.QPen(color, 0))
                     self._paint(painter, geo, color)
             if overlay and self.changes:
                 x, y, x1, y1 = self.changes

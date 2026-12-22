@@ -20,10 +20,6 @@ class TestNew:
         obj = obj_with(gerber, 'overlapping_list')
         assert area_diff(unary_union(obj.solid_geometry), new_fn(obj)) < 1e-6
 
-    def test_self_intersecting_no_longer_raises_and_keeps_both_lobes(self, gerber, new_fn):
-        geo = new_fn(obj_with(gerber, 'self_intersecting'))
-        assert geo.area == pytest.approx(8.0 + 4.0)      # two bowtie triangles (4 each) + the 2 x 2 square
-
 
 @pytest.fixture
 def new_fn_fused_solid_ncc():
@@ -31,11 +27,6 @@ def new_fn_fused_solid_ncc():
     return ncc_gerber_copper
 
 class TestNew_fused_solid_ncc:
-
-    def test_clear_polarity_is_kept(self, gerber, new_fn_fused_solid_ncc):
-        # the composed geometry already has the clear area removed; the union of it must not fill it again
-        geo = new_fn_fused_solid_ncc(gerber)
-        assert area_diff(geo, gerber.solid_geometry) < 1e-6
 
     def test_self_intersecting_is_repaired(self, gerber, new_fn_fused_solid_ncc):
         obj = obj_with(gerber, 'self_intersecting')

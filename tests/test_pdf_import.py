@@ -90,20 +90,20 @@ def _make_tool(units='MM'):
     return tool, rendered
 
 
-def test_parser_even_odd_and_nonzero_winding():
-    for operator, area in (('f*', 300.0), ('f', 400.0)):
-        data = _parse('0 0 20 20 re 5 5 10 10 re ' + operator)
-        assert _all_solids(data).area * 72 ** 2 == pytest.approx(area, abs=1e-6)
+def test_parser_winding_and_nested_transforms(subtests):
+    with subtests.test('even-odd and nonzero winding'):
+        for operator, area in (('f*', 300.0), ('f', 400.0)):
+            data = _parse('0 0 20 20 re 5 5 10 10 re ' + operator)
+            assert _all_solids(data).area * 72 ** 2 == pytest.approx(area, abs=1e-6)
 
-
-def test_parser_nested_q_q_transforms():
-    stream = ('q 2 0 0 1 0 0 cm '
-              'q 1 0 0 1 10 0 cm 0 0 5 5 re f Q '
-              '0 0 5 5 re f Q')
-    solid = _all_solids(_parse(stream))
-    assert tuple(value * 72 for value in solid.bounds) == \
-        pytest.approx((0.0, 0.0, 30.0, 5.0), abs=1e-6)
-    assert solid.area * 72 ** 2 == pytest.approx(100.0, abs=1e-6)
+    with subtests.test('nested q/Q transforms'):
+        stream = ('q 2 0 0 1 0 0 cm '
+                  'q 1 0 0 1 10 0 cm 0 0 5 5 re f Q '
+                  '0 0 5 5 re f Q')
+        solid = _all_solids(_parse(stream))
+        assert tuple(value * 72 for value in solid.bounds) == \
+            pytest.approx((0.0, 0.0, 30.0, 5.0), abs=1e-6)
+        assert solid.area * 72 ** 2 == pytest.approx(100.0, abs=1e-6)
 
 
 def test_alternating_colors_make_one_layer_per_color():
@@ -515,30 +515,30 @@ def test_circle_to_drill_respects_clips_and_keeps_intersecting_holes(tmp_path):
     assert sorted(point.x for point in tool['drills']) == pytest.approx([40 * 25.4 / 72, 48 * 25.4 / 72])
 
 
-def test_each_page_gets_its_suffix_and_a_blank_page_gives_nothing(tmp_path):
-    named = _open_pdf(_reportlab_pdf(tmp_path / 'three.pdf', ['rect', 'blank', 'circle']))
-    assert any('_p1' in name for name in named)
-    assert any('_p3' in name for name in named)
-    assert not any('_p2' in name for name in named)
-    page3 = [obj for name, obj in named.items() if '_p3' in name and hasattr(obj, 'solid_geometry')]
-    assert len(page3) == 1
-    drills = named['three.pdf_0_p3'].tools
-    assert next(iter(drills.values()))['tooldia'] == pytest.approx(40 * 25.4 / 72, abs=0.001)
-    # the circle of page 3 (80..120 pt on both axes) in mm
-    assert unary_union(page3[0].solid_geometry).bounds == pytest.approx(
-        (80 * 25.4 / 72, 80 * 25.4 / 72, 120 * 25.4 / 72, 120 * 25.4 / 72), abs=0.05)
+def test_page_suffixes_blank_page_and_failing_page(subtests,tmp_path):
+    with subtests.test('each page gets its suffix and a blank page gives nothing'):
+        named = _open_pdf(_reportlab_pdf(tmp_path / 'three.pdf', ['rect', 'blank', 'circle']))
+        assert any('_p1' in name for name in named)
+        assert any('_p3' in name for name in named)
+        assert not any('_p2' in name for name in named)
+        page3 = [obj for name, obj in named.items() if '_p3' in name and hasattr(obj, 'solid_geometry')]
+        assert len(page3) == 1
+        drills = named['three.pdf_0_p3'].tools
+        assert next(iter(drills.values()))['tooldia'] == pytest.approx(40 * 25.4 / 72, abs=0.001)
+        # the circle of page 3 (80..120 pt on both axes) in mm
+        assert unary_union(page3[0].solid_geometry).bounds == pytest.approx(
+            (80 * 25.4 / 72, 80 * 25.4 / 72, 120 * 25.4 / 72, 120 * 25.4 / 72), abs=0.05)
 
+    with subtests.test('a failing page does not stop the other pages'):
+        class FailingFirstPage(PurePythonPdfParser):
+            def extract_page_streams(self, filename):
+                pages = super().extract_page_streams(filename)
+                pages[0] = PdfParserError('boom')
+                return pages
 
-def test_failing_page_does_not_stop_the_other_pages(tmp_path):
-    class FailingFirstPage(PurePythonPdfParser):
-        def extract_page_streams(self, filename):
-            pages = super().extract_page_streams(filename)
-            pages[0] = PdfParserError('boom')
-            return pages
-
-    named = _open_pdf(_reportlab_pdf(tmp_path / 'three.pdf', ['rect', 'blank', 'circle']), FailingFirstPage())
-    assert any('_p3' in name for name in named)
-    assert not any('_p1' in name for name in named)
+        named = _open_pdf(_reportlab_pdf(tmp_path / 'three.pdf', ['rect', 'blank', 'circle']), FailingFirstPage())
+        assert any('_p3' in name for name in named)
+        assert not any('_p1' in name for name in named)
 
 
 def _mm(*values_pt):

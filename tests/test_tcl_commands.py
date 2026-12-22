@@ -21,7 +21,7 @@ from tclCommands.TclCommandMirror import TclCommandMirror
 from tclCommands.TclCommandOffset import TclCommandOffset
 from tclCommands.TclCommandPanelize import TclCommandPanelize
 from tclCommands.TclCommandSplitGeometry import TclCommandSplitGeometry
-from test_tcl_audit_regressions import FCShell, object_app
+from test_tcl_small_commands import FCShell, object_app
 from shapely.geometry import Point, MultiLineString, MultiPolygon
 from appParsers.ParseExcellon import Excellon
 from preprocessors.GRBL_laser import GRBL_laser
@@ -56,7 +56,7 @@ def factory_app(obj):
     return app
 
 def _check_registered_unit_command_rollback(command, index, key, invalid, reason):
-    from test_tcl_audit_regressions import make_app as make_shell_app
+    from test_tcl_small_commands import make_app as make_shell_app
     from tclCommands.TclCommandConvertUnits import TclCommandConvertUnits
     from tclCommands.TclCommandSetSys import TclCommandSetSys
 
@@ -434,24 +434,25 @@ def test_ncc_rejects_inconsistent_new_options():
     with pytest.raises(FCShell.TclErrorException):
         _ncc_run({'all': None, 'area': '0,0,1,1'}, source_kind='gerber', other=other)
 
-def test_ncc_crosshatch_method_and_angle_reach_the_tool_data():
-    kwargs = _ncc_run({'all': None, 'method': 'crosshatch', 'angle': 45.0})
-    # the resolver of the job writes them into the tool rows (test_ncc_rest_machining)
-    assert 'tools_storage' not in kwargs
-    assert kwargs['method'] == 4
-    assert kwargs['angle'] == 45.0
+def test_ncc_crosshatch_method_angle_validation_and_preference(subtests):
+    with subtests.test('method and angle reach the tool data'):
+        kwargs = _ncc_run({'all': None, 'method': 'crosshatch', 'angle': 45.0})
+        # the resolver of the job writes them into the tool rows (test_ncc_rest_machining)
+        assert 'tools_storage' not in kwargs
+        assert kwargs['method'] == 4
+        assert kwargs['angle'] == 45.0
 
-def test_ncc_crosshatch_rejects_invalid_angles():
-    for angle in (float('nan'), float('inf'), 'invalid'):
+    with subtests.test('invalid angles are rejected'):
+        for angle in (float('nan'), float('inf'), 'invalid'):
+            with pytest.raises(FCShell.TclErrorException):
+                _ncc_run({'all': None, 'method': 'crosshatch', 'angle': angle})
+
+    with subtests.test('the preference honors an explicit angle and validates it'):
+        options = {'tools_ncc_method': 4, 'tools_ncc_crosshatch_angle': 10.0}
+        kwargs = _ncc_run({'all': None, 'angle': -45.0}, options=options)
+        assert kwargs['angle'] == 135.0
         with pytest.raises(FCShell.TclErrorException):
-            _ncc_run({'all': None, 'method': 'crosshatch', 'angle': angle})
-
-def test_ncc_crosshatch_preference_honors_explicit_angle_and_validates_it():
-    options = {'tools_ncc_method': 4, 'tools_ncc_crosshatch_angle': 10.0}
-    kwargs = _ncc_run({'all': None, 'angle': -45.0}, options=options)
-    assert kwargs['angle'] == 135.0
-    with pytest.raises(FCShell.TclErrorException):
-        _ncc_run({'all': None, 'angle': float('nan')}, options=options)
+            _ncc_run({'all': None, 'angle': float('nan')}, options=options)
 
 def test_cutout_keeps_all_input_components():
     source = SimpleNamespace(kind='geometry', solid_geometry=[box(0, 0, 2, 2).exterior,
@@ -497,19 +498,20 @@ def test_paint_reports_bad_values_and_failures_to_the_script():
         with pytest.raises(FCShell.TclErrorException):
             command.execute(dict(extra, name='g'), [])
 
-def test_paint_crosshatch_method_and_angle_reach_the_tool_data():
-    command, app, gen = paint_command()
-    command.execute({'name': 'g', 'method': 'crosshatch', 'angle': 45.0}, [])
-    tool_data = gen.paint_poly_all.call_args.kwargs['tools_storage'][1]['data']
-    assert tool_data['tools_paint_method'] == 5
-    assert tool_data['tools_paint_crosshatch_angle'] == 45.0
+def test_paint_crosshatch_method_and_angle_reach_the_tool_data_and_invalid_angles_are_rejected(subtests):
+    with subtests.test('method and angle reach the tool data'):
+        command, app, gen = paint_command()
+        command.execute({'name': 'g', 'method': 'crosshatch', 'angle': 45.0}, [])
+        tool_data = gen.paint_poly_all.call_args.kwargs['tools_storage'][1]['data']
+        assert tool_data['tools_paint_method'] == 5
+        assert tool_data['tools_paint_crosshatch_angle'] == 45.0
 
-def test_paint_crosshatch_rejects_invalid_angles():
-    command, app, gen = paint_command()
-    for angle in (float('nan'), float('inf'), 'invalid'):
-        with pytest.raises(FCShell.TclErrorException):
-            command.execute({'name': 'g', 'method': 'crosshatch', 'angle': angle}, [])
-    gen.paint_poly_all.assert_not_called()
+    with subtests.test('invalid angles are rejected'):
+        command, app, gen = paint_command()
+        for angle in (float('nan'), float('inf'), 'invalid'):
+            with pytest.raises(FCShell.TclErrorException):
+                command.execute({'name': 'g', 'method': 'crosshatch', 'angle': angle}, [])
+        gen.paint_poly_all.assert_not_called()
 
 def geometry():
     app = make_app()
@@ -1080,25 +1082,29 @@ class TestTclOffsetMoveTo:
             _tcl_offset({'a': a}, '-to', '6,-9', '-x', '1')
         assert a.bounds() == before
 
-@pytest.mark.parametrize('cmd_cls, argv, moved', [
-    (TclCommandOffset, ('-x', '10', '-y', '5'), r'G0 X11(\.0*)? Y6'),
-    (TclCommandMirror, ('-axis', 'X', '-origin', 'origin'), r'G0 X-1(\.0*)? Y1'),
-    (TclCommandSkew, ('-x', '10', '-y', '0', '-origin', 'origin'), r'G0 X1\.17\d* Y1'),
-])
-def test_tcl_transform_of_a_gcode_job_moves_its_exported_text(cmd_cls, argv, moved, tmp_path):
+def test_tcl_transform_of_a_gcode_job_moves_its_exported_text(tmp_path, subtests):
     """A Tcl transform of an opened G-code job: source_file (the exported text) holds the moved coordinates."""
     import re
     from tests.test_cncjob_export_gcode import MILL_FILE, _open_gcode
 
-    app, job = _open_gcode(tmp_path, MILL_FILE)
-    assert 'G0 X1 Y1' in job.source_file
-    app.collection.get_by_name.side_effect = lambda n: {'job': job}.get(n)
-    cmd = cmd_cls(app)
-    args, unnamed = cmd.check_args(('job',) + argv)
-    cmd.execute(args, unnamed)
+    cases = [
+        (TclCommandOffset, ('-x', '10', '-y', '5'), r'G0 X11(\.0*)? Y6'),
+        (TclCommandMirror, ('-axis', 'X', '-origin', 'origin'), r'G0 X-1(\.0*)? Y1'),
+        (TclCommandSkew, ('-x', '10', '-y', '0', '-origin', 'origin'), r'G0 X1\.17\d* Y1'),
+    ]
+    for cmd_cls, argv, moved in cases:
+        with subtests.test(cmd_cls.__name__):
+            folder = tmp_path / cmd_cls.__name__
+            folder.mkdir()
+            app, job = _open_gcode(folder, MILL_FILE)
+            assert 'G0 X1 Y1' in job.source_file
+            app.collection.get_by_name.side_effect = lambda n: {'job': job}.get(n)
+            cmd = cmd_cls(app)
+            args, unnamed = cmd.check_args(('job',) + argv)
+            cmd.execute(args, unnamed)
 
-    assert re.search(moved, job.source_file), job.source_file
-    assert 'G0 X1 Y1' not in job.source_file
+            assert re.search(moved, job.source_file), job.source_file
+            assert 'G0 X1 Y1' not in job.source_file
 
 def run_export(command_class, app, source, *argv):
     from appHandlers.appIO import appIO
@@ -1463,672 +1469,3 @@ def test_tcl_import_board_reads_a_librepcb_project_and_lists_its_native_layers(t
     with pytest.raises(ValueError, match='boards/boards.lp'):
         cmd.execute(*cmd.check_args((str(missing),)))
     assert not made
-
-
-# ==============================================================================================================
-# System Shell tab inside the TCL Shell dock: lazy native terminal, Tcl page stays the default
-# ==============================================================================================================
-
-class _StubSystemTerminal(QtWidgets.QWidget):
-    """Stand-in for appPlugins.ToolShell.SystemTerminal.SystemTerminal (parent=None), start/is_running/shutdown."""
-
-    instances = []
-
-    def __init__(self, parent=None, app=None):
-        super().__init__(parent)
-        self.start_calls = 0
-        self.shutdown_calls = 0
-        self._running = False
-        type(self).instances.append(self)
-
-    def start(self):
-        self.start_calls += 1
-        self.pid = 1000 + self.start_calls      # a new process per start
-        self.start_width = self.width()         # the real terminal sizes the shell process from its width here
-        self._running = True
-
-    def is_running(self):
-        return self._running
-
-    def shutdown(self):
-        self.shutdown_calls += 1
-        self._running = False
-
-
-@pytest.fixture
-def shell_dock(monkeypatch):
-    import sys as _sys
-    import types as _types
-    from appGUI.DockTabs import DockTabs
-    from appGUI.GUIElements import FCDock
-    from appPlugins.ToolShell.SystemShellPage import SystemShellPage
-
-    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    qapp.processEvents()                                   # flush deferred deletions from earlier tests first
-    _StubSystemTerminal.instances.clear()
-    module = _types.ModuleType('appPlugins.ToolShell.SystemTerminal')
-    module.SystemTerminal = _StubSystemTerminal
-    monkeypatch.setitem(_sys.modules, 'appPlugins.ToolShell.SystemTerminal', module)
-
-    window = QtWidgets.QMainWindow()
-    window.setDockOptions(QtWidgets.QMainWindow.DockOption.AnimatedDocks |
-                          QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
-                          QtWidgets.QMainWindow.DockOption.AllowNestedDocks |
-                          QtWidgets.QMainWindow.DockOption.GroupedDragging)
-    dock = FCDock('TCL Shell', close_callback=lambda: None)
-    dock.setObjectName('Shell_DockWidget')
-    window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, dock)
-    tabs = DockTabs(window, dock)
-    app = SimpleNamespace(ui=SimpleNamespace(shell_dock=dock, dock_tabs=tabs), headless=False, log=Mock())
-    page = SystemShellPage(app)
-    system_dock = tabs.add('SystemShell_DockWidget', 'System Shell', page)
-    page.bind(system_dock)
-    app.ui.system_shell_page = page
-    app.ui.system_shell_dock = system_dock
-    shells = []
-
-    def make():
-        shell = FCShell.__new__(FCShell)       # no TermWidget/Tcl init: only the dock machinery is under test
-        QtWidgets.QWidget.__init__(shell)
-        shell.app = app
-        shell._edit = QtWidgets.QLineEdit(shell)
-        dock.setWidget(shell)
-        shells.append(shell)
-        return shell
-
-    yield SimpleNamespace(qapp=qapp, window=window, dock=dock, app=app, make=make, tabs=tabs, page=page,
-                          system_dock=system_dock)
-    page.shutdown()
-    window.close()
-    window.deleteLater()
-    qapp.processEvents()
-    qapp.processEvents()                                   # deletions scheduled by the first round
-
-
-def test_dock_close_sends_the_dock_to_the_bottom_and_title_bars_follow(shell_dock):
-    window, home, tabs, dock, qapp = (shell_dock.window, shell_dock.dock, shell_dock.tabs, shell_dock.system_dock,
-                                      shell_dock.qapp)
-    bottom, right = QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, QtCore.Qt.DockWidgetArea.RightDockWidgetArea
-    window.show()
-    qapp.processEvents()
-    qapp.processEvents()
-
-    def bar_shown(d):
-        return d.titleBarWidget() is None
-
-    assert not bar_shown(home) and not bar_shown(dock)     # tabs at the bottom: the tab is the handle, no title bar
-    dock.close()                                           # at the bottom: the close does nothing
-    home.close()
-    qapp.processEvents()
-    assert home.isVisible() and dock.isVisible() and dock in window.tabifiedDockWidgets(home)
-
-    # a tab dragged out floats with its own title bar from the start: the native frame (and its theme, on every
-    # platform) is made when the window is created, a bar added later gets a frame without the theme
-    from PyQt6 import QtTest
-    floated = []
-
-    class BecomesWindow(QtCore.QObject):                   # installed last: it sees the dock before DockTabs does
-        def eventFilter(self, watched, event):
-            if event.type() == QtCore.QEvent.Type.WinIdChange and watched.isWindow():   # its native window is made
-                floated.append((True, watched.titleBarWidget() is None))
-            return False
-
-    watcher = BecomesWindow(dock)
-    dock.installEventFilter(watcher)
-    tab_bar = next(b for b in window.findChildren(QtWidgets.QTabBar) if b.isVisible() and b.count() == 2)
-    start = tab_bar.tabRect([tab_bar.tabText(i) for i in range(2)].index('System Shell')).center()
-    QtTest.QTest.mousePress(tab_bar, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, start)
-    for step in range(1, 20):
-        QtTest.QTest.mouseMove(tab_bar, start + QtCore.QPoint(0, -20 * step))
-        qapp.processEvents()
-    QtTest.QTest.mouseRelease(tab_bar, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier,
-                              start + QtCore.QPoint(0, -380))
-    qapp.processEvents()
-    qapp.processEvents()
-    assert dock.isFloating() and floated and floated[0] == (True, True) and bar_shown(dock)
-    dock.removeEventFilter(watcher)
-    dock.close()                                         # back as a tab at the bottom
-    qapp.processEvents()
-    qapp.processEvents()
-    assert dock in window.tabifiedDockWidgets(home) and not bar_shown(dock)
-
-    dock.setFloating(True)                                 # floating: title bar back at once (no event round needed),
-    assert bar_shown(dock)                                 # else a window with no handle cannot move or close
-    qapp.processEvents()
-    qapp.processEvents()                                   # the title bar update runs after the dock signals
-    import sys
-    if sys.platform == 'win32':                            # the native frame keeps the dark frame of the Windows theme
-        import ctypes
-        flag = ctypes.c_int(-1)
-        ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(int(dock.winId())), 20, ctypes.byref(flag),
-                                                   ctypes.sizeof(flag))
-        assert flag.value == int(qapp.styleHints().colorScheme() == QtCore.Qt.ColorScheme.Dark)
-    assert bar_shown(dock) and bar_shown(home)             # home is alone at the bottom: it keeps its bar to drag
-    dock.close()
-    qapp.processEvents()
-    qapp.processEvents()
-    assert dock.isVisible() and not dock.isFloating() and dock in window.tabifiedDockWidgets(home)
-    assert not bar_shown(dock) and not bar_shown(home)
-
-    window.addDockWidget(right, home)                      # home at another edge, alone: close joins the System Shell
-    qapp.processEvents()
-    home.close()
-    qapp.processEvents()
-    qapp.processEvents()
-    assert window.dockWidgetArea(home) == bottom and home in window.tabifiedDockWidgets(dock)
-
-    window.addDockWidget(right, home)                      # bottom empty: the closed dock goes there alone
-    window.addDockWidget(right, dock)
-    window.tabifyDockWidget(home, dock)
-    qapp.processEvents()
-    dock.close()
-    qapp.processEvents()
-    qapp.processEvents()
-    assert window.dockWidgetArea(dock) == bottom and dock.isVisible() and bar_shown(dock)
-
-
-def test_saved_layouts_regroup_old_and_split_states(shell_dock):
-    window, tabs, system_dock = shell_dock.window, shell_dock.tabs, shell_dock.system_dock
-    window.show()
-    shell_dock.qapp.processEvents()
-    only_home = QtCore.QByteArray(window.saveState(0))      # the System Shell tab never saved: restore knows only home
-
-    window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, system_dock)   # System Shell docked elsewhere
-    split_state = QtCore.QByteArray(window.saveState(0))
-    for state in (split_state, only_home):
-        window.removeDockWidget(system_dock)
-        window.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, system_dock)
-        window.restoreState(state, 0)
-        tabs.regroup()
-        assert tabs.in_home_group(system_dock)
-
-    tabs.regroup()
-    tabs.set_group_visible(False)                           # shell hidden at startup, then the saved layout restore
-    window.restoreState(split_state, 0)
-    tabs.regroup()
-    tabs.set_group_visible(True)
-    shell_dock.qapp.processEvents()
-    assert system_dock in window.tabifiedDockWidgets(shell_dock.dock)
-
-
-def test_messages_page_shows_the_tcl_shell_view_without_a_command_line(capsys):
-    from appGUI.MessagesPage import MessagesPage
-
-    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version='1.0')
-    page = MessagesPage(app)
-    page.show()
-    qapp.processEvents()
-
-    page.append_output('[log] plain <b>line</b>\n')
-    page.append_error('[ERROR_NOTCL] broken\n')
-    page.append_warning('[WARNING] careful\n')
-    page.append_success('[success] done\n')
-    page.append_selected('[selected] <span style="color:green;">Top Layer</span> selected\n')
-    text = page.browser().toPlainText()
-    for expected in ('plain <b>line</b>', '[ERROR] broken', 'careful', '[SUCCESS] done'):
-        assert expected in text
-    assert 'Top Layer' not in text                  # the Tcl shell did not show the canvas selections
-    html = page._browser.document().toHtml()
-    assert '#ff0000' in html and '#f4b642' in html and '#15b300' in html
-    assert page._browser.isReadOnly()
-    assert page.findChildren(QtWidgets.QTextEdit) == [page._browser]     # no command line
-    page.close()
-    page.deleteLater()
-    qapp.processEvents()
-
-    app.headless_console = True                     # headless runs write the messages to the console
-    page = MessagesPage(app)
-    page.append_success('[success] headless done\n')
-    page.append_error('[ERROR_NOTCL] headless broken\n')
-    captured = capsys.readouterr()
-    assert '[success] headless done' in captured.out and 'headless broken' in captured.err
-    assert page.browser().toPlainText() == ''
-    page.deleteLater()
-    qapp.processEvents()
-
-
-def test_messages_page_copy_select_all_clear_find_and_autoscroll():
-    from appGUI.MessagesPage import MessagesPage
-
-    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version="1.0")
-    page = MessagesPage(app)
-    page.resize(240, 120)
-    page.show()
-    qapp.processEvents()
-    page.append_output('\n'.join('line %d needle' % i for i in range(60)))
-    qapp.processEvents()
-    bar = page._browser.verticalScrollBar()
-    assert bar.maximum() > 0 and bar.value() == bar.maximum()      # autoscroll follows the new text
-
-    bar.setValue(0)
-    page.append_output('\n'.join('more %d' % i for i in range(30)))
-    qapp.processEvents()
-    assert bar.value() == bar.maximum()
-
-    QtWidgets.QApplication.clipboard().setText('needle')
-    page._browser.moveCursor(QtGui.QTextCursor.MoveOperation.Start)
-    page.find_text()
-    assert page._browser.textCursor().selectedText() == 'needle'
-    page.append_output('live needle\n')                            # a live append keeps the selection
-    qapp.processEvents()
-    assert page._browser.textCursor().selectedText() == 'needle'
-
-    page._browser.selectAll()
-    assert page._browser.textCursor().hasSelection()
-    page._browser.copy_text()
-    assert 'needle' in QtWidgets.QApplication.clipboard().text()
-    page._browser.clear()
-    assert page._browser.toPlainText() == ''                       # no shell banner in the Messages page
-    page.close()
-    page.deleteLater()
-    qapp.processEvents()
-
-
-def test_messages_dock_is_the_default_home_tab_of_the_lower_group():
-    from appGUI.DockTabs import DockTabs
-    from appGUI.GUIElements import FCDock
-    from appGUI.MessagesPage import MessagesPage
-
-    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    qapp.processEvents()
-    app = SimpleNamespace(ui=SimpleNamespace(), headless=False, headless_console=False, version="1.0")
-    window = QtWidgets.QMainWindow()
-    window.setDockOptions(QtWidgets.QMainWindow.DockOption.AnimatedDocks |
-                          QtWidgets.QMainWindow.DockOption.AllowTabbedDocks |
-                          QtWidgets.QMainWindow.DockOption.AllowNestedDocks |
-                          QtWidgets.QMainWindow.DockOption.GroupedDragging)
-    messages_dock = FCDock('Messages')
-    messages_dock.setObjectName('Messages_DockWidget')
-    window.addDockWidget(QtCore.Qt.DockWidgetArea.BottomDockWidgetArea, messages_dock)
-    page = MessagesPage(app)
-    messages_dock.setWidget(page)
-    tabs = DockTabs(window, messages_dock)
-    page.bind(messages_dock)
-    shell_dock = tabs.add('Shell_DockWidget', 'TCL Shell', QtWidgets.QWidget())
-    system_dock = tabs.add('SystemShell_DockWidget', 'System Shell', QtWidgets.QWidget())
-    app.ui = SimpleNamespace(messages=page, messages_dock=messages_dock, shell_dock=shell_dock, dock_tabs=tabs)
-    window.show()
-    qapp.processEvents()
-
-    assert tabs.home is messages_dock and page.front
-    assert tabs.in_home_group(shell_dock) and tabs.in_home_group(system_dock)
-    system_dock.raise_()
-    qapp.processEvents()
-    tabs.set_group_visible(True)                                   # showing the group returns to Messages
-    qapp.processEvents()
-    assert page.front
-    assert tabs.is_group_visible()
-    tabs.set_group_visible(False)
-    qapp.processEvents()
-    assert not tabs.is_group_visible() and messages_dock.isHidden()
-
-    window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, shell_dock)
-    tabs.set_group_visible(True)
-    tabs.regroup()                                                 # after a restore the other tabs are back, Messages in front
-    qapp.processEvents()
-    assert tabs.in_home_group(shell_dock) and page.front
-    window.close()
-    window.deleteLater()
-    qapp.processEvents()
-
-
-def test_shell_toggle_uses_the_group_and_focuses_the_displayed_messages_page():
-    from appGUI.MainGUI import MainGUI
-
-    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    calls = []
-    gui = MainGUI.__new__(MainGUI)
-    QtWidgets.QWidget.__init__(gui)
-    gui.messages_dock = Mock()                                     # Tcl tab behind Messages: not itself visible
-    gui.shell_dock = Mock()
-    gui.shell_dock.isVisible.return_value = False
-    gui.dock_tabs = SimpleNamespace(is_group_visible=lambda: True,
-                                    set_group_visible=lambda visible: calls.append(visible))
-    gui.app = SimpleNamespace(plotcanvas=SimpleNamespace(native=Mock()))
-    gui.toggle_shell_ui()
-    assert calls == [False] and gui.app.plotcanvas.native.setFocus.called
-
-    browser = Mock()
-    gui.messages = SimpleNamespace(front=True, browser=lambda: browser)
-    gui.dock_tabs = SimpleNamespace(is_group_visible=lambda: True, in_home_group=lambda dock: True,
-                                    set_group_visible=lambda visible: calls.append(visible))
-    gui.app.shell = SimpleNamespace(focus_active_shell_page=lambda: calls.append('shell'))
-    gui._focus_shell_dock_page()
-    assert browser.setFocus.called and 'shell' not in calls
-    qapp.processEvents()
-
-
-def test_system_shell_page_lifecycle(shell_dock, monkeypatch):
-    page, system_dock, qapp = shell_dock.page, shell_dock.system_dock, shell_dock.qapp
-    shell_dock.make()
-    shell_dock.window.show()
-    qapp.processEvents()
-    assert page.terminal is None and _StubSystemTerminal.instances == []   # nothing created while it is not shown
-
-    shell_dock.app.headless = True                                          # never created headless
-    system_dock.raise_()
-    qapp.processEvents()
-    assert _StubSystemTerminal.instances == []
-    shell_dock.app.headless = False
-    shell_dock.dock.raise_()
-    qapp.processEvents()
-
-    import appPlugins.ToolShell.SystemShellPage as page_module
-
-    def unavailable():
-        raise ImportError('no terminal')
-
-    real_loader = page_module._load_system_terminal_class
-    monkeypatch.setattr(page_module, '_load_system_terminal_class', unavailable)
-    system_dock.raise_()                                                    # unavailable terminal: no crash, text shown
-    qapp.processEvents()
-    assert _StubSystemTerminal.instances == [] and 'no terminal' in page._label.text()
-    shell_dock.dock.raise_()
-    qapp.processEvents()
-
-    monkeypatch.setattr(page_module, '_load_system_terminal_class', real_loader)
-    system_dock.raise_()                                                    # first display creates and starts it
-    qapp.processEvents()
-    terminal = _StubSystemTerminal.instances[0]
-    assert len(_StubSystemTerminal.instances) == 1 and terminal.start_calls == 1 and terminal.is_running()
-    assert page.terminal is terminal
-    assert terminal.start_width == page.width() != 640                      # started at the page size, not the 640 px default
-
-    shell_dock.dock.raise_()
-    system_dock.raise_()                                                    # reshown while running: no restart
-    system_dock.setFloating(True)
-    qapp.processEvents()
-    system_dock.setFloating(False)
-    qapp.processEvents()
-    assert terminal.is_running() and terminal.start_calls == 1
-
-    terminal._running = False                                               # the shell process exited on its own
-    shell_dock.dock.raise_()
-    system_dock.raise_()
-    qapp.processEvents()
-    assert terminal.start_calls == 2 and terminal.is_running()
-
-    system_dock.setFloating(True)
-    system_dock.close()                                                     # Alt+F4 of the floating dock: back, same terminal
-    qapp.processEvents()
-    assert shell_dock.tabs.in_home_group(system_dock) and not system_dock.isFloating()
-    assert terminal.shutdown_calls == 0 and terminal.is_running() and len(_StubSystemTerminal.instances) == 1
-
-
-def test_system_terminal_survives_dock_moves_and_new_project_and_stops_on_quit(shell_dock):
-    page, system_dock, qapp = shell_dock.page, shell_dock.system_dock, shell_dock.qapp
-    shell_dock.make()
-    shell_dock.window.show()
-    system_dock.raise_()
-    qapp.processEvents()
-    terminal = page.terminal
-    pid = terminal.pid
-
-    system_dock.setFloating(True)                                           # float, dock at the right edge, drag back
-    qapp.processEvents()
-    shell_dock.window.addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, system_dock)
-    qapp.processEvents()
-    shell_dock.tabs.regroup()
-    qapp.processEvents()
-    new_shell = shell_dock.make()                                           # New Project: the Tcl shell is re-instantiated
-    qapp.processEvents()
-
-    assert shell_dock.dock.widget() is new_shell
-    assert page.terminal is terminal and terminal.is_running() and terminal.pid == pid
-    assert len(_StubSystemTerminal.instances) == 1 and terminal.start_calls == 1
-
-    qapp.aboutToQuit.emit()                                                 # quit stops it without asking
-    assert not terminal.is_running()
-
-
-def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, monkeypatch, tmp_path):
-    from appGUI import shortcuts
-    from appGUI.MainGUI import MainGUI
-    from appHandlers.appIO import appIO
-
-    shell = shell_dock.make()
-    shell_dock.window.show()
-    shell_dock.qapp.processEvents()
-    shell_dock.system_dock.raise_()
-    shell_dock.qapp.processEvents()
-    terminal = _StubSystemTerminal.instances[0]
-    child = QtWidgets.QWidget(terminal)
-
-    gui = MainGUI.__new__(MainGUI)
-    QtWidgets.QMainWindow.__init__(gui)
-    gui.shell_dock = shell_dock.dock
-    gui.dock_tabs = shell_dock.tabs
-    gui.messages_dock = shell_dock.dock      # the fixture's home dock stands in for the Messages dock
-    gui.messages = SimpleNamespace(front=False, browser=Mock())
-    gui.app = SimpleNamespace(shell=shell, options={}, plotcanvas=SimpleNamespace(native=QtWidgets.QWidget()))
-    action = SimpleNamespace(id='global.axis', run=Mock())
-    spy = Mock(return_value=action)
-    monkeypatch.setattr(shortcuts.registry(), 'global_action', spy)
-
-    def key_event():
-        return QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_A,
-                               QtCore.Qt.KeyboardModifier.ShiftModifier, 'A')
-
-    assert gui.eventFilter(child, key_event()) is False    # terminal keys are never app shortcuts (E-Stop aside)
-    assert action.run.call_count == 0
-
-    shell_dock.window.activateWindow()
-    terminal.setFocus()
-    shell_dock.qapp.processEvents()
-    assert MainGUI.app_focus_in_text() is True
-
-    plain = QtWidgets.QWidget(shell_dock.window)
-    plain.show()
-    plain.setFocus()
-    shell_dock.qapp.processEvents()
-    assert gui.eventFilter(gui, key_event()) is True       # outside the terminal the global shortcut still runs
-    assert action.run.call_count == 1
-
-    estop = SimpleNamespace(id='global.sender_estop', run=Mock())
-    spy.side_effect = lambda key, modifiers: estop if key == QtCore.Qt.Key.Key_Pause else action
-    override = QtGui.QKeyEvent(QtCore.QEvent.Type.ShortcutOverride, QtCore.Qt.Key.Key_Pause,
-                               QtCore.Qt.KeyboardModifier.NoModifier)
-    assert gui.eventFilter(child, override) is True        # the override is accepted, not executed...
-    assert estop.run.call_count == 0                       # ...the E-Stop runs exactly once, on the KeyPress
-    pause = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Pause,
-                            QtCore.Qt.KeyboardModifier.NoModifier)
-    assert gui.eventFilter(child, pause) is True
-    assert estop.run.call_count == 1
-    shortcut_a = QtGui.QKeyEvent(QtCore.QEvent.Type.ShortcutOverride, QtCore.Qt.Key.Key_A,
-                                 QtCore.Qt.KeyboardModifier.ShiftModifier)
-    assert gui.eventFilter(child, shortcut_a) is False     # every other key still belongs to the terminal
-    assert estop.run.call_count == 1 and action.run.call_count == 1
-
-    from PyQt6 import QtTest
-
-    shell_dock.qapp.installEventFilter(gui)                # MainGUI installs its filter on the QApplication
-    try:
-        shell_dock.system_dock.setFloating(True)           # the dock floats: its own top-level window
-        shell_dock.qapp.processEvents()
-        assert terminal.window() is not shell_dock.window
-        terminal.setFocus()
-        shell_dock.qapp.processEvents()
-        QtTest.QTest.keyClick(terminal, QtCore.Qt.Key.Key_Pause)
-        shell_dock.qapp.processEvents()
-        assert estop.run.call_count == 2                   # the filter sees a floating dock: E-Stop works there
-        QtTest.QTest.keyClick(terminal, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ShiftModifier)
-        shell_dock.qapp.processEvents()
-        assert action.run.call_count == 1                  # and every other key stays with the terminal
-        shell_dock.system_dock.setFloating(False)
-        shell_dock.qapp.processEvents()
-    finally:
-        shell_dock.qapp.removeEventFilter(gui)
-
-    shell_dock.tabs.set_group_visible(False)
-    gui.toggle_shell_ui()                                  # showing the group keeps the displayed (terminal) page
-    shell_dock.qapp.processEvents()
-    assert shell_dock.dock.isVisible()
-
-    from appMain import App
-
-    messages = Mock()
-    shell_dock.app.ui.messages = messages
-    shell_dock.app.ui.messages_dock = Mock()
-    shell_dock.app.ui.messages_dock.isHidden.return_value = True
-    message_app = SimpleNamespace(ui=shell_dock.app.ui, shell=shell, log=Mock())
-    message_app._show_messages_dock = lambda: App._show_messages_dock(message_app)
-    shell.append_error = Mock()
-    shell.append_warning = Mock()
-    shell.append_output = Mock()
-    shell_dock.system_dock.raise_()
-    shell_dock.qapp.processEvents()
-    assert shell_dock.page.front
-    App.shell_message(message_app, 'boom', show=True, error=True)       # application messages go to Messages...
-    messages.append_error.assert_called_once_with('boom\n')
-    assert shell_dock.page.front                                        # ...and never move the Tcl/system tabs
-    App.shell_message(message_app, 'careful', show=True, warning=True)
-    messages.append_warning.assert_called_once_with('careful\n')
-    assert shell_dock.page.front
-    App.shell_message(message_app, 'plain', show=True)                  # explicit display targets the Messages dock
-    messages.append_output.assert_called_once_with('plain\n')
-    shell_dock.qapp.processEvents()
-    assert shell_dock.page.front
-    assert not shell.append_error.called and not shell.append_warning.called and not shell.append_output.called
-
-    seen = []
-    gui.app = SimpleNamespace(
-        ui=shell_dock.app.ui, shell=shell, script_processing=lambda code, origin=None: seen.append(shell_dock.page.front),
-        script_state='completed', used_time=0, log=Mock(), inform=Mock())
-    handler = appIO.__new__(appIO)
-    handler.app = gui.app
-    handler.log = Mock()
-    script = tmp_path / 'run.tcl'
-    script.write_text('puts hi\n', encoding='utf-8')
-    handler.on_file_run_script(name=str(script), silent=True)   # a Tcl script run reveals the Tcl page
-    shell_dock.qapp.processEvents()
-    assert not shell_dock.page.front
-
-
-class _FakeMessages:
-    def __init__(self):
-        self.calls = []
-
-    def append_output(self, text):
-        self.calls.append(('output', text))
-
-    def append_error(self, text):
-        self.calls.append(('error', text))
-
-    def append_warning(self, text):
-        self.calls.append(('warning', text))
-
-    def append_success(self, text):
-        self.calls.append(('success', text))
-
-    def append_selected(self, text):
-        self.calls.append(('selected', text))
-
-
-class _FakeDock:
-    def __init__(self):
-        self.hidden = True
-        self.shown = False
-        self.raised = False
-
-    def isHidden(self):
-        return self.hidden
-
-    def show(self):
-        self.shown = True
-        self.hidden = False
-
-    def raise_(self):
-        self.raised = True
-        self.hidden = False
-
-
-class _FakeDockTabs:
-    def __init__(self):
-        self.group_visible_calls = []
-
-    def set_group_visible(self, visible):
-        self.group_visible_calls.append(visible)
-
-    def in_home_group(self, dock):
-        return True
-
-
-def _message_routing_app(App):
-    fcinfo = Mock()
-    messages = _FakeMessages()
-    messages_dock = _FakeDock()
-    dock_tabs = _FakeDockTabs()
-    shell = SimpleNamespace(append_output=Mock(), append_error=Mock(), append_warning=Mock(),
-                            append_success=Mock(), append_selected=Mock(), show_tcl_page=Mock())
-    app = SimpleNamespace(ui=SimpleNamespace(fcinfo=fcinfo, messages=messages,
-                                             messages_dock=messages_dock, dock_tabs=dock_tabs),
-                          shell=shell, log=Mock())
-    app.shell_message = lambda msg, **kwargs: App.shell_message(app, msg, **kwargs)
-    app._show_messages_dock = lambda: App._show_messages_dock(app)
-    app._append_inform = lambda msg, kind, show: App._append_inform(app, msg, kind, show)
-    app._parse_inform = App._parse_inform
-    app._inform_routing = App._inform_routing
-    return SimpleNamespace(app=app, fcinfo=fcinfo, messages=messages, messages_dock=messages_dock,
-                           dock_tabs=dock_tabs, shell=shell)
-
-
-def _assert_tcl_shell_untouched(routing):
-    for name in ('append_output', 'append_error', 'append_warning', 'append_success', 'append_selected'):
-        assert not getattr(routing.shell, name).called, name
-    assert not routing.shell.show_tcl_page.called
-
-
-@pytest.mark.parametrize('msg,kind,shown', [
-    ('[ERROR] boom', 'error', True),
-    ('[WARNING_NOTCL] careful', 'warning', False),
-    ('[SUCCESS] done', 'success', False),
-    ('plain note', 'output', False),
-])
-def test_inform_routes_to_messages_not_tcl_shell(msg, kind, shown):
-    from appMain import App
-
-    routing = _message_routing_app(App)
-    App.info(routing.app, msg)
-
-    assert routing.fcinfo.set_status.call_count == 1     # the status bar message is preserved
-    assert routing.messages.calls == [(kind, msg + '\n')]
-    _assert_tcl_shell_untouched(routing)
-    assert routing.dock_tabs.group_visible_calls == ([True] if shown else [])
-    assert routing.messages_dock.shown is shown          # only ERROR/WARNING ask for display
-    assert routing.messages_dock.raised is shown
-
-
-def test_inform_no_echo_routes_to_messages_without_display():
-    from appMain import App
-
-    routing = _message_routing_app(App)
-    App._on_inform_no_echo(routing.app, 'Connect: reducing tool lifts.')
-    App._on_inform_no_echo(routing.app, '[ERROR] boom')     # even an error level asks for no display here
-
-    assert routing.fcinfo.set_status.call_count == 2
-    assert routing.messages.calls == [('output', 'Connect: reducing tool lifts.\n'), ('error', '[ERROR] boom\n')]
-    _assert_tcl_shell_untouched(routing)
-    assert routing.messages_dock.shown is False and routing.messages_dock.raised is False
-    assert routing.dock_tabs.group_visible_calls == []
-
-
-def test_info_shell_and_app_logs_route_to_messages_not_tcl_shell():
-    from appMain import App
-    from appCommon.Common import AppLogging
-
-    routing = _message_routing_app(App)
-    App.info_shell(routing.app, '[log]INFO 20260101_000000 ***\thello')
-    assert routing.messages.calls == [('output', '[log]INFO 20260101_000000 ***\thello\n')]
-    assert not routing.fcinfo.set_status.called          # info_shell never touches the status bar
-
-    emitted = []
-    logging_obj = AppLogging.__new__(AppLogging)
-    logging_obj.app = SimpleNamespace(inform_shell=SimpleNamespace(emit=emitted.append))
-    logging_obj.to_shell('ERROR', 'boom')
-    assert len(emitted) == 1 and emitted[0].startswith('[log]ERROR')
-
-    App.info_shell(routing.app, emitted[0])
-    assert routing.messages.calls[-1] == ('output', emitted[0] + '\n')
-    _assert_tcl_shell_untouched(routing)

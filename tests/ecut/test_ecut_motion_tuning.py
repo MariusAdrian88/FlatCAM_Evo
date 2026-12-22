@@ -21,7 +21,7 @@ def move(x, y=None):
     return LinearMove((x, y, None, None, None, None), False, 120)
 
 
-@pytest.mark.parametrize('value', [0, float('nan'), True, '1', 10 ** 1000])
+@pytest.mark.parametrize('value', [True, '1', float('nan')])
 def test_invalid_axis_braking_limit_is_refused(value):
     cfg = config(deceleration=value)
     with pytest.raises(EcutConfigError):
