@@ -31,6 +31,7 @@ from appParsers.PdfStreamParser import (
     PdfParserError,
 )
 from camlib import app_option, grace, flatten_shapely_geometry, deepcopy_keep_geometry
+from appWorkerStack import StopRequest
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -119,14 +120,17 @@ class ToolPDF(AppTool):
         if len(filenames) == 0:
             self.app.inform.emit('[WARNING_NOTCL] %s.' % _("Open PDF cancelled"))
         else:
-            # start the parsing timer with a period of 1 second
-            self.periodic_check(1000)
-
             for filename in filenames:
                 if filename != '':
-                    self.app.worker_task.emit({'fcn': self.open_pdf, 'params': [filename]})
+                    self.start_import(filename)
 
-    def open_pdf(self, filename):
+    def start_import(self, filename):
+        """Read the file in a worker; its layers are made when the periodic check finds all reads done. GUI thread."""
+        # start the parsing timer with a period of 1 second
+        self.periodic_check(1000)
+        self.app.worker_task.emit({'fcn': self.open_pdf, 'params': [filename, StopRequest(self.app.cleanup)]})
+
+    def open_pdf(self, filename, stop=None):
         if not os.path.exists(filename):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("File no longer available."))
             return
@@ -143,7 +147,8 @@ class ToolPDF(AppTool):
         self.pdf_parsed[short_name] = {
             'pages': [],
             'page_count': 0,
-            'filename': filename
+            'filename': filename,
+            'stop': stop        # a Stop between this read and the rendering
         }
 
         self.pdf_decompressed[short_name] = []
@@ -366,10 +371,13 @@ class ToolPDF(AppTool):
                 # parsing finished start the layer rendering
                 if self.pdf_parsed:
                     obj_to_delete = []
-                    for object_name in self.pdf_parsed:
-                        if self.app.abort_flag:
-                            # graceful abort requested by the user
-                            raise grace
+                    for object_name in list(self.pdf_parsed):      # a new import can add an entry
+                        stop = self.pdf_parsed[object_name].get('stop')
+                        if stop is not None:
+                            stop.close()
+                            if stop.pressed:
+                                obj_to_delete.append(object_name)
+                                continue
 
                         filename = deepcopy(self.pdf_parsed[object_name]['filename'])
                         pages = deepcopy(self.pdf_parsed[object_name]['pages'])
@@ -379,10 +387,6 @@ class ToolPDF(AppTool):
                             # a PDF with one page keeps the plain names; more pages get a "_p<N>" suffix
                             page_suffix = '_p%d' % page_nr if page_count > 1 else ''
                             for k in pdf_content:
-                                if self.app.abort_flag:
-                                    # graceful abort requested by the user
-                                    raise grace
-
                                 ap_dict = pdf_content[k]
 
                                 if ap_dict:

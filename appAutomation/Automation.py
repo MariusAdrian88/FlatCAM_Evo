@@ -16,6 +16,7 @@ from appAutomation.Inspector import QUERIES, get_shapes
 from appAutomation.Operations import OPERATIONS, bind_outputs, capture_policy, resolve, shapes
 from appAutomation.Recorder import EditDelta, Recorder, prepare, references, resolution
 from appEditors.grb_operations import GerberStorage, shape_id
+from appEditors.removed_object import edited_object_is_removed
 
 PERMISSIONS = ('inspect', 'capture', 'create', 'modify', 'remove_shape', 'delete_object', 'save_file',
                'read_file', 'manage_project', 'settings', 'machine')
@@ -65,6 +66,15 @@ def _unit_factor(source_units, storage_units):
     return units[str(source_units).upper()] / units[str(storage_units).upper()]
 
 
+def view_rect(bounds, units):
+    """The camera rectangle [x, y, width, height] that shows the bounds."""
+    left, bottom, right, top = bounds
+    # a horizontal or vertical line has no height or width: the view needs a size, at least 1 mm
+    least = max(0.1 * max(right - left, top - bottom), 1.0 if units.upper() == 'MM' else 1 / 25.4)
+    width, height = max(right - left, least), max(top - bottom, least)
+    return [(left + right - width) / 2, (bottom + top - height) / 2, width, height]
+
+
 class Automation(QtCore.QObject):
     completed = QtCore.pyqtSignal(dict)
     captured = QtCore.pyqtSignal(dict)
@@ -82,6 +92,7 @@ class Automation(QtCore.QObject):
         self.operations = OPERATIONS
         self.session = None
         self._stopping = False
+        self.running = self.paused = False
         self.epoch = 0
         self.font = None
         self.recording = None
@@ -252,6 +263,9 @@ class Automation(QtCore.QObject):
     def _check(self, session, restoring=False):
         self._thread()
         e = self.editor
+        # a removed object has no options left to compare
+        if not restoring and self.source is not None and edited_object_is_removed(e.app):
+            raise ValueError('Stale automation session or editor target.')
         if self.adapter:
             if self._stopping or not self.session or session != self.session or not self.adapter.current() or \
                     self.source is not self.adapter.source or not restoring and (
@@ -557,7 +571,7 @@ class Automation(QtCore.QObject):
         if camera is None:
             return
         try:
-            camera.rect = [bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]
+            camera.rect = view_rect(bounds, self.editor.app.app_units)
         except (TypeError, AttributeError):
             return
 
@@ -852,6 +866,9 @@ class Automation(QtCore.QObject):
             return
         self._restore(session)
         self._release()
+        # the editor of a removed object has nothing to show again; its exit follows
+        if edited_object_is_removed(self.editor.app):
+            return
         self.editor.history.refresh()
         self.editor.history.notify()
 
@@ -879,9 +896,11 @@ class Automation(QtCore.QObject):
         self._release()
         self.adapter = None
         self.operations = OPERATIONS
+        removed = not accept and edited_object_is_removed(adapter.editor.app)
         self.editor = self.gerber_editor
         self.ended.emit()
-        adapter.refresh()
+        if not removed:
+            adapter.refresh()
 
     def _commit_steps(self, session):
         e = self.editor

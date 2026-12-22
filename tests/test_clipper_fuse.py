@@ -12,6 +12,8 @@ Run: python tests/test_clipper_fuse.py
 import os
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import Pool
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,8 +24,9 @@ import shapely
 import shapely.affinity as affinity
 from shapely import MultiPolygon, Point, Polygon, STRtree, box
 
+from appCommon.Common import GracefulException
 from appParsers import clipper_fuse
-from appParsers.clipper_fuse import fuse_parts
+from appParsers.clipper_fuse import fuse_parts, fuse_parts_pooled
 
 try:
     import pyclipr
@@ -210,6 +213,29 @@ class TestStructure(ClipperTestCase):
             result = self.assert_same_as_geos([multi, sq(5.5, 5.5, 7, 7)], expected=(2, 0))
             self.assertAlmostEqual(sum(p.area for p in result), 2 + 1 + 2.25 - 0.25, places=6)
 
+        inputs = {
+            'pads': [Point(i % 10 * 2.0, i // 10 * 2.0).buffer(0.5) for i in range(100)],
+            'connected copper with holes': [Point(i % 10 * 0.9, i // 10 * 0.9).buffer(0.5) for i in range(100)],
+            'empty': [],
+            'single': [sq(0, 0, 1, 1)],
+        }
+        with mock.patch.object(clipper_fuse, 'POOL_MIN_COORDS', 0), Pool(1) as pool, \
+                ThreadPoolExecutor(1) as worker:
+            def pooled(parts, check_abort=lambda: None):
+                return worker.submit(fuse_parts_pooled, parts, lambda: pool, check_abort).result(timeout=20)
+
+            with mock.patch.object(pool, 'apply_async', wraps=pool.apply_async) as sent:
+                for name, parts in inputs.items():
+                    with self.subTest('process pool', input=name):
+                        self.assertEqual([p.wkb for p in pooled(parts)], [p.wkb for p in fuse_parts(parts)])
+                self.assertEqual(sent.call_count, len(inputs))
+
+            with self.subTest('pool terminated during and before the task'):
+                parts = inputs['connected copper with holes']
+                expected = [p.wkb for p in fuse_parts(parts)]
+                self.assertEqual([p.wkb for p in pooled(parts, check_abort=pool.terminate)], expected)
+                self.assertEqual([p.wkb for p in pooled(parts)], expected)
+
 
 class TestClipperOps(ClipperTestCase):
     """appCommon/clipper_ops.py: the results match GEOS within the arc tolerance."""
@@ -271,7 +297,7 @@ def parse_gerber_data(lines=None, path=None, geos=False, fuse_result=None, patch
     gbr = parse_gerber.Gerber(app)
 
     results = []
-    real_fuse = parse_gerber.fuse_parts
+    real_fuse = parse_gerber.fuse_parts_pooled
 
     def recording_fuse(parts, *args, **kwargs):
         value = fuse_result[0] if fuse_result is not None else real_fuse(parts, *args, **kwargs)
@@ -279,7 +305,7 @@ def parse_gerber_data(lines=None, path=None, geos=False, fuse_result=None, patch
         return value
 
     with ExitStack() as stack:
-        stack.enter_context(mock.patch.object(parse_gerber, 'fuse_parts', recording_fuse))
+        stack.enter_context(mock.patch.object(parse_gerber, 'fuse_parts_pooled', recording_fuse))
         if geos:
             stack.enter_context(mock.patch.object(clipper_fuse, 'pyclipr', None))
         for patch in patches:
@@ -380,6 +406,39 @@ def small_board(inch):
 
 
 class TestParseUnits(ParseTestCase):
+
+    def test_a_parse_in_a_worker_uses_the_process_pool(self):
+        from test_gerber_parser import MockApp
+        lines = small_board(inch=False)
+        expected, _ = parse_gerber_data(lines=lines)
+        with mock.patch.object(clipper_fuse, 'POOL_MIN_COORDS', 0), Pool(1) as pool, ThreadPoolExecutor(1) as worker, \
+                mock.patch.object(MockApp, 'pool', pool, create=True):
+            def parse():
+                return worker.submit(parse_gerber_data, lines).result(timeout=30)[0]
+
+            with mock.patch.object(pool, 'apply_async', wraps=pool.apply_async) as sent:
+                gbr = parse()
+            self.assertEqual(sent.call_count, 2)
+            self.assertEqual(geometry_wkb(gbr.solid_geometry), geometry_wkb(expected.solid_geometry))
+            self.assertEqual(tools_wkb(gbr), tools_wkb(expected))
+
+            with self.subTest('an abort while the union runs stops the parse'):
+                real_send = pool.apply_async
+
+                def abort_and_send(*args, **kwargs):
+                    apps[0].abort_flag = True
+                    return real_send(*args, **kwargs)
+
+                apps = []
+                real_init = MockApp.__init__
+
+                def keep(app, *args, **kwargs):
+                    real_init(app, *args, **kwargs)
+                    apps.append(app)
+
+                with mock.patch.object(MockApp, '__init__', keep), \
+                        mock.patch.object(pool, 'apply_async', abort_and_send):
+                    self.assertRaises(GracefulException, parse)
 
     def test_mm_and_inch_boards(self):
         gbr_mm, results_mm = parse_gerber_data(lines=small_board(inch=False))

@@ -1,6 +1,7 @@
 """Permission-checked project lifecycle, with nonblocking local consent."""
 
 import os
+import shutil
 import stat
 from concurrent.futures import Future
 from tempfile import TemporaryDirectory
@@ -8,7 +9,7 @@ from tempfile import TemporaryDirectory
 from PyQt6 import QtCore, QtWidgets
 
 from appHandlers.appUnits import convert_project_units
-from appMCP import Files
+from appMCP import Approvals, Files
 
 
 TOOLS = {}
@@ -22,8 +23,12 @@ def _tool(tool_name, permission, description, required=(), **properties):
 
 
 PATH = dict(type='string', minLength=1, maxLength=4096)
-_tool('app_get_state', 'inspect', 'Bounded active project, units, busy, selection and editor state.')
-_tool('project_list', 'inspect', 'List at most 100 open projects without changing the active project.')
+PAGE = dict(offset=dict(type='integer', minimum=0), limit=dict(type='integer', minimum=1, maximum=100))
+_tool('app_get_state', 'inspect', 'Bounded active project, units, busy, selection and editor state; '
+      'offset and limit give the other pages of the selection.',
+      accept_project=dict(type='string', maxLength=8, description='Only after a project_changed result.'), **PAGE)
+_tool('project_list', 'inspect', 'List at most 100 open projects without changing the active project; '
+      'offset and limit give the other pages.', **PAGE)
 _tool('project_activate', 'manage_project', 'Activate an open project after local approval.',
       required=('name',), name=PATH)
 _tool('project_new', 'manage_project', 'Create and activate a new project; existing projects stay open.')
@@ -83,8 +88,19 @@ def _local_path(path):
     return path
 
 
+def _backup(path, folder):
+    """Publish the bytes of the present project file as <path>.bak; 'folder' is a scratch folder next to it."""
+    copy = os.path.join(folder, 'backup.FlatPrj')
+    # copyfile: a copied read-only attribute would block the next backup
+    shutil.copyfile(path, copy)
+    os.replace(copy, path + '.bak')
+
+
 def _save(app, path, stamp, save_as):
-    """Serialize privately; only the final publish can touch the approved path."""
+    """Serialize privately; only the final publish and the backup can touch the user's files.
+
+    Return an error report if the previous version cannot be kept, else None.
+    """
     was_dirty = bool(app.should_we_save)
     previous_timer = app.save_timer
     app.should_we_save = False
@@ -96,8 +112,19 @@ def _save(app, path, stamp, save_as):
             if not app.f_handlers.save_project_checked(copy, silent=True):
                 raise ValueError('Project save failed.')
             _local_path(path)
-            if _stamp(path) != stamp:
-                raise ValueError('The destination changed during serialization; request again.')
+
+            def unchanged():
+                if _stamp(path) != stamp:
+                    raise ValueError('The destination changed during serialization; request again.')
+
+            unchanged()
+            if not save_as and stamp is not None:
+                try:
+                    _backup(path, folder)
+                except OSError as exc:
+                    return _error('backup_failed', 'The previous version could not be kept as %s.bak, so the '
+                                  'project file did not change. %s' % (path, exc.strerror or exc))
+                unchanged()
             if save_as or stamp is None:
                 # Unlike replace(), link() fails if any writer claimed the name.
                 os.link(copy, path)
@@ -117,12 +144,12 @@ def _save(app, path, stamp, save_as):
         app.f_handlers._on_project_save_done(path, published, False, was_dirty)
 
 
-def _state(app):
+def _state(app, offset=0, end=100):
     projects = app.projects
     selected = app.collection.get_selected()
     return dict(status='ok', active_project=projects.active.name, units=str(app.app_units),
                 busy=bool(projects.is_busy()), editor=str(app.call_source),
-                selection=[obj.obj_options['name'] for obj in selected[:100]],
+                selection=[obj.obj_options['name'] for obj in selected[offset:end]],
                 selection_count=len(selected), filename=app.project_filename,
                 dirty=bool(projects.is_dirty(projects.active)))
 
@@ -141,8 +168,43 @@ def _ready(client, context):
         raise ValueError('Resolve pending preference edits first.')
 
 
-def _confirm(client, context, permissions, text, action):
+def _confirm(client, context, permissions, text, action, name, args):
+    """
+    Run `action` for the tool `name`, after a local question if the dialog policy wants one. Returns a Future.
+    """
     result = Future()
+    result.confirmation = None
+
+    def run():
+        try:
+            for permission in permissions:
+                client.require(permission)
+            _ready(client, context)
+            value = action()
+            if isinstance(value, Future):
+                value.add_done_callback(lambda completed: result.set_result(completed.result())
+                                        if not result.done() else None)
+            else:
+                result.set_result(value)
+        except PermissionError as exc:
+            result.set_result(_error('permission_denied', str(exc)))
+        except Exception as exc:
+            result.set_result(_error('operation_failed', str(exc)))
+
+    try:
+        ask = Approvals.asks(client, name, args)
+    except Approvals.Declined:
+        result.set_result(_error('cancelled', 'Local approval was declined.'))
+        return result
+    except Files.ApprovalTimeout:
+        result.set_result(_error('cancelled', 'Local approval timed out.'))
+        return result
+    except PermissionError as exc:
+        result.set_result(_error('permission_denied', str(exc)))
+        return result
+    if not ask:
+        run()
+        return result
     box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, 'FlatCAM automation', text,
                                QtWidgets.QMessageBox.StandardButton.Yes |
                                QtWidgets.QMessageBox.StandardButton.No, client.app.ui)
@@ -173,20 +235,7 @@ def _confirm(client, context, permissions, text, action):
         if answer != int(QtWidgets.QMessageBox.StandardButton.Yes):
             result.set_result(_error('cancelled', 'Local approval was declined.'))
             return
-        try:
-            for permission in permissions:
-                client.require(permission)
-            _ready(client, context)
-            value = action()
-            if isinstance(value, Future):
-                value.add_done_callback(lambda completed: result.set_result(completed.result())
-                                        if not result.done() else None)
-            else:
-                result.set_result(value)
-        except PermissionError as exc:
-            result.set_result(_error('permission_denied', str(exc)))
-        except Exception as exc:
-            result.set_result(_error('operation_failed', str(exc)))
+        run()
 
     box.finished.connect(finished)
 
@@ -222,13 +271,31 @@ def _dispatch(client, name, args):
     projects = app.projects
     client.require('inspect')
     client.require(PERMISSIONS[name])
+    paged = 'offset' in args or 'limit' in args
+    if paged:
+        from appMCP.Gerber import explain_parameter
+
+        problem = explain_parameter(args, schema)
+        if problem:
+            raise ValueError(problem)
+    offset = args.get('offset', 0)
+    end = offset + args.get('limit', 100)
+
+    def more(report, total):
+        if paged:
+            report['total'] = total
+            if end < total:
+                report['next_offset'] = end
+        return report
+
     if name == 'app_get_state':
-        return _state(app)
+        state = _state(app, offset, end)
+        return more(dict(state, **client.see_project(args.get('accept_project'))), state['selection_count'])
     if name == 'project_list':
-        return dict(status='ok', projects=[
+        return more(dict(status='ok', projects=[
             dict(name=ctx.name, active=ctx is projects.active, filename=projects.filename_of(ctx),
                  dirty=bool(projects.is_dirty(ctx)), object_count=len(ctx.collection.get_list()))
-            for ctx in projects.contexts[:100]], total=len(projects.contexts))
+            for ctx in projects.contexts[offset:end]], total=len(projects.contexts)), len(projects.contexts))
     context = projects.active
     _ready(client, context)
     permissions = ['inspect', PERMISSIONS[name]]
@@ -268,12 +335,16 @@ def _dispatch(client, name, args):
             _local_path(path)
             if _stamp(path) != stamp:
                 raise ValueError('The file changed during confirmation; request again.')
+        # a project that the client opens, creates or activates is one that it saw
         if name == 'project_new':
-            if projects.new(interactive=False) is None:
+            made = projects.new(interactive=False)
+            if made is None:
                 raise ValueError('New project refused.')
+            client.record.bind(made)
         elif name == 'project_activate':
             if not projects.switch(target, interactive=False):
                 raise ValueError('Project activation refused.')
+            client.record.bind(target)
         elif name == 'project_close':
             if not projects.close(context, force=args.get('discard', False), interactive=False):
                 raise ValueError('Project close refused.')
@@ -281,17 +352,23 @@ def _dispatch(client, name, args):
             if convert_project_units(app, args['units'], interactive=False) != 'ok':
                 raise ValueError('Unit conversion refused or failed.')
         elif name in ('project_save', 'project_save_as'):
-            _save(app, path, stamp, save_as=name == 'project_save_as')
+            error = _save(app, path, stamp, save_as=name == 'project_save_as')
+            if error:
+                return error
         elif name == 'project_open':
             # Never reload over an existing context, even when its filename matches.
-            if projects.new(interactive=False) is None:
+            made = projects.new(interactive=False)
+            if made is None:
                 raise ValueError('Could not create a project for loading.')
+            client.record.bind(made)
             loaded = Future()
 
             def done(success, filename, skipped):
                 if os.path.abspath(filename) != path:
                     return
                 app.f_handlers.project_load_done.disconnect(done)
+                # the load emptied the project of the client itself
+                client.record.bind(made)
                 report = _state(app) if success else _error('load_failed', app.f_handlers.last_load_error)
                 report['skipped'] = list(skipped)
                 loaded.set_result(report)
@@ -307,5 +384,8 @@ def _dispatch(client, name, args):
     if name == 'project_close':
         text += '\nThis closes the project. Any unsaved changes will be discarded.'
     if name == 'project_convert_units':
-        text += '\nConvert all geometry to %s and clear undo history.' % args['units']
-    return _confirm(client, context, permissions, text, perform)
+        text += ('\nConvert all geometry to %s and clear the undo history. '
+                 'Undo is not possible after the conversion.' % args['units'])
+    # the path that the checks accepted is the path of the folder permission
+    return _confirm(client, context, permissions, text, perform, name,
+                    args if path is None else dict(args, path=path))

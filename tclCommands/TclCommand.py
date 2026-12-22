@@ -14,6 +14,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 from appCommon.StartDir import resolve_user_path
+from appCommon.JobCause import JobCause
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -119,7 +120,10 @@ class TclCommand(object):
 
     @staticmethod
     def parse_coords(value):
-        points = ast.literal_eval(str(value))
+        try:
+            points = ast.literal_eval(str(value))
+        except (ValueError, SyntaxError):
+            raise ValueError('Expected numeric coordinates like x,y. Got: %s' % value)
 
         def validate(coords):
             if not isinstance(coords, (tuple, list)):
@@ -138,7 +142,7 @@ class TclCommand(object):
         if isinstance(result, TclCommandFailure):
             self.raise_tcl_error(str(result))
         if result is False or (isinstance(result, str) and result == 'fail'):
-            self.raise_tcl_error('Command failed: %s' % self.aliases[0])
+            self.raise_tcl_error(JobCause.explain('Command failed: %s' % self.aliases[0]))
         return result
 
     def get_current_command(self):
@@ -419,10 +423,13 @@ class TclCommand(object):
                 self.original_args = args
                 args, unnamed_args = self.check_args(args)
                 before = self._collection_objects()
-                result = self.execute(args, unnamed_args)
+                with JobCause(self.app):
+                    result = self.execute(args, unnamed_args)
+                    if not self.returns_value:
+                        result = self.check_result(result)
                 if self.returns_value:
                     return result
-                return self._report_new_objects(self.check_result(result), before)
+                return self._report_new_objects(result, before)
         except Exception as unknown:
             error_info = sys.exc_info()
             self.log.error("TCL command '%s' failed. Error text: %s" % (str(self), str(unknown)))
@@ -466,6 +473,11 @@ class TclCommandSignaled(TclCommand):
     output = None
     passes_timeout = False      # True: execute() gets the -timeout of its call as args['timeout'] (None: not given)
     runs_in_worker = True       # False: execute() runs on the Tcl/GUI thread and waits through Qt events
+
+    def _run_job(self, args, unnamed_args):
+        # in the thread that runs the job: its messages give the cause of a failure
+        with JobCause(self.app):
+            return self.check_result(self.execute(args, unnamed_args))
 
     def _report_late_failure(self, handle):
         """
@@ -526,7 +538,7 @@ class TclCommandSignaled(TclCommand):
                     self.app.shell.open_processing(self.get_current_command())
                     before = self._collection_objects()
                     try:
-                        self.output = self.check_result(self.execute(args, unnamed_args))
+                        self.output = self._run_job(args, unnamed_args)
                     except Exception as error:
                         self.error = error
                         self.error_info = sys.exc_info()
@@ -553,8 +565,7 @@ class TclCommandSignaled(TclCommand):
                 before = self._collection_objects()
 
                 # report=False: the failure goes to the Tcl shell below, not to the GUI as a second message
-                handle = self.app.workers.submit(lambda: self.check_result(self.execute(args, unnamed_args)),
-                                                 report=False)
+                handle = self.app.workers.submit(lambda: self._run_job(args, unnamed_args), report=False)
                 # None: no limit
                 if not handle.wait(passed_timeout):
                     self._report_late_failure(handle)

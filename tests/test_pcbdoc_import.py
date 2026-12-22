@@ -15,6 +15,10 @@ from appHandlers.appIO import appIO
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
+class _Signals(QtCore.QObject):
+    cleanup = QtCore.pyqtSignal()
+
+
 class TestPcbDocImport(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -23,7 +27,8 @@ class TestPcbDocImport(unittest.TestCase):
     def setUp(self):
         self.app = SimpleNamespace(log=Mock(), inform=Mock(), splash=None, worker_task=Mock(),
                                    options={}, app_units='MM', new_project_signal=Mock(),
-                                   abort_flag=False, app_obj=Mock(), plot_all=Mock(), file_opened=Mock())
+                                   abort_flag=False, app_obj=Mock(), plot_all=Mock(), file_opened=Mock(),
+                                   cleanup=Mock())
         self.app.projects = SimpleNamespace(is_busy=lambda: False,
                                             active=SimpleNamespace(collection=SimpleNamespace(get_list=lambda: [])))
         self.app.project_filename, self.app.should_we_save = None, False
@@ -83,8 +88,10 @@ class TestPcbDocImport(unittest.TestCase):
 
     def test_proteus_boards_stay_in_separate_projects_until_insertion_and_plots_finish(self):
         self._import_proteus_projects()
+        with self.subTest('a Stop between 2 boards is kept, although the flag is cleared when the board ends'):
+            self._import_proteus_projects(stop=True)
 
-    def _import_proteus_projects(self, names=('Main', 'Power'), members=None, expected=None):
+    def _import_proteus_projects(self, names=('Main', 'Power'), members=None, expected=None, stop=False):
         from test_projects_manager import make_manager, FakeCollection
         from PyQt6.QtGui import QStandardItemModel
 
@@ -94,6 +101,8 @@ class TestPcbDocImport(unittest.TestCase):
         original.collection.objects.append('existing')
         app.app_units = 'MM'
         app.abort_flag = False
+        signals = _Signals()
+        app.cleanup = signals.cleanup
         app.new_project_signal = Mock()
         app.worker_task = Mock()
         app.file_opened = Mock()
@@ -185,6 +194,11 @@ class TestPcbDocImport(unittest.TestCase):
                 io._advance_proteus_import()
                 self.assertIs(projects.active, context)
                 app.workers.pending_count.side_effect = lambda: len(worker_jobs)
+                if stop:
+                    app.cleanup.emit()
+                    io._advance_proteus_import()
+                    self.assertEqual((len(projects.contexts), worker_jobs), (2, []))
+                    return
             io._advance_proteus_import()
         self.assertEqual(original.collection.objects, ['existing'])
         self.assertEqual([ctx.name for ctx in projects.contexts[1:]],

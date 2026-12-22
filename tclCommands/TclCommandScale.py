@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommand
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 
@@ -73,6 +74,10 @@ class TclCommandScale(TclCommand):
         :param unnamed_args:
         :return:
         """
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
         if 'x' not in args and 'y' not in args and 'factor' not in args:
             self.app.log.warning('%s' % "Expected -x <value> -y <value> or -factor <value>")
             self.raise_tcl_error('%s' % "Expected -x <value> -y <value> or -factor <value>")

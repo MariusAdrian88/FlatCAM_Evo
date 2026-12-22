@@ -7,6 +7,7 @@ from appGUI.GUIElements import DialogBoxChoice
 from appCommon.SafeEval import safe_eval
 from appHandlers.appJoinConvert import JOIN_KINDS, join_sources
 from appHandlers.appObjectOps import _finish_origin_move, history_guard
+from appPlugins.Common.editor_state import refuse_transform
 from camlib import affine_translate_matrix, app_option, deepcopy_keep_geometry, merge_zones
 
 from copy import deepcopy
@@ -684,6 +685,9 @@ class appEditor(QtCore.QObject):
         else:
             return
 
+        if refuse_transform(self.app):
+            return
+
         result = {'updates': [], 'error': None, 'refreshed': False, 'threaded': use_thread is True}
 
         def worker_task():
@@ -727,8 +731,10 @@ class appEditor(QtCore.QObject):
                 self.log.exception('Custom Origin failed')
                 result['error'] = str(error)
             finally:
+                self.app.transform_tool._transform_busy = False
                 self.custom_origin_finished.emit(result)
 
+        self.app.transform_tool._transform_busy = True
         if use_thread is True:
             self.worker_task.emit({'fcn': worker_task, 'params': []})
         else:

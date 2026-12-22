@@ -1,5 +1,6 @@
 
 from tclCommands.TclCommand import TclCommand
+from appCommon.JobCause import JobCause
 
 import collections
 import math
@@ -157,6 +158,7 @@ class TclCommandCutout(TclCommand):
             if not solid_geo:
                 self.app.log.debug("TclCommandCutout.geo_init_me() -> Empty solid geometry.")
                 self.app.log.error('[ERROR] %s' % "Failed.")
+                JobCause.note('No geometry after cutout.')
                 return "fail"
 
             try:
@@ -167,6 +169,7 @@ class TclCommandCutout(TclCommand):
 
             if not solid_geo:
                 app_obj.log.warning("TclCommandCutout.execute(). No geometry after cutout.")
+                JobCause.note('No geometry after cutout.')
                 return "fail"
 
             default_tool_data = self.app.options.copy()

@@ -5,6 +5,7 @@ import gettext
 import appTranslation as fcTranslate
 import builtins
 
+from appPlugins.Common.editor_state import editor_is_open
 from camlib import object_circle_steps
 from tclCommands.TclCommand import TclCommand
 
@@ -100,6 +101,11 @@ class TclCommandSubtractObjects(TclCommand):
         close_paths = self._flag(args, 'close_paths', 'tools_sub_close_paths', True)
         keep_target = self._flag(args, 'keep_target', 'tools_sub_keep_target', True)
         delete_subtractors = self._flag(args, 'delete_subtractors', 'tools_sub_delete_subtractors', False)
+
+        # an open editor holds (or still loads) one of the objects: nothing is deleted under it, as in on_delete()
+        if (not keep_target or delete_subtractors) and editor_is_open(self.app):
+            self.raise_tcl_error(_("Save the work in Editor and try again ..."))
+            return 'fail'
 
         target = self.app.collection.get_by_name(target_name)
         if target is None:

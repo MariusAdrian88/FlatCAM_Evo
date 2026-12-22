@@ -8,6 +8,10 @@ from copy import deepcopy
 from math import isfinite
 import time
 
+from PyQt6 import QtCore, QtWidgets
+
+from appMCP import Approvals
+
 
 TOOLS = {}
 PERMISSIONS = {}
@@ -23,7 +27,7 @@ def _tool(action, description, **fields):
 
 
 _tool('connect', 'Request the locally configured sender connection after local approval. No endpoint overrides.')
-_tool('disconnect', 'Disconnect the idle native sender after local approval.')
+_tool('disconnect', 'Disconnect the idle native sender.')
 _tool('start', 'Start the explicitly named, locally selected CNC job after profile checking and local approval. '
       'Native sender checks and dialogs still apply. Auto-probing is not exposed.',
       job=dict(type='string', minLength=1))
@@ -33,7 +37,8 @@ _tool('resume', 'Resume through the native sender safety checks after local appr
 _tool('jog', 'Request one incremental XYZ jog, at most 10 mm, at the locally configured feed after local approval.',
       direction=dict(type='string', enum=list(_DIRECTIONS)),
       step_mm=dict(type='number', exclusiveMinimum=0, maximum=10))
-_tool('spindle', 'Switch spindle on at the locally configured RPM, or off, after local approval.',
+_tool('spindle', 'Switch spindle on at the locally configured RPM, after local approval, or off. While a job runs '
+      'or is on hold, off needs local approval too.',
       enabled=dict(type='boolean'))
 
 
@@ -54,12 +59,32 @@ def _checked_job(job, text):
     return deepcopy(gate)
 
 
-def _permission(client):
+def _confirm_beside_stop(app, text):
+    """A question that is not modal: the Stop and Hold buttons of the sender stay usable while it is open."""
+    box = QtWidgets.QMessageBox(app.ui)
+    box.setWindowTitle('FlatCAM Automation')
+    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    box.setText(text)
+    buttons = QtWidgets.QMessageBox.StandardButton
+    box.setStandardButtons(buttons.Yes | buttons.No)
+    box.setDefaultButton(buttons.No)
+    box.setWindowModality(QtCore.Qt.WindowModality.NonModal)
+    loop = QtCore.QEventLoop()
+    box.finished.connect(loop.quit)
+    box.show()
+    loop.exec()
+    approved = box.clickedButton() == box.button(buttons.Yes)
+    box.deleteLater()
+    return approved
+
+
+def _permission(client, action):
     client.require('inspect')
     client.require('machine')
     app = client.app
-    if (app.automation is not client.runner or client.runner.session is not None
-            or client.session is not None or app.call_source != 'app'
+    # a stop or a hold only makes the machine safer: it does not wait for a transaction or an editor
+    if app.automation is not client.runner or action not in ('hold', 'stop') and (
+            client.runner.session is not None or client.session is not None or app.call_source != 'app'
             or (client.workflow is not None and getattr(client.workflow, 'state', 'running') == 'running')):
         raise PermissionError('Machine actions are unavailable in workflows, transactions or editors.')
 
@@ -159,12 +184,12 @@ def dispatch(client, name, args):
             return _error('invalid_arguments', 'Supply an XYZ direction and a positive step of at most 10 mm.')
         if action == 'spindle' and type(args['enabled']) is not bool:
             return _error('invalid_arguments', 'enabled must be a boolean.')
-        _permission(client)
+        _permission(client, action)
         sender = client.app.grbl_sender_tool
         if sender is None:
             return _error('sender_unavailable', 'The native sender is not available.')
         _eligible(sender, action, args)
-        if action not in ('hold', 'stop'):
+        if Approvals.asks(client, name, args):
             before = _snapshot(client, sender, action, args)
             details = before[1]
             prompt = ('Machine action: %s\nValues: %r\nConfigured target: %r\n'
@@ -175,12 +200,17 @@ def dispatch(client, name, args):
             if action == 'jog':
                 prompt += 'Native increment: %g %s; feed: %g %s/min\n' % (
                     details['step'], details['units'], details['feed'], details['units'])
-            if action == 'spindle':
+            stops_spindle = action == 'spindle' and not args['enabled']
+            if stops_spindle:
+                prompt += 'A job runs on the machine: if the spindle stops in the material, the tool can break.\n'
+            elif action == 'spindle':
                 prompt += 'Configured RPM: %s\n' % details['rpm']
             prompt += 'Approve this action only? Native safety checks still apply.'
-            if not client.app.automation_tool._confirm_dialog(prompt.replace('<', r'\x3c')):
+            prompt = prompt.replace('<', r'\x3c')
+            if not (_confirm_beside_stop(client.app, prompt) if stops_spindle
+                    else client.app.automation_tool._confirm_dialog(prompt)):
                 return _error('cancelled', 'Machine action declined.')
-            _permission(client)
+            _permission(client, action)
             if client.app.grbl_sender_tool is not sender:
                 return _error('stale_approval', 'The sender changed during approval.')
             _eligible(sender, action, args)

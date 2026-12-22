@@ -6,6 +6,7 @@ from math import isfinite
 from PyQt6 import QtCore
 
 from appAutomation.Automation import _unit_factor
+from appCommon.JobCause import JobCause
 from appHandlers.appHistory import history_of
 
 
@@ -63,7 +64,7 @@ def _operation(operation, handler, kinds, description, fields, lengths=(), requi
 _operation('isolate', 'Isolate', ('gerber',),
            'Isolation routing, including rest machining and Voronoi. Default: one combined pass, no pad passes. '
            'Multiple results use outname plus native suffixes; reserve an unused output prefix.', dict(
-    dia=_array(_number()), passes=_number(1, 100, integer=True), overlap=PERCENT, combine=BOOL,
+    dia=DIAMETERS, passes=_number(1, 100, integer=True), overlap=PERCENT, combine=BOOL,
     iso_type=dict(type='integer', enum=[0, 1, 2]), clear_leftovers=BOOL, boundary=REFERENCE,
     trace_boundary=BOOL, milling_type=_enum('cl', 'cv'), pad_passes=_number(0, 100, integer=True),
     tool_shape=_enum('C1', 'C2', 'C3', 'C4', 'B', 'V', 'L'), vtipdia=POSITIVE,
@@ -262,13 +263,14 @@ def dispatch(client, name, args):
                 source_key = 'object' if name == 'flatcam_extract' else 'name'
                 native_args = dict(options, outname=output, **{source_key: obj.obj_options['name']})
                 before = {id(item) for item in app.collection.get_list()}
-                try:
-                    result = handler.execute(native_args, [])
-                finally:
-                    new_objects = [item for item in app.collection.get_list() if id(item) not in before]
-                    created.extend(item.obj_options['name'] for item in new_objects)
-                if result == 'fail' or not new_objects:
-                    raise ValueError('CAM operation did not complete object creation.')
+                with JobCause(app):
+                    try:
+                        result = handler.execute(native_args, [])
+                    finally:
+                        new_objects = [item for item in app.collection.get_list() if id(item) not in before]
+                        created.extend(item.obj_options['name'] for item in new_objects)
+                    if result == 'fail' or not new_objects:
+                        raise ValueError(JobCause.explain('CAM operation did not complete object creation.'))
                 if len(created) > MAX_OUTPUTS:
                     raise ValueError('CAM output limit exceeded.')
                 completed.append(obj.obj_options['name'])

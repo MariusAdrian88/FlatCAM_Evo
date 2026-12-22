@@ -14,6 +14,7 @@ from appGUI.GUIElements import VerticalScrollArea
 from camlib import app_option
 from defaults import AppDefaults
 from appCommon.SafeEval import safe_eval
+from appPlugins.Common.editor_state import transform_refusal
 from appPlugins.ToolTransform.TransformUI import TransformUI
 from appPlugins.ToolTransform.TransformGen import (alt_bounds, bounds_center, bounds_reference_point, parse_point,
                                                     SUPPORTED_KINDS, AFFINE_KINDS)
@@ -300,9 +301,9 @@ class ToolTransform(AppTool):
         return supported
 
     def _start_transform(self):
-        if getattr(self, '_transform_busy', False):
-            self.app.inform.emit('[WARNING_NOTCL] %s' %
-                                 _("Another transformation is still running. Please wait for it to finish."))
+        reason = transform_refusal(self.app)
+        if reason:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % reason)
             return False
         self._transform_busy = True
         return True

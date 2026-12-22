@@ -1,9 +1,10 @@
 """Save a native project copy without adopting its filename or clearing dirty state."""
 
 import os
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from appMCP import Projects
+from appMCP import Approvals, Files, Projects
 
 
 CHECKPOINT = 'project_checkpoint'
@@ -59,8 +60,19 @@ def dispatch(client, name, args):
             return Projects._error('file_exists', 'Checkpoints never overwrite existing files.')
         if not os.path.isdir(os.path.dirname(path)):
             raise ValueError('The destination folder does not exist.')
-        text = 'Create checkpoint\nProject: %s\nFile: %s' % (context.name, path)
-        return Projects._confirm(client, context, permissions, text, lambda: _checkpoint(client.app, path))
+        try:
+            if not Approvals.folder_allowed(client, Path(path), True):
+                return Projects._error('cancelled', 'Local approval was declined.')
+        except Files.ApprovalTimeout:
+            return Projects._error('cancelled', 'Local approval timed out.')
+        # the project or a permission can change while the question is open
+        for permission in permissions:
+            client.require(permission)
+        Projects._ready(client, context)
+        try:
+            return _checkpoint(client.app, path)
+        except Exception as exc:
+            return Projects._error('operation_failed', str(exc))
     except PermissionError as exc:
         return Projects._error('permission_denied', str(exc))
     except (ValueError, OSError) as exc:

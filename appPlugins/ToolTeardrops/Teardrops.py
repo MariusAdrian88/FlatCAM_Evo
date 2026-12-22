@@ -8,6 +8,8 @@ from PyQt6 import QtCore, QtWidgets
 from shapely import LineString
 
 from appTool import AppTool
+from appWorkerStack import StopRequest
+from appPlugins.Common.editor_state import editor_is_open
 from camlib import deepcopy_keep_geometry
 from appGUI.GUIElements import VerticalScrollArea
 from .TeardropsUI import TeardropsUI
@@ -24,6 +26,7 @@ class ToolTeardrops(AppTool):
     def __init__(self, app):
         super().__init__(app)
         self._token = 0
+        self._stop = None       # the StopRequest of the last Apply
         self._markers = None
         self._marker_points = ([], [])
         self.ui = TeardropsUI(self.layout, app)
@@ -105,6 +108,9 @@ class ToolTeardrops(AppTool):
         settings = deepcopy(self.ui.settings())
         self.cancel()
         token = self._token
+        if self._stop is not None:
+            self._stop.close()
+        self._stop = StopRequest(self.app.cleanup)
         self.ui.apply_button.setEnabled(False)
         # References are retained only for completion validation, never passed to generate().
         def worker():
@@ -120,9 +126,14 @@ class ToolTeardrops(AppTool):
         if token != self._token:
             return
         self.ui.apply_button.setEnabled(True)
-        if self.app.abort_flag or self._selected_object() is not obj:
+        self._stop.close()
+        if self._stop.pressed or self._selected_object() is not obj:
             return
         if self.app.collection.get_by_name(obj.obj_options['name']) is not obj:
+            return
+        # the editor holds its own copy: its save would overwrite the teardrops
+        if editor_is_open(self.app):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Save the work in Editor and try again ..."))
             return
         if obj.tools != snapshot[0] or obj.solid_geometry != snapshot[1]:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("The source changed. Apply Teardrops again."))

@@ -51,6 +51,12 @@ APP_TOOL_KEYS = frozenset((
 # Application keys that Import Preferences (File -> Backup) does not take from the file: the source of the updates. A
 # received preferences file must not point Check for Updates and the updater to another repository or share.
 UPDATE_SOURCE_KEYS = frozenset(('global_update_provider', 'global_update_url', 'global_legacy_update_url'))
+# The factory value of global_automation_ai_instructions before it became empty.
+OLD_AI_INSTRUCTIONS = (
+    'Work carefully. Inspect the active target, units, and current geometry before editing. Group related operations '
+    'into small, coherent batches. Verify the result after each batch using geometry checks and, when useful, a '
+    'capture. Stop on errors or unexpected changes, report what happened, and ask before destructive actions. '
+    'Preserve existing work and undo history.')
 
 
 def is_project_key(key):
@@ -202,13 +208,8 @@ class AppDefaults:
         "global_tpdf_lmargin": 20.0,
         "global_tpdf_rmargin": 20.0,
 
-        # Automation: appended verbatim to the copied AI setup instructions; blank appends nothing
-        "global_automation_ai_instructions": ("Work carefully. Inspect the active target, units, and current "
-                                              "geometry before editing. Group related operations into small, "
-                                              "coherent batches. Verify the result after each batch using geometry "
-                                              "checks and, when useful, a capture. Stop on errors or unexpected "
-                                              "changes, report what happened, and ask before destructive actions. "
-                                              "Preserve existing work and undo history."),
+        # Automation: notes of the user that an AI client gets with the status; blank sends nothing
+        "global_automation_ai_instructions": "",
 
         "text_editor_font_family": "",  # empty = the system fixed font
         "text_editor_font_size": 10,
@@ -1610,6 +1611,10 @@ class AppDefaults:
         # Drop it so the factory value of 300 is used.
         if defaults.get('tools_film_png_dpi') == 96:
             defaults.pop('tools_film_png_dpi')
+
+        # the former factory text of the AI instructions is not a text of the user
+        if defaults.get('global_automation_ai_instructions') == OLD_AI_INSTRUCTIONS:
+            defaults.pop('global_automation_ai_instructions')
 
         # The Subtract plugin had one 'delete sources' choice (target and subtractor); it is now 2 choices.
         if 'tools_sub_delete_sources' in defaults:

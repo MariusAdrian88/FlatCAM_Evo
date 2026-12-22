@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -106,7 +107,7 @@ def test_cam_units_convert_settings(real_app):
     assert next(iter(obj.tools.values()))['tooldia'] == pytest.approx(0.254)
 
 
-def test_cam_batch_reports_partial_failure_without_queued_success(real_app):
+def test_cam_batch_reports_partial_failure_without_queued_success(real_app, monkeypatch, subtests):
     from appMCP.Cam import dispatch
 
     app = real_app
@@ -124,6 +125,55 @@ def test_cam_batch_reports_partial_failure_without_queued_success(real_app):
     assert result['created'] == ['cam_batch_output_first']
     assert app.collection.get_by_name('cam_batch_output_first') is not None
     assert app.collection.get_by_name('cam_batch_output_second') is None
+
+    def empty(obj, app_obj):
+        obj.units = app.app_units
+        obj.solid_geometry = []
+        obj.follow_geometry = []
+        obj.tools = {}
+
+    app.app_obj.new_object('gerber', 'cause_empty', empty, plot=False)
+    source(app, 'cause_gerber')
+    source(app, 'cause_geometry', 'geometry')
+    source(app, 'cause_excellon', 'excellon')
+    failures = (
+        ('cutout', 'cause_gerber', dict(type='rect', dia=0.8, gaps='8', gapsize=20.0), 'gaps do not fit'),
+        ('cutout', 'cause_empty', dict(dia=0.8, gaps='4', gapsize=1.0), 'No geometry'),
+        ('isolate', 'cause_empty', dict(dia=[0.2]), 'Empty Geometry'),
+        ('paint', 'cause_geometry', dict(tooldia=[50.0], all=True), 'tool diameter is too big'),
+        ('copper_clear', 'cause_gerber', dict(tooldia=[50.0], all=True), 'tool diameter is too big'),
+    )
+    for index, (operation, name, settings, cause) in enumerate(failures):
+        with subtests.test('the cause of a refused job', operation=operation, source=name):
+            result = dispatch(cam_client(app), 'flatcam_' + operation, dict(
+                names=[name], outnames=['cause_out_%d' % index], units='mm', settings=settings))
+            assert result['status'] == 'error', result
+            assert cause in result['message'], result['message']
+
+    for command, cause in (
+            ('cutout cause_gerber -type rect -dia 0.8 -gaps 8 -gapsize 20', 'gaps do not fit'),
+            ('paint cause_geometry -tooldia 50 -all 1', 'tool diameter is too big'),
+            ('isolate cause_empty -dia 0.2', 'Empty Geometry'),
+            ('ncc cause_gerber -tooldia 50 -all', 'tool diameter is too big'),
+            ('drillcncjob cause_excellon -drillz -1 -toolchangexy a', 'coordinates like x,y. Got: a')):
+        with subtests.test('the Tcl error gives the cause', command=command):
+            with pytest.raises(Exception, match=cause):
+                app.shell.tcl.eval(command)
+
+    with subtests.test('the error of a job in another thread is not the cause'):
+        def cutout_beside_another_job(*args):
+            other = threading.Thread(target=app.inform.emit, args=('[ERROR_NOTCL] Text of another job',))
+            other.start()
+            other.join()
+            return []
+
+        monkeypatch.setattr(app.cutout_tool, 'rect_cutout_handler', cutout_beside_another_job)
+        result = dispatch(cam_client(app), 'flatcam_cutout', dict(
+            names=['cause_gerber'], outnames=['cause_other'], units='mm',
+            settings=dict(type='rect', dia=0.8, gaps='4', gapsize=1.0)))
+        assert result['status'] == 'error', result
+        assert 'another job' not in result['message']
+        assert 'No geometry' in result['message']
 
 
 def test_cam_isolation_separate_passes_and_selected_targets(real_app, monkeypatch):

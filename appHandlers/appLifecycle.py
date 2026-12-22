@@ -483,6 +483,11 @@ class AppLifecycle(QtCore.QObject):
         if silent is False:
             self.log.debug("AppLifecycle.quit_application() --> App Defaults saved.")
 
+        # nothing can cancel the exit from here: close the MCP server while the application is still complete
+        mcp_server = sys.modules.get('appMCP.Server')
+        if mcp_server is not None:
+            mcp_server.stop_servers()
+
         # hide the UI so the user experiences a faster shutdown
         self.app.ui.hide()
 

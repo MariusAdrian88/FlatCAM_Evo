@@ -523,6 +523,8 @@ class Excellon(Geometry):
         try:
             if self.parse_lines(estr) == "fail":
                 return "fail"
+        except grace:
+            raise
         except Exception:
             self.app.log.error("Excellon parse_file() failed:\n%s" % traceback.format_exc())
             return "fail"
@@ -575,6 +577,8 @@ class Excellon(Geometry):
                     self._store_holes(st)
 
             self.app.log.info("Zeros: %s, Units %s." % (self.zeros, self.units))
+        except grace:
+            raise
         except Exception:
             self.app.log.error("Excellon PARSING FAILED. Line %d: %s" % (line_num, eline))
             msg = '[ERROR_NOTCL] %s' % _("An internal error has occurred. See shell.\n")

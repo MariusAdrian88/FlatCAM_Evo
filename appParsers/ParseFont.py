@@ -43,6 +43,7 @@ log = logging.getLogger('base2')
 
 # font files the text tools parse; collections hold several faces in one file
 COLLECTION_EXTENSIONS = ('.ttc', '.otc')
+FT_UNKNOWN_FILE_FORMAT = 0x02
 # faces without scalable outlines are rendered from their native bitmap strike
 BITMAP_EXTENSIONS = ('.bdf', '.pcf', '.fon', '.fnt')
 FONT_EXTENSIONS = ('.ttf', '.otf') + COLLECTION_EXTENSIONS + BITMAP_EXTENSIONS
@@ -547,7 +548,11 @@ class ParseFont:
             try:
                 system_fonts.append((font, ParseFont._font_names(font)))
             except Exception as e:
-                log.error("ParseFont.get_fonts_by_types() --> Could not get the font name. %s" % str(e))
+                if isinstance(e, ft.FT_Exception) and e.errcode == FT_UNKNOWN_FILE_FORMAT:
+                    # e.g. the vector .fon fonts of Windows (Modern, Roman, Script): FreeType reads only bitmap ones
+                    log.debug("ParseFont.get_fonts_by_types() --> Unsupported font format skipped: %s" % font)
+                else:
+                    log.error("ParseFont.get_fonts_by_types() --> Could not get the font name of %s. %s" % (font, e))
 
         # split the installed fonts by type: regular, bold, italic (oblique), bold-italic and
         # store them in separate dictionaries {name: file_path/filename.ttf}

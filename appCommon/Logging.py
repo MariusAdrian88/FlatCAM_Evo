@@ -135,8 +135,9 @@ def start_pool_logging(context=None):
         if _queue is None:
             # Proxy puts are synchronous, without a child-side feeder thread. The existing terminate()/join()
             # shutdown therefore cannot corrupt this queue or lose an already queued record.
-            _manager = SyncManager(ctx=context or multiprocessing.get_context())
-            _manager.start(initializer=_initialize_log_manager)
+            manager = SyncManager(ctx=context or multiprocessing.get_context())
+            manager.start(initializer=_initialize_log_manager)
+            _manager = manager  # only a started manager can be shut down
             _queue = _manager.Queue()
             _start_listener()
             # Before multiprocessing's finalizers stop the transport server.

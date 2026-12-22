@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommand
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 import math
@@ -64,6 +65,10 @@ class TclCommandOffset(TclCommand):
         :param unnamed_args:
         :return:
         """
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
 
         move_to = args['to'] if 'to' in args else None
         if move_to is not None and ('x' in args or 'y' in args):

@@ -137,14 +137,16 @@ from appEditors.appExcEditor import AppExcEditor
 from appEditors.appGerberEditor import AppGerberEditor, edit_copy_name
 from appEditors.appTextEditor import AppTextEditor
 from appEditors.appGCodeEditor import AppGCodeEditor
+from appEditors.removed_object import edited_object, edited_object_is_removed, exit_editor_of_removed_object
 from appParsers import feature_access
 
 # App Workers
 from appProcess import *
-from appWorkerStack import WorkerStack, background_timeout_ms
+from appWorkerStack import WorkerStack, background_timeout_ms, current_task
 
 # App Plugins
 from appPlugins import *
+from appPlugins.Common.editor_state import object_job_running
 
 try:
     from numpy import Inf
@@ -438,7 +440,7 @@ class App(QtCore.QObject):
         self.gcode_editor = None
 
         # Thread/process control
-        self.abort_flag = False  # when True, the app has to return from any thread
+        self.abort_flag = False  # when True, the app has to return from any thread; per task in the workers
         self.pool = None
 
         # Data/Lists
@@ -1298,7 +1300,8 @@ class App(QtCore.QObject):
         QtCore.QThread.currentThread().setPriority(QtCore.QThread.Priority.HighPriority)
         self.workers = WorkerStack(workers_number=w_number)
 
-        self.worker_task.connect(self.workers.add_task)
+        # direct: a task that a cancelled task sends is cancelled too
+        self.worker_task.connect(self.workers.add_task, QtCore.Qt.ConnectionType.DirectConnection)
         # the workers report an exception on the signal of the stack
         self.workers.thread_exception.connect(self.thread_exception)
         self.thread_exception.connect(self.on_thread_exception)
@@ -1558,6 +1561,7 @@ class App(QtCore.QObject):
         # ####################################### VARIOUS SIGNALS ###################################################
         # connect the abort_all_tasks related slots to the related signals
         self.proc_container.idle_flag.connect(self.app_is_idle)
+        self.workers.task_finished.connect(self.app_is_idle)
 
         # signal emitted when a tab is closed in the Plot Area
         self.ui.plot_tab_area.tab_closed_signal.connect(self.on_plot_area_tab_closed)
@@ -2100,8 +2104,7 @@ class App(QtCore.QObject):
         elif ext in reg.dxf_list:
             self.worker_task.emit({'fcn': self.f_handlers.import_dxf, 'params': [argument, 'geometry', None]})
         elif ext in reg.pdf_list:
-            self.pdf_tool.periodic_check(1000)
-            self.worker_task.emit({'fcn': self.pdf_tool.open_pdf, 'params': [argument]})
+            self.pdf_tool.start_import(argument)
         elif silent is False:
             self.inform.emit('[WARNING_NOTCL] %s %s' % (_("Not a file that FlatCAM opens:"), argument))
 
@@ -2593,6 +2596,7 @@ class App(QtCore.QObject):
 
         # reinstall all the Tools as some may have been removed when the data was removed from the Tools Tab
         # first remove all of them
+        mcp_state = self.automation_tool.release_server()     # a running MCP server goes on, as the Sender does
         self.remove_tools()
 
         # re-add the TCL "Shell" action to the Plugins menu, after the category submenus, and reconnect it
@@ -2607,6 +2611,7 @@ class App(QtCore.QObject):
             self.install_tools(init_tcl=init_tcl)
         except AttributeError:
             pass
+        self.automation_tool.take_server(mcp_state)
 
         self.log.debug("%s: %s" % ("Tools are initialized in", str(time.time() - t0)))
 
@@ -2683,6 +2688,12 @@ class App(QtCore.QObject):
         :return: None
         """
         self.defaults.report_usage("on_editing_start()")
+
+        # the editor would load a half-changed geometry and its save would overwrite the result of the job
+        if object_job_running(self):
+            self.inform.emit('[WARNING_NOTCL] %s' %
+                             _("Another transformation is still running. Please wait for it to finish."))
+            return 'fail'
 
         if self.call_source == 'geo_editor' and AppGeoEditor.reject_busy(self.geo_editor):
             return 'fail'
@@ -2898,6 +2909,14 @@ class App(QtCore.QObject):
         :return:                'fail' if busy, 'pending' while geometry source generation is deferred, else None
         """
         self.defaults.report_usage("on_editing_finished()")
+        # a measurement started in the editor stops first: it gives the mouse and call_source back to the editor
+        if self.call_source == 'measurement' and self.distance_tool is not None and self.distance_tool.active:
+            self.distance_tool.on_exit()
+
+        # there is nothing to save into, and another selected object must not get the content: always leave
+        if edited_object_is_removed(self):
+            return exit_editor_of_removed_object(self)
+
         if editor_action is not None:
             if gerber_action is not None or editor_action not in ('save', 'discard') or \
                     self.call_source not in ('geo_editor', 'exc_editor'):
@@ -2914,10 +2933,6 @@ class App(QtCore.QObject):
         # do not update a Geometry/"Excellon"/Gerber/GCode object unless it comes out of an editor
         if self.call_source == 'app':
             return
-
-        # a measurement started in the editor stops first: it gives the mouse and call_source back to the editor
-        if self.call_source == 'measurement' and self.distance_tool is not None and self.distance_tool.active:
-            self.distance_tool.on_exit()
 
         # A pending automation session is decided in the editor (Accept or Rollback):
         # leaving now would save provisional geometry and lose the session silently.
@@ -2939,9 +2954,17 @@ class App(QtCore.QObject):
         except Exception:
             pass
 
-        # This is the object that exit from the Editor. It may be the edited object, but it can be a new object
-        # created by the Editor
-        edited_obj = self.collection.get_active()
+        # the object that the editor opened: another one can be active by now (new object, Tcl, automation)
+        edited_obj = edited_object(self)
+        if edited_obj is None:
+            edited_obj = self.collection.get_active()
+
+        def select_edited():
+            # leave the editor with the edited object selected, as when the selection was not changed
+            selected = self.collection.get_selected()
+            if len(selected) != 1 or selected[0] is not edited_obj:
+                self.collection.set_all_inactive()
+                self.collection.set_active(edited_obj.obj_options['name'])
 
         if edited_obj is None:
             self.inform.emit('[WARNING_NOTCL] %s' % _("No object is selected."))
@@ -2974,6 +2997,10 @@ class App(QtCore.QObject):
                 response = msgbox.clickedButton()
             else:
                 response = bt_yes if action == 'save' else bt_no
+
+            # also removed while the dialog was open
+            if edited_object_is_removed(self):
+                return exit_editor_of_removed_object(self)
 
             # The modal dialog processes events: recheck before accepting either Save or Discard.
             if self.call_source == 'geo_editor' and AppGeoEditor.reject_busy(self.geo_editor):
@@ -3113,6 +3140,8 @@ class App(QtCore.QObject):
                         # not all objects have this attribute
                         pass
 
+                    if not save_as_new:
+                        select_edited()
                     self.inform.emit('[selected] %s %s' % (obj_type, _("is updated, returning to App...")))
                     self.post_edit_sig.emit()
 
@@ -3201,6 +3230,7 @@ class App(QtCore.QObject):
                 )
                 return
 
+        select_edited()
         self.post_edit_sig.emit()
 
     def on_editing_final_action(self):
@@ -4165,19 +4195,42 @@ class App(QtCore.QObject):
         interrupt = getattr(self, 'script_interrupt', None)
         if interrupt is not None:
             interrupt.cancel.set()
-        if self.abort_flag is False:
+        if not self.abort_flag or self.workers.pending_count() > self.workers.cancelled_count():
             msg = "%s %s" % (_("Aborting."), _("The current task will be gracefully closed as soon as possible..."))
             self.inform.emit(msg)
-            # only the end of a process clears the flag (app_is_idle()): set while no Tcl script, process or worker
-            # task runs, it would cancel the next task that the user starts
-            self.abort_flag = interrupt is not None or self.proc_container.get_procs_count() > 0 or \
-                self.workers.pending_count() > 0
-            self.cleanup.emit()  # noqa
+        # set while no Tcl script, process or worker task runs, it would cancel the next task that the user starts.
+        # Set it again when it is set: a second press also stops the tasks that started after the first one
+        if interrupt is not None or self.proc_container.get_procs_count() > 0 or self.workers.pending_count() > 0:
+            self.abort_flag = True
+        self.cleanup.emit()  # noqa
 
     def app_is_idle(self):
-        if self.abort_flag:
-            self.inform.emit('[WARNING_NOTCL] %s' % _("The current task was gracefully closed on user request..."))
-            self.abort_flag = False
+        """
+        Called at the end of the last process and of each worker task. Removes the stop request when all the work
+        that it was for has ended.
+        """
+        if not self.abort_flag or getattr(self, 'script_interrupt', None) is not None:
+            return
+        if self.proc_container.get_procs_count() or self.workers.cancelled_count():
+            return
+        self.inform.emit('[WARNING_NOTCL] %s' % _("The current task was gracefully closed on user request..."))
+        self.abort_flag = False
+
+    @property
+    def abort_flag(self):
+        """
+        True: stop the work. In a worker task or a gui_task() job (a process, a Tcl script) it is the request for
+        that job: a job that started after the cancel does not see it, a cancelled job sees it until it ends.
+        """
+        task = current_task()
+        return self._abort_flag if task is None else task.cancelled
+
+    @abort_flag.setter
+    def abort_flag(self, value):
+        self._abort_flag = bool(value)
+        workers = self.__dict__.get('workers')      # None until the workers crew is made
+        if workers is not None:
+            workers.mark_tasks(bool(value))
 
     def on_selectall(self):
         self.object_ops.on_selectall()

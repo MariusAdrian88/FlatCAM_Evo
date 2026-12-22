@@ -35,7 +35,7 @@ from camlib import (
     clearing_error,
     project_units,
 )
-from camlib import app_option
+from camlib import app_option, process_gui_events
 from appParsers.feature_access import fused_solid
 from appCommon.SafeEval import safe_eval
 from appPlugins.ToolPaint import PaintModel
@@ -707,8 +707,7 @@ class PaintGen:
 
     def _check_abort(self):
         # Only the GUI thread may pump the event loop (the Abort button is handled there).
-        if _on_gui_thread():
-            QtWidgets.QApplication.processEvents()
+        process_gui_events()
         if self.app.abort_flag:
             raise grace
 

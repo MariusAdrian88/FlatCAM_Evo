@@ -1162,6 +1162,14 @@ class AppUIActions(QtCore.QObject):
             else:
                 self.app.setup_default_properties_tab()
 
+    def editor_panel_shown(self):
+        """
+        True while the Properties tab shows the panel of an open editor. Nothing else may take its place then.
+        """
+        notebook = self.ui.notebook
+        return self.app.call_source != 'app' and \
+            notebook.tabText(notebook.indexOf(self.ui.properties_tab)) == _("Editor")
+
     def setup_default_properties_tab(self):
         """
         Default text for the Properties tab when is not taken by the Object UI.
@@ -1169,6 +1177,9 @@ class AppUIActions(QtCore.QObject):
         :return:
         """
         from appGUI.GUIElements import FCTree
+
+        if self.editor_panel_shown():
+            return
 
         # Tree Widget
         d_properties_tw = FCTree(columns=2)

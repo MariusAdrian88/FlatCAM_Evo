@@ -9,10 +9,12 @@ from unittest.mock import Mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from PyQt6 import QtCore, QtWidgets
 from shapely import LineString
 from shapely.geometry import Point
 from appHandlers.appHistory import (COORD_BYTES, HistoryError, HistoryManager, HistoryStep, SnapshotStep,
                                     invert_matrix, object_state)
+from camlib import process_gui_events
 from appHandlers.appProjects import ProjectManager
 from appObjects.ProjectContext import ProjectContext
 from tests.helpers_objects import make_app, make_gerber  # noqa: F401,E402
@@ -92,6 +94,85 @@ class TestManager(unittest.TestCase):
         self.assertEqual(log, [('undo', 'b'), ('undo', 'a')])
         h.redo()
         self.assertEqual(log[2:], [('redo', 'a'), ('redo', 'b')])
+
+        qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+        def pumped(action):
+            QtCore.QTimer.singleShot(0, action)
+            process_gui_events()
+
+        def in_worker(action):
+            job = threading.Thread(target=action)
+            job.start()
+            job.join()
+
+        def labels():
+            return [s.label for s in h.undo_stack]
+
+        def one(label, uids=()):
+            h.push(FakeStep(label, log, uids=uids))
+
+        def user_group():
+            with h.group('user group'):
+                one('u1')
+                pumped(lambda: one('u2 in a dialog'))
+                one('u3')
+
+        for case, act, expected in (
+                ('a click while the group pumps', lambda: pumped(lambda: one('user')), ['user', 'all']),
+                ('a worker job', lambda: in_worker(lambda: one('user')), ['user', 'all']),
+                ('a group of a job of the user', lambda: pumped(user_group), ['u2 in a dialog', 'user group', 'all']),
+                ('a group of a worker', lambda: in_worker(user_group), ['user group', 'all']),
+                ('the object of the group changed by the user', lambda: pumped(lambda: one('user', uids={1})),
+                 ['all', 'user', 'all'])):
+            with self.subTest(case):
+                h.clear()
+                with h.group('all'):
+                    one('a', uids={1})
+                    act()
+                    one('b', uids={2})
+                self.assertEqual(labels(), expected)
+
+        with self.subTest('a worker opens its group first'):
+            h.clear()
+            opened, release = threading.Event(), threading.Event()
+
+            def move():
+                with h.group('move'):
+                    one('m1')
+                    opened.set()
+                    release.wait(5)
+                    one('m2')
+
+            job = threading.Thread(target=move)
+            job.start()
+            opened.wait(5)
+            with h.group('ai'):
+                one('a')
+            release.set()
+            job.join()
+            self.assertEqual([[p.label for p in getattr(s, 'steps', [s])] for s in h.undo_stack], [['a'], ['m1', 'm2']])
+
+        with self.subTest('no Undo while a group is open, an error closes the group'):
+            h.clear()
+            one('before')
+            with self.assertRaises(ValueError):
+                with h.group('all'):
+                    one('a')
+                    pumped(lambda: self.assertFalse(h.undo()))
+                    raise ValueError
+            self.assertEqual(labels(), ['before', 'all'])
+            self.assertTrue(h.undo())
+
+        with self.subTest('a failed save keeps the step of the user'):
+            h.clear()
+            with self.assertRaises(ValueError):
+                with h.restoring_stacks():
+                    one('own')
+                    pumped(lambda: one('user'))
+                    raise ValueError
+            self.assertEqual(labels(), ['user'])
+        del qapp
 
     def test_suspended_and_headless(self):
         h, app = manager()
@@ -626,7 +707,7 @@ def test_rotate_30_undo_restores_bounds(fc, no_plot, monkeypatch, kind, filename
     assert fc.history.redo() and np.allclose(_bounds(obj), b1, atol=1e-3)
 
 
-def test_transform_tool_group_undo(fc, no_plot, monkeypatch):
+def test_transform_tool_group_undo(fc, no_plot, monkeypatch, subtests):
     g1 = _load(fc, 'gerber', 'unify_mixed.gbr', 'tt1')
     g2 = _load(fc, 'gerber', 'unify_mixed.gbr', 'tt2')
     _select(fc, monkeypatch, [g1, g2])
@@ -637,6 +718,65 @@ def test_transform_tool_group_undo(fc, no_plot, monkeypatch):
     assert not np.allclose(_bounds(g1), b1)
     assert fc.history.undo()
     assert np.allclose(_bounds(g1), b1, atol=1e-6) and np.allclose(_bounds(g2), b2, atol=1e-6)
+
+    jobs, said = [], []
+
+    class Queue:
+        def emit(self, job):
+            jobs.append(job)
+
+    def told(text):
+        said.append(text)
+
+    fc.inform.connect(told)
+    monkeypatch.setattr(fc, 'worker_task', Queue())
+    monkeypatch.setattr(fc.edit_class, 'worker_task', fc.worker_task)
+    monkeypatch.setattr('appHandlers.appEdit.DialogBoxChoice',
+                        lambda **kwargs: SimpleNamespace(ok=True, location_point='bl'))
+    monkeypatch.setattr(g1.ui.offsetvector_entry, 'get_value', lambda: (3.0, 0.0))
+    monkeypatch.setattr(g1, 'read_form', lambda: None)
+    starts = {
+        'transform plugin': lambda: fc.transform_tool._queue(fc.transform_tool.on_offset, ['X', 3.0, [g1]]),
+        'canvas move': lambda: fc.move_tool.move_handler((3, 0), [g1]),
+        'move to origin': fc.on_move2origin,
+        'set origin': lambda: fc.on_set_zero_click(None, location=(3, 0)),
+        'custom origin': fc.edit_class.on_custom_origin,
+        'properties offset': g1.on_offset_button_click,
+    }
+    for name, start in starts.items():
+        with subtests.test('the editor does not open while a job changes the object', job=name):
+            start()
+            with monkeypatch.context() as patch:
+                patch.setattr(fc.collection, 'get_active', lambda: None)
+                del said[:]
+                fc.on_editing_start()
+                assert any('transformation' in text for text in said), said
+                while jobs:
+                    job = jobs.pop(0)
+                    job['fcn'](*job['params'])
+                QtWidgets.QApplication.processEvents()
+                del said[:]
+                fc.on_editing_start()
+                assert not any('transformation' in text for text in said), said
+    starts['flip'] = fc.on_flipx
+    starts['rotate'] = lambda: fc.on_rotate(silent=True, preset=30)
+    starts['tcl offset'] = lambda: fc.shell.tcl.eval('offset tt1 3 0')
+    for name, start in starts.items():
+        with subtests.test('no transformation while an editor is open', job=name):
+            with monkeypatch.context() as patch:
+                patch.setattr(fc, 'call_source', 'grb_editor')
+                before = _bounds(g1)
+                del said[:]
+                try:
+                    start()
+                except Exception as error:
+                    said.append(str(error))
+                while jobs:
+                    job = jobs.pop(0)
+                    job['fcn'](*job['params'])
+                assert np.allclose(_bounds(g1), before, atol=1e-9)
+                assert any('Editor' in text for text in said), said
+    fc.inform.disconnect(told)
 
 
 def _source_without_time(text):
@@ -1442,7 +1582,7 @@ def test_dblsided_registered_bounds_ignore_cleared_copper(fc, no_plot, composed)
     tool.deleteLater()
 
 
-def test_dblsided_process_is_one_undo_and_survives_reload(fc, no_plot):
+def test_dblsided_process_is_one_undo_and_survives_reload(fc, no_plot, monkeypatch, subtests):
     tool, top, bottom, drills, pads = _dbl_sources(fc, 'dbl_flip', reflected=True)
     xmin, ymin, xmax, ymax = drills.bounds()
     appHistory.apply_matrix_to_object(drills, (-1, 0, 0, 1, xmin + xmax, 0))
@@ -1453,6 +1593,14 @@ def test_dblsided_process_is_one_undo_and_survives_reload(fc, no_plot):
     expected = pads.copy()
     expected[:, 0] = _bounds(top)[0] + _bounds(top)[2] - expected[:, 0]
     n = _stack(fc)
+    with subtests.test('a match that ends while an editor is open changes nothing'):
+        with monkeypatch.context() as patch:
+            tool.on_process()
+            patch.setattr(fc, 'call_source', 'grb_editor')
+            _wait_dbl(tool)
+        assert _stack(fc) == n
+        for obj, original in zip((top, bottom, drills), originals):
+            assert _bounds(obj) == pytest.approx(original)
     tool.on_process()
     _wait_dbl(tool)
     _one_step(fc, n, '2-Sided')

@@ -16,6 +16,7 @@ from copy import deepcopy
 import numpy as np
 
 from appCommon.SafeEval import safe_eval
+from appPlugins.Common.editor_state import refuse_transform
 
 from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix, app_option)
 from appHandlers.appHistory import supports_matrix, transform_metadata
@@ -95,6 +96,8 @@ class AppObjectOps(QtCore.QObject):
         :return:
         """
         self.defaults.report_usage("on_flipy()")
+        if refuse_transform(self.app):
+            return
 
         obj_list = self.app.collection.get_selected()
         xminlist = []
@@ -149,6 +152,8 @@ class AppObjectOps(QtCore.QObject):
         :return:
         """
         self.defaults.report_usage("on_flipx()")
+        if refuse_transform(self.app):
+            return
 
         obj_list = self.app.collection.get_selected()
         xminlist = []
@@ -204,6 +209,8 @@ class AppObjectOps(QtCore.QObject):
         :return:
         """
         self.defaults.report_usage("on_rotate()")
+        if refuse_transform(self.app):
+            return
 
         obj_list = self.app.collection.get_selected()
         xminlist = []
@@ -267,6 +274,8 @@ class AppObjectOps(QtCore.QObject):
         :return:
         """
         self.defaults.report_usage("on_skewx()")
+        if refuse_transform(self.app):
+            return
 
         obj_list = self.app.collection.get_selected()
         xminlist = []
@@ -320,6 +329,8 @@ class AppObjectOps(QtCore.QObject):
         :return:
         """
         self.defaults.report_usage("on_skewy()")
+        if refuse_transform(self.app):
+            return
 
         obj_list = self.app.collection.get_selected()
         xminlist = []
@@ -373,6 +384,8 @@ class AppObjectOps(QtCore.QObject):
         :return: None
         """
         self.defaults.report_usage("on_set_origin()")
+        if refuse_transform(self.app):
+            return
 
         self.inform.emit(_('Click to set the origin ...'))
         self.app.inhibit_context_menu = True
@@ -445,7 +458,21 @@ class AppObjectOps(QtCore.QObject):
         noplot_sig = noplot
         right_button = 2
 
+        def start():
+            app_obj = self.app
+            app_obj.transform_tool._transform_busy = True
+            if use_thread is True:
+                app_obj.worker_task.emit({'fcn': worker_task, 'params': [app_obj]})
+            else:
+                worker_task(app_obj)
+
         def worker_task(app_obj):
+            try:
+                set_origin(app_obj)
+            finally:
+                app_obj.transform_tool._transform_busy = False
+
+        def set_origin(app_obj):
             with app_obj.proc_container.new(_("Setting Origin...")):
                 obj_list = app_obj.collection.get_list()
 
@@ -486,10 +513,9 @@ class AppObjectOps(QtCore.QObject):
 
             x, y = location
 
-            if use_thread is True:
-                self.app.worker_task.emit({'fcn': worker_task, 'params': [self.app]})
-            else:
-                worker_task(self.app)
+            if refuse_transform(self.app):
+                return 'fail'
+            start()
 
             self.app.should_we_save = True
             return
@@ -515,10 +541,9 @@ class AppObjectOps(QtCore.QObject):
             self.app.plotcanvas.graph_event_disconnect('mouse_release', self.on_set_zero_click)
             self.app.inhibit_context_menu = False
 
-            if use_thread is True:
-                self.app.worker_task.emit({'fcn': worker_task, 'params': [self.app]})
-            else:
-                worker_task(self.app)
+            if refuse_transform(self.app):
+                return
+            start()
 
             self.app.should_we_save = True
         elif event is not None and event.button == right_button:
@@ -534,6 +559,9 @@ class AppObjectOps(QtCore.QObject):
         :param use_thread: Control if to use threaded operation. Boolean.
         :return:
         """
+        if refuse_transform(self.app):
+            return
+
         # The tree selection belongs to the GUI thread, not the eventual worker.
         obj_list = tuple(self.app.collection.get_selected())
         if not obj_list:
@@ -565,8 +593,10 @@ class AppObjectOps(QtCore.QObject):
                 self.log.exception('Move2Origin failed')
                 result['error'] = str(error)
             finally:
+                self.app.transform_tool._transform_busy = False
                 self.move_origin_finished.emit(result)
 
+        self.app.transform_tool._transform_busy = True
         if use_thread is True:
             self.app.worker_task.emit({'fcn': worker_task, 'params': []})
         else:

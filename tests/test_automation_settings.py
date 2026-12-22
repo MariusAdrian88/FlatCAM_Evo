@@ -5,13 +5,14 @@ import pytest
 
 from appCommon.machine_profile.profile import MachineProfile, save_profile
 from appMCP import Settings
+from appMCP.Records import Record
 
 
 @pytest.fixture
 def client(tmp_path):
     options = dict(units='MM', tools_iso_passes=2, tools_iso_overlap=10, gerber_solid=True,
                    global_machine_profiles_folder=str(tmp_path), global_token='secret')
-    return SimpleNamespace(app=SimpleNamespace(options=options, preprocessors={'Mill': object()}))
+    return SimpleNamespace(app=SimpleNamespace(options=options, preprocessors={'Mill': object()}), record=Record())
 
 
 def test_preferences_are_scoped_and_reversible(client):
@@ -55,7 +56,7 @@ def test_read_only_catalogs(client, tmp_path):
 
 
 def test_approved_settings_inventory(client, tmp_path, monkeypatch):
-    from appMCP import Projects
+    from appMCP import Files, Projects
     from appGUI import machine_profile_ui
 
     granted = {'inspect', 'settings', 'read_file', 'save_file'}
@@ -74,7 +75,11 @@ def test_approved_settings_inventory(client, tmp_path, monkeypatch):
     client.app.flush_recent_items = lambda: None
     approved = []
 
-    def confirm(client, context, permissions, text, action):
+    real_confirm = Projects._confirm
+
+    def confirm(client, context, permissions, text, action, name, args):
+        if name == 'flatcam_export_preferences':
+            return real_confirm(client, context, permissions, text, action, name, args).result()
         approved.append((permissions, action))
         return 'pending'
 
@@ -98,10 +103,24 @@ def test_approved_settings_inventory(client, tmp_path, monkeypatch):
     assert 'global_token' not in json.dumps(Settings.dispatch(client, 'flatcam_discover_options', {}))
     assert Settings.dispatch(client, 'flatcam_application_paths', {})['paths']['data'] == str(tmp_path)
     path = tmp_path / 'preferences.json'
-    Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})
-    permissions, action = approved.pop()
-    assert 'save_file' in permissions and not path.exists()
-    action()
+    # an export asks for the folder, not for the call
+    asked = []
+    monkeypatch.setattr(Projects, '_ready', lambda client, context: None)
+    monkeypatch.setattr(Files, '_confirm', lambda app, text: bool(asked.append(text)))
+    client.app.ui = None
+    declined = Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})
+    assert declined['code'] == 'cancelled' and not path.exists()
+
+    def during_question(app, text):
+        (tmp_path / 'race.json').write_text('keep')
+        return True
+
+    monkeypatch.setattr(Files, '_confirm', during_question)
+    result = Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(tmp_path / 'race.json')})
+    assert result['status'] == 'error' and (tmp_path / 'race.json').read_text() == 'keep'
+    monkeypatch.setattr(Files, '_confirm', lambda app, text: True)
+    assert Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})['status'] == 'ok'
+    assert not approved
     assert 'secret' not in path.read_text()
     with pytest.raises(ValueError):
         Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(path)})
@@ -116,12 +135,6 @@ def test_approved_settings_inventory(client, tmp_path, monkeypatch):
     action()
     assert client.settings_overrides['tools_iso_passes'] == 8
     assert client.app.options['tools_iso_passes'] == 2
-    Settings.dispatch(client, 'flatcam_export_preferences', {'path': str(tmp_path / 'race.json')})
-    permissions, action = approved.pop()
-    (tmp_path / 'race.json').write_text('keep')
-    with pytest.raises(FileExistsError):
-        action()
-    assert (tmp_path / 'race.json').read_text() == 'keep'
     Settings.dispatch(client, 'flatcam_import_preferences', {'path': str(path)})
     permissions, action = approved.pop()
     path.write_text(json.dumps({'tools_iso_passes': 9}))
@@ -171,7 +184,7 @@ def test_native_paths_and_preference_persistence(client, tmp_path, monkeypatch):
         has_pending_edits=lambda: dirty[0], save_defaults=lambda: saved.append('defaults'),
         use_project_settings=lambda: saved.append('project'))
     monkeypatch.setattr(Projects, '_confirm',
-                        lambda client, context, permissions, text, action: pending.append(action))
+                        lambda client, context, permissions, text, action, name, args: pending.append(action))
     assert Settings.dispatch(client, 'flatcam_get_path', {})['path'] == ''
     Settings.dispatch(client, 'flatcam_set_path', {'path': str(tmp_path)})
     assert not cwd and client.app.options['global_tcl_path'] == ''

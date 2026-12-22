@@ -95,7 +95,6 @@ class TestUpdateView(unittest.TestCase):
         model.select(second, QtCore.QItemSelectionModel.SelectionFlag.Select)
         self.col.app.on_notebook_tab_changed.reset_mock()
         self.col.app.setup_default_properties_tab.reset_mock()
-        self.col.app.ui.properties_scroll_area.takeWidget.reset_mock()
 
         # a row leaves a multiple selection: the remaining active object gets the Properties tab
         model.select(second, QtCore.QItemSelectionModel.SelectionFlag.Deselect)
@@ -105,7 +104,6 @@ class TestUpdateView(unittest.TestCase):
         # no row is selected: the default Properties tab comes back
         model.clearSelection()
         self.col.app.setup_default_properties_tab.assert_called_once()
-        self.col.app.ui.properties_scroll_area.takeWidget.assert_called_once()
 
 
 class TestRenameMarksProjectChanged(unittest.TestCase):

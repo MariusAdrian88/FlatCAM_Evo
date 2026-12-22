@@ -2161,11 +2161,7 @@ def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app, tmp_p
     assert manager.defaults_form_fields[key] is field
 
     factory = AppDefaults.factory_defaults[key]
-    assert factory == ('Work carefully. Inspect the active target, units, and current geometry before editing. '
-                       'Group related operations into small, coherent batches. Verify the result after each batch '
-                       'using geometry checks and, when useful, a capture. Stop on errors or unexpected changes, '
-                       'report what happened, and ask before destructive actions. Preserve existing work and undo '
-                       'history.')
+    assert factory == ''
     assert field.get_value() == factory
 
     # a preferences file in another folder (the portable location) keeps multiline text and blank
@@ -2173,6 +2169,17 @@ def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app, tmp_p
     path.parent.mkdir()
     saved_defaults = AppDefaults(beta=False)
     text = 'First line.\nSecond line with unicode.\n\nFourth after a blank line.'
+
+    # the text that was the default before is not a text of the user
+    saved_defaults[key] = (
+        'Work carefully. Inspect the active target, units, and current geometry before editing. '
+        'Group related operations into small, coherent batches. Verify the result after each batch '
+        'using geometry checks and, when useful, a capture. Stop on errors or unexpected changes, '
+        'report what happened, and ask before destructive actions. Preserve existing work and undo history.')
+    saved_defaults.write(str(path))
+    loaded = AppDefaults(beta=False)
+    assert loaded.load(str(path), FakeSignal())
+    assert loaded[key] == ''
     for value in (text, ''):
         saved_defaults[key] = value
         saved_defaults.write(str(path))

@@ -437,7 +437,7 @@ class TestFilmGeneration(unittest.TestCase):
         self.app.options = dict(AppDefaults.factory_defaults)
         self.app.defaults = Defaults(AppDefaults.factory_defaults)
         self.app.decimals, self.app.app_units = 4, 'MM'
-        self.app.resource_location = 'assets/resources'
+        self.app.resource_location, self.app.call_source = 'assets/resources', 'app'
         self.app.log = logging.getLogger('test_film')
         self.part = FakeObject('part', box(0, 0, 20, 10))
         self.part.tools = {}

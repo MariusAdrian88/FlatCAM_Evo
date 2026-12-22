@@ -8,10 +8,11 @@ from pathlib import Path
 from PyQt6 import QtCore, QtGui, QtWidgets    # noqa
 
 from appCommon.DataPath import default_data_path
-from appGUI.GUIElements import FCButton
+from appGUI.GUIElements import FCButton, VerticalScrollArea
 from appHandlers.appHistory import history_of
+from appMCP import Approvals
 from appTool import AppTool
-from appPlugins.ToolAutomation.ToolUI import AutomationUI
+from appPlugins.ToolAutomation.ToolUI import AutomationUI, ClientSetupDialog
 
 import gettext
 import appTranslation as fcTranslate
@@ -61,7 +62,8 @@ class ToolAutomation(AppTool):
         self._playback_timer.setInterval(100)
         self._playback_timer.timeout.connect(self._refresh_pause)
         self.ui.mcp_button.clicked.connect(lambda: self._guarded(self._toggle_mcp))
-        self.ui.copy_ai_button.clicked.connect(lambda: self._guarded(self._copy_ai_setup_instructions))
+        self.ui.connect_ai_button.clicked.connect(lambda: self._guarded(self._connect_ai_client))
+        self.ui.disconnect_button.clicked.connect(lambda: self._guarded(self._disconnect_clicked))
         self.ui.info_button.clicked.connect(lambda: self._guarded(self._edit_mcp_port))
         self.ui_connect()
         self.install_editor_button()
@@ -336,8 +338,10 @@ class ToolAutomation(AppTool):
         port = self._valid_port(descriptor.get('port'))
         if port is None:
             return DEFAULT_MCP_PORT
-        if descriptor.get('profile') == 'compact':
-            self.ui.mcp_profile_combo.setCurrentIndex(self.ui.mcp_profile_combo.findData('compact'))
+        # an old file says 'full' also when the user never chose it, so only a marked 'full' counts
+        profile = descriptor.get('profile')
+        if profile == 'compact' or profile == 'full' and descriptor.get('profile_choice') is True:
+            self.ui.mcp_profile_combo.setCurrentIndex(self.ui.mcp_profile_combo.findData(profile))
         self._mcp_descriptor_available = True
         return port
 
@@ -354,6 +358,7 @@ class ToolAutomation(AppTool):
         descriptor = {
             'port': port,
             'profile': self.ui.mcp_profile_combo.currentData(),
+            'profile_choice': True,
             'protocol': 'MCP',
             'transport': 'Streamable HTTP',
             'endpoint': 'http://127.0.0.1:%d/mcp' % port,
@@ -390,9 +395,9 @@ class ToolAutomation(AppTool):
     def _mcp_connected(self):
         return self.mcp is not None and bool(self.mcp.connected)
 
-    def _disconnect_mcp_client(self):
+    def _disconnect_mcp_client(self, reason='user'):
         if self.mcp is not None:
-            self.mcp.disconnect_client()
+            self.mcp.disconnect_client(reason)
 
     def _mcp_endpoint(self):
         if self._mcp_running():
@@ -435,7 +440,13 @@ class ToolAutomation(AppTool):
         # Also fired on a normal application quit (the server stops itself):
         # drop the copied secret while the clipboard still holds exactly it.
         self._clear_copied_setup()
+        if self._error_text == self._no_session_file_text():
+            self._set_error('')
         self.refresh()
+
+    @staticmethod
+    def _no_session_file_text():
+        return _("The session file was not written. Only Direct HTTP is available.")
 
     def _toggle_mcp(self):
         if self.mcp is None:
@@ -450,6 +461,8 @@ class ToolAutomation(AppTool):
             if self.runner is not None:
                 self.runner.mcp_profile = self.ui.mcp_profile_combo.currentData()
             self.mcp.start(port=self._mcp_port)
+            if self.mcp.session_file is None:
+                self._set_error(self._no_session_file_text())
         self.refresh()
 
     def _confirm_restored_permissions(self):
@@ -473,77 +486,42 @@ class ToolAutomation(AppTool):
         self._mcp_client_name = str(name) if name else ""
         self.refresh()
 
-    def _ai_working_instructions(self):
-        # Only the app-wide preference (app.defaults) is read, fresh on every
-        # copy; project-controlled options never contribute to the copied text.
-        defaults = getattr(self.app, 'defaults', None)
-        if defaults is None:
-            return ''
-        value = defaults.get('global_automation_ai_instructions')
-        return value if isinstance(value, str) else ''
+    def _connect_ai_client(self):
+        from appPlugins.ToolAutomation.ClientSetup import CLIENTS, client_setup, config_place
 
-    def _ai_setup_instructions(self):
-        endpoint = self._server_endpoint()
-        token = str(getattr(self.mcp, 'token', '') or '')
-        lines = [
-            _("Connect an MCP client to the running FlatCAM Automation MCP server."),
-            '',
-            _("Warning: this prompt contains a secret bearer token. Anyone who can see your clipboard "
-              "or chat can use it while MCP is running. Treat the token as a secret."),
-            '',
-            _("Endpoint: %s") % endpoint,
-            _("Transport: MCP Streamable HTTP. Use this endpoint for MCP requests."),
-            _('Authorization: Bearer %s') % token,
-            _("Send the Authorization header above on all requests."),
-        ]
-        descriptor_path = self._mcp_descriptor_path()
-        if self._mcp_descriptor_available and os.path.isfile(descriptor_path):
-            lines.append(_("Connection descriptor: %s") % os.path.abspath(descriptor_path))
-        lines += [
-            '',
-            _("Instructions:"),
-            _("- Configure this server in memory only. If your client requires saving the token, "
-              "use a temporary HTTP client instead. Preserve existing servers and settings."),
-            _("- Use the token only in memory for this running session: do not persist it to disk "
-              "or a file, and do not echo, print, or log it."),
-            _("- For a temporary client, run the entire check in one script invocation: initialize "
-              "once, send notifications/initialized, call tools/list, discover schemas, query project "
-              "objects and close the session before returning any results. Do not split these steps "
-              "across separate executions or initialize again to fetch schemas."),
-            _("- Reuse your active session. When initializing, keep the Mcp-Session-Id response "
-              "header in memory and send it on every subsequent request in that session."),
-            _("- FlatCAM accepts one client at a time. On HTTP 409 during initialization, report "
-              "the busy session and stop. Do not retry while it is active or send a session-less DELETE."),
-            _("- For a temporary verification session, use a finally block to send DELETE to the "
-              "MCP endpoint with authorization and that session's Mcp-Session-Id, even after errors. "
-              "Report cleanup failures. Never close another client's session."),
-            _("- Call tools/list. Refresh after state changes and discover tools on demand."),
-            _("- If permission is denied, report the required checkbox under Automation > External "
-              "permissions ('inspect' requires Inspection). Leave permissions unchanged and "
-              "report inaccessible project objects as unknown, not as an empty project."),
-            _("- Verify read-only with current permissions. Report connection status, endpoint, "
-              "tool count (not the catalog) and project objects. Never report the token."),
-        ]
-        text = '\n'.join(lines)
-        instructions = self._ai_working_instructions()
-        if instructions.strip():
-            # Plain concatenation only: the configured text is appended verbatim
-            # (no formatting or interpolation) at the very end of the setup text.
-            text += '\n\n' + _("Working instructions for subsequent tasks") + '\n' + instructions
-        return text
+        parent = self.app.ui if isinstance(self.app.ui, QtWidgets.QWidget) else None
+        dialog = ClientSetupDialog(CLIENTS, parent)
 
-    def _copy_ai_setup_instructions(self):
-        if not self._mcp_running():
-            return
-        if not self._server_endpoint() or not str(getattr(self.mcp, 'token', '') or ''):
-            return
-        clipboard = QtWidgets.QApplication.clipboard()
-        if clipboard is None:
-            return
-        text = self._ai_setup_instructions()
-        clipboard.setText(text)
-        # Keep only a hash, so no copy of the secret prompt is retained here.
-        self._copied_setup_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+        def show():
+            key = dialog.client_combo.currentData()
+            ready = True
+            if key != 'http':
+                text = client_setup(key)
+            elif self._mcp_running() and self._server_endpoint() and self.mcp.token:
+                text = client_setup(key, url=self._server_endpoint(), token=self.mcp.token)
+            else:
+                ready = False
+                text = _("Press Start MCP first. Direct HTTP needs the running server.")
+            dialog.show_client(key, text, config_place(key), ready)
+
+        def copy(secret):
+            text = dialog.text.toPlainText()
+            QtWidgets.QApplication.clipboard().setText(text)
+            if secret:
+                # Keep only a hash, so no copy of the token is retained here.
+                self._copied_setup_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+        dialog.client_combo.currentIndexChanged.connect(lambda _index: self._guarded(show))
+        dialog.copy_button.clicked.connect(lambda: self._guarded(lambda: copy(False)))
+        dialog.token_button.clicked.connect(lambda: self._guarded(lambda: copy(True)))
+        show()
+        dialog.exec()
+        # the text with the token must not stay in a hidden window
+        dialog.deleteLater()
+
+    def _disconnect_clicked(self):
+        self._disconnect_mcp_client()
+        self.refresh()
 
     def _clear_copied_setup(self):
         copied_hash, self._copied_setup_hash = self._copied_setup_hash, None
@@ -578,6 +556,8 @@ class ToolAutomation(AppTool):
             row(_("Endpoint"), self._mcp_endpoint()),
             row(_("MCP client"), self._mcp_client_name or '—'),
         ]
+        if running and self.mcp.session_file is None:
+            rows.append(escaped(self._no_session_file_text()))
         tip = '<br>'.join(rows)
         self.ui.title_label.setToolTip(tip)
         if running:
@@ -588,7 +568,10 @@ class ToolAutomation(AppTool):
             self.ui.info_button.setAccessibleDescription(_("Click to change the MCP port."))
         self.ui.mcp_button.setText(_("Stop MCP") if running else _("Start MCP"))
         self.ui.mcp_button.setIcon(self.ui.mcp_stop_icon if running else self.ui.mcp_start_icon)
-        self.ui.copy_ai_button.setEnabled(running)
+        connected = self._mcp_connected()
+        self.ui.client_label.setText(
+            '%s: %s' % (_("MCP client"), self._mcp_client_name or (_("connected") if connected else '—')))
+        self.ui.disconnect_button.setEnabled(connected)
 
     def restore_permissions(self):
         for key, _widget in PERMISSION_WIDGETS:
@@ -606,10 +589,12 @@ class ToolAutomation(AppTool):
             self._permission_settings.sync()
             if self._permission_settings.status() != QtCore.QSettings.Status.NoError:
                 self._set_error(_("Could not save external permissions. Previous settings may return on restart."))
+            if not checked and key in ('read_file', 'save_file') and self.mcp is not None:
+                Approvals.forget(self.mcp.client, writing=key == 'save_file')
             if not checked and self._mcp_connected():
                 # Immediate disconnect (either transport); the server detaches
                 # the client and rolls its session back, as an SSE abort did.
-                self._disconnect_mcp_client()
+                self._disconnect_mcp_client('permission')
         self.refresh()
 
     def _replay_permission_changed(self, key, checked):
@@ -668,10 +653,10 @@ class ToolAutomation(AppTool):
 
     def _stop(self):
         runner = self.runner
-        client = getattr(self.mcp, 'client', None) if self.mcp is not None else None
-        if client is not None and runner is not None and getattr(client, 'session', None) is not None \
-                and client.session == runner.session and self._mcp_connected():
-            self._disconnect_mcp_client()
+        client = self.mcp.client if self.mcp is not None else None
+        if client is not None and runner is not None and client.session is not None \
+                and client.session == runner.session:
+            client.stop_edit()
         elif runner is not None and runner.session:
             runner.stop()
         self.refresh()
@@ -1112,8 +1097,16 @@ class ToolAutomation(AppTool):
         try:
             if ui is not None and ui.notebook.indexOf(ui.plugin_tab) == -1:
                 ui.notebook.addTab(ui.plugin_tab, _("Plugin"))
-        except (AttributeError, RuntimeError):
+        except AttributeError:
             pass
+        except RuntimeError:    # a project reset deleted the plugin tab: make it again
+            ui.plugin_tab = QtWidgets.QWidget()
+            ui.plugin_tab.setObjectName("plugin_tab")
+            ui.plugin_tab_layout = QtWidgets.QVBoxLayout(ui.plugin_tab)
+            ui.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
+            ui.plugin_scroll_area = VerticalScrollArea()
+            ui.plugin_tab_layout.addWidget(ui.plugin_scroll_area)
+            ui.notebook.addTab(ui.plugin_tab, _("Plugin"))
         AppTool.run(self)
         # Name the tab for this plugin, as Markers and Etch Compensation do after
         # AppTool.run(); the index is dynamic because other tabs come and go.
@@ -1139,6 +1132,20 @@ class ToolAutomation(AppTool):
 
     def confirm_panel_release(self, reason):
         return True
+
+    def release_server(self):
+        """For the next instance of this plugin: the server goes on, and uninstall() then does not stop it."""
+        self._disconnect_mcp_signals()
+        state = self.mcp, self._copied_setup_hash
+        self.mcp = self._copied_setup_hash = None
+        return state
+
+    def take_server(self, state):
+        self.mcp, self._copied_setup_hash = state
+        if self.mcp is not None:
+            self._mcp_client_name = self.mcp.client_name
+            self._connect_mcp_signals()
+            self.refresh()
 
     def uninstall(self):
         self._clear_copied_setup()

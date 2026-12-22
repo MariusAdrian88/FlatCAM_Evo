@@ -921,6 +921,9 @@ from appHandlers.appObjectOps import AppObjectOps
 
 def make_app():
     app = Mock()
+    app.call_source = 'app'
+    app.transform_tool = SimpleNamespace(_transform_busy=False)
+    app.move_tool = SimpleNamespace(_move_in_progress=False)
     app.options = {}
     app.defaults = {}
     app.ui = Mock()

@@ -2,7 +2,6 @@
 
 import math
 from types import SimpleNamespace
-from weakref import WeakSet
 
 import shapely
 
@@ -52,8 +51,8 @@ TOOLS = {
         ['units', 'operation'], **ACTION, operation=_choice('align', 'distribute'),
         edge=_choice('left', 'right', 'top', 'bottom', 'center_x', 'center_y'),
         axis=_choice('x', 'y'), spacing=_choice('centers', 'gaps')),
-    UNDO: _tool(UNDO, 'Undo only a topmost transform or layout from this client.'),
-    REDO: _tool(REDO, 'Redo only a topmost transform or layout from this client.')
+    UNDO: _tool(UNDO, 'Undo only a topmost transform, layout or shape change from this client.'),
+    REDO: _tool(REDO, 'Redo only a topmost transform, layout or shape change from this client.')
 }
 
 
@@ -81,8 +80,11 @@ def _validate(name, args):
             fields.update(('x', 'y'))
     elif op == 'distribute':
         optional.add('spacing')
-    if not fields <= args.keys() - ACTION.keys() - {'operation'} <= fields | optional:
-        raise ValueError('Invalid parameters for %s.' % op)
+    given = args.keys() - ACTION.keys() - {'operation'}
+    if fields - given:
+        raise ValueError('%s: missing. Operation %s needs it.' % (min(fields - given), op))
+    if given - fields - optional:
+        raise ValueError('%s: operation %s does not use it.' % (min(given - fields - optional), op))
 
 
 def _bounds(values):
@@ -208,8 +210,6 @@ def _history(client):
     reason = history.blocked_reason()
     if reason:
         raise ValueError(reason)
-    if not hasattr(client, '_transform_steps'):
-        client._transform_steps = WeakSet()
     return history
 
 
@@ -252,7 +252,7 @@ def _apply(client, objects, plans):
     if own and history.undo_stack:
         top = history.undo_stack[-1]
         if top is own[0] or getattr(top, 'steps', None) == own:
-            client._transform_steps.add(top)
+            client.steps[top] = frozenset({'modify'})
     return failure
 
 
@@ -263,8 +263,10 @@ def dispatch(client, name, args, objects):
     if name in (UNDO, REDO):
         history = _history(client)
         stack = history.undo_stack if name == UNDO else history.redo_stack
-        if not stack or stack[-1] not in client._transform_steps:
-            raise ValueError('No matching MCP transform on top of project history.')
+        if not stack or stack[-1] not in client.steps:
+            raise ValueError('No matching MCP transform or change on top of project history.')
+        for permission in client.steps[stack[-1]]:
+            client.require(permission)
         if not (history.undo() if name == UNDO else history.redo()):
             raise ValueError('Could not replay project history.')
         return dict(status='ok')

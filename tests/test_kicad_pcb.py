@@ -233,7 +233,7 @@ class TestKiCadPcbImportDialog(unittest.TestCase):
     def setUp(self):
         self.app = SimpleNamespace(log=Mock(), inform=Mock(), splash=None, worker_task=Mock(),
                                    options={}, app_units='MM', new_project_signal=Mock(),
-                                   abort_flag=False, app_obj=Mock(), plot_all=Mock(), file_opened=Mock(),
+                                   cleanup=Mock(), abort_flag=False, app_obj=Mock(), plot_all=Mock(), file_opened=Mock(),
                                    ui=QtWidgets.QWidget(), get_last_folder=Mock(return_value=''))
         self.app.projects = SimpleNamespace(is_busy=lambda: False,
                                             active=SimpleNamespace(collection=SimpleNamespace(get_list=lambda: [])))

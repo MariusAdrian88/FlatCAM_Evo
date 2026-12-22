@@ -57,7 +57,8 @@ def editor_app(kind, empty=False):
     app_stub.history = None
     obj = SimpleNamespace(kind=kind, obj_options={'name': 'obj'}, set_offset_values=Mock(), build_ui=Mock(),
                           plot=Mock(), bounds=Mock(return_value=(0, 0, 1, 1)))
-    app_stub.collection.get_active.return_value = obj
+    app_stub.grb_editor.gerber_obj = obj
+    app_stub.collection.get_selected.return_value = [obj]
     app_stub._edited_obj_is_empty = Mock(return_value=empty)
     app_stub._history_edit_saved = Mock()
     app_stub._history_edit = object()

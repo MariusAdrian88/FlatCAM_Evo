@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommand
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 import logging
@@ -78,6 +79,10 @@ class TclCommandBuffer(TclCommand):
         :param unnamed_args:
         :return:
         """
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
 
         name = args['name']
         try:

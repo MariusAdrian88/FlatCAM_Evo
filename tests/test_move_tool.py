@@ -78,6 +78,8 @@ def tool():
     app.proc_container.new.side_effect = lambda text: nullcontext()
     app.collection.get_selected.return_value = []
     move = ToolMove(app)
+    app.call_source, app.move_tool = 'app', move
+    app.transform_tool = SimpleNamespace(_transform_busy=False)
     yield move
     move.close()
     qt_app.processEvents()

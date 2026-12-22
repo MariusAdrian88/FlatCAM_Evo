@@ -1694,19 +1694,30 @@ class TestSimulationControls(unittest.TestCase):
         from unittest.mock import patch
         from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
         from appPlugins.ToolGcodeSender.SenderSimulation import SimulationController
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
         release = threading.Event()
         self.addCleanup(release.set)
+        # the limits are far above the 1 s of the simulation and below the 5 s of a real connect
         with patch.object(EcutSenderPort, 'get_io_state', lambda self: {'busy': True}):
             started = time.monotonic()
             with self.assertRaises(RuntimeError):
                 SimulationController('virtual_ecut')
-            self.assertLess(time.monotonic() - started, 2.5)
+            self.assertLess(time.monotonic() - started, 4.5)
         with patch.object(EcutSenderPort, '_initialize', lambda self: release.wait(8)):
             started = time.monotonic()
             with self.assertRaises(Exception):
                 SimulationController('virtual_ecut')
-            self.assertLess(time.monotonic() - started, 2.5)
+            self.assertLess(time.monotonic() - started, 4.5)
             release.set()
+        # a worker that runs late, but within the given time, opens the port
+        run = EcutSenderPort._run
+
+        def late(port):
+            time.sleep(1.7)
+            run(port)
+
+        with patch.object(EcutSenderPort, '_run', late):
+            create_virtual_port('virtual_ecut', init_timeout=3.0).close()
 
 
 if __name__ == '__main__':

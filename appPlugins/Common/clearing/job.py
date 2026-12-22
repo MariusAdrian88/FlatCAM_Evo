@@ -28,7 +28,7 @@ from shapely import total_bounds
 from shapely.errors import ShapelyError
 
 import appTranslation as fcTranslate
-from camlib import grace, flatten_shapely_geometry
+from camlib import grace, flatten_shapely_geometry, process_gui_events
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -257,7 +257,9 @@ class ClearingJob:
             proc = app.proc_container.new('%s...' % _("Working"))
         else:
             app.proc_container.view.set_busy('%s...' % _("Working"))
-            if profile.process_events == 'always' or on_gui_thread():
+            if on_gui_thread():
+                process_gui_events()
+            elif profile.process_events == 'always':
                 QtWidgets.QApplication.processEvents()
 
         def job_thread(app_instance, proc=None):

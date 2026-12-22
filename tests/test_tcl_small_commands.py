@@ -32,6 +32,9 @@ class Signals(QtCore.QObject):
     thread_exception = QtCore.pyqtSignal(object)
     worker_task = QtCore.pyqtSignal(object)
 
+    def app_is_idle(self):
+        pass
+
 
 def new_tcl(attempts=5):
     """tkinter.Tcl(), tried again: under the load of the parallel workers Windows can fail the read of init.tcl
@@ -60,6 +63,9 @@ def make_app():
     app = Signals()
     KEEP_ALIVE.append(app)
     app.log = Mock()
+    app.call_source = 'app'
+    app.transform_tool = SimpleNamespace(_transform_busy=False)
+    app.move_tool = SimpleNamespace(_move_in_progress=False)
     app.preferencesUiManager = SimpleNamespace(resolve_pending_edits=Mock(return_value=True))
     # a long default: a busy machine (parallel test workers) delays the queued work; the timeout tests pass -timeout
     app.options = {'global_background_timeout': 5000, 'global_verbose_error_level': 0}
@@ -486,6 +492,8 @@ def make_subtract(objects):
     app = object_app(None)
     app.collection.get_by_name.side_effect = objects.get
     app.app_obj = Mock()
+    app.call_source = 'app'
+    app.distance_tool = SimpleNamespace(original_call_source='app')
     return TclCommandSubtractObjects(app), app
 
 
@@ -525,7 +533,7 @@ def test_subtract_objects_gerber_minus_gerber_creates_sub_object_with_the_cut_co
     assert objects['cu'].solid_geometry[0].area == 100  # the target is untouched
 
 
-def test_subtract_objects_bad_input_is_a_tcl_error_and_creates_nothing():
+def test_subtract_objects_bad_input_is_a_tcl_error_and_creates_nothing(subtests):
     from shapely import box
     objects = {'cu': sub_gerber('cu', box(0, 0, 10, 10)), 'mask': sub_gerber('mask', box(5, 0, 11, 10)),
                'drl': sub_excellon('drl', 1, 1), 'far': sub_gerber('far', box(50, 50, 51, 51)),
@@ -541,8 +549,21 @@ def test_subtract_objects_bad_input_is_a_tcl_error_and_creates_nothing():
                  {'target': 'cu', 'subtractors': 'nothing'}):
         with pytest.raises(FCShell.TclErrorException):
             command.execute(args, [])
+    # an open editor holds (or still loads) an object of the project: nothing is deleted under it
+    for editor, option in (('grb_editor', {'keep_target': '0'}), ('exc_editor', {'delete_subtractors': '1'}),
+                           ('geo_editor', {'keep_target': '0'}), ('measurement', {'keep_target': '0'})):
+        with subtests.test(editor=editor, **option):
+            app.call_source = editor
+            # the Distance tool, used inside an editor
+            app.distance_tool.original_call_source = 'grb_editor'
+            with pytest.raises(FCShell.TclErrorException):
+                command.execute(dict({'target': 'cu', 'subtractors': 'mask'}, **option), [])
     app.app_obj.new_object.assert_not_called()
     app.collection.delete_by_name.assert_not_called()
+    with subtests.test('a canvas mode outside of an editor does not refuse'):
+        app.call_source = 'markers_tool'
+        command.execute({'target': 'cu', 'subtractors': 'mask', 'keep_target': '0'}, [])
+        app.app_obj.new_object.assert_called_once()
 
 
 # ---- invert_gerber ------------------------------------------------------------------------------------------------

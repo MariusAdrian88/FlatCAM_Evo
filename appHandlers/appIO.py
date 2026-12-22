@@ -48,7 +48,8 @@ except ImportError:
 
 from datetime import datetime
 
-from appCommon.Common import LoudDict
+from appCommon.Common import LoudDict, GracefulException
+from appWorkerStack import StopRequest
 from appCommon.ProjectFile import load_project_file, save_project_file
 
 from vispy.gloo.util import _screenshot
@@ -119,6 +120,7 @@ class appIO(QtCore.QObject):
         # the board import whose parse or dialog is in flight: None or its request id
         self._pcb_request = None
         self._pcb_request_count = 0
+        self._import_stop = None        # the StopRequest of the board import that runs
         # the layer dialog that is open while the parse of the in-flight request runs: None or (request, dialog)
         self._pcb_dialog = None
         self._pcb_timer = QtCore.QTimer(self)
@@ -319,6 +321,14 @@ class appIO(QtCore.QObject):
         return (self._pcb_request is not None or self._pcb_import is not None or self._proteus_import is not None
                 or self.app.projects.is_busy())
 
+    def _new_import_stop(self):
+        if self._import_stop is not None:
+            self._import_stop.close()
+        self._import_stop = StopRequest(self.app.cleanup)
+
+    def _import_stopped(self):
+        return self._import_stop is not None and self._import_stop.pressed
+
     def _release_pcb_request(self, request):
         """End the in-flight board import 'request'. An old notification does not end a newer request."""
         if request is not None and request == self._pcb_request:
@@ -409,6 +419,7 @@ class appIO(QtCore.QObject):
             return
         self._pcb_request_count += 1
         self._pcb_request = request = self._pcb_request_count
+        self._new_import_stop()
         self._open_pcb_dialog(kind, request)
         self.worker_task.emit({'fcn': functools.partial(parse_fcn, request=request), 'params': [name]})
 
@@ -429,10 +440,10 @@ class appIO(QtCore.QObject):
         state = self._proteus_import
         if state is None or state['selecting'] or not state['finished'] or self.app.projects.is_busy():
             return
-        if self.app.abort_flag or state['failed'] or not state['boards']:
+        if self._import_stopped() or state['failed'] or not state['boards']:
             self._proteus_timer.stop()
             self._proteus_import = None
-            if self.app.abort_flag or state['failed']:
+            if self._import_stopped() or state['failed']:
                 self.inform.emit('[WARNING_NOTCL] %s' % _(
                     'Proteus import stopped. Previously imported boards remain open; the import is incomplete.'))
             elif state['imported']:
@@ -443,7 +454,7 @@ class appIO(QtCore.QObject):
         state['selecting'] = True
         try:
             selection = self.on_pcbdoc_parsed(state['filename'], board)
-            if selection is None or self.app.abort_flag:
+            if selection is None or self._import_stopped():
                 state['failed'] = True
                 return
             layers, drills = selection
@@ -537,6 +548,9 @@ class appIO(QtCore.QObject):
         try:
             parsed = make_parser().parse_file(filename, **(parse_kwargs or {}))
         except Exception as error:
+            if self.app.abort_flag:
+                self.pcbdoc_parse_failed.emit(request)
+                return
             self.log.error('%s import: %s' % (self.PCB_FORMATS[kind]['log'], error))
             self.inform.emit('[ERROR_NOTCL] %s: %s' % (_('Import failed.'), error))
             self.pcbdoc_parse_failed.emit(request)
@@ -655,7 +669,9 @@ class appIO(QtCore.QObject):
         # request None: a direct call for one board of a Proteus project (the token is already transferred)
         if request is not None and request != self._pcb_request:
             return      # a late result after a cancel, or of an older request
-        if self.app.abort_flag:
+        if request is None and self._pcb_import is None and self._proteus_import is None:
+            self._new_import_stop()     # a direct call is a new import
+        if self._import_stopped():
             self._release_pcb_request(request)
             return
         kind = self._pcb_source_kind(filename, parsed)
@@ -666,7 +682,7 @@ class appIO(QtCore.QObject):
         if kind == 'target3001' and getattr(parsed, 'serialization_warning', None):
             QtWidgets.QMessageBox.warning(
                 self._pcb_parent(request), self._pcb_title(kind), parsed.serialization_warning)
-            if self.app.abort_flag:
+            if self._import_stopped():
                 self._release_pcb_request(request)
                 return
         if kind == 'odb' and getattr(parsed, 'step', None) is None:
@@ -678,7 +694,7 @@ class appIO(QtCore.QObject):
             step, accepted = QtWidgets.QInputDialog.getItem(
                 self._pcb_parent(request), self._pcb_title(kind), _('The ODB++ job has more than 1 step. Select the step:'),
                 steps, steps.index(default) if default in steps else 0, False)
-            if not accepted or self.app.abort_flag:
+            if not accepted or self._import_stopped():
                 self._release_pcb_request(request)
                 return
             # the same request continues: the geometry parse of the chosen step, then the layer dialog
@@ -694,7 +710,7 @@ class appIO(QtCore.QObject):
             pcb, accepted = QtWidgets.QInputDialog.getItem(
                 self._pcb_parent(request), self._pcb_title(kind), _('The project has more than 1 PCB. Select the PCB:'),
                 pcbs, pcbs.index(default) if default in pcbs else 0, False)
-            if not accepted or self.app.abort_flag:
+            if not accepted or self._import_stopped():
                 self._release_pcb_request(request)
                 return
             # the same request continues: the geometry parse of the chosen PCB, then the layer dialog
@@ -712,7 +728,7 @@ class appIO(QtCore.QObject):
                     self._pcb_parent(request), self._pcb_title(kind),
                     _('The board does not store via tenting (a DipTrace export setting).'),
                     choices, 0, False)
-                if self.app.abort_flag:
+                if self._import_stopped():
                     self._release_pcb_request(request)
                     return
                 if accepted and choice == choices[1]:
@@ -728,7 +744,7 @@ class appIO(QtCore.QObject):
                       'Enter the value used in the source DipTrace installation (mm).\n'
                       'Cancel leaves affected openings unimported.\n\n') + label,
                     0.0, -9.999999, 9.999999, 6)
-                if self.app.abort_flag:
+                if self._import_stopped():
                     self._release_pcb_request(request)
                     return
                 if accepted:
@@ -816,7 +832,7 @@ class appIO(QtCore.QObject):
         dialog.deleteLater()
         # the request ends with the dialog: on a cancel, on no selection, or at the hand-off to _pcb_import
         self._release_pcb_request(request)
-        if not accepted or self.app.abort_flag:
+        if not accepted or self._import_stopped():
             return
         selected_layers = [key for key, checkbox in layers.items() if checkbox.isChecked()]
         selected_drills = [key for key, checkbox in drills.items() if checkbox.isChecked()]
@@ -829,7 +845,7 @@ class appIO(QtCore.QObject):
     def _advance_pcb_import(self):
         if self._pcb_import is None:
             return
-        if self.app.abort_flag:
+        if self._import_stopped():
             self._pcb_timer.stop()
             self._pcb_import = None
             return
@@ -1129,7 +1145,7 @@ class appIO(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, str)
     def on_pcbdoc_outputs_ready(self, filename, kind):
-        if self.app.abort_flag:
+        if self._import_stopped():
             return
         self.app.file_opened.emit(kind, filename)
 
@@ -1942,6 +1958,7 @@ class appIO(QtCore.QObject):
         projects = self.app.projects
         if projects is not None:
             projects.active.settings_changed = False
+            projects.active.resets += 1
         self.app.settings_changed = False
         photocarve = getattr(self.app, 'photocarve_tool', None)
         if photocarve is not None:
@@ -2972,14 +2989,22 @@ class appIO(QtCore.QObject):
                 header += ';Created on : %s' % time_str + '\n'
 
                 if e_format == 'dec':
-                    has_slots, excellon_code = obj.export_excellon(e_whole, e_fract, factor=factor, slot_type=slot_type)
+                    exported = obj.export_excellon(e_whole, e_fract, factor=factor, slot_type=slot_type)
                     header += e_units + '\n'
                 else:
                     zeros = 'LZ' if e_zeros == 'LZ' else 'TZ'
-                    has_slots, excellon_code = obj.export_excellon(e_whole, e_fract, form='ndec', e_zeros=zeros,
-                                                                   factor=factor, slot_type=slot_type)
+                    exported = obj.export_excellon(e_whole, e_fract, form='ndec', e_zeros=zeros,
+                                                   factor=factor, slot_type=slot_type)
                     header += '%s,%s\n' % (e_units, zeros)
                     header += format_exc
+                # an object without holes has a source without body; there is nothing to save to a file
+                if exported == 'fail':
+                    if local_use is None:
+                        self.inform.emit('[WARNING_NOTCL] %s: %s' % (
+                            _("The object has no holes to export"), str(obj_name)))
+                        return 'fail'
+                    exported = 0, ''
+                has_slots, excellon_code = exported
 
                 # the tools; a tool with attributes (TA) gets them before its line, cleared by a TD before the next
                 # tool that has other ones
@@ -3426,7 +3451,8 @@ class appIO(QtCore.QObject):
             ret = self.app.app_obj.new_object(obj_type, name, obj_init, autoselected=False, plot=plot)
 
             if ret == 'fail':
-                self.inform.emit('[ERROR_NOTCL]%s' % _('Import failed.'))
+                if not self.app.abort_flag:
+                    self.inform.emit('[ERROR_NOTCL]%s' % _('Import failed.'))
                 return 'fail'
 
             self.import_svg_drills(drills, name, plot=plot)
@@ -3490,15 +3516,15 @@ class appIO(QtCore.QObject):
             ret = self.app.app_obj.new_object(obj_type, name, obj_init, autoselected=False, plot=plot)
 
             if ret == 'fail':
-                self.inform.emit('[ERROR_NOTCL]%s' % _('Import failed.'))
+                if not self.app.abort_flag:
+                    self.inform.emit('[ERROR_NOTCL]%s' % _('Import failed.'))
                 return 'fail'
 
             # Register recent file
             self.app.file_opened.emit("dxf", filename)
 
     def import_pdf(self, filename):
-        self.app.pdf_tool.periodic_check(1000)
-        self.worker_task.emit({'fcn': self.app.pdf_tool.open_pdf, 'params': [filename]})
+        self.app.pdf_tool.start_import(filename)
 
     def open_gerber(self, filename, outname=None, plot=True, from_tcl=False):
         """
@@ -3523,6 +3549,8 @@ class appIO(QtCore.QObject):
             # Opening the file happens here
             try:
                 parse_ret_val = gerber_obj.parse_file(filename)
+            except GracefulException:
+                raise
             except IOError:
                 app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to open file"), filename))
                 return "fail"
@@ -3570,6 +3598,8 @@ class appIO(QtCore.QObject):
                 self.inform.emit(message)
                 return 'fail' if from_tcl else None
             if ret_val == 'fail':
+                if self.app.abort_flag:
+                    return 'fail'
                 if from_tcl:
                     filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                             os.path.basename(filename.replace('\\', '/')))
@@ -3615,6 +3645,8 @@ class appIO(QtCore.QObject):
                     app_obj.log.debug("Excellon parsing failed.")
                     self.inform.emit('[ERROR_NOTCL] %s' % _("This is not Excellon file."))
                     return "fail"
+            except GracefulException:
+                raise
             except IOError:
                 app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot open file"), filename))
                 app_obj.log.debug("Could not open Excellon object.")
@@ -3649,6 +3681,8 @@ class appIO(QtCore.QObject):
             name = outname or filename.split('/')[-1].split('\\')[-1]
             ret_val = self.app.app_obj.new_object("excellon", name, obj_init, autoselected=False, plot=plot)
             if ret_val == 'fail':
+                if self.app.abort_flag:
+                    return 'fail'
                 if from_tcl:
                     filename = os.path.join(app_option(self.app, 'global_tcl_path'),
                                             os.path.basename(filename.replace('\\', '/')))
@@ -3903,6 +3937,8 @@ class appIO(QtCore.QObject):
             obj = HPGL2(self.app)
             try:
                 HPGL2.parse_file(obj, filename)
+            except GracefulException:
+                raise
             except IOError:
                 app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to open file"), filename))
                 return "fail"
@@ -3945,7 +3981,8 @@ class appIO(QtCore.QObject):
             # # ## Object creation # ##
             ret = self.app.app_obj.new_object("geometry", name, obj_init, autoselected=False)
             if ret == 'fail':
-                self.inform.emit('[ERROR_NOTCL]%s' % _('Failed. Probable not a HPGL2 file.'))
+                if not self.app.abort_flag:
+                    self.inform.emit('[ERROR_NOTCL]%s' % _('Failed. Probable not a HPGL2 file.'))
                 return 'fail'
 
             # Register recent file

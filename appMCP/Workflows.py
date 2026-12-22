@@ -30,22 +30,41 @@ TOOLS = {tool['name']: tool for tool in (
 PERMISSIONS = dict.fromkeys(TOOLS, 'inspect')
 
 
+class Prepared(dict):
+    """
+    The native arguments of a menu step, with the step as the client sent it. The run prepares it again if the
+    project has other units then; units None: it always does. A client cannot send one.
+    """
+
+    def __init__(self, arguments, sent, units):
+        super().__init__(arguments)
+        self.sent, self.units = sent, units
+
+
 def _active(client):
     return getattr(getattr(client.app, 'projects', None), 'active', None)
 
 
 def _validate(client, steps):
-    from appMCP.Gerber import BEGIN, valid_parameter
+    from appMCP.Gerber import BEGIN, ArgumentError, explain_parameter
     from appMCP import Machine
 
     catalog = client.catalog()
     for index, step in enumerate(steps):
         name = step['name']
-        if (name in TOOLS or name in BEGIN or name in Machine.TOOLS or name == 'flatcam_edit_gcode_copy'
-                or name not in catalog):
+        if (name in TOOLS or name in BEGIN or name in Machine.TOOLS
+                or name in ('flatcam_edit_gcode_copy', 'flatcam_capture')):
             raise ValueError('Step %d: unavailable project operation %s.' % (index, name))
-        if not valid_parameter(step.get('arguments', {}), catalog[name]['inputSchema']):
-            raise ValueError('Step %d: invalid arguments for %s.' % (index, name))
+        if name not in catalog:
+            reason = client.unavailable(name)
+            raise type(reason)('Step %d: %s' % (index, reason))
+        arguments = step.get('arguments', {})
+        # a step that only the run can prepare gets its arguments, and their checks, then
+        if isinstance(arguments, Prepared) and arguments.units is None:
+            continue
+        problem = explain_parameter(arguments, catalog[name]['inputSchema'])
+        if problem:
+            raise ArgumentError('Step %d: %s' % (index, problem))
 
 
 class Workflow:
@@ -92,7 +111,14 @@ class Workflow:
                 if self.project is not _active(client):
                     raise ValueError('The active project changed.')
                 _validate(client, [step])
-                result = client._call(step['name'], deepcopy(step.get('arguments', {})))
+                arguments = deepcopy(step.get('arguments', {}))
+                if isinstance(arguments, Prepared):
+                    from appMCP.MenuRouter import _project_units, prepare_step
+                    if arguments.units != _project_units(client):
+                        arguments = prepare_step(client, **arguments.sent)
+                    else:
+                        arguments = dict(arguments)
+                result = client._call(step['name'], arguments)
             if result is None or isinstance(result, Future):
                 self.pending = result if result is not None else True
                 return None
@@ -102,7 +128,12 @@ class Workflow:
                 if 'completed' in self.failure:
                     self.failure['completed_objects'] = self.failure.pop('completed')
         except Exception as exc:
-            code = 'permission_denied' if isinstance(exc, PermissionError) else 'operation_failed'
+            from appMCP.Gerber import ArgumentError, UserEditing
+
+            if isinstance(exc, PermissionError):
+                code = 'permission_denied'
+            else:
+                code = exc.code if isinstance(exc, (ArgumentError, UserEditing)) else 'operation_failed'
             self.failure = dict(status='error', code=code, message=str(exc))
         if self.failure:
             self.state = 'failed'
@@ -114,6 +145,11 @@ class Workflow:
                 value = result.get(key)
                 if isinstance(value, (str, int, float)):
                     summary[key] = value
+            # the names of the new objects; an import gives them for each file
+            created = result.get('created') or [o['name'] for item in result.get('completed', ())
+                                                if isinstance(item, dict) for o in item.get('objects', ())]
+            if created:
+                summary['created'] = list(created)
             self.results.append(summary)
             self.completed += 1
             self.project = _active(client)

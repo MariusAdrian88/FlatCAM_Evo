@@ -4,6 +4,7 @@ from shapely import Point, unary_union
 from shapely.affinity import scale
 
 from appAutomation.Automation import _unit_factor
+from appCommon.JobCause import JobCause
 from appMCP.Cam import _array, _enum, _number, _output_name, _validate
 from appObjects.ProjectContext import is_valid_name
 from appPlugins.ToolCopperThieving.CopperThievingGen import copper_fill
@@ -189,9 +190,10 @@ def dispatch(client, name, args):
                 if obj.regenerate_source(name=outname) is False or not obj.source_file:
                     return 'fail'
 
-        obj = app.app_obj.new_object(kind, outname, initialize, plot=False, autoselected=False)
-        if obj is None or isinstance(obj, str) or app.collection.get_by_name(outname) is not obj:
-            raise ValueError('Could not create ' + outname)
+        with JobCause(app):
+            obj = app.app_obj.new_object(kind, outname, initialize, plot=False, autoselected=False)
+            if obj is None or isinstance(obj, str) or app.collection.get_by_name(outname) is not obj:
+                raise ValueError(JobCause.explain('Could not create ' + outname))
         return dict(status='ok', created=[outname], kind=kind)
     except Exception as exc:
         return dict(status='error', code='fabrication_failed', message=str(exc)[:1000])

@@ -12,6 +12,8 @@ import tkinter as tk
 
 from PyQt6 import QtCore
 
+from appWorkerStack import gui_task
+
 
 def _windows_tcl():
     """Use the single loaded Tcl DLL; never search PATH or load another copy.
@@ -269,7 +271,8 @@ def catch_tcl(app, tcl, text, result_var, options_var):
             interrupt = None
     app.script_interrupt = interrupt
     try:
-        return int(tcl.call('catch', text, result_var, options_var))
+        with gui_task(app):
+            return int(tcl.call('catch', text, result_var, options_var))
     finally:
         if interrupt is not None:
             interrupt.close()

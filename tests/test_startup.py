@@ -137,8 +137,8 @@ def plot_drop_queues_native_project_once(qapp, tmp_path, filename):
             call.on_file_open_gerber(name=gerber.as_posix())]
         assert app.worker_task.emit.call_args_list == [
             call({'fcn': app.f_handlers.import_svg, 'params': [designs[0].as_posix(), 'geometry', None]}),
-            call({'fcn': app.f_handlers.import_dxf, 'params': [designs[1].as_posix(), 'geometry', None]}),
-            call({'fcn': app.pdf_tool.open_pdf, 'params': [designs[2].as_posix()]})]
+            call({'fcn': app.f_handlers.import_dxf, 'params': [designs[1].as_posix(), 'geometry', None]})]
+        app.pdf_tool.start_import.assert_called_once_with(designs[2].as_posix())
         app.f_handlers.open_project.assert_not_called()
         assert not app._open_requests and not app._open_busy
         mime.setUrls([QtCore.QUrl('https://example.org/remote.lpp'),

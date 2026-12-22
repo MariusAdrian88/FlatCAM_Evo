@@ -15,6 +15,7 @@ from camlib import app_option
 from defaults import AppDefaults
 from appPlugins.ToolSub.SubUI import SubUI
 from appPlugins.ToolSub import SubGen
+from appPlugins.Common.editor_state import editor_is_open
 
 import logging
 import traceback
@@ -544,6 +545,10 @@ class ToolSub(AppTool):
         to_delete = [] if keep else [target]
         if params['delete_subs']:
             to_delete += [s for s in params['subs'] if collection.get_by_name(s.obj_options['name']) is s]
+        # an editor opened while the job ran holds (or still loads) one of them
+        if to_delete and editor_is_open(self.app):
+            self._error(_("Save the work in Editor and try again ..."))
+            return
         # the result is made first (under a free name): a failed creation must not lose the deleted objects
         outname = params['target_name'] if not keep else unique_name(params['out_base'], collection.get_names())
         create_name = outname if keep else unique_name(params['out_base'], collection.get_names())

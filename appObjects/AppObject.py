@@ -8,7 +8,8 @@
 # ###########################################################
 
 from appCommon.Common import GracefulException
-from appHandlers.appHistory import history_of
+from appCommon.JobCause import JobCause
+from appHandlers.appHistory import history_of, history_place
 from defaults import AppOptions, convert_length_options, is_project_key
 from PyQt6 import QtCore, QtWidgets
 
@@ -340,6 +341,7 @@ class AppObject(QtCore.QObject):
 
         # Object creation/instantiation
         obj = classdict[kind](name, app=self.app)
+        obj.made_by = threading.get_ident()
 
         # ############################################################################################################
         # adding object PROPERTIES
@@ -413,6 +415,7 @@ class AppObject(QtCore.QObject):
             msg += _("Object ({kind}) failed because: {error} \n\n").format(kind=kind, error=str(e))
             msg += traceback.format_exc()
             self.app.inform.emit(msg)
+            JobCause.note(e)    # the message above is for the shell; the caller needs the cause alone
             return "fail"
 
         t2 = time.time()
@@ -457,6 +460,7 @@ class AppObject(QtCore.QObject):
                 obj.obj_options['ymax'] = ymax
             except Exception as e:
                 self.app.log.error("AppObject.new_object() -> The object has no bounds properties. %s" % str(e))
+                JobCause.note("The object has no bounds properties. %s" % e)
                 return "fail"
 
         self.app.log.debug("Moving new object back to main thread.")
@@ -532,6 +536,11 @@ class AppObject(QtCore.QObject):
                 self.app.log.debug('Discarding an obsolete generated object before publication.')
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _("Obsolete generated object discarded."))
                 return
+
+        # the thread that built the object, at the event loop level where it arrived: a job that ran in a worker is
+        # not a part of the code that runs now
+        maker = getattr(obj, 'made_by', None)
+        obj.made_at = None if maker is None else (maker, history_place()[1])
 
         # The Collection might change the name if there is a collision
         self.app.collection.append(obj)

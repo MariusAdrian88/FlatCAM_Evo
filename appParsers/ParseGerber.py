@@ -1,12 +1,12 @@
 
 from typing import Literal, Sequence, cast
-from PyQt6 import QtWidgets
+from camlib import process_gui_events
 from camlib import list_total_bounds, Geometry, arc, arc_angle, ApertureMacro, grace, flatten_shapely_geometry, translate_geometry, \
     map_geometry, affine_geometry_many, affine_translate_matrix, affine_rotate_matrix, affine_scale_matrix, \
     affine_skew_matrix, affine_mirror_matrix, circle_quad_segs, buffer_geometry_many, gerber_circle_steps, \
     ADAPTIVE_MIN_STEPS
 
-from appParsers.clipper_fuse import fuse_parts
+from appParsers.clipper_fuse import fuse_parts_pooled
 from appParsers.DXF import dxf_to_shapes, scale_to_app_units
 from appParsers.gerber_attributes import AttributeState, check_mandatory, file_attributes
 from appParsers.SVG import svg_to_shapes, SvgImportError
@@ -769,6 +769,14 @@ class Gerber(Geometry):
         polys[:] = fused
         return polys[~shapely.is_empty(polys)] if len(polys) else polys
 
+    def _fuse(self, parts: list) -> Optional[list]:
+        """fuse_parts(); a large union of a worker runs in the process pool, so the GUI stays usable."""
+        def stop_if_aborted():
+            if self.app.abort_flag:
+                raise grace
+
+        return fuse_parts_pooled(parts, lambda: self.app.pool, stop_if_aborted)
+
     def _compose_layers(self, layers: list) -> BaseGeometry:
         """
         Compose the layers of the file: the result is the union of every dark layer D(k) minus the union of all
@@ -821,7 +829,7 @@ class Gerber(Geometry):
                 return self.solid_geometry
             if isinstance(self.solid_geometry, BaseGeometry) and not self.solid_geometry.is_empty:
                 pieces.append(self.solid_geometry)
-            fused = fuse_parts(flatten_shapely_geometry(pieces))
+            fused = self._fuse(flatten_shapely_geometry(pieces))
             if fused:
                 return MultiPolygon(fused)
             return unary_union(pieces)
@@ -1886,7 +1894,7 @@ class Gerber(Geometry):
                 # ################################################################
                 self.app.log.warning("Line ignored (%d): %s" % (line_num, gline))
                 # provide the app with a way to process the GUI events when in a blocking loop
-                QtWidgets.QApplication.processEvents()
+                process_gui_events()
 
             if len(path) > 1:
                 # EOF, create the geometry of what is still in path
@@ -1966,7 +1974,7 @@ class Gerber(Geometry):
                 self.app.log.debug("Union by buffer...")
 
                 if use_buffering == 'full':
-                    fused = fuse_parts(poly_buffer) if len(poly_buffer) > 0 else None
+                    fused = self._fuse(poly_buffer) if len(poly_buffer) > 0 else None
                     if fused:
                         new_poly = MultiPolygon(fused)
                         self.app.log.debug("Union by Clipper2 done.")
@@ -2072,6 +2080,8 @@ class Gerber(Geometry):
 
             if self.defective_aperture_detected:
                 return "defective"
+        except grace:
+            raise
         except Exception as err:
             ex_type, ex, tb = sys.exc_info()
             traceback.print_tb(tb)

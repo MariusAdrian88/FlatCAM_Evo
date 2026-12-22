@@ -7,10 +7,12 @@
 
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
+from appCommon.Common import GracefulException
 from appGUI.GUIElements import VerticalScrollArea
 from appPlugins.ToolPcbWizard.PcbWizardUI import WizardUI
 from appPlugins.ToolPcbWizard.PcbWizardGen import parse_inf, merge_excellon
 import logging
+import traceback
 from io import StringIO
 import os
 
@@ -297,10 +299,12 @@ class PcbWizard(AppTool):
                 app_obj.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Cannot parse file"), self.outname))
                 app_obj.log.debug("Could not import Excellon object.")
                 return "fail"
+            except GracefulException:
+                raise
             except Exception as e:
                 app_obj.log.exception("PcbWizard.on_import_excellon().obj_init() %s" % str(e))
                 msg = '[ERROR_NOTCL] %s' % _("An internal error has occurred. See shell.\n")
-                msg += app_obj.traceback.format_exc()
+                msg += traceback.format_exc()
                 app_obj.inform.emit(msg)
                 return "fail"
 
@@ -325,7 +329,8 @@ class PcbWizard(AppTool):
 
                     ret_val = self.new_object("excellon", name, obj_init, autoselected=False)
                     if ret_val == 'fail':
-                        self.app.inform.emit('[ERROR_NOTCL] %s' % _('Import Excellon file failed.'))
+                        if not self.app.abort_flag:
+                            self.app.inform.emit('[ERROR_NOTCL] %s' % _('Import Excellon file failed.'))
                         return
 
                         # Register recent file

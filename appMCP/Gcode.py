@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 
+from appCommon.JobCause import JobCause
 from appObjects.ProjectContext import unique_name
 
 
@@ -39,8 +40,10 @@ _tool('flatcam_generate_gcode', 'Create a CNC job with optional per-job numeric 
 _tool('flatcam_inspect_gcode', 'Report job XY bounds, line count and available generation estimates in job units.')
 _tool('flatcam_gcode_section', 'Read export lines, one-based, up to 500 lines and 32000 characters.',
       start=dict(type='integer', minimum=1), count=dict(type='integer', minimum=1, maximum=500))
-_tool('flatcam_check_gcode', 'Check export against the active machine profile. Returns up to 100 violations.')
-_tool('flatcam_export_gcode', 'Write a new local G-code file after confirmation. Never overwrites or sends.',
+_tool('flatcam_check_gcode', 'Check export against the active machine profile. Returns up to 100 violations; '
+      'offset and limit give the other pages.',
+      offset=dict(type='integer', minimum=0), limit=dict(type='integer', minimum=1, maximum=100))
+_tool('flatcam_export_gcode', 'Write a new local G-code file. FlatCAM asks once for its folder. Never overwrites or sends.',
       'save_file', path=dict(type='string', minLength=1))
 _tool('flatcam_machine_status', 'Cached sender connection and last reported state only; may be stale.')
 _tool('flatcam_gcode_parts', 'Read native stored header/start, effective footer, or locally stored snippets. '
@@ -95,10 +98,11 @@ def _generate(app, source, parameters):
     command = TclCommandCncjob if source.kind == 'geometry' else TclCommandDrillcncjob
     # Call the Python handler directly with typed arguments, never a Tcl script.
     options = {mapping[key]: value for key, value in parameters.items()}
-    result = command(app).execute(dict(name=name, outname=output, **options), [])
-    job = app.collection.get_by_name(output)
-    if result == 'fail' or job is None or job.kind != 'cncjob':
-        return _error('generation_failed', 'No CNC job generated.')
+    with JobCause(app):
+        result = command(app).execute(dict(name=name, outname=output, **options), [])
+        job = app.collection.get_by_name(output)
+        if result == 'fail' or job is None or job.kind != 'cncjob':
+            return _error('generation_failed', JobCause.explain('No CNC job generated.'))
     return dict(status='ok', name=output, source=name)
 
 
@@ -248,9 +252,10 @@ def _edit_copy(client, job, args):
     def current():
         client.require('inspect')
         client.require('create')
+        client.require_idle('flatcam_edit_gcode_copy')
         if (app.automation is not client.runner or client.runner.session or client.session
                 or (client.workflow is not None and client.workflow.state == 'running')
-                or client.loading or client.finishing or client.batch or app.call_source != 'app'
+                or client.loading or client.finishing or client.batch
                 or app.projects.active is not context or app.projects.is_busy()
                 or profile_state() != profile_before
                 or app.collection.get_by_name(job.obj_options['name']) is not job or _copy_data(job) != snapshot
@@ -314,22 +319,36 @@ def _edit_copy(client, job, args):
         obj.obj_options.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), obj.bounds()))
 
     current()
-    copied = app.app_obj.new_object('cncjob', output, initialize, plot=False, autoselected=False)
-    if copied is None or isinstance(copied, str):
-        raise ValueError('Could not create an independently edited CNCJob.')
+    with JobCause(app):
+        copied = app.app_obj.new_object('cncjob', output, initialize, plot=False, autoselected=False)
+        if copied is None or isinstance(copied, str):
+            raise ValueError(JobCause.explain('Could not create an independently edited CNCJob.'))
     return dict(status='ok', name=copied.obj_options['name'], source=job.obj_options['name'], check=check,
                 unchanged_unverified=len(gate.result.violations))
 
 
-def _check(gate):
+def _check(gate, profile, args):
     result = gate.result
     violations = result.violations if result else []
-    return dict(status='ok', check=result.status.value if result else 'not_checked',
-                note=gate.note, source_note=gate.source_note, error=gate.error,
-                assumptions=result.assumptions[:100] if result else [],
-                violation_count=len(violations),
-                violations=[dict(line=v.line, kind=v.kind.value, severity=v.severity, message=v.message)
-                            for v in violations[:100]])
+    assumptions = result.assumptions if result else []
+    note = gate.note
+    if result is None and gate.error is None:
+        reason = ('Machine profile "%s" was not found' % profile if profile and profile != 'None'
+                  else 'No machine profile is selected')
+        note = reason + ': ask the user to select one in FlatCAM, then check again.'
+    offset, limit = args.get('offset', 0), args.get('limit', 100)
+    end = offset + limit
+    report = dict(status='ok', check=result.status.value if result else 'not_checked',
+                  note=note, source_note=gate.source_note, error=gate.error,
+                  assumptions=assumptions[offset:end],
+                  violation_count=len(violations),
+                  violations=[dict(line=v.line, kind=v.kind.value, severity=v.severity, message=v.message)
+                              for v in violations[offset:end]])
+    if 'offset' in args or 'limit' in args:
+        report['assumption_count'] = len(assumptions)
+        if end < max(len(violations), len(assumptions)):
+            report['next_offset'] = end
+    return report
 
 
 def _section(lines, args):
@@ -350,7 +369,7 @@ def _section(lines, args):
 
 
 def _export(client, job, path, gate, text):
-    from appMCP import Files
+    from appMCP import Approvals, Files
     from appObjects.CNCJobObject import gcode_file_options
 
     if not gate.ok or gate.ask_source:
@@ -361,21 +380,32 @@ def _export(client, job, path, gate, text):
     if (not destination.is_absolute() or destination.suffix.lower() not in ('.nc', '.gcode', '.ngc', '.tap', '.cnc')
             or ':' in path[len(destination.drive):] or '..' in destination.parts or destination.exists()):
         return _error('invalid_path', 'Choose a new absolute .nc, .gcode, .ngc, .tap or .cnc file.')
+    def linked():
+        return os.path.normcase(os.path.realpath(destination)) != os.path.normcase(str(destination))
+
+    try:
+        Files._path(path)
+    except ValueError as exc:
+        return _error('invalid_path', str(exc))
+    if linked() or not destination.parent.is_dir():
+        return _error('invalid_path', 'Expected an existing folder without links.')
     app = client.app
     name = job.obj_options['name']
     check = gate.result.status.value if gate.result else 'not_checked'
-    prompt = "Export CNC job %r to %s?\nProfile: %s\n%s" % (name, destination, check, gate.note or '')
     try:
-        approved = Files._confirm(app, prompt)
+        Approvals.asks(client, 'export_gcode', dict(path=str(destination)))
     except Files.ApprovalTimeout:
         return _error('cancelled', 'Export approval timed out.')
-    if not approved:
+    except Approvals.Declined:
         return _error('cancelled', 'Export declined.')
     client.require('inspect')
     client.require('save_file')
-    if (client.closed or app.automation is not client.runner or client.runner.session or app.call_source != 'app'
+    client.require_idle('flatcam_export_gcode')
+    if (client.closed or app.automation is not client.runner
             or app.collection.get_by_name(name) is not job or _program(job) != (gate, text)):
         return _error('source_changed', 'Project or G-code changed during confirmation.')
+    if linked():
+        return _error('invalid_path', 'The destination folder changed during confirmation.')
     if job.gcode_imported:
         options = dict(newline='', encoding=getattr(job, 'gcode_encoding', 'utf-8'))
     else:
@@ -398,11 +428,14 @@ def _export(client, job, path, gate, text):
 
 
 def dispatch(client, name, args):
-    try:
-        from appMCP.Gerber import valid_parameter
+    from appMCP.Gerber import UserEditing, explain_parameter
 
-        if name not in TOOLS or not isinstance(args, dict) or not valid_parameter(args, TOOLS[name]['inputSchema']):
-            return _error('invalid_arguments', 'Unknown tool or arguments.')
+    try:
+        if name not in TOOLS:
+            return _error('invalid_arguments', 'Unknown tool.')
+        problem = explain_parameter(args, TOOLS[name]['inputSchema'])
+        if problem:
+            return _error('invalid_arguments', problem)
         args = deepcopy(args)
         if name == 'flatcam_machine_status':
             sender = client.app.grbl_sender_tool
@@ -425,7 +458,7 @@ def dispatch(client, name, args):
             return _edit_copy(client, job, args)
         gate, text = _program(job)
         if name == 'flatcam_check_gcode':
-            return _check(gate)
+            return _check(gate, job._app_option('global_machine_profile'), args)
         if name == 'flatcam_export_gcode':
             return _export(client, job, args.get('path'), gate, text)
         lines = text.splitlines()
@@ -441,5 +474,7 @@ def dispatch(client, name, args):
         return info
     except PermissionError as exc:
         return _error('permission_denied', str(exc))
+    except UserEditing as exc:
+        return _error(exc.code, str(exc))
     except Exception as exc:
         return _error('gcode_failed', str(exc))

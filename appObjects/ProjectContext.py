@@ -27,6 +27,8 @@ class ProjectContext:
         self.options = None
         self.should_we_save = False
         self.settings_changed = False
+        # how often the project was emptied in place (New Project from the canvas menu, open over it)
+        self.resets = 0
         # the canvas view rectangle when the project was last active
         self.view_rect = None
         # the Undo / Redo history (appHandlers.appHistory.HistoryManager); made by ProjectManager

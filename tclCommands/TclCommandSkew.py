@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommand
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 import math
@@ -76,6 +77,10 @@ class TclCommandSkew(TclCommand):
         :param unnamed_args:
         :return:
         """
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
         if ('x' in args or 'X' in args or 'y' in args or 'Y' in args) and ('x_dist' in args or 'y_dist' in args):
             self.app.log.error(
                 '%s' % "You either use the (x_dist, y_dist) pair or the (x, y). They can not be mixed.")

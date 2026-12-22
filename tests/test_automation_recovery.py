@@ -1,11 +1,11 @@
-from PyQt6 import QtWidgets
 from shapely.geometry import box
 
+from appMCP import Files
 from test_automation import real_app
-from test_automation_projects import _answer, _approve_load, _client
+from test_automation_projects import _approve_load, _client
 
 
-def test_checkpoint_preserves_dirty_project_and_restores_separately(real_app, tmp_path):
+def test_checkpoint_preserves_dirty_project_and_restores_separately(real_app, monkeypatch, tmp_path):
     from appMCP.Recovery import dispatch
 
     def initialize(obj, app):
@@ -18,14 +18,17 @@ def test_checkpoint_preserves_dirty_project_and_restores_separately(real_app, tm
     real_app.should_we_save = True
     path = tmp_path / 'snapshot.FlatPrj'
     args = {'path': str(path)}
-    yes = QtWidgets.QMessageBox.StandardButton.Yes
-    pending = dispatch(client, 'project_checkpoint', args)
-    assert not path.exists()
-    path.write_bytes(b'other work')
-    assert _answer(pending, yes)['status'] == 'error'
+
+    def writes_during_question(*_args):
+        path.write_bytes(b'other work')
+        return True
+
+    monkeypatch.setattr(Files, '_confirm', writes_during_question)
+    assert dispatch(client, 'project_checkpoint', args)['status'] == 'error'
     assert path.read_bytes() == b'other work'
     path.unlink()
-    assert _answer(dispatch(client, 'project_checkpoint', args), yes)['status'] == 'ok'
+    monkeypatch.setattr(Files, '_confirm', lambda *_args: True)
+    assert dispatch(client, 'project_checkpoint', args)['status'] == 'ok'
     assert real_app.projects.active is original
     assert real_app.project_filename == filename
     assert real_app.should_we_save

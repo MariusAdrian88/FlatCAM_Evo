@@ -586,8 +586,8 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         automation_grid = GLay(v_spacing=5, h_spacing=3)
         automation_frame.setLayout(automation_grid)
 
-        tooltip = _("Appended verbatim to the end of the AI setup instructions copied from Automation.\n"
-                    "Leave empty to append nothing.")
+        tooltip = _("Your notes for an AI client. It gets them with the FlatCAM status, at most 1000 characters.\n"
+                    "Leave empty to send nothing.")
         self.ai_instructions_label = FCLabel('%s:' % _('AI working instructions'))
         self.ai_instructions_label.setToolTip(tooltip)
         self.ai_instructions_label.setAlignment(Qt.AlignmentFlag.AlignTop)

@@ -504,6 +504,8 @@ def test_certified_geometry_lifecycle():
     from unittest.mock import Mock
     obj = SimpleNamespace(kind='geometry', obj_options={'photocarve': {'version': 1}})
     harness = SimpleNamespace(defaults=Mock(), call_source='app', inform=Mock(),
+                              transform_tool=SimpleNamespace(_transform_busy=False),
+                              move_tool=SimpleNamespace(_move_in_progress=False),
                               collection=SimpleNamespace(get_active=lambda: obj,
                                                          get_selected=lambda: [obj, obj]))
     assert App.on_editing_start(harness) == 'fail'
@@ -756,7 +758,9 @@ def test_marked_cnc_transforms_refuse_before_mutation():
     job.bounds = lambda: (0, 0, 10, 10)
     job.gcode_flow_blocked = lambda action: None
     job.regenerate_source = Mock()
-    app = SimpleNamespace(collection=SimpleNamespace(get_by_name=lambda name: job), log=Mock())
+    app = SimpleNamespace(collection=SimpleNamespace(get_by_name=lambda name: job), log=Mock(), call_source='app',
+                          transform_tool=SimpleNamespace(_transform_busy=False),
+                          move_tool=SimpleNamespace(_move_in_progress=False))
     command = TclCommandScale(app)
     command.raise_tcl_error = Mock(side_effect=ValueError('certified engraving'))
     with pytest.raises(ValueError):

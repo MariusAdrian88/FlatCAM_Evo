@@ -2219,7 +2219,8 @@ def create_virtual_port(backend_id, *, clock=time.monotonic, init_timeout=5.0):
     api.configure_output('FLOOD', pin=2)
     api.configure_output('MIST', pin=3)
     deadline = time.monotonic() + init_timeout
-    MemoryPort.JOIN_TIMEOUT = init_timeout / 2  # also the wait for the worker in the constructor
+    MemoryPort.INIT_TIMEOUT = init_timeout
+    MemoryPort.JOIN_TIMEOUT = init_timeout / 2  # the close of a stuck worker
     port = MemoryPort(api=api, engine=MemoryEngine(api, settings_path=None), settings_path=None)
     while port.get_io_state()['busy'] and time.monotonic() < deadline:
         time.sleep(.005)  # the worker initializes the board: a first command would meet "E-Cut is busy"

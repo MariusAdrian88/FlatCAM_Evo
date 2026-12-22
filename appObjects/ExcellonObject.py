@@ -1404,7 +1404,8 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                         })
                     tool_ranges[tool] = (batch_start, len(batch))
 
-                if batch:
+                # headless has no shapes to give keys of
+                if batch and getattr(self.app, 'headless', False) is not True:
                     keys = self.add_shapes_batch(batch, visible=visible)
                     # Map returned keys back to tools
                     for tool, (start, end) in tool_ranges.items():
@@ -1427,7 +1428,7 @@ class ExcellonObject(OffsetUiMixin, PropertiesPanelMixin, FlatCAMObj, Excellon):
                     if len(batch) > batch_start:
                         tool_ranges[tool] = (batch_start, len(batch))
 
-                if batch:
+                if batch and getattr(self.app, 'headless', False) is not True:
                     # Pool serialization costs more than preparing these line-only rings locally.
                     keys = self.add_shapes_batch(
                         batch, visible=visible,

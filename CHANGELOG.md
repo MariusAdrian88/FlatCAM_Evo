@@ -16,7 +16,42 @@ Automation (MCP):
 - changed: a canvas capture of a CNC job draws the travel moves and the cut moves in their Preferences colors. Before, all moves had the same color and an AI client could not tell them apart
 - fixed: a recording of Geometry edits stores the initial selection. A replay that depends on the selection (invert selection, delete by size) stops if the selection of the layer is different. Before, it could change the wrong shapes
 - changed: a replay that does not match the layer reports the reason: the units, the resolution or the content
-- changed: the copied AI setup instructions tell the client to reuse one session, to close a temporary session, to stop if a different client is connected and to name the missing permission checkbox
+- added: Connect an AI client in the Automation plugin, with the text for OpenCode (version 2), Codex, Claude Code, Windsurf, Antigravity, any other client and Direct HTTP. You set the client up once and the text has no secret; only Direct HTTP has a token. It replaces the copied AI setup instructions
+- added: an AI client can start the FlatCAM program itself (--mcp). It shows the tools while FlatCAM is closed, tells the client to ask for Start MCP and connects again after a restart
+- added: the Menu tool list, a short list of tools with many actions, for small AI models. It is now the default; Full and Compact remain for Direct HTTP
+- added: an AI client adds, changes, moves and deletes pads, tracks, holes, slots and paths without opening an editor, with one undo step
+- added: the AI client can undo and redo its own changes, but not yours
+- added: a Disconnect button. A disconnected client is refused until the next Start MCP
+- added: a canvas capture can show the 2D or the 3D view and then restores your view
+- added: a save by the AI client keeps the previous project file as <name>.FlatPrj.bak
+- changed: FlatCAM asks once for a folder to read from and once for a folder to create files in, not for each file
+- changed: no question to create, change or delete objects, or to add exclusion zones. FlatCAM still asks each time for machine actions, preferences, the machine profile, removed exclusion zones, G-code text edits, a close that discards changes and a units conversion that deletes the undo history
+- changed: the AI client changes only the project that it has read. After you open or switch to another project, it must ask you before it continues
+- changed: while you use an editor, the AI client can only read and measure
+- changed: Stop ends only the open edit of the AI client, and a machine stop or hold is accepted also while another call runs
+- changed: AI working instructions in Preferences -> General are now your own notes, sent to the AI client with the project status. The former factory text is removed
+- fixed: the MCP server stays on when you make a new project or switch the project tab
+- fixed: the MCP server stops when the critical error window opens
+- fixed: two Excellon tools with the same diameter no longer block move, copy, rotate and slot changes by the AI client
+
+Editors:
+- fixed: a save goes into the edited object, also when another object became active during the edit
+- fixed: the panel of the editor stays when a running job ends with a new object
+- fixed: Transform, Move, flip, rotate, skew, offset, scale, mirror, buffer and Set Origin are refused while an editor is open, and an editor does not open while one of them runs. Before, the editor save could put the old geometry back
+- fixed: Subtract, 2-Sided alignment and Teardrops no longer change or delete objects while an editor is open
+- changed: a large Gerber no longer freezes the window while it is loaded or saved in the editor
+
+Undo and cancel:
+- changed: Undo and Redo wait until a running action has ended
+- fixed: after a cancel (Ctrl+Alt+X), a new job no longer stops by itself, and a second press stops a job that started later
+- fixed: a cancel stops a whole multi-board Proteus or PDF import, and a cancelled import no longer reports an error
+
+Tcl and other:
+- changed: a failed cutout, isolate, ncc or paint command reports the reason
+- fixed: a wrong coordinate in a Tcl command gives a readable error
+- fixed: export of an Excellon object without holes gives a warning
+- fixed: Windows vector fonts no longer give error messages when the fonts are read
+- fixed: Return in the critical error window no longer closes FlatCAM when no other window is open
 
 20.12.2026
 

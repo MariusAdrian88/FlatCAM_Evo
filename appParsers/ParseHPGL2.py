@@ -494,6 +494,8 @@ class HPGL2:
             new_poly = unary_union(geo_buffer)
             self.solid_geometry = new_poly
 
+        except grace:
+            raise
         except Exception as err:
             ex_type, ex, tb = sys.exc_info()
             traceback.print_tb(tb)

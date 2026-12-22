@@ -6,11 +6,73 @@ import threading
 import time
 import traceback
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from PyQt6 import QtCore
 
 # pydevd attaches only when FLATCAM_PYDEVD=1 (read once)
 PYDEVD_ENABLED = os.environ.get('FLATCAM_PYDEVD') == '1'
+
+_current = threading.local()                    # the handle of the task that a worker thread runs
+
+
+def current_task():
+    """The TaskHandle of the task that runs in this thread, None outside of a worker task."""
+    return getattr(_current, 'handle', None)
+
+
+def _adopt_task(handle):
+    _current.handle = handle
+
+
+class TaskThreadPool(ThreadPoolExecutor):
+    """Thread pool for the parts of one job: its threads see the Stop request of the task that made the pool."""
+
+    def __init__(self, max_workers):
+        super().__init__(max_workers=max_workers, initializer=_adopt_task, initargs=(current_task(),))
+
+
+@contextmanager
+def gui_task(app):
+    """
+    One job of the GUI thread: it has its own Stop request, so it sees only a press made while it runs.
+    A job inside another one, or inside a worker task, keeps the request that there is.
+    """
+    stack = getattr(app, 'workers', None)
+    if current_task() is not None or not isinstance(stack, WorkerStack) or \
+            QtCore.QThread.currentThread() != stack.thread():
+        yield
+        return
+    handle = stack._make_handle(gui_task, (), WorkerStack.PRIORITY_NORMAL, False)
+    _current.handle = handle
+    try:
+        yield
+    finally:
+        _current.handle = None
+        stack._live.discard(handle)
+        app.app_is_idle()       # the flag of the application can wait only for this job
+
+
+class StopRequest:
+    """
+    The Stop request of one chain of GUI and worker steps (an import). It keeps a press from its start to close(),
+    also when the flag of the application is cleared between 2 steps; a chain that starts later does not see it.
+    Make it in the GUI thread. A worker task reads app.abort_flag instead.
+    """
+
+    def __init__(self, cleanup):
+        self.pressed = False
+        self._cleanup = cleanup
+        cleanup.connect(self._press)
+
+    def _press(self):
+        self.pressed = True
+
+    def close(self):
+        if self._cleanup is not None:
+            self._cleanup.disconnect(self._press)
+            self._cleanup = None
 
 
 def background_timeout_ms(value, default=None):
@@ -47,6 +109,7 @@ class TaskHandle:
     def __init__(self, fcn, params, priority, report, stack):
         self.name = _task_name(fcn)
         self.exc_info = None            # sys.exc_info() of the failure, else None
+        self.cancelled = False          # the user asked to stop this task
         self._fcn = fcn
         self._params = params
         self._priority = priority
@@ -138,6 +201,7 @@ class _Worker(QtCore.QObject):
     @QtCore.pyqtSlot(object)
     def do_worker_task(self, handle):
         self.allow_debug()
+        _current.handle = handle
         try:
             handle._result = handle._fcn(*handle._params)
         except Exception as e:
@@ -164,6 +228,7 @@ class _Worker(QtCore.QObject):
         finally:
             # the caller reads result/exception; the function and its arguments (a closure over big objects) go
             handle._fcn = handle._params = None
+            _current.handle = None
             handle._event.set()
             self.task_done.emit(handle)
 
@@ -222,6 +287,7 @@ class WorkerStack(QtCore.QObject):
         self._deferred_tasks = []                   # LOW priority handles waiting for barrier
         self._low_running = set()                   # workers that run a LOW task now
         self._running = {}                          # worker_name -> [handle, start, warned]
+        self._live = set()                          # handles that are made and not completed
 
         self._enqueue_requested.connect(self._enqueue, QtCore.Qt.ConnectionType.QueuedConnection)
 
@@ -251,7 +317,11 @@ class WorkerStack(QtCore.QObject):
         # Accept both string names and numeric values
         if isinstance(priority, str):
             priority = self._PRIORITY_MAP.get(priority, self.PRIORITY_NORMAL)
-        return TaskHandle(fcn, list(params), priority, report, self)
+        handle = TaskHandle(fcn, list(params), priority, report, self)
+        parent = current_task()
+        handle.cancelled = parent is not None and parent.cancelled
+        self._live.add(handle)
+        return handle
 
     def submit(self, fcn, *params, priority='normal', report=True):
         """
@@ -266,6 +336,7 @@ class WorkerStack(QtCore.QObject):
         NORMAL tasks to end, so the two wait on each other (deadlock).
         """
         handle = self._make_handle(fcn, params, priority, report)
+        # connected directly to app.worker_task too: the handle must be made in the thread that asks for the task
         if QtCore.QThread.currentThread() == self.thread():
             self._enqueue(handle)
         else:
@@ -284,7 +355,7 @@ class WorkerStack(QtCore.QObject):
             'params'   - list of arguments (required)
             'priority' - 'high', 'normal' (default), 'low', or numeric 0-10 (optional)
         """
-        self._enqueue(self._make_handle(task['fcn'], task['params'], task.get('priority', 'normal'), True))
+        self.submit(task['fcn'], *task['params'], priority=task.get('priority', 'normal'))
 
     def _enqueue(self, handle):
         priority = handle._priority
@@ -300,6 +371,7 @@ class WorkerStack(QtCore.QObject):
         """Called via signal when a worker finishes its current task."""
         worker_name = handle._worker_name
         self.load[worker_name] -= 1
+        self._live.discard(handle)
         self._low_running.discard(worker_name)
         info = self._running.pop(worker_name, None)
         if info is not None:
@@ -309,6 +381,15 @@ class WorkerStack(QtCore.QObject):
                     'Worker %s finished task %s after %.1f s', worker_name, info[0].name, elapsed)
         self.task_finished.emit(handle)
         self._dispatch()
+
+    def mark_tasks(self, cancelled):
+        """Set or remove the stop request of each task that is queued or runs now."""
+        for handle in list(self._live):
+            handle.cancelled = cancelled
+
+    def cancelled_count(self):
+        """The number of tasks with a stop request that did not end yet."""
+        return sum(handle.cancelled for handle in list(self._live))
 
     def pending_count(self):
         """

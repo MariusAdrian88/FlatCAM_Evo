@@ -6,6 +6,7 @@
 # ##########################################################
 
 from tclCommands.TclCommand import TclCommand
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 
@@ -72,6 +73,10 @@ class TclCommandSetOrigin(TclCommand):
         :param unnamed_args:
         :return:
         """
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
 
         loc = []
         if 'auto' in args:

@@ -12,6 +12,7 @@ from camlib import app_option as project_option, deepcopy_keep_geometry
 
 from PyQt6 import QtCore, QtWidgets, QtGui
 from PyQt6.QtCore import Qt
+from appEditors.removed_object import exit_editor_of_removed_object
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
 from appEditors.exc_plugins.ExcDrillPlugin import ExcDrillEditorTool
 from appEditors.exc_plugins.ExcSlotPlugin import ExcSlotEditorTool
@@ -43,6 +44,7 @@ import numpy as np
 import math
 import logging
 from copy import deepcopy
+from types import SimpleNamespace
 
 import gettext
 import appTranslation as fcTranslate
@@ -2686,6 +2688,469 @@ def tools_with_data(old_tools, new_tools, olddia_newdia, data_defaults, decimals
     return result
 
 
+def load_excellon_shapes(app, obj):
+    """
+    The features of an Excellon object as editor shapes, in the units of the application. GUI thread. The object is
+    not changed.
+
+    :param app:     the App
+    :param obj:     ExcellonObject
+    :return:        namespace with:
+        storage             {tool width: GeometryEditorStorage of DrawToolShape}; a width that more than 1 tool has
+                            is an OperationDiameter for each of these tools. A tool without holes has no storage.
+        olddia_newdia       {tool width in storage: tool width now}
+        data_defaults       the 'data' of a tool with no matching tool in the object
+        units, decimals, tolerance
+        points_edit         {tool width: [drill Point]}
+        slot_points_edit    {tool width: [{'start': Point, 'stop': Point}]}
+    """
+    outname = obj.obj_options['name']
+
+    data_defaults = {
+        "name":                         outname + '_drill',
+        "plot":                         project_option(app, "excellon_plot"),
+        "solid":                        project_option(app, "excellon_solid"),
+        "multicolored":                 project_option(app, "excellon_multicolored"),
+        "merge_fuse_tools":             project_option(app, "excellon_merge_fuse_tools"),
+        "format_upper_in":              project_option(app, "excellon_format_upper_in"),
+        "format_lower_in":              project_option(app, "excellon_format_lower_in"),
+        "format_upper_mm":              project_option(app, "excellon_format_upper_mm"),
+        "lower_mm":                     project_option(app, "excellon_format_lower_mm"),
+        "zeros":                        project_option(app, "excellon_zeros"),
+
+        "tools_drill_tool_order":       project_option(app, "tools_drill_tool_order"),
+        "tools_drill_cutz":             project_option(app, "tools_drill_cutz"),
+        "tools_drill_multidepth":       project_option(app, "tools_drill_multidepth"),
+        "tools_drill_depthperpass":     project_option(app, "tools_drill_depthperpass"),
+        "tools_drill_travelz":          project_option(app, "tools_drill_travelz"),
+
+        "tools_drill_feedrate_z":       project_option(app, "tools_drill_feedrate_z"),
+        "tools_drill_feedrate_rapid":   project_option(app, "tools_drill_feedrate_rapid"),
+
+        "tools_drill_toolchange":       project_option(app, "tools_drill_toolchange"),
+        "tools_drill_toolchangez":      project_option(app, "tools_drill_toolchangez"),
+        "tools_drill_toolchangexy":     project_option(app, "tools_drill_toolchangexy"),
+
+        # Drill Slots
+        "tools_drill_drill_slots":      project_option(app, "tools_drill_drill_slots"),
+        "tools_drill_drill_overlap":    project_option(app, "tools_drill_drill_overlap"),
+        "tools_drill_last_drill":       project_option(app, "tools_drill_last_drill"),
+
+        "tools_drill_endz":             project_option(app, "tools_drill_endz"),
+        "tools_drill_endxy":            project_option(app, "tools_drill_endxy"),
+        "tools_drill_startz":           project_option(app, "tools_drill_startz"),
+        "tools_drill_offset":           project_option(app, "tools_drill_offset"),
+        "tools_drill_spindlespeed":     project_option(app, "tools_drill_spindlespeed"),
+        "tools_drill_dwell":            project_option(app, "tools_drill_dwell"),
+        "tools_drill_dwelltime":        project_option(app, "tools_drill_dwelltime"),
+        "tools_drill_ppname_e":         project_option(app, "tools_drill_ppname_e"),
+        "tools_drill_z_p_depth":        project_option(app, "tools_drill_z_p_depth"),
+        "tools_drill_probe_plate":    project_option(app, "tools_drill_probe_plate"),
+        "tools_drill_feedrate_probe":   project_option(app, "tools_drill_feedrate_probe"),
+        "tools_drill_spindledir":       project_option(app, "tools_drill_spindledir"),
+        "tools_drill_f_plunge":         project_option(app, "tools_drill_f_plunge"),
+        "tools_drill_f_retract":        project_option(app, "tools_drill_f_retract"),
+
+        "tools_drill_area_exclusion":   project_option(app, "tools_drill_area_exclusion"),
+        "tools_drill_area_shape":       project_option(app, "tools_drill_area_shape"),
+        "tools_drill_area_strategy":    project_option(app, "tools_drill_area_strategy"),
+        "tools_drill_area_overz":       project_option(app, "tools_drill_area_overz"),
+
+        "tools_drill_dwell_bottom":     project_option(app, "tools_drill_dwell_bottom"),
+        "tools_drill_peck":             project_option(app, "tools_drill_peck"),
+        "tools_drill_peck_depth":       project_option(app, "tools_drill_peck_depth"),
+        "tools_drill_peck_retract":     project_option(app, "tools_drill_peck_retract"),
+
+        "tools_drill_spot":             project_option(app, "tools_drill_spot"),
+        "tools_drill_spot_dia":         project_option(app, "tools_drill_spot_dia"),
+        "tools_drill_spot_cutz":        project_option(app, "tools_drill_spot_cutz"),
+        "tools_drill_spot_feedrate_z": project_option(app, "tools_drill_spot_feedrate_z"),
+
+        "tools_drill_job_offset_xy":    project_option(app, "tools_drill_job_offset_xy"),
+        "tools_drill_mirror":           project_option(app, "tools_drill_mirror"),
+        "tools_drill_mirror_point":     project_option(app, "tools_drill_mirror_point"),
+        "tools_drill_array_columns":    project_option(app, "tools_drill_array_columns"),
+        "tools_drill_array_rows":       project_option(app, "tools_drill_array_rows"),
+        "tools_drill_array_pitch":      project_option(app, "tools_drill_array_pitch"),
+
+        "tools_drill_holes_selection":  project_option(app, "tools_drill_holes_selection"),
+
+        "tools_drill_min_power":        project_option(app, "tools_drill_min_power"),
+        "tools_drill_laser_on":         project_option(app, "tools_drill_laser_on"),
+    }
+
+    # fill in the default data values from the application options
+    for opt_key, opt_val in app.options.items():
+        if opt_key.find('excellon_') == 0:
+            data_defaults[opt_key] = deepcopy(opt_val)
+
+    units = app.app_units.upper()
+    tolerance = float(project_option(app, 'global_tolerance'))
+    # Normalize detached native values, never the source object, into these units.
+    factor = 1.0 if obj.units.upper() == units else (25.4 if units == 'MM' else 1 / 25.4)
+    native_tools = {}
+    for tool, values in obj.tools.items():
+        native_tools[tool] = dict(values)
+        native_tools[tool]['tooldia'] = values['tooldia'] * factor
+        native_tools[tool]['drills'] = [scale(point, xfact=factor, yfact=factor, origin=(0, 0))
+                                         for point in values.get('drills', [])]
+        native_tools[tool]['slots'] = [tuple(scale(point, xfact=factor, yfact=factor, origin=(0, 0))
+                                              for point in slot) for slot in values.get('slots', [])]
+    # Existing drawing tools use widths for geometry. Disambiguate all owners of
+    # a repeated width before building any feature lists or table rows.
+    widths = set()
+    shared_widths = set()
+    for values in native_tools.values():
+        width = values['tooldia']
+        if width in widths:
+            shared_widths.add(width)
+        widths.add(width)
+    source_owners = {}
+    for tool, values in native_tools.items():
+        owner = OperationDiameter(values['tooldia'], tool)
+        if values['tooldia'] in shared_widths:
+            values['tooldia'] = owner
+        source_owners[values['tooldia']] = owner
+    points_edit = {}
+    generated_edit = {}
+    # the TO id of each drill / slot, parallel to the points (a tool without ids: 0)
+    drill_to_edit = {}
+    slot_to_edit = {}
+    for tool, tool_dict in native_tools.items():
+        tool_dia = tool_dict['tooldia']
+        generated = set(tool_dict.get(GENERATED_DRILLS, ()))
+        drill_to = hole_ids(tool_dict, 'drills')
+
+        if 'drills' in tool_dict and tool_dict['drills']:
+            for index, drill in enumerate(tool_dict['drills']):
+                drill_to_edit.setdefault(tool_dia, []).append(drill_to[index] if drill_to else 0)
+                try:
+                    points_edit[tool_dia].append(drill)
+                    generated_edit[tool_dia].append(index in generated)
+                except KeyError:
+                    points_edit[tool_dia] = [drill]
+                    generated_edit[tool_dia] = [index in generated]
+
+    slot_points_edit = {}
+    # build the slot_points_edit dict {dimaters: {"start": Point, "stop": Point}}
+    for tool, tool_dict in native_tools.items():
+        tool_dia = tool_dict['tooldia']
+        slot_to = hole_ids(tool_dict, 'slots')
+
+        if 'slots' in tool_dict and tool_dict['slots']:
+            for index, slot in enumerate(tool_dict['slots']):
+                slot_to_edit.setdefault(tool_dia, []).append(slot_to[index] if slot_to else 0)
+                try:
+                    slot_points_edit[tool_dia].append({
+                        "start": slot[0],
+                        "stop": slot[1]
+                    })
+                except KeyError:
+                    slot_points_edit[tool_dia] = [{
+                        "start": slot[0],
+                        "stop": slot[1]
+                    }]
+
+    circles = SimpleNamespace(app=app, units=units)
+    storage = {}
+    # build the geometry for each tool-diameter, each drill will be represented by a '+' symbol
+    # and then add it to the storage elements (each storage elements is a member of a list
+    for tool_dia in points_edit:
+        storage_elem = AppGeoEditor.make_storage()
+        drill_shapes = []
+        generated = generated_edit.get(tool_dia, ())
+        drill_to = drill_to_edit.get(tool_dia, ())
+        for index, point in enumerate(points_edit[tool_dia]):
+            # make a '+' sign, the line length is the tool diameter
+            start_hor_line = ((point.x - (tool_dia / 2)), point.y)
+            stop_hor_line = ((point.x + (tool_dia / 2)), point.y)
+            start_vert_line = (point.x, (point.y - (tool_dia / 2)))
+            stop_vert_line = (point.x, (point.y + (tool_dia / 2)))
+            shape_geo = MultiLineString([(start_hor_line, stop_hor_line), (start_vert_line, stop_vert_line)])
+            if shape_geo is not None:
+                shape = DrawToolShape(shape_geo)
+                shape.exc_source_diameter = source_owners[tool_dia]
+                if index < len(generated) and generated[index]:
+                    setattr(shape, GENERATED_DRILLS, True)
+                if index < len(drill_to) and drill_to[index]:
+                    setattr(shape, TO_ID, drill_to[index])
+                drill_shapes.append(shape)
+        # 1 batch for each tool
+        storage_elem.insert_many(drill_shapes)
+        storage[tool_dia] = storage_elem
+
+    # slots
+    for tool_dia in slot_points_edit:
+        buf_value = float(tool_dia) / 2
+        slot_shapes = []
+        slot_to = slot_to_edit.get(tool_dia, ())
+        for index, elem_dict in enumerate(slot_points_edit[tool_dia]):
+
+            line_geo = LineString([elem_dict['start'], elem_dict['stop']])
+            shape_geo = line_geo.buffer(buf_value, circle_quad_segs_of(circles, buf_value, obj))
+
+            if tool_dia not in storage:
+                storage_elem = AppGeoEditor.make_storage()
+                storage[tool_dia] = storage_elem
+
+            if shape_geo is not None:
+                shape = DrawToolShape(shape_geo)
+                shape.exc_source_diameter = source_owners[tool_dia]
+                shape.exc_slot = (tuple(elem_dict['start'].coords[0]), tuple(elem_dict['stop'].coords[0]))
+                shape.exc_slot_geometry = shape_geo
+                if index < len(slot_to) and slot_to[index]:
+                    setattr(shape, TO_ID, slot_to[index])
+                slot_shapes.append(shape)
+        # 1 batch for each tool
+        if slot_shapes:
+            storage[tool_dia].insert_many(slot_shapes)
+
+    return SimpleNamespace(storage=storage, olddia_newdia={key: key for key in storage},
+                           data_defaults=data_defaults, units=units, decimals=app.decimals, tolerance=tolerance,
+                           points_edit=points_edit, slot_points_edit=slot_points_edit)
+
+
+def excellon_content(context, storage, edited_obj):
+    """
+    The drills and slots of the editor storage as Excellon tools, without the tool data. Any thread.
+
+    :param context:     olddia_newdia, and what circle_quad_segs_of() needs: app, units
+    :param storage:     {tool width: GeometryEditorStorage}; it is not changed
+    :param edited_obj:  the edited object, or its copy: tools, _fixed_steps
+    :return:            (new tools, {new tool number: storage key})
+    :raises ValueError: a shape is not a circular drill or slot
+    """
+    new_tools = {}
+    # this dictionary will contain tooldia's as keys and a list of coordinates tuple as values
+    # the values of this dict are coordinates of the holes (drills)
+    edited_points = {}
+    # per-diameter flags of the drills a plugin generated: a save must keep that ownership
+    generated_points = {}
+    # per-diameter TO ids of the drills (0 = none), parallel to edited_points
+    to_points = {}
+    # the TO ids are written only when the edited object had them (an object without ids gets no keys)
+    had_ids = any(hole_ids(tool, kind) is not None for tool in vars(edited_obj).get('tools', {}).values()
+                  if isinstance(tool, dict) for kind in ('drills', 'slots'))
+
+    """
+     - this dictionary will contain tooldia's as keys and a list of another dicts as values
+     - the dict element of the list has the structure
+     ================  ====================================
+    Key               Value
+    ================  ====================================
+    start             (Shapely.Point) Start point of the slot
+    stop              (Shapely.Point) Stop point of the slot
+    ================  ====================================
+    """
+    edited_slot_points = {}
+
+    for storage_tooldia, shapes in storage.items():
+        if not math.isfinite(storage_tooldia) or storage_tooldia <= 0:
+            raise ValueError('Invalid Excellon tool diameter.')
+        for index, shape in enumerate(shapes.get_objects()):
+            record = native_feature_properties(shape, storage_tooldia, index)
+            owner = getattr(shape, 'exc_source_diameter', None)
+            width = context.olddia_newdia.get(storage_tooldia, storage_tooldia)
+            output_key = OperationDiameter(width, owner.tool_id) if isinstance(owner, OperationDiameter) else width
+            if record['type'] == 'drill':
+                edited_points.setdefault(output_key, []).append(record['center'])
+                generated_points.setdefault(output_key, []).append(
+                    bool(getattr(record['shape'], GENERATED_DRILLS, False)))
+                to_points.setdefault(output_key, []).append(getattr(record['shape'], TO_ID, 0))
+            else:
+                start, stop = record['endpoints']
+                edited_slot_points.setdefault(output_key, []).append(
+                    {'start': start, 'stop': stop, 'to': getattr(shape, TO_ID, 0)})
+
+    # Let's sort the edited_points dictionary by keys (diameters) and store the result in a zipped list
+    # ordered_edited_points is a ordered list of tuples;
+    # element[0] of the tuple is the diameter and
+    # element[1] of the tuple is a list of coordinates (a tuple themselves)
+    ordered_edited_points = sorted(zip(edited_points.keys(), edited_points.values()))
+
+    current_tool = 0
+    output_ids = {}
+    for tool_dia in ordered_edited_points:
+        current_tool += 1
+        output_ids[tool_dia[0]] = current_tool
+
+        # create the self.tools for the new Excellon object (the one with edited content)
+        # each tool has the 'drills' and the 'slots' keys, even empty, like a tool of a parsed Excellon file
+        if current_tool not in new_tools:
+            new_tools[current_tool] = {'drills': [], 'slots': []}
+        new_tools[current_tool]['tooldia'] = float(tool_dia[0])
+
+        # add in self.tools the 'solid_geometry' key, the value (a list) is populated below
+        new_tools[current_tool]['solid_geometry'] = []
+
+        # create the self.drills for the new Excellon object (the one with edited content)
+        generated = generated_points.get(tool_dia[0], ())
+        drill_to = to_points.get(tool_dia[0], ())
+        for index, point in enumerate(tool_dia[1]):
+            if had_ids:
+                new_tools[current_tool].setdefault('drills_to', []).append(
+                    drill_to[index] if index < len(drill_to) else 0)
+            try:
+                new_tools[current_tool]['drills'].append(Point(point))
+            except KeyError:
+                new_tools[current_tool]['drills'] = [Point(point)]
+            if index < len(generated) and generated[index]:
+                new_tools[current_tool].setdefault(GENERATED_DRILLS, []).append(
+                    len(new_tools[current_tool]['drills']) - 1)
+
+            # repopulate the 'solid_geometry' for each tool
+            poly = Point(point).buffer(float(tool_dia[0]) / 2.0,
+                                       circle_quad_segs_of(context, float(tool_dia[0]) / 2.0, edited_obj))
+            new_tools[current_tool]['solid_geometry'].append(poly)
+
+    ordered_edited_slot_points = sorted(zip(edited_slot_points.keys(), edited_slot_points.values()))
+    for tool_dia in ordered_edited_slot_points:
+
+        current_tool = output_ids.get(tool_dia[0])
+        if current_tool is None:
+            # a new tool goes after the highest tool number; current_tool can be the number of an existing tool
+            # found above for a previous slot diameter and current_tool + 1 would then overwrite the next tool
+            current_tool = max(new_tools, default=0) + 1
+            output_ids[tool_dia[0]] = current_tool
+
+            # create the self.tools for the new Excellon object (the one with edited content)
+            if current_tool not in new_tools:
+                new_tools[current_tool] = {'drills': [], 'slots': []}
+            new_tools[current_tool]['tooldia'] = float(tool_dia[0])
+
+            # add in self.tools the 'solid_geometry' key, the value (a list) is populated below
+            new_tools[current_tool]['solid_geometry'] = []
+
+        # create the self.slots for the new Excellon object (the one with edited content)
+        for coord_dict in tool_dia[1]:
+            slot = (
+                Point(coord_dict['start']),
+                Point(coord_dict['stop'])
+            )
+            if had_ids:
+                new_tools[current_tool].setdefault('slots_to', []).append(coord_dict.get('to', 0))
+            try:
+                new_tools[current_tool]['slots'].append(slot)
+            except KeyError:
+                new_tools[current_tool]['slots'] = [slot]
+
+            # repopulate the 'solid_geometry' for each tool
+            poly = LineString([coord_dict['start'], coord_dict['stop']]).buffer(
+                float(tool_dia[0]) / 2.0, circle_quad_segs_of(context, float(tool_dia[0]) / 2.0, edited_obj)
+            )
+            new_tools[current_tool]['solid_geometry'].append(poly)
+
+    output_keys = {number: key for key, number in output_ids.items()}
+    for values in new_tools.values():
+        values.setdefault('drills', [])
+        values.setdefault('slots', [])
+        if had_ids:
+            values.setdefault('drills_to', [])
+            values.setdefault('slots_to', [])
+    return new_tools, output_keys
+
+
+def excellon_save_context(app, source, loaded, name=None):
+    """
+    All that build_edited_excellon() needs, taken from the source object. GUI thread.
+
+    Fields: app; name and object_type of the new object; units (of the editor shapes); source_units; options and
+    attrs of the new object; edited_obj, a detached copy of the tools and of _fixed_steps of the source;
+    olddia_newdia, data_defaults, decimals (from the load); atc.
+
+    :param app:     the App
+    :param source:  the source ExcellonObject; it is not changed
+    :param loaded:  units, olddia_newdia, data_defaults, decimals: what load_excellon_shapes() returns
+    :param name:    name of the new object; None: the name of the source
+    """
+    name = source.obj_options['name'] if name is None else name
+    options = {key: deepcopy(value) for key, value in source.obj_options.items()}
+    attrs = {key: deepcopy(getattr(source, key)) for key in (
+        'units', 'zeros', 'excellon_format_upper_mm', 'excellon_format_lower_mm',
+        'excellon_format_upper_in', 'excellon_format_lower_in', 'excellon_units', '_fixed_steps'
+    ) if hasattr(source, key)}
+    attrs['units'] = loaded.units
+    # the XNC attributes of the source: the ids of the kept holes still point into the TO table
+    # (vars().get: getattr on a Qt object without __init__ raises RuntimeError)
+    for key in ('attributes', 'to_attributes', 'file_attributes'):
+        if vars(source).get(key):
+            attrs[key] = deepcopy(vars(source)[key])
+    edited_obj = SimpleNamespace(tools=deepcopy_keep_geometry(source.tools),
+                                 _fixed_steps=getattr(source, '_fixed_steps', None))
+    return SimpleNamespace(app=app, name=name, object_type=type(source), units=loaded.units,
+                           source_units=source.units, options=options, attrs=attrs, edited_obj=edited_obj,
+                           olddia_newdia=dict(loaded.olddia_newdia), data_defaults=deepcopy(loaded.data_defaults),
+                           decimals=loaded.decimals, atc=project_option(app, 'cncjob_atc') is True)
+
+
+def excellon_tools(context, new_tools, output_keys, storage):
+    """
+    The tools of the edited object: the content of excellon_content() with the data of the matching source tools,
+    equal tools fused, numbered 1..n. Any thread.
+    """
+    source_tools = context.edited_obj.tools
+    tools = tools_with_data(source_tools, new_tools, context.olddia_newdia, context.data_defaults, context.decimals)
+    units = context.units
+    factor = 1.0 if context.source_units.upper() == units else (25.4 if units == 'MM' else 1 / 25.4)
+    # Splits inherit machining data. A merged diameter keeps its first owner's data.
+    source_by_width = {}
+    for values in source_tools.values():
+        source_by_width.setdefault(values['tooldia'] * factor, values)
+
+    for number, values in tools.items():
+        key = output_keys.get(number, values['tooldia'])
+        shapes = storage.get(key)
+        first = next(iter(shapes.get_objects()), None) if shapes is not None else None
+        diameter = getattr(first, 'exc_source_diameter', key)
+        owner = key if isinstance(key, OperationDiameter) else diameter
+        if isinstance(owner, OperationDiameter):
+            original = source_tools[owner.tool_id]
+        else:
+            original = source_by_width.get(owner)
+        if original is not None:
+            values['data'] = deepcopy(original.get('data', context.data_defaults))
+            for name in ('attributes', 'plated'):
+                if name in original:
+                    values[name] = deepcopy(original[name])
+            # the ATC number belongs to one physical cutter: a tool with a new diameter is automatic again
+            if values['data'].get('atc_tool_number') and \
+                    round(float(values['tooldia']), context.decimals) != \
+                    round(float(original['tooldia']) * factor, context.decimals):
+                values['data']['atc_tool_number'] = 0
+    # the owner loop above has read output_keys: after the fuse the tools are numbered 1..n again
+    return dict(enumerate(fuse_tool_records(tools, units=units, decimals=context.decimals,
+                                            atc=context.atc).values(), 1))
+
+
+def build_edited_excellon(context, storage, tools=None):
+    """
+    Build the edited content in a detached Excellon object (not in the project). Any thread; it raises on failure.
+    AppExcEditor.apply_edited_excellon() puts the result into the source object.
+
+    :param context:     from excellon_save_context(); see there for the fields
+    :param storage:     {tool width: GeometryEditorStorage}, not changed; not used when ``tools`` is given
+    :param tools:       the tools from excellon_tools(); None: made from the storage
+    :return:            ExcellonObject
+    """
+    if tools is None:
+        new_tools, output_keys = excellon_content(context, storage, context.edited_obj)
+        tools = excellon_tools(context, new_tools, output_keys, storage)
+    app = context.app
+    edited = context.object_type(context.name, app=app)
+    edited.tools = tools
+    for key, value in context.options.items():
+        edited.obj_options[key] = value
+    edited.obj_options['name'] = context.name
+    for key, value in context.attrs.items():
+        setattr(edited, key, value)
+    if edited.create_geometry() == 'fail':
+        raise ValueError('create_geometry() failed')
+    if not edited.regenerate_source(name=context.name):
+        raise ValueError('regenerate_source() failed')
+    edited.moveToThread(app.main_thread)
+    return edited
+
+
 class AppExcEditor(QtCore.QObject):
 
     history_changed = QtCore.pyqtSignal()
@@ -3810,7 +4275,7 @@ class AppExcEditor(QtCore.QObject):
         self.app.ui.popmenu_move2origin.setVisible(True)
 
         # Show original geometry
-        if self.edited_obj:
+        if self.edited_obj and getattr(self.edited_obj, 'deleted', False) is not True:
             self.edited_obj.visible = True
 
         # hide the UI
@@ -3936,159 +4401,10 @@ class AppExcEditor(QtCore.QObject):
         # Hide original geometry
         edited_obj.visible = False
 
-        if self.edited_obj:
-            outname = self.edited_obj.obj_options['name']
-        else:
-            outname = ''
-
-        def app_option(key):
-            return project_option(self.app, key)
-
-        self.data_defaults = {
-            "name":                         outname + '_drill',
-            "plot":                         app_option("excellon_plot"),
-            "solid":                        app_option("excellon_solid"),
-            "multicolored":                 app_option("excellon_multicolored"),
-            "merge_fuse_tools":             app_option("excellon_merge_fuse_tools"),
-            "format_upper_in":              app_option("excellon_format_upper_in"),
-            "format_lower_in":              app_option("excellon_format_lower_in"),
-            "format_upper_mm":              app_option("excellon_format_upper_mm"),
-            "lower_mm":                     app_option("excellon_format_lower_mm"),
-            "zeros":                        app_option("excellon_zeros"),
-
-            "tools_drill_tool_order":       app_option("tools_drill_tool_order"),
-            "tools_drill_cutz":             app_option("tools_drill_cutz"),
-            "tools_drill_multidepth":       app_option("tools_drill_multidepth"),
-            "tools_drill_depthperpass":     app_option("tools_drill_depthperpass"),
-            "tools_drill_travelz":          app_option("tools_drill_travelz"),
-
-            "tools_drill_feedrate_z":       app_option("tools_drill_feedrate_z"),
-            "tools_drill_feedrate_rapid":   app_option("tools_drill_feedrate_rapid"),
-
-            "tools_drill_toolchange":       app_option("tools_drill_toolchange"),
-            "tools_drill_toolchangez":      app_option("tools_drill_toolchangez"),
-            "tools_drill_toolchangexy":     app_option("tools_drill_toolchangexy"),
-
-            # Drill Slots
-            "tools_drill_drill_slots":      app_option("tools_drill_drill_slots"),
-            "tools_drill_drill_overlap":    app_option("tools_drill_drill_overlap"),
-            "tools_drill_last_drill":       app_option("tools_drill_last_drill"),
-
-            "tools_drill_endz":             app_option("tools_drill_endz"),
-            "tools_drill_endxy":            app_option("tools_drill_endxy"),
-            "tools_drill_startz":           app_option("tools_drill_startz"),
-            "tools_drill_offset":           app_option("tools_drill_offset"),
-            "tools_drill_spindlespeed":     app_option("tools_drill_spindlespeed"),
-            "tools_drill_dwell":            app_option("tools_drill_dwell"),
-            "tools_drill_dwelltime":        app_option("tools_drill_dwelltime"),
-            "tools_drill_ppname_e":         app_option("tools_drill_ppname_e"),
-            "tools_drill_z_p_depth":        app_option("tools_drill_z_p_depth"),
-            "tools_drill_probe_plate":    app_option("tools_drill_probe_plate"),
-            "tools_drill_feedrate_probe":   app_option("tools_drill_feedrate_probe"),
-            "tools_drill_spindledir":       app_option("tools_drill_spindledir"),
-            "tools_drill_f_plunge":         app_option("tools_drill_f_plunge"),
-            "tools_drill_f_retract":        app_option("tools_drill_f_retract"),
-
-            "tools_drill_area_exclusion":   app_option("tools_drill_area_exclusion"),
-            "tools_drill_area_shape":       app_option("tools_drill_area_shape"),
-            "tools_drill_area_strategy":    app_option("tools_drill_area_strategy"),
-            "tools_drill_area_overz":       app_option("tools_drill_area_overz"),
-
-            "tools_drill_dwell_bottom":     app_option("tools_drill_dwell_bottom"),
-            "tools_drill_peck":             app_option("tools_drill_peck"),
-            "tools_drill_peck_depth":       app_option("tools_drill_peck_depth"),
-            "tools_drill_peck_retract":     app_option("tools_drill_peck_retract"),
-
-            "tools_drill_spot":             app_option("tools_drill_spot"),
-            "tools_drill_spot_dia":         app_option("tools_drill_spot_dia"),
-            "tools_drill_spot_cutz":        app_option("tools_drill_spot_cutz"),
-            "tools_drill_spot_feedrate_z": app_option("tools_drill_spot_feedrate_z"),
-
-            "tools_drill_job_offset_xy":    app_option("tools_drill_job_offset_xy"),
-            "tools_drill_mirror":           app_option("tools_drill_mirror"),
-            "tools_drill_mirror_point":     app_option("tools_drill_mirror_point"),
-            "tools_drill_array_columns":    app_option("tools_drill_array_columns"),
-            "tools_drill_array_rows":       app_option("tools_drill_array_rows"),
-            "tools_drill_array_pitch":      app_option("tools_drill_array_pitch"),
-
-            "tools_drill_holes_selection":  app_option("tools_drill_holes_selection"),
-
-            "tools_drill_min_power":        app_option("tools_drill_min_power"),
-            "tools_drill_laser_on":         app_option("tools_drill_laser_on"),
-        }
-
-        # fill in self.default_data values from self.obj_options
-        for opt_key, opt_val in self.app.options.items():
-            if opt_key.find('excellon_') == 0:
-                self.data_defaults[opt_key] = deepcopy(opt_val)
-
-        # Normalize detached native values, never the source object, into editor units.
-        # the editor units always follow the application units, never a value left by a previous session
-        self.units = self.app.app_units.upper()
-        self.tolerance = float(project_option(self.app, 'global_tolerance'))
-        factor = 1.0 if edited_obj.units.upper() == self.units else (25.4 if self.units == 'MM' else 1 / 25.4)
-        native_tools = {}
-        for tool, values in edited_obj.tools.items():
-            native_tools[tool] = dict(values)
-            native_tools[tool]['tooldia'] = values['tooldia'] * factor
-            native_tools[tool]['drills'] = [scale(point, xfact=factor, yfact=factor, origin=(0, 0))
-                                             for point in values.get('drills', [])]
-            native_tools[tool]['slots'] = [tuple(scale(point, xfact=factor, yfact=factor, origin=(0, 0))
-                                                  for point in slot) for slot in values.get('slots', [])]
-        # Existing drawing tools use widths for geometry. Disambiguate all owners of
-        # a repeated width before building any feature lists or table rows.
-        widths = set()
-        shared_widths = set()
-        for values in native_tools.values():
-            width = values['tooldia']
-            if width in widths:
-                shared_widths.add(width)
-            widths.add(width)
-        source_owners = {}
-        for tool, values in native_tools.items():
-            owner = OperationDiameter(values['tooldia'], tool)
-            if values['tooldia'] in shared_widths:
-                values['tooldia'] = owner
-            source_owners[values['tooldia']] = owner
-        self.points_edit = {}
-        generated_edit = {}
-        # the TO id of each drill / slot, parallel to the points (a tool without ids: 0)
-        drill_to_edit = {}
-        slot_to_edit = {}
-        for tool, tool_dict in native_tools.items():
-            tool_dia = tool_dict['tooldia']
-            generated = set(tool_dict.get(GENERATED_DRILLS, ()))
-            drill_to = hole_ids(tool_dict, 'drills')
-
-            if 'drills' in tool_dict and tool_dict['drills']:
-                for index, drill in enumerate(tool_dict['drills']):
-                    drill_to_edit.setdefault(tool_dia, []).append(drill_to[index] if drill_to else 0)
-                    try:
-                        self.points_edit[tool_dia].append(drill)
-                        generated_edit[tool_dia].append(index in generated)
-                    except KeyError:
-                        self.points_edit[tool_dia] = [drill]
-                        generated_edit[tool_dia] = [index in generated]
-
-        self.slot_points_edit = {}
-        # build the self.slot_points_edit dict {dimaters: {"start": Point, "stop": Point}}
-        for tool, tool_dict in native_tools.items():
-            tool_dia = tool_dict['tooldia']
-            slot_to = hole_ids(tool_dict, 'slots')
-
-            if 'slots' in tool_dict and tool_dict['slots']:
-                for index, slot in enumerate(tool_dict['slots']):
-                    slot_to_edit.setdefault(tool_dia, []).append(slot_to[index] if slot_to else 0)
-                    try:
-                        self.slot_points_edit[tool_dia].append({
-                            "start": slot[0],
-                            "stop": slot[1]
-                        })
-                    except KeyError:
-                        self.slot_points_edit[tool_dia] = [{
-                            "start": slot[0],
-                            "stop": slot[1]
-                        }]
+        loaded = load_excellon_shapes(self.app, edited_obj)
+        self.data_defaults = loaded.data_defaults
+        self.units, self.tolerance = loaded.units, loaded.tolerance
+        self.points_edit, self.slot_points_edit = loaded.points_edit, loaded.slot_points_edit
 
         # Set selection tolerance
         # DrawToolShape.tolerance = fc_excellon.drawing_tolerance * 10
@@ -4107,57 +4423,7 @@ class AppExcEditor(QtCore.QObject):
 
         # build_ui() connects itemChanged to on_tool_edit() exactly once, after populating the table
 
-        # build the geometry for each tool-diameter, each drill will be represented by a '+' symbol
-        # and then add it to the storage elements (each storage elements is a member of a list
-        for tool_dia in self.points_edit:
-            storage_elem = AppGeoEditor.make_storage()
-            drill_shapes = []
-            generated = generated_edit.get(tool_dia, ())
-            drill_to = drill_to_edit.get(tool_dia, ())
-            for index, point in enumerate(self.points_edit[tool_dia]):
-                # make a '+' sign, the line length is the tool diameter
-                start_hor_line = ((point.x - (tool_dia / 2)), point.y)
-                stop_hor_line = ((point.x + (tool_dia / 2)), point.y)
-                start_vert_line = (point.x, (point.y - (tool_dia / 2)))
-                stop_vert_line = (point.x, (point.y + (tool_dia / 2)))
-                shape_geo = MultiLineString([(start_hor_line, stop_hor_line), (start_vert_line, stop_vert_line)])
-                if shape_geo is not None:
-                    shape = DrawToolShape(shape_geo)
-                    shape.exc_source_diameter = source_owners[tool_dia]
-                    if index < len(generated) and generated[index]:
-                        setattr(shape, GENERATED_DRILLS, True)
-                    if index < len(drill_to) and drill_to[index]:
-                        setattr(shape, TO_ID, drill_to[index])
-                    drill_shapes.append(shape)
-            # 1 batch for each tool
-            self.add_exc_shape(drill_shapes, storage_elem)
-            self.storage_dict[tool_dia] = storage_elem
-
-        # slots
-        for tool_dia in self.slot_points_edit:
-            buf_value = float(tool_dia) / 2
-            slot_shapes = []
-            slot_to = slot_to_edit.get(tool_dia, ())
-            for index, elem_dict in enumerate(self.slot_points_edit[tool_dia]):
-
-                line_geo = LineString([elem_dict['start'], elem_dict['stop']])
-                shape_geo = line_geo.buffer(buf_value, circle_quad_segs_of(self, buf_value))
-
-                if tool_dia not in self.storage_dict:
-                    storage_elem = AppGeoEditor.make_storage()
-                    self.storage_dict[tool_dia] = storage_elem
-
-                if shape_geo is not None:
-                    shape = DrawToolShape(shape_geo)
-                    shape.exc_source_diameter = source_owners[tool_dia]
-                    shape.exc_slot = (tuple(elem_dict['start'].coords[0]), tuple(elem_dict['stop'].coords[0]))
-                    shape.exc_slot_geometry = shape_geo
-                    if index < len(slot_to) and slot_to[index]:
-                        setattr(shape, TO_ID, slot_to[index])
-                    slot_shapes.append(shape)
-            # 1 batch for each tool
-            if slot_shapes:
-                self.add_exc_shape(slot_shapes, self.storage_dict[tool_dia])
+        self.storage_dict.update(loaded.storage)
 
         self.replot()
 
@@ -4186,138 +4452,14 @@ class AppExcEditor(QtCore.QObject):
         # a second save (after a failed one) must not append to the tools of the first
         self.new_tools = {}
 
-        # this dictionary will contain tooldia's as keys and a list of coordinates tuple as values
-        # the values of this dict are coordinates of the holes (drills)
-        edited_points = {}
-        # per-diameter flags of the drills a plugin generated: a save must keep that ownership
-        generated_points = {}
-        # per-diameter TO ids of the drills (0 = none), parallel to edited_points
-        to_points = {}
-        # the TO ids are written only when the edited object had them (an object without ids gets no keys)
-        had_ids = any(hole_ids(tool, kind) is not None for tool in vars(exc_obj).get('tools', {}).values()
-                      if isinstance(tool, dict) for kind in ('drills', 'slots'))
-
-        """
-         - this dictionary will contain tooldia's as keys and a list of another dicts as values
-         - the dict element of the list has the structure
-         ================  ====================================
-        Key               Value
-        ================  ====================================
-        start             (Shapely.Point) Start point of the slot
-        stop              (Shapely.Point) Stop point of the slot
-        ================  ====================================
-        """
-        edited_slot_points = {}
-
         try:
-            for storage_tooldia, storage in self.storage_dict.items():
-                if not math.isfinite(storage_tooldia) or storage_tooldia <= 0:
-                    raise ValueError('Invalid Excellon tool diameter.')
-                for index, shape in enumerate(storage.get_objects()):
-                    record = native_feature_properties(shape, storage_tooldia, index)
-                    owner = getattr(shape, 'exc_source_diameter', None)
-                    width = self.olddia_newdia.get(storage_tooldia, storage_tooldia)
-                    output_key = OperationDiameter(width, owner.tool_id) if isinstance(owner, OperationDiameter) else width
-                    if record['type'] == 'drill':
-                        edited_points.setdefault(output_key, []).append(record['center'])
-                        generated_points.setdefault(output_key, []).append(
-                            bool(getattr(record['shape'], GENERATED_DRILLS, False)))
-                        to_points.setdefault(output_key, []).append(getattr(record['shape'], TO_ID, 0))
-                    else:
-                        start, stop = record['endpoints']
-                        edited_slot_points.setdefault(output_key, []).append(
-                            {'start': start, 'stop': stop, 'to': getattr(shape, TO_ID, 0)})
+            self.new_tools, self.output_storage_keys = excellon_content(self, self.storage_dict, exc_obj)
         except ValueError as error:
             self.app.log.error('Excellon editor save --> %s' % str(error))
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 'The edited geometry cannot be represented by circular Excellon drills or slots.'))
             return 'fail'
 
-        # Let's sort the edited_points dictionary by keys (diameters) and store the result in a zipped list
-        # ordered_edited_points is a ordered list of tuples;
-        # element[0] of the tuple is the diameter and
-        # element[1] of the tuple is a list of coordinates (a tuple themselves)
-        ordered_edited_points = sorted(zip(edited_points.keys(), edited_points.values()))
-
-        current_tool = 0
-        output_ids = {}
-        for tool_dia in ordered_edited_points:
-            current_tool += 1
-            output_ids[tool_dia[0]] = current_tool
-
-            # create the self.tools for the new Excellon object (the one with edited content)
-            # each tool has the 'drills' and the 'slots' keys, even empty, like a tool of a parsed Excellon file
-            if current_tool not in self.new_tools:
-                self.new_tools[current_tool] = {'drills': [], 'slots': []}
-            self.new_tools[current_tool]['tooldia'] = float(tool_dia[0])
-
-            # add in self.tools the 'solid_geometry' key, the value (a list) is populated below
-            self.new_tools[current_tool]['solid_geometry'] = []
-
-            # create the self.drills for the new Excellon object (the one with edited content)
-            generated = generated_points.get(tool_dia[0], ())
-            drill_to = to_points.get(tool_dia[0], ())
-            for index, point in enumerate(tool_dia[1]):
-                if had_ids:
-                    self.new_tools[current_tool].setdefault('drills_to', []).append(
-                        drill_to[index] if index < len(drill_to) else 0)
-                try:
-                    self.new_tools[current_tool]['drills'].append(Point(point))
-                except KeyError:
-                    self.new_tools[current_tool]['drills'] = [Point(point)]
-                if index < len(generated) and generated[index]:
-                    self.new_tools[current_tool].setdefault(GENERATED_DRILLS, []).append(
-                        len(self.new_tools[current_tool]['drills']) - 1)
-
-                # repopulate the 'solid_geometry' for each tool
-                poly = Point(point).buffer(float(tool_dia[0]) / 2.0,
-                                           circle_quad_segs_of(self, float(tool_dia[0]) / 2.0, exc_obj))
-                self.new_tools[current_tool]['solid_geometry'].append(poly)
-
-        ordered_edited_slot_points = sorted(zip(edited_slot_points.keys(), edited_slot_points.values()))
-        for tool_dia in ordered_edited_slot_points:
-
-            current_tool = output_ids.get(tool_dia[0])
-            if current_tool is None:
-                # a new tool goes after the highest tool number; current_tool can be the number of an existing tool
-                # found above for a previous slot diameter and current_tool + 1 would then overwrite the next tool
-                current_tool = max(self.new_tools, default=0) + 1
-                output_ids[tool_dia[0]] = current_tool
-
-                # create the self.tools for the new Excellon object (the one with edited content)
-                if current_tool not in self.new_tools:
-                    self.new_tools[current_tool] = {'drills': [], 'slots': []}
-                self.new_tools[current_tool]['tooldia'] = float(tool_dia[0])
-
-                # add in self.tools the 'solid_geometry' key, the value (a list) is populated below
-                self.new_tools[current_tool]['solid_geometry'] = []
-
-            # create the self.slots for the new Excellon object (the one with edited content)
-            for coord_dict in tool_dia[1]:
-                slot = (
-                    Point(coord_dict['start']),
-                    Point(coord_dict['stop'])
-                )
-                if had_ids:
-                    self.new_tools[current_tool].setdefault('slots_to', []).append(coord_dict.get('to', 0))
-                try:
-                    self.new_tools[current_tool]['slots'].append(slot)
-                except KeyError:
-                    self.new_tools[current_tool]['slots'] = [slot]
-
-                # repopulate the 'solid_geometry' for each tool
-                poly = LineString([coord_dict['start'], coord_dict['stop']]).buffer(
-                    float(tool_dia[0]) / 2.0, circle_quad_segs_of(self, float(tool_dia[0]) / 2.0, exc_obj)
-                )
-                self.new_tools[current_tool]['solid_geometry'].append(poly)
-
-        self.output_storage_keys = {number: key for key, number in output_ids.items()}
-        for values in self.new_tools.values():
-            values.setdefault('drills', [])
-            values.setdefault('slots', [])
-            if had_ids:
-                values.setdefault('drills_to', [])
-                values.setdefault('slots_to', [])
         if in_place:
             return self._save_excellon_in_place(exc_obj, on_complete)
 
@@ -4326,67 +4468,20 @@ class AppExcEditor(QtCore.QObject):
     def _queue_excellon_save(self, source, in_place, on_complete):
         """Snapshot on the GUI thread; workers never read mutable editor/session state."""
         outname = source.obj_options['name'] if in_place else edit_copy_name(self.edited_obj_name)
-        tools = tools_with_data(source.tools, self.new_tools, self.olddia_newdia, self.data_defaults, self.decimals)
-        units = getattr(self, 'units', source.units)
-        factor = 1.0 if source.units.upper() == units else (25.4 if units == 'MM' else 1 / 25.4)
-        # Splits inherit machining data. A merged diameter keeps its first owner's data.
-        source_by_width = {}
-        for values in source.tools.values():
-            source_by_width.setdefault(values['tooldia'] * factor, values)
-
-        for number, values in tools.items():
-            key = vars(self).get('output_storage_keys', {}).get(number, values['tooldia'])
-            storage = self.storage_dict.get(key)
-            first = next(iter(storage.get_objects()), None) if storage is not None else None
-            diameter = getattr(first, 'exc_source_diameter', key)
-            owner = key if isinstance(key, OperationDiameter) else diameter
-            if isinstance(owner, OperationDiameter):
-                original = source.tools[owner.tool_id]
-            else:
-                original = source_by_width.get(owner)
-            if original is not None:
-                values['data'] = deepcopy(original.get('data', self.data_defaults))
-                for name in ('attributes', 'plated'):
-                    if name in original:
-                        values[name] = deepcopy(original[name])
-                # the ATC number belongs to one physical cutter: a tool with a new diameter is automatic again
-                if values['data'].get('atc_tool_number') and \
-                        round(float(values['tooldia']), self.decimals) != \
-                        round(float(original['tooldia']) * factor, self.decimals):
-                    values['data']['atc_tool_number'] = 0
-        # the owner loop above has read output_storage_keys: after the fuse the tools are numbered 1..n again
-        tools = dict(enumerate(fuse_tool_records(tools, units=units, decimals=self.decimals,
-                                                 atc=project_option(self.app, 'cncjob_atc') is True).values(), 1))
-        options = {key: deepcopy(value) for key, value in source.obj_options.items()}
-        attrs = {key: deepcopy(getattr(source, key)) for key in (
-            'units', 'zeros', 'excellon_format_upper_mm', 'excellon_format_lower_mm',
-            'excellon_format_upper_in', 'excellon_format_lower_in', 'excellon_units', '_fixed_steps'
-        ) if hasattr(source, key)}
-        attrs['units'] = units
-        # the XNC attributes of the source: the ids of the kept holes still point into the TO table
-        # (vars().get: getattr on a Qt object without __init__ raises RuntimeError)
-        for key in ('attributes', 'to_attributes', 'file_attributes'):
-            if vars(source).get(key):
-                attrs[key] = deepcopy(vars(source)[key])
-        object_type, app = type(source), self.app
+        loaded = SimpleNamespace(units=getattr(self, 'units', source.units), olddia_newdia=self.olddia_newdia,
+                                 data_defaults=self.data_defaults, decimals=self.decimals)
+        context = excellon_save_context(self.app, source, loaded, outname)
+        tools = excellon_tools(context, self.new_tools, vars(self).get('output_storage_keys', {}), self.storage_dict)
+        attrs, app = context.attrs, self.app
 
         def build():
             with app.proc_container.new('%s...' % _("Generating")):
-                edited = object_type(outname, app=app)
-                edited.tools = tools
-                for key, value in options.items():
-                    edited.obj_options[key] = value
-                edited.obj_options['name'] = outname
-                for key, value in attrs.items():
-                    setattr(edited, key, value)
-                if edited.create_geometry() == 'fail':
-                    raise ValueError('create_geometry() failed')
-                if not edited.regenerate_source(name=outname):
-                    raise ValueError('regenerate_source() failed')
-                edited.moveToThread(app.main_thread)
-                return edited
+                return build_edited_excellon(context, None, tools)
 
         def commit(edited):
+            if getattr(source, 'deleted', False) is True:
+                exit_editor_of_removed_object(app)
+                return
             if self.edited_obj is not source:
                 # history.finish() clears the pending save after this returns, the editor is not blocked
                 app.inform.emit('[WARNING_NOTCL] %s' % _("The edited object changed while saving. "

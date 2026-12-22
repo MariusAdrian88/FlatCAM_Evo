@@ -1183,7 +1183,8 @@ def app_save_editor(app, obj, shapes, monkeypatch):
     if hasattr(editor, 'source_save_done'):
         editor.source_save_done.connect(editor.on_source_save_done, QtCore.Qt.ConnectionType.QueuedConnection)
     app.geo_editor, app.call_source = editor, 'geo_editor'
-    app.collection.get_active.return_value = obj
+    editor.fcgeometry = obj
+    app.collection.get_selected.return_value = [obj]
     app.ui.notebook.count.return_value = 0
     app.old_state_of_tools_toolbar = False
     app.resource_location = ''

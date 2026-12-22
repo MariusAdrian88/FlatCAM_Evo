@@ -43,6 +43,14 @@ def test_machining_project_queries(real_app):
     client.targets = lambda request: [job, copper]
     check = dispatch(client, 'flatcam_milled_check', dict(names=['milling', 'copper'], margin=0))
     assert check['stats']['remaining_islands'] == 2
+    assert check['total'] > 1 and 'next_offset' not in check
+    pages = [dict(offset=0)]
+    for _ in range(check['total']):
+        page = dispatch(client, 'flatcam_milled_check', dict(names=['milling', 'copper'], margin=0, limit=1,
+                                                           **pages[-1]))
+        pages.append(dict(offset=page.get('next_offset')))
+        assert page['items'] == [check['items'][len(pages) - 2]]
+    assert 'next_offset' not in page
     with pytest.raises(PermissionError):
         dispatch(client, 'flatcam_open_3d_area', {})
     assert dispatch(client, 'flatcam_list_exclusion_zones', {})['items'] == []
@@ -60,15 +68,16 @@ def test_exclusion_approval_and_viewers(real_app, monkeypatch):
     obj.tools[1]['solid_geometry'] = [box(0, 0, 1, 1)]
     args = dict(names=['paths'], units='mm', polygon=[[2, 2], [4, 2], [4, 4], [2, 4]],
                 strategy='around', overz=3)
+    # only a removal asks
     monkeypatch.setattr(app.automation_tool, '_confirm_dialog', lambda text: False)
-    with pytest.raises(PermissionError):
-        dispatch(client, 'flatcam_add_exclusion_zone', args)
-    assert not app.exc_areas.snapshot()
-    monkeypatch.setattr(app.automation_tool, '_confirm_dialog', lambda text: True)
     with pytest.raises(ValueError):
         dispatch(client, 'flatcam_add_exclusion_zone', dict(args, polygon=[[0, 0], [1, 0], [1, 1]]))
     added = dispatch(client, 'flatcam_add_exclusion_zone', args)
     assert app.exc_areas.snapshot()[0]['shape'].equals(box(2, 2, 4, 4))
+    with pytest.raises(PermissionError):
+        dispatch(client, 'flatcam_delete_exclusion_zone', dict(idx=added['idx']))
+    assert len(app.exc_areas.snapshot()) == 1
+    monkeypatch.setattr(app.automation_tool, '_confirm_dialog', lambda text: True)
     dispatch(client, 'flatcam_delete_exclusion_zone', dict(idx=added['idx']))
     assert not app.exc_areas.snapshot()
     target = dict(names=['paths'], plugin='paint')
@@ -81,10 +90,11 @@ def test_exclusion_approval_and_viewers(real_app, monkeypatch):
         client.runner.permissions['modify'] = False
         return True
 
+    added = dispatch(client, 'flatcam_add_exclusion_zone', args)
     monkeypatch.setattr(app.automation_tool, '_confirm_dialog', revoke)
     with pytest.raises(PermissionError):
-        dispatch(client, 'flatcam_add_exclusion_zone', args)
-    assert not app.exc_areas.snapshot()
+        dispatch(client, 'flatcam_delete_exclusion_zone', dict(idx=added['idx']))
+    assert len(app.exc_areas.snapshot()) == 1
     monkeypatch.setattr(client.runner, 'follow', False)
     with pytest.raises(PermissionError):
         dispatch(client, 'flatcam_view_geometry_3d', dict(names=['paths']))

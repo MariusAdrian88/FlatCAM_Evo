@@ -466,8 +466,7 @@ def dispatch(client, name, args):
     objects = client.targets(args)
     if not objects or len(objects) > 100:
         raise ValueError('Expected 1..100 targets.')
-    if client.app.call_source != 'app' or client.runner.session:
-        raise ValueError('Expected an idle project.')
+    client.require_idle(name)
     names = [obj.obj_options['name'] for obj in objects]
     if name in ('flatcam_object_get_geometry_tools', 'flatcam_object_record_source',
                 'flatcam_excellon_set_autoload_db', 'flatcam_object_set_tool_color',

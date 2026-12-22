@@ -7,9 +7,10 @@
 # ########################################################## ##
 import shapely
 from PyQt6 import QtWidgets     # noqa
-from PyQt6.QtCore import QThread
+from PyQt6.QtCore import QEventLoop, QThread, QTimer
 
 from appCommon.Common import GracefulException as grace, invert_hex_color
+from appWorkerStack import TaskThreadPool
 from appCommon.SafeEval import safe_eval
 from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
@@ -30,7 +31,6 @@ from numpy.linalg import solve
 import os
 import platform
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from copy import deepcopy
 from collections.abc import Iterable
@@ -600,7 +600,11 @@ def process_gui_events():
     """Let the GUI redraw during a long loop; does nothing in a worker thread or when there is no QApplication."""
     app_instance = QtWidgets.QApplication.instance()
     if app_instance is not None and QThread.currentThread() == app_instance.thread():
-        QtWidgets.QApplication.processEvents()
+        # a nested event loop, not processEvents(): it raises the loop level, so the undo steps of what runs now (a
+        # click of the user, the result of a job) are not taken as steps of the caller (history_place())
+        loop = QEventLoop()
+        QTimer.singleShot(0, loop.quit)
+        loop.exec()
 
 
 class Geometry(object):
@@ -9044,7 +9048,7 @@ class PassBuffers:
         if nr_pass not in self._buffered:
             batch = list(range(nr_pass, min(nr_pass + self._workers, len(self._offsets))))
             if len(batch) > 1:
-                with ThreadPoolExecutor(max_workers=len(batch)) as executor:
+                with TaskThreadPool(len(batch)) as executor:
                     self._buffered = dict(zip(batch, executor.map(self._buffer, batch)))
             else:
                 self._buffered = {nr_pass: self._buffer(nr_pass)}
@@ -9126,7 +9130,7 @@ def order_cleanup_paths(paths, app=None):
     current = paths[0].coords[-1]
     for _ in range(len(paths) - 2):
         if app is not None:
-            QtWidgets.QApplication.processEvents()
+            process_gui_events()
             if app.abort_flag:
                 raise grace
         _, path = storage.nearest(current)
@@ -9191,7 +9195,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
     paths = []
     residuals = []
     for component in flatten_shapely_geometry(domain):
-        QtWidgets.QApplication.processEvents()
+        process_gui_events()
         if app.abort_flag:
             raise grace
         if not isinstance(component, Polygon) or component.is_empty:
@@ -9201,7 +9205,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
         centers = component.buffer(-safe_radius, quad_segs=steps)
         sweeps = []
         for i in tree.query(component.buffer(max_radius, quad_segs=steps)):
-            QtWidgets.QApplication.processEvents()
+            process_gui_events()
             if app.abort_flag:
                 raise grace
             sweeps.append(sweep(previous[i], radii[i]))
@@ -9209,7 +9213,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
         min_gain = max(guard * guard, tolerance * diameter)
         reachable = centers.buffer(radius, quad_segs=steps)
         target = residual.intersection(reachable)
-        QtWidgets.QApplication.processEvents()
+        process_gui_events()
         if app.abort_flag:
             raise grace
         if target.area < min_gain:
@@ -9270,7 +9274,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
                 # Straddle thin residuals directly before painting their larger
                 # workspaces. Frequently these paths finish the useful work.
                 yield from candidates
-                QtWidgets.QApplication.processEvents()
+                process_gui_events()
                 if app.abort_flag:
                     raise grace
                 pending = unary_union(parts).intersection(reachable)
@@ -9284,7 +9288,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
             workspace = (unary_union(shapely.buffer(target_parts, diameter, quad_segs=steps)) if physical
                          else target.buffer(diameter, quad_segs=steps)).intersection(component)
             for pol in flatten_shapely_geometry(workspace):
-                QtWidgets.QApplication.processEvents()
+                process_gui_events()
                 if app.abort_flag:
                     raise grace
                 if not isinstance(pol, Polygon) or pol.is_empty:
@@ -9302,7 +9306,7 @@ def residual_cleanup(app, domain, diameter, circle_steps, previous_tools, genera
 
         swept_paths = []
         for candidate in candidate_paths():
-            QtWidgets.QApplication.processEvents()
+            process_gui_events()
             if app.abort_flag:
                 raise grace
             if not reach.intersects(candidate):
@@ -10373,7 +10377,7 @@ def simplify_paths(paths, tolerance, app=None, *, metric_vertices=None):
         simplified = np.concatenate([simplify_piece(piece) for piece in chunks])
     else:
         # more pieces than threads: the paths are not equally long
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with TaskThreadPool(workers) as pool:
             pieces = pool.map(simplify_piece, chunks)
             simplified = np.concatenate(list(pieces))
 

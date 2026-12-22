@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommand
+from appCommon.JobCause import JobCause
 from appPlugins.ToolPaint.PaintGen import GUI_ZONES, PaintGen
 from camlib import clearing_simplification, flatten_shapely_geometry
 
@@ -343,7 +344,7 @@ class TclCommandPaint(TclCommand):
             gen.use_object_zones = False
 
         if ret_val == 'fail':
-            self.raise_tcl_error('Paint failed for %s. See the log for the reason.' % name)
+            self.raise_tcl_error(JobCause.explain('Paint failed for %s. See the log for the reason.' % name))
         return ret_val
 
     def _paint(self, gen, select, obj, args, common):

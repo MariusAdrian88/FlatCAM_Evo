@@ -1624,11 +1624,7 @@ class ObjectCollection(QtCore.QAbstractItemModel):
             self.item_selected.emit('none')
             # log.debug("on_list_selection_change(): Nothing selected")
             self.app.inform.emit('')
-            try:
-                self.app.ui.properties_scroll_area.takeWidget()
-            except Exception as e:
-                self.app.log.error("ObjectCollection.on_list_selection_changed() -> Nothing to remove. %s" % str(e))
-
+            # setting the default tab replaces the widget; it does nothing while an editor panel is shown
             self.app.setup_default_properties_tab()
             return
 

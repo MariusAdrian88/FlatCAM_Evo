@@ -57,5 +57,5 @@ def dispatch(client, name, args):
         finally:
             app.should_we_save = dirty
         return dict(status='error', code='origin_failed', message=str(exc))
-    client._transform_steps.add(history.undo_stack[-1])
+    client.steps[history.undo_stack[-1]] = frozenset({'modify', 'manage_project'})
     return dict(status='ok', count=len(objects))

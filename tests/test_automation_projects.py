@@ -6,15 +6,28 @@ from types import SimpleNamespace
 from PyQt6 import QtCore, QtWidgets
 import pytest
 
+from appMCP.Records import Record
 from test_automation import real_app
 
 
 def _client(app):
-    return SimpleNamespace(app=app, runner=SimpleNamespace(session=None), require=lambda permission: None)
+    return SimpleNamespace(app=app, runner=SimpleNamespace(session=None), require=lambda permission: None,
+                           record=Record(), see_project=lambda accept=None: {})
+
+
+@pytest.fixture(autouse=True)
+def folder_permission(monkeypatch):
+    from appMCP import Files
+
+    monkeypatch.setattr(Files, '_confirm', lambda app, text: True)
 
 
 def _answer(future, answer):
     future.confirmation.done(int(answer))
+    return future.result(timeout=1)
+
+
+def _done(future):
     return future.result(timeout=1)
 
 
@@ -24,7 +37,6 @@ def _approve_load(pending):
     watchdog.setSingleShot(True)
     watchdog.timeout.connect(loop.quit)
     pending.add_done_callback(lambda _: loop.quit())
-    pending.confirmation.done(int(QtWidgets.QMessageBox.StandardButton.Yes))
     if not pending.done():
         watchdog.start(60000)
         loop.exec()
@@ -45,40 +57,61 @@ def test_projects_preserve_work_and_require_local_approval(real_app):
 
     client = _client(real_app)
     original = real_app.projects.active
-    pending = dispatch(client, 'project_new', {})
-    assert real_app.projects.active is original
-    assert _answer(pending, QtWidgets.QMessageBox.StandardButton.No)['code'] == 'cancelled'
-    assert real_app.projects.active is original
-    result = _answer(dispatch(client, 'project_new', {}), QtWidgets.QMessageBox.StandardButton.Yes)
-    assert result['status'] == 'ok'
+    assert _done(dispatch(client, 'project_new', {}))['status'] == 'ok'
     assert original in real_app.projects.contexts
     state = dispatch(client, 'app_get_state', {})
     assert state['active_project'] != original.name
+    for name in ('one', 'two'):
+        real_app.app_obj.new_object('geometry', name, lambda obj, app_obj: None, plot=False)
+    real_app.collection.set_all_active()
+    for tool, key in (('project_list', 'projects'), ('app_get_state', 'selection')):
+        plain = dispatch(client, tool, {})
+        assert len(plain[key]) == 2 and 'next_offset' not in plain
+        first = dispatch(client, tool, {'limit': 1})
+        second = dispatch(client, tool, {'offset': first['next_offset'], 'limit': 1})
+        assert first[key] + second[key] == plain[key] and 'next_offset' not in second
+        assert first['total'] == second['total'] == 2
+        assert 'limit' in dispatch(client, tool, {'limit': 0})['message']
     real_app.projects.mark_settings_changed()
     assert dispatch(client, 'project_close', {})['code'] == 'unsaved_changes'
+    unsaved = real_app.projects.active
+    result = _answer(dispatch(client, 'project_close', {'discard': True}), QtWidgets.QMessageBox.StandardButton.No)
+    assert result['code'] == 'cancelled'
+    assert real_app.projects.active is unsaved
     result = _answer(dispatch(client, 'project_close', {'discard': True}),
                      QtWidgets.QMessageBox.StandardButton.Yes)
     assert result['status'] == 'ok'
     assert real_app.projects.active is original
 
 
-def test_projects_recheck_permission_and_save_without_overwriting(real_app, tmp_path):
+def test_projects_recheck_permission_and_save_without_overwriting(real_app, tmp_path, monkeypatch, subtests):
+    from appMCP import Files
     from appMCP.Projects import dispatch
 
     client = _client(real_app)
     path = tmp_path / 'project.FlatPrj'
-    pending = dispatch(client, 'project_save_as', {'path': str(path)})
 
     def denied(permission):
         raise PermissionError('revoked')
 
-    client.require = denied
-    assert _answer(pending, QtWidgets.QMessageBox.StandardButton.Yes)['code'] == 'permission_denied'
-    assert not path.exists()
+    def revoke(app, text):
+        client.require = denied
+        return True
+
+    def expire(app, text):
+        raise Files.ApprovalTimeout('expired')
+
+    for answer, code, word in ((lambda app, text: False, 'cancelled', 'declined'),
+                               (expire, 'cancelled', 'timed out'),
+                               (revoke, 'permission_denied', 'revoked')):
+        with subtests.test(word):
+            monkeypatch.setattr(Files, '_confirm', answer)
+            result = _done(dispatch(client, 'project_save_as', {'path': str(path)}))
+            assert result['code'] == code and word in result['message']
+            assert not path.exists()
     client.require = lambda permission: None
-    result = _answer(dispatch(client, 'project_save_as', {'path': str(path)}),
-                     QtWidgets.QMessageBox.StandardButton.Yes)
-    assert result['status'] == 'ok'
+    monkeypatch.setattr(Files, '_confirm', lambda app, text: True)
+    assert _done(dispatch(client, 'project_save_as', {'path': str(path)}))['status'] == 'ok'
     assert path.stat().st_size > 0
     content = path.read_bytes()
     assert dispatch(client, 'project_save_as', {'path': str(path)})['code'] == 'file_exists'
@@ -97,18 +130,16 @@ def test_projects_open_preserves_original_and_converts_geometry(real_app, tmp_pa
     assert obj != 'fail'
     original = real_app.projects.active
     path = tmp_path / 'square.FlatPrj'
-    assert _answer(dispatch(client, 'project_save_as', {'path': str(path)}),
-                   QtWidgets.QMessageBox.StandardButton.Yes)['status'] == 'ok'
+    assert _done(dispatch(client, 'project_save_as', {'path': str(path)}))['status'] == 'ok'
     pending = dispatch(client, 'project_open', {'path': str(path)})
     assert _approve_load(pending)['status'] == 'ok'
     assert real_app.projects.active is not original
     assert original.collection.get_by_name('square') is obj
-    result = _answer(dispatch(client, 'project_convert_units', {'units': 'IN'}),
-                     QtWidgets.QMessageBox.StandardButton.Yes)
+    # nothing to undo in the loaded project: no question
+    result = _done(dispatch(client, 'project_convert_units', {'units': 'IN'}))
     assert result['status'] == 'ok'
     assert real_app.collection.get_by_name('square').bounds()[2:] == pytest.approx((1, 1))
-    assert _answer(dispatch(client, 'project_activate', {'name': original.name}),
-                   QtWidgets.QMessageBox.StandardButton.Yes)['status'] == 'ok'
+    assert _done(dispatch(client, 'project_activate', {'name': original.name}))['status'] == 'ok'
     assert obj.bounds()[2:] == pytest.approx((25.4, 25.4))
 
 
@@ -120,8 +151,7 @@ def test_project_save_rejects_file_created_or_changed_during_serialization(
     _wait_idle(real_app)
     client = _client(real_app)
     original = tmp_path / 'original.FlatPrj'
-    assert _answer(dispatch(client, 'project_save_as', {'path': str(original)}),
-                   QtWidgets.QMessageBox.StandardButton.Yes)['status'] == 'ok'
+    assert _done(dispatch(client, 'project_save_as', {'path': str(original)}))['status'] == 'ok'
     real_app.projects.mark_settings_changed()
     context = real_app.projects.active
     before = (context.name, context.filename, real_app.project_filename, real_app.should_we_save)
@@ -140,7 +170,7 @@ def test_project_save_rejects_file_created_or_changed_during_serialization(
 
     monkeypatch.setattr(real_app.f_handlers, 'save_project_checked', raced_save)
     args = {'path': str(destination)} if operation == 'project_save_as' else {}
-    result = _answer(dispatch(client, operation, args), QtWidgets.QMessageBox.StandardButton.Yes)
+    result = _done(dispatch(client, operation, args))
     real_app.file_saved.disconnect(on_save)
     assert result['status'] == 'error'
     assert destination.read_bytes() == b'other writer must survive'
@@ -201,8 +231,7 @@ def test_project_save_publishes_only_final_path_and_restores_state(
             raise FileExistsError('claimed')
 
         monkeypatch.setattr(Projects.os, 'link', claim_destination)
-    result = _answer(Projects.dispatch(_client(app), 'project_save_as', {'path': str(path)}),
-                     QtWidgets.QMessageBox.StandardButton.Yes)
+    result = _done(Projects.dispatch(_client(app), 'project_save_as', {'path': str(path)}))
     app.file_saved.disconnect(on_save)
     assert app.projects.active is context
     assert not app.save_in_progress

@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 
 from PyQt6.QtGui import QFont, QTextCharFormat, QTextCursor, QTextDocument
 
-from appMCP import Files
+from appCommon.JobCause import JobCause
+from appMCP import Approvals, Files
 from appMCP.ProjectObjects import NAMES
 
 
@@ -36,8 +37,9 @@ def _tool(key, permission, description, required=(), **fields):
 for kind in ('document', 'gcode'):
     _tool(kind + '_read', 'inspect', f'Read {kind} text from zero-based character start.',
           start=OFFSET, count=dict(type='integer', minimum=1, maximum=10000))
-    _tool(kind + '_find', 'inspect', f'Find up to 100 literal case-sensitive {kind} matches from character start.',
-          ('query',), query=QUERY, start=OFFSET)
+    _tool(kind + '_find', 'inspect', f'Find up to 100 literal case-sensitive {kind} matches from character start; '
+          'offset (matches to skip) and limit give the other pages.', ('query',), query=QUERY, start=OFFSET,
+          offset=OFFSET, limit=dict(type='integer', minimum=1, maximum=100))
 _tool('document_create', 'create', 'Create a plain text document.', ('name',), name=NAME, text=TEXT)
 _tool('document_import_pdf', 'read_file', 'Embed a validated local PDF as a new document after approval.',
       ('path', 'name'), path=PATH, name=NAME)
@@ -47,7 +49,7 @@ _tool('script_create', 'create', 'Create a script from reviewed plain text witho
       ('name', 'text'), name=NAME, text=dict(type='string', maxLength=4096))
 _tool('script_save', 'save_file', 'Save reviewed script text to a new local .txt only; never execute.',
       ('path',), path=PATH)
-_tool('document_print', 'save_file', 'Request local approval and the native print dialog for plain text only.')
+_tool('document_print', 'save_file', 'Open the local print dialog of the system for plain text only.')
 _tool('document_import', 'read_file', 'Import an absolute local UTF-8 .txt as plain text with local approval.',
       ('path', 'name'), path=PATH, name=NAME)
 _tool('document_preview', 'read_file', 'Preview absolute local UTF-8 .txt, .tcl, .FlatScript, .FlatConfig or '
@@ -112,10 +114,11 @@ def _create(app, args, source=None):
             if not obj.regenerate_source() or obj.source_file != source.source_file + suffix:
                 return 'fail'
 
-    kind = 'document' if source is None else 'cncjob'
-    obj = app.app_obj.new_object(kind, name, initialize, plot=False, autoselected=False)
-    if obj is None or obj == 'fail':
-        raise ValueError('Object creation failed.')
+    with JobCause(app):
+        kind = 'document' if source is None else 'cncjob'
+        obj = app.app_obj.new_object(kind, name, initialize, plot=False, autoselected=False)
+        if obj is None or obj == 'fail':
+            raise ValueError(JobCause.explain('Object creation failed.'))
     return dict(status='ok', name=obj.obj_options['name'])
 
 
@@ -133,10 +136,9 @@ def _print_dialog(app):
     return printer
 
 
-def _script_review(text):
+def _check_script(text):
     if len(text) > 4096 or any(not c.isprintable() and c not in '\n\t' for c in text):
         raise ValueError('Expected up to 4096 printable script characters, tabs or LF.')
-    return '\nExact script text (not executed):\n' + text
 
 
 def _approved(client, name, args):
@@ -158,9 +160,9 @@ def _approved(client, name, args):
         client.require(PERMISSIONS[name])
         if name in ('flatcam_document_import', 'flatcam_document_import_pdf'):
             client.require('create')
-        if (app.projects.active is not context or app.projects.is_busy() or
-                app.call_source != 'app' or client.runner.session):
-            raise ValueError('Expected the same idle project.')
+        client.require_idle(name)
+        if app.projects.active is not context or app.projects.is_busy():
+            raise ValueError('The active project changed or is busy. Try again.')
         if writing or printing:
             targets = client.targets(args)
             if len(targets) != 1:
@@ -178,25 +180,14 @@ def _approved(client, name, args):
 
     obj, text = check()
     if creating:
-        action = 'Create script %r in this project?' % args['name'] + _script_review(args['text'])
-    elif printing:
-        action = 'Open the local print dialog for plain text from %r?' % obj.obj_options['name']
-    elif writing:
-        action = 'Export %s from %r to a new file?' % ('PDF' if pdf else 'plain text', obj.obj_options['name'])
-    elif preview:
-        action = 'Share file contents with the automation client as plain text?'
-    else:
-        action = 'Read into project document %r for automation access?' % args['name']
-    if path:
-        action += '\n' + str(path)
+        _check_script(args['text'])
     if script:
-        action += _script_review(text)
+        _check_script(text)
+    # asks only for the permission of the folder; the print dialog of the system is the question of a print
     try:
-        approved = Files._confirm(app, action)
+        Approvals.asks(client, name, args)
     except Files.ApprovalTimeout as exc:
         return dict(status='error', code='cancelled', message=str(exc))
-    if not approved:
-        raise PermissionError('File access declined.')
     if check() != (obj, text):
         raise ValueError('Document changed during confirmation.')
     if printing:
@@ -261,15 +252,16 @@ def _new_object(app, kind, name, data):
         else:
             obj.source_file = data
 
-    obj = app.app_obj.new_object(kind, name, initialize, plot=False, autoselected=False)
-    if obj is None or obj == 'fail':
-        raise ValueError('Could not create ' + kind)
+    with JobCause(app):
+        obj = app.app_obj.new_object(kind, name, initialize, plot=False, autoselected=False)
+        if obj is None or obj == 'fail':
+            raise ValueError(JobCause.explain('Could not create ' + kind))
     return dict(status='ok', name=obj.obj_options['name'])
 
 
-def _matches(text, query, start):
+def _matches(text, query, start, count=101):
     matches = []
-    while len(matches) <= 100:
+    while len(matches) < count:
         start = text.find(query, start)
         if start < 0:
             break
@@ -298,8 +290,7 @@ def dispatch(client, name, args):
     if 'path' in args or name in ('flatcam_document_print', 'flatcam_script_create'):
         return _approved(client, name, args)
     app = client.app
-    if PERMISSIONS[name] != 'inspect' and (app.call_source != 'app' or client.runner.session):
-        raise ValueError('Expected an idle project.')
+    client.require_idle(name)
     if name == 'flatcam_document_create':
         return _create(app, args)
     objects = client.targets(args)
@@ -333,8 +324,13 @@ def dispatch(client, name, args):
     if name.endswith('_read'):
         return dict(status='ok', text=text[start:start + args.get('count', 10000)], length=len(text))
     if name.endswith('_find'):
-        matches = _matches(text, args['query'], start)
-        return dict(status='ok', matches=matches[:100], more=len(matches) > 100)
+        offset = args.get('offset', 0)
+        end = offset + args.get('limit', 100)
+        matches = _matches(text, args['query'], start, end + 1)
+        report = dict(status='ok', matches=matches[offset:end], more=len(matches) > end)
+        if report['more'] and ('offset' in args or 'limit' in args):
+            report['next_offset'] = end
+        return report
     if obj.read_only or (editor is not None and editor.isReadOnly()):
         raise ValueError('Document is read-only.')
     if name.endswith('_replace'):

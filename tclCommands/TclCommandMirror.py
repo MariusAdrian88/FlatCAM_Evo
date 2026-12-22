@@ -1,4 +1,5 @@
 from tclCommands.TclCommand import TclCommandSignaled
+from appPlugins.Common.editor_state import transform_refusal
 
 import collections
 
@@ -55,6 +56,18 @@ class TclCommandMirror(TclCommandSignaled):
     }
 
     def execute(self, args, unnamed_args):
+        reason = transform_refusal(self.app)
+        if reason:
+            self.raise_tcl_error(reason)
+
+        # the GUI runs its events while this command works in a worker
+        self.app.transform_tool._transform_busy = True
+        try:
+            return self._mirror(args, unnamed_args)
+        finally:
+            self.app.transform_tool._transform_busy = False
+
+    def _mirror(self, args, unnamed_args):
         """
         Execute this TCL shell command
 

@@ -13,6 +13,58 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 
+class ClientSetupDialog(QtWidgets.QDialog):
+    """The text that adds FlatCAM to an AI client."""
+
+    def __init__(self, clients, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(_("Connect an AI client"))
+        box = QtWidgets.QVBoxLayout(self)
+
+        self.client_combo = FCComboBox()
+        for key, label in clients:
+            self.client_combo.addItem(label, key)
+        box.addWidget(self.client_combo)
+
+        self.note_label = FCLabel('')
+        self.note_label.setWordWrap(True)
+        box.addWidget(self.note_label)
+
+        self.text = QtWidgets.QPlainTextEdit()
+        self.text.setReadOnly(True)
+        box.addWidget(self.text, stretch=1)
+
+        self.place_label = FCLabel('')
+        self.place_label.setWordWrap(True)
+        self.place_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.addWidget(self.place_label)
+
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch(1)
+        self.copy_button = FCButton(_("Copy"))
+        buttons.addWidget(self.copy_button)
+        self.token_button = FCButton(_("Copy with token"))
+        buttons.addWidget(self.token_button)
+        close_button = FCButton(_("Close"))
+        close_button.clicked.connect(self.reject)
+        buttons.addWidget(close_button)
+        box.addLayout(buttons)
+
+    def show_client(self, key, text, place, ready=True):
+        http = key == 'http'
+        if http:
+            note = _("This text contains the token of the current server start. Do not share it. It stops working "
+                     "when you press Stop, and you must copy it again after each start.")
+        else:
+            note = _("You do this once. The text has no secret.")
+        self.note_label.setText(note)
+        self.text.setPlainText(text)
+        self.place_label.setText(place)
+        self.copy_button.setVisible(not http)
+        self.token_button.setVisible(http)
+        self.token_button.setEnabled(ready)
+
+
 class AutomationUI:
     pluginName = _("Automation")
 
@@ -65,25 +117,42 @@ class AutomationUI:
                                       QtWidgets.QSizePolicy.Policy.Preferred)
         self.mcp_button.setToolTip(_("Start or stop the MCP server."))
         mcp_row.addWidget(self.mcp_button, stretch=1)
-        self.copy_ai_button = FCButton()
+        self.tools_box.addLayout(mcp_row)
+
+        self.connect_ai_button = FCButton(_("Connect an AI client…"))
         copy_icon = QtGui.QIcon(resource + '/copy16.png') if resource else QtGui.QIcon()
         if copy_icon.isNull() and style is not None:
             copy_icon = style.standardIcon(QtWidgets.QStyle.StandardPixmap.SP_DialogSaveButton)
-        self.copy_ai_button.setIcon(copy_icon)
-        self.copy_ai_button.setIconSize(QtCore.QSize(16, 16))
-        self.copy_ai_button.setAccessibleName(_("Copy AI Setup Instructions"))
-        self.copy_ai_button.setToolTip(_(
-            "Copy AI Setup Instructions — warning: this copies a secret bearer token. "
-            "Anyone who can see the clipboard or the chat can use it while MCP is running."))
-        self.copy_ai_button.setEnabled(False)
-        mcp_row.addWidget(self.copy_ai_button)
-        self.tools_box.addLayout(mcp_row)
+        self.connect_ai_button.setIcon(copy_icon)
+        self.connect_ai_button.setIconSize(QtCore.QSize(16, 16))
+        self.connect_ai_button.setToolTip(_("Get the text that adds FlatCAM to an AI client."))
+        self.tools_box.addWidget(self.connect_ai_button)
+
+        client_row = QtWidgets.QHBoxLayout()
+        client_row.setContentsMargins(0, 0, 0, 0)
+        client_row.setSpacing(3)
+        # a client gives its own name: plain text, and a long one must not widen the panel
+        self.client_label = FCLabel('')
+        self.client_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.client_label.setWordWrap(True)
+        self.client_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
+        client_row.addWidget(self.client_label, stretch=1)
+        self.disconnect_button = FCButton(_("Disconnect"))
+        self.disconnect_button.setToolTip(
+            _("Disconnect the AI client. It is refused until the next Start MCP."))
+        self.disconnect_button.setEnabled(False)
+        client_row.addWidget(self.disconnect_button)
+        self.tools_box.addLayout(client_row)
 
         profile_row = QtWidgets.QHBoxLayout()
         profile_label = FCLabel(_("MCP profile"))
-        profile_label.setToolTip(_("Full lists all available tools. Compact discovers tools on demand."))
+        profile_label.setToolTip(_("The tools that a Direct HTTP client gets:\n"
+                                   "- Menu - a few tools with many actions\n"
+                                   "- Full - all available tools\n"
+                                   "- Compact - tools are discovered on demand"))
         self.mcp_profile_combo = FCComboBox()
         self.mcp_profile_combo.setToolTip(profile_label.toolTip())
+        self.mcp_profile_combo.addItem(_("Menu (recommended)"), 'menu')
         self.mcp_profile_combo.addItem(_("Full"), 'full')
         self.mcp_profile_combo.addItem(_("Compact"), 'compact')
         profile_row.addWidget(profile_label)
@@ -131,7 +200,7 @@ class AutomationUI:
         self.step_button = FCButton(_("Step"))
         self.step_button.setToolTip(_("Run one operation of the animated playback."))
         self.stop_button = FCButton(_("Stop"))
-        self.stop_button.setToolTip(_("Stop the playback."))
+        self.stop_button.setToolTip(_("Stop the playback. An edit of the AI client is ended and rolled back."))
         for button in (self.pause_button, self.step_button, self.stop_button):
             buttons.addWidget(button)
         playback.addLayout(buttons, 4, 0, 1, 2)

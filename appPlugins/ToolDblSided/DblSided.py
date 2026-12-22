@@ -1,6 +1,7 @@
 
 from PyQt6 import QtWidgets, QtCore
 from appTool import AppTool
+from appPlugins.Common.editor_state import editor_is_open
 from appGUI.GUIElements import VerticalScrollArea
 from appPlugins.ToolDblSided.DblSidedUI import DsidedUI
 from appPlugins.ToolDblSided.DblSidedGen import alignment_drills, valid_diameter, validate_holes, \
@@ -899,6 +900,9 @@ class DblSidedTool(AppTool):
             timing(error)
             return
         try:
+            # the editor holds its own copy: its save would overwrite (or mix with) the change
+            if editor_is_open(self.app):
+                raise ValueError(_("Save the work in Editor and try again ..."))
             if self.basic_sources() != objects or self._history_position() != history_position or \
                     any(state != self._source_signature(obj) for obj, state in zip(objects, states)):
                 raise ValueError(_('Sources or history changed during alignment. Run Process again.'))

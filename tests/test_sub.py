@@ -166,8 +166,25 @@ def _click(fc, plugin, keep=True, delete_subs=False, sub='cut'):
 
 
 @pytest.mark.slow
-def test_undo_brings_back_target_and_subtractors_in_one_step(fc, plugin):
+def test_undo_brings_back_target_and_subtractors_in_one_step(fc, plugin, monkeypatch, subtests):
     steps = len(fc.history.undo_stack)
+    # the Distance tool sets 'measurement', in an editor or outside of one
+    for source, before in (('geo_editor', 'app'), ('measurement', 'geo_editor')):
+        with subtests.test('a job that ends while an editor is open deletes and creates nothing', source=source):
+            with monkeypatch.context() as patch:
+                patch.setattr(fc, 'call_source', source)
+                patch.setattr(fc, 'distance_tool', NS(original_call_source=before), raising=False)
+                _click(fc, plugin, keep=False, delete_subs=True)
+            assert sorted(fc.collection.get_names()) == ['cut', 'tgt']
+            assert len(fc.history.undo_stack) == steps
+    with subtests.test('a canvas mode outside of an editor does not stop the job'):
+        with monkeypatch.context() as patch:
+            patch.setattr(fc, 'call_source', 'measurement')
+            patch.setattr(fc, 'distance_tool', NS(original_call_source='app'), raising=False)
+            _click(fc, plugin, keep=False, delete_subs=True)
+        assert fc.collection.get_names() == ['tgt']
+        fc.history.undo()
+        _pump(fc, plugin)
     _click(fc, plugin, keep=False, delete_subs=True)
     assert fc.collection.get_names() == ['tgt']
     assert len(fc.history.undo_stack) == steps + 1

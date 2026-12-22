@@ -8,12 +8,14 @@ from test_automation import real_app
 
 @pytest.mark.parametrize('kind', ['geometry', 'excellon'])
 def test_generate_and_inspect_job(real_app, kind, monkeypatch, tmp_path):
+    from appCommon.machine_profile.profile import MachineProfile, save_profile
     from appMCP import Files, Gcode
     from appMCP.Gerber import Client
 
     app = real_app
     client = Client(app)
     monkeypatch.setattr(client.runner, 'permissions', dict(inspect=True, create=True, save_file=True))
+    monkeypatch.setitem(app.options, 'global_machine_profile', 'None')
     name = 'mcp_' + kind
     if kind == 'geometry':
         app.app_obj.new_geometry_object(name)
@@ -58,6 +60,33 @@ def test_generate_and_inspect_job(real_app, kind, monkeypatch, tmp_path):
     assert call('export_gcode', **target, path=str(path))['status'] == 'ok'
     assert path.read_text(encoding='utf-8').splitlines()[1:3] == section['lines']
     assert call('export_gcode', **target, path=str(path))['status'] == 'error'
+
+    # a check that did not run says why
+    assert 'No machine profile' in call('check_gcode', **target)['note']
+    folder = str(tmp_path / 'profiles')
+    save_profile(MachineProfile(name='small', bed_x=2.0, bed_y=2.0, z_travel=2.0), folder)
+    monkeypatch.setitem(app.options, 'global_machine_profiles_folder', folder)
+    monkeypatch.setitem(app.options, 'global_machine_profile', 'gone')
+    assert '"gone" was not found' in call('check_gcode', **target)['note']
+    assert '"gone" was not found' in call('check_gcode', **target)['note']
+
+    monkeypatch.setitem(app.options, 'global_machine_profile', 'small')
+    job = app.collection.get_by_name(generated['name'])
+    job.source_file = 'G21\nG90\n' + ''.join('G1 X100 Y%d F100\n' % line for line in range(150)) + 'M30\n'
+    job.edited_source_file = True
+    plain = call('check_gcode', **target)
+    total = plain['violation_count']
+    assert total >= 150 and len(plain['violations']) == 100
+    assert 'next_offset' not in plain and 'assumption_count' not in plain
+    pages = [call('check_gcode', **target, offset=0)]
+    while 'next_offset' in pages[-1] and len(pages) < 10:
+        pages.append(call('check_gcode', **target, offset=pages[-1]['next_offset']))
+    found = [violation for page in pages for violation in page['violations']]
+    assert pages[0]['violations'] == plain['violations'] and len(found) == total
+    assert {violation['line'] for violation in found} >= set(range(3, 153))
+    assert sum((page['assumptions'] for page in pages), []) == plain['assumptions']
+    assert pages[0]['assumption_count'] == len(plain['assumptions'])
+    assert call('check_gcode', **target, limit=101)['status'] == 'error'
 
 
 def machine_client():
@@ -124,11 +153,30 @@ def test_machine_approved_native_actions(monkeypatch, subtests):
             result = Machine.dispatch(client, 'flatcam_machine_' + action, args)
             assert result['status'] == 'ok', result
             assert len(calls) == 1 and calls[0][0] == method
-            assert bool(prompts) == (action not in ('hold', 'stop'))
+            assert bool(prompts) == (action not in ('hold', 'stop', 'disconnect') and args != dict(enabled=False))
             if action == 'jog':
                 assert calls[0][2] == dict(direction='xplus', step=2)
             if prompts:
                 assert action in prompts[0] and 'virtual_grbl' in prompts[0]
+
+    # spindle off asks while a job runs, also on hold; a refusal changes nothing
+    for situation in ('stream', 'stream_hold', 'stream_step', 'held', 'tool_pause', 'idle', 'alarm', 'needs_reset'):
+        with subtests.test('spindle off: ' + situation):
+            client, sender, job, calls = machine_client()
+            sender._machine_situation = lambda: situation
+            client.app.automation_tool._confirm_dialog = lambda text: pytest.fail('This question blocks Stop')
+            asked, answer = [], False
+            monkeypatch.setattr(Machine, '_confirm_beside_stop',
+                                lambda app, text: asked.append(text) or answer, raising=False)
+            result = Machine.dispatch(client, 'flatcam_machine_spindle', dict(enabled=False))
+            if situation in ('idle', 'alarm', 'needs_reset'):
+                assert result['status'] == 'ok' and len(calls) == 1 and not asked
+                continue
+            assert result.get('code') == 'cancelled' and not calls, result
+            assert 'A job runs' in asked[0] and 'break' in asked[0]
+            answer = True
+            assert Machine.dispatch(client, 'flatcam_machine_spindle', dict(enabled=False))['status'] == 'ok'
+            assert len(asked) == 2 and [call[0] for call in calls] == ['on_spindle_button']
 
 
 def test_machine_approval_rejects_changed_context(monkeypatch):
@@ -182,7 +230,7 @@ def test_machine_safety_guards():
 
     for action, change in (
             ('connect', 'endpoint'), ('jog', 'feed'), ('jog', 'units'), ('spindle', 'rpm'),
-            ('resume', 'stale'), ('hold', 'permission'), ('stop', 'workflow')):
+            ('resume', 'stale'), ('hold', 'permission'), ('stop', 'permission')):
         client, sender, job, calls = machine_client()
         args = dict(direction='xplus', step_mm=1) if action == 'jog' else {}
         if action == 'spindle':
@@ -202,10 +250,8 @@ def test_machine_safety_guards():
                 sender.ui.spindle_rpm_entry.get_value = lambda: 2000
             elif change == 'stale':
                 sender._controller_state_time = 0
-            elif change == 'permission':
-                client.runner.permissions['machine'] = False
             else:
-                client.workflow = object()
+                client.runner.permissions['machine'] = False
             return True
 
         if action in ('hold', 'stop'):
@@ -213,6 +259,12 @@ def test_machine_safety_guards():
         client.app.automation_tool._confirm_dialog = alter
         assert Machine.dispatch(client, 'flatcam_machine_' + action, args)['status'] == 'error'
         assert not calls
+
+    # a running workflow does not hold back a stop
+    client, sender, job, calls = machine_client()
+    client.workflow = object()
+    assert Machine.dispatch(client, 'flatcam_machine_stop', {})['status'] == 'ok'
+    assert [call[0] for call in calls] == ['on_stream_stop']
 
 
 def test_machine_start_requires_profile_check(monkeypatch):
@@ -403,8 +455,29 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         wait(lambda: sender.action_allowed('resume') is None)
         assert call('resume')['status'] == 'ok'
         wait(lambda: sender._controller_state == 'Run')
+        # the spindle off question of a running job leaves the window usable and a stop of the AI runs
+        buttons = QtWidgets.QMessageBox.StandardButton
+
+        def press(button, meanwhile, seen, tries=500):
+            boxes = [widget for widget in qapp.topLevelWidgets()
+                     if isinstance(widget, QtWidgets.QMessageBox) and widget.isVisible()]
+            if not boxes:
+                if tries:
+                    QtCore.QTimer.singleShot(10, lambda: press(button, meanwhile, seen, tries - 1))
+                return
+            seen.append((boxes[0].text(), qapp.activeModalWidget(), meanwhile()))
+            boxes[0].button(button).click()
+
+        seen = []
+        QtCore.QTimer.singleShot(0, lambda: press(buttons.No, lambda: None, seen))
+        assert call('spindle', enabled=False)['code'] == 'cancelled'
+        assert seen[0][1] is None and 'A job runs' in seen[0][0]
+        assert sender._grbl_op is not None and sender._controller_state == 'Run'
         before_stop = len(prompts)
-        assert call('stop')['status'] == 'ok'
+        seen = []
+        QtCore.QTimer.singleShot(0, lambda: press(buttons.Yes, lambda: call('stop'), seen))
+        assert call('spindle', enabled=False)['status'] == 'error'  # the machine changed during the question
+        assert seen[0][2]['status'] == 'ok'
         assert len(prompts) == before_stop
         wait(lambda: sender._grbl_op is None and not sender._grbl_reset_pending)
         assert call('resume')['status'] == 'error'

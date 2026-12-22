@@ -405,6 +405,24 @@ except (ImportError, KeyError):
     _THEME_COLOR_CLASSES = []
 
 
+# An MCP server writes a file with its token into a folder of the user profile. A test server writes into a folder of
+# this test process.
+_mcp_folder = None
+
+
+@pytest.fixture(autouse=True)
+def _isolate_mcp_session(monkeypatch):
+    global _mcp_folder
+    from appCommon import DataPath
+    if _mcp_folder is None:
+        import atexit
+        import shutil
+        import tempfile
+        _mcp_folder = tempfile.mkdtemp(prefix='flatcam-test-mcp-')
+        atexit.register(shutil.rmtree, _mcp_folder, True)
+    monkeypatch.setattr(DataPath, 'mcp_session_dir', lambda: _mcp_folder)
+
+
 @pytest.fixture(autouse=True)
 def _restore_theme_colors():
     yield

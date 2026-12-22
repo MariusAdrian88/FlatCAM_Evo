@@ -506,18 +506,19 @@ def _transform(params, storage, operation):
 
 def _feature(storage, diameter, source, transform=lambda geo: geo, target=None):
     record = native_feature_properties(source, diameter, 0)
-    target = diameter if target is None else target
+    # the native operations take a plain number, not the key of one of the tools of equal diameter
+    width = float(diameter if target is None else target)
     scratch = copy(storage)
-    scratch.apertures = {target: {'geometry': []}}
+    scratch.apertures = {width: {'geometry': []}}
     if record['type'] == 'drill':
         center = transform(Point(record['center']))
-        exc_operations.add_drill(scratch, dict(units=storage.units, diameter=target,
+        exc_operations.add_drill(scratch, dict(units=storage.units, diameter=width,
                                                position=[center.x, center.y]))
     else:
         line = transform(LineString(record['endpoints']))
-        exc_operations.add_slot(scratch, dict(units=storage.units, diameter=target,
+        exc_operations.add_slot(scratch, dict(units=storage.units, diameter=width,
                                               start=list(line.coords[0]), end=list(line.coords[-1])))
-    replacement = scratch.apertures[target]['geometry'][0]
+    replacement = scratch.apertures[width]['geometry'][0]
     _feature_metadata(replacement, source, diameter)
     return replacement
 
@@ -530,6 +531,8 @@ def _feature_metadata(replacement, source, diameter):
 
 
 def _destination(storage, diameter, source):
+    if exc_operations.same_diameter(float(source), diameter):
+        return source
     matches = [key for key in storage.apertures if exc_operations.same_diameter(float(key), diameter)]
     if len(matches) > 1:
         raise ValueError('Expected one unambiguous tool diameter.')
@@ -552,11 +555,12 @@ def edit_shape(storage, params, operation):
         conversion = geo_operations.factor(storage, params, 'id', 'start', 'end')
         if native_feature_properties(shape, key, 0)['type'] != 'slot':
             raise ValueError('Expected a slot.')
+        width = float(key)
         scratch = copy(storage)
-        scratch.apertures = {key: {'geometry': []}}
+        scratch.apertures = {width: {'geometry': []}}
         start, end = (_point(params[field], conversion) for field in ('start', 'end'))
-        exc_operations.add_slot(scratch, dict(units=storage.units, diameter=key, start=start, end=end))
-        replacement = scratch.apertures[key]['geometry'][0]
+        exc_operations.add_slot(scratch, dict(units=storage.units, diameter=width, start=start, end=end))
+        replacement = scratch.apertures[width]['geometry'][0]
         _feature_metadata(replacement, shape, key)
         target = key
     elif operation == 'resize_feature':

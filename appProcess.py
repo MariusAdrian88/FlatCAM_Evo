@@ -6,7 +6,9 @@
 # MIT Licence                                              #
 # ##########################################################
 
+from appCommon.Common import GracefulException
 from appGUI.GUIElements import FlatCAMActivityView
+from appWorkerStack import gui_task
 from PyQt6 import QtCore
 import weakref
 
@@ -45,16 +47,19 @@ class FCProcess(object):
         self.done()
 
     def __enter__(self):
-        pass
+        self._job = gui_task(self.app)
+        self._job.__enter__()
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if exc_type is not None:
-            self.app.log.error("Abnormal termination of process!")
-            self.app.log.error(exc_type)
-            self.app.log.error(exc_val)
-            self.app.log.error(exc_tb)
+            if issubclass(exc_type, GracefulException):
+                self.app.log.info("The process was stopped by the user.")
+            else:
+                self.app.log.error("Abnormal termination of process! %s: %s", exc_type.__name__, exc_val,
+                                   exc_info=(exc_type, exc_val, exc_tb))
 
         self.done()
+        self._job.__exit__(None, None, None)
 
     def done(self):
         # Guard against double callback from __exit__ and __del__

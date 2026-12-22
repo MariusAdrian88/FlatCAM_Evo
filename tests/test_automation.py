@@ -281,6 +281,10 @@ def panel_editor():
     editor.app.call_source = 'grb_editor'
     editor.gerber_obj = SimpleNamespace(obj_options={'name': 'top'})
     editor.plot_all = AppGerberEditor.plot_all.__get__(editor)
+    # no save and no project load runs
+    editor.app.save_in_progress = editor.app.project_save_pending = False
+    editor.app.f_handlers._load = None
+    editor.app.app_obj.load_batches = set()
     runner = Automation(editor)
     editor.app.automation = runner
     return editor, runner
@@ -338,8 +342,8 @@ def test_panel_session_controls(subtests, monkeypatch):
     bounds = results[-1]['bounds']
     with subtests.test('follow moves the camera only when enabled'):
         assert runner.revision == 3
-        assert list(editor.canvas.view.camera.rect) == [bounds[0], bounds[1], bounds[2] - bounds[0],
-                                                        bounds[3] - bounds[1]]
+        assert list(editor.canvas.view.camera.rect) == pytest.approx(
+            [bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]])
     # The inspection outline is shown on the editor but excluded from clean captures.
     runner.set_outline((0, 0, 5, 5))
     frame = runner.capture.capture_area((0, 0, 5, 5), resolution=(4, 4))
@@ -870,24 +874,141 @@ def check_mcp_requests(subtests):
             runner.rollback(runner.session)
 
 
-def test_disconnect_and_revocation(subtests, request):
+def check_server_exit(subtests, monkeypatch):
+    import threading
+    from unittest.mock import MagicMock, Mock
+    from PyQt6 import QtCore, QtWidgets
+    from PyQt6.QtNetwork import QHostAddress, QTcpSocket
+    from PyQt6.QtTest import QSignalSpy
+    from appHandlers import appLifecycle
+    from appMCP.Server import Server
+    import flatcam
+
+    def reachable(port):
+        socket = QTcpSocket()
+        socket.connectToHost(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port)
+        connected = socket.waitForConnected(500)
+        socket.abort()
+        return connected
+
+    def quit_app(save_answer, at_hide):
+        app = MagicMock()
+        app.headless, app.call_source = False, 'app'
+        app.preferencesUiManager.save_defaults_before_exit.return_value = save_answer
+        app.ui.hide.side_effect = at_hide
+        lifecycle = SimpleNamespace(app=app, inform=Mock(), log=Mock(), _confirm_tools_database=lambda: True)
+        with monkeypatch.context() as patch:
+            patch.setattr(appLifecycle, 'confirm_job_exit', lambda *args: True)
+            patch.setattr(appLifecycle, 'stop_deferred_updates', Mock())
+            patch.setattr(appLifecycle, 'stop_pool_logging', Mock())
+            patch.setattr(QtCore, 'QSettings', MagicMock())
+            patch.setattr(QtWidgets.QApplication, 'quit', Mock())
+            patch.setattr(QtCore.QTimer, 'singleShot', Mock())
+            return appLifecycle.AppLifecycle.quit_application(lifecycle, silent=True)
+
+    class Box:
+        """The critical error message box; the user presses "Return"."""
+        def __init__(self):
+            self.text = ''
+            boxes.append(self)
+
+        def __getattr__(self, name):
+            return lambda *args: None
+
+        def setText(self, text):
+            self.text = text
+
+        def addButton(self, label, role):
+            return label
+
+        def exec(self):
+            self.open_port = server is not None and reachable(port)
+            # the box can be the only window on screen: its close must not end the application
+            self.quits_on_close = QtWidgets.QApplication.quitOnLastWindowClosed()
+
+        def clickedButton(self):
+            return 'Return'
+
+    editor, runner = panel_editor()
+    editor.app.projects = None
+    server = Server(editor.app)
+    stopped = QSignalSpy(server.stopped)
+    client_socket = None
+
+    def start_with_client():
+        nonlocal client_socket
+        server.start()
+        client_socket, _ = _streamable_open_get(server, path='/sse')
+        assert server.connected and reachable(server.port)
+        return server.port
+
+    def assert_closed(port, count):
+        assert not reachable(port) and server.token == ''
+        assert not server.connected and len(stopped) == count
+
+    try:
+        with subtests.test('a cancelled exit leaves the server running'):
+            port, token = start_with_client(), server.token
+            assert quit_app(False, None) is False
+            assert server.connected and reachable(port) and server.token == token and len(stopped) == 0
+        with subtests.test('an exit closes the server before the window hides'):
+            seen = []
+            assert quit_app(True, lambda: seen.append(reachable(port))) is True
+            assert seen == [False]
+            assert_closed(port, 1)
+        with subtests.test('a client that fails to close does not keep the server open'):
+            port = start_with_client()
+            server.client.close = Mock(side_effect=OSError('broken'))
+            server.stop()
+            assert_closed(port, 2)
+        boxes = []
+        with subtests.test('a critical error closes the server before the message box'):
+            port = start_with_client()
+            before = QtWidgets.QApplication.quitOnLastWindowClosed()
+            assert flatcam.critical_error_box('boom', Box) is False
+            assert boxes[-1].quits_on_close is False
+            assert QtWidgets.QApplication.quitOnLastWindowClosed() == before
+            assert boxes[-1].open_port is False and 'MCP server was stopped' in boxes[-1].text
+            assert_closed(port, 3)
+            port = start_with_client()
+            assert server.token and reachable(port)
+            server.stop()
+            flatcam.critical_error_box('boom', Box)
+            assert 'MCP' not in boxes[-1].text
+        with subtests.test('a stop from a worker thread'):
+            port = start_with_client()
+            count = len(stopped)
+            worker = threading.Thread(target=flatcam.stop_mcp_servers, daemon=True)
+            worker.start()
+            worker.join(5)
+            assert not worker.is_alive() and server.token == ''
+            assert _streamable_wait(lambda: len(stopped) == count + 1)
+            assert_closed(port, count + 1)
+    finally:
+        server.stop()
+
+
+def test_disconnect_and_revocation(subtests, request, monkeypatch):
     import json
     from PyQt6.QtNetwork import QTcpSocket
     from appMCP.Server import Server
 
     check_external_revocation_mid_batch(subtests)
     check_remote_history_during_drawing(subtests)
+    check_server_exit(subtests, monkeypatch)
     check_stale_disconnect(subtests)
     check_mcp_requests(subtests)
     check_mcp_editor_lifecycle(request.getfixturevalue('real_app'), subtests)
     editor, runner = panel_editor()
     editor.gerber_obj.kind = 'gerber'
-    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])
+    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj],
+                                            get_active=lambda: editor.gerber_obj)
+    editor.app.projects = None
     server = Server(editor.app)
     server.start()
 
     def wait(predicate):
-        for _ in range(200):
+        for _ in range(2000):
             if predicate():
                 return
             QTest.qWait(10)
@@ -919,8 +1040,18 @@ def test_disconnect_and_revocation(subtests, request):
                         request['id'] = 1
                     assert b'202' in send(path, request, server.token)[1]
                     if not notification:
-                        wait(stream.bytesAvailable)
-                        return json.loads(bytes(stream.readAll()).split(b'data: ')[1])['result']
+                        received = bytearray()
+
+                        # a long response comes in more than one read, and a change of the tool list
+                        # can come before or after it
+                        def responses():
+                            received.extend(bytes(stream.readAll()))
+                            events = bytes(received).split(b'\n\n')[:-1]
+                            messages = (json.loads(event.split(b'data: ')[1]) for event in events)
+                            return [message for message in messages if 'id' in message]
+
+                        wait(responses)
+                        return responses()[0]['result']
 
                 rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={},
                                        clientInfo=dict(name='test', version='1')))
@@ -970,14 +1101,19 @@ def test_disconnect_and_revocation(subtests, request):
                 scope = {k: v for k, v in args.items() if k != 'operations'}
                 assert rpc('tools/call', dict(name='canvas_capture', arguments=scope))['isError']
                 runner.mode = 'animated'
-                runner.interval = 80
+                # no operation starts by itself: the client is lost, or the right revoked, between two
+                runner.interval = 60000
                 send(path, dict(jsonrpc='2.0', id=2, method='tools/call',
                                 params=dict(name='automation_execute_batch', arguments=args)), server.token)
-                wait(lambda: runner.revision == 1)
+                runner.step()
+                runner.resume()
+                assert runner.revision == 1 and runner.running
                 if disconnect:
                     stream.abort()
                 else:
                     runner.permissions['create'] = False
+                    runner.interval = 10
+                    runner.resume()
                 wait(lambda: not runner.running)
                 assert runner.revision == 1 and runner.session
                 stream.abort()
@@ -1218,7 +1354,12 @@ def real_app():
 
     qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app = App(qapp=qapp, headless=True)
+    # these tests call the single tools, which the default Menu profile does not list
+    profiles = app.automation_tool.ui.mcp_profile_combo
+    profiles.setCurrentIndex(profiles.findData('full'))
     yield app
+    profiles = app.automation_tool.ui.mcp_profile_combo
+    profiles.setCurrentIndex(profiles.findData('menu'))
     tool = getattr(app, 'automation_tool', None)
     if tool is not None:
         tool.hide_editor_panel()
@@ -1386,8 +1527,16 @@ def test_project_object_operations(real_app, monkeypatch):
     assert sorted(tuple(app.collection.get_by_name(n).bounds()) for n in array['created']) == [
         (0, 7, 2, 9), (5, 0, 7, 2), (5, 7, 7, 9)]
     assert _pump_until(lambda: not app.projects.is_busy())
-    with pytest.raises(ValueError):
+    # the client undoes what it made itself, but not a later step of the user
+    assert execute('transform_undo')['status'] == 'ok'
+    assert not any(app.collection.get_by_name(n) for n in array['created'])
+    assert execute('transform_redo')['status'] == 'ok'
+    assert all(app.collection.get_by_name(n) for n in array['created'])
+    app.app_obj.new_geometry_object('layout_users')
+    assert _pump_until(lambda: not app.projects.is_busy())
+    with pytest.raises(ValueError, match='No matching'):
         execute('transform_undo')
+    assert app.collection.get_by_name('layout_users') is not None
     moved = execute('transform_objects', names=renamed[:1], units='in', operation='move', dx=1, dy=0)
     assert moved['combined']['center'] == pytest.approx([1 + 1 / 25.4, 1 / 25.4])
     layout = execute('layout_objects', names=names + renamed[:1], units='mm',
@@ -1399,9 +1548,11 @@ def test_project_object_operations(real_app, monkeypatch):
 
 
 def test_project_selection_and_sequential_edits(real_app, monkeypatch):
+    from appAutomation import ObjectShapes
     from appMCP.Gerber import Client
 
     app = real_app
+    monkeypatch.setattr('appHandlers.appHistory.RECORD_IN_HEADLESS', True)
     runner = app.automation
     runner.permissions.update(inspect=True, create=True)
     runner.mode = 'instant'
@@ -1439,12 +1590,12 @@ def test_project_selection_and_sequential_edits(real_app, monkeypatch):
     with pytest.raises(ValueError):
         client.call('automation_execute', dict(execute, arguments=dict(request, names=[names[0], 'unknown'])))
     assert app.call_source == 'app'
-    original = runner.execute
+    original = ObjectShapes.load
 
-    def revoke_second(session, args):
-        if args['target'] == names[1]:
+    def revoke_second(application, obj, tool=None):
+        if obj.obj_options['name'] == names[1]:
             runner.permissions['create'] = False
-        return original(session, args)
+        return original(application, obj, tool)
 
     def finish(result):
         for _ in range(500):
@@ -1456,7 +1607,7 @@ def test_project_selection_and_sequential_edits(real_app, monkeypatch):
             result = client.progress()
         pytest.fail('Sequential editing timed out.')
 
-    monkeypatch.setattr(runner, 'execute', revoke_second)
+    monkeypatch.setattr(ObjectShapes, 'load', revoke_second)
     result = finish(client.call('automation_execute', execute))
     assert result['status'] == 'error' and result['completed'] == names[:1], result
     assert result['code'] == 'permission_denied'
@@ -1467,7 +1618,7 @@ def test_project_selection_and_sequential_edits(real_app, monkeypatch):
     assert len(client.call('automation_execute', dict(name='flatcam_get_selection'))['objects']) == 3
     runner.mcp_profile = 'full'
     assert 'flatcam_edit_objects' not in client.tools
-    monkeypatch.setattr(runner, 'execute', original)
+    monkeypatch.setattr(ObjectShapes, 'load', original)
     runner.permissions['create'] = True
     result = finish(client.call('flatcam_edit_objects', dict(request, names=names[1:])))
     assert result['status'] == 'ok' and result['completed'] == names[1:]
@@ -1507,23 +1658,11 @@ def test_project_selection_and_sequential_edits(real_app, monkeypatch):
         assert app.call_source == 'app' and not runner.session
         assert [o.obj_options['name'] for o in app.collection.get_selected()] == names
 
-    save = app.on_editing_finished
-
-    def refuse_second_save(**kwargs):
-        if kwargs.get('gerber_action') == 'save' and app.collection.get_active().obj_options['name'] == layers[1]:
-            return 'fail'
-        return save(**kwargs)
-
-    monkeypatch.setattr(app, 'on_editing_finished', refuse_second_save)
     result = finish(client.call('flatcam_edit_objects', dict(units='mm', names=layers, operations=[pad])))
-    assert result['status'] == 'error' and result['completed'] == layers[:1], result
-    assert result['failed'] == layers[1] and result['remaining'] == layers[2:]
+    assert result['status'] == 'ok' and result['completed'] == layers, result
     assert [sum(len(t['geometry']) for t in app.collection.get_by_name(n).tools.values())
-            for n in layers] == [1, 0, 0]
-    assert app.call_source == 'grb_editor' and not runner.session
-    save(gerber_action='discard')
-    assert _pump_until(lambda: app.call_source == 'app')
-    monkeypatch.setattr(app, 'on_editing_finished', save)
+            for n in layers] == [1, 1, 1]
+    assert app.call_source == 'app' and not runner.session
 
     holes = ['batch_drill', 'batch_vias']
     for name in holes:
@@ -1553,6 +1692,7 @@ def _wait_geometry_load(editor):
 def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtests):
     from threading import Event
     from shapely import LineString
+    from appEditors import appGeoEditor
     from appMCP.Gerber import Client
 
     app = real_app
@@ -1575,14 +1715,14 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
     def begin(delay=False):
         if delay:
             release = Event()
-            flatten = editor.flatten
+            load = appGeoEditor.load_geometry_shapes
 
             def delayed(*args, **kwargs):
                 assert release.wait(5)
-                return flatten(*args, **kwargs)
+                return load(*args, **kwargs)
 
             with monkeypatch.context() as patch:
-                patch.setattr(editor, 'flatten', delayed)
+                patch.setattr(appGeoEditor, 'load_geometry_shapes', delayed)
                 try:
                     response = client.call('automation_begin', dict(target=name))
                     assert response is None and client.progress() is None
@@ -1690,7 +1830,7 @@ def test_native_automation_recovery_and_exit(real_app, kind, monkeypatch, subtes
                 raise ValueError('Geometry load failed')
 
             with monkeypatch.context() as patch:
-                patch.setattr(editor, 'flatten', fail_load)
+                patch.setattr(appGeoEditor, 'load_geometry_shapes', fail_load)
                 with pytest.raises(ValueError):
                     begin()
                 _wait_geometry_load(editor)
@@ -2100,6 +2240,276 @@ def test_editor_local_panel_on_real_app(real_app, subtests, monkeypatch):
         with subtests.test('reuse after %s renames the tab and opens the sidebar' % other):
             assert _pump_until(tab_named_automation)
 
+    _check_exit_of_removed_object(app, subtests, monkeypatch)
+    _check_finish_with_other_object_active(app, subtests, monkeypatch)
+
+
+def _check_exit_of_removed_object(app, subtests, monkeypatch):
+    """An editor whose object was removed from the project can always be left, and nothing is saved."""
+    import appMain
+
+    messages = []
+    app.inform.connect(messages.append)
+    dialog = {'during': lambda: None}
+    # nobody answers the save dialog: it closes without a clicked button
+    monkeypatch.setattr(appMain.FCMessageBox, 'exec', lambda self: dialog['during']())
+
+    def pump():
+        for _ in range(30):
+            app.qapp.processEvents()
+            QTest.qWait(1)
+
+    def wait_loaded():
+        if app.call_source == 'geo_editor':
+            _wait_geometry_load(app.geo_editor)
+        elif app.call_source == 'grb_editor':
+            assert _pump_until(lambda: app.grb_editor.history.pending is None)
+        pump()
+
+    def create(kind, name):
+        if kind == 'cncjob':
+            def init(obj, app_obj):
+                obj.source_file = 'G21\nG0 X1 Y1\n'
+
+            app.app_obj.new_object('cncjob', name, init, plot=False)
+        else:
+            getattr(app.app_obj, 'new_%s_object' % kind)(name)
+        pump()
+        return app.collection.get_by_name(name)
+
+    def open_editor(name):
+        app.collection.set_all_inactive()
+        app.collection.set_active(name)
+        app.on_editing_start()
+        assert app.call_source != 'app'
+        wait_loaded()
+
+    def names():
+        return app.collection.get_names()
+
+    # how the object is removed, what else is in the project, how the user leaves the editor
+    cases = {
+        'another object selected, save dialog': ('delete_by_name', 'other', {}),
+        'empty project, cancel button': ('delete_all', None, {'force_cancel': True}),
+        'same name created again, explicit save': ('delete_by_name', 'same', 'save'),
+        'another object selected, explicit discard': ('delete_by_name', 'other', 'discard'),
+        'removed while the save dialog is open': ('dialog', 'other', {}),
+        'forced close': ('delete_all', None, {'cleanup': True}),
+    }
+    try:
+        for kind in ('gerber', 'geometry', 'excellon', 'cncjob'):
+            for case, (removal, extra, finish) in cases.items():
+                if kind == 'cncjob' and isinstance(finish, str):
+                    continue
+                with subtests.test('leave the editor of a removed object', kind=kind, case=case):
+                    if isinstance(finish, str):
+                        finish = {'gerber_action' if kind == 'gerber' else 'editor_action': finish}
+                    app.collection.delete_all()
+                    pump()
+                    other = create(kind, 'other') if extra == 'other' else None
+                    create(kind, 'edited')
+                    open_editor('edited')
+
+                    def remove():
+                        if removal == 'delete_all':
+                            app.collection.delete_all()
+                        else:
+                            app.collection.delete_by_name('edited')
+
+                    if removal == 'dialog':
+                        dialog['during'] = remove
+                    else:
+                        remove()
+                    if extra == 'same':
+                        other = create(kind, 'edited')
+                    if other is not None:
+                        app.collection.set_all_inactive()
+                        app.collection.set_active(other.obj_options['name'])
+                        before = other.source_file, other.solid_geometry, getattr(other, 'tools', None)
+                    left = [n for n in names() if removal != 'dialog' or n != 'edited']
+                    messages.clear()
+                    assert app.on_editing_finished(**finish) != 'fail'
+                    pump()
+                    dialog['during'] = lambda: None
+                    assert app.call_source == 'app'
+                    assert app.ui.project_frame.isEnabled() and app.ui.menu_plugins.isEnabled()
+                    assert not app.ui.menueditok.isEnabled()
+                    assert names() == left
+                    assert len([m for m in messages if 'no longer exists' in m]) == 1, messages
+                    assert not [m for m in messages if 'success' in m and 'saved' in m]
+                    if other is not None:
+                        assert (other.source_file, other.solid_geometry, getattr(other, 'tools', None)) == before
+                    create(kind, 'next')
+                    open_editor('next')
+                    app.on_editing_finished(cleanup=True)
+                    pump()
+                    assert app.call_source == 'app'
+
+            if kind == 'cncjob':
+                continue
+            with subtests.test('object removed while the save is still running', kind=kind):
+                app.collection.delete_all()
+                pump()
+                create(kind, 'edited')
+                open_editor('edited')
+                messages.clear()
+                key = 'gerber_action' if kind == 'gerber' else 'editor_action'
+                result = app.on_editing_finished(**{key: 'save'})
+                app.collection.delete_all()
+                pump()
+                if app.call_source != 'app':
+                    app.on_editing_finished(cleanup=True)
+                    pump()
+                assert app.call_source == 'app', (result, messages)
+                assert names() == []
+                create(kind, 'next')
+                open_editor('next')
+                app.on_editing_finished(cleanup=True)
+                pump()
+                assert app.call_source == 'app'
+
+        with subtests.test('a pending automation session ends with the editor'):
+            app.collection.delete_all()
+            pump()
+            create('gerber', 'edited')
+            open_editor('edited')
+            app.automation.begin('edited')
+            app.collection.delete_all()
+            assert app.on_editing_finished() != 'fail'
+            pump()
+            assert app.call_source == 'app' and app.automation.session is None
+    finally:
+        dialog['during'] = lambda: None
+        app.inform.disconnect(messages.append)
+        app.collection.delete_all()
+        pump()
+
+
+def _check_finish_with_other_object_active(app, subtests, monkeypatch):
+    """An editor saves into the object that it opened, whatever object is active when the user finishes."""
+    import appMain
+    from shapely import LineString, Point
+
+    from appHandlers import appHistory
+
+    monkeypatch.setattr(appHistory, 'RECORD_IN_HEADLESS', True)
+    clicked = {}
+
+    def answer(box):
+        clicked['button'] = next((b for b in box.buttons() if b.text().replace('&', '') in clicked['texts']), None)
+
+    monkeypatch.setattr(appMain.FCMessageBox, 'exec', answer)
+    monkeypatch.setattr(appMain.FCMessageBox, 'clickedButton', lambda self: clicked['button'])
+
+    def pump():
+        for _ in range(30):
+            app.qapp.processEvents()
+            QTest.qWait(2)
+
+    def create(kind, name, x):
+        def init(obj, app_obj):
+            point = Point(x, 0)
+            if kind == 'gerber':
+                obj.tools = {10: {'type': 'C', 'size': 2.0,
+                                  'geometry': [{'solid': point.buffer(1), 'follow': point}]}}
+                obj.solid_geometry = [point.buffer(1)]
+            elif kind == 'geometry':
+                obj.tools[1]['solid_geometry'] = [LineString([(x, 0), (x + 1, 1)])]
+            elif kind == 'excellon':
+                obj.tools = {1: {'tooldia': 1.0, 'drills': [point], 'slots': [], 'data': {},
+                                 'solid_geometry': [point.buffer(0.5)]}}
+                obj.solid_geometry = [point.buffer(0.5)]
+            obj.source_file = 'G21\nG0 X%d Y1\n' % x
+
+        app.app_obj.new_object(kind, name, init, plot=False)
+        pump()
+        return app.collection.get_by_name(name)
+
+    def state(obj):
+        return obj.source_file, str(obj.solid_geometry), str(getattr(obj, 'tools', None)), dict(obj.obj_options)
+
+    def select(*names):
+        app.collection.set_all_inactive()
+        for name in names:
+            app.collection.set_active(name)
+
+    other_kind = {'gerber': 'excellon', 'geometry': 'gerber', 'excellon': 'geometry', 'cncjob': 'gerber'}
+    # how another object gets active, the button of the save dialog
+    cases = [('same kind', 'Save'), ('other kind', 'Save'), ('nothing active', 'Save'), ('two selected', 'Save'),
+             ('new object', 'Save'), ('other kind', 'No'), ('nothing active', 'No'), ('same kind', 'cleanup'),
+             ('same kind', 'Cancel'), ('same kind', 'Save as New')]
+    try:
+        for kind in ('gerber', 'geometry', 'excellon', 'cncjob'):
+            for how, button in cases:
+                if kind == 'cncjob' and button in ('Cancel', 'Save as New'):
+                    continue
+                with subtests.test('finish with another object active', kind=kind, how=how, button=button):
+                    app.collection.delete_all()
+                    pump()
+                    edited = create(kind, 'edited', 1)
+                    other = create(other_kind[kind] if how == 'other kind' else kind, 'other', 50)
+                    select('edited')
+                    app.on_editing_start()
+                    assert app.call_source != 'app'
+                    if app.call_source == 'geo_editor':
+                        _wait_geometry_load(app.geo_editor)
+                    elif app.call_source == 'grb_editor':
+                        # the first load also starts the worker pool
+                        for _ in range(2000):
+                            if app.grb_editor.history.pending is None:
+                                break
+                            QTest.qWait(10)
+                        assert app.grb_editor.history.pending is None
+                    pump()
+                    if kind == 'cncjob':
+                        app.gcode_editor.ui.gcode_editor_tab.code_editor.setPlainText('G21\nG0 X7\n')
+
+                    if how == 'nothing active':
+                        select()
+                    elif how == 'two selected':
+                        app.collection.set_active('other')
+                    elif how == 'new object':
+                        other = create(kind, 'created', 90)
+                    else:
+                        select('other')
+                    pump()
+                    source = edited.source_file
+                    before = state(other)
+                    names = app.collection.get_names()
+
+                    clicked['texts'] = ('Save', 'Yes') if button == 'Save' else (button,)
+                    finish = {'cleanup': True} if button == 'cleanup' else {}
+                    assert app.on_editing_finished(**finish) != 'fail'
+                    if button == 'Cancel':
+                        assert app.call_source != 'app'
+                        clicked['texts'] = ('No',)
+                        assert app.on_editing_finished() != 'fail'
+                    assert _pump_until(lambda: app.call_source == 'app')
+                    pump()
+
+                    assert state(other) == before
+                    if button == 'Save':
+                        assert edited.source_file != source
+                        assert app.collection.get_selected() == [edited]
+                        app.history.undo()
+                        pump()
+                        assert edited.source_file == source
+                        assert state(other) == before
+                    else:
+                        assert edited.source_file == source
+                        if button == 'Save as New':
+                            added = [n for n in app.collection.get_names() if n not in names]
+                            assert len(added) == 1 and added[0].startswith('edited'), added
+                        else:
+                            assert app.collection.get_selected() == [edited]
+                if app.call_source != 'app':
+                    select('edited')
+                    app.on_editing_finished(cleanup=True)
+                    _pump_until(lambda: app.call_source == 'app')
+    finally:
+        app.collection.delete_all()
+        pump()
+
 
 def test_mode_combo_uses_canonical_data(subtests):
     from appPlugins.ToolAutomation.Tool import ToolAutomation
@@ -2466,6 +2876,7 @@ class _FakeMCP(QtCore.QObject):
         self.client = SimpleNamespace(session=None)
         self.disconnects = 0
         self.started_port = None
+        self.session_file = 'session.json'
         self._connected = False
 
     @property
@@ -2487,8 +2898,9 @@ class _FakeMCP(QtCore.QObject):
         self.token = ''
         self.stopped.emit()
 
-    def disconnect_client(self):
+    def disconnect_client(self, reason='user'):
         self.disconnects += 1
+        self.reason = reason
         self._connected = False
 
 
@@ -2515,6 +2927,7 @@ def test_automation_status_tooltip_port_and_disconnect(subtests, tmp_path, monke
 
     tool_module = importlib.import_module('appPlugins.ToolAutomation.Tool')
     ToolAutomation = tool_module.ToolAutomation
+    from appMCP.Gerber import Client
 
     def rendered(widget):
         document = QtGui.QTextDocument()
@@ -2573,17 +2986,44 @@ def test_automation_status_tooltip_port_and_disconnect(subtests, tmp_path, monke
     with subtests.test('revoking a permission disconnects the client'):
         assert fake.disconnects == 1 and not fake.connected
 
-    fake.connected = True
-    fake.client.session = session
-    tool._stop()
-    with subtests.test('stopping a session owned by the client disconnects it'):
-        assert fake.disconnects == 2
+    fake.connected = False
+    tool._client_changed('')
+    with subtests.test('Disconnect is active only with a client'):
+        assert not tool.ui.disconnect_button.isEnabled()
 
-    tool.ui.copy_ai_button.click()
-    fake.stop()
-    with subtests.test('the server stopped signal clears the identical copied setup'):
-        assert clipboard.text() == ''
-    runner.rollback(session)
+    fake.connected = True
+    tool._client_changed('Some <b>client</b>')
+    with subtests.test('the panel shows the client and Disconnect refuses it'):
+        assert 'Some <b>client</b>' in tool.ui.client_label.text()
+        assert 'until the next Start MCP' in tool.ui.disconnect_button.toolTip()
+        tool.ui.disconnect_button.click()
+        assert fake.disconnects == 2 and fake.reason == 'user' and not tool.ui.disconnect_button.isEnabled()
+
+    client = fake.client = Client(editor.app)
+    client.session, client.opened = session, False
+    client.batch = ([], 1)
+    fake.connected = True
+    tool._stop()
+    with subtests.test('Stop ends only the edit of the client: rolled back, connected, and the AI is told once'):
+        assert fake.disconnects == 2 and fake.connected and not runner.session
+        with pytest.raises(ValueError, match='The user stopped this edit. Ask the user before you continue.'):
+            client.progress()
+        assert client.call('flatcam_help', {})
+
+    session = runner.begin('top')
+    client.session = session
+    tool._stop()
+    with subtests.test('without a pending call the next call gets the message'):
+        with pytest.raises(ValueError, match='The user stopped this edit'):
+            client.call('flatcam_help', {})
+        assert client.call('flatcam_help', {})
+
+    with subtests.test('a saved compact profile stays; every other user gets Menu'):
+        assert tool.ui.mcp_profile_combo.currentData() == 'menu'
+        for saved, shown in (({'profile': 'compact'}, 'compact'), ({'profile': 'full'}, 'menu'),
+                             ({'profile': 'full', 'profile_choice': True}, 'full')):
+            descriptor.write_text(json.dumps(dict(saved, port=9877)), encoding='utf-8')
+            assert ToolAutomation(editor.app).ui.mcp_profile_combo.currentData() == shown
 
 
 def _streamable_wait(predicate, rounds=300):
@@ -2653,22 +3093,25 @@ def _streamable_open_get(server, session=None, path='/mcp'):
     return socket, bytes(socket.readAll())
 
 
-def test_streamable_http_raw_protocol(subtests):
+def test_streamable_http_raw_protocol(subtests, monkeypatch, tmp_path):
     import json
 
     from PyQt6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
 
+    from appMCP.Bridge import DISCONNECTED
     from appMCP.Server import Server
 
     editor, runner = panel_editor()
     editor.gerber_obj.kind = 'gerber'
-    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj])
+    editor.app.collection = SimpleNamespace(get_list=lambda: [editor.gerber_obj],
+                                            get_active=lambda: editor.gerber_obj)
     editor.app.call_source = 'app'
     runner.permissions['inspect'] = False
 
     blocker = QTcpServer()
     assert blocker.listen(QHostAddress.SpecialAddress.LocalHost, 0)
     busy_port = blocker.serverPort()
+    editor.app.projects = None
     other = Server(editor.app)
     with subtests.test('a busy chosen port fails to bind instead of falling back'):
         with pytest.raises(RuntimeError):
@@ -2684,6 +3127,8 @@ def test_streamable_http_raw_protocol(subtests):
         assert other.streamable_url == 'http://127.0.0.1:%d/mcp' % busy_port
         other.stop()
 
+    call_log = tmp_path / 'calls.jsonl'
+    monkeypatch.setenv('FLATCAM_MCP_LOG', str(call_log))
     server = Server(editor.app)
     server.start()
     stream_socket = None
@@ -2785,6 +3230,21 @@ def test_streamable_http_raw_protocol(subtests):
             assert revoked['isError'] and revoked['structuredContent']['code'] == 'permission_denied'
             runner.permissions['inspect'] = True
 
+        with subtests.test('the call log has one line for each call, without arguments or token'):
+            text = call_log.read_text(encoding='utf-8')
+            rows = [json.loads(line) for line in text.splitlines()]
+            assert [row['tool'] for row in rows] == [
+                'flatcam_list_objects', 'flatcam_list_objects', 'automation_search', 'automation_describe',
+                'automation_execute', 'flatcam_list_objects']
+            assert (rows[0]['ok'], rows[0]['code']) == (False, 'permission_denied')
+            assert rows[1]['ok'] and rows[1]['out_chars'] > 0 and rows[1]['images'] == 0
+            assert 'object_bounds' not in text and server.token not in text
+            assert rows[0]['action'] is None and all(row['in_chars'] >= 2 for row in rows)
+            call_log.unlink()
+            call_log.mkdir()  # the log cannot be written now; the call still answers
+            assert not json.loads(rpc('tools/call', call, session=session)[2])['result']['isError']
+            call_log.rmdir()
+
         # Change editors while there is no notification stream. The next GET
         # must still announce the difference from the last tools/list.
         rpc('tools/list', session=session)
@@ -2842,11 +3302,22 @@ def test_streamable_http_raw_protocol(subtests):
             assert _streamable_wait(lambda: runner.running)
             server.http_idle_timeout = 0.2
             QTest.qWait(800)
-            server.http_idle_timeout = 60.0
+            server.http_idle_timeout = 600.0
             assert server.connected and runner.running
+            stopped_jobs = []
+            editor.app.grbl_sender_tool = SimpleNamespace(
+                action_allowed=lambda rule: None, on_stream_stop=lambda: stopped_jobs.append(True))
+            runner.permissions['machine'] = True
+            stop = dict(name='flatcam_machine_stop', arguments={})
+            reply = json.loads(rpc('tools/call', stop, session=session, request_id=8)[2])
+            assert not reply['result']['isError'] and stopped_jobs and runner.running
+            runner.permissions['machine'] = False
             pending_socket.abort()
             assert _streamable_wait(lambda: not runner.running)
             assert not server.connected
+            dropped = json.loads(call_log.read_text(encoding='utf-8').splitlines()[-1])
+            assert (dropped['tool'], dropped['ok'], dropped['code'], dropped['action']) == (
+                'automation_execute_batch', False, 'cancelled', None) and dropped['in_chars'] > 2
             token = server.token
             server.disconnect_client()
             assert not server.connected and server.listener.isListening() and server.token == token
@@ -2866,38 +3337,50 @@ def test_streamable_http_raw_protocol(subtests):
             assert not server.connected and server.listener.isListening()
             assert _streamable_wait(lambda: legacy_socket.state() != QTcpSocket.SocketState.ConnectedState)
             legacy_socket.deleteLater()
-            status, headers, _ = rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
-                                                        clientInfo=dict(name='raw', version='1')))
+            raw = dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='raw', version='1'))
+            other = dict(raw, clientInfo=dict(name='other', version='1'))
+            assert rpc('initialize', raw)[0] == 200
+            server.disconnect_client('permission')  # not a refusal of the user
+            assert rpc('initialize', raw)[0] == 200
+            server.disconnect_client()
+            # a client without a bridge is refused by its name; another name can still connect
+            status, _, body = rpc('initialize', raw)
+            assert (status, body.decode()) == (403, DISCONNECTED) and not server.connected
+            status, headers, _ = rpc('initialize', other)
+            assert status == 200 and server.connected
+            assert _streamable_request(server, method='DELETE', session=headers.get('mcp-session-id'))[0] == 200
+            server.stop()
+            server.start()  # Start MCP forgets the refused clients
+            status, headers, _ = rpc('initialize', raw)
             session = headers.get('mcp-session-id', '')
             assert status == 200 and session and server.connected
             assert rpc('notifications/initialized', session=session, request_id=None)[0] == 202
 
-        with subtests.test('idle expiry spares active editor work without a GET stream, then expires it at end'):
+        with subtests.test('no takeover during active editor work without a GET stream; idle expiry after its end'):
             editor.app.call_source = 'grb_editor'
             begun = json.loads(rpc('tools/call', dict(name='automation_begin', arguments=dict(target='top')),
                                    session=session)[2])['result']
             work = dict(session=begun['structuredContent']['session'], target='top',
                         expected_revision=0, units='mm')
-            server.http_idle_timeout = 0.3
+            other = dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='other', version='1'))
+            server.takeover_timeout = 0.3
             QTest.qWait(800)
-            server.http_idle_timeout = 60.0
-            assert server.connected
+            assert rpc('initialize', other)[0] == 409 and server.connected
             stream_socket, _ = _streamable_open_get(server, session)
             stream_socket.close()
             assert _streamable_wait(lambda: server.http_stream is None)
             stream_socket.deleteLater()
             stream_socket = None
-            server.http_idle_timeout = 0.3
             QTest.qWait(800)
-            server.http_idle_timeout = 60.0
-            assert server.connected
+            assert rpc('initialize', other)[0] == 409 and server.connected
+            server.takeover_timeout = 60.0
             rolled = json.loads(rpc('tools/call', dict(name='automation_rollback', arguments=work),
                                     session=session)[2])['result']
             assert not rolled['isError']
             editor.app.call_source = 'app'
             server.http_idle_timeout = 0.3
             expired = _streamable_wait(lambda: not server.connected)
-            server.http_idle_timeout = 60.0
+            server.http_idle_timeout = 600.0
             assert expired and server.listener.isListening()
             status, headers, _ = rpc('initialize', dict(protocolVersion='2025-06-18', capabilities={},
                                                         clientInfo=dict(name='raw', version='1')))
@@ -2934,7 +3417,27 @@ def test_streamable_http_raw_protocol(subtests):
         server.stop()
 
 
-def test_automation_copy_setup_text(subtests, tmp_path, monkeypatch):
+def _stub_client_setup(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    stub = ModuleType('appPlugins.ToolAutomation.ClientSetup')
+    stub.CLIENTS = [('any', 'Any client'), ('http', 'Direct HTTP')]
+    stub.client_setup = lambda client, url='', token='': 'setup %s %s %s' % (client, url, token)
+    stub.config_place = lambda client: 'place of %s' % client
+    monkeypatch.setitem(sys.modules, stub.__name__, stub)
+
+
+def _connect_dialog(tool, monkeypatch):
+    from PyQt6 import QtWidgets
+
+    dialogs = []
+    monkeypatch.setattr(QtWidgets.QDialog, 'exec', lambda dialog: dialogs.append(dialog))
+    tool.ui.connect_ai_button.click()
+    return dialogs[-1]
+
+
+def test_automation_connect_dialog(subtests, tmp_path, monkeypatch):
     from PyQt6 import QtWidgets
 
     from appPlugins.ToolAutomation.Tool import ToolAutomation
@@ -2942,42 +3445,42 @@ def test_automation_copy_setup_text(subtests, tmp_path, monkeypatch):
     monkeypatch.setenv('FLATCAM_DATA_PATH', str(tmp_path / 'data'))
     clipboard = _FakeClipboard()
     monkeypatch.setattr(QtWidgets.QApplication, 'clipboard', staticmethod(lambda: clipboard))
+    _stub_client_setup(monkeypatch)
 
     editor, runner = panel_editor()
     tool = ToolAutomation(editor.app)
     fake = _FakeMCP()
     tool.mcp = fake
-    session = runner.begin('top')
     tool.run(toggle=False)
+
+    dialog = _connect_dialog(tool, monkeypatch)
+    with subtests.test('a client without a token needs no running server'):
+        assert dialog.text.isReadOnly() and dialog.text.toPlainText().startswith('setup any')
+        assert dialog.place_label.text() == 'place of any'
+        assert dialog.note_label.text() == 'You do this once. The text has no secret.'
+        assert dialog.token_button.isHidden() and not dialog.copy_button.isHidden()
+        dialog.copy_button.click()
+        assert clipboard.text() == dialog.text.toPlainText()
+
+    dialog.client_combo.setCurrentIndex(dialog.client_combo.findData('http'))
+    with subtests.test('Direct HTTP without the server says to start it and copies nothing'):
+        assert 'Start MCP' in dialog.text.toPlainText()
+        assert not dialog.token_button.isEnabled() and dialog.copy_button.isHidden()
+
     tool.ui.mcp_button.click()
+    dialog = _connect_dialog(tool, monkeypatch)
+    dialog.client_combo.setCurrentIndex(dialog.client_combo.findData('http'))
+    with subtests.test('Direct HTTP warns and copies the token with its own button'):
+        assert dialog.note_label.text() == (
+            'This text contains the token of the current server start. Do not share it. It stops working when you '
+            'press Stop, and you must copy it again after each start.')
+        assert dialog.token_button.text() == 'Copy with token' and dialog.copy_button.isHidden()
+        dialog.token_button.click()
+        assert fake.streamable_url in clipboard.text() and 'secret-token' in clipboard.text()
 
-    # Only app.defaults is the source; a project option with the same key is ignored.
-    defaults = {}
-    editor.app.defaults = defaults
-    editor.app.options = {'global_automation_ai_instructions': 'PROJECT-CONTROLLED'}
-    tool.ui.copy_ai_button.click()
-    with subtests.test('the prompt uses the Streamable HTTP endpoint and bearer token'):
-        copied = clipboard.text()
-        assert fake.streamable_url in copied and 'Authorization: Bearer secret-token' in copied
-        assert 'tools/list' in copied and 'project objects' in copied
-        assert 'Working instructions for subsequent tasks' not in copied
-        assert 'PROJECT-CONTROLLED' not in copied
-
-    instructions = 'Ask {before} drilling.\nKeep %s verbatim.'
-    defaults['global_automation_ai_instructions'] = instructions
-    tool.ui.copy_ai_button.click()
-    with subtests.test('configured instructions are appended verbatim at the end'):
-        assert clipboard.text().endswith(instructions)
-        assert clipboard.text().index('Working instructions for subsequent tasks') < \
-            clipboard.text().index(instructions[:10])
-
-    fake.streamable_url = ''
-    fake.url = 'http://127.0.0.1:8765/sse'
-    clipboard.setText('sentinel')
-    tool.ui.copy_ai_button.click()
-    with subtests.test('without a Streamable HTTP endpoint nothing is copied (no legacy fallback)'):
-        assert clipboard.text() == 'sentinel'
-    runner.rollback(session)
+    fake.stop()
+    with subtests.test('the server stopped signal clears the identical copied setup'):
+        assert clipboard.text() == ''
 
 
 def test_automation_instructions_field_shows_nontext_as_blank():
@@ -2990,3 +3493,99 @@ def test_automation_instructions_field_shows_nontext_as_blank():
     assert field.get_value() == ''
     field.set_value('keep\nme')
     assert field.get_value() == 'keep\nme'
+
+
+def test_client_setup_texts(subtests, monkeypatch, tmp_path):
+    import json
+    import sys
+    import tomllib
+
+    from appPlugins.ToolAutomation import ClientSetup
+
+    exe = 'C:\\Program Files\\Fl\u00e4t\\FlatCAM-cli.exe'
+    args = ['C:\\my files\\\u00fc\\flatcam.py', '--mcp']
+    data = 'D:\\data \u00f6\\cfg'
+    monkeypatch.setattr(ClientSetup, 'bridge_command', lambda: [exe] + args)
+    monkeypatch.setenv('FLATCAM_DATA_PATH', data)
+    monkeypatch.setattr(ClientSetup, 'data_path_from_env', lambda: data)
+
+    def text_of(client):
+        return ClientSetup.client_setup(client, url='http://127.0.0.1:8765/mcp', token='secret-token')
+
+    def server(client):
+        text = text_of(client)
+        return json.loads(text[text.index('\n{') + 1:] if client == 'any' else text)
+
+    with subtests.test('each client has a place and only http has the token'):
+        assert [key for key, _label in ClientSetup.CLIENTS] == [
+            'any', 'opencode', 'codex', 'claude', 'windsurf', 'antigravity', 'http']
+        for key, _label in ClientSetup.CLIENTS:
+            assert ClientSetup.config_place(key) and '\n' not in ClientSetup.config_place(key)
+            assert ('secret-token' in text_of(key)) == (key == 'http'), key
+            # a file that can have other servers must not be replaced by the text
+            keeps = 'add only the "flatcam" part' in ClientSetup.config_place(key)
+            assert keeps == (key not in ('codex', 'claude')), key
+        assert dict(ClientSetup.CLIENTS)['opencode'] == 'OpenCode (version 2)'
+
+    for client in ('any', 'windsurf', 'antigravity'):
+        with subtests.test(client):
+            entry = server(client)['mcpServers']['flatcam']
+            assert (entry['command'], entry['args']) == (exe, args)
+            assert entry['env'] == {'FLATCAM_DATA_PATH': data}
+
+    with subtests.test('opencode'):
+        entry = server('opencode')['mcp']['servers']['flatcam']
+        assert entry['command'] == [exe] + args and entry['codemode'] is False and entry['type'] == 'local'
+        assert entry['environment'] == {'FLATCAM_DATA_PATH': data}
+
+    with subtests.test('codex'):
+        entry = tomllib.loads(text_of('codex'))['mcp_servers']['flatcam']
+        assert (entry['command'], entry['args'], entry['tool_timeout_sec']) == (exe, args, 600)
+        assert entry['env'] == {'FLATCAM_DATA_PATH': data}
+
+    with subtests.test('http'):
+        entry = server('http')['mcpServers']['flatcam']
+        assert entry['url'] == 'http://127.0.0.1:8765/mcp'
+        assert entry['headers'] == {'Authorization': 'Bearer secret-token'}
+
+    with subtests.test('claude: one command line for every shell'):
+        # "--" is quoted because PowerShell removes a bare one in front of a script
+        assert text_of('claude') == (
+            f'claude mcp add --scope user --env "FLATCAM_DATA_PATH={data}" --transport stdio flatcam "--" '
+            f'"{exe}" "{args[0]}" "--mcp"')
+
+    for unsafe in ('C:\\a$b\\f.exe', '\\\\nas\\share\\f.exe', 'C:\\100%\\f.exe'):
+        with subtests.test('claude: JSON when no shell-safe line exists', path=unsafe):
+            monkeypatch.setattr(ClientSetup, 'bridge_command', lambda: [unsafe, '--mcp'])
+            assert server('claude')['mcpServers']['flatcam']['command'] == unsafe
+            assert '.claude.json' in ClientSetup.config_place('claude')
+            assert 'add only the "flatcam" part' in ClientSetup.config_place('claude')
+
+    with subtests.test('no variable set'):
+        monkeypatch.setattr(ClientSetup, 'data_path_from_env', lambda: None)
+        for key, _label in ClientSetup.CLIENTS:
+            assert 'FLATCAM_DATA_PATH' not in text_of(key), key
+
+    monkeypatch.undo()
+    python = str(tmp_path / 'python')
+    image = tmp_path / 'Fl\u00e4t CAM.AppImage'
+    image.write_bytes(b'')
+    build = str(tmp_path / 'my build' / 'FlatCAM.exe')
+    cases = [
+        ('windows build', True, 'win32', build, '', [str(tmp_path / 'my build' / 'FlatCAM-cli.exe'), '--mcp']),
+        ('AppImage', True, 'linux', python, str(image), [str(image), '--mcp']),
+        ('other build', True, 'darwin', python, str(image), [python, '--mcp']),
+        ('source', False, 'linux', python, str(image), None),
+    ]
+    for name, frozen, platform, executable, appimage, expected in cases:
+        with subtests.test('bridge command', case=name), monkeypatch.context() as patch:
+            patch.setattr(sys, 'frozen', frozen, raising=False)
+            patch.setattr(sys, 'platform', platform)
+            patch.setattr(sys, 'executable', executable)
+            patch.setenv('APPIMAGE', appimage)
+            command = ClientSetup.bridge_command()
+            if expected is None:
+                assert command[0] == python and command[2] == '--mcp'
+                assert command[1].endswith('flatcam.py') and ClientSetup.os.path.isfile(command[1])
+            else:
+                assert command == expected

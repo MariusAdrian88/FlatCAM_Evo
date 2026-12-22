@@ -11,6 +11,7 @@ from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
 from appAutomation.Automation import _unit_factor
+from appCommon.JobCause import JobCause
 from appHandlers.appHistory import history_of
 from appObjects.ExcellonObject import ExcellonObject
 from appObjects.GeometryObject import GeometryObject
@@ -60,7 +61,7 @@ _tool('flatcam_set_object_properties', 'modify',
                                          visible=dict(type='boolean')),
           minProperties=1, additionalProperties=False))
 _tool('flatcam_delete_objects', 'delete_object',
-      'Delete exact targets through the existing Automation confirmation dialog and project undo.')
+      'Delete exact targets. One project undo restores them.')
 _tool('flatcam_merge_objects', 'create',
       'Native merge of objects of the same kind and units into a new object; originals remain.',
       required=('outname',), outname=TEXT)
@@ -127,9 +128,10 @@ def _new(app, kind, name, initialize):
         if obj.solid_geometry and obj.regenerate_source() is False:
             return 'fail'
 
-    obj = app.app_obj.new_object(kind, name, checked, plot=False, autoselected=False)
-    if obj is None or isinstance(obj, str):
-        raise ValueError('Object creation failed: ' + name)
+    with JobCause(app):
+        obj = app.app_obj.new_object(kind, name, checked, plot=False, autoselected=False)
+        if obj is None or isinstance(obj, str):
+            raise ValueError(JobCause.explain('Object creation failed: ' + name))
     if obj.obj_options.get('plot') and not app.headless:
         obj.plot()
     return obj
@@ -351,6 +353,8 @@ def _outputs(client, name, args, objects):
 
 def dispatch(client, name, args):
     """Return JSON-safe results; all validation precedes project mutations."""
+    from appMCP.Gerber import UserEditing
+
     try:
         if name not in TOOLS or not isinstance(args, dict):
             raise ValueError('Unknown tool or invalid arguments.')
@@ -359,8 +363,9 @@ def dispatch(client, name, args):
             raise ValueError('Unexpected or missing arguments.')
         client.require('inspect')
         client.require(PERMISSIONS[name])
-        if client.app.call_source != 'app' or client.runner.session or getattr(client.app, '_script_event_pump', False):
-            raise ValueError('Expected an idle project.')
+        client.require_idle(name)
+        if getattr(client.app, '_script_event_pump', False):
+            raise ValueError('A script runs. Try again when it ends.')
         if name == 'flatcam_create_spatial_object':
             return _create(client, args)
         objects = client.targets(args)
@@ -369,6 +374,7 @@ def dispatch(client, name, args):
         if name == 'flatcam_delete_objects':
             report = dict(status='ok', completed=[])
             names = [obj.obj_options['name'] for obj in objects]
+            tool = client.app.automation_tool
             with history_of(client.app).group('Delete objects'):
                 for target, obj in zip(names, objects):
                     client.require('delete_object')
@@ -376,9 +382,10 @@ def dispatch(client, name, args):
                         report.update(status='error', code='target_changed',
                                       message='Target changed before deletion.', failed=target)
                         break
-                    if not client.app.automation_tool.delete_object(target):
+                    # no question: one undo restores all of them
+                    if not tool.delete_object(target, confirm=lambda _text: True):
                         report.update(status='error', code='delete_refused',
-                                      message='Deletion cancelled or refused.', failed=target)
+                                      message='Deletion refused.', failed=target)
                         break
                     report['completed'].append(target)
             return report
@@ -389,5 +396,7 @@ def dispatch(client, name, args):
         return _outputs(client, name, args, objects)
     except PermissionError as exc:
         return dict(status='error', code='permission_denied', message=str(exc))
+    except UserEditing as exc:
+        return dict(status='error', code=exc.code, message=str(exc))
     except Exception as exc:
         return dict(status='error', code='invalid_request', message=str(exc))

@@ -3,19 +3,93 @@ and Streamable HTTP at /mcp. Qt owns sockets and dispatch."""
 import base64
 from concurrent.futures import Future
 import json
+import logging
+import os
+import re
 import secrets
+import tempfile
 import time
+import weakref
 
 from PyQt6 import QtCore, QtNetwork
 
-from appMCP.Gerber import Client
+from appCommon import DataPath
+from appMCP import Approvals, Menu, MenuRouter, Records
+from appMCP.Bridge import DISCONNECTED, _process
+from appMCP.Gerber import ArgumentError, Client, NoSession, UserEditing
 
 PROTOCOL_VERSIONS = ('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
 HTTP_PROTOCOL_VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
 
+log = logging.getLogger('base')
+_servers = weakref.WeakSet()
+INSTANCE = secrets.token_hex(16)  # the id of this FlatCAM process in its session file
+_SESSION_NAME = re.compile(r'session-(\d+)(?:\.json|-.*\.tmp)\Z')
 
-def tool_result(result):
+
+def _process_runs(pid):
+    return 0 < pid < 2 ** 31 and _process(pid) is not None
+
+
+def _on_local_drive(folder):
+    if os.name != 'nt':
+        return True
+    import ctypes
+    for resolve in (os.path.abspath, os.path.realpath):  # the second one follows a redirected folder
+        drive = os.path.splitdrive(resolve(folder))[0]
+        # removable, fixed or RAM drive
+        if not drive.endswith(':') or ctypes.windll.kernel32.GetDriveTypeW(drive + '\\') not in (2, 3, 6):
+            return False
+    return True
+
+
+def _remove_file(path):
+    for _attempt in range(5):
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.01)  # on Windows a reader keeps the file for a moment
+    log.warning('An MCP session file was not deleted: %s', path)
+
+
+def stop_servers():
+    """Stop each MCP server of this process. True when one was running."""
+    running = False
+    for server in list(_servers):
+        try:
+            running = server.listener.isListening() or running
+            server.stop()
+        except Exception:
+            log.exception('The MCP server did not stop.')
+    return running
+
+
+def _close_in_fork_child():
+    # A forked child (a pool process on Linux) has a copy of each socket, so the port stays open after close()
+    for server in list(_servers):
+        try:
+            sockets = [server.listener, *server.sockets]
+        except RuntimeError:
+            continue
+        for socket in sockets:
+            try:
+                os.close(int(socket.socketDescriptor()))
+            except (OSError, RuntimeError):
+                pass
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_close_in_fork_child)
+
+
+def tool_result(result, units=None):
+    """The MCP form of a result. With 'units' it is a result of a menu tool: short and as text only."""
     images = []
+    if units is not None:
+        result = MenuRouter.shorten(result, units)
 
     def encode(value):
         if isinstance(value, bytes):
@@ -24,14 +98,17 @@ def tool_result(result):
         raise ValueError('Unsupported result type.')
 
     text = json.dumps(result, default=encode, allow_nan=False, separators=(',', ':'))
-    return dict(content=[dict(type='text', text=text), *images], structuredContent=json.loads(text),
-                isError=result.get('status') == 'error')
+    answer = dict(content=[dict(type='text', text=text), *images], isError=result.get('status') == 'error')
+    if units is None:
+        answer['structuredContent'] = json.loads(text)
+    return answer
 
 
 class Server(QtCore.QObject):
     identity = QtCore.pyqtSignal(str)
     error = QtCore.pyqtSignal(str)
     stopped = QtCore.pyqtSignal()
+    _stop_requested = QtCore.pyqtSignal()
 
     def __init__(self, app):
         super().__init__()
@@ -44,6 +121,7 @@ class Server(QtCore.QObject):
         self.token = ''
         self.url = self.streamable_url = ''
         self.path = None
+        self.session_file = None  # None while running: the file was not written
         self.initialized = self.ready = False
         self.last_tools = None
         self.transport = None
@@ -52,8 +130,18 @@ class Server(QtCore.QObject):
         self.http_stream = None
         self._http_posts = {}
         self._http_session_reply = False
-        self.http_idle_timeout = 60.0
+        # seconds without a call: then another client can take the place, or the server releases it
+        self.takeover_timeout = 60.0
+        self.http_idle_timeout = 600.0
         self._http_last_active = 0.0
+        # the client that has the place: its bridge id (None without a bridge) and its name
+        self.bridge_id = None
+        self.client_name = ''
+        self.refused = set()  # the bridge ids that the user disconnected
+        self.refused_names = set()  # the same for the clients without a bridge: their names
+        # Optional record of the tool calls: sizes and results, never arguments or the token.
+        self.call_log = os.environ.get('FLATCAM_MCP_LOG')
+        self._call = None
         self._http_idle_timer = QtCore.QTimer(self, interval=250)
         self._http_idle_timer.timeout.connect(self._check_http_idle)
         self._http_idle_timer.start()
@@ -63,6 +151,8 @@ class Server(QtCore.QObject):
         self.tools_timer = QtCore.QTimer(self, interval=200)
         self.tools_timer.timeout.connect(self.check_tools)
         QtCore.QCoreApplication.instance().aboutToQuit.connect(self.stop)
+        self._stop_requested.connect(self.stop, QtCore.Qt.ConnectionType.QueuedConnection)
+        _servers.add(self)
 
     def start(self, port=0):
         if port is None:
@@ -77,31 +167,93 @@ class Server(QtCore.QObject):
         if not self.listener.listen(QtNetwork.QHostAddress.SpecialAddress.LocalHost, port):
             raise RuntimeError(self.listener.errorString())
         self.port = self.listener.serverPort()
+        self.refused.clear()
+        self.refused_names.clear()
         self.token = secrets.token_urlsafe(32)
         self.url = 'http://127.0.0.1:%d/sse' % self.port
         self.streamable_url = 'http://127.0.0.1:%d/mcp' % self.port
+        self._write_session_file()
+
+    def _write_session_file(self):
+        """Tell the bridge of this user how to connect. Without the file only Direct HTTP works."""
+        temporary = None
+        try:
+            folder = DataPath.mcp_session_dir()
+            if not _on_local_drive(folder):
+                log.warning('No MCP session file: its folder is not on a local drive.')
+                return
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            if os.name != 'nt':
+                os.chmod(folder, 0o700)
+            for name in os.listdir(folder):
+                found = _SESSION_NAME.match(name)
+                if found and (int(found[1]) == os.getpid() or not _process_runs(int(found[1]))):
+                    _remove_file(os.path.join(folder, name))
+            # mkstemp makes the file with mode 0600
+            handle, temporary = tempfile.mkstemp(prefix='session-%d-' % os.getpid(), suffix='.tmp', dir=folder)
+            with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+                json.dump(dict(port=self.port, token=self.token, pid=os.getpid(), started=time.time(),
+                               instance=INSTANCE), stream)
+            path = os.path.join(folder, 'session-%d.json' % os.getpid())
+            os.replace(temporary, path)
+            self.session_file = path
+        except Exception:
+            log.warning('The MCP session file was not written.', exc_info=True)
+            if temporary:
+                _remove_file(temporary)
+
+    def _remove_session_file(self):
+        path, self.session_file = self.session_file, None
+        if path:
+            _remove_file(path)
 
     @property
     def connected(self):
         return self.client is not None
 
     def stop(self):
+        """Close the port and release the client. It never raises; a failed part does not skip the others."""
+        self._remove_session_file()  # first: it does not wait for the thread of the sockets
+        if QtCore.QThread.currentThread() != self.thread():
+            # the sockets belong to their thread: refuse each request now and close there, without a wait
+            self.token = ''
+            self._stop_requested.emit()
+            return
+
+        def attempt(part):
+            try:
+                part()
+            except Exception:
+                log.exception('A part of the MCP server did not stop.')
+
         listening = self.listener.isListening()
-        self.listener.close()
+        attempt(self.listener.close)
         self.token = ''
         self.stream, self.path = None, None
-        self._terminate_http()
+        attempt(self._terminate_http)
+        attempt(lambda: Approvals.forget(self.client))
         for socket in list(self.sockets):
-            socket.abort()
+            attempt(socket.abort)
         if self.client is not None:
-            self._detach_client()
+            attempt(self._detach_client)
         if listening:
             self.stopped.emit()
 
-    def disconnect_client(self):
+    def disconnect_client(self, reason='user'):
+        """
+        Take the place from the client. 'user': the user does not want this client, so its bridge (without a bridge:
+        its name) is refused until the next start and its folder grants go. 'permission': the same bridge can connect
+        again with its record.
+        """
         # Immediate revocation without stopping the listener: dropping the
         # client closes it through the same path as a lost connection, so a
         # pending request dies and its external session is stopped/released.
+        if reason == 'user' and self.client is not None:
+            if self.bridge_id is not None:
+                self.refused.add(self.bridge_id)
+            elif self.client_name:
+                self.refused_names.add(self.client_name)
+            self.client.record.forget_grants()
         stream, self.stream = self.stream, None
         self.path = None
         if stream is not None:
@@ -113,8 +265,10 @@ class Server(QtCore.QObject):
     def _detach_client(self):
         self.timer.stop()
         self.tools_timer.stop()
+        self._log_dropped()
         self.pending = None
         client, self.client = self.client, None
+        self.bridge_id, self.client_name = None, ''
         self.initialized = self.ready = False
         self.last_tools = None
         self.transport = None
@@ -122,7 +276,8 @@ class Server(QtCore.QObject):
         if client is not None:
             try:
                 client.close()
-            except (ValueError, RuntimeError) as exc:
+            except Exception as exc:
+                log.exception('The MCP client did not close.')
                 self.error.emit(str(exc))
             self.identity.emit('')
 
@@ -142,19 +297,40 @@ class Server(QtCore.QObject):
     def _touch_http(self):
         self._http_last_active = time.monotonic()
 
+    def _idle_time(self):
+        """Seconds without a call of a HTTP client that can be gone; 0 while it is connected or at work."""
+        if self.http_session_id is None or self.http_stream is not None:
+            return 0.0
+        if self.pending or self._http_posts or (self.client is not None and self.client.busy()):
+            self._touch_http()
+            return 0.0
+        return time.monotonic() - self._http_last_active
+
+    def _release(self):
+        """Take the place from a client that made no call for a long time."""
+        if self.client is not None:
+            try:
+                self.client.roll_back()
+            except Exception as exc:
+                log.exception('The edit session of the MCP client was not rolled back.')
+                self.error.emit(str(exc))
+        self._terminate_http()
+
     def _check_http_idle(self):
         # A session whose client vanished without DELETE (no GET stream and
         # no request in flight) must not hold the sole-client slot forever.
-        # An open GET stream, a pending request, or active editor work
-        # (Client.session) protects the session for as long as it lasts,
-        # however long a legitimate job runs without an optional GET stream.
-        if self.http_session_id is None or self.http_stream is not None or \
-                self.pending or self._http_posts:
-            return
-        if self.client is not None and getattr(self.client, 'session', None):
-            return
-        if time.monotonic() - self._http_last_active >= self.http_idle_timeout:
-            self._terminate_http()
+        # An open GET stream or work of the client protects the session for as
+        # long as it lasts; an open edit session only until this timeout.
+        if self._idle_time() >= self.http_idle_timeout:
+            self._release()
+
+    def _taken(self):
+        return self.transport is not None or self.stream is not None or \
+            self.http_session_id is not None or self.client is not None
+
+    def _refuse_taken(self, socket):
+        self._respond(socket, b'409 Conflict', self.client_name.encode('utf-8', 'replace'),
+                      b'text/plain; charset=utf-8')
 
     def _cancel_pending(self):
         # The response channel for the pending request is gone (or the
@@ -164,6 +340,7 @@ class Server(QtCore.QObject):
         # invalidated immediately instead of lingering half-connected.
         if not self.pending:
             return
+        self._log_dropped()
         self.pending = None
         self.timer.stop()
         if self.transport == 'http':
@@ -262,11 +439,11 @@ class Server(QtCore.QObject):
             socket.readAll()
             if method == 'GET' and path == '/sse' and not body:
                 if self.stream or self.http_session_id is not None:
-                    return self.reply(socket, b'409 Conflict')
+                    return self._refuse_taken(socket)
                 self.stream = socket
                 self.transport = 'sse'
                 self.path = '/messages?session_id=' + secrets.token_hex(24)
-                self.client = Client(self.app)
+                self.client = Client(self.app, Records.record())
                 self.initialized = self.ready = False
                 socket.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
                              b'Connection: close\r\n\r\nevent: endpoint\ndata: ' + self.path.encode() + b'\n\n')
@@ -298,6 +475,9 @@ class Server(QtCore.QObject):
 
     def _http_receive(self, socket, method, headers, body):
         session = headers.get('mcp-session-id')
+        bridge = headers.get('x-flatcam-bridge', '')[:100] or None
+        if bridge in self.refused:
+            return self._respond(socket, b'403 Forbidden', DISCONNECTED.encode(), b'text/plain; charset=utf-8')
         if method == 'GET':
             if body:
                 return self.reply(socket, b'400 Bad Request')
@@ -330,16 +510,21 @@ class Server(QtCore.QObject):
         except (ValueError, RecursionError):
             return self.reply(socket, b'400 Bad Request')
         if request['method'] == 'initialize' and 'id' in request and session is None:
-            if self.transport is not None or self.stream is not None or \
-                    self.http_session_id is not None or self.client is not None:
-                return self.reply(socket, b'409 Conflict')
             info = request.get('params', {}).get('clientInfo')
             if not isinstance(info, dict) or not isinstance(info.get('name'), str) or not info['name'].strip():
                 body = json.dumps(dict(jsonrpc='2.0', id=request['id'],
                                        error=dict(code=-32602, message='Expected client identity.'))).encode()
                 return self._respond(socket, b'200 OK', body, b'application/json')
+            if bridge is None and info['name'][:100] in self.refused_names:
+                return self._respond(socket, b'403 Forbidden', DISCONNECTED.encode(), b'text/plain; charset=utf-8')
+            if self._taken():
+                if self._idle_time() < self.takeover_timeout or self.client.editing():
+                    return self._refuse_taken(socket)
+                self._release()
             self.http_session_id = secrets.token_hex(24)
-            self.client = Client(self.app)
+            self.bridge_id = bridge
+            self.client = Client(self.app, Records.record(bridge))
+            self.client.bridge = bridge is not None
             self.initialized = self.ready = False
             self.last_tools = self.pending = None
             self.transport = 'http'
@@ -350,6 +535,7 @@ class Server(QtCore.QObject):
             return self.reply(socket, b'404 Not Found')
         else:
             self._touch_http()
+        self.client.foreign = headers.get('x-flatcam-instance', INSTANCE) != INSTANCE
         if 'id' not in request:
             self.reply(socket, b'202 Accepted')
             self.dispatch(request)
@@ -368,6 +554,9 @@ class Server(QtCore.QObject):
                 if self._http_session_reply and self.http_session_id is not None:
                     headers.append(('Mcp-Session-Id', self.http_session_id))
                 self._http_session_reply = False
+                if self.client is not None and self.client.accepted_now:
+                    self.client.accepted_now = False
+                    headers.append(('X-FlatCAM-Accepted', '1'))
                 body = json.dumps(dict(jsonrpc='2.0', id=key, **response), allow_nan=False).encode()
                 self._respond(socket, b'200 OK', body, b'application/json', headers)
                 self._touch_http()
@@ -419,10 +608,13 @@ class Server(QtCore.QObject):
             else:
                 self.protocol_version = requested if requested in PROTOCOL_VERSIONS else '2024-11-05'
             self.initialized = True
-            self.identity.emit(info['name'][:100])
-            return self.send(key, result=dict(protocolVersion=self.protocol_version,
-                                              capabilities={'tools': {'listChanged': True}},
-                                              serverInfo=dict(name='FlatCAM', version='1')))
+            self.client_name = info['name'][:100]
+            self.identity.emit(self.client_name)
+            result = dict(protocolVersion=self.protocol_version, capabilities={'tools': {'listChanged': True}},
+                          serverInfo=dict(name='FlatCAM', version='1'))
+            if self.client.profile == 'menu':
+                result['instructions'] = Menu.INSTRUCTIONS
+            return self.send(key, result=result)
         if method == 'ping':
             return self.send(key, result={})
         if not self.ready:
@@ -433,9 +625,12 @@ class Server(QtCore.QObject):
         if method != 'tools/call':
             return self.send(key, error=dict(code=-32601, message='Unsupported method.'))
         if self.pending:
+            if self.client.urgent(params.get('name'), params.get('arguments', {})):
+                return self._urgent(key, params)
             return self.send(key, error=dict(code=-32600, message='Another tool is running.'))
         client = self.client
         self.pending = (key, None)
+        self._call = params
         try:
             result = client.call(params.get('name'), params.get('arguments', {}))
             if client is not self.client:
@@ -447,6 +642,43 @@ class Server(QtCore.QObject):
                 self.finish(result)
         except Exception as exc:
             self.fail(exc)
+
+    def _urgent(self, key, params):
+        """Run a stop or a hold of the machine beside the pending call, which stays as it is."""
+        try:
+            result = self.client.call(params.get('name'), params.get('arguments', {}))
+        except Exception as exc:
+            result = self._refusal(exc)
+        response = self._tool_result(result, params)
+        if self.call_log:
+            self._log_call(result, response, params)
+        self.send(key, result=response)
+
+    def _tool_result(self, result, call):
+        menu = call.get('name') in Menu.GROUPS
+        return tool_result(result, self.client.app.app_units if menu else None)
+
+    def _log_dropped(self):
+        """Write the line of a pending call that gets no answer."""
+        if self.pending and self.call_log:
+            result = dict(status='error', code='cancelled', message='Call cancelled.')
+            self._log_call(result, self._tool_result(result, self._call))
+
+    def _log_call(self, result, response, call=None):
+        try:
+            call = self._call if call is None else call
+            arguments = call.get('arguments', {})
+            action = arguments.get('action') if isinstance(arguments, dict) else None
+            line = dict(time=time.time(), tool=str(call.get('name'))[:100],
+                        # only a plain word, so that no free text of an argument is written
+                        action=action if isinstance(action, str) and action.isidentifier() else None,
+                        ok=not response['isError'], code=result.get('code') if response['isError'] else None,
+                        in_chars=len(json.dumps(arguments, separators=(',', ':'))),
+                        out_chars=len(response['content'][0]['text']), images=len(response['content']) - 1)
+            with open(self.call_log, 'a', encoding='utf-8') as stream:
+                stream.write(json.dumps(line, separators=(',', ':')) + '\n')
+        except Exception as error:
+            log.debug('MCP call log not written: %s', error)
 
     def progress(self):
         if not self.pending:
@@ -464,17 +696,29 @@ class Server(QtCore.QObject):
         except Exception as exc:
             self.fail(exc)
 
+    @staticmethod
+    def _refusal(exc):
+        if isinstance(exc, PermissionError):
+            code = 'permission_denied'
+        else:
+            code = exc.code if isinstance(exc, (ArgumentError, UserEditing, NoSession)) else 'invalid_request'
+        return dict(status='error', code=code, message=str(exc))
+
     def fail(self, exc):
-        code = 'permission_denied' if isinstance(exc, PermissionError) else 'invalid_request'
-        self.finish(dict(status='error', code=code, message=str(exc)))
+        self.finish(Server._refusal(exc))
 
     def finish(self, result):
         if not self.pending:
             return
-        response = tool_result(result)
+        # a read of a project that is not the bound one names it
+        if self.client.read_of and result.get('code') != 'project_changed':
+            result = dict(result, project=self.client.read_of)
+        response = self._tool_result(result, self._call)
         key, _ = self.pending
         self.pending = None
         self.timer.stop()
+        if self.call_log:
+            self._log_call(result, response)
         if response['isError']:
             self.error.emit('%s: %s' % (result.get('code', 'operation_failed'), result.get('message', '')))
         self.send(key, result=response)

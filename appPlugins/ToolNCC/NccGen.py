@@ -1,6 +1,4 @@
 
-from PyQt6 import QtCore, QtWidgets     # noqa
-
 from copy import copy
 import traceback
 import logging
@@ -16,7 +14,8 @@ import appTranslation as fcTranslate
 import builtins
 
 from camlib import app_option, grace, residual_cleanup, object_circle_steps, clearing_simplification, \
-    project_units, clearing_error, crosshatch_angle, clearing_metric_geometry, clearing_inch_geometry
+    project_units, clearing_error, crosshatch_angle, clearing_metric_geometry, clearing_inch_geometry, \
+    process_gui_events
 from appParsers.feature_access import fused_solid
 from appCommon.SafeEval import safe_eval
 from appPlugins.ToolNCC import NccModel
@@ -1072,10 +1071,8 @@ class NccGen:
             raise grace
 
     def _process_events_and_check_abort(self):
-        # processEvents() belongs to the GUI thread; the workers only check the abort flag
-        app = QtWidgets.QApplication.instance()
-        if app is not None and QtCore.QThread.currentThread() == app.thread():
-            QtWidgets.QApplication.processEvents()
+        # the events belong to the GUI thread; the workers only check the abort flag
+        process_gui_events()
         NccGen._check_abort(self)
 
     @staticmethod

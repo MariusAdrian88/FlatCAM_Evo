@@ -982,6 +982,13 @@ class AppLogging:
             return
         self.to_shell('ERROR', msg % args if args else msg)
 
+    def exception(self, msg, *args, **kwargs):
+        """An error with the traceback of the exception that is being handled."""
+        self._log.exception(msg, *args, **kwargs)
+        if self._log_level == 0:
+            return
+        self.to_shell('ERROR', msg % args if args else msg)
+
 
 def farthest_point(origin, points_list):
     """

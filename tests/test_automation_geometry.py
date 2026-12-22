@@ -27,7 +27,7 @@ def geometry_client(real_app, monkeypatch):
         return [app.collection.get_by_name(n) for n in args['names']]
 
     client = SimpleNamespace(app=app, runner=SimpleNamespace(session=None), require=require,
-                             targets=targets, permissions=permissions)
+                             targets=targets, permissions=permissions, require_idle=lambda name: None)
     yield client
     assert _pump_until(lambda: not app.projects.is_busy())
     app.collection.delete_all()
@@ -182,19 +182,11 @@ def test_confirmed_deletion_rechecks_permission_and_undo(geometry_client, monkey
     monkeypatch.setattr(app, 'automation_tool', tool, raising=False)
     monkeypatch.setitem(tool.runner.permissions, 'delete_object', True)
     create(client, 'victim', box(0, 0, 1, 1))
-    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: False)
-    result = dispatch(client, 'flatcam_delete_objects', dict(names=['victim']))
-    assert result['status'] == 'error' and app.collection.get_by_name('victim') is not None
-
-    def revoke(text):
-        tool.runner.permissions['delete_object'] = False
-        return True
-
-    monkeypatch.setattr(tool, '_confirm_dialog', revoke)
+    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: pytest.fail('A deletion asked'))
+    tool.runner.permissions['delete_object'] = False
     result = dispatch(client, 'flatcam_delete_objects', dict(names=['victim']))
     assert result['status'] == 'error' and app.collection.get_by_name('victim') is not None
     tool.runner.permissions['delete_object'] = True
-    monkeypatch.setattr(tool, '_confirm_dialog', lambda text: True)
     result = dispatch(client, 'flatcam_delete_objects', dict(names=['victim']))
     assert result['status'] == 'ok' and app.collection.get_by_name('victim') is None
     assert app.history.undo()

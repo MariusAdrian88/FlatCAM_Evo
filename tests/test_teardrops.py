@@ -1,5 +1,10 @@
 """Copper-level behavior of the Gerber teardrop generator."""
 
+import builtins
+import importlib
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, box
@@ -415,7 +420,25 @@ def test_pour_correction_preserves_original_minimum_clearance():
     assert after.difference(before).area > 1e-6
 
 
-def test_repeated_apply_does_not_accumulate_copper():
+def test_repeated_apply_does_not_accumulate_copper(monkeypatch, subtests):
+    monkeypatch.setattr(builtins, '_', str, raising=False)
+    plugin = importlib.import_module('appPlugins.ToolTeardrops.Teardrops')
+    applied = []
+    monkeypatch.setattr(plugin, 'apply_result', lambda *args: applied.append(args))
+    obj = SimpleNamespace(obj_options={'name': 'top'}, tools={}, solid_geometry=[])
+    for source, older, pressed, expected in (('grb_editor', False, False, 0), ('measurement', False, False, 1),
+                                             ('app', True, False, 1), ('app', False, True, 0)):
+        with subtests.test('the result of a job that ends late', source=source, older=older, pressed=pressed):
+            app = SimpleNamespace(abort_flag=older, call_source=source, inform=Mock(),
+                                  distance_tool=SimpleNamespace(original_call_source='app'),
+                                  collection=SimpleNamespace(get_by_name=lambda name: obj))
+            tool = SimpleNamespace(_token=1, app=app, ui=Mock(), _selected_object=lambda: obj,
+                                   show_markers=None, _marker_points=None,
+                                   _stop=SimpleNamespace(pressed=pressed, close=Mock()))
+            applied.clear()
+            plugin.ToolTeardrops._on_completed(tool, 1, obj, ({}, []), (Mock(corrections=[], conflicts=[]), None))
+            assert len(applied) == expected
+
     first, _ = generate(
         pads=[(2, (0, 0))], traces=[(.4, [(0, 0), (4, 0)])],
         drills=[Point(0, 0)], via=True,

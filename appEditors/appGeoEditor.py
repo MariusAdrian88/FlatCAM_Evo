@@ -19,6 +19,7 @@ import math
 from contextlib import contextmanager
 from functools import wraps
 from threading import RLock, get_ident
+from types import SimpleNamespace
 from weakref import WeakKeyDictionary, WeakSet, ref
 
 from camlib import distance, arc, three_point_circle, Geometry, AppRTreeStorage, flatten_shapely_geometry, \
@@ -43,6 +44,7 @@ from appEditors.vertex_ops import (vertex_address, edit_vertex, check_vertex_res
                                    SUPPORTED_TYPES)
 from appEditors.vertex_grips import VertexGrips
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
+from appEditors.removed_object import exit_editor_of_removed_object, leave_editor_of_removed_object
 from appCommon.clipper_ops import boolean_geometry as clipper_boolean
 from appCommon.Common import invert_hex_color
 
@@ -291,6 +293,179 @@ def geometries_in_area(geometries, start, end, enclosing=True):
     if enclosing:
         return [geo for geo in geometries if geo.within(area)]
     return [geo for geo in geometries if geo.intersects(area)]
+
+
+def flatten_oriented(geometry, out, orient_val=1, pathonly=False):
+    """
+    Append to ``out`` the non-iterable geometry objects of ``geometry`` (a Shapely geometry or nested lists of
+    them). A Polygon is oriented by ``orient_val``; with ``pathonly`` it is expanded into its rings.
+    """
+    # ## If iterable, expand recursively.
+    try:
+        if isinstance(geometry, (MultiPolygon, MultiLineString)):
+            work_geo = geometry.geoms
+        else:
+            work_geo = geometry
+
+        for geo in work_geo:
+            if geo is not None:
+                flatten_oriented(geo, out, orient_val=orient_val, pathonly=pathonly)
+
+    # ## Not iterable, do the actual indexing and add.
+    except TypeError:
+        if type(geometry) == Polygon:
+            geometry = orient(geometry, orient_val)
+
+        if pathonly and type(geometry) == Polygon:
+            out.append(geometry.exterior)
+            flatten_oriented(geometry.interiors, out, pathonly=True)
+        else:
+            out.append(geometry)
+
+
+def load_geometry_shapes(app, obj, tool=None):
+    """
+    The geometry of 1 tool of a Geometry object as editor shapes: paths and rings, the rings in the direction of
+    the milling type of the preferences. The object is not changed.
+
+    :param app:     the App
+    :param obj:     GeometryObject
+    :param tool:    tool id; None: the first tool. obj.shared_tools(tool) holds the same shapes.
+    :return:        list of DrawToolShape
+    """
+    if tool is None:
+        tool = next(iter(obj.tools))
+
+    if app_option(app, 'tools_mill_spindledir') == 'CW':
+        if app_option(app, 'geometry_editor_milling_type') == 'cl':
+            milling_type = 1  # CCW motion = climb milling (spindle is rotating CW)
+        else:
+            milling_type = -1  # CW motion = conventional milling (spindle is rotating CW)
+    else:
+        if app_option(app, 'geometry_editor_milling_type') == 'cl':
+            milling_type = -1  # CCW motion = climb milling (spindle is rotating CCW)
+        else:
+            milling_type = 1  # CW motion = conventional milling (spindle is rotating CCW)
+
+    geo_to_edit = []
+    flatten_oriented(obj.tools[tool]['solid_geometry'], geo_to_edit, orient_val=milling_type)
+
+    # remove the invalid geometry and also the Points as those are not relevant for the Editor
+    geo_to_edit = flatten_shapely_geometry(geo_to_edit)
+    cleaned_geo = [g for g in geo_to_edit if g and not g.is_empty and g.is_valid and g.geom_type != 'Point']
+
+    shapes = []
+    for shape in cleaned_geo:
+        if shape.geom_type == 'Polygon':
+            shapes.append(DrawToolShape(shape.exterior))
+            for inter in shape.interiors:
+                shapes.append(DrawToolShape(inter))
+        else:
+            shapes.append(DrawToolShape(shape))
+    return shapes
+
+
+def edited_geometry(shapes):
+    """The geometry that the editor saves for its shapes: MultiLineString shapes are merged."""
+    new_geometry = []
+    for shape in shapes:
+        new_geo = shape.geo
+        if isinstance(new_geo, MultiLineString):
+            new_geo = linemerge(new_geo)
+        new_geometry.append(new_geo)
+    return flatten_shapely_geometry(new_geometry)
+
+
+def apply_geometry_edit(obj, tool_id, geometry, edited_tools, tooldia, owner):
+    """
+    Put edited shapes into the tools of a Geometry object (the source object, or a detached copy of it).
+
+    :param obj:             GeometryObject; changed in place
+    :param tool_id:         the edited tool
+    :param geometry:        from edited_geometry()
+    :param edited_tools:    the other tools that hold the same shapes (obj.shared_tools() at the load), or None
+    :param tooldia:         the diameter of the edited tool now
+    :param owner:           the editor or the App: its `decimals` decide if the diameter changed
+    """
+    tool = obj.tools[tool_id]
+    # the ATC number belongs to one physical cutter: a tool with a new diameter is automatic again
+    if tool.get('data', {}).get('atc_tool_number') and \
+            round(float(tooldia), owner.decimals) != round(float(tool['tooldia']), owner.decimals):
+        tool['data']['atc_tool_number'] = 0
+    tool['tooldia'] = tooldia
+    tool.setdefault('data', {})['tools_mill_tooldia'] = tooldia
+    tool['solid_geometry'] = list(geometry)
+    for uid in edited_tools or ():
+        if uid != tool_id and uid in obj.tools:
+            obj.tools[uid]['solid_geometry'] = list(geometry)
+    # the edited shapes no longer match the layers of a generated film
+    obj.obj_options.pop('film', None)
+
+    try:
+        bounds = obj.bounds()
+        obj.obj_options['xmin'] = bounds[0]
+        obj.obj_options['ymin'] = bounds[1]
+        obj.obj_options['xmax'] = bounds[2]
+        obj.obj_options['ymax'] = bounds[3]
+    except Exception:
+        pass
+
+
+def geometry_snapshot(obj):
+    """
+    A detached copy of what build_edited_geometry() reads from a Geometry object: app, units, tools, obj_options.
+    GUI thread.
+    """
+    return SimpleNamespace(app=obj.app, units=obj.units, tools=deepcopy_keep_geometry(obj.tools),
+                           obj_options=deepcopy(dict(obj.obj_options)))
+
+
+def build_edited_geometry(obj, tool, shapes, tooldia=None):
+    """
+    Build the edited content in a detached Geometry object (not in the project). Any thread when ``obj`` is a
+    geometry_snapshot(); it raises on failure. apply_edited_geometry() puts the result into the source object.
+
+    :param obj:         the source: geometry_snapshot() of the object; it is not changed
+    :param tool:        the edited tool id; None: the first tool. The tools with the same shapes change too.
+    :param shapes:      the shapes of the tool after the edit (DrawToolShape); not changed
+    :param tooldia:     a new tool diameter; None: the diameter of the tool
+    :return:            GeometryObject; source_file is '' if the DXF text could not be made
+    """
+    from appObjects.GeometryObject import GeometryObject
+
+    app = obj.app
+    edited = GeometryObject(obj.obj_options['name'], app=app)
+    edited.units = obj.units
+    edited.tools = deepcopy_keep_geometry(obj.tools)
+    edited.obj_options.update(deepcopy(dict(obj.obj_options)))
+    if tool is None:
+        tool = next(iter(edited.tools))
+    apply_geometry_edit(edited, tool, edited_geometry(shapes), edited.shared_tools(tool),
+                        float(edited.tools[tool]['tooldia']) if tooldia is None else tooldia, app)
+    text = edited.regenerate_source(store=False)
+    edited.source_file = text if isinstance(text, str) and text != 'fail' else ''
+    edited.moveToThread(app.main_thread)
+    return edited
+
+
+def apply_edited_geometry(source, edited):
+    """
+    Put the content of a detached edited Geometry object into the source object. The name, history uid, tree
+    position and the other options of the source stay. GUI thread.
+
+    :param source:  the source GeometryObject
+    :param edited:  from build_edited_geometry()
+    """
+    tools = edited.tools
+    bounds = {key: edited.obj_options[key] for key in ('xmin', 'ymin', 'xmax', 'ymax') if key in edited.obj_options}
+    text = edited.source_file
+
+    source.tools = tools
+    source.obj_options.update(bounds)
+    source.obj_options.pop('film', None)
+    # a failed DXF export keeps the previous source text
+    if text:
+        source.source_file = text
 
 
 class AppGeoEditor(QtCore.QObject):
@@ -1689,7 +1864,7 @@ class AppGeoEditor(QtCore.QObject):
 
         # Show original geometry
         try:
-            if self.fcgeometry:
+            if self.fcgeometry and getattr(self.fcgeometry, 'deleted', False) is not True:
                 self.fcgeometry.visible = True
 
             # clear the Tree
@@ -3454,17 +3629,6 @@ class AppGeoEditor(QtCore.QObject):
 
         self.select_tool("select")
 
-        if app_option(self.app, 'tools_mill_spindledir') == 'CW':
-            if app_option(self.app, 'geometry_editor_milling_type') == 'cl':
-                milling_type = 1  # CCW motion = climb milling (spindle is rotating CW)
-            else:
-                milling_type = -1  # CW motion = conventional milling (spindle is rotating CW)
-        else:
-            if app_option(self.app, 'geometry_editor_milling_type') == 'cl':
-                milling_type = -1  # CCW motion = climb milling (spindle is rotating CCW)
-            else:
-                milling_type = 1  # CW motion = conventional milling (spindle is rotating CCW)
-
         self.edited_tool = next(iter(fcgeometry.tools)) if edited_tool is None else edited_tool
         # the tools that hold the same shapes as the edited tool get the edited shapes too
         shared_tools = getattr(fcgeometry, 'shared_tools', None)
@@ -3476,24 +3640,7 @@ class AppGeoEditor(QtCore.QObject):
             with editor_obj.app.proc_container.new(_("Working...")):
                 editor_obj.app.inform.emit(_("Loading the Geometry into the Editor..."))
 
-                geo_to_edit = editor_obj.flatten(geometry=fcgeometry.tools[self.edited_tool]['solid_geometry'],
-                                                 orient_val=milling_type)
-
-                # ####################################################################################################
-                # remove the invalid geometry and also the Points as those are not relevant for the Editor
-                # ####################################################################################################
-                geo_to_edit = flatten_shapely_geometry(geo_to_edit)
-                cleaned_geo = [g for g in geo_to_edit if g and not g.is_empty and g.is_valid and g.geom_type != 'Point']
-
-                # all the shapes go in the storage in 1 batch (1 index load instead of 1 index update for each shape)
-                new_shapes = []
-                for shape in cleaned_geo:
-                    if shape.geom_type == 'Polygon':
-                        new_shapes.append(DrawToolShape(shape.exterior))
-                        for inter in shape.interiors:
-                            new_shapes.append(DrawToolShape(inter))
-                    else:
-                        new_shapes.append(DrawToolShape(shape))
+                new_shapes = load_geometry_shapes(editor_obj.app, fcgeometry, self.edited_tool)
                 editor_obj.add_shape(new_shapes, build_ui=False)
 
                 editor_obj.plot_all()
@@ -3521,6 +3668,14 @@ class AppGeoEditor(QtCore.QObject):
         :param tooldia: the tool diameter of the edited geometry
         :return:        None
         """
+        if getattr(self.fcgeometry, 'deleted', False) is True:
+            # the worker can still hold the editor for a moment: then try again
+            if self.deactivate() == 'fail':
+                QtCore.QTimer.singleShot(20, lambda: self.on_load_done(tooldia))
+            else:
+                self.fcgeometry = None
+                leave_editor_of_removed_object(self.app)
+            return
         # start with GRID toolbar activated
         if self.app.ui.grid_snap_btn.isChecked() is False:
             self.app.ui.grid_snap_btn.trigger()
@@ -3552,37 +3707,10 @@ class AppGeoEditor(QtCore.QObject):
             with self.app.proc_container.new(_("Working...")):
                 new_dia = self.ui.tooldia_entry.get_value()
 
-                # the shapes of the editor, with the MultiLineString shapes merged
-                new_geometry = []
-                for shape in self.storage.get_objects():
-                    new_geo = shape.geo
-                    if isinstance(new_geo, MultiLineString):
-                        new_geo = linemerge(new_geo)
-                    new_geometry.append(new_geo)
-                new_geometry = flatten_shapely_geometry(new_geometry)
+                new_geometry = edited_geometry(self.storage.get_objects())
 
-                tool = fcgeometry.tools[self.edited_tool]
-                # the ATC number belongs to one physical cutter: a tool with a new diameter is automatic again
-                if tool.get('data', {}).get('atc_tool_number') and \
-                        round(float(new_dia), self.decimals) != round(float(tool['tooldia']), self.decimals):
-                    tool['data']['atc_tool_number'] = 0
-                tool['tooldia'] = new_dia
-                tool.setdefault('data', {})['tools_mill_tooldia'] = new_dia
-                tool['solid_geometry'] = list(new_geometry)
-                for uid in getattr(self, 'edited_tools', None) or ():
-                    if uid != self.edited_tool and uid in fcgeometry.tools:
-                        fcgeometry.tools[uid]['solid_geometry'] = list(new_geometry)
-                # the edited shapes no longer match the layers of a generated film
-                fcgeometry.obj_options.pop('film', None)
-
-                try:
-                    bounds = fcgeometry.bounds()
-                    fcgeometry.obj_options['xmin'] = bounds[0]
-                    fcgeometry.obj_options['ymin'] = bounds[1]
-                    fcgeometry.obj_options['xmax'] = bounds[2]
-                    fcgeometry.obj_options['ymax'] = bounds[3]
-                except Exception:
-                    pass
+                apply_geometry_edit(fcgeometry, self.edited_tool, new_geometry,
+                                    getattr(self, 'edited_tools', None), new_dia, self)
 
                 # Geometry is committed. A failed interchange snapshot must not turn Save into Discard.
                 if on_complete is not None:
@@ -3641,6 +3769,10 @@ class AppGeoEditor(QtCore.QObject):
         try:
             if self.app.geo_editor is not self or self.app.call_source != 'geo_editor' or \
                     getattr(self, '_history_session', 0) != state['session']:
+                return
+            if getattr(state['obj'], 'deleted', False) is True or \
+                    getattr(getattr(self, 'fcgeometry', None), 'deleted', False) is True:
+                exit_editor_of_removed_object(self.app)
                 return
             if isinstance(text, str) and text and text != 'fail':
                 state['obj'].source_file = text
@@ -3964,32 +4096,7 @@ class AppGeoEditor(QtCore.QObject):
         if reset:
             self.flat_geo = []
 
-        # ## If iterable, expand recursively.
-        try:
-            if isinstance(geometry, (MultiPolygon, MultiLineString)):
-                work_geo = geometry.geoms
-            else:
-                work_geo = geometry
-
-            for geo in work_geo:
-                if geo is not None:
-                    self.flatten(geometry=geo,
-                                 orient_val=orient_val,
-                                 reset=False,
-                                 pathonly=pathonly)
-
-        # ## Not iterable, do the actual indexing and add.
-        except TypeError:
-            if type(geometry) == Polygon:
-                geometry = orient(geometry, orient_val)
-
-            if pathonly and type(geometry) == Polygon:
-                self.flat_geo.append(geometry.exterior)
-                self.flatten(geometry=geometry.interiors,
-                             reset=False,
-                             pathonly=True)
-            else:
-                self.flat_geo.append(geometry)
+        flatten_oriented(geometry, self.flat_geo, orient_val=orient_val, pathonly=pathonly)
 
         return self.flat_geo
 

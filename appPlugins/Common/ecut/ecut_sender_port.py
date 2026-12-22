@@ -66,6 +66,7 @@ class EcutSenderPort:
     MAX_PROGRAM_LINES = 1000000
     PREPARE_TIMEOUT = 30.0
     HOLD_STATUS_MAX_AGE = 0.5
+    INIT_TIMEOUT = 5.0
     JOIN_TIMEOUT = 5.0
     JOG_LEASE_SECONDS = 0.25
     MOTION_REQUEST_TIMEOUT = 40.0
@@ -119,7 +120,7 @@ class EcutSenderPort:
         self._ready = threading.Event()
         self._worker = threading.Thread(target=self._run, name='EcutSenderPort', daemon=True)
         self._worker.start()
-        if not self._ready.wait(self.JOIN_TIMEOUT):
+        if not self._ready.wait(self.INIT_TIMEOUT):
             self.close()
             raise serial.SerialException('E-Cut initialization timed out')
         if self._startup_error is not None:

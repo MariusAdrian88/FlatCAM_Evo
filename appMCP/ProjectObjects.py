@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from math import isfinite
 
 from appAutomation.Automation import _unit_factor
+from appCommon.JobCause import JobCause
 from appHandlers.appHistory import history_of
 from appHandlers.appSourceRegen import waiting as source_waiting
 from appObjects.ProjectContext import unique_name
@@ -71,9 +72,10 @@ def _copy(app, source, name, offset):
 
     # The factory records creation and computes bounds after initialization.
     # Its automatic plot would deselect unrelated objects and fit the camera.
-    obj = app.app_obj.new_object(source.kind, name, initialize, plot=False, autoselected=False)
-    if obj is None or isinstance(obj, str):
-        raise ValueError('Could not create ' + name)
+    with JobCause(app):
+        obj = app.app_obj.new_object(source.kind, name, initialize, plot=False, autoselected=False)
+        if obj is None or isinstance(obj, str):
+            raise ValueError(JobCause.explain('Could not create ' + name))
     return obj
 
 
@@ -96,8 +98,7 @@ def _visibility(client, args, objects, project):
 
 def dispatch(client, name, args, objects):
     app = client.app
-    if app.call_source != 'app' or client.runner.session:
-        raise ValueError('Expected an idle project.')
+    client.require_idle(name)
     restore = name == 'flatcam_visibility' and args.get('action') == 'restore'
     if not objects and not restore:
         raise ValueError('Expected project targets.')

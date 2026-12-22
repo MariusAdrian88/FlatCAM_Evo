@@ -429,7 +429,7 @@ def test_native_transforms_and_detached_preflight(kind):
 
 @pytest.mark.parametrize('kind', ['geometry', 'excellon'])
 @pytest.mark.parametrize('grouped', [True, False])
-def test_native_editor_replacement_history(real_app, kind, grouped):
+def test_native_editor_replacement_history(real_app, kind, grouped, subtests):
     from PyQt6.QtTest import QTest
 
     app = real_app
@@ -545,3 +545,147 @@ def test_native_editor_replacement_history(real_app, kind, grouped):
             runner.rollback(runner.session)
         app.on_editing_final_action()
         app.qapp.processEvents()
+    if kind == 'geometry' and grouped:
+        _check_removed_object(app, subtests)
+
+
+def _check_removed_object(app, subtests):
+    """The edited object is deleted while its editor is open: every way out ends the session and the editor."""
+    from PyQt6.QtTest import QTest
+
+    from appMCP.Gerber import Client
+    from test_automation import example
+
+    runner = app.automation
+    runner.mode = 'instant'
+    runner.permissions.update(inspect=True, create=True)
+    pad = example('')['operations'][0]
+    kinds = dict(gerber=pad, geometry=dict(op='add_rectangle', params=dict(start=[0, 0], end=[4, 3])),
+                 excellon=dict(op='add_tool', params=dict(diameter=1.5)))
+
+    def pump(client, response):
+        for _ in range(500):
+            if response is not None:
+                return response
+            QTest.qWait(10)
+            response = client.progress()
+        pytest.fail('Editor did not complete')
+
+    def call(client, tool, **args):
+        return pump(client, client.call(tool, args))
+
+    def create(kind, name):
+        getattr(app.app_obj, 'new_%s_object' % kind)(name)
+        for _ in range(500):
+            if app.collection.get_by_name(name) is not None:
+                return
+            QTest.qWait(10)
+        pytest.fail('No object')
+
+    def closed():
+        for _ in range(500):
+            if app.call_source == 'app':
+                return True
+            QTest.qWait(10)
+        return False
+
+    def start(kind, name, edit=True, commit=False):
+        """A client with the editor that it opened, 1 change in its session, committed or not."""
+        create(kind, name)
+        client = Client(app)
+        session = call(client, 'automation_begin', target=name)['session']
+        scope = dict(session=session, target=name, units='mm', expected_revision=0)
+        if edit:
+            done = call(client, 'automation_execute_batch', operations=[kinds[kind]], **scope)
+            assert done['status'] == 'ok', done
+            scope['expected_revision'] = done['revision']
+        if commit:
+            call(client, 'automation_commit', **scope)
+        return client, scope
+
+    def check_finished(client, result, name):
+        assert result['status'] == 'ok' and result['editor_open'] is False
+        assert result['message'] == 'The edited object no longer exists, so nothing was saved.'
+        assert result['next'] == 'Call flatcam_list_objects.'
+        assert app.call_source == 'app' and not runner.session
+        assert app.collection.get_by_name(name) is None
+
+    def discard():
+        if runner.session:
+            runner.rollback(runner.session)
+        if app.call_source != 'app':
+            app.on_editing_finished(gerber_action='discard', editor_action='discard')
+        assert closed()
+        # the queued end of the last exit must not close the next editor
+        QTest.qWait(200)
+
+    for kind in kinds:
+        finish = kind + '_finish_edit'
+        for state in ('open session', 'committed', 'cancelled session'):
+            with subtests.test('the client finishes', kind=kind, state=state):
+                name = 'gone_%s_%s' % (kind, state.split()[0])
+                try:
+                    client, scope = start(kind, name, commit=state == 'committed')
+                    if state == 'cancelled session':
+                        call(client, 'automation_commit', **scope)
+                        second = call(client, 'automation_begin', target=name)
+                        scope.update(session=second['session'], expected_revision=0)
+                        call(client, kind + '_cancel_edit', **scope)
+                    app.collection.delete_by_name(name)
+                    check_finished(client, call(client, finish, **scope), name)
+                finally:
+                    discard()
+        with subtests.test('the client cancels', kind=kind):
+            name = 'gone_%s_cancel' % kind
+            try:
+                client, scope = start(kind, name)
+                app.collection.delete_by_name(name)
+                check_finished(client, call(client, kind + '_cancel_edit', **scope), name)
+            finally:
+                discard()
+
+    with subtests.test('another client is refused'):
+        try:
+            client, scope = start('gerber', 'gone_other')
+            app.collection.delete_by_name('gone_other')
+            with pytest.raises((ValueError, PermissionError)):
+                Client(app).call('gerber_finish_edit', scope)
+            assert app.call_source == 'grb_editor' and runner.session
+        finally:
+            discard()
+
+    for kind in kinds:
+        with subtests.test('an editor of the user stays with the user', kind=kind):
+            name = 'gone_user_' + kind
+            try:
+                create(kind, name)
+                app.collection.set_all_inactive()
+                app.collection.set_active(name)
+                app.on_editing_start()
+                QTest.qWait(200)
+                assert app.call_source != 'app'
+                client = Client(app)
+                session = call(client, 'automation_begin', target=name)['session']
+                app.collection.delete_by_name(name)
+                with pytest.raises((ValueError, PermissionError)):
+                    call(client, kind + '_finish_edit', session=session, target=name, units='mm', expected_revision=0)
+                assert app.call_source != 'app'
+            finally:
+                discard()
+
+        for way in ('rollback', 'cancel', 'disconnect'):
+            with subtests.test('the session ends without an error', kind=kind, way=way):
+                name = 'gone_%s_%s' % (kind, way)
+                try:
+                    client, scope = start(kind, name)
+                    app.collection.delete_by_name(name)
+                    if way == 'disconnect':
+                        client.close()
+                        runner.cancel()
+                    elif way == 'rollback':
+                        runner.rollback(runner.session)
+                    else:
+                        runner.cancel()
+                    assert not runner.session and not runner.external
+                finally:
+                    discard()

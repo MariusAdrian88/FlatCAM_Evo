@@ -380,8 +380,9 @@ def test_encrypted_pdf_is_rejected(tmp_path):
 def test_stop_cancels_a_long_pdf_parse(tmp_path):
     # the parser of the plugin kept the value of the abort flag at the plugin install (False): Stop could not cancel
     # a long parse
-    from PyQt6 import QtWidgets
+    from PyQt6 import QtCore, QtWidgets
     from appCommon.Common import GracefulException
+    from appHandlers.appIO import appIO
     from appPlugins.ToolPdf.PdfImport import ToolPDF
     from tests.helpers_objects import make_app_0b
 
@@ -409,6 +410,25 @@ def test_stop_cancels_a_long_pdf_parse(tmp_path):
             assert _all_solids(page).area == pytest.approx(100 * (25.4 / 72) ** 2)
         # the promise is gone: the rendering of the files (also of a next import) can start
         assert tool.parsing_promises == []
+
+    # a Stop after the file is read and before its layers are made: the flag is cleared by then
+    class Signals(QtCore.QObject):
+        cleanup = QtCore.pyqtSignal()
+
+    signals, jobs = Signals(), []
+    app.cleanup = signals.cleanup
+    app.worker_task = SimpleNamespace(emit=jobs.append)
+    app.pdf_tool = tool
+    tool.periodic_check = lambda period: None
+    for pressed in (True, False):
+        appIO.import_pdf(SimpleNamespace(app=app, worker_task=app.worker_task), str(path))
+        job = jobs.pop()
+        job['fcn'](*job['params'])
+        if pressed:
+            app.cleanup.emit()
+        tool.periodic_check_handler()
+        assert bool(jobs) is not pressed
+        jobs.clear()
 
 
 def _reportlab_pdf(path, kinds):

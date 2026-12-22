@@ -20,6 +20,7 @@ from contextlib import contextmanager
 
 import numpy as np
 import shapely
+from PyQt6 import QtCore
 from shapely.geometry.base import BaseGeometry
 
 from appCommon.Common import LoudDict
@@ -27,7 +28,7 @@ from appCommon.ExclusionZones import copy_zones
 from appParsers.ParseExcellon import Excellon
 from appParsers.ParseGerber import (Gerber, update_scale_metadata, update_rotate_metadata,
                                     update_skew_metadata)
-from camlib import Geometry, deepcopy_keep_geometry
+from camlib import ApertureMacro, Geometry, deepcopy_keep_geometry
 
 import gettext
 import appTranslation as fcTranslate
@@ -278,6 +279,9 @@ def _values_equal(left, right):
             return left.dtype == right.dtype and left.shape == right.shape and bool(np.array_equal(left, right))
         if isinstance(left, BaseGeometry):
             return left.wkb == right.wkb
+        if isinstance(left, ApertureMacro):
+            # it has no equality, and a state holds a copy
+            return _values_equal(vars(left), vars(right))
         result = left == right
         return isinstance(result, (bool, np.bool_)) and bool(result)
     except Exception:
@@ -313,11 +317,18 @@ def retained_sizes(*states):
 # Steps
 # ##################################################################################################################
 
+def history_place():
+    """The thread and the event loop level of the caller. Code that runs inside a dialog has a higher level."""
+    return threading.get_ident(), QtCore.QThread.currentThread().loopLevel()
+
+
 class HistoryStep:
     """One undoable action. undo() / redo() raise HistoryError if they can not run."""
 
     label = ''
     size = 0
+    # history_place() of the code that made the change
+    origin = None
 
     def uids(self):
         return set()
@@ -582,8 +593,13 @@ class HistoryManager:
         self.redo_stack = []
         self._lock = threading.RLock()
         self._suspend = 0
-        # [label, steps, depth] while a group() is open
-        self._group = None
+        # the open groups: history_place() of the opener -> [label, steps, depth]
+        self._groups = {}
+
+    @property
+    def _group(self):
+        """The open group of the caller, or None."""
+        return self._groups.get(history_place())
 
     # ---------------------------------------------------------------------------------------------------------
     # Limits and state
@@ -679,36 +695,56 @@ class HistoryManager:
     def push(self, step):
         if step is None or not self.is_recording():
             return
+        step.origin = step.origin or history_place()
         with self._lock:
-            if self._group is not None:
-                self._group[1].append(step)
+            # only a group of the same owner takes the step: not one of a user job that arrives while a call pumps
+            group = self._groups.get(step.origin)
+            if group is not None:
+                group[1].append(step)
                 return
-            top = self.undo_stack[-1] if self.undo_stack and not self.redo_stack else None
-            if not (isinstance(top, SnapshotStep) and isinstance(step, SnapshotStep) and top.merge(step)):
-                self.undo_stack.append(step)
-            self.redo_stack.clear()
-            self._enforce()
+            # a change of an object that an open group changed too: what the group has goes below it, so that Undo
+            # runs in the order of the changes
+            uids = step.uids()
+            for place, other in self._groups.items():
+                if any(uids & part.uids() for part in other[1]):
+                    self._append(self._grouped(other[0], other[1], place))
+                    other[1] = []
+            self._append(step)
         self.notify()
+
+    def _append(self, step):
+        top = self.undo_stack[-1] if self.undo_stack and not self.redo_stack else None
+        if not (isinstance(top, SnapshotStep) and isinstance(step, SnapshotStep) and top.merge(step)):
+            self.undo_stack.append(step)
+        self.redo_stack.clear()
+        self._enforce()
+
+    @staticmethod
+    def _grouped(label, steps, place):
+        step = steps[0] if len(steps) == 1 and steps[0].label == label else GroupStep(label, steps)
+        step.origin = place
+        return step
 
     @contextmanager
     def group(self, label):
-        """The steps pushed inside become 1 GroupStep. Nested groups join the outer one."""
+        """
+        The steps of the caller inside become 1 GroupStep. Nested groups join the outer one. Another thread, or code
+        that runs in a nested event loop (a dialog, process_gui_events()), is another owner with its own steps.
+        """
+        place = history_place()
         with self._lock:
-            outer = self._group is None
-            if outer:
-                self._group = [label, [], 0]
-            self._group[2] += 1
+            group = self._groups.setdefault(place, [label, [], 0])
+            group[2] += 1
         try:
             yield
         finally:
             with self._lock:
-                self._group[2] -= 1
-                done = self._group if self._group[2] == 0 else None
-                if done is not None:
-                    self._group = None
-            if done is not None and done[1]:
-                self.push(done[1][0] if len(done[1]) == 1 and done[1][0].label == done[0]
-                          else GroupStep(done[0], done[1]))
+                group[2] -= 1
+                done = group[2] == 0
+                if done:
+                    del self._groups[place]
+            if done and group[1]:
+                self.push(self._grouped(group[0], group[1], place))
 
     @contextmanager
     def suspended(self):
@@ -720,6 +756,25 @@ class HistoryManager:
         finally:
             with self._lock:
                 self._suspend -= 1
+
+    @contextmanager
+    def restoring_stacks(self):
+        """
+        A failure inside leaves the undo and the redo steps as they were, also after a push(). Steps of another
+        owner that arrived meanwhile stay.
+        """
+        here = history_place()
+        with self._lock:
+            undo, redo = list(self.undo_stack), list(self.redo_stack)
+        try:
+            yield
+        except BaseException:
+            with self._lock:
+                others = [s for s in self.undo_stack if s not in undo and s.origin != here]
+                self.undo_stack[:] = undo + others
+                self.redo_stack[:] = [] if others else redo
+            self.notify()
+            raise
 
     def record_matrix(self, label, pairs):
         """pairs: [(obj, matrix, before_metadata)] after applying; legacy two-tuples are accepted."""
@@ -754,7 +809,9 @@ class HistoryManager:
     def record_create(self, label, objects):
         uids = [o.history_uid for o in objects]
         if uids:
-            self.push(CreateStep(label, uids))
+            step = CreateStep(label, uids)
+            step.origin = getattr(objects[0], 'made_at', None)
+            self.push(step)
 
     def record_delete(self, label, objects):
         """Call it BEFORE the objects are deleted."""
@@ -782,7 +839,8 @@ class HistoryManager:
         if getattr(self.app, 'call_source', 'app') != 'app':
             return _("Close the editor first. The editor has its own Undo / Redo.")
         projects = getattr(self.app, 'projects', None)
-        if projects is not None and projects.is_busy():
+        # an open group: an action is running (Ctrl+Z arrived while it pumps the events)
+        if self._groups or projects is not None and projects.is_busy():
             return _("Wait for the running task to finish.")
         return None
 

@@ -9,9 +9,9 @@ from appHandlers.appHistory import history_of
 from appEditors.grb_plugins.GrbCommon import (gerber_steps, gerber_quad, stored_quad_candidates, DrawToolUtilityShape,
                                                    DrawToolShape, DrawTool, ShapeToolEditorGrb, numeric_aperture_codes)
 from appCommon.clipper_ops import MIN_SHAPES as CLIPPER_MIN_SHAPES, boolean_geometry as clipper_boolean
-from appCommon.Common import invert_hex_color
+from appCommon.Common import GracefulException, invert_hex_color
 from appCommon.ExclusionZones import copy_zones, map_zones
-from appParsers.clipper_fuse import fuse_parts
+from appParsers.clipper_fuse import fuse_parts_pooled
 
 from camlib import distance, arc, three_point_circle, flatten_shapely_geometry, translate_geometry
 from camlib import app_option, project_units
@@ -42,6 +42,7 @@ from appEditors.grb_plugins.GrbVertices import (grip_geometry, grip_state, apply
                                               apply_selection_drag)
 from appEditors.vertex_grips import VertexGrips
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
+from appEditors.removed_object import exit_editor_of_removed_object, leave_editor_of_removed_object
 from appEditors.editor_corner import corner_point, next_bend_mode, bend_mode_message
 from appEditors.grb_plugins.GrbDrawingPlugin import RegionDrawingPanel, copper_pour
 from appEditors.grb_operations import place_flash
@@ -4093,6 +4094,11 @@ class AppGerberEditor(QtCore.QObject):
         self.history.pending = None
         if result['pending'][1] != self.history.session:
             return
+        if getattr(self.gerber_obj, 'deleted', False) is True:
+            self.gerber_obj = None
+            self.deactivate_grb_editor()
+            leave_editor_of_removed_object(self.app)
+            return
         if 'error' in result:
             self.app.inform.emit('[ERROR_NOTCL] %s' % result['error'])
             # nothing was loaded: leave a clean state
@@ -5060,6 +5066,8 @@ class AppGerberEditor(QtCore.QObject):
         if automation_tool is not None:
             automation_tool.hide_editor_panel()
 
+        # the result of a load or an operation that still runs is for the closed edit
+        self.history.pending = None
         self.clear()
 
         # adjust the status of the menu entries related to the editor
@@ -5107,7 +5115,7 @@ class AppGerberEditor(QtCore.QObject):
         self.app.ui.popmenu_move2origin.setVisible(True)
 
         # Show original geometry
-        if self.gerber_obj:
+        if self.gerber_obj and getattr(self.gerber_obj, 'deleted', False) is not True:
             self.gerber_obj.visible = True
 
     # the other editors name this method deactivate(); App._deactivate_editor() calls that name on every editor
@@ -5710,6 +5718,9 @@ class AppGerberEditor(QtCore.QObject):
                 history.notify()
                 if pending[1:] != (history.session, self.geometry_revision) or self.gerber_obj is not source:
                     return
+            if getattr(source, 'deleted', False) is True:
+                exit_editor_of_removed_object(self.app)
+                return
             if not isinstance(result, dict) or 'obj' not in result:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The edited content could not be saved. "
                                                             "The object is unchanged."))
@@ -5748,14 +5759,7 @@ class AppGerberEditor(QtCore.QObject):
         result = {}
         try:
             with self.app.proc_container.new('%s...' % _("Working")):
-                edited = type(self.gerber_obj)(outname, app=self.app)
-                for attr in ('int_digits', 'frac_digits'):
-                    if hasattr(self.gerber_obj, attr):
-                        setattr(edited, attr, getattr(self.gerber_obj, attr))
-                AppGerberEditor._fill_edited_gerber(
-                    self, edited, self.app, outname, AppGerberEditor._storage_with_geometry(aperture_storage))
-                edited.moveToThread(self.app.main_thread)
-                result = {'obj': edited}
+                result = {'obj': make_edited_gerber(self, outname, aperture_storage)}
         except Exception as e:
             self.app.log.exception("AppGerberEditor.build_edited_gerber() --> %s" % str(e))
             result = {'error': str(e)}
@@ -5845,10 +5849,11 @@ class AppGerberEditor(QtCore.QObject):
 
     @staticmethod
     def _save_context(editor):
-        return SimpleNamespace(app=editor.app, gerber_obj=editor.gerber_obj,
-                               gerber_obj_options=dict(editor.gerber_obj_options),
-                               loaded_as_regions=getattr(editor, 'loaded_as_regions', False),
-                               native_load=getattr(editor, 'native_load', False), results=[])
+        context = gerber_save_context(editor.app, editor.gerber_obj, options=editor.gerber_obj_options,
+                                      loaded_as_regions=getattr(editor, 'loaded_as_regions', False),
+                                      native_load=getattr(editor, 'native_load', False))
+        context.results = []
+        return context
 
     @staticmethod
     def _storage_with_geometry(storage_dict):
@@ -6184,9 +6189,14 @@ class AppGerberEditor(QtCore.QObject):
 
         follow_buffer = flatten_shapely_geometry(follow_buffer)
 
+        def stop_if_aborted():
+            if self.app.abort_flag:
+                raise GracefulException
+
         def close_parts(parts):
             # Clipper2 closing of the whole board (20x faster than the GEOS buffer pair); None: use GEOS
-            closed = fuse_parts(parts) if len(parts) >= CLIPPER_MIN_SHAPES else None
+            closed = fuse_parts_pooled(parts, lambda: self.app.pool, stop_if_aborted) \
+                if len(parts) >= CLIPPER_MIN_SHAPES else None
             if not closed:
                 closed = MultiPolygon(parts)
                 closed = closed.buffer(0.00000001)
@@ -8908,3 +8918,46 @@ def get_shapely_list_bounds(geometry_list):
             log.error("Tried to get bounds of empty geometry. --> %s" % str(e))
 
     return [xmin, ymin, xmax, ymax]
+
+
+def gerber_save_context(app, source, options=None, loaded_as_regions=False, native_load=False):
+    """
+    All that make_edited_gerber() needs, taken from the source object. GUI thread.
+
+    Fields: app; gerber_obj, a detached copy of the values of the source that the build reads (units, int_digits,
+    frac_digits, steps_per_circle, aperture_macros, to_attributes, attributes, file_attributes, export_as_regions);
+    gerber_obj_options; loaded_as_regions and native_load, how the records were loaded (select_load_tools()).
+
+    :param app:         the App
+    :param source:      the source GerberObject; it is not changed
+    :param options:     the options of the new object; None: the options of the source
+    """
+    snapshot = SimpleNamespace(**{name: deepcopy(getattr(source, name)) for name in (
+        'units', 'int_digits', 'frac_digits', 'steps_per_circle', 'aperture_macros', 'to_attributes', 'attributes',
+        'file_attributes', 'export_as_regions') if hasattr(source, name)})
+    return SimpleNamespace(app=app, gerber_obj=snapshot,
+                           gerber_obj_options=dict(source.obj_options if options is None else options),
+                           loaded_as_regions=loaded_as_regions, native_load=native_load)
+
+
+def make_edited_gerber(context, name, records):
+    """
+    Build the edited content in a detached Gerber object (not in the project). Any thread; it sends no result
+    signal. It raises on failure. AppGerberEditor.apply_edited_gerber() puts the result into the source object.
+
+    :param context:     from gerber_save_context(); see there for the fields
+    :param name:        name of the new object
+    :param records:     the editor storage: {aperture code: {..., 'geometry': [shapes with a .geo record dict]}};
+                        it is not changed
+    :return:            GerberObject
+    """
+    from appObjects.GerberObject import GerberObject
+
+    edited = GerberObject(name, app=context.app)
+    for attr in ('int_digits', 'frac_digits'):
+        if hasattr(context.gerber_obj, attr):
+            setattr(edited, attr, getattr(context.gerber_obj, attr))
+    AppGerberEditor._fill_edited_gerber(
+        context, edited, context.app, name, AppGerberEditor._storage_with_geometry(records))
+    edited.moveToThread(context.app.main_thread)
+    return edited

@@ -71,11 +71,61 @@ def _install_shutdown_message_handler():
     QtCore.qInstallMessageHandler(_shutdown_message_handler)
 
 
+def stop_mcp_servers():
+    """Stop the MCP server. True when one was running."""
+    # only a loaded module can have a server; an import of it during a crash is not safe
+    server = sys.modules.get('appMCP.Server')
+    return server is not None and server.stop_servers()
+
+
+def critical_error_box(details, box_class):
+    """Stop the MCP server, then show the error. True for "Quit", False for "Return"."""
+    # first the server: the box runs an event loop, so the AI could still change the project
+    stopped = stop_mcp_servers()
+
+    from PyQt6 import QtGui, QtWidgets
+    msgbox = box_class()
+    displayed_msg = "The application encountered a critical error and it will close.\n"\
+                    "Please report this error to the developers."
+    title = "Critical Error"
+    msgbox.setWindowTitle(title)  # taskbar still shows it
+    ic = QtGui.QIcon()
+    ic.addPixmap(QtGui.QPixmap("assets/resources/warning.png"), QtGui.QIcon.Mode.Normal)
+    msgbox.setWindowIcon(ic)
+    text = '<b>%s</b>' % displayed_msg
+    if stopped:
+        text += '<br>The MCP server was stopped. You can start it again in Plugins > Automation.'
+    msgbox.setText(text)
+    msgbox.setDetailedText(details)
+    msgbox.setIcon(QtWidgets.QMessageBox.Icon.Critical)
+
+    bt_yes = msgbox.addButton("Quit", QtWidgets.QMessageBox.ButtonRole.YesRole)
+    msgbox.addButton("Return", QtWidgets.QMessageBox.ButtonRole.NoRole)
+
+    msgbox.setDefaultButton(bt_yes)
+    # msgbox.setTextFormat(Qt.TextFormat.RichText)
+    # the box can be the last window on screen (only Welcome is open): its close must not end the application
+    app = QtWidgets.QApplication.instance()
+    quit_on_close = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        msgbox.exec()
+    finally:
+        app.setQuitOnLastWindowClosed(quit_on_close)
+    return msgbox.clickedButton() == bt_yes
+
+
 if __name__ == '__main__':
     # All X11 calling should be thread safe otherwise we have strange issues
     # QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_X11InitThreads)
     # NOTE: Never talk to the GUI from threads! This is why I commented the above.
     freeze_support()
+
+    # the MCP server of an AI client; it needs no window and runs beside an open FlatCAM
+    if sys.argv[1:] == ['--mcp']:
+        from appCommon.DataPath import mcp_session_dir
+        from appMCP.Bridge import run
+        sys.exit(run(sys.stdin, sys.stdout, mcp_session_dir()))
 
     from appCommon.GraphicsRuntime import PROBE_ARG, run_graphics_probe
     from appCommon.LinuxRuntime import prepare_environment
@@ -158,6 +208,7 @@ if __name__ == '__main__':
     from PyQt6 import QtWidgets, QtGui, QtCore
     from PyQt6.QtCore import QSettings, QTimer
     from appMain import App
+    from appParsers.clipper_fuse import remove_folder
     from appGUI import VisPyPatches
     from appGUI.GUIElements import FCMessageBox
 
@@ -202,27 +253,8 @@ if __name__ == '__main__':
 
             # show the message
             try:
-                msgbox = FCMessageBox()
-                displayed_msg = "The application encountered a critical error and it will close.\n"\
-                                "Please report this error to the developers."
-                title = "Critical Error"
-                msgbox.setWindowTitle(title)  # taskbar still shows it
-                ic = QtGui.QIcon()
-                ic.addPixmap(QtGui.QPixmap("assets/resources/warning.png"), QtGui.QIcon.Mode.Normal)
-                msgbox.setWindowIcon(ic)
-                msgbox.setText('<b>%s</b>' % displayed_msg)
-                msgbox.setDetailedText(msg)
-                msgbox.setIcon(QtWidgets.QMessageBox.Icon.Critical)
-
-                bt_yes = msgbox.addButton("Quit", QtWidgets.QMessageBox.ButtonRole.YesRole)
-                bt_ret = msgbox.addButton("Return", QtWidgets.QMessageBox.ButtonRole.NoRole)
-
-                msgbox.setDefaultButton(bt_yes)
-                # msgbox.setTextFormat(Qt.TextFormat.RichText)
-                msgbox.exec()
-
                 # Quit ends the application; Return lets it (and a running job) continue
-                if msgbox.clickedButton() == bt_yes:
+                if critical_error_box(msg, FCMessageBox):
                     # stop the machine now: a window can refuse the close (an updater or a save is active)
                     from appCommon import MachineSafety
                     MachineSafety.stop_all()
@@ -318,7 +350,9 @@ if __name__ == '__main__':
 
     if fc.headless:
         from appCommon.Headless import HeadlessRunner
-        os._exit(HeadlessRunner(fc).run())
+        status = HeadlessRunner(fc).run()
+        remove_folder()
+        os._exit(status)
 
     if no_answer:
         # the user sees that this is a second window: the open one did not answer
@@ -343,4 +377,5 @@ if __name__ == '__main__':
     except (ValueError, AttributeError):
         pass
     stop_pool_logging()
+    remove_folder()
     os._exit(ret)

@@ -18,7 +18,8 @@ def _app(**options):
         shell=SimpleNamespace(tcl=tcl), headless_console=False, headless_exit_code=None,
         cmd_line_shellfile=options.get('shellfile', ''), cmd_line_command=options.get('command', ''),
         shellvar_commands=lambda: options.get('shellvar', []),
-        workers=Mock(pending_count=Mock(return_value=0)), pool=Mock(),
+        workers=Mock(pending_count=Mock(return_value=0), cancelled_count=Mock(return_value=0)), pool=Mock(),
+        proc_container=Mock(get_procs_count=Mock(return_value=0)),
     )
     return app
 
@@ -433,6 +434,7 @@ import multiprocessing
 import os
 import sys
 import vispy
+from appCommon import Logging
 from appCommon.Logging import configure_logging, start_pool_logging, pool_initializer, stop_pool_logging
 
 def child_task(fail):
@@ -444,6 +446,17 @@ def child_task(fail):
 if __name__ == '__main__':
     configure_logging(sys.argv[1], headless=True)
     ctx = multiprocessing.get_context('spawn')
+    # a manager that can not start must not break the end of the application
+    start = Logging.SyncManager.start
+    def refuse(*args, **kwargs):
+        raise OSError('no process')
+    Logging.SyncManager.start = refuse
+    try:
+        start_pool_logging(ctx)
+    except OSError:
+        pass
+    stop_pool_logging()
+    Logging.SyncManager.start = start
     queue = start_pool_logging(ctx)
     pool = ctx.Pool(1, initializer=pool_initializer, initargs=(queue,), maxtasksperchild=1)
     try:

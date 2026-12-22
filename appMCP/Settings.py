@@ -105,7 +105,11 @@ def _preferences(client, name, args):
     if key is not None and key not in options:
         raise ValueError('Preference unavailable.')
     if name == 'flatcam_override_preference':
-        _validate(args['value'], WRITABLE[key])
+        from appMCP.Gerber import ArgumentError, explain_parameter
+
+        problem = explain_parameter(args['value'], WRITABLE[key], 'value')
+        if problem:
+            raise ArgumentError(problem)
         client.settings_overrides = dict(overrides, **{key: args['value']})
         overrides = client.settings_overrides
 
@@ -223,7 +227,7 @@ def _native_settings(client, name, args):
         text = 'Replace Preferences with current project settings and save?'
     else:
         text = 'Save existing Preferences?'
-    return Projects._confirm(client, app.projects.active, permissions, text, perform)
+    return Projects._confirm(client, app.projects.active, permissions, text, perform, name, args)
 
 
 def _approved(client, name, args):
@@ -288,7 +292,7 @@ def _approved(client, name, args):
     check()
     detail = str(path) if path is not None else args.get('name', args.get('kind', ''))
     return Projects._confirm(client, app.projects.active, permissions,
-                             '%s\n%s' % (name.removeprefix('flatcam_'), detail), perform)
+                             '%s\n%s' % (name.removeprefix('flatcam_'), detail), perform, name, args)
 
 
 def dispatch(client, name, args):

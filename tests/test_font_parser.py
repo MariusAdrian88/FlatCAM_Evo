@@ -7,6 +7,7 @@ import freetype
 import pytest
 from fontTools.ttLib.ttCollection import TTCollection
 
+from appParsers import ParseFont as ParseFont_module
 from appParsers.ParseFont import ParseFont
 
 
@@ -155,13 +156,18 @@ def test_cubic_outlines_keep_their_true_size_and_area(tmp_path):
     assert geom.area == pytest.approx(math.pi * 300 ** 2 * scale ** 2, rel=1e-3)
 
 
-def test_glyph_fill_rule_keeps_islands_and_merges_overlaps(tmp_path):
+def test_glyph_fill_rule_keeps_islands_and_merges_overlaps(tmp_path, monkeypatch):
+    errors = []
+    monkeypatch.setattr(ParseFont_module.log, 'error', errors.append)
+    # a format that FreeType does not read, like the vector .fon fonts of Windows, beside a usable font
+    (tmp_path / 'vector.fon').write_bytes(bytes(1024))
     build_font('FillRule', 600, {
         'n': [square(100, 100, 800), list(reversed(square(200, 200, 600))), square(300, 300, 400)],
         'p': [square(100, 100, 400), square(400, 400, 400)],
     }).save(str(tmp_path / 'fill.ttf'))
     parser = new_parser()
     parser.get_fonts_by_types([str(tmp_path)])
+    assert errors == []
     scale = (100 * 64 / 1000) * ParseFont.SCALE_MM
     # glyph, parts, holes, unit_area: an island inside a hole is painted again; overlapping contours paint their union
     for glyph, parts, holes, unit_area in (('n', 2, 1, 440000), ('p', 1, 0, 310000)):

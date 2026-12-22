@@ -238,6 +238,9 @@ class ScriptObject(FlatCAMObj):
         return result
 
     def on_source_changed(self):
+        # a closed editor can still send its last change
+        if self.script_editor_tab is None:
+            return
         text = self.script_editor_tab.code_editor.toPlainText()
         if text != self.source_file:
             self.source_file = text

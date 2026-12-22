@@ -157,6 +157,7 @@ def make_app():
         abort_flag=False, app_obj=Mock(), plot_all=Mock(), defaults=defaults, decimals=4,
         version='test', version_date='test', proc_container=MagicMock(), plotcanvas=Mock(), pool=None,
         collection=Mock(), new_project_signal=Mock(), file_opened=Mock(), file_saved=Mock(), call_source='app', ui=MagicMock(),
+        transform_tool=SimpleNamespace(_transform_busy=False), move_tool=SimpleNamespace(_move_in_progress=False),
         should_we_save=False, save_in_progress=False, start_delayed_quit=Mock(), history=Mock(),
     )
     return app
@@ -414,6 +415,7 @@ def make_app_0b(**option_overrides):
         log=Mock(), inform=Mock(), options=options, defaults=defaults, app_units='MM', decimals=4,
         plotcanvas=plotcanvas, pool=None, abort_flag=False,
         proc_container=MagicMock(), shell=Mock(), collection=Mock(), call_source='app',
+        transform_tool=SimpleNamespace(_transform_busy=False), move_tool=SimpleNamespace(_move_in_progress=False),
         preprocessors=defaultdict(Mock), splash=None, worker_task=Mock(), app_obj=Mock(),
         headless=False,     # App.headless (appMain.py): the readers default to False; report_gate reads it directly
     )
@@ -558,7 +560,7 @@ def pcb_import_stub():
     _PCB_IMPORT_QAPP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app = SimpleNamespace(log=Mock(), inform=Mock(), splash=None, worker_task=Mock(), app_units='MM',
                           new_project_signal=Mock(), abort_flag=False, app_obj=Mock(), plot_all=Mock(),
-                          file_opened=Mock(), resource_location='assets/resources', ui=QtWidgets.QWidget(),
+                          file_opened=Mock(), cleanup=Mock(), resource_location='assets/resources', ui=QtWidgets.QWidget(),
                           get_last_folder=Mock(return_value=''), project_filename=None, should_we_save=False,
                           decimals=4, plotcanvas=Mock(), proc_container=Mock(), version='test', version_date='test')
     app.defaults = AppDefaults()

@@ -16,9 +16,11 @@ def _records(storage):
 
 
 def _ids(values, known, empty=False):
-    if not isinstance(values, list) or not (values or empty) or any(
-            not isinstance(i, str) or i not in known for i in values):
-        raise ValueError('Expected existing shape IDs.')
+    if not isinstance(values, list) or not (values or empty):
+        raise ValueError('Expected a list of shape IDs.')
+    for i in values:
+        if not isinstance(i, str) or i not in known:
+            raise ValueError("No shape has the ID '%s'." % str(i)[:40])
     return list(dict.fromkeys(values))
 
 

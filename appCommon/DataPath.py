@@ -13,6 +13,7 @@ installation or a portable copy keeps its own settings, and a test or a script c
 """
 
 import filecmp
+import hashlib
 import json
 import os
 import shutil
@@ -176,6 +177,27 @@ def default_data_path():
         )
         return os.path.join(base_appdata, 'FlatCAM')
     return os.path.join(os.path.expanduser('~'), '.FlatCAM')
+
+
+def mcp_session_dir():
+    """
+    The folder of the files of the running MCP servers. It is always a private folder of the user, never the settings
+    folder or the portable folder: those can be on a shared drive, and the files hold a token. A settings folder set
+    with FLATCAM_DATA_PATH has its own sessions.
+
+    :return: the path of the folder; it is not created here
+    """
+    data_path = data_path_from_env()
+    key = 'default'
+    if data_path:
+        key = hashlib.sha256(data_path.encode('utf-8', 'surrogatepass')).hexdigest()[:12]
+    if sys.platform == 'win32':
+        base = os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local')
+        return os.path.join(base, 'FlatCAM', 'mcp', key)
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if runtime:
+        return os.path.join(runtime, 'flatcam', key)
+    return os.path.join(os.path.expanduser('~'), '.FlatCAM', 'mcp', key)
 
 
 def _path_key(path):

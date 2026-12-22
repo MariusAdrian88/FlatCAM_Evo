@@ -14,6 +14,7 @@ from appHandlers.appSourceRegen import schedule as schedule_source, supersede as
 from camlib import affine_translate_matrix
 from appPlugins.ToolMove.MoveGen import selection_corners, translated_box, selection_shape
 from appPlugins.ToolMove.MoveUI import MoveUI
+from appPlugins.Common.editor_state import transform_refusal
 
 import logging
 import math
@@ -202,6 +203,11 @@ class ToolMove(AppTool):
         if self._move_in_progress:
             self.app.inform.emit('[WARNING_NOTCL] %s' %
                                  _("A move is already in progress. Wait for it to finish, then retry."))
+            return "fail"
+
+        reason = transform_refusal(self.app)
+        if reason:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % reason)
             return "fail"
 
         if objects is None:

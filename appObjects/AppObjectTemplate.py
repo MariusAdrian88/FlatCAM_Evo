@@ -16,6 +16,7 @@ from appCommon.Common import LoudDict
 from appCommon.ExclusionZones import all_zones, copy_zones, normalize_zones, with_zones, zones_of
 from camlib import app_option, project_units, Geometry, affine_translate_matrix, affine_scale_matrix
 from appHandlers.appObjectOps import history_guard
+from appPlugins.Common.editor_state import refuse_transform
 from appObjects.ProjectContext import unique_name
 from appGUI.VisPyVisuals import ShapeCollection
 
@@ -1042,6 +1043,10 @@ class FlatCAMObj(QtCore.QObject):
         if getattr(self, '_load_batch', None) is not None:
             return
 
+        # the panel of an open editor stays: an object that ends now must not take its place
+        if self.app.call_source != 'app' and self.app.ui_actions.editor_panel_shown():
+            return
+
         self.muted_ui = True
         self.app.log.debug(sys._getframe(1).f_code.co_name + "--> FlatCAMObj.build_ui()")
 
@@ -1117,22 +1122,29 @@ class FlatCAMObj(QtCore.QObject):
         self.read_form()
         vector_val = self.ui.offsetvector_entry.get_value()
 
-        def worker_task():
-            with self.app.proc_container.new(_("Offsetting...")):
-                with history_guard(history_of(self.app), _("Offset"), self) as before:
-                    result = self.offset(vector_val)
-                try:
-                    dx, dy = vector_val
-                    if result != 'fail' and (dx != 0 or dy != 0):
-                        history_of(self.app).record_matrix(
-                            _("Offset"), [(self, affine_translate_matrix(dx, dy), before)])
-                except (TypeError, ValueError):
-                    pass
-            self.app.proc_container.update_view_text('')
-            with self.app.proc_container.new('%s ...' % _("Plotting")):
-                self.plot()
-            self.app.app_obj.object_changed.emit(self)
+        if refuse_transform(self.app):
+            return
 
+        def worker_task():
+            try:
+                with self.app.proc_container.new(_("Offsetting...")):
+                    with history_guard(history_of(self.app), _("Offset"), self) as before:
+                        result = self.offset(vector_val)
+                    try:
+                        dx, dy = vector_val
+                        if result != 'fail' and (dx != 0 or dy != 0):
+                            history_of(self.app).record_matrix(
+                                _("Offset"), [(self, affine_translate_matrix(dx, dy), before)])
+                    except (TypeError, ValueError):
+                        pass
+                self.app.proc_container.update_view_text('')
+                with self.app.proc_container.new('%s ...' % _("Plotting")):
+                    self.plot()
+                self.app.app_obj.object_changed.emit(self)
+            finally:
+                self.app.transform_tool._transform_busy = False
+
+        self.app.transform_tool._transform_busy = True
         self.app.worker_task.emit({'fcn': worker_task, 'params': []})
 
     def on_scale_button_click(self):
@@ -1154,21 +1166,28 @@ class FlatCAMObj(QtCore.QObject):
 
         self.app.log.debug("FlatCAMObj.on_scale_button_click()")
 
+        if refuse_transform(self.app):
+            return
+
         def worker_task():
-            with self.app.proc_container.new(_("Scaling...")):
-                # scale() of every object kind scales around (0, 0) when no point is given
-                with history_guard(history_of(self.app), _("Scale"), self) as before:
-                    result = self.scale(factor)
-                if result != 'fail':
-                    history_of(self.app).record_matrix(
-                        _("Scale"), [(self, affine_scale_matrix(factor, factor, (0, 0)), before)])
-                self.app.inform.emit('[success] %s' % _("Scale done."))
+            try:
+                with self.app.proc_container.new(_("Scaling...")):
+                    # scale() of every object kind scales around (0, 0) when no point is given
+                    with history_guard(history_of(self.app), _("Scale"), self) as before:
+                        result = self.scale(factor)
+                    if result != 'fail':
+                        history_of(self.app).record_matrix(
+                            _("Scale"), [(self, affine_scale_matrix(factor, factor, (0, 0)), before)])
+                    self.app.inform.emit('[success] %s' % _("Scale done."))
 
-            self.app.proc_container.update_view_text('')
-            with self.app.proc_container.new('%s ...' % _("Plotting")):
-                self.plot()
-            self.app.app_obj.object_changed.emit(self)
+                self.app.proc_container.update_view_text('')
+                with self.app.proc_container.new('%s ...' % _("Plotting")):
+                    self.plot()
+                self.app.app_obj.object_changed.emit(self)
+            finally:
+                self.app.transform_tool._transform_busy = False
 
+        self.app.transform_tool._transform_busy = True
         self.app.worker_task.emit({'fcn': worker_task, 'params': []})
 
     def on_skew_button_click(self):
@@ -1177,16 +1196,23 @@ class FlatCAMObj(QtCore.QObject):
         x_angle = self.ui.xangle_entry.get_value()
         y_angle = self.ui.yangle_entry.get_value()
 
-        def worker_task():
-            with self.app.proc_container.new(_("Skewing...")):
-                # skew() takes its origin inside the object kind: a snapshot does not depend on it
-                with history_of(self.app).snapshot(_("Skew"), [self]):
-                    self.skew(x_angle, y_angle)
-            self.app.proc_container.update_view_text('')
-            with self.app.proc_container.new('%s ...' % _("Plotting")):
-                self.plot()
-            self.app.app_obj.object_changed.emit(self)
+        if refuse_transform(self.app):
+            return
 
+        def worker_task():
+            try:
+                with self.app.proc_container.new(_("Skewing...")):
+                    # skew() takes its origin inside the object kind: a snapshot does not depend on it
+                    with history_of(self.app).snapshot(_("Skew"), [self]):
+                        self.skew(x_angle, y_angle)
+                self.app.proc_container.update_view_text('')
+                with self.app.proc_container.new('%s ...' % _("Plotting")):
+                    self.plot()
+                self.app.app_obj.object_changed.emit(self)
+            finally:
+                self.app.transform_tool._transform_busy = False
+
+        self.app.transform_tool._transform_busy = True
         self.app.worker_task.emit({'fcn': worker_task, 'params': []})
 
     def to_form(self):

@@ -9,6 +9,11 @@ from tempfile import TemporaryDirectory
 
 from PyQt6 import QtCore, QtWidgets
 
+from appCommon.Common import GracefulException
+from appCommon.JobCause import JobCause
+from appMCP import Approvals
+from appWorkerStack import StopRequest
+
 
 TOOLS = {}
 PERMISSIONS = {}
@@ -115,18 +120,20 @@ def _format(io, path):
     return None
 
 
-def _pdf(app, path, name):
+def _pdf(app, path, name, stop):
     from appParsers.ParsePDF import PdfParser
     from appParsers.PdfStreamParser import get_pdf_parser
     from camlib import app_option
 
     streams = get_pdf_parser(app.defaults).extract_page_streams(str(path))
     parser = PdfParser(units=app.app_units, resolution=app_option(app, 'gerber_circle_steps'),
-                       abort=lambda: app.abort_flag, options=app.options)
+                       abort=lambda: stop.pressed or app.abort_flag, options=app.options)
     pages = [parser.parse_pdf(pdf_content=stream) for stream in streams]
     for number, layers in enumerate(pages, 1):
         suffix = '_p%d' % number if len(pages) > 1 else ''
         for layer, apertures in layers.items():
+            if stop.pressed:
+                raise GracefulException
             if apertures:
                 render = (app.pdf_tool.layer_rendering_as_excellon if layer == 0 else
                           app.pdf_tool.layer_rendering_as_gerber)
@@ -192,7 +199,7 @@ def _image(app, path, kind, outname, carve):
     return app.app_obj.new_object('geometry', outname or path.stem + '_photocarve', initialize)
 
 
-def _import(app, path, kind, item, action):
+def _import(app, path, kind, item, action, stop):
     io = app.f_handlers
     before = app.collection.get_list()
     outname = item.get('outname')
@@ -204,7 +211,7 @@ def _import(app, path, kind, item, action):
     elif kind in IMAGES:
         result = _image(app, path, kind, outname, action == 'file_import_photocarve')
     elif kind == 'pdf':
-        result = _pdf(app, path, outname)
+        result = _pdf(app, path, outname, stop)
     elif kind == 'board':
         result = io.import_board(str(path), layers=item.get('layers'), outname=outname)
     elif kind in ('svg', 'dxf'):
@@ -216,7 +223,7 @@ def _import(app, path, kind, item, action):
         result = method(str(path), outname=outname)
     created = [dict(name=o.obj_options['name'], kind=o.kind) for o in app.collection.get_list() if o not in before]
     if result == 'fail' or not created:
-        raise ValueError('Import failed.')
+        raise ValueError(JobCause.explain('Import failed.'))
     return dict(objects=created)
 
 
@@ -263,36 +270,52 @@ def _export(app, path, kind, obj, film):
     return dict(name=name, bytes=size)
 
 
+def _working(app):
+    """A process: a press of Cancel sets the flag only while one (or a worker task) runs."""
+    return app.proc_container.new('%s...' % _("Working"))
+
+
 def dispatch(client, name, args):
+    from appMCP.Gerber import UserEditing
+
     app = client.app
     context = app.projects.active
     writing = name.startswith('file_export')
     folder = name == 'file_import_folder'
     identify = name == 'file_identify'
     completed = []
+    stop = StopRequest(app.cleanup)
+
+    def cancelled(message):
+        return dict(status='error', code='cancelled', completed=completed, message=message)
 
     def check():
         client.require('inspect')
         client.require(PERMISSIONS[name])
         if not writing and not identify:
             client.require('create')
-        if app.projects.active is not context or app.call_source != 'app' or client.runner.session:
-            raise ValueError('Expected the same idle project.')
+        client.require_idle(name)
+        if app.projects.active is not context:
+            raise ValueError('The active project changed.')
 
-    def approve(message):
-        selected = app.collection.get_selected()
-        if not _confirm(app, message):
-            raise PermissionError('File access declined.')
+    def approve(paths):
+        # a parent folder first: its grant covers the subfolders
+        for path in sorted(paths, key=lambda p: len(p.parts)):
+            if path.resolve(strict=not writing) != path:
+                raise ValueError('Indirect paths are not supported.')
+            if not Approvals.folder_allowed(client, path, writing):
+                raise PermissionError('File access declined.')
+        # the project must be the same; an export checks its object again before it writes
         check()
-        if selected != app.collection.get_selected():
-            raise ValueError('Project selection changed during confirmation.')
 
     try:
         check()
         items = args['files'] if name.endswith('_batch') else [args]
         if folder:
             root = _path(args['path'])
-            approve('List supported PCB and CAM files in this folder?\n' + str(root))
+            if root.resolve(strict=True) != root:
+                raise ValueError('Indirect folder paths are not supported.')
+            approve([root])
             if root.resolve(strict=True) != root:
                 raise ValueError('Indirect folder paths are not supported.')
             items = []
@@ -302,7 +325,7 @@ def dispatch(client, name, args):
         if not 1 <= len(items) <= LIMIT:
             raise ValueError('Expected 1 to %d supported files.' % LIMIT)
         requests = []
-        lines = []
+        paths = []
         for item in items:
             path = _path(item['path'])
             kind = _format(app.f_handlers, path)
@@ -314,7 +337,6 @@ def dispatch(client, name, args):
                 obj = app.collection.get_by_name(item['name'])
                 if obj is None or obj.obj_options['name'] != item['name']:
                     raise ValueError('Unknown object.')
-                lines.append('%r → %s' % (item['name'], path))
             else:
                 if not kind or (name == 'file_import_board' and kind != 'board') or (
                         name == 'file_import_photocarve' and kind not in IMAGES):
@@ -323,34 +345,46 @@ def dispatch(client, name, args):
                     info = _path(item['inf_path'])
                     if kind != 'excellon' or info.suffix.lower() != '.inf':
                         raise ValueError('Expected Excellon and INF files.')
-                    lines.append(str(info))
+                    paths.append(info)
                 obj = None
-                lines.append(str(path))
             requests.append((item, path, kind, obj))
-        action = 'Export new files' if writing else 'Identify file' if identify else 'Read and import files'
-        approve(action + '?\n' + '\n'.join(lines))
+            paths.append(path)
+        if not identify:
+            approve(paths)
         for item, path, kind, obj in requests:
             check()
+            if stop.pressed:
+                return cancelled('The user stopped the task.')
             if path.resolve(strict=not writing) != path:
                 raise ValueError('Indirect paths are not supported.')
             if writing:
                 if os.path.lexists(path) or app.collection.get_by_name(item['name']) is not obj:
                     raise ValueError('Destination exists or export target changed.')
                 film = item.get('negative', False) if name == 'file_export_film' else None
-                details = _export(app, path, kind, obj, film)
+                with _working(app):
+                    details = _export(app, path, kind, obj, film)
             else:
                 if not path.is_file():
                     raise ValueError('Expected a regular file.')
                 if identify:
                     return dict(status='ok', path=str(path), format=kind)
                 try:
-                    details = _import(app, path, kind, item, name)
+                    with JobCause(app), _working(app):
+                        details = _import(app, path, kind, item, name, stop)
                 except Exception as exc:
+                    if stop.pressed:
+                        return cancelled('The user stopped the task. The file %s was not imported.' % path.name)
                     # Parser diagnostics may include arbitrary text from a malformed input.
                     raise ValueError('Could not import %s.' % path.name) from exc
             completed.append(dict(path=str(path), format=kind, **details))
+        if stop.pressed:
+            return cancelled('The user stopped the task.')
         return dict(status='ok', completed=completed)
     except ApprovalTimeout as exc:
         return dict(status='error', code='cancelled', message=str(exc), completed=completed)
+    except UserEditing as exc:
+        return dict(status='error', code=exc.code, message=str(exc), completed=completed)
     except Exception as exc:
         return dict(status='error', code='file_error', message=str(exc), completed=completed)
+    finally:
+        stop.close()
