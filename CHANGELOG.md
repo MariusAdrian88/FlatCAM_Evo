@@ -25,11 +25,13 @@ Automation (MCP):
 - added: a canvas capture can show the 2D or the 3D view and then restores your view
 - added: a save by the AI client keeps the previous project file as <name>.FlatPrj.bak
 - changed: FlatCAM asks once for a folder to read from and once for a folder to create files in, not for each file
-- changed: no question to create, change or delete objects, or to add exclusion zones. FlatCAM still asks each time for machine actions, preferences, the machine profile, removed exclusion zones, G-code text edits, a close that discards changes and a units conversion that deletes the undo history
+- changed: no question to create, change or delete objects, or to add exclusion zones. FlatCAM still asks each time for machine actions (but not for hold, stop, disconnect, or spindle off without a job), preferences, the machine profile, removed exclusion zones, G-code text edits, a close that discards changes and a units conversion that deletes the undo history
 - changed: the AI client changes only the project that it has read. After you open or switch to another project, it must ask you before it continues
 - changed: while you use an editor, the AI client can only read and measure
 - changed: Stop ends only the open edit of the AI client, and a machine stop or hold is accepted also while another call runs
 - changed: AI working instructions in Preferences -> General are now your own notes, sent to the AI client with the project status. The former factory text is removed
+- changed: an error names the wrong argument and what is accepted, and a failed G-code generation gives its cause to the AI client
+- changed: the G-code check gives long results in pages and tells when no machine profile is selected
 - fixed: the MCP server stays on when you make a new project or switch the project tab
 - fixed: the MCP server stops when the critical error window opens
 - fixed: two Excellon tools with the same diameter no longer block move, copy, rotate and slot changes by the AI client
@@ -37,9 +39,10 @@ Automation (MCP):
 Editors:
 - fixed: a save goes into the edited object, also when another object became active during the edit
 - fixed: the panel of the editor stays when a running job ends with a new object
+- fixed: an editor can be closed when its object is no longer in the project
 - fixed: Transform, Move, flip, rotate, skew, offset, scale, mirror, buffer and Set Origin are refused while an editor is open, and an editor does not open while one of them runs. Before, the editor save could put the old geometry back
 - fixed: Subtract, 2-Sided alignment and Teardrops no longer change or delete objects while an editor is open
-- changed: a large Gerber no longer freezes the window while it is loaded or saved in the editor
+- changed: a large Gerber no longer freezes the window while it is opened, or loaded or saved in the editor
 
 Undo and cancel:
 - changed: Undo and Redo wait until a running action has ended
@@ -50,6 +53,7 @@ Tcl and other:
 - changed: a failed cutout, isolate, ncc or paint command reports the reason
 - fixed: a wrong coordinate in a Tcl command gives a readable error
 - fixed: export of an Excellon object without holes gives a warning
+- fixed: the PcbWizard import shows the cause of an internal error
 - fixed: Windows vector fonts no longer give error messages when the fonts are read
 - fixed: Return in the critical error window no longer closes FlatCAM when no other window is open
 
