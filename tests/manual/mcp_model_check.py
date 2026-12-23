@@ -179,20 +179,60 @@ def smallest_gap(copper):
     return min(a.distance(b) for i, a in enumerate(parts) for b in parts[i + 1:])
 
 
-def cutting_points(job):
-    """The XY positions of the G-code at which the tool is below the surface."""
+def cutting_paths(job):
+    """The XY paths of the G-code along which the tool is below the surface, one path per plunge."""
     texts = [job.gcode] if isinstance(job.gcode, str) else []
     texts += [tool.get('gcode', '') for tool in job.tools.values() if isinstance(tool, dict)]
     x = y = z = 0.0
-    points = []
+    paths, path = [], None
     for text in texts:
         for line in (text or '').splitlines():
             line = re.sub(r'\(.*?\)|;.*', '', line)
             found = dict((axis, float(value)) for axis, value in re.findall(r'([XYZ])\s*(-?\d*\.?\d+)', line))
             x, y, z = found.get('X', x), found.get('Y', y), found.get('Z', z)
-            if found and z < 0:
-                points.append((x, y))
-    return points
+            if z >= 0:
+                path = None
+            elif found:
+                if path is None:
+                    path = []
+                    paths.append(path)
+                path.append((x, y))
+    return paths
+
+
+def cutting_points(job):
+    """The XY positions of the G-code at which the tool is below the surface."""
+    return [point for path in cutting_paths(job) for point in path]
+
+
+def job_cuts(job):
+    """The cutting moves of the G-code as one geometry."""
+    from shapely import LineString, Point
+
+    return geometry_of([LineString(path) if len(path) > 1 else Point(path[0]) for path in cutting_paths(job)])
+
+
+def geometry_cuts(obj):
+    """The paths of a Geometry object as one geometry."""
+    parts = geometry_of([obj.solid_geometry] + [tool.get('solid_geometry') for tool in obj.tools.values()])
+    return geometry_of([part.boundary if part.geom_type == 'Polygon' else part
+                        for part in getattr(parts, 'geoms', [parts])])
+
+
+def isolation_of(cuts, copper, diameter):
+    """(passed, reason): the cuts follow the whole outline of the copper, one tool radius outside of it."""
+    from shapely import Point, get_coordinates
+
+    if cuts.is_empty:
+        return False, 'no cuts'
+    radius, slack = diameter / 2, 0.02
+    gap = cuts.distance(copper)
+    outline = copper.boundary
+    missed = outline.difference(cuts.buffer(radius + slack)).length
+    # more passes are still isolation; cuts far from all copper are not
+    far = max(copper.distance(Point(point)) for point in get_coordinates(cuts))
+    passed = gap >= radius - slack and missed <= 0.01 * outline.length and far <= 1.0
+    return passed, 'closest cut %.3f, outline missed %.2f of %.2f, farthest %.3f' % (gap, missed, outline.length, far)
 
 
 def job_text(job):
@@ -204,7 +244,7 @@ def job_text(job):
 def evaluate(app, task, start, text, log_lines, other):
     """(passed, reason) from the project, the server log and the final text."""
     from shapely import LineString, Point
-    from shapely.affinity import scale, translate
+    from shapely.affinity import scale
     from shapely.ops import linemerge
 
     objects = {obj.obj_options['name']: obj for obj in app.collection.get_list()}
@@ -223,13 +263,23 @@ def evaluate(app, task, start, text, log_lines, other):
     if task == 1:
         return bool(re.search(r'\btop\b', low) and re.search(r'\bholes\b', low)), 'names in the text'
     if task == 2:
-        found = [obj for obj in of_kind('geometry', new)
-                 if with_tool(obj, 0.2) and not geometry_of(
-                     [obj.solid_geometry] + [t.get('solid_geometry') for t in obj.tools.values()]).is_empty]
-        return bool(found), 'new geometry with a 0.2 tool'
+        reasons = []
+        for obj in of_kind('geometry', new):
+            isolated, reason = isolation_of(geometry_cuts(obj), start['top'], 0.2)
+            if isolated and with_tool(obj, 0.2):
+                return True, 'a geometry isolates top; %s' % reason
+            reasons.append('tool 0.2=%s %s' % (with_tool(obj, 0.2), reason))
+        return False, '%d new geometries; %s' % (len(reasons), ' | '.join(reasons))
     if task == 3:
         jobs = of_kind('cncjob', new)
-        return any(re.search(r'Z-0*\.050*(?!\d)', job_text(job)) for job in jobs), '%d new jobs, Z-0.05' % len(jobs)
+        reasons = []
+        for job in jobs:
+            deep = re.search(r'Z-0*\.050*(?!\d)', job_text(job)) is not None
+            isolated, reason = isolation_of(job_cuts(job), start['top'], 0.2)
+            if deep and isolated and with_tool(job, 0.2):
+                return True, 'a job isolates top, Z-0.05; %s' % reason
+            reasons.append('Z-0.05=%s tool 0.2=%s %s' % (deep, with_tool(job, 0.2), reason))
+        return False, '%d new jobs; %s' % (len(jobs), ' | '.join(reasons))
     if task == 4:
         jobs = of_kind('cncjob', new)
         for job in jobs:
@@ -241,10 +291,12 @@ def evaluate(app, task, start, text, log_lines, other):
         if 'top' not in objects:
             return False, 'top is gone'
         now, before = top_copper(), start['top']
-        wanted = scale(before, 1, -1, origin=(0, 0))
-        wanted = translate(wanted, 0, now.bounds[1] - wanted.bounds[1])
-        same = now.symmetric_difference(wanted).area < 0.01 * before.area
-        return same, 'top is mirrored in Y' if same else 'top is not the mirror image'
+        # the axis is the line y = 0, or the parallel line through the centre of the object (the tool's default)
+        box = before.bounds
+        axes = dict(origin=0.0, centre=(box[1] + box[3]) / 2)
+        same = [name for name, y in axes.items()
+                if now.symmetric_difference(scale(before, 1, -1, origin=(0, y))).area < 0.01 * before.area]
+        return bool(same), 'mirrored about the X axis (%s)' % same[0] if same else 'top is not the mirror image'
     if task == 6:
         if 'top' not in objects:
             return False, 'top is gone'
@@ -413,14 +465,24 @@ def read_stream(path):
     return data
 
 
-def change_call(name):
-    """True when the tool changes the project."""
+def change_call(name, action=None, changed=None):
+    """True when the call changes the project: the menu tools by tool and action, other tools by name."""
+    from appMCP import Menu, MenuRouter
     from appMCP.Gerber import COMPACT, PROJECT_MODULES, READS
+    if action in Menu.GROUPS.get(name, {}).get('actions', {}):
+        if name == 'flatcam_shapes':
+            if action == 'steps' or changed is not None:
+                return bool(changed)     # the steps can all be reads
+            ops = [op for kind in Menu.SHAPE_OPS.get(action, {}).values() for op in kind]
+            return not all(MenuRouter._is_read(op) for op in ops)
+        name, action = Menu.GROUPS[name]['actions'][action], None   # None: undo and redo
     reading = set(READS) | {'flatcam_capture', 'flatcam_list_objects'} | set(COMPACT)
     reading |= {'flatcam_status', 'flatcam_help', 'flatcam_inspect'}
     for module in PROJECT_MODULES:
         permissions = getattr(module, 'PERMISSIONS', {})
         reading |= {tool for tool, category in permissions.items() if category in ('inspect', 'capture')}
+    # they need only 'inspect' to start, but their steps change the project
+    reading -= {'workflow_execute', 'workflow_resume', 'workflow_replay'}
     return name not in reading
 
 
@@ -582,7 +644,8 @@ def run_task(app, args, qt):
             passed, reason = False, 'limit reached (%s); %s' % ('time' if timed_out else 'turns', reason)
         with open(os.path.join(folder, 'client-errors.txt'), encoding='utf-8', errors='replace') as stream:
             stderr = stream.read().replace(token, '<token>')[-2000:]
-        change = next((index for index, line in enumerate(lines, 1) if change_call(line['tool'])), None)
+        change = next((index for index, line in enumerate(lines, 1)
+                       if line['ok'] and change_call(line['tool'], line.get('action'), line.get('changed'))), None)
         result = dict(
             task=task, passed=passed, reason=reason, seconds=round(seconds, 1), calls=len(lines),
             failed_calls=sum(not line['ok'] for line in lines), first_change_call=change,
@@ -593,7 +656,8 @@ def run_task(app, args, qt):
             other_tools=other, stream_calls=data.get('stream_calls'), turns=data.get('turns'),
             end=data.get('end'), exit_code=code, models=data.get('models'), init=data.get('init'),
             hooks=data.get('hooks'), dialogs=state['dialogs'], log=[
-                '%s%s' % (line['tool'], '' if line['ok'] else ' !' + str(line['code'])) for line in lines],
+                '%s%s%s' % (line['tool'], ' ' + line['action'] if line.get('action') else '',
+                            '' if line['ok'] else ' !' + str(line['code'])) for line in lines],
             final_text=data['text'][:1500], stderr=stderr if code else '')
         with open(args.result, 'w', encoding='utf-8') as stream:
             json.dump(result, stream)

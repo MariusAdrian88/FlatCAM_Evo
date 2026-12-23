@@ -6,6 +6,20 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+23.12.2026
+
+Automation (MCP):
+- fixed: a refused change of a G-code copy tells the AI client the reason of the machine profile check. Before, it reported an internal error
+- changed: after a G-code check, the AI client is told to export only if no violation was found. If some moves could not be checked, it must tell you first. Without a machine profile, it must ask you to select one and check again
+- fixed: an AI client that comes back after many other clients can no longer change a different project without a question, and it keeps its undo steps
+- fixed: Disconnect removes the folder permissions of all AI clients
+- fixed: two Excellon holes at the same position are different for the AI client if their tools have different attributes, and a hole keeps its reference when another tool is removed
+- fixed: after the AI client moves an Excellon hole onto a hole of another tool, it gets the reference of the moved hole. Before, it could get the reference of the other hole, or no reference if two holes changed places
+
+Undo:
+- fixed: the tool table of an Excellon object and the aperture table of a Gerber object show the correct content after Undo and Redo
+- fixed: Undo no longer closes the open aperture table of a Gerber object
+
 22.12.2026
 
 Automation (MCP):

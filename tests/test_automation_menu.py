@@ -1350,6 +1350,98 @@ def test_shape_references(shape_app, subtests):
         assert [tool['data']['tools_drill_cutz'] for tool in
                 app.collection.get_by_name('three tools').tools.values()] == [-3]
 
+    def attribute_tools(obj, app_obj):
+        obj.tools = {number: dict(tooldia=1.0, drills=drills, slots=[], solid_geometry=[],
+                                  attributes={'.AperFunction': function})
+                     for number, function, drills in ((1, 'ViaDrill', [Point(1, 1), Point(5, 5)]),
+                                                      (2, 'ComponentDrill', [Point(1, 1)]))}
+        obj.create_geometry()
+
+    def activate(name):
+        app.collection.set_all_inactive()
+        app.collection.set_active(name)
+        return app.collection.get_by_name(name)
+
+    with subtests.test('the attributes of a tool are part of the ref, the other tools are not'):
+        app.app_obj.new_object('excellon', 'attribute tools', attribute_tools, plot=False, autoselected=False)
+        rows = _rows(connection, 'attribute tools')
+        kept = {row['ref'] for row in rows if row['bounds'][0] > 3}
+        assert [row['count'] for row in rows] == [1, 1, 1], rows
+        refs = {row['ref'] for row in rows}
+        for row in rows:
+            if row['ref'] not in kept:
+                # 1 of these 2 removes the only drill of the second tool
+                assert _edit(connection, ['attribute tools'], ('delete_shape', dict(ref=row['ref'])))['status'] == 'ok'
+                assert {other['ref'] for other in _rows(connection, 'attribute tools')} == refs - {row['ref']}
+                app.history.undo()
+                assert {other['ref'] for other in _rows(connection, 'attribute tools')} == refs
+
+    with subtests.test('a hole that is moved onto a hole of another tool gives its own ref'):
+        def apart(obj, app_obj):
+            obj.tools = {number: dict(tooldia=1.0, drills=[Point(at, at)], slots=[], solid_geometry=[],
+                                      attributes={'.AperFunction': function})
+                         for number, function, at in ((1, 'ViaDrill', 10), (2, 'ComponentDrill', 20))}
+            obj.create_geometry()
+
+        for at, to in ((10, 20), (20, 10)):
+            name = 'apart %d' % at
+            app.app_obj.new_object('excellon', name, apart, plot=False, autoselected=False)
+            rows = {round(row['bounds'][0] + .5): row['ref'] for row in _rows(connection, name)}
+            moved = _edit(connection, [name], ('move_shape', dict(ref=rows[at], offset=[to - at, to - at])))
+            assert moved['status'] == 'ok', moved
+            refs = {row['ref'] for row in _rows(connection, name)}
+            assert rows[to] in refs and set(moved['objects'][name]['refs']) == refs - {rows[to]}, moved
+
+        app.app_obj.new_object('excellon', 'swap', apart, plot=False, autoselected=False)
+        rows = {round(row['bounds'][0] + .5): row['ref'] for row in _rows(connection, 'swap')}
+        swapped = _edit(connection, ['swap'], ('move_shape', dict(ref=rows[10], offset=[10, 10])),
+                        ('move_shape', dict(ref=rows[20], offset=[-10, -10])))
+        assert swapped['status'] == 'ok', swapped
+        refs = {row['ref'] for row in _rows(connection, 'swap')}
+        assert set(swapped['objects']['swap']['refs']) == refs and not refs & set(rows.values()), swapped
+
+    with subtests.test('the Properties tables follow Undo and Redo'):
+        holes = activate('attribute tools')
+        holes.obj_options['multicolored'] = False
+        holes.build_ui()
+        table = holes.ui.tools_table
+        second = next(row['ref'] for row in _rows(connection, 'attribute tools') if row['ref'] not in kept)
+        # the second drill at (1, 1) goes too, so 1 tool disappears
+        first = next(row['ref'] for row in _rows(connection, 'attribute tools') if row['ref'] not in kept | {second})
+
+        def drill_counts():
+            return [table.item(row, 2).text() for row in range(table.rowCount() - 2)]
+
+        assert drill_counts() == ['2', '1']
+        for ref in (second, first):
+            assert _edit(connection, ['attribute tools'], ('delete_shape', dict(ref=ref)))['status'] == 'ok'
+        edited = drill_counts()
+        app.history.undo()
+        app.history.undo()
+        assert drill_counts() == ['2', '1']
+        app.history.redo()
+        app.history.redo()
+        assert drill_counts() == edited != ['2', '1']
+
+        copper = activate('copy')
+
+        copper.ui.aperture_table_visibility_cb.click()
+
+        def codes():
+            assert copper.ui.aperture_table_visibility_cb.isChecked()  # the open table stays open
+            assert not copper.ui.apertures_table.isHidden()
+            return [copper.ui.apertures_table.item(row, 1).text()
+                    for row in range(copper.ui.apertures_table.rowCount())]
+
+        assert codes() == ['10']
+        add_pad = ('add_pad', dict(shape='C', position=[9, 9], diameter=3))
+        assert _edit(connection, ['copy'], add_pad)['status'] == 'ok'
+        assert codes() == ['10', '11']
+        app.history.undo()
+        assert codes() == ['10']
+        app.history.redo()
+        assert codes() == ['10', '11']
+
     before = object_state(obj)
     steps = len(app.history.undo_stack)
     add = ('add_pad', dict(shape='C', position=[9, 9], diameter=1))
@@ -1706,7 +1798,12 @@ def _job_arrives(patch, app, *names):
     patch.setattr(app.collection, 'append', made)
 
 
-def test_isolation_job_through_menu(real_app, menu_client, monkeypatch, subtests):  # noqa: F811
+def test_isolation_job_through_menu(real_app, menu_client, monkeypatch, tmp_path, subtests):  # noqa: F811
+    from appCommon.machine_profile.profile import MachineProfile, save_profile
+    from appCommon.machine_profile.records import CheckResult
+    from appCommon.machine_profile.writer import FileGate
+    from appObjects import CNCJobObject
+
     iso = menu_client('flatcam_cam', action='isolate', objects='top', args=dict(dia='0.2'))
     assert iso['status'] == 'ok' and 'generate' in iso['next'] and iso['created'][0] in iso['next']
     job = menu_client('flatcam_gcode', action='generate', objects=iso['created'], args=dict(cut_z=-0.05))
@@ -1717,6 +1814,30 @@ def test_isolation_job_through_menu(real_app, menu_client, monkeypatch, subtests
         fast = menu_client('flatcam_gcode', action='generate', objects=iso['created'],
                            args=dict(cut_z=-0.05, spindle_speed=10000))
         assert fast['status'] == 'ok' and 'warning' not in fast, fast
+    with subtests.test('export is a next step only after a check without a confirmed violation'), \
+            monkeypatch.context() as machine:
+        def checked(profile, check):
+            machine.setitem(real_app.options, 'global_machine_profile', profile)
+            done = menu_client('flatcam_gcode', action='check', objects=job['name'])
+            assert done['status'] == 'ok' and done['check'] == check, done
+            return done.get('next', '')
+
+        machine.setitem(real_app.options, 'global_machine_profiles_folder', str(tmp_path))
+        for name, bed in (('large', 1000), ('small', 1)):
+            save_profile(MachineProfile(name=name, bed_x=bed, bed_y=bed, z_travel=50, work_offset=(100, 100, -20)),
+                         str(tmp_path))
+        for profile in ('None', 'gone'):
+            hint = checked(profile, 'not_checked')
+            assert 'select a machine profile' in hint and 'gcode check' in hint and 'export' not in hint
+            assert len(hint) <= 120 and job['name'] in hint
+        # the start position of a generated job is unknown, so a part of it stays unverified
+        hint = checked('large', 'partial')
+        assert 'Tell the user' in hint and 'gcode export' in hint and job['name'] in hint
+        assert checked('small', 'violations') == ''
+        machine.setattr(CNCJobObject, '_profile_gate', lambda *args: FileGate(False, 'Correction refused.'))
+        assert checked('large', 'not_checked') == ''
+        machine.setattr(CNCJobObject, '_profile_gate', lambda *args: FileGate(result=CheckResult()))
+        assert 'gcode export' in checked('large', 'checked')
     with subtests.test('a workflow in the menu form'):
         steps = [dict(tool='flatcam_cam', action='isolate', objects='top', args=dict(dia=0.3)),
                  dict(tool='flatcam_gcode', action='generate', objects='top_iso_1')]
@@ -2855,11 +2976,11 @@ def _client_cases(tmp_path, app, monkeypatch, subtests):
             source = granted / 'in.gbr'
             source.write_text('%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,1*%\nD10*\nX010000Y010000D03*\nM02*\n')
 
-            def read_and_write(number):
+            def read_and_write(number, bridge='c'):
                 done = len(asked)
-                assert run('c', session, 'file_import', path=str(source))['status'] == 'ok'
+                assert run(bridge, session, 'file_import', path=str(source))['status'] == 'ok'
                 read = len(asked) - done
-                assert run('c', session, 'file_export', name='top',
+                assert run(bridge, session, 'file_export', name='top',
                            path=str(granted / ('%d.gbr' % number)))['status'] == 'ok'
                 return read, len(asked) - done - read
 
@@ -2880,12 +3001,47 @@ def _client_cases(tmp_path, app, monkeypatch, subtests):
             assert app.collection.get_by_name('gone') is None
             assert read_and_write(3) == (0, 1)  # only the grants of the cleared direction are gone
 
+        with subtests.test('Disconnect deletes the folder grants of each bridge'):
+            tool.mcp.disconnect_client('permission')  # a lost connection: it keeps its grants
+            session = connect('d')[1]
+            tool.mcp.disconnect_client()
+            session = connect('c')[1]
+            assert read_and_write(5) == (1, 1)
+
         with subtests.test('Stop deletes the folder grants'):
             stop()
             start()
             session = connect('c')[1]
             assert read_and_write(4) == (1, 1)
             leave('c', session)
+
+        with subtests.test('a record lasts as long as its bridge process, also after many other bridges'):
+            def lose(bridge):  # the connection goes, the bridge process stays
+                connect(bridge)
+                tool.mcp.disconnect_client('permission')
+
+            lose('e')
+            for number in range(10):
+                lose('x%d' % number)
+            leave('f', connect('f')[1])  # the bridge process ends
+            assert app.f_handlers.on_file_new_project() != 'fail'
+            tool = app.automation_tool  # a new project rebuilds the plugins; the server moves to the new one
+            _gerber(app, 'mine', _BOARD)
+
+            def delete(bridge, at):
+                return run(bridge, at, 'flatcam_objects', action='delete', objects='mine')
+
+            session = connect('e')[1]
+            status = run('e', session, 'flatcam_status')
+            assert status.get('accept'), status
+            assert delete('e', session).get('code') == 'project_changed'
+            run('e', session, 'flatcam_status', accept_project=status['accept'])
+            assert delete('e', session)['status'] == 'ok'
+            leave('e', session)
+            _gerber(app, 'mine', _BOARD)
+            session = connect('f')[1]  # nothing is kept of it: it binds at once, like a new bridge
+            assert delete('f', session)['status'] == 'ok'
+            leave('f', session)
     finally:
         if tool.mcp.listener.isListening():
             stop()

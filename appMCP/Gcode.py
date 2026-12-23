@@ -275,7 +275,7 @@ def _edit_copy(client, job, args):
             or not _unchanged_uncertainty(gate, baseline, candidate, raw)):
         return dict(_error('profile_rejected', gate.error or gate.source_note or
                            'A machine profile must check every changed motion; no new uncertainty is allowed.'),
-                    profile=_check(gate))
+                    profile=_check(gate, profile_before[0], {}))
     check = gate.result.status.value
     prompt = ('Review edited CNCJob copy %r -> %r.\nNo original will change and nothing will be sent.\n'
               'Machine profile: %r (%s). All changed motion is checked; original unchanged positioning uncertainty '

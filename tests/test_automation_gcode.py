@@ -609,17 +609,27 @@ def test_gcode_reviewed_edit_copy(real_app, monkeypatch, tmp_path):
         names=['reviewed_copy'], outname='snippet_copy', snippet='prepend', before_line=2))
     assert snippet['status'] == 'ok', snippet
     assert 'Locally configured review snippet' in app.collection.get_by_name('snippet_copy').source_file
-    for replacements in ([dict(find='X2', replacement='X300', count=1)],
-                         [dict(find='X2', replacement='#1=3', count=1)],
-                         [dict(find='G0 X1', replacement='G0 X9', count=1)],
-                         [dict(find='missing', replacement='X3', count=1)]):
-        invalid = dict(args, outname='invalid_copy', replacements=replacements)
-        assert client.call('flatcam_edit_gcode_copy', invalid)['status'] == 'error'
+    for find, replacement, code, cause in (
+            ('X2', 'X300', 'profile_rejected', 'Line 3'),
+            ('X2', '#1=3', 'gcode_failed', 'Only plain numeric G-code'),
+            ('G0 X1', 'G0 X9', 'profile_rejected', 'no new uncertainty'),
+            ('missing', 'X3', 'gcode_failed', 'replacement count does not match')):
+        invalid = dict(args, outname='invalid_copy', replacements=[dict(find=find, replacement=replacement, count=1)])
+        refused = client.call('flatcam_edit_gcode_copy', invalid)
+        assert refused['code'] == code, refused
+        assert cause in refused['message'] + json.dumps(refused.get('profile')), refused
         assert app.collection.get_by_name('invalid_copy') is None
+    with monkeypatch.context() as many:
+        many.setattr(source, 'source_file', raw.replace('M2\n', 'G1 X300\nG1 X4\n' * 150 + 'M2\n'))
+        flood = client.call('flatcam_edit_gcode_copy', dict(args, outname='invalid_copy'))
+        assert flood['code'] == 'profile_rejected', flood
+        assert len(flood['profile']['violations']) == 100 < flood['profile']['violation_count'], flood
     assert client.call('flatcam_edit_gcode_copy', dict(args, outname='edit_original'))['status'] == 'error'
     with monkeypatch.context() as missing:
         missing.setitem(app.options, 'global_machine_profile', 'None')
-        assert client.call('flatcam_edit_gcode_copy', dict(args, outname='unchecked_copy'))['status'] == 'error'
+        refused = client.call('flatcam_edit_gcode_copy', dict(args, outname='unchecked_copy'))
+        assert refused['code'] == 'profile_rejected' and refused['profile']['check'] == 'not_checked', refused
+        assert 'No machine profile is selected' in refused['profile']['note'], refused
         assert app.collection.get_by_name('unchecked_copy') is None
     saved = source.prepend_snippet
 

@@ -3054,7 +3054,7 @@ def _streamable_request(server, method='POST', path='/mcp', body=None, raw=None,
     lines.extend('%s: %s' % header for header in extra)
     socket.write(('\r\n'.join(lines) + '\r\n\r\n').encode() + payload)
     data = b''
-    for _ in range(300):
+    for _ in range(3000):  # each request gets an answer; under the parallel load of the gate 3 s was too short
         data += bytes(socket.readAll())
         if socket.state() != QTcpSocket.SocketState.ConnectedState:
             break
@@ -3272,6 +3272,21 @@ def test_streamable_http_raw_protocol(subtests, monkeypatch, tmp_path):
             stream_socket = None
             assert rpc('tools/list', session=session)[0] == 404
             assert _streamable_request(server, method='GET', path='/mcp', session=session)[0] == 404
+
+        with subtests.test('the menu list announces no change and sends none'), monkeypatch.context() as patch:
+            patch.setattr(runner, 'mcp_profile', 'menu', raising=False)
+            _status, headers, body = rpc('initialize', dict(protocolVersion='2025-11-25', capabilities={},
+                                                            clientInfo=dict(name='raw', version='1')))
+            session = headers['mcp-session-id']
+            assert json.loads(body)['result']['capabilities'] == {'tools': {}}
+            assert rpc('notifications/initialized', session=session, request_id=None)[0] == 202
+            rpc('tools/list', session=session)
+            patch.setattr(runner, 'mcp_profile', 'full')  # the user picks another list in the panel
+            listener, greeting = _streamable_open_get(server, session)
+            QTest.qWait(450)
+            assert b'list_changed' not in greeting + bytes(listener.readAll())
+            assert _streamable_request(server, method='DELETE', path='/mcp', session=session)[0] == 200
+            listener.deleteLater()
 
         status, headers, body = rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={},
                                                        clientInfo=dict(name='raw', version='1')))

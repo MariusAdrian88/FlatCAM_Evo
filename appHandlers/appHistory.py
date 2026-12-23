@@ -1024,6 +1024,13 @@ class HistoryManager:
 
     def restore_state(self, obj, state):
         changed_keys = set(obj.obj_options)
+
+        def apertures():
+            return {code: {k: v for k, v in tool.items() if k != 'geometry'} for code, tool in obj.tools.items()}
+
+        has_table = getattr(obj, 'ui', None) is not None and obj.kind in ('gerber', 'excellon')
+        old_apertures = apertures() if has_table and obj.kind == 'gerber' else None
+        shown = old_apertures is not None and obj.ui.aperture_table_visibility_cb.isChecked()
         restore_object_state(obj, state)
         options = obj.obj_options
         # Refresh dependent widgets only after all geometry, options and identity are restored.
@@ -1039,6 +1046,20 @@ class HistoryManager:
         if hasattr(obj, 'optionChanged'):
             for key in changed_keys | set(options):
                 obj.optionChanged.emit(key)
+        if has_table:
+            # the tool table of Properties shows the old tools until it is built again
+            try:
+                if obj.kind == 'gerber' and not states_equal(old_apertures, apertures()):
+                    # a Gerber object builds its aperture table 1 time, the marks belong to the old apertures
+                    obj.ui_build, obj.marked_rows = False, []
+                    obj.clear_plot_apertures()
+                if shown:
+                    # the state holds an old value of this view option: the open table stays open
+                    obj.ui.aperture_table_visibility_cb.setChecked(True)
+                if self.collection.get_active() is obj:
+                    obj.build_ui()
+            except Exception as e:
+                log.debug("HistoryManager.restore_state() build_ui --> %s" % str(e))
         self.after_change(obj, None)
 
     def delete_objects(self, objects):

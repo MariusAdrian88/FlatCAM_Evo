@@ -1,15 +1,12 @@
 """
-What FlatCAM keeps of one AI client beyond one connection, for each bridge id. The records live as long as the
-FlatCAM process, also over a restart of the server.
+What FlatCAM keeps of one AI client beyond one connection, for each bridge id. A record lives as long as its bridge
+process, also over a restart of the server.
 """
 
-from collections import OrderedDict
 import secrets
 from weakref import WeakKeyDictionary, ref
 
-LIMIT = 8
-
-_records = OrderedDict()
+_records = {}
 _keys = WeakKeyDictionary()
 
 
@@ -62,16 +59,19 @@ def key_of(project):
 
 def record(bridge_id=None):
     """
-    The record of the bridge `bridge_id`; above LIMIT bridges, the one not connected for the longest time goes.
-    Without an id (no bridge), a new record that lasts as long as the connection.
+    The record of the bridge `bridge_id`, kept until forget() says that its process ended: a client that comes back
+    must not bind another project without a question. A bridge that is killed, or cannot reach the server when it
+    ends, says nothing: its record, which is small and holds weak references, stays until FlatCAM ends. Without an
+    id (no bridge), a new record that lasts as long as the connection.
     """
     if bridge_id is None:
         return Record()
-    found = _records.pop(bridge_id, None) or Record()
-    _records[bridge_id] = found
-    while len(_records) > LIMIT:
-        _records.popitem(last=False)
-    return found
+    return _records.setdefault(bridge_id, Record())
+
+
+def forget(bridge_id):
+    """Delete the record of a bridge whose process ends."""
+    _records.pop(bridge_id, None)
 
 
 def forget_grants(writing=None):

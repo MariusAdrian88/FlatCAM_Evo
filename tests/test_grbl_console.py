@@ -2174,7 +2174,13 @@ class TestDockedJogPage(unittest.TestCase):
                     worker.join()
                     _qapp.processEvents()
                     self.assertEqual(result, ['finished'])
-                    self.assertFalse(self.tool._spindle_on)
+
+                    def spindle_stopped():
+                        # GRBL leaves Ov: (the spindle state) out of a report that carries WCO:, also out of the last one
+                        self.tool._poll_idle_status()
+                        return not self.tool._spindle_on
+
+                    self.wait_native(spindle_stopped)
                     self.assertEqual(self.tool._progress_latest, (len(lines), len(lines)))
                     self.assertNotIn('S12000', [call.args[0] for call in commands.call_args_list])
                 finally:

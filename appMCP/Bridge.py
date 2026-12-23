@@ -111,6 +111,7 @@ def _post(port, headers, body=None, method='POST', cancel=None, timeout=None):
                 raise _Cancelled
             connection.request(method, '/mcp', body, headers)
         except OSError:
+            # also safe to repeat after a part was sent: the server never runs a body shorter than its Content-Length
             raise _NotSent from None
         try:
             waited = 0

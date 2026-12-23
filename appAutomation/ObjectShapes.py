@@ -178,7 +178,10 @@ def _load_excellon(shapes, obj):
         _fixed_steps=getattr(obj, '_fixed_steps', None)))
     factor = _length_factor(obj.units, loaded.units)
     shapes.plated = [(number, tool['tooldia'] * factor, tool.get('plated')) for number, tool in obj.tools.items()]
-    shapes.tool_data = {number: _canon(tool.get('data') or {}) for number, tool in obj.tools.items()}
+    # (attributes, data) of each tool. The data are large and every hole of the tool is named with them: 1 short value
+    shapes.tool_data = {number: (_canon(tool.get('attributes') or {}),
+                                 hashlib.sha1(repr(_canon(tool.get('data') or {})).encode()).hexdigest())
+                        for number, tool in obj.tools.items()}
 
 
 def _load_geometry(shapes, obj, tool):
@@ -310,12 +313,11 @@ def _payloads(shapes, entries):
             points = [record['center']] if record['type'] == 'drill' else record['endpoints']
             number = _tool_of(shapes, key, shape)
             plated = next((p for n, _width, p in shapes.plated if n == number), None)
-            # only the data tell 2 such tools apart; a save numbers the tools again, so not the number
-            twin = any(n != number and p == plated and same_diameter(width, float(key))
-                       for n, width, p in shapes.plated)
+            # the attributes and data tell 2 such tools apart; a save numbers the tools again, so not the number.
+            # Always part of the ref: it must not change when the other tool is removed
             payloads.append((record['type'], round(float(key), 6), plated,
                              _canon(shapes.to_attributes.get(getattr(shape, '_exc_to_id', 0))),
-                             _canon([list(point) for point in points]), shapes.tool_data.get(number) if twin else None))
+                             _canon([list(point) for point in points]), *shapes.tool_data.get(number, (None, None))))
         return payloads
     geometries = [shape.geo for _key, shape in entries]
     rings = [i for i, g in enumerate(geometries) if g.geom_type in ('LinearRing', 'Polygon')]
@@ -581,15 +583,25 @@ def _filtered(shapes, entries, params, units):
 
 
 def _identity(shapes, payload):
-    # a save can add tool data: they do not make a shape a new one
+    # a save can add tool data, but no tool attributes: the data do not make a shape a new one
     return payload[:-1] if shapes.kind == 'excellon' else payload
 
 
 def _new_references(before, after):
     """The references of the shapes of 'after' that 'before' did not have, at most MAX_REFS."""
-    old = Counter(_identity(before, payload) for _digest, payload in _references(before, before.before))
-    found = []
+    same = Counter(payload for _digest, payload in _references(before, before.before))
+    rest = []
     for digest, payload in _references(after, _entries(after)):
+        if same[payload]:
+            same[payload] -= 1
+        else:
+            rest.append((digest, payload))
+    # only the shapes without an equal one are compared by less: a moved hole can lie on the hole of another tool
+    old = Counter()
+    for payload, count in same.items():
+        old[_identity(before, payload)] += count
+    found = []
+    for digest, payload in rest:
         identity = _identity(after, payload)
         if old[identity]:
             old[identity] -= 1

@@ -104,6 +104,14 @@ def tool_result(result, units=None):
     return answer
 
 
+def _changed(result):
+    """True or False if a shape edit says that it changed something, else None. For the call log."""
+    objects = result.get('objects')
+    parts = [result, *(objects.values() if isinstance(objects, dict) else ())]
+    found = [part['changed'] for part in parts if isinstance(part, dict) and isinstance(part.get('changed'), bool)]
+    return any(found) if found else None
+
+
 class Server(QtCore.QObject):
     identity = QtCore.pyqtSignal(str)
     error = QtCore.pyqtSignal(str)
@@ -142,6 +150,7 @@ class Server(QtCore.QObject):
         # Optional record of the tool calls: sizes and results, never arguments or the token.
         self.call_log = os.environ.get('FLATCAM_MCP_LOG')
         self._call = None
+        self.announces_changes = False  # set by initialize
         self._http_idle_timer = QtCore.QTimer(self, interval=250)
         self._http_idle_timer.timeout.connect(self._check_http_idle)
         self._http_idle_timer.start()
@@ -242,8 +251,8 @@ class Server(QtCore.QObject):
     def disconnect_client(self, reason='user'):
         """
         Take the place from the client. 'user': the user does not want this client, so its bridge (without a bridge:
-        its name) is refused until the next start and its folder grants go. 'permission': the same bridge can connect
-        again with its record.
+        its name) is refused until the next start and the folder grants of each bridge go. 'permission': the same
+        bridge can connect again with its record.
         """
         # Immediate revocation without stopping the listener: dropping the
         # client closes it through the same path as a lost connection, so a
@@ -253,7 +262,7 @@ class Server(QtCore.QObject):
                 self.refused.add(self.bridge_id)
             elif self.client_name:
                 self.refused_names.add(self.client_name)
-            self.client.record.forget_grants()
+            Approvals.forget(self.client)
         stream, self.stream = self.stream, None
         self.path = None
         if stream is not None:
@@ -476,6 +485,9 @@ class Server(QtCore.QObject):
     def _http_receive(self, socket, method, headers, body):
         session = headers.get('mcp-session-id')
         bridge = headers.get('x-flatcam-bridge', '')[:100] or None
+        if method == 'DELETE' and bridge is not None and session is not None:
+            # a bridge sends it only when its process ends, also after it lost the place or was disconnected
+            Records.forget(bridge)
         if bridge in self.refused:
             return self._respond(socket, b'403 Forbidden', DISCONNECTED.encode(), b'text/plain; charset=utf-8')
         if method == 'GET':
@@ -580,7 +592,8 @@ class Server(QtCore.QObject):
             tools = self.client.tools
             if tools != self.last_tools:
                 self.last_tools = tools
-                self.send(method='notifications/tools/list_changed')
+                if self.announces_changes:  # the panel can pick another list for a client of the menu
+                    self.send(method='notifications/tools/list_changed')
 
     def dispatch(self, request):
         method = request['method']
@@ -610,9 +623,12 @@ class Server(QtCore.QObject):
             self.initialized = True
             self.client_name = info['name'][:100]
             self.identity.emit(self.client_name)
-            result = dict(protocolVersion=self.protocol_version, capabilities={'tools': {'listChanged': True}},
+            menu = self.client.profile == 'menu'
+            self.announces_changes = not menu  # the menu list never changes
+            result = dict(protocolVersion=self.protocol_version,
+                          capabilities={'tools': {'listChanged': True} if self.announces_changes else {}},
                           serverInfo=dict(name='FlatCAM', version='1'))
-            if self.client.profile == 'menu':
+            if menu:
                 result['instructions'] = Menu.INSTRUCTIONS
             return self.send(key, result=result)
         if method == 'ping':
@@ -673,6 +689,7 @@ class Server(QtCore.QObject):
                         # only a plain word, so that no free text of an argument is written
                         action=action if isinstance(action, str) and action.isidentifier() else None,
                         ok=not response['isError'], code=result.get('code') if response['isError'] else None,
+                        changed=_changed(result),
                         in_chars=len(json.dumps(arguments, separators=(',', ':'))),
                         out_chars=len(response['content'][0]['text']), images=len(response['content']) - 1)
             with open(self.call_log, 'a', encoding='utf-8') as stream:

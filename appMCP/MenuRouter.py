@@ -899,10 +899,14 @@ def _finisher(client, tool, action, before, targets, filled):
             if warning:
                 result['warning'] = warning
         names = new or ([] if action.startswith('import') else targets)
-        if action != 'check' or not result.get('violation_count'):
-            hint = _next(action, names)
-            if hint:
-                result['next'] = hint
+        key = action
+        if action == 'check' and result.get('check') != 'checked':
+            # no export hint after violations; an 'error' says why a check could not run
+            key = None if result.get('error') else {'partial': 'check_partial',
+                                                    'not_checked': 'check_no_profile'}.get(result.get('check'))
+        hint = _next(key, names)
+        if hint:
+            result['next'] = hint
         return result
 
     return finish

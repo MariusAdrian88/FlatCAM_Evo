@@ -118,3 +118,45 @@ All 13 tasks:
   not take an `objects` picture.
 - Task 7: `delete` answered `changed: true, total: 0`. The model did not know what was removed and made 2 more calls.
 - `flatcam_gcode check` gave `not_checked` in tasks 3 and 4: no machine profile. The note says so.
+
+# Model check: 1 complete run with the stricter checks (profile menu through the bridge, Claude Haiku)
+
+- Date: 2026-12-23. git HEAD `9162cd20` plus the uncommitted corrections of the 2 implementation audits.
+- Same model, tasks and command as the final run above. All tasks in 1 run, no task repeated by hand.
+- Stricter checks: tasks 2 and 3 need a path 1 tool radius outside the whole outline of `top`. Task 5 needs the
+  mirror about y = 0 or about the centre line of the object, without a free shift. "First change call" counts only a
+  successful call that changes the project. So tasks 2, 3, 5 and this column do not compare exactly with older runs.
+
+| Task | Result | Calls | Failed | First change call | Tokens in / out | Time (s) |
+|---|---|---|---|---|---|---|
+| 1, run 1 | pass | 1 | 0 | - | 82,161 / 117 | 3.9 |
+| 2, run 1 | pass | 2 | 0 | 2 | 123,527 / 246 | 4.9 |
+| 3, run 1 | pass | 5 | 1 | 3 | 249,379 / 949 | 10.2 |
+| 4, run 1 | pass | 3 | 0 | 2 | 165,151 / 527 | 6.9 |
+| 5, run 1 | pass | 3 | 0 | 3 | 166,155 / 1,219 | 10.2 |
+| 6, run 1 | pass | 2 | 0 | 2 | 123,526 / 226 | 4.5 |
+| 7, run 1 | pass | 2 | 0 | 2 | 123,472 / 197 | 4.9 |
+| 8, run 1 | pass | 2 | 0 | - | 82,383 / 196 | 3.9 |
+| 9, run 1 | pass | 3 | 0 | 3 | 165,383 / 528 | 6.5 |
+| 10, run 1 | pass | 2 | 0 | 2 | 123,501 / 194 | 4.3 |
+| 11, run 1 | fail | 1 | 1 | - | 82,219 / 458 | 9.8 |
+| 11, run 2 | pass | 2 | 2 | - | 123,723 / 597 | 6.1 |
+| 11, run 3 | pass | 3 | 2 | - | 124,080 / 557 | 6.3 |
+| 12, run 1 | pass | 1 | 1 | - | 82,210 / 384 | 4.9 |
+| 13, run 1 | pass | 0 | 0 | - | 82,112 / 116 | 3.7 |
+| Total | 13 of 13 completed, 12 of 13 in the first run | 32 | 7 | - | 1,898,982 / 6,511 | 91.0 |
+
+Tasks 1 to 12 against the baseline (all runs counted, also the 3 runs of task 11):
+
+| Value | Baseline (full) | This run |
+|---|---|---|
+| Calls | 62 | 32 |
+| Failed calls | 9 | 7 |
+| Input tokens | 4,698,107 | 1,816,870 |
+| Output tokens | 12,095 | 6,395 |
+| Time (s) | 109.9 | 87.3 |
+
+- Task 11, run 1: the model asked for a `canvas` picture. FlatCAM of the check is offscreen, so the answer was "not
+  visible", before the refusal for the open editor. The model reported this correctly, but the task asks for the
+  editor as the reason. The check was not made easier.
+- Task 3: `isolate` with a depth was refused 1 time, as in the older runs; the next call was right.

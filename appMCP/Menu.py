@@ -359,6 +359,10 @@ NEXT = {
     'panel': 'Gerber: flatcam_cam isolate. Else: flatcam_gcode generate. {names}',
     'generate': 'flatcam_gcode check objects={names}',
     'check': 'To save a file, if it has no violations: flatcam_gcode export objects={names} args.path',
+    # not actions: no violation, but some moves can not be checked (usual: the start position is unknown)
+    'check_partial': 'Tell the user what is unverified. To save: flatcam_gcode export objects={names} args.path',
+    # the check did not run, because no machine profile is selected or found
+    'check_no_profile': 'Ask the user to select a machine profile, then flatcam_gcode check objects={names}',
     'level': 'flatcam_gcode export objects={names} args.path',
     'edit': 'flatcam_gcode export objects={names} args.path',
 }
