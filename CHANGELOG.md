@@ -30,6 +30,9 @@ Milling:
 - fixed: the G-code of the tools made by the Tcl commands ncc_clear and paint shows the real tool diameters. Before, the tool change messages could show the diameter from Preferences (#103)
 - fixed: with ATC On, a job is refused if two tools made by the Tcl command paint have different diameters but the same ATC number. Before, the check could see them as one tool
 
+Translations:
+- updated: German, Spanish, Italian, Brazilian Portuguese and Romanian
+
 - updated the app version string and splash images
 - RELEASE 1.16
 
