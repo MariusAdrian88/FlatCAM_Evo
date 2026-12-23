@@ -346,40 +346,14 @@ class TclCommandCncjob(TclCommandSignaled):
         for tool in local_tools_dict.values():
             self._apply_to_tool(tool['data'], args, given)
             if 'dia' in given and single_tool:
-                before = cutter({'tooldia': tool['data'].get('tools_mill_tooldia', tool.get('tooldia')),
-                                 'data': tool['data']})
+                before = cutter(tool)
                 tool['data']['tools_mill_tooldia'] = args["dia"]
                 tool['tooldia'] = args["dia"]
                 # ATC: another diameter is another cutter: its stored number is not this cutter's (automatic)
-                if cutter({'tooldia': args["dia"], 'data': tool['data']}) != before:
+                if cutter(tool) != before:
                     tool['data']['atc_tool_number'] = 0
         for tool in local_tools_dict.values():
             tool['data'].update(extra)
-
-        # issue #103: different diameters and no tool change - the program would not stop between
-        # the tools and would run every section with the first tool in the spindle. Tcl commands
-        # have no GUI, so report it here as command output and in the log (the Milling handler
-        # also logs it during generation).
-        if not args["toolchange"]:
-            diameters = []
-            for tool in local_tools_dict.values():
-                try:
-                    dia = round(float(tool.get('tooldia')), 6)
-                except (TypeError, ValueError):
-                    try:
-                        dia = round(float(tool['data'].get('tools_mill_tooldia')), 6)
-                    except (TypeError, ValueError):
-                        continue
-                if dia not in diameters:
-                    diameters.append(dia)
-            if len(diameters) > 1:
-                decimals = getattr(self.app, 'decimals', 4)
-                shown = ', '.join('%.*f' % (decimals, dia) for dia in diameters)
-                text = ("cncjob: this job has tools of different diameters (%s %s) without a tool change: "
-                        "the program will not stop between them, so every section runs with the first "
-                        "tool still in the spindle.") % (shown, getattr(obj, 'units', ''))
-                self.app.log.warning(text)
-                self.app.inform.emit('[WARNING] %s' % text)
 
         return self._run_milling_handler(obj, geo_obj, local_tools_dict, args, extra)
 

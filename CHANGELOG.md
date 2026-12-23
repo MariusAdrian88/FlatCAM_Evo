@@ -25,6 +25,11 @@ Undo:
 - fixed: Undo and Redo of a new object include Object AutoHide and Object Autoswitch. Undo shows the source object again and goes back to the earlier selection and tab. Redo hides the source object, selects the new object and opens Properties
 - fixed: if Undo or Redo fails, the source object returns to the visibility it had before the attempt. Changes to the same source object stay in order when Object AutoHide is part of a group of changes
 
+Milling:
+- added: a warning if a job uses different tools but has no tool change. The program does not stop between the tools, so all the paths are cut with the first tool. The warning is in the status bar, in Messages and in the log, and for the Tcl command cncjob also in the Tcl Shell (#103)
+- fixed: the G-code of the tools made by the Tcl commands ncc_clear and paint shows the real tool diameters. Before, the tool change messages could show the diameter from Preferences (#103)
+- fixed: with ATC On, a job is refused if two tools made by the Tcl command paint have different diameters but the same ATC number. Before, the check could see them as one tool
+
 - updated the app version string and splash images
 - RELEASE 1.16
 

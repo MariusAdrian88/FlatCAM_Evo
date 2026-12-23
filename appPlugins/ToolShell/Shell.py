@@ -43,6 +43,8 @@ def widget_in_system_terminal(widget):
 class FCShell(TermWidget):
 
     tcl_error_signal = QtCore.pyqtSignal(object, object)
+    # a warning of a Tcl command; a signal because the command can run in a worker thread
+    tcl_warning_signal = QtCore.pyqtSignal(str)
 
     def __init__(self, app, version, *args):
         """
@@ -78,6 +80,7 @@ class FCShell(TermWidget):
 
         # used to signal that an error happened in the TCL
         self.tcl_error_signal.connect(self.display_tcl_error)
+        self.tcl_warning_signal.connect(self.display_tcl_warning)
 
         self._browser.find_text = self.find_text
         self._edit.on_escape_key = self.on_escape_key
@@ -318,6 +321,11 @@ class FCShell(TermWidget):
             self.raise_tcl_error("Unknown error: %s" % str(unknownException))
         else:
             raise unknownException
+
+    def display_tcl_warning(self, text):
+        """Show a warning of a Tcl command. In headless mode the application message is already on the console."""
+        if not self.app.headless_console:
+            self.append_warning('[WARNING] %s\n' % text)
 
     def display_tcl_error(self, error: str | Exception | None, error_info=None):
         """

@@ -316,7 +316,7 @@ class TclCommandPaint(TclCommand):
         for tooluid, tool in enumerate(tools, 1):
             paint_tools[tooluid] = {
                 'tooldia': tool,
-                'data': dict(default_data, tooldia=tool),
+                'data': dict(default_data, tooldia=tool, tools_mill_tooldia=tool),
                 'solid_geometry': []
             }
 

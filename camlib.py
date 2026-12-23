@@ -16,7 +16,7 @@ from appCommon.PathOrder import order_paths, order_points
 from appCommon.ExclusionZones import map_zones, merge_zone_stores
 from appCommon import RouteSolver, clipper_ops
 from appCommon.atc import automatic_tools, cutter_text, external_atc_xy, header_text, job_numbers, \
-    shared_cutter_conflicts, toolchange_text
+    mill_tool_diameter, shared_cutter_conflicts, toolchange_text
 from appCommon.units_registry import CONDITIONAL, CONVERTED_KINDS, UNIT_KINDS, convert_value, kind_of, unit_factor
 
 # from scipy.spatial import KDTree, Delaunay
@@ -4763,9 +4763,6 @@ class CNCjob(Geometry):
 
         self.app.log.debug("camlib.CNCJob.geometry_tool_gcode_gen() -> Generating GCode for tool: %s" % str(tool))
 
-        if is_first and not toolchange:
-            self._warn_tools_without_toolchange(tools, use_ui)
-
         t_gcode = ''
         temp_solid_geometry = []
 
@@ -4914,57 +4911,14 @@ class CNCjob(Geometry):
             return False
         return True
 
-    def _warn_tools_without_toolchange(self, tools, use_ui=True):
-        """Warn once per job: tools of different diameters and no tool change between them (issue #103).
-
-        Without a tool change the program runs every tool section with the first tool still in the
-        spindle and nothing stops between them. Tools of one diameter (e.g. two depths with one
-        bit) do not warn. Always logged; on the status bar/shell messages only when called from
-        the GUI - Tcl commands report it themselves as command output (no GUI access there).
-        """
-        diameters = []
-        for record in tools.values():
-            try:
-                dia = float(record.get('tooldia'))
-            except (AttributeError, TypeError, ValueError):
-                try:
-                    dia = float(record['data']['tools_mill_tooldia'])
-                except (AttributeError, KeyError, TypeError, ValueError):
-                    continue
-            if not math.isfinite(dia):
-                continue
-            dia = round(dia, 6)
-            if dia not in diameters:
-                diameters.append(dia)
-        if len(diameters) < 2:
-            return
-        shown = ', '.join('%.*f' % (self.decimals, dia) for dia in diameters)
-        text = _("This job has tools of different diameters (%s %s) without a tool change: "
-                 "the program will not stop between them, so every section runs with the first tool "
-                 "still in the spindle.") % (shown, self.units)
-        self.app.log.warning(text)
-        if use_ui:
-            self.app.inform.emit('[WARNING] %s' % text)
-
     def load_mill_tool_params(self, tool, tools, last_pt, tolerance, is_first, use_ui):
         """Load and validate the current tool's shared Milling preprocessor parameters."""
         tool_dict = tools[tool]['data']
         self.tool = str(tool)
         self.is_first_tool = bool(is_first)
         self.area_exclusion = bool(tool_dict.get('tools_mill_area_exclusion', True))
-        # the tool record diameter is the real cutter; its data copy can be stale (tools made by Tcl
-        # ncc_clear keep the preference diameter there), as in the Excellon path and appCommon.atc.
-        # Validated (Voronoi) paths are the exception: their generation diameter lives in the data,
-        # and _check_voronoi_output below must catch a later change of exactly that value.
-        if tool_dict.get('tools_iso_validated_paths'):
-            mill_dia = float(tool_dict['tools_mill_tooldia'])
-        else:
-            try:
-                mill_dia = float(tools[tool].get('tooldia'))
-            except (AttributeError, TypeError, ValueError):
-                mill_dia = float(tool_dict['tools_mill_tooldia'])
-        self.postdata['toolC'] = mill_dia
-        self.tooldia = mill_dia
+        self.tooldia = mill_tool_diameter(tools[tool])
+        self.postdata['toolC'] = self.tooldia
         self.use_ui = use_ui
         self.tolerance = tolerance
         if tool_dict.get('tools_iso_validated_paths'):

@@ -100,11 +100,23 @@ def automatic_tools(tools):
     return sorted((key for key, record in tools.items() if not atc_number(record)), key=_order)
 
 
+def mill_tool_diameter(record):
+    """
+    The real diameter of a milling tool record: its 'tooldia'. The copy in the data can be old (the Preferences value).
+    Validated (Voronoi) paths are the exception: they are checked against the diameter in the data.
+    """
+    data = record.get('data') or {}
+    if not data.get('tools_iso_validated_paths'):
+        try:
+            return float(record['tooldia'])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return float(data['tools_mill_tooldia'])
+
+
 def _diameter(record):
     try:
-        if record.get('tooldia') is not None:
-            return round(float(record['tooldia']), 6)
-        return round(float(record['data']['tools_mill_tooldia']), 6)
+        return round(mill_tool_diameter(record), 6)
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
 

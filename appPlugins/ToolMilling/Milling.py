@@ -28,7 +28,7 @@ import builtins
 
 from appDatabase import load_tools_database, tools_database_error_message
 from camlib import Geometry, app_option, atc_job_refused, grace, deepcopy_keep_geometry, object_circle_steps
-from appCommon.atc import cutter, excellon_mill_cutter, external_atc_xy
+from appCommon.atc import cutter, cutter_text, excellon_mill_cutter, external_atc_xy, mill_tool_diameter
 from appHandlers.appHistory import history_of, object_state, SnapshotStep, HistoryStep, HistoryError, states_equal, \
     retained_sizes
 from appGUI.machine_profile_ui import lock_plugin_fields, show_locked_fields
@@ -3796,9 +3796,7 @@ class ToolMilling(Geometry, AppTool):
             toolchange = options['tools_mill_toolchange'] if from_tcl else self.ui.toolchange_cb.get_value()
         # ATC: 2 different cutters of the job with one ATC number would cut with the wrong cutter. The tools of the job
         # (Geometry, the milling bits of an Excellon, Photo Carve, the Tcl commands) are all the tools of tools_dict.
-        job_cutters = {uid: {'tooldia': tool['data'].get('tools_mill_tooldia', tool.get('tooldia')),
-                             'data': tool['data']} for uid, tool in tools_dict.items()}
-        if atc_job_refused(self.app, job_cutters, toolchange=bool(toolchange)):
+        if atc_job_refused(self.app, tools_dict, toolchange=bool(toolchange)):
             return None
         overrides = {}
         if not from_tcl:
@@ -3915,16 +3913,8 @@ class ToolMilling(Geometry, AppTool):
             data = tools_dict[tool_uid_key]['data']
             # the tool record of the job: its own data (the diameter and the offset change), the rest is shared
             dia_cnc_dict = dict(tools_dict[tool_uid_key], data=dict(data))
-            # the record diameter is the real cutter; the data copy can be stale (issue #103).
-            # Validated (Voronoi) paths keep their generation diameter from the data (see camlib).
-            if data.get('tools_iso_validated_paths'):
-                tooldia_val = float(data['tools_mill_tooldia'])
-            else:
-                try:
-                    tooldia_val = float(tools_dict[tool_uid_key].get('tooldia'))
-                except (AttributeError, TypeError, ValueError):
-                    tooldia_val = float(data['tools_mill_tooldia'])
-            tooldia_val = table_diameter(tooldia_val, units=context['units'], decimals=context['decimals'])
+            tooldia_val = table_diameter(mill_tool_diameter(tools_dict[tool_uid_key]),
+                                         units=context['units'], decimals=context['decimals'])
             dia_cnc_dict['data']['tools_mill_tooldia'] = tooldia_val
             data.setdefault('tools_mill_optimization_type', context['geo_options']['tools_mill_optimization_type'])
 
@@ -4024,13 +4014,25 @@ class ToolMilling(Geometry, AppTool):
         if context['geo_obj'].obj_options.get('photocarve'):
             from appPlugins.ToolPhotoCarve.PhotoCarveGcode import make_photocarve_cncjob
             initializer = make_photocarve_cncjob
+        # the different cutters of a job without a tool change
+        job_cutters = []
 
         def job_init(new_cncjob_obj, app_obj):
             # work that belongs to the job (the paths of an Excellon): done here, in the thread of the job
             prepare = context.get('prepare')
             if prepare is not None and prepare(context) == 'fail':
                 return 'fail'
-            return initializer(new_cncjob_obj, app_obj, context)
+            result = initializer(new_cncjob_obj, app_obj, context)
+            if result != 'fail' and not context['toolchange']:
+                # the tools that the job really has: the Excellon tools without paths are left out by now
+                job_cutters.extend(dict.fromkeys(cutter(tool) for tool in new_cncjob_obj.tools.values()))
+            return result
+
+        def job_created():
+            self.app.inform.emit('[success] %s: %s' % (_("CNCjob created"), context['outname']))
+            # after the success message, which would replace it on the status bar
+            if len(job_cutters) > 1:
+                self._warn_no_toolchange(job_cutters, context['units'], context['from_tcl'])
 
         def create_job():
             return self.new_object("cncjob", context['outname'], job_init,
@@ -4042,15 +4044,34 @@ class ToolMilling(Geometry, AppTool):
                 with self.app.proc_container.new('%s...' % _("Generating")):
                     ret_value = create_job()
                 if ret_value != 'fail':
-                    a_obj.inform.emit('[success] %s: %s' % (_("CNCjob created"), context['outname']))
+                    job_created()
 
             self.app.collection.promise(context['outname'])
             self.app.worker_task.emit({'fcn': job_thread, 'params': [self.app]})
         else:
             ret_val = create_job()
             if ret_val != 'fail':
-                self.app.inform.emit('[success] %s: %s' % (_("CNCjob created"), context['outname']))
+                job_created()
             return 'fail' if ret_val == 'fail' or ret_val is False else None
+
+    def _warn_no_toolchange(self, job_cutters, units, from_tcl):
+        """
+        Warn that a job has different cutters but no tool change: nothing stops the program between them.
+
+        :param job_cutters: the different cutters of the job (values of appCommon.atc.cutter())
+        :param units:       the units of the job
+        :param from_tcl:    True: show the warning in the Tcl Shell too
+        """
+        text = _("This job uses different tools (%s: %s) without a tool change. The program does not stop between them: "
+                 "all the paths are cut with the first tool.") % (
+            units, ', '.join(cutter_text(value) for value in job_cutters))
+        self.app.log.warning(text)
+        if from_tcl:
+            # no request to open the Messages dock: it would cover the Tcl Shell
+            self.app.inform.emit('[WARNING_NOTCL] %s' % text)
+            self.app.shell.tcl_warning_signal.emit(text)
+        else:
+            self.app.inform.emit('[WARNING] %s' % text)
 
     def on_pp_changed(self):
         current_pp = self.ui.pp_geo_name_cb.get_value()
