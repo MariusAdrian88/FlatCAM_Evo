@@ -542,6 +542,18 @@ class AppObject(QtCore.QObject):
         maker = getattr(obj, 'made_by', None)
         obj.made_at = None if maker is None else (maker, history_place()[1])
 
+        creation_context = getattr(obj, '_plugin_creation_context', None)
+        source, auto_hide, auto_switch = creation_context or (None, False, False)
+        auto_hide = auto_hide and source is not None and source is not obj
+        # what Undo of this creation must bring back
+        hidden, left = [], None
+        if getattr(obj, '_record_history', False):
+            if auto_hide and source.obj_options['plot']:
+                hidden = [source.history_uid]
+            if auto_switch:
+                left = ([item.history_uid for item in self.app.collection.get_selected()],
+                        self.app.ui.notebook.currentWidget())
+
         # The Collection might change the name if there is a collision
         self.app.collection.append(obj)
         after_publish = getattr(obj, '_after_publish', None)
@@ -550,14 +562,12 @@ class AppObject(QtCore.QObject):
             after_publish(obj)
 
         if getattr(obj, '_record_history', False):
-            history_of(self.app).record_create('%s: %s' % (_("New"), obj.obj_options['name']), [obj])
+            history_of(self.app).record_create('%s: %s' % (_("New"), obj.obj_options['name']), [obj],
+                                              hidden=hidden, left=left)
 
-        creation_context = getattr(obj, '_plugin_creation_context', None)
-        auto_switch = False
         if creation_context is not None:
             del obj._plugin_creation_context
-            source, auto_hide, auto_switch = creation_context
-            if auto_hide and source is not None and source is not obj:
+            if auto_hide:
                 source.obj_options['plot'] = False
                 source.visible = False
             if auto_switch:

@@ -441,6 +441,53 @@ def test_zone_edits_of_several_objects_are_one_step_in_a_group(fc, no_plot):
     assert first.zones_of('ncc') == [zone] and second.zones_of('ncc') == [zone]
 
 
+def test_autohide_and_autoswitch_follow_undo_redo(fc, no_plot):
+    from appTool import AppTool
+    source = _load(fc, 'gerber', 'unify_mixed.gbr', 'g_source')
+    uid, notebook = source.history_uid, fc.ui.notebook
+    tool = AppTool(fc)
+    tool.ui = SimpleNamespace()
+    tool.add_object_creation_controls()
+
+    def create(name):
+        return tool.new_object('gerber', name, lambda obj, _app: obj.parse_file(os.path.join(FIX, 'unify_mixed.gbr')),
+                               source=source, plot=False)
+
+    def view():
+        _settle(fc)
+        selected = [obj.obj_options['name'] for obj in fc.collection.get_selected()]
+        return fc.history.find(uid).obj_options['plot'], selected, notebook.currentWidget()
+
+    source.obj_options['plot'] = True
+    fc.collection.set_exclusive_active('g_source')
+    notebook.setCurrentWidget(fc.ui.project_tab)
+    before = view()
+    steps = len(fc.history.undo_stack)
+    create('g_first')
+    first = view()
+    assert first == (False, ['g_first'], fc.ui.properties_tab)
+    create('g_second')      # the source is hidden already: only the undo of the first object shows it
+    second = view()
+    assert len(fc.history.undo_stack) == steps + 2
+    assert fc.history.undo() and view() == first
+    assert fc.history.undo() and view() == before == (True, ['g_source'], fc.ui.project_tab)
+    assert fc.history.redo() and view() == first
+    assert fc.history.redo() and view() == second
+
+    # the user looks at something else now: Undo does not move the selection or the tab
+    fc.collection.set_exclusive_active('g_first')
+    notebook.setCurrentWidget(fc.ui.project_tab)
+    assert fc.history.undo() and view() == (False, ['g_first'], fc.ui.project_tab)
+
+    # both options off: nothing to restore
+    tool.object_autohide = tool.object_autoswitch = False
+    source.obj_options['plot'] = True
+    create('g_third')
+    assert view()[0] is True
+    assert fc.history.undo() and view()[0] is True
+    assert fc.history.redo() and view()[0] is True
+
+
 def test_create_undo_redo(fc, no_plot):
     count = len(fc.collection.get_list())
     grb = _load(fc, 'gerber', 'unify_mixed.gbr', 'g_create')

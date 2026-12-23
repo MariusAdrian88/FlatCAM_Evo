@@ -20,6 +20,7 @@ Automation (MCP):
 Undo:
 - fixed: the tool table of an Excellon object and the aperture table of a Gerber object show the correct content after Undo and Redo
 - fixed: Undo no longer closes the open aperture table of a Gerber object
+- fixed: Undo and Redo of a new object include Object AutoHide and Object Autoswitch. Undo shows the source object again and goes back to the earlier selection and tab. Redo hides the source object, selects the new object and opens Properties
 
 22.12.2026
 

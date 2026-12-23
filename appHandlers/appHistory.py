@@ -415,10 +415,16 @@ class SnapshotStep(HistoryStep):
 
 
 class CreateStep(HistoryStep):
-    """New objects. Undo deletes them and keeps their state; Redo rebuilds them with the same history_uid."""
+    """
+    New objects. Undo deletes them and keeps their state; Redo rebuilds them with the same history_uid.
+    hidden: the uids of the source objects that Object AutoHide hid.
+    left:   (selected uids, notebook tab) that Object Autoswitch left, or None.
+    """
 
-    def __init__(self, label, uids):
+    def __init__(self, label, uids, hidden=(), left=None):
         self.label = label
+        self.hidden = list(hidden)
+        self.left = left
         self._uids = list(uids)
         self.states = {}
         self._geoms = {}
@@ -431,17 +437,43 @@ class CreateStep(HistoryStep):
 
     def undo(self, history):
         objs = [history.find_or_fail(uid) for uid in self._uids]
+        ui = history.app.ui if self.left else None
+        # the user can look at something else now: that stays
+        go_back = (self.left is not None and history.collection.get_active() in objs and
+                   ui.notebook.currentWidget() is ui.properties_tab)
         self.states = {obj.history_uid: object_state(obj) for obj in objs}
         self._geoms = retained_sizes(*self.states.values())
         self.size = sum(self._geoms.values())
         history.delete_objects(objs)
+        self._show_sources(history, True)
+        if go_back:
+            self._select(history, *self.left)
 
     def redo(self, history):
         for uid in self._uids:
             history.rebuild(self.states[uid])
+        self._show_sources(history, False)
+        if self.left is not None:
+            self._select(history, self._uids, history.app.ui.properties_tab)
         self.states = {}
         self._geoms = {}
         self.size = 0
+
+    def _show_sources(self, history, visible):
+        # a source that does not exist anymore does not stop the step
+        sources = [obj for obj in map(history.find, self.hidden) if obj is not None]
+        if sources:
+            history.app.set_plot_visibility(sources if visible else [], [] if visible else sources)
+
+    @staticmethod
+    def _select(history, uids, tab):
+        history.collection.set_all_inactive()
+        for obj in map(history.find, uids):
+            if obj is not None:
+                history.collection.set_active(obj.obj_options['name'])
+        notebook = history.app.ui.notebook
+        if notebook.indexOf(tab) >= 0:
+            notebook.setCurrentWidget(tab)
 
 
 class DeleteStep(HistoryStep):
@@ -806,10 +838,11 @@ class HistoryManager:
         if items:
             self.push(SnapshotStep(label, items, merge_key=merge_key))
 
-    def record_create(self, label, objects):
+    def record_create(self, label, objects, hidden=(), left=None):
+        """hidden, left: see CreateStep."""
         uids = [o.history_uid for o in objects]
         if uids:
-            step = CreateStep(label, uids)
+            step = CreateStep(label, uids, hidden, left)
             step.origin = getattr(objects[0], 'made_at', None)
             self.push(step)
 
@@ -1119,7 +1152,7 @@ class NullHistory:
     def record_matrix(self, label, pairs):
         pass
 
-    def record_create(self, label, objects):
+    def record_create(self, label, objects, hidden=(), left=None):
         pass
 
     def record_delete(self, label, objects):
