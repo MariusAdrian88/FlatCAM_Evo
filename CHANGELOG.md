@@ -9,6 +9,7 @@ CHANGELOG for FlatCAM Evo
 23.12.2026
 
 Automation (MCP):
+- changed: the Automation plugin is marked as experimental. Check the result of an AI client before you use it, above all the G-code before you cut
 - fixed: a refused change of a G-code copy tells the AI client the reason of the machine profile check. Before, it reported an internal error
 - changed: after a G-code check, the AI client is told to export only if no violation was found. If some moves could not be checked, it must tell you first. Without a machine profile, it must ask you to select one and check again
 - fixed: an AI client that comes back after many other clients can no longer change a different project without a question, and it keeps its undo steps

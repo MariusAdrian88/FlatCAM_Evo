@@ -104,6 +104,10 @@ class AutomationUI:
         self.info_button.setToolTip(_("Automation status"))
         self.info_button.setFixedSize(22, 22)
         title_row.addWidget(self.info_button)
+        self.experimental_label = FCLabel(_("Experimental"), color='orange', bold=True)
+        self.experimental_label.setToolTip(_("This tool is new. Check the result of an AI client before you use it,\n"
+                                             "above all the G-code before you cut."))
+        title_row.addWidget(self.experimental_label)
         title_row.addStretch(1)
         self.tools_box.addLayout(title_row)
 
