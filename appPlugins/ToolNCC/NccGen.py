@@ -877,7 +877,7 @@ class NccGen:
             if tool_dia is None:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The tool diameter must be a number greater than zero."))
                 continue
-            data.update(tooldia=tool_dia, tools_ncc_operation=operation)
+            data.update(tooldia=tool_dia, tools_mill_tooldia=tool_dia, tools_ncc_operation=operation)
             row = {'tooldia': tool_dia, 'data': data, 'solid_geometry': []}
             if duplicate_row(self.app, rows, row):
                 continue  # a repeated size with the same settings is one tool

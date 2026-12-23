@@ -3915,7 +3915,15 @@ class ToolMilling(Geometry, AppTool):
             data = tools_dict[tool_uid_key]['data']
             # the tool record of the job: its own data (the diameter and the offset change), the rest is shared
             dia_cnc_dict = dict(tools_dict[tool_uid_key], data=dict(data))
-            tooldia_val = float(data['tools_mill_tooldia'])
+            # the record diameter is the real cutter; the data copy can be stale (issue #103).
+            # Validated (Voronoi) paths keep their generation diameter from the data (see camlib).
+            if data.get('tools_iso_validated_paths'):
+                tooldia_val = float(data['tools_mill_tooldia'])
+            else:
+                try:
+                    tooldia_val = float(tools_dict[tool_uid_key].get('tooldia'))
+                except (AttributeError, TypeError, ValueError):
+                    tooldia_val = float(data['tools_mill_tooldia'])
             tooldia_val = table_diameter(tooldia_val, units=context['units'], decimals=context['decimals'])
             dia_cnc_dict['data']['tools_mill_tooldia'] = tooldia_val
             data.setdefault('tools_mill_optimization_type', context['geo_options']['tools_mill_optimization_type'])
