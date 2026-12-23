@@ -333,6 +333,10 @@ class HistoryStep:
     def uids(self):
         return set()
 
+    def affected_uids(self):
+        """Objects mutated by replay, including optional side effects."""
+        return self.uids()
+
     def geometry_sizes(self):
         """{id(geometry): bytes} of the geometries that the step keeps, or None: the step counts as self.size."""
         return None
@@ -431,6 +435,9 @@ class CreateStep(HistoryStep):
 
     def uids(self):
         return set(self._uids)
+
+    def affected_uids(self):
+        return self.uids() | set(self.hidden)
 
     def geometry_sizes(self):
         return self._geoms
@@ -599,6 +606,12 @@ class GroupStep(HistoryStep):
             out |= s.uids()
         return out
 
+    def affected_uids(self):
+        out = set()
+        for s in self.steps:
+            out |= s.affected_uids()
+        return out
+
     def undo(self, history):
         for s in reversed(self.steps):
             s.undo(history)
@@ -736,9 +749,9 @@ class HistoryManager:
                 return
             # a change of an object that an open group changed too: what the group has goes below it, so that Undo
             # runs in the order of the changes
-            uids = step.uids()
+            uids = step.affected_uids()
             for place, other in self._groups.items():
-                if any(uids & part.uids() for part in other[1]):
+                if any(uids & part.affected_uids() for part in other[1]):
                     self._append(self._grouped(other[0], other[1], place))
                     other[1] = []
             self._append(step)
@@ -900,7 +913,7 @@ class HistoryManager:
         try:
             self._prevalidate(step, undo)
             checkpoint = {uid: object_state(obj) if (obj := self.find(uid)) is not None else None
-                          for uid in step.uids()}
+                          for uid in step.affected_uids()}
             for child in self._steps(step):
                 if isinstance(child, CreateStep):
                     bookkeeping.append((child, child.states, child._geoms, child.size))

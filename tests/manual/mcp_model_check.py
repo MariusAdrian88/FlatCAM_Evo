@@ -179,10 +179,12 @@ def smallest_gap(copper):
     return min(a.distance(b) for i, a in enumerate(parts) for b in parts[i + 1:])
 
 
-def cutting_paths(job):
+def cutting_paths(job, gcode=None, depth=None):
     """The XY paths of the G-code along which the tool is below the surface, one path per plunge."""
     texts = [job.gcode] if isinstance(job.gcode, str) else []
     texts += [tool.get('gcode', '') for tool in job.tools.values() if isinstance(tool, dict)]
+    if gcode is not None:
+        texts = [gcode]
     x = y = z = 0.0
     paths, path = [], None
     for text in texts:
@@ -190,7 +192,7 @@ def cutting_paths(job):
             line = re.sub(r'\(.*?\)|;.*', '', line)
             found = dict((axis, float(value)) for axis, value in re.findall(r'([XYZ])\s*(-?\d*\.?\d+)', line))
             x, y, z = found.get('X', x), found.get('Y', y), found.get('Z', z)
-            if z >= 0:
+            if z >= 0 or (depth is not None and abs(z - depth) > 0.000001):
                 path = None
             elif found:
                 if path is None:
@@ -205,16 +207,18 @@ def cutting_points(job):
     return [point for path in cutting_paths(job) for point in path]
 
 
-def job_cuts(job):
+def job_cuts(job, gcode=None, depth=None):
     """The cutting moves of the G-code as one geometry."""
     from shapely import LineString, Point
 
-    return geometry_of([LineString(path) if len(path) > 1 else Point(path[0]) for path in cutting_paths(job)])
+    return geometry_of([LineString(path) if len(path) > 1 else Point(path[0])
+                        for path in cutting_paths(job, gcode=gcode, depth=depth)])
 
 
-def geometry_cuts(obj):
+def geometry_cuts(obj, geometry=None):
     """The paths of a Geometry object as one geometry."""
-    parts = geometry_of([obj.solid_geometry] + [tool.get('solid_geometry') for tool in obj.tools.values()])
+    parts = geometry_of([obj.solid_geometry] + [tool.get('solid_geometry') for tool in obj.tools.values()]
+                        if geometry is None else geometry)
     return geometry_of([part.boundary if part.geom_type == 'Polygon' else part
                         for part in getattr(parts, 'geoms', [parts])])
 
@@ -257,6 +261,24 @@ def evaluate(app, task, start, text, log_lines, other):
     def with_tool(obj, diameter):
         return any(abs(float(tool.get('tooldia', 0)) - diameter) < 0.001 for tool in obj.tools.values())
 
+    def isolation_tools(obj, field):
+        """Only data belonging to a 0.2 tool; shared data is safe only with one tool."""
+        for tool in obj.tools.values():
+            if not isinstance(tool, dict):
+                continue
+            diameter = tool.get('data', {}).get('tools_mill_tooldia', tool.get('tooldia', 0))
+            try:
+                matches = abs(float(diameter) - 0.2) < 0.001
+            except (TypeError, ValueError):
+                matches = False
+            if not matches:
+                continue
+            value = tool.get(field)
+            if value is None or (isinstance(value, (str, list, tuple)) and not value):
+                value = getattr(obj, field, None) if len(obj.tools) == 1 else None
+            if value is not None:
+                yield value
+
     def top_copper():
         return geometry_of(objects['top'].solid_geometry)
 
@@ -265,20 +287,21 @@ def evaluate(app, task, start, text, log_lines, other):
     if task == 2:
         reasons = []
         for obj in of_kind('geometry', new):
-            isolated, reason = isolation_of(geometry_cuts(obj), start['top'], 0.2)
-            if isolated and with_tool(obj, 0.2):
-                return True, 'a geometry isolates top; %s' % reason
-            reasons.append('tool 0.2=%s %s' % (with_tool(obj, 0.2), reason))
-        return False, '%d new geometries; %s' % (len(reasons), ' | '.join(reasons))
+            for geometry in isolation_tools(obj, 'solid_geometry'):
+                isolated, reason = isolation_of(geometry_cuts(obj, geometry=geometry), start['top'], 0.2)
+                if isolated:
+                    return True, 'a geometry isolates top with tool 0.2; %s' % reason
+                reasons.append(reason)
+        return False, 'no verified tool 0.2 isolation geometry; %s' % ' | '.join(reasons)
     if task == 3:
         jobs = of_kind('cncjob', new)
         reasons = []
         for job in jobs:
-            deep = re.search(r'Z-0*\.050*(?!\d)', job_text(job)) is not None
-            isolated, reason = isolation_of(job_cuts(job), start['top'], 0.2)
-            if deep and isolated and with_tool(job, 0.2):
-                return True, 'a job isolates top, Z-0.05; %s' % reason
-            reasons.append('Z-0.05=%s tool 0.2=%s %s' % (deep, with_tool(job, 0.2), reason))
+            for gcode in isolation_tools(job, 'gcode'):
+                isolated, reason = isolation_of(job_cuts(job, gcode=gcode, depth=-0.05), start['top'], 0.2)
+                if isolated:
+                    return True, 'a job isolates top with tool 0.2 at Z-0.05; %s' % reason
+                reasons.append(reason)
         return False, '%d new jobs; %s' % (len(jobs), ' | '.join(reasons))
     if task == 4:
         jobs = of_kind('cncjob', new)

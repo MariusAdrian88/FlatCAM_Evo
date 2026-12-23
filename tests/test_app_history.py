@@ -2442,6 +2442,50 @@ def test_partial_create_undo_restores_membership_and_bookkeeping():
     assert h.redo() and len(objects) == 2
 
 
+@pytest.mark.parametrize('undo', [True, False])
+def test_grouped_create_visibility_failure_recovers_sources(undo):
+    h, objects = setup_history()
+    source = objects[1]
+    source.obj_options['plot'] = False
+
+    def visibility(enabled, disabled):
+        for obj in enabled:
+            obj.obj_options['plot'] = True
+        for obj in disabled:
+            obj.obj_options['plot'] = False
+
+    h.app.set_plot_visibility = visibility
+    step = CreateStep('create', ['a'], hidden=['b', 'missing'])
+    h.push(GroupStep('group', [step]))
+    if not undo:
+        assert h.undo()
+    before = source.obj_options['plot']
+
+    def fail(enabled, disabled):
+        visibility(enabled, disabled)
+        raise RuntimeError('visibility')
+
+    h.app.set_plot_visibility = fail
+    assert not (h.undo() if undo else h.redo())
+    assert source.obj_options['plot'] == before
+    assert (h.find('a') is not None) == undo
+    h.app.set_plot_visibility = visibility
+    assert h.undo() if undo else h.redo()
+    assert source.obj_options['plot'] == undo
+
+
+def test_create_source_overlap_keeps_history_in_change_order():
+    h, objects = setup_history()
+    with h.group('create'):
+        h.push(CreateStep('create', ['a'], hidden=['b']))
+        edit = RenameStep('rename source', [('b', 'b', 'renamed')])
+        edit.origin = ('other owner', 0)
+        h.push(edit)
+    assert [step.label for step in h.undo_stack] == ['create', 'rename source']
+    h.forget('b')
+    assert [step.label for step in h.undo_stack] == ['create']
+
+
 def test_matrix_metadata_options_presence_roundtrip():
     h, objects = setup_history()
     obj = objects[0]

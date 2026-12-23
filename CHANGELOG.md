@@ -16,11 +16,17 @@ Automation (MCP):
 - fixed: Disconnect removes the folder permissions of all AI clients
 - fixed: two Excellon holes at the same position are different for the AI client if their tools have different attributes, and a hole keeps its reference when another tool is removed
 - fixed: after the AI client moves an Excellon hole onto a hole of another tool, it gets the reference of the moved hole. Before, it could get the reference of the other hole, or no reference if two holes changed places
+- fixed: when two Excellon holes change places, the AI client gets both new references even if the tools differ only in their drilling depth
+- changed: the AI model check now verifies that the 0.2 mm tool itself isolates the copper. For G-code, it also checks that the tool follows the copper outline at Z = -0.05 mm
 
 Undo:
 - fixed: the tool table of an Excellon object and the aperture table of a Gerber object show the correct content after Undo and Redo
 - fixed: Undo no longer closes the open aperture table of a Gerber object
 - fixed: Undo and Redo of a new object include Object AutoHide and Object Autoswitch. Undo shows the source object again and goes back to the earlier selection and tab. Redo hides the source object, selects the new object and opens Properties
+- fixed: if Undo or Redo fails, the source object returns to the visibility it had before the attempt. Changes to the same source object stay in order when Object AutoHide is part of a group of changes
+
+- updated the app version string and splash images
+- RELEASE 1.16
 
 22.12.2026
 

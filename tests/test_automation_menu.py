@@ -1400,6 +1400,24 @@ def test_shape_references(shape_app, subtests):
         refs = {row['ref'] for row in _rows(connection, 'swap')}
         assert set(swapped['objects']['swap']['refs']) == refs and not refs & set(rows.values()), swapped
 
+    with subtests.test('swapped holes keep distinct machining depths in the returned refs'):
+        def depths(obj, app_obj):
+            obj.tools = {number: dict(tooldia=1.0, drills=[Point(at, at)], slots=[], solid_geometry=[],
+                                      plated=True, attributes={'.AperFunction': 'ViaDrill'},
+                                      data={'tools_drill_cutz': -number})
+                         for number, at in ((1, 10), (2, 20), (3, 30))}
+            obj.create_geometry()
+
+        app.app_obj.new_object('excellon', 'depth swap', depths, plot=False, autoselected=False)
+        rows = {round(row['bounds'][0] + .5): row['ref'] for row in _rows(connection, 'depth swap')}
+        swapped = _edit(connection, ['depth swap'], ('move_shape', dict(ref=rows[10], offset=[10, 10])),
+                        ('move_shape', dict(ref=rows[20], offset=[-10, -10])))
+        assert swapped['status'] == 'ok', swapped
+        refs = {row['ref'] for row in _rows(connection, 'depth swap')}
+        assert rows[30] in refs
+        assert set(swapped['objects']['depth swap']['refs']) == refs - {rows[30]}, swapped
+        assert not set(swapped['objects']['depth swap']['refs']) & set(rows.values()), swapped
+
     with subtests.test('the Properties tables follow Undo and Redo'):
         holes = activate('attribute tools')
         holes.obj_options['multicolored'] = False

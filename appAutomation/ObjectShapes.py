@@ -179,8 +179,9 @@ def _load_excellon(shapes, obj):
     factor = _length_factor(obj.units, loaded.units)
     shapes.plated = [(number, tool['tooldia'] * factor, tool.get('plated')) for number, tool in obj.tools.items()]
     # (attributes, data) of each tool. The data are large and every hole of the tool is named with them: 1 short value
+    # The save supplies defaults only when 'data' is absent; an explicit empty dict stays empty.
     shapes.tool_data = {number: (_canon(tool.get('attributes') or {}),
-                                 hashlib.sha1(repr(_canon(tool.get('data') or {})).encode()).hexdigest())
+                                 hashlib.sha1(repr(_canon(tool.get('data', loaded.data_defaults) or {})).encode()).hexdigest())
                         for number, tool in obj.tools.items()}
 
 
@@ -582,29 +583,13 @@ def _filtered(shapes, entries, params, units):
     return kept
 
 
-def _identity(shapes, payload):
-    # a save can add tool data, but no tool attributes: the data do not make a shape a new one
-    return payload[:-1] if shapes.kind == 'excellon' else payload
-
-
 def _new_references(before, after):
     """The references of the shapes of 'after' that 'before' did not have, at most MAX_REFS."""
     same = Counter(payload for _digest, payload in _references(before, before.before))
-    rest = []
+    found = []
     for digest, payload in _references(after, _entries(after)):
         if same[payload]:
             same[payload] -= 1
-        else:
-            rest.append((digest, payload))
-    # only the shapes without an equal one are compared by less: a moved hole can lie on the hole of another tool
-    old = Counter()
-    for payload, count in same.items():
-        old[_identity(before, payload)] += count
-    found = []
-    for digest, payload in rest:
-        identity = _identity(after, payload)
-        if old[identity]:
-            old[identity] -= 1
         else:
             found.append(digest)
             if len(found) == MAX_REFS:
