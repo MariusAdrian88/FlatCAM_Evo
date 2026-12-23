@@ -5,9 +5,11 @@
 ![Qt](https://img.shields.io/badge/GUI-PyQt6-green)
 ![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-**FlatCAM Evo** is a free, open-source 2D CAM program for PCB manufacturing. It reads the files that a PCB design
-program makes (Gerber, Excellon, ODB++ jobs, board files of Altium, KiCad, Eagle, OrCAD/Allegro, DipTrace, Proteus
-and Sprint Layout) and makes the G-code that a CNC router, a CNC mill or a laser needs to make the board: isolation
+**FlatCAM Evo** is a free, open-source 2D CAM program to view, edit and make printed circuit boards (PCBs). It opens the files that a PCB design program makes: Gerber, Excellon, ODB++ jobs, but also board files of Altium, KiCad, Eagle, OrCAD/Allegro, DipTrace, Proteus, Cadstar, librePCB, gEDA, Pads and Sprint Layout.
+- View and check: look at the board layer by layer or in 3D, measure distances, compare two versions of a file, and check the design rules before you make the board.
+- Edit: change pads, tracks, regions, drill holes and slots directly in the Gerber and Excellon files, without going back to the design program. You can also panelize boards and add teardrops, copper fills, fiducials and markers.
+- Make films for UV exposure: create positive or negative films for the photoresist, with scale correction for printer distortion and compensation for etching.
+- Cut, mill and drill: makes the G-code that a CNC router, a CNC mill or a laser needs to make the board: isolation
 routing, copper clearing, drilling, slot milling, board cutout, solder paste dispensing and more. It also carves and
 laser-engraves photos (Photo Carve).
 
@@ -42,11 +44,17 @@ OpenGL canvas, many new plugins and a Tcl scripting shell for automation.
 ## What FlatCAM Evo does
 
 1. **Load** the manufacturing files of the board: Gerber layers and Excellon drill files, a complete board file, an
-   ODB++ job, or SVG, DXF, PDF, HPGL2, image and G-code files.
-2. **Prepare** the objects: move, mirror, rotate, scale, panelize, join, or edit them in the built-in editors.
-3. **Generate** the toolpaths with a plugin: isolation routing, copper clearing, drill and slot paths, board cutout,
-   solder paste paths and more.
-4. **Create a CNC job**, check it on the canvas, and save the G-code with the preprocessor of your machine.
+ODB++ job, or SVG, DXF, PDF, HPGL2, image and G-code files.
+2. **View and check** the board: show the layers together or one at a time, look at the board in 3D, measure distances,
+compare two versions of a file, and check the design rules.
+3. **Edit and prepare** the objects: change pads, tracks, regions, drill holes and slots in the built-in editors. Move,
+mirror, rotate, scale, join or panelize the objects, and add teardrops, copper fills, fiducials or markers.
+4. **Make the board** with the method that you use:
+- **UV exposure and etching**: create a positive or negative film of each layer, with corrections for printer
+distortion and for etching.
+- **CNC or laser**: generate the toolpaths with a plugin: isolation routing, copper clearing, drill and slot paths,
+board cutout, solder paste paths and more. Then create a CNC job, check it on the canvas, and save the G-code with
+the preprocessor of your machine.
 
 The program keeps all objects of a job in 1 **project** file (`.FlatPrj`).
 
