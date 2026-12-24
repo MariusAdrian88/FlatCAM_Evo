@@ -941,13 +941,21 @@ class PreferencesWindow(QtWidgets.QWidget):
 
     def set_edit_tracking(self, slot, enabled):
         """Connect (or disconnect) the edit signals of every widget of the groups to the slot."""
+        # a lookup of a missing name on a PyQt widget is slow and there are thousands of widgets: 1 lookup per class
+        names_of_class = {}
         for group in self.groups():
             for widget in group.findChildren(QtWidgets.QWidget):
-                if widget.property('no_edit_tracking'):     # a search field or a choice that is not a setting
+                cls = type(widget)
+                names = names_of_class.get(cls)
+                if names is None:
+                    names = names_of_class[cls] = [name for name in self.edit_signals if hasattr(cls, name)]
+                own = vars(widget)      # a compound widget has the signal of its child as an instance attribute
+                names = names + [name for name in self.edit_signals if name in own and name not in names]
+                if not names or widget.property('no_edit_tracking'):     # a search field or not a setting
                     continue
-                for name in self.edit_signals:
-                    signal = getattr(widget, name, None)
-                    if signal is None or not hasattr(signal, 'connect'):
+                for name in names:
+                    signal = getattr(widget, name)
+                    if not hasattr(signal, 'connect'):
                         continue
                     try:
                         signal.disconnect(slot)
