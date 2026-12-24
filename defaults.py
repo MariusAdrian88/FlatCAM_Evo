@@ -287,6 +287,7 @@ class AppDefaults:
         "global_grid_snap": True,
 
         "global_cursor_type": "small",
+        "global_cursor_axis_markers": True,
         "global_cursor_size": 20,
         "global_cursor_width": 1,
         "global_cursor_color": '#0055FFFF',

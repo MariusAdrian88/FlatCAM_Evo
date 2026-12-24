@@ -222,6 +222,7 @@ class PreferencesUIManager(QtCore.QObject):
             "global_hud_offset": self.ui.general_pref_form.general_app_set_group.hud_offset_entry,
 
             "global_cursor_type": self.ui.general_pref_form.general_app_set_group.cursor_radio,
+            "global_cursor_axis_markers": self.ui.general_pref_form.general_app_set_group.axis_markers_cb,
             "global_cursor_size": self.ui.general_pref_form.general_app_set_group.cursor_size_entry,
             "global_cursor_width": self.ui.general_pref_form.general_app_set_group.cursor_width_entry,
             "global_cursor_color_enabled": self.ui.general_pref_form.general_app_set_group.mouse_cursor_color_cb,

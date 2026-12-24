@@ -240,6 +240,17 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         self.native.installEventFilter(self)
         self.events.mouse_move.connect(self._show_cursor_on_move)
 
+        # Axis markers: a thin line over each axis strip, at the position of the small cursor (canvas pixels)
+        self._mouse_pixel = None
+        self._axis_marker_state = None
+        self.axis_markers = Line(pos=np.zeros((4, 2), dtype=np.float32), color=self._cursor_color, width=1,
+                                 connect='segments', method='gl', antialias=False, parent=self.central_widget)
+        self.axis_markers.set_gl_state('translucent', depth_test=False)
+        self.axis_markers.order = 10
+        self.axis_markers.visible = False
+        # placed at each draw: a zoom, a pan and a resize move them too. 'first': like _flush_pan_on_draw
+        self.events.draw.connect(self._place_axis_markers, position='first')
+
         # Parent container
         # self.container = container
 
@@ -675,6 +686,8 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             visuals = (self.cursor_h_line, self.cursor_v_line) if self.big_cursor else (self.c,)
             for visual in visuals:
                 visual.visible = event.type() == QtCore.QEvent.Type.Enter
+            self._mouse_pixel = None
+            self.update()
         return super().eventFilter(obj, event)
 
     def _restore_layout_anchor(self):
@@ -702,6 +715,45 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         for visual in visuals:
             if not visual.visible:
                 visual.visible = True
+        if event is not None:
+            self._mouse_pixel = tuple(event.pos[:2])
+            # without the grid snap no cursor is drawn, so nothing else asks for the draw that moves the axis markers
+            if self.big_cursor is False and self.c.parent is None and \
+                    _database_option(self.fcapp, 'global_cursor_axis_markers'):
+                self.update()
+
+    def _axis_marker_pixel(self):
+        """The canvas pixel that the axis markers show, or None when they are hidden."""
+        if self.big_cursor is not False or self.c is None or not self.c.visible or \
+                not _database_option(self.fcapp, 'global_cursor_axis_markers'):
+            return None
+        if self.c.parent is None:
+            return self._mouse_pixel
+        data = self.c._data
+        if data is None or len(data) == 0:
+            return None
+        return self.translate_coords_2(data['a_position'][0][:2])[:2]
+
+    def _place_axis_markers(self, event=None):
+        pixel = self._axis_marker_pixel()
+        state = None
+        if pixel is not None:
+            left, top = self.view.pos
+            width, height = self.view.size
+            # the center of the pixel: a line of 1 pixel stays sharp
+            x, y = math.floor(pixel[0]) + 0.5, math.floor(pixel[1]) + 0.5
+            # a cursor outside the view has a collapsed (not visible) marker on that axis
+            y_end = top + height + (self.xaxis.size[1] if left <= x <= left + width else 0)
+            x_start = left - (self.yaxis.size[0] if top <= y <= top + height else 0)
+            state = (x, y, left, top + height, x_start, y_end, tuple(self._cursor_color))
+        if state == self._axis_marker_state:
+            return
+        self._axis_marker_state = state
+        self.axis_markers.visible = state is not None
+        if state is not None:
+            x, y, left, bottom, x_start, y_end, color = state
+            self.axis_markers.set_data(
+                pos=np.array([(x, bottom), (x, y_end), (x_start, y), (left, y)], dtype=np.float32), color=color)
 
     @property
     def cursor_color(self):

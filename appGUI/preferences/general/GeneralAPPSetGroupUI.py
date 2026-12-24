@@ -421,6 +421,15 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         m_grid.addWidget(self.cursor_lbl, 0, 0)
         m_grid.addWidget(self.cursor_radio, 0, 1)
 
+        # Axis markers of the small cursor
+        self.axis_markers_cb = FCCheckBox(label='%s' % _('Axis Markers'))
+        self.axis_markers_cb.setToolTip(
+            _("Show a thin line on each axis of the Plot Area,\n"
+              "at the position of the mouse cursor.\n"
+              "Available only for the Small cursor shape.")
+        )
+        m_grid.addWidget(self.axis_markers_cb, 1, 0, 1, 2)
+
         # Mouse Cursor Size
         self.cursor_size_lbl = FCLabel('%s:' % _('Cursor Size'))
         self.cursor_size_lbl.setToolTip(
@@ -603,6 +612,8 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
 
         self.layout.addStretch()
 
+        self.cursor_radio.activated_custom.connect(lambda val: self.axis_markers_cb.setEnabled(val == 'small'))
+        self.axis_markers_cb.stateChanged.connect(self.on_axis_markers)
         self.mouse_cursor_color_cb.stateChanged.connect(self.on_mouse_cursor_color_enable)
         self.mouse_cursor_entry.editingFinished.connect(self.on_mouse_cursor_entry)
 
@@ -649,6 +660,12 @@ class GeneralAPPSetGroupUI(OptionsGroupUI):
         plotcanvas = getattr(self.app, 'plotcanvas', None)
         if plotcanvas is not None and hasattr(plotcanvas, 'cursor_h_line'):
             plotcanvas.cursor_color = self.app.cursor_color_3D
+
+    def on_axis_markers(self, *args):
+        self.app.options['global_cursor_axis_markers'] = self.axis_markers_cb.get_value()
+        plotcanvas = getattr(self.app, 'plotcanvas', None)
+        if plotcanvas is not None:
+            plotcanvas.update()
 
     def on_axis_color_entry(self):
         self.app.options['global_axis_color'] = self.axis_color_entry.get_value()
