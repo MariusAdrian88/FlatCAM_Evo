@@ -53,6 +53,7 @@ from appGUI.PlotCanvas import PlotCanvas
 from appGUI.VisPyVisuals import log_graphics_context
 from appGUI.NullCanvas import NullCanvas
 from appGUI.WindowEdge import WindowEdgeFilter
+from appGUI.WindowReveal import WindowRevealFilter
 from appGUI.MainGUI import MainGUI, cursor_screen
 from appGUI import shortcuts
 
@@ -553,6 +554,7 @@ class App(QtCore.QObject):
         self.resource_location = None
         self._current_theme = None
         self._window_edge_filter = None
+        self._window_reveal_filter = None
         self.preferencesUiManager = None
 
         # Object management
@@ -1734,6 +1736,11 @@ class App(QtCore.QObject):
             # 1 px line a small step away from its color (one filter for all of them, see appGUI/WindowEdge.py)
             self._window_edge_filter = WindowEdgeFilter(self.qapp)
             self.qapp.installEventFilter(self._window_edge_filter)
+
+        if self._window_reveal_filter is None and self.qapp.platformName() == 'windows':
+            # Windows shows a new window white until its first paint (see appGUI/WindowReveal.py)
+            self._window_reveal_filter = WindowRevealFilter(self.qapp)
+            self.qapp.installEventFilter(self._window_reveal_filter)
 
         if theme == 'dark' and sys.platform.startswith('linux'):
             # The window frame that Qt draws on Wayland for the dialogs (the main window has its own title bar) takes its

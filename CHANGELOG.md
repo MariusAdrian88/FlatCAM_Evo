@@ -19,6 +19,9 @@ Title bar:
 Tools Database:
 - fixed: with ATC on, the tool list shows the ATC number of each tool as soon as the Tools Database opens. Before, it showed [Auto] for a tool until the tool was selected
 
+GUI:
+- fixed: on Windows, the Import dialog, the other dialogs and the message boxes no longer flash white just before they open
+
 23.12.2026
 
 Automation (MCP):
