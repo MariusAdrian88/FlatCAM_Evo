@@ -6,6 +6,16 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+24.12.2026
+
+Projects:
+- fixed: closing, switching or opening a project could stop the application with the error "VerticalScrollArea has been deleted". It happened with a machine connected in the GCode Sender, on the second project change after the Plugin tab was open. The error window let the user only exit the application. Now the Plugin tab is made again after each project change, and the Sender stays connected (#110)
+- added: File -> Close Project and File -> Close All Projects, in their own group after Save. Before, these commands were only in the right-click menu of the project selector. A project with unsaved changes asks first if it must be saved (#110)
+
+Title bar:
+- added: a button for the File menu in the custom title bar, just before the hamburger button. It opens the same File menu with one click less. It shows only while the menu is collapsed, because the open menu bar has its own File entry
+- added: the option File Menu Button in Preferences -> General -> GUI Preferences, on by default. It turns the new button on or off without a restart. It is available only when Custom Title Bar and Hamburger Menu are on
+
 23.12.2026
 
 Automation (MCP):

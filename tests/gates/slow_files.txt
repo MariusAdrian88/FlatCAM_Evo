@@ -48,3 +48,18 @@ tests/ecut/test_ecut_hardware_tabs.py  # 9.7 s
 tests/test_editor_common.py  # 9.6 s
 tests/ecut/test_ecut_program_control.py  # 9.1 s
 tests/test_compare.py  # 8.7 s
+
+# 2026-12-24: the core files over 10 s (sum of its test times in one 8-worker core run of 209 s)
+# test_milling.py (29.2 s) and test_panelize.py (10.7 s) stay in the core: they are essential (owner decision)
+tests/test_automation_menu.py  # 275.6 s
+tests/test_automation.py  # 179.2 s
+tests/test_automation_editors.py  # 27.3 s
+tests/test_automation_files.py  # 25.1 s
+tests/test_grbl_simulation.py  # 23.3 s
+tests/test_automation_gcode.py  # 22.1 s
+tests/test_automation_geometry.py  # 20.8 s
+tests/test_automation_projects.py  # 18.5 s
+tests/test_automation_cam.py  # 15.1 s
+tests/test_grbl_job_control.py  # 13.2 s
+tests/test_gcode_sender_workflow.py  # 11.1 s
+tests/test_canvas_capture.py  # 10.9 s

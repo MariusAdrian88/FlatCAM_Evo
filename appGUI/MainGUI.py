@@ -253,6 +253,13 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.menufile_save.addSeparator()
 
+        # Close Project
+        self.menufile.addSeparator()
+        self.menufilecloseproject = self.menufile.addAction(
+            QtGui.QIcon(self.app.resource_location + '/delete_file16.png'), _("Close Project"))
+        self.menufilecloseallprojects = self.menufile.addAction(
+            QtGui.QIcon(self.app.resource_location + '/delete_file16.png'), _("Close All Projects"))
+
         # Separator
         self.menufile.addSeparator()
 
@@ -1850,15 +1857,7 @@ class MainGUI(QtWidgets.QMainWindow):
         # ########################################################################
         # ########################## TOOL Tab # ##################################
         # ########################################################################
-        self.plugin_tab = QtWidgets.QWidget()
-        self.plugin_tab.setObjectName("plugin_tab")
-        self.plugin_tab_layout = QtWidgets.QVBoxLayout(self.plugin_tab)
-        self.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
-        # self.notebook.addTab(self.plugin_tab, _("Tool"))
-
-        self.plugin_scroll_area = VerticalScrollArea()
-        # self.plugin_scroll_area.setSizeAdjustPolicy(QtWidgets.QAbstractScrollArea.AdjustToContents)
-        self.plugin_tab_layout.addWidget(self.plugin_scroll_area)
+        self.create_plugin_tab()
 
         # ########################################################################
         # ########################## RIGHT Widget # ##############################
@@ -2350,6 +2349,16 @@ class MainGUI(QtWidgets.QMainWindow):
     #         ratio = new_pixel_ratio / old_pixel_ratio
     #         self.app.plotcanvas.dpi = self.app.plotcanvas.Pdpi * ratio
 
+    def create_plugin_tab(self):
+        """Make a new, empty Plugin tab. It is not in the notebook: each plugin adds it when it runs."""
+        self.plugin_tab = QtWidgets.QWidget()
+        self.plugin_tab.setObjectName("plugin_tab")
+        self.plugin_tab_layout = QtWidgets.QVBoxLayout(self.plugin_tab)
+        self.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
+
+        self.plugin_scroll_area = VerticalScrollArea()
+        self.plugin_tab_layout.addWidget(self.plugin_scroll_area)
+
     def update_location_labels(self, dx, dy, x, y):
         """
         Update the text of the location labels from InfoBar
@@ -2422,7 +2431,9 @@ class MainGUI(QtWidgets.QMainWindow):
         if _database_option(self.app, 'global_custom_titlebar'):
             self.title_bar = TitleBar(self, self.menu, self.menu_toggle_nb,
                                       history_actions=(self.undo_btn, self.redo_btn),
-                                      hamburger=_database_option(self.app, 'global_hamburger_menu'))
+                                      hamburger=_database_option(self.app, 'global_hamburger_menu'),
+                                      file_menu=self.menufile,
+                                      file_button=_database_option(self.app, 'global_titlebar_file_menu'))
             self.title_toolbar = self.title_bar.toolbar
             self.setMenuWidget(self.title_bar)
             self.update_workspace_icon()

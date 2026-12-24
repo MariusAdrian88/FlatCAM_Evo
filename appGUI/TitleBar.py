@@ -235,6 +235,29 @@ class MenuButton(QtWidgets.QToolButton):
             painter.drawLine(QtCore.QPointF(x, offset), QtCore.QPointF(x + width, offset))
 
 
+class FileMenuButton(QtWidgets.QToolButton):
+    """The File menu as a button with a document icon, drawn in the text color of the theme."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText), 0.8))
+        # a page of 9 x 10 pixels at the 12 px icon size, on the middle of the pixels: a blurred outline looks smaller.
+        # Its bottom edge is on the last line of MenuButton.
+        size = self.iconSize().width()
+        scale = size / 12.0
+        left = int((self.width() - 9 * scale) / 2) + 0.5
+        bottom = int((self.height() + size * 0.75) / 2) + 0.5
+        painter.translate(left, bottom)
+        painter.scale(scale, scale)
+        painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in (
+            (0, -10), (6, -10), (9, -7), (9, 0), (0, 0))]))
+        painter.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in ((6, -10), (6, -7), (9, -7))]))
+        for y in (-5, -3):
+            painter.drawLine(QtCore.QPointF(2, y), QtCore.QPointF(7, y))
+
+
 class CornerMenuButton(MenuButton):
     """The main menu button of the notebook corner: QTabWidget places the tab bar after the size hint."""
 
@@ -338,12 +361,15 @@ def name_icon(name, color):
 class TitleBar(QtWidgets.QWidget):
     """Project title, existing application menus and portable window controls."""
 
-    def __init__(self, window, menu, notebook_action, history_actions=(), hamburger=True):
+    def __init__(self, window, menu, notebook_action, history_actions=(), hamburger=True,
+                 file_menu=None, file_button=True):
         super().__init__(window)
         self.menu = menu
         self.workspace_name = ''
         # when False, the menu bar is always shown and the hamburger button is not used
         self.hamburger = True
+        # when True, the File menu has its own button while the menu bar is collapsed
+        self.show_file_button = bool(file_button) and file_menu is not None
         self.project_title = None
         self.connected_menus = WeakSet()
         self.move_position = None
@@ -402,6 +428,15 @@ class TitleBar(QtWidgets.QWidget):
             button.setAccessibleName(action.text())
             layout.addWidget(button)
             self.history_buttons.append(button)
+
+        # the same File menu as in the menu bar, reachable without the main menu button
+        self.file_button = FileMenuButton(self)
+        self.file_button.setToolTip(_('File'))
+        self.file_button.setAccessibleName(_('File'))
+        self.file_button.setMenu(file_menu)
+        self.file_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.file_button.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0px; }')
+        layout.addWidget(self.file_button)
 
         self.menu_button = MenuButton(self)
         self.menu_button.setToolTip(_('Main menu'))
@@ -478,7 +513,7 @@ class TitleBar(QtWidgets.QWidget):
         self.close_button.setToolTip(_('Close'))
         self.close_button.setAccessibleName(_('Close'))
         self.close_button.clicked.connect(window.close)
-        for button in (self.save_button, self.notebook_button, *self.history_buttons, self.menu_button,
+        for button in (self.save_button, self.notebook_button, *self.history_buttons, self.file_button, self.menu_button,
                        *self.view_buttons.values(), self.minimize_button, self.maximize_button, self.close_button):
             button.setMinimumSize(30, 26)
             button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Ignored)
@@ -549,6 +584,15 @@ class TitleBar(QtWidgets.QWidget):
             self.collapse_menu()
         else:
             self.expand_menu()
+        self.update_file_button()
+
+    def set_file_button(self, on):
+        self.show_file_button = bool(on) and self.file_button.menu() is not None
+        self.update_file_button()
+
+    def update_file_button(self):
+        """The File button shows only while the menu bar, which has its own File entry, is collapsed."""
+        self.file_button.setVisible(self.show_file_button and self.menu.isHidden())
 
     def update_title(self):
         # Symmetric bounds keep the text centered on the window, not the remaining space.
@@ -633,6 +677,7 @@ class TitleBar(QtWidgets.QWidget):
                 self.connected_menus.add(menu)
         self.menu_button.hide()
         self.menu.show()
+        self.update_file_button()
 
     def fill_fullscreen_menu(self):
         """The full screen menu holds the current actions of the main menu: editors change them."""
@@ -659,6 +704,7 @@ class TitleBar(QtWidgets.QWidget):
         self.menu.setActiveAction(None)
         self.menu.hide()
         self.menu_button.show()
+        self.update_file_button()
 
     def toggle_maximized(self):
         if self.window().isMaximized():

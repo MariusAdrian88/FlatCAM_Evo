@@ -95,9 +95,17 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "When unchecked, the menu is always shown.")
         )
         grid0.addWidget(self.hamburger_cb, 3, 1, 1, 2)
-        # the hamburger button exists only in the custom title bar
-        self.hamburger_cb.setEnabled(self.custom_titlebar_cb.get_value())
-        self.custom_titlebar_cb.toggled.connect(self.hamburger_cb.setEnabled)
+
+        # File Menu Button
+        self.file_menu_cb = FCCheckBox('%s' % _('File Menu Button'))
+        self.file_menu_cb.setToolTip(
+            _("Show a button for the File menu before the hamburger button.")
+        )
+        grid0.addWidget(self.file_menu_cb, 4, 1, 1, 2)
+
+        self.custom_titlebar_cb.toggled.connect(self.update_title_bar_options)
+        self.hamburger_cb.toggled.connect(self.update_title_bar_options)
+        self.update_title_bar_options()
 
         # self.theme_button = FCButton(_("Apply Theme"))
         # self.theme_button.setToolTip(
@@ -110,7 +118,7 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         separator_line = QtWidgets.QFrame()
         separator_line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         separator_line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
-        grid0.addWidget(separator_line, 4, 0, 1, 2)
+        grid0.addWidget(separator_line, 5, 0, 1, 2)
 
         self.styling_label = FCLabel('%s:' % _('Styling'))
         self.styling_combo = FCComboBox()
@@ -124,8 +132,8 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
               "Custom applies the light or dark application stylesheet.\n"
               "Changing this option requires an application restart.")
         )
-        grid0.addWidget(self.styling_label, 5, 0)
-        grid0.addWidget(self.styling_combo, 5, 1)
+        grid0.addWidget(self.styling_label, 6, 0)
+        grid0.addWidget(self.styling_combo, 6, 1)
 
         # Layout selection
         self.layout_label = FCLabel('%s:' % _('Layout'))
@@ -139,8 +147,8 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         self.layout_combo.addItem("compact")
         self.layout_combo.addItem("minimal")
 
-        grid0.addWidget(self.layout_label, 6, 0)
-        grid0.addWidget(self.layout_combo, 6, 1)
+        grid0.addWidget(self.layout_label, 7, 0)
+        grid0.addWidget(self.layout_combo, 7, 1)
 
         # Set the current index for layout_combo
         q_settings = QSettings("Open Source", "FlatCAM_EVO")
@@ -565,6 +573,12 @@ class GeneralGUIPrefGroupUI(OptionsGroupUI):
         msgbox.exec()
         if msgbox.clickedButton() == bt_yes:
             self.app.on_app_restart()
+
+    def update_title_bar_options(self):
+        """The hamburger button exists only in the custom title bar, the File button only next to the hamburger one."""
+        custom = self.custom_titlebar_cb.get_value()
+        self.hamburger_cb.setEnabled(custom)
+        self.file_menu_cb.setEnabled(custom and self.hamburger_cb.get_value())
 
     def on_joined_redraws(self, state):
         # the legacy (Matplotlib) canvas has no joined redraws

@@ -2586,18 +2586,15 @@ class App(QtCore.QObject):
                 widget.deleteLater()
             self.ui.notebook.removeTab(found_idx)
 
-        # rebuild the Tools Tab
-        # self.ui.plugin_tab = QtWidgets.QWidget()
-        # self.ui.plugin_tab_layout = QtWidgets.QVBoxLayout(self.ui.plugin_tab)
-        # self.ui.plugin_tab_layout.setContentsMargins(2, 2, 2, 2)
-        # self.ui.notebook.addTab(self.ui.plugin_tab, _("Tool"))
-        # self.ui.plugin_scroll_area = VerticalScrollArea()
-        # self.ui.plugin_tab_layout.addWidget(self.ui.plugin_scroll_area)
-
         # reinstall all the Tools as some may have been removed when the data was removed from the Tools Tab
         # first remove all of them
         mcp_state = self.automation_tool.release_server()     # a running MCP server goes on, as the Sender does
         self.remove_tools()
+
+        # The old tab is deleted with its scroll area: make new ones, or the next reset uses deleted widgets (#110).
+        # It is done after remove_tools(), because uninstall() can compare its panel with the old scroll area.
+        if found_idx is not None:
+            self.ui.create_plugin_tab()
 
         # re-add the TCL "Shell" action to the Plugins menu, after the category submenus, and reconnect it
         self.ui.menu_plugins.addSeparator()

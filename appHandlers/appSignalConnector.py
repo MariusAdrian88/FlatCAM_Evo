@@ -81,6 +81,9 @@ class AppSignalConnector(QtCore.QObject):
 
         self.ui.menufilesaveproject.triggered.connect(self.app.f_handlers.on_file_save_project)
         self.ui.menufilesaveprojectas.triggered.connect(self.app.f_handlers.on_file_save_project_as)
+        self.ui.menufilecloseproject.triggered.connect(
+            lambda: self.app.projects.request_close(self.app.projects.active))
+        self.ui.menufilecloseallprojects.triggered.connect(lambda: self.app.projects.request_close_all())
         # self.ui.menufilesaveprojectcopy.triggered.connect(lambda: self.on_file_save_project_as(make_copy=True))
         self.ui.menufilesavedefaults.triggered.connect(self.app.f_handlers.on_file_save_defaults)
 

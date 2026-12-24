@@ -178,6 +178,7 @@ class PreferencesUIManager(QtCore.QObject):
             "global_dim_text": self.ui.general_pref_form.general_gui_group.dim_text_cb,
             "global_custom_titlebar": self.ui.general_pref_form.general_gui_group.custom_titlebar_cb,
             "global_hamburger_menu": self.ui.general_pref_form.general_gui_group.hamburger_cb,
+            "global_titlebar_file_menu": self.ui.general_pref_form.general_gui_group.file_menu_cb,
             "global_layout": self.ui.general_pref_form.general_gui_group.layout_combo,
             "global_hover_shape": self.ui.general_pref_form.general_gui_group.hover_cb,
             "global_joined_redraws": self.ui.general_pref_form.general_gui_group.joined_redraws_cb,
@@ -1819,6 +1820,7 @@ class PreferencesUIManager(QtCore.QObject):
         self.ui.app.apply_dim_text(self._pref('global_dim_text'))
         if self.ui.title_bar is not None:
             self.ui.title_bar.set_hamburger(self._pref('global_hamburger_menu'))
+            self.ui.title_bar.set_file_button(self._pref('global_titlebar_file_menu'))
 
         # A failed switch is reported and recovered inside; the font sizes and a requested restart still follow.
         portable_error = None if portable_requested is None else self._apply_portable_setting(portable_requested)

@@ -235,6 +235,8 @@ class AppDefaults:
         "global_custom_titlebar": sys.platform == "win32",
         # the custom title bar collapses its menu into a hamburger button; when False the menu bar is always shown
         "global_hamburger_menu": True,
+        # the File menu has its own button before the hamburger button, while the menu is collapsed
+        "global_titlebar_file_menu": True,
 
         "global_layout": "compact",
         "global_hover_shape": False,

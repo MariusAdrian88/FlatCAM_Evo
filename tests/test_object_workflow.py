@@ -472,6 +472,20 @@ class SenderKeptOnResetTests(unittest.TestCase):
         self.assertEqual(len([a for _m, a in self.app.plugin_menu_actions
                               if a.text().startswith(old.pluginName)]), 1)
 
+    def test_kept_sender_survives_a_second_reset_with_the_panel_closed(self):
+        """#110: the first reset deletes the open Plugin tab; the next one must not use the deleted widgets."""
+        ui, old = self.app.ui, self.app.grbl_sender_tool
+        ui.plugin_scroll_area.setWidget(old)
+        ui.notebook.addTab(ui.plugin_tab, 'Plugin')
+        for _round in range(2):
+            self.assertEqual(self.app.decide_machine_on_reset(), 'keep')
+            self._reset()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        self.assertIs(self.app.grbl_sender_tool, old)
+        self.assertTrue(old.machine_connected())
+        self.assertEqual(ui.notebook.indexOf(ui.plugin_tab), -1)
+        self.assertIsNone(ui.plugin_scroll_area.widget())
+
     def test_kept_sender_still_streams(self):
         old = self.app.grbl_sender_tool
         self.app.decide_machine_on_reset()
