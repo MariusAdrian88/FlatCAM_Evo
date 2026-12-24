@@ -21,6 +21,7 @@ Tools Database:
 
 GUI:
 - fixed: on Windows, the Import dialog, the other dialogs and the message boxes no longer flash white just before they open
+- changed: while the workspace is on, the canvas shows the grid only inside the workspace. Outside it, the canvas has its plain color and the axes stay. The outline of the workspace is a solid line in the color of the grid lines, not red. With the workspace off, the grid fills the canvas as before
 
 23.12.2026
 

@@ -145,6 +145,8 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
         # ## AXIS # ##
         # Draw the grid before axes and object collections without changing their GL state.
         self.grid.order = -1
+        # no solid band at the edge when the workspace bounds the grid
+        self.grid.border_width = 0
         # self.v_line = InfiniteLine(pos=0, color=(0.70, 0.3, 0.3, 0.8), vertical=True,
         #                            parent=self.view.scene)
 
@@ -513,7 +515,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             else:
                 dims = (self.pagesize_dict[workspace_size][0]/25.4, self.pagesize_dict[workspace_size][1]/25.4)
         except Exception as e:
-            self.app.log.exception("PlotCanvas.draw_workspace() --> %s" % str(e))
+            self.fcapp.log.exception("PlotCanvas.draw_workspace() --> %s" % str(e))
             return
 
         if _database_option(self.fcapp, 'global_workspace_orientation') == 'l':
@@ -521,13 +523,10 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
 
         a = np.array([(0, 0), (dims[0], 0), (dims[0], dims[1]), (0, dims[1])])
 
-        # if not self.workspace_line:
-        #     self.workspace_line = Line(pos=np.array((a[0], a[1], a[2], a[3], a[0])), color=(0.70, 0.3, 0.3, 0.7),
-        #                                antialias=True, method='agg', parent=self.view.scene)
-        # else:
-        #     self.workspace_line.parent = self.view.scene
-        self.workspace_line = Line(pos=np.array((a[0], a[1], a[2], a[3], a[0])), color=(0.70, 0.3, 0.3, 0.7),
+        self.workspace_line = Line(pos=np.array((a[0], a[1], a[2], a[3], a[0])), color=self.grid.major_line_color,
                                    antialias=True, method='agg', parent=self.view.scene)
+        # the grid shows only inside the workspace
+        self.grid.grid_bounds = (0, dims[0], 0, dims[1])
 
         self.fcapp.ui.update_workspace_icon(workspace_size)
         self.fcapp.ui.wplace_label.set_value(workspace_size[:3])
@@ -552,6 +551,7 @@ class PlotCanvas(QtCore.QObject, VisPyCanvas):
             self.workspace_line.parent = None
         except Exception:
             pass
+        self.grid.grid_bounds = None
         self.fcapp.ui.wplace_label.setStyleSheet("")
         self.fcapp.options['global_workspace'] = False
 

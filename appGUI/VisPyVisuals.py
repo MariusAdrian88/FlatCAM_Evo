@@ -2039,6 +2039,13 @@ class GridLinesVisual(VisPyGridLinesVisual):
         self._grid_color_fn['major_scale'] = float(factor)
         self.update()
 
+    @property
+    def major_line_color(self):
+        """RGBA of the brightest major lines, for lines that must look like a part of the grid."""
+        r, g, b, a = self._grid_color_fn['color'].value
+        # 0.59 is the highest alpha of a level in the shader, 0.26 the one of the minor lines
+        return r, g, b, a * (0.26 + (0.59 - 0.26) * self._grid_color_fn['major_scale'].value)
+
     def set_hide_axes(self, state):
         self._grid_color_fn['hide_axes'] = 1.0 if state else 0.0
         self.update()
