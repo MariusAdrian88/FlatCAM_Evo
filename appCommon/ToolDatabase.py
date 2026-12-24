@@ -132,11 +132,18 @@ def read_library(filename):
         metadata = _metadata(connection)
         records = {}
         payloads = {}
-        for key, name, diameter, target, shape, payload in connection.execute(
-                'SELECT id, name, diameter, target, shape, record FROM tools ORDER BY position'):
+        # The list shows the ATC number, which has no column of its own: SQLite reads it from the record. An unreadable
+        # record or a number that is not a JSON integer gives NULL (automatic).
+        for key, name, diameter, target, shape, atc, payload in connection.execute(
+                '''SELECT id, name, diameter, target, shape,
+                   CASE WHEN json_valid(record) THEN
+                       CASE WHEN json_type(record, '$.data.atc_tool_number') = 'integer'
+                       THEN json_extract(record, '$.data.atc_tool_number') END
+                   END, record FROM tools ORDER BY position'''):
             key = str(key)
             records[key] = {'name': name, 'tooldia': diameter,
-                            'data': {'tool_target': target, 'tools_mill_tool_shape': shape}}
+                            'data': {'tool_target': target, 'tools_mill_tool_shape': shape,
+                                     'atc_tool_number': atc or 0}}
             payloads[key] = payload
     return records, payloads, metadata
 

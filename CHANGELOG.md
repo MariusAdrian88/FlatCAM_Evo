@@ -16,6 +16,9 @@ Title bar:
 - added: a button for the File menu in the custom title bar, just before the hamburger button. It opens the same File menu with one click less. It shows only while the menu is collapsed, because the open menu bar has its own File entry
 - added: the option File Menu Button in Preferences -> General -> GUI Preferences, on by default. It turns the new button on or off without a restart. It is available only when Custom Title Bar and Hamburger Menu are on
 
+Tools Database:
+- fixed: with ATC on, the tool list shows the ATC number of each tool as soon as the Tools Database opens. Before, it showed [Auto] for a tool until the tool was selected
+
 23.12.2026
 
 Automation (MCP):

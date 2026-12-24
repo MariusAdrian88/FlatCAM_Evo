@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 from contextlib import closing
@@ -631,6 +632,27 @@ class EditorChecks(DatabaseCase):
         self.assertEqual((0, 0, 12), (db.ui.atc_tool_entry.get_value(),
                                       db.db_tool_dict[str(db.current_toolid)]['data']['atc_tool_number'],
                                       db.db_tool_dict['7']['data']['atc_tool_number']))
+
+    def test_reopened_library_lists_the_atc_numbers_before_a_tool_is_selected(self):
+        source = {str(key): record(2, 0.8) for key in range(1, 6)}
+        for key, value in (('2', 12), ('3', '7'), ('5', 4)):
+            source[key]['data']['atc_tool_number'] = value
+        self.path = self.path.with_suffix('.sqlite3')
+        appDatabase.write_database(self.path, source, units='MM')
+        # an unreadable record must not stop the load of the other tools
+        connection = sqlite3.connect(self.path)
+        connection.execute("UPDATE tools SET record = '{bad' WHERE id = 4")
+        connection.commit()
+        connection.close()
+        self.app.options = dict(self.app.options, cncjob_atc=True)
+        db = self.database()
+        shown = {}
+        for row in range(db.proxy.rowCount()):
+            index = db.proxy.index(row, 1)
+            option = QtWidgets.QStyleOptionViewItem()
+            db.ui.tree_widget.itemDelegateForColumn(1).initStyleOption(option, index)
+            shown[str(index.siblingAtColumn(0).data())] = option.text.rsplit('[', 1)[1]
+        self.assertEqual({'1': 'Auto]', '2': 'ATC 12]', '3': 'Auto]', '4': 'Auto]', '5': 'ATC 4]'}, shown)
 
     def test_old_record_without_atc_tool_number_shows_automatic_and_keeps_an_edit(self):
         numbered, old = record(2, 0.8), record(2, 1.0)
