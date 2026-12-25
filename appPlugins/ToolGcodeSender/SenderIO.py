@@ -327,8 +327,8 @@ class SenderIOController:
         if self.kind is None or self.port is not tool.grbl.grbl_ser_port:
             return _("The controller discovery is not finished")
         op = tool.grbl._grbl_op
-        if (op is not None and op.name == 'stream') or tool.__dict__.get('_program_paused') \
-                or tool.__dict__.get('_simulation') is not None:
+        if (op is not None and op.name == 'stream') or tool._program_paused \
+                or tool._simulation is not None:
             return _("A job is running")
         if tool.grbl._controller_state.split(':')[0] == 'Alarm':
             return _("The controller is in Alarm")

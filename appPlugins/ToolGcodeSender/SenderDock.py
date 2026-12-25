@@ -571,7 +571,7 @@ class GrblConsole(QtWidgets.QWidget):
         qt_app = QtWidgets.QApplication.instance()
         if qt_app is None:
             return
-        wanted = self.isVisible() or bool(getattr(self.tool, '__dict__', {}).get('_plugin_active', False))
+        wanted = self.isVisible() or self.tool._plugin_active
         if wanted and not self._app_filter_on:
             qt_app.installEventFilter(self)
             self._app_filter_on = True
@@ -769,7 +769,7 @@ class GrblConsole(QtWidgets.QWidget):
                 and focus.focusPolicy() & QtCore.Qt.FocusPolicy.TabFocus:
             return False    # Tab moves the focus of a control that is in the Tab order
         tool = self.tool
-        if not tool.__dict__.get('_plugin_active', False):
+        if not tool._plugin_active:
             return False
         ui = getattr(getattr(tool, 'app', None), 'ui', None)
         try:
@@ -816,7 +816,7 @@ class GrblConsole(QtWidgets.QWidget):
             return True
         if event.type() == QtCore.QEvent.Type.ApplicationDeactivate:
             SenderKeys.release_all(self.tool)
-        elif event.type() == QtCore.QEvent.Type.WindowDeactivate and self.tool.__dict__.get('_sender_keys_down'):
+        elif event.type() == QtCore.QEvent.Type.WindowDeactivate and self.tool._sender_keys_down:
             # This application filter also sees the old window deactivate after the Sender took focus.
             windows = (self.window(), self.tool.app.ui.notebook.window())
             if (not isinstance(obj, QtWidgets.QWidget) or obj.window() in windows
@@ -993,18 +993,18 @@ class GrblConsole(QtWidgets.QWidget):
         self._progress_selections = selections
         self._highlight_program_selection()
         self._program_line = self._program_errors[-1] if self._program_errors else marked
-        if self.tool.__dict__.get('_program_paused') is not True:
+        if self.tool._program_paused is not True:
             self._follow_program(self.follow_cb.isChecked())
 
     def update_edit_controls(self):
         """Edit is possible only when the machine rules allow it and no simulation runs; Apply works in edit mode."""
-        simulation = self.tool.__dict__.get('_simulation')
+        simulation = self.tool._simulation
         allowed = self.tool.action_allowed('edit') is None and not (simulation is not None and simulation.running)
         if not allowed:
             self.discard_edit()
         self.edit_button.setEnabled(allowed)
         self.apply_button.setEnabled(allowed and self.edit_button.isChecked() and not self._edit_pending)
-        self.revert_button.setEnabled(self.tool.__dict__.get('_edited_program') is not None)
+        self.revert_button.setEnabled(self.tool._edited_program is not None)
 
     def unapplied_edit(self):
         """:return: True if the program view holds a change that Apply did not store."""
@@ -1026,7 +1026,7 @@ class GrblConsole(QtWidgets.QWidget):
         self.revert_button.setEnabled(edited)
 
     def _restore_edit_status(self):
-        self.set_edited(self.tool.__dict__.get('_edited_program') is not None)
+        self.set_edited(self.tool._edited_program is not None)
 
     def _enter_edit_mode(self):
         self._edit_pending = False

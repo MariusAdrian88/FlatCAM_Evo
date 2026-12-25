@@ -101,7 +101,7 @@ def dispatch(tool, event):
     kind = event.type()
     if kind not in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
         return False
-    down = tool.__dict__.setdefault('_sender_keys_down', {})
+    down = tool._sender_keys_down
     # The physical key: event.key() changes when Shift toggles (Key_Period <-> Key_Greater) while it is held.
     key = event.nativeScanCode() or event.key()
     if event.isAutoRepeat():
@@ -127,6 +127,6 @@ def dispatch(tool, event):
 
 def release_all(tool):
     """The window lost the focus: every held key ends (no key release will come)."""
-    down = tool.__dict__.get('_sender_keys_down', {})
+    down = tool._sender_keys_down
     for key in list(down):
         down.pop(key).run(tool, False)

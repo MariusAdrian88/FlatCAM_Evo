@@ -68,6 +68,7 @@ class ToolLevelling(CNCjob, AppTool):
 
     # None until __init__ makes the UI: the levelling core reads it
     ui = None
+    _al_core_signals_connected = False
 
     def __init__(self, app):
         self.app = app
@@ -156,7 +157,7 @@ class ToolLevelling(CNCjob, AppTool):
         # the signals of the tool and of the app live as long as the tool;
         # set_tool_ui() calls this method again for each new LevelUI, so
         # connect them only 1 time
-        if not getattr(self, '_al_core_signals_connected', False):
+        if not self._al_core_signals_connected:
             self._al_core_signals_connected = True
             self.al_result_ready_sig.connect(self.levelling._on_al_result_ready)
             self.build_al_table_sig.connect(self.levelling.build_al_table)

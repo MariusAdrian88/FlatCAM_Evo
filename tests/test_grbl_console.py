@@ -30,6 +30,13 @@ grbl_client_module = sys.modules['appPlugins.Common.grbl.grbl_client']
 _qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+def idle_tool():
+    """A fake Sender of a dock without an open plugin."""
+    tool = MagicMock(_plugin_active=False, _simulation=None, _edited_program=None, _sender_keys_down={})
+    tool.app.options = {}
+    return tool
+
+
 class TestGrblConfiguration(unittest.TestCase):
     def make_configuration(self):
         from tests.test_grbl_sender_construct import make_app
@@ -262,8 +269,7 @@ class TestGrblConsole(unittest.TestCase):
 
     def make_console(self, tool=None):
         if tool is None:
-            tool = MagicMock()
-            tool.app.options = {}
+            tool = idle_tool()
         console = GrblConsole(tool)
         self.addCleanup(drop_console_event_filters)
         self.addCleanup(console.deleteLater)
@@ -344,8 +350,7 @@ class TestGrblConsole(unittest.TestCase):
         self.assertEqual(console.program_view.toPlainText(), 'G90\nG0 X5\nM5')
 
     def test_close_during_program_load_and_reopen(self):
-        tool = MagicMock()
-        tool.app.options = {}
+        tool = idle_tool()
         dock = QtWidgets.QDockWidget()
         dock.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         old = GrblConsole(tool, parent=dock)
@@ -501,8 +506,7 @@ class TestGrblConsole(unittest.TestCase):
 
         other = QtWidgets.QWidget()
         self.addCleanup(other.deleteLater)
-        tool = MagicMock()
-        tool.app.options = {}
+        tool = idle_tool()
         console = Counting(tool)
         self.addCleanup(console.deleteLater)
         self.addCleanup(drop_console_event_filters)
@@ -2821,8 +2825,7 @@ class TestDockTabWrap(unittest.TestCase):
               'overrides': 'Feed and spindle overrides'}
 
     def setUp(self):
-        tool = MagicMock()
-        tool.app.options = {}
+        tool = idle_tool()
         self.console = GrblConsole(tool)
         self.addCleanup(drop_console_event_filters)
         self.addCleanup(self.console.deleteLater)

@@ -257,6 +257,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     # The state of the plugin before __init__() sets it: Qt calls event() and eventFilter() while it builds the
     # widget. A dict or a list is made in __init__(), never here.
     ui = None                       # the UI is built at the first run
+    units = ''                      # the base classes set it
     _session = None                 # the settings of this session, see __init__()
     _plugin_active = False
     _kept_across_reset = False      # a new project deleted the widgets: run() builds the UI again
@@ -308,6 +309,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     _stream_job = None
     _program_paused = False
     _probe_start_op = None
+    _edge_probe_op = None
     _tool_recheck_op = None
     _grbl_tool_fence_op = None
     _stopping_simulation = None
@@ -627,6 +629,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         self.pluginName = GcodeSenderUI.pluginName
         self._continuous_jog = None
         self._key_holds = {}        # the held jog keys: {direction: KeyHold}
+        self._sender_keys_down = {}     # the held Sender keys: {physical key: action} (SenderKeys)
         self._continuous_jog_click_button = None
         self._continuous_jog_timer = QtCore.QTimer(self)
         self._continuous_jog_timer.setInterval(50)
@@ -797,7 +800,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         # connect them only 1 time
         # (not the selection signal: the close of the plugin tab disconnects it)
         self.connect_selection_signal()
-        if not getattr(self, '_al_core_signals_connected', False):
+        if not self._al_core_signals_connected:
             self._al_core_signals_connected = True
             self.grbl_port_closed_sig.connect(self._on_grbl_port_closed)
             self.ecut_tool_change_sig.connect(self._on_ecut_tool_change)
@@ -1061,12 +1064,11 @@ class ToolGCodeSender(CNCjob, AppTool):
         # the canvas events back to the app
         if self._simulation is not None:
             self._simulation.close()
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         self.levelling._release_manual_mouse_events()
-        old_registration = getattr(getattr(self, 'ui', None), 'registration_widget', None)
-        if old_registration is not None:
+        if self.ui is not None:
             try:
-                old_registration.shutdown()
+                self.ui.registration_widget.shutdown()
             except (AttributeError, RuntimeError):
                 pass
 
@@ -1102,11 +1104,12 @@ class ToolGCodeSender(CNCjob, AppTool):
         """Make a new GcodeSenderUI (with its dock parts) and connect its signals."""
         self._detach_overlay_controls()
         old_ui = self.ui
-        for name in ('operate_header', 'estop_button', 'progress_row', 'ctrl_grbl_frame'):
-            widget = getattr(old_ui, name, None)
-            if isinstance(widget, QtWidgets.QWidget) and not _qt_deleted(widget):
-                widget.hide()
-                widget.deleteLater()
+        if old_ui is not None:
+            for widget in (old_ui.operate_header, old_ui.estop_button, old_ui.progress_row,
+                           old_ui.ctrl_grbl_frame):
+                if isinstance(widget, QtWidgets.QWidget) and not _qt_deleted(widget):
+                    widget.hide()
+                    widget.deleteLater()
         self.ui = GcodeSenderUI(layout=self.layout, app=self.app)
         self.ui.operate_header.setParent(self)
         self.ui.operate_header.hide()
@@ -1147,12 +1150,14 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def _mount_emergency_stop(self):
         ui = self.ui
-        header = getattr(ui, 'operate_header', None)
-        button = getattr(ui, 'estop_button', None)
-        canvas = getattr(self.app, 'plotcanvas3d', None)
+        if ui is None:
+            return      # shown before the first run built the UI
+        header = ui.operate_header
+        button = ui.estop_button
+        canvas = self.app.plotcanvas3d
         if not isinstance(header, QtWidgets.QWidget) or not isinstance(button, QtWidgets.QWidget):
             return
-        tabs = getattr(self.app.ui, 'plot_tab_area', None)
+        tabs = self.app.ui.plot_tab_area
         signal = getattr(tabs, 'tab_closed_signal', None)
         if isinstance(signal, QtCore.pyqtBoundSignal) and not self._overlay_tab_hooked:
             signal.connect(self._on_overlay_tab_closed)
@@ -1160,7 +1165,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._overlay_tab_hooked = True
         if not isinstance(getattr(canvas, 'native', None), QtWidgets.QWidget):
             return
-        plot = getattr(self.app, 'area_3d_tab', None)
+        plot = self.app.area_3d_tab
         if isinstance(plot, QtWidgets.QWidget) and self._execution_tabs is None:
             plot.confirm_close = self._confirm_3d_close      # _lock_execution_view() keeps and restores it
         canvas.native.installEventFilter(self)
@@ -1188,9 +1193,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         return view is not None and view.jog_pad_visible()
 
     def _on_overlay_tab_changed(self, _index):
-        ui = getattr(self, 'ui', None)
-        if ui is not None:
-            ui.homing_popup.hide()
+        if self.ui is not None:
+            self.ui.homing_popup.hide()
         if self._plugin_active:
             self._mount_emergency_stop()
 
@@ -1199,18 +1203,17 @@ class ToolGCodeSender(CNCjob, AppTool):
         if spindle_timer is not None:
             spindle_timer.stop()
         self._spindle_requested_rpm = None
-        ui = getattr(self, 'ui', None)
-        popup = getattr(ui, 'homing_popup', None)
-        if isinstance(popup, QtWidgets.QWidget) and not _qt_deleted(popup):
-            popup.hide()
+        ui = self.ui
+        if ui is not None and isinstance(ui.homing_popup, QtWidgets.QWidget) and not _qt_deleted(ui.homing_popup):
+            ui.homing_popup.hide()
         view = self.view3d
         if view is not None:
             detach = getattr(view, 'detach_controls', None)
             if callable(detach):
                 detach()
-        ui = getattr(self, 'ui', None)
-        for name in ('operate_header', 'estop_button', 'progress_row', 'ctrl_grbl_frame'):
-            widget = getattr(ui, name, None)
+        if ui is None:
+            return
+        for widget in (ui.operate_header, ui.estop_button, ui.progress_row, ui.ctrl_grbl_frame):
             if isinstance(widget, QtWidgets.QWidget) and not _qt_deleted(widget):
                 widget.hide()
                 widget.setParent(self)
@@ -1376,7 +1379,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return
         # first: a pending levelled Start request is old before the new target is published
         self.levelling._invalidate_start_requests()
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         self._probe_start_op = None
         self._edited_program = None
 
@@ -1733,13 +1736,13 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.set_session_option('tools_grbl_controller', controller)
                 self._connection_controls()
                 return
-            for key, widget, method in (
-                    ('controller', 'controller_combo', 'currentData'),
-                    ('connection', 'connection_combo', 'currentData'),
-                    ('serial_port', 'com_list_combo', 'currentText'),
-                    ('network_host', 'network_host_entry', 'get_value'),
-                    ('network_port', 'network_port_entry', 'get_value')):
-                value = getattr(getattr(self.ui, widget), method)()
+            for key, read in (
+                    ('controller', self.ui.controller_combo.currentData),
+                    ('connection', self.ui.connection_combo.currentData),
+                    ('serial_port', self.ui.com_list_combo.currentText),
+                    ('network_host', self.ui.network_host_entry.get_value),
+                    ('network_port', self.ui.network_port_entry.get_value)):
+                value = read()
                 if isinstance(value, (str, int)):
                     self.set_session_option('tools_grbl_' + key, value)
         self._connection_controls()
@@ -1753,9 +1756,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         field.blockSignals(blocked)
         if controller in VIRTUAL_BACKENDS:
             # the endpoint of the physical controller stays: a change of the controller must not save an empty one
-            for key, widget in (('connection', 'connection_combo'), ('network_host', 'network_host_entry'),
-                                ('network_port', 'network_port_entry')):
-                field = getattr(self.ui, widget)
+            for key, field in (('connection', self.ui.connection_combo),
+                               ('network_host', self.ui.network_host_entry),
+                               ('network_port', self.ui.network_port_entry)):
                 blocked = field.blockSignals(True)
                 if key == 'connection':
                     field.setCurrentIndex(max(0, field.findData(self.session_option('tools_grbl_' + key))))
@@ -1769,9 +1772,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         legacy_ecut = (self.grbl.grbl_ser_port is None and
                        self.session_option('tools_grbl_serial_port') == 'SH-9001 E-Cut USB' and
                        self.session_option('tools_grbl_controller') == 'grbl')
-        for key, widget in (('controller', 'controller_combo'), ('connection', 'connection_combo'),
-                            ('network_host', 'network_host_entry'), ('network_port', 'network_port_entry')):
-            field = getattr(self.ui, widget)
+        for key, field in (('controller', self.ui.controller_combo), ('connection', self.ui.connection_combo),
+                           ('network_host', self.ui.network_host_entry),
+                           ('network_port', self.ui.network_port_entry)):
             value = (('ecut' if legacy_ecut else controller) if key == 'controller' else
                      self.session_option('tools_grbl_' + key))
             blocked = field.blockSignals(True)
@@ -3459,11 +3462,10 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _on_spindle_state(self, running):
         """Slot of spindle_state_sig (GUI thread): the Spindle button follows the spindle."""
         self._spindle_on = bool(running)
-        button = getattr(self.ui, 'spindle_button', None)
-        if button is not None:
+        if self.ui is not None:
             try:
-                button.setChecked(self._spindle_on)
-                button.setText(_("Spindle ON") if self._spindle_on else _("Spindle OFF"))
+                self.ui.spindle_button.setChecked(self._spindle_on)
+                self.ui.spindle_button.setText(_("Spindle ON") if self._spindle_on else _("Spindle OFF"))
             except RuntimeError:
                 pass  # the UI was deleted
 
@@ -3720,7 +3722,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             else:
                 feed = self.ui.jog_fr_entry.get_value() * (25.4 if self.units == 'IN' else 1.0)
                 step = self.ui.jog_step_entry.get_value()
-            if (self.units not in ('MM', 'IN') or getattr(self.app, 'app_units', None) != self.units
+            if (self.units not in ('MM', 'IN') or self.app.app_units != self.units
                     or not all(math.isfinite(value) and value > 0 for value in (feed, step))):
                 raise ValueError('Invalid jog units, step or feed')
             self._continuous_jog_units = self.units
@@ -3768,7 +3770,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         def guard():
             if (state['stopped'] or time.monotonic() > state['until']
                     or self.units != state['units']
-                    or getattr(self.app, 'app_units', None) != state['units']
+                    or self.app.app_units != state['units']
                     or self.grbl._start_seq != state['session']
                     or op.safety_generation != self.grbl._grbl_safety_generation):
                 raise InterruptedError('Jog hold retired')
@@ -3876,7 +3878,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 or not button.window().isActiveWindow() or not jog_visible
                 or self.ui.continuous_jog_cb.isChecked() != self._continuous_jog_mode
                 or self.units != self._continuous_jog_units
-                or getattr(self.app, 'app_units', None) != self._continuous_jog_units
+                or self.app.app_units != self._continuous_jog_units
                 or (native is not None and (
                     self.grbl._grbl_op is not native['op'] or native['stopped']
                     or time.monotonic() > native['until']
@@ -3955,7 +3957,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             step = (self.ui.jog_a_step_entry if is_a else self.ui.jog_step_entry).get_value()
         feedrate = (self.ui.jog_a_fr_entry if is_a else self.ui.jog_fr_entry).get_value()
         units, port, session = self.units, self.grbl.grbl_ser_port, self.grbl._start_seq
-        if units not in ('MM', 'IN') or getattr(self.app, 'app_units', None) != units:
+        if units not in ('MM', 'IN') or self.app.app_units != units:
             # the step and feed entries still hold values in the old units
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("The units changed. Open the Sender again."))
             return
@@ -4015,7 +4017,7 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         def task(op):
             def guard():
-                if (self.units != units or getattr(self.app, 'app_units', None) != units
+                if (self.units != units or self.app.app_units != units
                         or self.grbl.grbl_ser_port is not port or op.port is not port
                         or self.grbl._start_seq != session
                         or op.safety_generation != self.grbl._grbl_safety_generation):
@@ -4151,15 +4153,13 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _camera_report_scale(self):
         """:return: the factor from the GRBL report units to the application units, or None."""
         inches = self.grbl._grbl_report_inches
-        if inches is None or str(getattr(self, 'units', '')).upper() not in ('MM', 'IN'):
+        if inches is None or str(self.units).upper() not in ('MM', 'IN'):
             return None
         return grbl_report_scale(self.units, inches)
 
     def _camera_settings(self):
         """:return: (camera identity, rotation, mirror) of the Camera page."""
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        if camera_ui is None:
-            return '', 0, False
+        camera_ui = self.ui.camera_widget
         return camera_ui.current_camera_id(), camera_ui.rotation(), camera_ui.mirror()
 
     def _camera_tolerances(self):
@@ -4169,8 +4169,7 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def _camera_preview_usable(self):
         """:return: True only while the camera is delivering current frames."""
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        return bool(camera_ui is not None and camera_ui.preview_usable())
+        return bool(self.ui.camera_widget.preview_usable())
 
     def _camera_state_for(self, units, camera_id, rotation, mirror, machine_z=None):
         tolerance, view_tolerance = self._camera_tolerances()
@@ -4181,10 +4180,9 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _camera_invalidate_requests(self):
         """A queued camera answer belongs to the old state; a newer request supersedes it."""
         self._camera_request_id += 1
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        if camera_ui is not None:
+        if self.ui is not None:
             try:
-                camera_ui.set_busy(False)
+                self.ui.camera_widget.set_busy(False)
             except RuntimeError:
                 pass  # the Qt widget was deleted while the application closes
 
@@ -4207,10 +4205,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         pane = self.camera_pane
         if pane is not None:
             pane.close()
-        camera_ui = getattr(getattr(self, 'ui', None), 'camera_widget', None)
-        if camera_ui is not None:
+        if self.ui is not None:
             try:
-                camera_ui.stop_preview()
+                self.ui.camera_widget.stop_preview()
             except (AttributeError, RuntimeError):
                 pass
 
@@ -4228,21 +4225,23 @@ class ToolGCodeSender(CNCjob, AppTool):
         was_verified = calibration.verified
         calibration.start_session(self._camera_session_id)
         self._camera_refresh_ui()
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        if camera_ui is not None and had_pending:
+        if self.ui is None:
+            return
+        camera_ui = self.ui.camera_widget
+        if had_pending:
             camera_ui.set_message(_("The session or reference changed. Capture the spindle reference again."), error=True)
-        elif camera_ui is not None and was_verified:
+        elif was_verified:
             camera_ui.set_message(_("The session or reference changed. Verify the saved calibration again."), error=True)
 
     def _camera_refresh_ui(self):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
         calibration = self.camera_calibration
-        if camera_ui is None or calibration is None:
+        if self.ui is None or calibration is None:
             return
+        camera_ui = self.ui.camera_widget
         try:
             camera_id, rotation, mirror = self._camera_settings()
             state, reason = self._camera_state_for(
-                self.units, camera_id, rotation, mirror, getattr(self, '_camera_last_z', None))
+                self.units, camera_id, rotation, mirror, self._camera_last_z)
             camera_ui.set_calibration_state(
                 state, reason, calibration.offset, calibration.view_z, calibration.has_calibration)
         except RuntimeError:
@@ -4284,9 +4283,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         return messages.get(reason, _("The camera operation was refused."))
 
     def _camera_message(self, text, error=False):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        if camera_ui is not None:
-            camera_ui.set_message(text, error=error)
+        self.ui.camera_widget.set_message(text, error=error)
         self.app.inform.emit(('[ERROR_NOTCL] ' if error else '[success] ') + text)
 
     def _camera_fresh_machine_xyz(self, payload):
@@ -4373,14 +4370,14 @@ class ToolGCodeSender(CNCjob, AppTool):
         return self._camera_reason_text('not_connected')
 
     def _camera_capture(self, role):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
+        camera_ui = self.ui.camera_widget
         if not self.grbl._grbl_port_ready():
             self._camera_message(self._camera_not_ready_text(), error=True)
             return
         if self.grbl._grbl_report_inches is None:
             self._camera_message(self._camera_reason_text('report_units_unknown'), error=True)
             return
-        if str(getattr(self, 'units', '')).upper() not in ('MM', 'IN'):
+        if str(self.units).upper() not in ('MM', 'IN'):
             self._camera_message(self._camera_reason_text('units_unknown'), error=True)
             return
         if not self._camera_settings()[0]:
@@ -4389,9 +4386,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         if role == 'camera' and not self._camera_preview_usable():
             self._camera_message(self._camera_reason_text('camera_preview_unavailable'), error=True)
             return
-        if camera_ui is not None:
-            camera_ui.set_busy(True)
-        if not self._camera_query(role) and camera_ui is not None:
+        camera_ui.set_busy(True)
+        if not self._camera_query(role):
             camera_ui.set_busy(False)
 
     def on_camera_capture_spindle(self):
@@ -4401,7 +4397,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         self._camera_capture('camera')
 
     def on_camera_verify(self):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
+        camera_ui = self.ui.camera_widget
         if not self.grbl._grbl_port_ready():
             self._camera_message(self._camera_not_ready_text(), error=True)
             return
@@ -4411,9 +4407,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not self._camera_preview_usable():
             self._camera_message(self._camera_reason_text('camera_preview_unavailable'), error=True)
             return
-        if camera_ui is not None:
-            camera_ui.set_busy(True)
-        if not self._camera_query('verify') and camera_ui is not None:
+        camera_ui.set_busy(True)
+        if not self._camera_query('verify'):
             camera_ui.set_busy(False)
 
     def on_camera_clear(self):
@@ -4434,9 +4429,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         self._camera_context_changed('camera')
 
     def _camera_tolerances_changed(self, *args):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
-        if camera_ui is not None:
-            camera_ui.remember_settings()
+        self.ui.camera_widget.remember_settings()
         self.camera_calibration.tolerances_changed(*self._camera_tolerances())
         self._camera_invalidate_requests()
         self._camera_refresh_ui()
@@ -4454,7 +4447,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return False
         if self.grbl._grbl_connected is False:
             return False
-        if str(payload.get('units', '')).upper() != str(getattr(self, 'units', '')).upper():
+        if str(payload.get('units', '')).upper() != str(self.units).upper():
             return False
         if str(payload.get('units', '')).upper() != str(self.app.app_units).upper():
             return False
@@ -4500,9 +4493,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         return result
 
     def _on_camera_capture(self, payload):
-        camera_ui = getattr(self.ui, 'camera_widget', None)
         if not payload:
             return
+        camera_ui = self.ui.camera_widget
         role = payload.get('role')
         if str(self.app.app_units).upper() != str(self.units).upper():
             self._camera_new_session('units_changed')
@@ -4512,8 +4505,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self._camera_emit_result(
                     payload, role, {'ok': False, 'state': state, 'reason': 'stale_result'})
             return
-        if camera_ui is not None:
-            camera_ui.set_busy(False)
+        camera_ui.set_busy(False)
 
         if role in ('camera', 'verify', 'observe') and not self._camera_preview_usable():
             # the preview can stop while the status query is in flight
@@ -4699,7 +4691,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     # Calibrated manual tool change (GRBL fixed or removable touchplate)
     # ------------------------------------------------------------------
     def _toolchange_ui(self):
-        return getattr(self.ui, 'toolchange_widget', None)
+        return self.ui.toolchange_widget if self.ui is not None else None
 
     def _toolchange_mode(self):
         return plate_mode(self.app.options)
@@ -4970,7 +4962,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._toolchange_message(
                 _("Calibrated tool-change measurement needs an E-Cut with probing switched on."), error=True)
             return None
-        if (str(getattr(self, 'units', '')).upper() not in ('MM', 'IN') or
+        if (str(self.units).upper() not in ('MM', 'IN') or
                 str(self.app.app_units).upper() != str(self.units).upper()):
             self._toolchange_message(_("The application units are not known."), error=True)
             return None
@@ -5488,7 +5480,7 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         mode = self._toolchange_mode()
         settings = self._toolchange_settings()
-        units = str(getattr(self, 'units', '')).upper()
+        units = str(self.units).upper()
         session = self._toolchange_session_id
         if (payload.get('mode') != mode or payload.get('units') != units or
                 payload.get('session') != session or settings is None or
@@ -6822,7 +6814,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         """GUI thread: show a complete directional or centre result; never a partial one."""
         if not isinstance(result, dict):
             return
-        if result.get('operation') is not getattr(self, '_edge_probe_op', None):
+        if result.get('operation') is not self._edge_probe_op:
             return
         if result.get('safety_generation') != self.grbl._grbl_safety_generation:
             return
@@ -6909,7 +6901,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         return {axis: delta(index, result['contact'][index]) - (radius if direction.endswith('plus') else -radius)}
 
     def _on_probe_finished(self, op, context):
-        if op is not getattr(self, '_probe_start_op', None):
+        if op is not self._probe_start_op:
             self._start_free_button()
             return
         self._probe_start_op = None
@@ -7350,9 +7342,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         owner = self.levelling._al_target_obj
         if owner is not None and not self.job_active() and owner is not self._target():
             self.levelling._clear_probe_data()        # the map was kept for a job whose object is not the selected one
-        if getattr(self, '_probe_start_op', None) is not None:
+        if self._probe_start_op is not None:
             return
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         if self.ui.autolevel_cb.get_value() is True:
             choice = 'new'
             if self.levelling.al_heights_valid and self.levelling._height_map_is_complete():
@@ -7633,9 +7625,14 @@ class ToolGCodeSender(CNCjob, AppTool):
         the preparation or in a dialog makes the prepared job old: nothing is sent, the user presses Start again.
         """
         ui = self.ui
-        options = {name: getattr(ui, name).get_value() for name in (
-            'check_mode_cb', 'autolevel_cb', 'optional_stop_cb', 'block_delete_cb', 'al_method_radio')}
-        options['single_block_cb'] = ui.single_block_cb.isChecked()
+        options = {
+            'check_mode_cb': ui.check_mode_cb.get_value(),
+            'autolevel_cb': ui.autolevel_cb.get_value(),
+            'optional_stop_cb': ui.optional_stop_cb.get_value(),
+            'block_delete_cb': ui.block_delete_cb.get_value(),
+            'al_method_radio': ui.al_method_radio.get_value(),
+            'single_block_cb': ui.single_block_cb.isChecked(),
+        }
         for key in ('tools_grbl_arc_mode', 'tools_grbl_arc_segment', 'tools_grbl_spindle_dwell',
                     'tools_grbl_seg_len', 'tools_grbl_m6_policy'):
             options[key] = self.app.options.get(key)
@@ -9916,7 +9913,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         except Exception:
             units = None
         if str(units).upper() not in ('MM', 'IN'):
-            units = getattr(self, 'units', None)
+            units = self.units
         if str(units).upper() not in ('MM', 'IN'):
             return None
         return grbl_report_scale(units, inches)
@@ -10684,11 +10681,11 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _lock_execution_view(self):
         if self._execution_tabs is not None:
             return
-        tabs = getattr(self.app.ui, 'plot_tab_area', None)
+        tabs = self.app.ui.plot_tab_area
         if not isinstance(tabs, QtWidgets.QTabWidget):
             return
         self.on_show_3d(prepare=False)     # the stream launch prepares its own 3D path
-        plot = getattr(self.app, 'area_3d_tab', None)
+        plot = self.app.area_3d_tab
         if tabs.indexOf(plot) < 0:
             return
         self._execution_tabs = tabs
@@ -10723,11 +10720,10 @@ class ToolGCodeSender(CNCjob, AppTool):
             tabs.setCurrentWidget(plot)
 
     def eventFilter(self, obj, event):
-        canvas = getattr(self.app, 'plotcanvas3d', None)
+        canvas = self.app.plotcanvas3d
         if obj is getattr(canvas, 'native', None) and event.type() in (QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.Close):
-            popup = getattr(getattr(self, 'ui', None), 'homing_popup', None)
-            if popup is not None and not _qt_deleted(popup):
-                popup.hide()
+            if self.ui is not None and not _qt_deleted(self.ui.homing_popup):
+                self.ui.homing_popup.hide()
         if obj is self._execution_bar and event.type() in (
                 QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease,
                 QtCore.QEvent.Type.MouseButtonDblClick, QtCore.QEvent.Type.MouseMove):
@@ -10766,7 +10762,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._schedule_3d_preview()
 
     def _schedule_3d_preview(self):
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         generation = self._preview_generation
 
         def show_after_load():
@@ -10779,10 +10775,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         QtCore.QTimer.singleShot(0, show_after_load)
 
     def on_show_3d(self, *, prepare=True):
-        open_3d_tab = getattr(self.app, 'on_3d_area', None)
-        if callable(open_3d_tab):
-            open_3d_tab()
-        canvas = getattr(self.app, 'plotcanvas3d', None)
+        self.app.on_3d_area()
+        canvas = self.app.plotcanvas3d
         if canvas is None:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The Plot 3D tab is not available."))
             return
@@ -10815,7 +10809,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.levelling.show_probing_geo(True, reset=True)
         else:
             self.view3d.probing_shapes.clear(update=True)
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         generation = self._preview_generation
         target = self._target()
         self._update_3d_height_map()
@@ -10907,7 +10901,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return
         if (self.grbl._grbl_op is not None or result['generation'] != self._preview_generation or
                 result['view'] is not self.view3d or
-                self.view3d is None or self.view3d.canvas is not getattr(self.app, 'plotcanvas3d', None) or
+                self.view3d is None or self.view3d.canvas is not self.app.plotcanvas3d or
                 result['map_generation'] != self.levelling._al_generation or self._target() is not result['target'] or
                 self._job_text(result['target']) != result['source']):
             return
@@ -10922,7 +10916,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % result['note'])
         for diagnostic in result.get('diagnostics', ()):
             self.app.inform.emit(diagnostic)
-        if self.grbl._grbl_op is None and self._tool_pause is None and getattr(self, '_probe_start_op', None) is None:
+        if self.grbl._grbl_op is None and self._tool_pause is None and self._probe_start_op is None:
             self.job_lines = result['lines']
             self.job_line_numbers = result['numbers']
             self.job_target_name = result['target'].obj_options['name']
@@ -11172,15 +11166,14 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._kept_across_reset:
             return console      # the old widgets are deleted: run() mounts the new ones
         # the Sender UI is rebuilt on reset; the dock keeps one set of jog controls
-        jog_page = getattr(getattr(self, 'ui', None), 'jog_page', None)
-        if isinstance(jog_page, QtWidgets.QWidget):
-            console.set_jog_block(jog_page)
-        camera_page = getattr(getattr(self, 'ui', None), 'camera_page', None)
-        if isinstance(camera_page, QtWidgets.QWidget):
-            console.set_page('camera', _("Camera"), camera_page)
-        overrides = getattr(getattr(self, 'ui', None), 'overrides_page', None)
-        if isinstance(overrides, QtWidgets.QWidget):
-            console.set_page('overrides', _("Overrides"), overrides)
+        ui = self.ui
+        if ui is not None:
+            if isinstance(ui.jog_page, QtWidgets.QWidget):
+                console.set_jog_block(ui.jog_page)
+            if isinstance(ui.camera_page, QtWidgets.QWidget):
+                console.set_page('camera', _("Camera"), ui.camera_page)
+            if isinstance(ui.overrides_page, QtWidgets.QWidget):
+                console.set_page('overrides', _("Overrides"), ui.overrides_page)
         if console.page('io') is None:
             console.set_page('io', _("IO"), self.sender_io.new_page())
             self.sender_io.evaluate()
@@ -11189,9 +11182,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             macros = SenderMacros.MacroPage(self)
             console.set_page('macros', _("Buttons"), macros)
             self.macro_page = macros
-        command_row = getattr(getattr(self, 'ui', None), 'command_row', None)
-        if isinstance(command_row, QtWidgets.QWidget):
-            console.set_command_row(command_row)
+        if ui is not None and isinstance(ui.command_row, QtWidgets.QWidget):
+            console.set_command_row(ui.command_row)
         if not self._console_dock_hooked:
             dock.visibilityChanged.connect(self._on_console_dock_visibility)
             console.page_changed.connect(self._on_console_page_changed)
@@ -11300,10 +11292,9 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._toolchange_new_session('close')
         if self._simulation is not None:
             self._simulation.close()
-        registration_ui = getattr(getattr(self, 'ui', None), 'registration_widget', None)
-        if registration_ui is not None:
+        if self.ui is not None:
             try:
-                registration_ui.shutdown()
+                self.ui.registration_widget.shutdown()
             except (AttributeError, RuntimeError):
                 pass
         self._camera_stop_preview()
@@ -11313,7 +11304,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.stop_machine()
         self._plugin_active = False
         self._sync_console_filter()
-        self._preview_generation = getattr(self, '_preview_generation', 0) + 1
+        self._preview_generation += 1
         if keep_map:
             self.levelling._release_manual_mouse_events()
         else:
@@ -11322,7 +11313,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         self.hide_console()
         view = self.view3d
         self.view3d = None
-        if view is None or view.canvas is not getattr(self.app, 'plotcanvas3d', None):
+        if view is None or view.canvas is not self.app.plotcanvas3d:
             return
         view.clear()
         tabs = self.app.ui.plot_tab_area
@@ -11343,7 +11334,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._stop_continuous_jog()
         result = super().event(event)
         if event.type() in (QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.ParentChange) and \
-                getattr(self, '_plugin_active', False):
+                self._plugin_active:
             # Wait for takeWidget()/removeTab() to finish; hiding a notebook page isn't a close.
             QtCore.QTimer.singleShot(0, self._cleanup_3d_if_inactive)
         return result
