@@ -48,8 +48,8 @@ def connected_sender(continuous=True):
         port.stop_jog = MagicMock()
         port.refresh_jog = MagicMock(return_value=True)
         port.jogging = True
-    tool.grbl_ser_port = port
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = port
+    tool.grbl._grbl_connected = True
     tool._grbl_set_ui_connected(True)
     tool.ui.jog_fr_entry.set_value(120)
     tool.ui.jog_step_entry.set_value(1)
@@ -71,33 +71,33 @@ def connected_sender(continuous=True):
 def test_press_starts_and_release_stops_without_finite_click():
     tool, port = connected_sender()
     tool.ui.continuous_jog_cb.setChecked(True)
-    tool._grbl_start_op = MagicMock()
+    tool.grbl._grbl_start_op = MagicMock()
     button = tool.ui.jog_wdg.jog_left_button
     button.setDown(True)
     button.pressed.emit()
     port.start_jog.assert_called_once_with(0, 1, 120)
-    assert tool._grbl_op is not None
+    assert tool.grbl._grbl_op is not None
     assert tool._continuous_jog_timer.isActive()
     button.setDown(False)
     button.released.emit()
     button.clicked.emit()
     port.stop_jog.assert_called_once()
-    tool._grbl_start_op.assert_not_called()
+    tool.grbl._grbl_start_op.assert_not_called()
     assert not tool._continuous_jog_timer.isActive()
     # The sender reservation remains until its existing worker confirms idle.
-    assert tool._grbl_op is not None
-    tool._grbl_wait_idle = MagicMock(return_value=True)
+    assert tool.grbl._grbl_op is not None
+    tool.grbl._grbl_wait_idle = MagicMock(return_value=True)
     task = tool.app.worker_task.emit.call_args.args[0]
     task['fcn'](*task['params'])
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
 
 
 @pytest.mark.parametrize('continuous', [True, False])
 def test_default_click_keeps_existing_finite_jog(continuous):
     tool, port = connected_sender(continuous)
-    tool._grbl_start_op = MagicMock()
+    tool.grbl._grbl_start_op = MagicMock()
     tool.ui.jog_wdg.jog_right_button.clicked.emit()
-    assert tool._grbl_start_op.call_args.args[0] == 'jog'
+    assert tool.grbl._grbl_start_op.call_args.args[0] == 'jog'
     if continuous:
         port.start_jog.assert_not_called()
 
@@ -147,7 +147,7 @@ def test_focus_loss_cancels_continuous_jog(event_type):
 def test_unchecking_continuous_cancels_and_cannot_turn_release_into_finite_jog():
     tool, port = connected_sender()
     tool.ui.continuous_jog_cb.setChecked(True)
-    tool._grbl_start_op = MagicMock()
+    tool.grbl._grbl_start_op = MagicMock()
     button = tool.ui.jog_wdg.jog_up_button
     button.setDown(True)
     button.pressed.emit()
@@ -156,7 +156,7 @@ def test_unchecking_continuous_cancels_and_cannot_turn_release_into_finite_jog()
     button.released.emit()
     button.clicked.emit()
     port.stop_jog.assert_called_once()
-    tool._grbl_start_op.assert_not_called()
+    tool.grbl._grbl_start_op.assert_not_called()
 
 
 def test_selected_check_mode_refuses_continuous_motion():
@@ -165,7 +165,7 @@ def test_selected_check_mode_refuses_continuous_motion():
     tool.ui.check_mode_cb.setChecked(True)
     tool.ui.jog_wdg.jog_right_button.pressed.emit()
     port.start_jog.assert_not_called()
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
 
 
 

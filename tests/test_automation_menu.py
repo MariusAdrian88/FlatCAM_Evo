@@ -2739,9 +2739,9 @@ def _each_time_dialogs(app, menu_client, tmp_path, monkeypatch, subtests):
         monkeypatch.setitem(app.automation.permissions, 'machine', True)
 
         def connected(value):
-            sender._grbl_connected, sender.grbl_ser_port = value, object() if value else None
-            sender._grbl_connect_attempt = None
-            sender._controller_state_time = time.monotonic()
+            sender.grbl._grbl_connected, sender.grbl.grbl_ser_port = value, object() if value else None
+            sender.grbl._grbl_connect_attempt = None
+            sender.grbl._controller_state_time = time.monotonic()
 
         for action, args in (('connect', {}), ('start', dict(job='job')), ('resume', {}),
                              ('jog', dict(direction='xplus', step_mm=1)), ('spindle', dict(enabled=True))):

@@ -205,8 +205,8 @@ class TestLevelledStart(unittest.TestCase):
         self.assertEqual(len(cutting), 4)
         self.assertTrue(all('Z' in c for c in cutting))
         self.assertEqual(tool.job_lines[-3:], ['G00 X0.0000 Y0.0000', 'M05', 'M2'])
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertFalse(tool.grbl._grbl_stream_dirty)
+        self.assertIsNone(tool.grbl._grbl_recovery)
 
     def test_refuses_a_mismatched_controller_state(self):
         with self.subTest('the controller is in G55'):
@@ -222,8 +222,8 @@ class TestLevelledStart(unittest.TestCase):
             self.assertEqual(job_commands(fake), [])
             self.assertEqual(tool.job_lines, [])
             self.assertTrue(any('machine frame' in text for text in emitted(tool)))
-            self.assertIsNone(tool._grbl_op)
-            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertIsNone(tool.grbl._grbl_op)
+            self.assertFalse(tool.grbl._grbl_stream_dirty)
         with self.subTest('the work offset changed'):
             fake = CheckFake(replies={
                 '$#': ['[G54:0.500,0.000,0.000]', '[G92:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']})
@@ -288,10 +288,10 @@ class TestLevelledStart(unittest.TestCase):
         tool.ui.autolevel_cb.get_value.return_value = False
         tool.app.options.update({'tools_grbl_arc_mode': 'keep'})
         names = spy_reserve(tool)
-        before = tool._start_seq
+        before = tool.grbl._start_seq
         tool.on_start()
         self.assertEqual(names, ['stream'])
-        self.assertEqual(tool._start_seq, before)
+        self.assertEqual(tool.grbl._start_seq, before)
         self.assertEqual(ended_how(tool), 'finished')
         self.assertNotIn('$#', fake.commands())
 
@@ -305,9 +305,9 @@ class TestRequestDroppedInPhase1(unittest.TestCase):
         self.assertEqual(names, ['frame'])
         self.assertEqual(job_commands(fake), [])
         self.assertEqual(tool.job_lines, [])
-        self.assertIsNone(tool._grbl_op)
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_op)
+        self.assertFalse(tool.grbl._grbl_stream_dirty)
+        self.assertIsNone(tool.grbl._grbl_recovery)
         self.assertTrue(any('Start request is old' in text for text in emitted(tool)))
 
     def test_changes_during_the_frame_query_drop_the_request(self):
@@ -357,9 +357,9 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         self.assertEqual(ended_how(tool), 'stale')
         self.assertEqual(job_commands(fake), [])
         self.assertNotIn(b'!', fake.written)
-        self.assertIsNone(tool._grbl_recovery)
-        self.assertFalse(tool._grbl_stream_dirty)
-        self.assertIsNone(tool._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_recovery)
+        self.assertFalse(tool.grbl._grbl_stream_dirty)
+        self.assertIsNone(tool.grbl._grbl_op)
         self.assertFalse(any('job finished' in text or 'found no error' in text for text in emitted(tool)))
         self.assertTrue(any('Start request is old' in text for text in emitted(tool)))
 
@@ -425,7 +425,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         tool.on_start()
         self.assertEqual(ended_how(tool), 'stale')
         self.assertEqual([c for c in fake.commands() if c != '?'], ['$$', '$G', '$#'])
-        self.assertFalse(tool._grbl_stream_dirty)
+        self.assertFalse(tool.grbl._grbl_stream_dirty)
 
     def test_stop_before_the_worker_is_stopped_not_stale(self):
         fake = CheckFake()
@@ -439,7 +439,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         tool.on_start()
         self.assertEqual(ended_how(tool), 'stopped')
         self.assertEqual(job_commands(fake), [])
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
 
     def test_stale_after_check_exit(self):
         with self.subTest('GRBL is Idle'):
@@ -449,8 +449,8 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
             tool.on_start()
             self.assertEqual(job_commands(fake), [])
             self.assertEqual(ended_how(tool), 'stale')
-            self.assertIsNone(tool._grbl_recovery)
-            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertIsNone(tool.grbl._grbl_recovery)
+            self.assertFalse(tool.grbl._grbl_stream_dirty)
             self.assertFalse(fake.in_check)
         with self.subTest('GRBL leaves check mode in Alarm'):
             # the request is invalidated after $C was confirmed and before the first job line;
@@ -463,8 +463,8 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
             self.assertEqual(job_commands(fake), [])
             self.assertEqual(fake.commands().count('$C'), 2)
             self.assertEqual(ended_how(tool), 'stale_needs_home')
-            self.assertEqual(tool._grbl_recovery, 'needs_home')
-            self.assertFalse(tool._grbl_stream_dirty)
+            self.assertEqual(tool.grbl._grbl_recovery, 'needs_home')
+            self.assertFalse(tool.grbl._grbl_stream_dirty)
             self.assertTrue(any('Home' in text and 'request is old' in text for text in emitted(tool)))
             self.assertFalse(any('[success]' in text for text in emitted(tool)))
 
@@ -477,8 +477,8 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         tool.on_start()
         self.assertEqual(job_commands(fake), [])
         self.assertEqual(ended_how(tool), 'check_exit_failed')
-        self.assertTrue(tool._grbl_stream_dirty)
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool.grbl._grbl_stream_dirty)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
 
     def test_stale_cancelled_during_the_cleanup(self):
         fake = HookFake()
@@ -497,8 +497,8 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         tool.on_start()
         self.assertEqual(job_commands(fake), [])
         self.assertEqual(ended_how(tool), 'stopped')
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertTrue(tool._grbl_stream_dirty)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool.grbl._grbl_stream_dirty)
 
 
 class TestFirstJobWrite(unittest.TestCase):
@@ -506,8 +506,8 @@ class TestFirstJobWrite(unittest.TestCase):
     def make(fake=None):
         fake = fake or CheckFake()
         tool = make_stream_tool(fake)
-        op = tool._grbl_reserve('stream', motion=True)
-        req = _StartRequest(tool._start_seq, None, None, None, False, op.safety_generation, False)
+        op = tool.grbl._grbl_reserve('stream', motion=True)
+        req = _StartRequest(tool.grbl._start_seq, None, None, None, False, op.safety_generation, False)
         return tool, fake, op, req
 
     def test_invalidation_wins_lock(self):
@@ -515,11 +515,11 @@ class TestFirstJobWrite(unittest.TestCase):
         write, _readline = tool._grbl_stream_io(op, req)
         out = []
         thread = threading.Thread(target=lambda: out.append(write(b'G1 X1.000 Y1.000\n')), daemon=True)
-        with tool._grbl_op_lock:
+        with tool.grbl._grbl_op_lock:
             thread.start()
             thread.join(0.05)
             self.assertTrue(thread.is_alive())          # the write waits for the lock
-            tool._start_seq += 1                        # an invalidation inside its locked section
+            tool.grbl._start_seq += 1                        # an invalidation inside its locked section
         thread.join(2.0)
         self.assertFalse(thread.is_alive())
         self.assertEqual(out, ['stale'])
@@ -541,7 +541,7 @@ class TestFirstJobWrite(unittest.TestCase):
                 return super().write(data)
 
         tool, fake, op, req = self.make(BlockingFake())
-        seq = tool._start_seq
+        seq = tool.grbl._start_seq
         write, _readline = tool._grbl_stream_io(op, req)
         out = []
         writer = threading.Thread(target=lambda: out.append(write(b'G1 X1.000 Y1.000\n')), daemon=True)
@@ -551,14 +551,14 @@ class TestFirstJobWrite(unittest.TestCase):
         invalidator.start()
         invalidator.join(0.05)
         self.assertTrue(invalidator.is_alive())         # it waits for the lock
-        self.assertEqual(tool._start_seq, seq)
+        self.assertEqual(tool.grbl._start_seq, seq)
         release.set()
         writer.join(2.0)
         invalidator.join(2.0)
         self.assertFalse(writer.is_alive() or invalidator.is_alive())
         self.assertEqual(out, ['ok'])
         self.assertEqual(write.first_job_line_written, [True])
-        self.assertEqual(tool._start_seq, seq + 1)
+        self.assertEqual(tool.grbl._start_seq, seq + 1)
         # the job runs on after its first line
         self.assertEqual(write(b'G1 X2.000 Y1.000\n'), 'ok')
         self.assertEqual(len(job_commands(fake)), 2)
@@ -580,8 +580,8 @@ class TestFirstJobWrite(unittest.TestCase):
         tool, _target = make_levelled_stream_tool(fake)
         tool.on_start()
         self.assertEqual(ended_how(tool), 'port_error')
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertTrue(tool._grbl_stream_dirty)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool.grbl._grbl_stream_dirty)
 
     def test_port_error_disconnects(self):
         class LostFake(CheckFake):
@@ -605,19 +605,19 @@ class TestFirstJobWrite(unittest.TestCase):
         tool.on_start()
         self.assertEqual(ended_how(tool), 'port_error')
         tool.grbl_port_closed_sig.emit.assert_called_once_with()
-        self.assertIsNone(tool.grbl_ser_port)
-        self.assertFalse(tool._grbl_port_ready())
+        self.assertIsNone(tool.grbl.grbl_ser_port)
+        self.assertFalse(tool.grbl._grbl_port_ready())
 
         # (b) in a status poll (a monitor operation never reaches _on_stream_ended)
         fake = LostFake()
         tool = make_stream_tool(fake)
         fake.lost = True
-        op = tool._grbl_reserve('status_poll')
-        tool._grbl_query_status(op, timeout=0.5)
-        tool._grbl_release(op)
+        op = tool.grbl._grbl_reserve('status_poll')
+        tool.grbl._grbl_query_status(op, timeout=0.5)
+        tool.grbl._grbl_release(op)
         tool.grbl_port_closed_sig.emit.assert_called_once_with()
-        self.assertIsNone(tool.grbl_ser_port)
-        self.assertFalse(tool._grbl_port_ready())
+        self.assertIsNone(tool.grbl.grbl_ser_port)
+        self.assertFalse(tool.grbl._grbl_port_ready())
 
     def test_auto_reconnect_never_resumes(self):
         from unittest.mock import MagicMock
@@ -647,7 +647,7 @@ class TestFirstJobWrite(unittest.TestCase):
             if not option:
                 continue
             new_port = CheckFake()
-            tool.grbl_ser_port = new_port
+            tool.grbl.grbl_ser_port = new_port
             tool._reconnect_done()
             self.assertEqual(new_port.written, [])
             self.assertIn('Reconnected. The job was stopped.',
@@ -662,7 +662,7 @@ class TestFirstJobWrite(unittest.TestCase):
             tool, _target = make_levelled_stream_tool(CheckFake())
             tool.app.options = {'tools_grbl_auto_reconnect': True}
             tool.on_grbl_connect = MagicMock()
-            tool.grbl_ser_port = None
+            tool.grbl.grbl_ser_port = None
             tool._reconnect_start()
             self.addCleanup(tool._reconnect_stop)
             self.assertTrue(tool._reconnect_active())
@@ -688,7 +688,7 @@ class TestFirstJobWrite(unittest.TestCase):
     def test_not_levelled_write_has_no_request_check(self):
         tool, fake, op, _req = self.make()
         write, _readline = tool._grbl_stream_io(op)
-        tool._start_seq += 5
+        tool.grbl._start_seq += 5
         self.assertEqual(write(b'G1 X1.000 Y1.000\n'), 'ok')
 
 
@@ -707,9 +707,9 @@ class TestInvalidationEvents(unittest.TestCase):
     def check(self, event, tool=None):
         if tool is None:
             tool = self.make()[0]
-        before = tool._start_seq
+        before = tool.grbl._start_seq
         run_limited(self, lambda: event(tool))
-        self.assertGreater(tool._start_seq, before)
+        self.assertGreater(tool.grbl._start_seq, before)
         return tool
 
 
@@ -723,9 +723,9 @@ class TestInvalidationEvents(unittest.TestCase):
 
     def test_event_connect(self):
         tool = self.make()[0]
-        tool.grbl_ser_port = None
-        tool._grbl_unclosed_ports = []
-        tool._grbl_connected = False
+        tool.grbl.grbl_ser_port = None
+        tool.grbl._grbl_unclosed_ports = []
+        tool.grbl._grbl_connected = False
         tool._grbl_set_ui_connected = MagicMock()
         tool.ui.com_list_combo.currentText.return_value = 'COM9'
         tool.ui.baudrates_list_combo.currentText.return_value = '115200'
@@ -744,9 +744,9 @@ class TestInvalidationEvents(unittest.TestCase):
                 opened_in.append(threading.current_thread())
 
         tool = self.make()[0]
-        tool.grbl_ser_port = None
-        tool._grbl_unclosed_ports = []
-        tool._grbl_connected = False
+        tool.grbl.grbl_ser_port = None
+        tool.grbl._grbl_unclosed_ports = []
+        tool.grbl._grbl_connected = False
         tool._grbl_set_ui_connected = MagicMock()
         tool.ui.com_list_combo.currentText.return_value = 'COM9'
         tool.ui.baudrates_list_combo.currentText.return_value = '115200'
@@ -773,9 +773,9 @@ class TestInvalidationEvents(unittest.TestCase):
                 raise OSError('close failed')
 
         tool = self.make()[0]
-        tool.grbl_ser_port = None
-        tool._grbl_unclosed_ports = []
-        tool._grbl_connected = False
+        tool.grbl.grbl_ser_port = None
+        tool.grbl._grbl_unclosed_ports = []
+        tool.grbl._grbl_connected = False
         tool._grbl_set_ui_connected = MagicMock()
         tool.ui.com_list_combo.currentText.return_value = 'COM9'
         tool.ui.baudrates_list_combo.currentText.return_value = '115200'
@@ -785,7 +785,7 @@ class TestInvalidationEvents(unittest.TestCase):
             tool.on_grbl_connect()
             self.assertEqual(tool.connect_result_sig.emit.call_count, 1)     # the failure result is delivered
             tool._on_connect_result(tool.connect_result_sig.emit.call_args.args[0])
-            self.assertIsNone(tool._grbl_connect_attempt)                    # no connect is pending
+            self.assertIsNone(tool.grbl._grbl_connect_attempt)                    # no connect is pending
             tool.on_grbl_connect()                                           # a retry is accepted
         self.assertEqual(make_port.call_count, 2)
 
@@ -799,9 +799,9 @@ class TestInvalidationEvents(unittest.TestCase):
                 return super().write(data) if self.requests > 1 else len(data)
 
         tool = self.make()[0]
-        tool.grbl_ser_port = None
-        tool._grbl_unclosed_ports = []
-        tool._grbl_connected = False
+        tool.grbl.grbl_ser_port = None
+        tool.grbl._grbl_unclosed_ports = []
+        tool.grbl._grbl_connected = False
         tool._grbl_set_ui_connected = MagicMock()
         tool.ui.com_list_combo.currentText.return_value = 'COM9'
         tool.ui.baudrates_list_combo.currentText.return_value = '115200'
@@ -814,11 +814,11 @@ class TestInvalidationEvents(unittest.TestCase):
     def test_no_connect_while_an_ecut_port_closes(self):
         tool = self.make()[0]
         ecut_port = MagicMock()                         # prepare_program: an E-Cut port
-        tool.grbl_ser_port = ecut_port
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = ecut_port
+        tool.grbl._grbl_connected = True
         closes = []
         tool.app.worker_task.emit.side_effect = closes.append   # the close waits in the worker queue
-        tool._grbl_close_port()
+        tool.grbl._grbl_close_port()
         ecut_port.close.assert_not_called()             # not on the GUI thread
         with patch.object(sender_module.serial, 'serial_for_url') as make_port:
             tool.on_grbl_connect()
@@ -833,8 +833,8 @@ class TestInvalidationEvents(unittest.TestCase):
 
     def test_event_disconnect_during_an_operation(self):
         tool = self.make()[0]
-        op = tool._grbl_reserve('stream', motion=True)
-        self.check(lambda t: t._grbl_disconnect(), tool)
+        op = tool.grbl._grbl_reserve('stream', motion=True)
+        self.check(lambda t: t.grbl._grbl_disconnect(), tool)
         self.assertTrue(op.cancel.is_set())
 
 if __name__ == '__main__':

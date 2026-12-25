@@ -29,8 +29,8 @@ def sender():
                                                                      'distance_mm':1,'revision':'r1'}),
                            get_io_state=MagicMock(return_value=dict(connected=True,age_s=0,inputs=0,outputs=0,busy=False)),
                            set_manual_output=MagicMock(return_value=dict(connected=True,age_s=0,inputs=0,outputs=1,busy=False)))
-    tool.grbl_ser_port = port
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = port
+    tool.grbl._grbl_connected = True
     tool._grbl_set_ui_connected(True)
     yield tool, port
     dialog = tool.__dict__.get('_ecut_motion_dialog')
@@ -58,7 +58,7 @@ def open_panel(tool):
 def test_settings_button_only_for_capable_ecut_connection(sender):
     tool, port = sender
     assert not tool.ui.ecut_motion_button.isHidden()
-    tool.grbl_ser_port = SimpleNamespace(is_open=True)
+    tool.grbl.grbl_ser_port = SimpleNamespace(is_open=True)
     tool._grbl_set_ui_connected(True)
     assert tool.ui.ecut_motion_button.isHidden()
 
@@ -67,7 +67,7 @@ def test_opening_panel_only_reads_settings_and_does_not_hold_sender(sender):
     tool, port = sender
     dialog = open_panel(tool)
     assert dialog is not None and dialog.isVisible() and not dialog.isModal()
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
     port.get_motion_settings.assert_called_once()
     port.save_motion_settings.assert_not_called()
     port.calibration_move.assert_not_called()
@@ -79,22 +79,22 @@ def test_apply_is_explicit_and_releases_the_reservation_after_worker_reply(sende
     dialog = open_panel(tool)
     payload = dialog.values()
     dialog.apply_requested.emit(payload)
-    assert tool._grbl_op is not None
+    assert tool.grbl._grbl_op is not None
     port.save_motion_settings.assert_not_called()
     dispatch(tool)
     port.save_motion_settings.assert_called_once_with(payload)
     assert dialog.values()['revision'] == 'r2'
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
 
 
 def test_calibration_move_and_manual_output_only_happen_on_the_worker_after_an_explicit_request(sender):
     tool, port = sender
     dialog = open_panel(tool)
     dialog.calibration_requested.emit(0,1,60,'r1')
-    assert tool._grbl_op.motion
+    assert tool.grbl._grbl_op.motion
     dispatch(tool)
     port.calibration_move.assert_called_once_with(0,1,60,'r1')
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
     dialog.output_requested.emit(0,True)
     port.set_manual_output.assert_not_called()
     dispatch(tool)
@@ -104,7 +104,7 @@ def test_calibration_move_and_manual_output_only_happen_on_the_worker_after_an_e
 def test_replaced_port_prevents_a_queued_settings_read(sender):
     tool, port = sender
     tool.on_ecut_motion_settings()
-    tool.grbl_ser_port = SimpleNamespace(is_open=True)
+    tool.grbl.grbl_ser_port = SimpleNamespace(is_open=True)
     dispatch(tool)
     port.get_motion_settings.assert_not_called()
     assert tool._ecut_motion_dialog is None
@@ -130,23 +130,23 @@ def test_disconnect_closes_settings_and_stops_monitor(sender):
 
 def test_live_panel_can_open_during_job_without_releasing_job(sender):
     tool, port = sender
-    job = tool._grbl_reserve('Job', motion=True)
+    job = tool.grbl._grbl_reserve('Job', motion=True)
     dialog = open_panel(tool)
     assert dialog.isVisible()
-    assert tool._grbl_op is job
-    tool._grbl_release(job)
+    assert tool.grbl._grbl_op is job
+    tool.grbl._grbl_release(job)
 
 
 def test_busy_job_rejects_apply_without_leaving_dialog_locked(sender):
     tool, port = sender
     dialog = open_panel(tool)
-    job = tool._grbl_reserve('Job', motion=True)
+    job = tool.grbl._grbl_reserve('Job', motion=True)
     dialog.apply_button.click()
     assert not dialog._busy
     assert dialog.apply_button.isEnabled()
-    assert tool._grbl_op is job
+    assert tool.grbl._grbl_op is job
     port.save_motion_settings.assert_not_called()
-    tool._grbl_release(job)
+    tool.grbl._grbl_release(job)
 
 
 def test_invalid_settings_snapshot_warns_without_opening_dialog(sender):
@@ -162,7 +162,7 @@ def test_queued_calibration_is_cancelled_before_usb_on_stop(sender):
     dialog = open_panel(tool)
     tool._grbl_realtime = MagicMock()
     dialog.calibration_requested.emit(0, 1, 60, 'r1')
-    op = tool._grbl_op
+    op = tool.grbl._grbl_op
     assert dialog.calibration_stop_button.isEnabled()
     dialog.calibration_stop_button.click()
     assert op.cancel.is_set()
@@ -175,7 +175,7 @@ def test_queued_calibration_is_cancelled_before_usb_on_stop(sender):
 def test_disconnected_queued_read_cannot_reopen_panel(sender):
     tool, port = sender
     tool.on_ecut_motion_settings()
-    tool._grbl_connected = False
+    tool.grbl._grbl_connected = False
     tool._grbl_set_ui_connected(False)
     dispatch(tool)
     port.get_motion_settings.assert_not_called()
@@ -228,7 +228,7 @@ def test_result_is_reported_when_stop_came_after_the_board_call(sender):
     dialog = open_panel(tool)
     tool._grbl_realtime = MagicMock()
     dialog.calibration_requested.emit(0, 1, 60, 'r1')
-    op = tool._grbl_op
+    op = tool.grbl._grbl_op
 
     def moved_then_stop(*args):
         op.cancel.set()  # Stop arrives while the board call runs

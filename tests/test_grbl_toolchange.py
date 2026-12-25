@@ -67,7 +67,7 @@ def attach_map(tool, frame, height, units='MM'):
     tool.job_map_generation = 99
     tool.job_lines = ['G1 Z-1.0']
     tool.job_line_numbers = [1]
-    tool._start_seq = 5
+    tool.grbl._start_seq = 5
 
 
 class TestToolChangeMath(unittest.TestCase):
@@ -201,9 +201,9 @@ def make_tool(fake, options_data, units='MM'):
     tool.app.app_units = units
     tool.app.options = options_data
     tool.units = units
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    tool._grbl_report_inches = None
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    tool.grbl._grbl_report_inches = None
     tool._ecut_settings_capable = lambda port: False
     tool.toolchange = ToolChangeMeasurement()
     tool._toolchange_session_id = 1
@@ -308,7 +308,7 @@ class TestToolChangeSender(unittest.TestCase):
         tool = make_tool(fake, options(PLATE_REMOVABLE))
         tool._ecut_settings_capable = lambda port: True
         for caps, refused in (({'probe': True}, False), ({'probe': None}, True)):
-            tool._grbl_caps = caps
+            tool.grbl._grbl_caps = caps
             with patch.object(tool, '_toolchange_message') as message:
                 tool._toolchange_ready()
             texts = [str(call.args[0]) for call in message.call_args_list]
@@ -341,13 +341,13 @@ class TestToolChangeSender(unittest.TestCase):
         count = fake.probe_count
         fake.x = 10.0
         fake.start_z = 0.0
-        generation = tool._grbl_safety_generation
+        generation = tool.grbl._grbl_safety_generation
         tool.on_toolchange_measure()
         self.assertEqual(fake.probe_count, count)
         # refused before any motion: no hold, no recovery, and the reference stays
         self.assertNotIn('!', fake.commands())
-        self.assertIsNone(tool._grbl_recovery)
-        self.assertEqual(tool._grbl_safety_generation, generation)
+        self.assertIsNone(tool.grbl._grbl_recovery)
+        self.assertEqual(tool.grbl._grbl_safety_generation, generation)
         fake.x = 0.0
         tool.on_toolchange_measure()
         self.assertEqual(tool.toolchange.state(), STATE_MEASURED)
@@ -361,7 +361,7 @@ class TestToolChangeSender(unittest.TestCase):
         port.probe_heights.append(-0.5)
         tool = make_tool(port, options(tools_grbl_toolchange_probe_feed=100.0))
         tool.on_toolchange_calibrate()
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_recovery)
         self.assertAlmostEqual(tool.toolchange.reference['contact_machine_z'], -0.5, places=3)
 
     def test_apply_readback_failures_retire_measurement_and_cached_coordinates(self):
@@ -369,7 +369,7 @@ class TestToolChangeSender(unittest.TestCase):
             fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
             tool = make_tool(fake, options(PLATE_REMOVABLE))
             tool.on_toolchange_measure()
-            tool._last_wco = (0.0, 0.0, 0.0)
+            tool.grbl._last_wco = (0.0, 0.0, 0.0)
             def fail(cmd):
                 if cmd.startswith('G10'):
                     if fault == 'malformed':
@@ -445,7 +445,7 @@ class TestToolChangeSender(unittest.TestCase):
             board_machine_z = -49.8 + (contact - (-40.0))
             self.assertAlmostEqual(commanded_work_z + fake.wcs_z - board_machine_z, -0.1)
             self.assertEqual(tool.job_map_generation, tool._al_generation)    # the job stays bound to the kept map
-            self.assertNotEqual(tool._start_seq, 5)
+            self.assertNotEqual(tool.grbl._start_seq, 5)
             self.assertAlmostEqual(tool.toolchange.reference['offset_z'], expected_offset)
             self.assertAlmostEqual(tool.toolchange.reference['contact_machine_z'], contact)
 
@@ -551,7 +551,7 @@ class TestToolChangeSender(unittest.TestCase):
                     tool = make_tool(fake, options(PLATE_FIXED))
                     attach_map(tool, None, 10.0)
                     tool._al_map_imported = imported
-                    start_seq = tool._start_seq
+                    start_seq = tool.grbl._start_seq
                     if action == 'zero':
                         tool.on_grbl_zero('z')
                     else:
@@ -560,7 +560,7 @@ class TestToolChangeSender(unittest.TestCase):
                     self.assertIsNone(tool._al_map_frame, action)
                     self.assertFalse(tool._al_map_imported, action)
                     self.assertIsNone(tool.job_map_generation, action)
-                    self.assertNotEqual(tool._start_seq, start_seq, action)
+                    self.assertNotEqual(tool.grbl._start_seq, start_seq, action)
 
     def test_a_repeated_apply_result_does_not_shift_the_map_twice(self):
         fake = ToolChangeFake(wcs_z=-50.0, start_z=0.0, heights={(0.0, 0.0): -40.0})
@@ -622,7 +622,7 @@ class TestToolChangeSender(unittest.TestCase):
                     self.assertEqual((fake.wcs_x, fake.wcs_y), (2, 3))
                     self.assertFalse(any(c in ('G54', 'G55') for c in fake.commands()))
                 else:
-                    self.assertNotEqual(tool._grbl_recovery, 'needs_reset')
+                    self.assertNotEqual(tool.grbl._grbl_recovery, 'needs_reset')
 
     def test_removable_measurement_sets_the_board_zero_and_needs_removal(self):
         fake = ToolChangeFake(wcs_z=0.0, start_z=0.0, heights={(0.0, 0.0): -5.0})
@@ -648,7 +648,7 @@ class TestToolChangeSender(unittest.TestCase):
         fake = ToolChangeFake(wcs_z=0.0, start_z=0.0, heights={(0.0, 0.0): -5.0})
         tool = make_tool(fake, options(PLATE_REMOVABLE))
         tool._ecut_settings_capable = lambda port: ecut
-        tool._grbl_caps = {'probe': True}
+        tool.grbl._grbl_caps = {'probe': True}
         moved = []
 
         def retract(cmd):
@@ -682,7 +682,7 @@ class TestToolChangeWidget(unittest.TestCase):
 
     def tearDown(self):
         if self.tool is not None:
-            self.tool._grbl_port_ready = lambda: False
+            self.tool.grbl._grbl_port_ready = lambda: False
             self.tool.on_plugin_cleanup()
             self.tool.app.ui.grbl_console_dock.close()
             self.tool.app.ui.grbl_console_dock.deleteLater()
@@ -710,9 +710,9 @@ class TestToolChangeWidget(unittest.TestCase):
 
     def wire(self, tool, fake):
         self.fake = fake
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
-        tool._grbl_report_inches = False
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
+        tool.grbl._grbl_report_inches = False
         tool._toolchange_new_session('test')
         tool._grbl_set_ui_connected(True)
         jobs = []
@@ -1096,7 +1096,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         self.assertIs(tool._profile_compute.call_args.kwargs['correct'], False)
         tool._profile_present.assert_called_once()
         self.assertIsNotNone(tool._tool_pause)
-        self.assertIsNone(tool._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_op)
 
     def test_resume_of_a_machine_that_is_not_idle_sends_nothing_and_keeps_the_pause(self):
         for case in ('motion that ends after the position read', 'motion that starts before the stream worker'):
@@ -1119,7 +1119,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 written = self.resume(tool, fake)
                 self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
                 self.assertIsNotNone(tool._tool_pause)
-                self.assertIsNone(tool._grbl_op)
+                self.assertIsNone(tool.grbl._grbl_op)
                 tool._prepare_tool_resume, tool._verify_live_setup = prepare, verify
                 fake.state = 'Idle'
                 self.assertIn('X30', self.resume(tool, fake))
@@ -1136,7 +1136,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
             self.assertNotIn('X30', written)
             self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'G21', 'G90'))], written)
             self.assertIsNotNone(tool._tool_pause)
-            self.assertIsNone(tool._grbl_op)
+            self.assertIsNone(tool.grbl._grbl_op)
             self.assertIsNone(tool.action_allowed('resume'))
             written = self.resume(tool, fake)
         self.assertIn('X30', written)
@@ -1154,7 +1154,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
             tool.app.collection.get_by_name.return_value.z_move = 5.0
             tool.app.options.update({'tools_grbl_m6_policy': 'pause', 'global_machine_profile': 'Small',
                                      'global_machine_profiles_folder': folder})
-            tool._grbl_report_inches = False
+            tool.grbl._grbl_report_inches = False
             tool._confirm_profile_stream = MagicMock(return_value=True)
             tool._confirm_profile_resume = MagicMock(return_value=True)
             tool.on_start()
@@ -1164,7 +1164,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
             written = self.resume(tool, fake)
             self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
             self.assertIsNotNone(tool._tool_pause)
-            self.assertIsNone(tool._grbl_op)
+            self.assertIsNone(tool.grbl._grbl_op)
 
     def test_levelled_job_resumes_only_with_its_height_map_and_frame(self):
         from tests.grbl_stream_helpers import make_levelled_stream_tool
@@ -1190,7 +1190,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 if refuse:
                     self.assertEqual(moves, [], written)
                     self.assertIsNotNone(tool._tool_pause)
-                    self.assertIsNone(tool._grbl_op)
+                    self.assertIsNone(tool.grbl._grbl_op)
                     self.assertIn('height map', str(tool.app.inform.emit.call_args.args[0]))
                 else:
                     self.assertTrue(moves, written)
@@ -1247,7 +1247,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                     self.assertIn(refused.lower(), texts.lower())
                     self.assertIsNone(tool._tool_pause)
                     self.assertFalse([c for c in fake.commands() if c.startswith(('G0', 'G1', 'M'))])
-                    self.assertIsNone(tool._grbl_op)
+                    self.assertIsNone(tool.grbl._grbl_op)
                     self.assertEqual(tool.ui.start_button.setEnabled.call_args.args[0], True)
                     continue
                 if name == 'g92_at_resume':
@@ -1255,7 +1255,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                     self.assertEqual(self.resume(tool, fake), ['$#'])
                     self.assertIn('Clear G92', str(tool.app.inform.emit.call_args.args[0]))
                     self.assertIsNotNone(tool._tool_pause)
-                    self.assertIsNone(tool._grbl_op)
+                    self.assertIsNone(tool.grbl._grbl_op)
                 else:
                     written = self.resume(tool, fake)
                     at = next(i for i, c in enumerate(written) if c.startswith('M3 S10000'))
@@ -1281,7 +1281,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 fake = FourAxisFake()
                 fake.mpos = (0.0, 0.0, 0.0, 90.0)
                 tool = make_stream_tool(fake, source='G21 G90\nG0 X10 Y10\nG1 Z-1 F300\n' + extra + 'G1 X20\nT2 M6\nX30\n')
-                tool._grbl_caps = {'axes': 'XYZA'}
+                tool.grbl._grbl_caps = {'axes': 'XYZA'}
                 tool.app.collection.get_by_name.return_value.z_move = 5.0
                 tool.app.options['tools_grbl_m6_policy'] = 'pause'
                 tool.on_start()
@@ -1395,10 +1395,10 @@ class TestRefusedToolResume(unittest.TestCase):
     def test_a_refused_resume_stays_refused_after_a_status_report(self):
         from appPlugins.ToolGcodeSender import Sender as sender_module
         tool = make_stream_tool(FakeGrbl())
-        tool._grbl_tool_change_pending = True
-        tool._grbl_recovery = None
+        tool.grbl._grbl_tool_change_pending = True
+        tool.grbl._grbl_recovery = None
         tool._tool_resume = {'version': 1, 'text': '', 'numbers': [], 'setup': SimpleNamespace(dialect=None, axes=None)}
-        tool._grbl_report_inches = False
+        tool.grbl._grbl_report_inches = False
 
         def read(_cmd):
             tool._tool_resume['version'] += 1       # a tool command that was only a read

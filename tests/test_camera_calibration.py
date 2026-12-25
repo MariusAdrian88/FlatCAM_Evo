@@ -184,14 +184,14 @@ def make_camera_tool():
     tool._al_init_state()
     tool.units = 'MM'
     tool.decimals = 4
-    tool._grbl_report_inches = False
-    tool._last_wco = None
+    tool.grbl._grbl_report_inches = False
+    tool.grbl._last_wco = None
     tool._camera_last_z = None
     tool._camera_session_id = 1
     tool._camera_request_id = 1
-    tool._grbl_connected = True
-    tool._grbl_port_ready = MagicMock(return_value=True)
-    tool._grbl_start_op = MagicMock(return_value=True)
+    tool.grbl._grbl_connected = True
+    tool.grbl._grbl_port_ready = MagicMock(return_value=True)
+    tool.grbl._grbl_start_op = MagicMock(return_value=True)
     tool.camera_calibration = CameraCalibration()
     tool.ui = MagicMock()
     tool.ui.camera_widget.current_camera_id.return_value = 'cam-A'
@@ -211,7 +211,7 @@ def payload(tool, role='spindle', report=None, **changes):
         'session': tool._camera_session_id,
         'request': tool._camera_request_id,
         'units': tool.units,
-        'report_inches': tool._grbl_report_inches,
+        'report_inches': tool.grbl._grbl_report_inches,
         'camera_id': 'cam-A',
         'rotation': 0,
         'mirror': False,
@@ -247,7 +247,7 @@ class TestCameraSenderBehaviour(unittest.TestCase):
 
         # report inches are converted to application units
         tool = make_camera_tool()
-        tool._grbl_report_inches = True
+        tool.grbl._grbl_report_inches = True
         tool._on_camera_capture(payload(
             tool, 'spindle', report={'state': 'Idle', 'mpos': (4.0, 3.0, 0.0)}, report_inches=True))
         tool._on_camera_capture(payload(
@@ -268,7 +268,7 @@ class TestCameraSenderBehaviour(unittest.TestCase):
 
     def test_polling_refuses_movement_before_a_later_idle_wco(self):
         tool = make_camera_tool()
-        tool._grbl_query_status = MagicMock(side_effect=[
+        tool.grbl._grbl_query_status = MagicMock(side_effect=[
             '<Idle|MPos:1,2,3>', '<Jog|MPos:2,2,3>', '<Idle|MPos:2,2,3|WCO:10,20,0>'])
         op = SimpleNamespace(cancel=threading.Event(), failed=False)
         report = tool._camera_wait_report(op, True)
@@ -276,7 +276,7 @@ class TestCameraSenderBehaviour(unittest.TestCase):
 
     def test_a_wpos_only_capture_never_uses_a_cached_work_offset(self):
         tool = make_camera_tool()
-        tool._last_wco = (10.0, 20.0, 0.0)
+        tool.grbl._last_wco = (10.0, 20.0, 0.0)
         tool._on_camera_capture(payload(
             tool, 'spindle', report={'state': 'Idle', 'wpos': (90.0, 60.0, 0.0)}))
         self.assertFalse(tool.camera_calibration.has_calibration)
@@ -433,7 +433,7 @@ class TestCameraPublicWorkflow(unittest.TestCase):
 
     def tearDown(self):
         if self.tool is not None:
-            self.tool._grbl_port_ready = lambda: False
+            self.tool.grbl._grbl_port_ready = lambda: False
             self.tool.on_plugin_cleanup()
             self.tool.close()
             self.tool.deleteLater()
@@ -447,7 +447,7 @@ class TestCameraPublicWorkflow(unittest.TestCase):
         self.addCleanup(app.ui.grbl_console_dock.deleteLater)
         app.options['tools_grbl_console_visible'] = True
         tool = ToolGCodeSender(app)
-        tool._grbl_start_op = MagicMock()
+        tool.grbl._grbl_start_op = MagicMock()
         with patch('appPlugins.Common.levelling_core.ShapeCollection'), \
                 patch('appPlugins.ToolGcodeSender.SenderCameraUI.QMediaDevices.videoInputs',
                       return_value=[]):
@@ -463,9 +463,9 @@ class TestCameraPublicWorkflow(unittest.TestCase):
         from shapely import affinity
 
         tool = self.make_tool()
-        tool._grbl_connected = True
-        tool._grbl_port_ready = MagicMock(return_value=True)
-        tool._grbl_report_inches = False
+        tool.grbl._grbl_connected = True
+        tool.grbl._grbl_port_ready = MagicMock(return_value=True)
+        tool.grbl._grbl_report_inches = False
         tool._camera_session_id = 1
         tool.camera_calibration = calibrated()
         tool.camera_calibration.verify((70.0, 90.0), -5.0, 'MM', 1, 'cam-A', 0, False)
@@ -487,14 +487,14 @@ class TestCameraPublicWorkflow(unittest.TestCase):
         before = obj.solid_geometry[0]
         jobs = []
         tool._status_poll_timer.stop()
-        tool._grbl_start_op = lambda kind, task: jobs.append(task) or True
-        tool._grbl_query_status = MagicMock()
+        tool.grbl._grbl_start_op = lambda kind, task: jobs.append(task) or True
+        tool.grbl._grbl_query_status = MagicMock()
         # the board is turned by 90 degrees: Apply asks
         self.enterContext(patch('appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question',
                                 return_value=QtWidgets.QMessageBox.StandardButton.Yes))
 
         def complete(line):
-            tool._grbl_query_status.return_value = line
+            tool.grbl._grbl_query_status.return_value = line
             task = jobs.pop(0)
             worker = threading.Thread(target=task, args=(
                 SimpleNamespace(cancel=threading.Event(), failed=False),))
@@ -506,11 +506,11 @@ class TestCameraPublicWorkflow(unittest.TestCase):
 
         # Immediate refusal travels through the real connected signals too.
         ui.registration.add_design(0, 0, 'MM')
-        tool._grbl_port_ready.return_value = False
+        tool.grbl._grbl_port_ready.return_value = False
         ui.on_capture()
         self.assertTrue(ui.use_selected_button.isEnabled())
         self.assertEqual(ui.registration.measured, [])
-        tool._grbl_port_ready.return_value = True
+        tool.grbl._grbl_port_ready.return_value = True
         for design, machine, expected in (
                 ((0, 0), (-17, 34), (3.0, 4.0)),
                 ((10, 0), (-17, 44), (3.0, 14.0))):
@@ -529,11 +529,11 @@ class TestCameraPublicWorkflow(unittest.TestCase):
         self.assertTrue(obj.solid_geometry[0].equals_exact(before, 1e-8))
         self.assertFalse(tool.app.history.can_undo())
         ui.on_preview()
-        tool._grbl_port_ready.return_value = False
+        tool.grbl._grbl_port_ready.return_value = False
         ui.on_apply()
         self.assertTrue(ui.use_selected_button.isEnabled())
         self.assertFalse(tool.app.history.can_undo())
-        tool._grbl_port_ready.return_value = True
+        tool.grbl._grbl_port_ready.return_value = True
         ui.on_apply()
         complete('<Idle|MPos:-17,44,-5|WCO:10,20,0>')
         self.assertTrue(ui.use_selected_button.isEnabled())

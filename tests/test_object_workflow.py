@@ -438,17 +438,17 @@ class SenderKeptOnResetTests(unittest.TestCase):
         from tests.test_levelling_tool import FakeGrbl
         self.fake = FakeGrbl()
         sender = self.app.grbl_sender_tool
-        sender.grbl_ser_port = self.fake
-        sender._grbl_connected = True
-        sender._grbl_identity_pending = False       # a stopped machine of an earlier test left it set
+        sender.grbl.grbl_ser_port = self.fake
+        sender.grbl._grbl_connected = True
+        sender.grbl._grbl_identity_pending = False       # a stopped machine of an earlier test left it set
         self.old_ui = sender.ui
         self.app.options['tools_grbl_keep_on_reset'] = True
 
     def tearDown(self):
         sender = self.app.grbl_sender_tool
         sender.ui = self.old_ui
-        sender._grbl_connected = False
-        sender.grbl_ser_port = None
+        sender.grbl._grbl_connected = False
+        sender.grbl.grbl_ser_port = None
         self.app.options['tools_grbl_keep_on_reset'] = True
 
     def _reset(self):
@@ -456,7 +456,7 @@ class SenderKeptOnResetTests(unittest.TestCase):
 
     def test_not_connected_sender_is_replaced(self):
         old = self.app.grbl_sender_tool
-        old._grbl_connected = False
+        old.grbl._grbl_connected = False
         self.assertEqual(self.app.decide_machine_on_reset(), 'replace')
         self._reset()
         self.assertIsNot(self.app.grbl_sender_tool, old)
@@ -494,10 +494,10 @@ class SenderKeptOnResetTests(unittest.TestCase):
         lines = ['G1 X1.000 Y0.000 F100', 'G1 X2.000 Y0.000 F100']
         old.job_lines = lines
         old.job_line_numbers = [1, 2]
-        op = old._grbl_reserve('stream', motion=True)
+        op = old.grbl._grbl_reserve('stream', motion=True)
         self.assertIsNotNone(op)
         how = old._grbl_stream_run(op, lines, [1, 2], False, 0.02, None)
-        old._grbl_release(op)
+        old.grbl._grbl_release(op)
         self.assertEqual(how, 'finished')
         self.assertTrue(any(b'X2.000' in item for item in self.fake.written if isinstance(item, bytes)) or
                         any('X2.000' in str(item) for item in self.fake.written))
@@ -532,7 +532,7 @@ class SenderKeptOnResetTests(unittest.TestCase):
         self.assertTrue(self._panel_replaced())
         self.assertTrue(sender.machine_connected())
         with patch.object(self.app, 'inform') as inform:
-            op = sender._grbl_reserve('stream', motion=True)     # the job can still run
+            op = sender.grbl._grbl_reserve('stream', motion=True)     # the job can still run
         self.assertIsNotNone(op, inform.emit.call_args_list)
 
     def test_off_cancel_keeps_the_panel_and_the_machine(self):

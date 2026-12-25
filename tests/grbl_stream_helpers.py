@@ -20,16 +20,16 @@ def gcode(count):
 def make_stream_tool(fake, source=None, check_mode=False):
     """A ToolGcodeSender (make_audit_tool) on the fake port. The stream worker runs inline in on_start()."""
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    tool._grbl_caps = None
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    tool.grbl._grbl_caps = None
     tool.app.options = {'tools_grbl_status_ms': 20}
     tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
     tool._start_stream_thread = lambda fn: fn()
     tool.job_lines = []
     tool.job_line_numbers = []
     tool.job_target_name = None
-    tool._last_wco = None
+    tool.grbl._last_wco = None
     tool._stream_result = {}
     target = SimpleNamespace(kind='cncjob', source_file=source if source is not None else gcode(10),
                              obj_options={'name': 'job'}, units='MM', coords_decimals=4)
@@ -154,12 +154,12 @@ def make_levelled_stream_tool(fake, text=JOB, frame=FRAME, imported=False, check
 def spy_reserve(tool):
     """Record the names of the reserved operations: returns the list."""
     names = []
-    real = tool._grbl_reserve
+    real = tool.grbl._grbl_reserve
 
     def reserve(name, *args, **kwargs):
         names.append(name)
         return real(name, *args, **kwargs)
-    tool._grbl_reserve = reserve
+    tool.grbl._grbl_reserve = reserve
     return names
 
 

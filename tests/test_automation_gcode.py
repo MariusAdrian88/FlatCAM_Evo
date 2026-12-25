@@ -148,8 +148,8 @@ def test_machine_approved_native_actions(monkeypatch, subtests):
         with subtests.test(action + str(args)):
             client, sender, job, calls = machine_client()
             if action == 'connect':
-                sender._grbl_connected, sender.grbl_ser_port = False, None
-                sender._grbl_connect_attempt = None
+                sender.grbl._grbl_connected, sender.grbl.grbl_ser_port = False, None
+                sender.grbl._grbl_connect_attempt = None
             prompts = []
             client.app.automation_tool._confirm_dialog = lambda text: prompts.append(text) or True
             result = Machine.dispatch(client, 'flatcam_machine_' + action, args)
@@ -194,9 +194,9 @@ def test_machine_approval_rejects_changed_context(monkeypatch):
             if change in ('permission', 'inspect'):
                 client.runner.permissions['machine' if change == 'permission' else 'inspect'] = False
             elif change == 'connection':
-                sender.grbl_ser_port = object()
+                sender.grbl.grbl_ser_port = object()
             elif change == 'state':
-                sender._controller_state = 'Run'
+                sender.grbl._controller_state = 'Run'
             elif change == 'eligibility':
                 sender.action_allowed = lambda action: 'blocked'
             elif change == 'job':
@@ -238,8 +238,8 @@ def test_machine_safety_guards():
         if action == 'spindle':
             args['enabled'] = True
         if action == 'connect':
-            sender._grbl_connected, sender.grbl_ser_port = False, None
-            sender._grbl_connect_attempt = None
+            sender.grbl._grbl_connected, sender.grbl.grbl_ser_port = False, None
+            sender.grbl._grbl_connect_attempt = None
 
         def alter(text=None):
             if change == 'endpoint':
@@ -251,7 +251,7 @@ def test_machine_safety_guards():
             elif change == 'rpm':
                 sender.ui.spindle_rpm_entry.get_value = lambda: 2000
             elif change == 'stale':
-                sender._controller_state_time = 0
+                sender.grbl._controller_state_time = 0
             else:
                 client.runner.permissions['machine'] = False
             return True
@@ -366,11 +366,11 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         while not predicate() and not deadline.hasExpired():
             qapp.processEvents()
             QTest.qWait(5)
-        assert predicate(), (sender._machine_situation(), sender._controller_state, sender._grbl_op)
+        assert predicate(), (sender._machine_situation(), sender.grbl._controller_state, sender.grbl._grbl_op)
 
     def call(action, **args):
-        if action in ('start', 'jog', 'spindle', 'resume') and sender._grbl_connected:
-            wait(lambda: time.monotonic() - sender._controller_state_time < 1)
+        if action in ('start', 'jog', 'spindle', 'resume') and sender.grbl._grbl_connected:
+            wait(lambda: time.monotonic() - sender.grbl._controller_state_time < 1)
         result = client.call('flatcam_machine_' + action, args)
         json.dumps(result, allow_nan=False)
         return result
@@ -385,17 +385,17 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         client.runner.permissions['machine'] = False
         with pytest.raises(PermissionError):
             call('connect')
-        assert not prompts and sender.grbl_ser_port is None
+        assert not prompts and sender.grbl.grbl_ser_port is None
         client.runner.permissions['machine'] = True
         assert call('connect')['code'] == 'cancelled'
-        assert sender.grbl_ser_port is None
+        assert sender.grbl.grbl_ser_port is None
         answer = QtWidgets.QMessageBox.StandardButton.Yes
         assert call('connect')['status'] == 'ok'
-        wait(lambda: sender._grbl_connected and sender._grbl_op is None)
-        assert isinstance(sender.grbl_ser_port, VirtualGrblPort)
+        wait(lambda: sender.grbl._grbl_connected and sender.grbl._grbl_op is None)
+        assert isinstance(sender.grbl.grbl_ser_port, VirtualGrblPort)
         wait(lambda: sender.action_allowed('jog') is None)
         sender.ui.jog_fr_entry.set_value(600)
-        port = sender.grbl_ser_port
+        port = sender.grbl.grbl_ser_port
         position = tuple(port.position)
         for permission in ('inspect', 'machine'):
             revoke_permission = permission
@@ -405,20 +405,20 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         revoke_permission = None
         result = call('jog', direction='xplus', step_mm=1)
         assert result['status'] == 'ok', result
-        wait(lambda: sender._grbl_op is None and sender._controller_state == 'Idle')
+        wait(lambda: sender.grbl._grbl_op is None and sender.grbl._controller_state == 'Idle')
         assert port.position[0] == pytest.approx(position[0] + 1)
         sender.ui.spindle_rpm_entry.set_value(1000)
         assert call('spindle', enabled=True)['status'] == 'ok'
-        wait(lambda: sender._grbl_op is None and sender._spindle_on)
+        wait(lambda: sender.grbl._grbl_op is None and sender._spindle_on)
         assert port.rpm == 1000 and port.spindle == 3
         assert call('spindle', enabled=False)['status'] == 'ok'
-        wait(lambda: sender._grbl_op is None and not sender._spindle_on)
+        wait(lambda: sender.grbl._grbl_op is None and not sender._spindle_on)
         assert port.spindle == 5
         result = call('disconnect')
         assert result['status'] == 'ok', result
-        wait(lambda: sender.grbl_ser_port is None)
+        wait(lambda: sender.grbl.grbl_ser_port is None)
         assert call('connect')['status'] == 'ok'
-        wait(lambda: sender._grbl_connected and sender._grbl_op is None)
+        wait(lambda: sender.grbl._grbl_connected and sender.grbl._grbl_op is None)
 
         profile = MachineProfile(name='MCP virtual', bed_x=100, bed_y=100, z_travel=20)
         save_profile(profile, str(tmp_path))
@@ -444,11 +444,11 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         sender.on_program_applied('G21 G90 G94\nG0 X1 Y1 Z-1\nG1 X20 F60\nG1 X1\nM2\n')
         result = call('start', job=name)
         assert result['status'] == 'ok', result
-        wait(lambda: bool(native_starts) and sender._grbl_op is None)
-        assert sender._controller_state == 'Idle'  # native Start dialog can still decline MCP's request
+        wait(lambda: bool(native_starts) and sender.grbl._grbl_op is None)
+        assert sender.grbl._controller_state == 'Idle'  # native Start dialog can still decline MCP's request
         native_start_answer = QtWidgets.QDialog.DialogCode.Accepted
         assert call('start', job=name)['status'] == 'ok'
-        wait(lambda: sender._grbl_op is not None and sender._controller_state == 'Run')
+        wait(lambda: sender.grbl._grbl_op is not None and sender.grbl._controller_state == 'Run')
         before_hold = len(prompts)
         report = client.call('workflow_execute', dict(steps=[dict(name='flatcam_machine_status')]))
         assert report['state'] == 'completed'
@@ -456,7 +456,7 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         assert len(prompts) == before_hold
         wait(lambda: sender.action_allowed('resume') is None)
         assert call('resume')['status'] == 'ok'
-        wait(lambda: sender._controller_state == 'Run')
+        wait(lambda: sender.grbl._controller_state == 'Run')
         # the spindle off question of a running job leaves the window usable and a stop of the AI runs
         buttons = QtWidgets.QMessageBox.StandardButton
 
@@ -474,26 +474,26 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         QtCore.QTimer.singleShot(0, lambda: press(buttons.No, lambda: None, seen))
         assert call('spindle', enabled=False)['code'] == 'cancelled'
         assert seen[0][1] is None and 'A job runs' in seen[0][0]
-        assert sender._grbl_op is not None and sender._controller_state == 'Run'
+        assert sender.grbl._grbl_op is not None and sender.grbl._controller_state == 'Run'
         before_stop = len(prompts)
         seen = []
         QtCore.QTimer.singleShot(0, lambda: press(buttons.Yes, lambda: call('stop'), seen))
         assert call('spindle', enabled=False)['status'] == 'error'  # the machine changed during the question
         assert seen[0][2]['status'] == 'ok'
         assert len(prompts) == before_stop
-        wait(lambda: sender._grbl_op is None and not sender._grbl_reset_pending)
+        wait(lambda: sender.grbl._grbl_op is None and not sender.grbl._grbl_reset_pending)
         assert call('resume')['status'] == 'error'
         # Native recovery can refuse disconnect: do not bypass its policy.
         if sender.action_allowed('connect') is None:
             assert call('disconnect')['status'] == 'ok'
-            wait(lambda: sender.grbl_ser_port is None)
+            wait(lambda: sender.grbl.grbl_ser_port is None)
     finally:
         client.close()
         # Cleanup only the verified in-process port, never a physical transport.
-        port = sender.grbl_ser_port
+        port = sender.grbl.grbl_ser_port
         if port is not None:
             assert isinstance(port, VirtualGrblPort)
-            sender._grbl_disconnect()
+            sender.grbl._grbl_disconnect()
         qapp.processEvents()
 
 

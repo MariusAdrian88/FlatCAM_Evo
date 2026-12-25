@@ -783,28 +783,28 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertEqual(prefs.controller_radio.get_value(), backend)
                 tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData(backend))
                 tool.ui.com_connect_button.click()
-                port = tool.grbl_ser_port
+                port = tool.grbl.grbl_ser_port
                 self.assertIsNotNone(port)
                 self.assertEqual(port.virtual_backend_id, backend)
                 self.assertTrue(tool.machine_connected())
                 tool._grbl_read_units_after_connect()
-                self.assertFalse(tool._grbl_identity_pending)
-                self.assertEqual(tool._grbl_caps['grblhal'], backend == 'virtual_grblhal')
-                self.assertFalse(tool._grbl_caps['probe'])
+                self.assertFalse(tool.grbl._grbl_identity_pending)
+                self.assertEqual(tool.grbl._grbl_caps['grblhal'], backend == 'virtual_grblhal')
+                self.assertFalse(tool.grbl._grbl_caps['probe'])
                 checks = []
 
                 def check(op):
-                    checks.append(tool._grbl_transact(op, '$C', echo=False)[1])
-                    checks.append(tool._grbl_exit_check_mode(op))
+                    checks.append(tool.grbl._grbl_transact(op, '$C', echo=False)[1])
+                    checks.append(tool.grbl._grbl_exit_check_mode(op))
 
-                tool._grbl_start_op('parameter', check)
+                tool.grbl._grbl_start_op('parameter', check)
                 self.assertEqual(checks, ['ok', 'idle'])
                 self.assertEqual(tool.session_option('tools_grbl_controller'), backend)
                 tool.on_grbl_search_ports()
                 tool._pendant_start()
                 tool._reconnect_start()
                 self.assertFalse(tool._reconnect_active())
-                tool._grbl_close_port()
+                tool.grbl._grbl_close_port()
                 self.assertFalse(port.is_open)
                 self.assertFalse(tool.machine_connected())
                 QtWidgets.QApplication.processEvents()
@@ -819,16 +819,16 @@ class TestSimulationControls(unittest.TestCase):
             tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('ecut'))
             self.assertEqual(tool.ui.controller_combo.currentData(), 'virtual_ecut')
             tool.on_grbl_connect()
-            port = tool.grbl_ser_port
+            port = tool.grbl.grbl_ser_port
             self.assertIsNotNone(port)
             self.assertEqual(port.virtual_backend_id, 'virtual_ecut')
-            tool._grbl_close_port()
-            self.assertIsNone(tool.grbl_ser_port)
+            tool.grbl._grbl_close_port()
+            self.assertIsNone(tool.grbl.grbl_ser_port)
             # Direct worker calls cannot bypass the release gate.
             tool._ecut_connect_start('USB', object())
             tool._serial_connect_start('COM99', 115200, object())
             tool._network_connect_start('socket://stale.invalid:23', object())
-            self.assertIsNone(tool.grbl_ser_port)
+            self.assertIsNone(tool.grbl.grbl_ser_port)
 
     def test_selected_model_simulation_validates_and_closes_private_port(self):
         from types import SimpleNamespace
@@ -859,7 +859,7 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertFalse(dialog.running)
                 self.assertFalse(dialog.controller.port.is_open)
                 self.assertEqual('Finished' in tool.ui.status_label.text(), succeeds, tool.ui.status_label.text())
-                self.assertIsNone(tool.grbl_ser_port)
+                self.assertIsNone(tool.grbl.grbl_ser_port)
 
     TUNING = {'tools_grbl_ecut_accel_profile': 'scurve', 'tools_grbl_ecut_scurve_strength': 60.0,
               'tools_grbl_ecut_rapid_accel': 40.0, 'tools_grbl_ecut_rapid_settle': 500.0}
@@ -874,10 +874,10 @@ class TestSimulationControls(unittest.TestCase):
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
         tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('virtual_ecut'))
         tool.on_grbl_connect()
-        self.addCleanup(tool._grbl_close_port)
+        self.addCleanup(tool.grbl._grbl_close_port)
         # the controller discovery ends on timers of the GUI thread
         deadline = time.monotonic() + 3
-        while (tool._grbl_identity_pending or tool._grbl_op is not None) and time.monotonic() < deadline:
+        while (tool.grbl._grbl_identity_pending or tool.grbl._grbl_op is not None) and time.monotonic() < deadline:
             QtWidgets.QApplication.processEvents()
             time.sleep(.005)
         return tool
@@ -888,7 +888,7 @@ class TestSimulationControls(unittest.TestCase):
         from PyQt6 import QtCore
         with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
             tool = self.connect_virtual_ecut(**self.TUNING)
-            self.assertEqual(tool.grbl_ser_port.get_planner_tuning(), self.APPLIED)
+            self.assertEqual(tool.grbl.grbl_ser_port.get_planner_tuning(), self.APPLIED)
 
         given = []
 
@@ -902,7 +902,7 @@ class TestSimulationControls(unittest.TestCase):
                 tempfile.TemporaryDirectory() as app_data, \
                 patch.object(QtCore.QStandardPaths, 'writableLocation', return_value=app_data):
             # not the real settings file of the user
-            tool._grbl_close_port()
+            tool.grbl._grbl_close_port()
             tool.ui.controller_combo.addItem('E-Cut board', 'ecut')
             tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.count() - 1)
             tool._ecut_connect_start('USB', object())
@@ -913,7 +913,7 @@ class TestSimulationControls(unittest.TestCase):
         from unittest.mock import MagicMock, patch
         with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
             tool = self.connect_virtual_ecut()
-            port = tool.grbl_ser_port
+            port = tool.grbl.grbl_ser_port
             before = port.get_planner_tuning()
 
             def check_mode(on):
@@ -1001,7 +1001,7 @@ class TestSimulationControls(unittest.TestCase):
                                          source_file='G21 G90\nG0 Z1\n' + pause_line + '\nG1 X0.01 F600\n')
                 tool._target = lambda: target
                 # the capabilities of an earlier live grblHAL: the Simulation follows the simulated family
-                tool._grbl_caps = {'manual_tool_change': True}
+                tool.grbl._grbl_caps = {'manual_tool_change': True}
                 tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData(backend))
                 tool.on_simulation()
                 dialog = tool._simulation
@@ -1074,8 +1074,8 @@ class TestSimulationControls(unittest.TestCase):
                 valid = tool.al_heights_valid
                 tool._al_points = ('real interpolation cache',)
                 original = {i: dict(v) for i, v in tool.al_voronoi_geo_storage.items()}
-                tool.grbl_ser_port = MagicMock()
-                tool._grbl_connected = True
+                tool.grbl.grbl_ser_port = MagicMock()
+                tool.grbl._grbl_connected = True
                 tool._console = MagicMock()
                 tool.view3d = MagicMock()
                 tool.on_simulation()
@@ -1100,7 +1100,7 @@ class TestSimulationControls(unittest.TestCase):
                       if line.startswith('G1') and 'Z' in dict(_words(line))]
                 self.assertAlmostEqual(zs[0], -0.01 + 0.1 / scale, places=6)
                 self.assertAlmostEqual(zs[-1], -0.01 + 0.2 / scale, places=6)
-                tool.grbl_ser_port.write.assert_not_called()
+                tool.grbl.grbl_ser_port.write.assert_not_called()
                 self.assertTrue(tool.view3d.set_height_map.called)
                 # A cancelled probe pass must never publish a map or start the cutting program.
                 tool.app.worker_task.emit.side_effect = None
@@ -1271,8 +1271,8 @@ class TestSimulationControls(unittest.TestCase):
     def test_offline_simulation_and_physical_isolation(self):
         from unittest.mock import MagicMock
         tool = self.make_tool()
-        tool.grbl_ser_port = MagicMock()
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = MagicMock()
+        tool.grbl._grbl_connected = True
         tool.on_simulation()
         dialog = tool._simulation
         self.assertIsNotNone(dialog)
@@ -1282,14 +1282,14 @@ class TestSimulationControls(unittest.TestCase):
         tool._target = lambda: type('Target', (), {'units': 'MM'})()
         tool._console = MagicMock()
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
-        self.assertIsNone(tool._grbl_reserve('stream', motion=True))
-        with tool._grbl_op_lock:
-            self.assertFalse(tool._grbl_write_realtime_locked(b'~'))
+        self.assertIsNone(tool.grbl._grbl_reserve('stream', motion=True))
+        with tool.grbl._grbl_op_lock:
+            self.assertFalse(tool.grbl._grbl_write_realtime_locked(b'~'))
         tool._start_simulation()
         self.assertFalse(dialog.running)
         self.assertEqual(tool.ui.progress_bar.value(), 100)
         self.assertEqual(tool.ui.status_strip.units_label.text(), 'mm')
-        tool.grbl_ser_port.write.assert_not_called()
+        tool.grbl.grbl_ser_port.write.assert_not_called()
         dialog.close()
         self.assertIsNone(tool._simulation)
         self.assertNotIn('Simulation', tool.ui.status_label.text())
@@ -1299,8 +1299,8 @@ class TestSimulationControls(unittest.TestCase):
         from unittest.mock import MagicMock
         tool = self.make_tool()
         self.addCleanup(tool.deleteLater)
-        tool.grbl_ser_port = MagicMock()
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = MagicMock()
+        tool.grbl._grbl_connected = True
         tool._stop_now = MagicMock()
         tool.on_simulation()
         dialog = tool._simulation
@@ -1313,9 +1313,9 @@ class TestSimulationControls(unittest.TestCase):
         tool.on_emergency_stop()
         tool._stop_now.assert_called_once_with()
         # A delayed physical reset must still reach the port while cancellation finishes.
-        with tool._grbl_op_lock:
-            self.assertTrue(tool._grbl_write_realtime_locked(b'\x18'))
-        tool.grbl_ser_port.write.assert_called_with(b'\x18')
+        with tool.grbl._grbl_op_lock:
+            self.assertTrue(tool.grbl._grbl_write_realtime_locked(b'\x18'))
+        tool.grbl.grbl_ser_port.write.assert_called_with(b'\x18')
         task['fcn'](*task['params'])
         self.assertFalse(dialog.controller.port.is_open)
         self.assertTrue(tool.ui.object_combo.isEnabled())

@@ -39,7 +39,7 @@ def test_unconfirmed_board_never_starts_usb_discovery_or_initialization(tool, mo
         tool.on_grbl_connect()
     discover.assert_not_called()
     tool.app.worker_task.emit.assert_not_called()
-    assert tool.grbl_ser_port is None and tool._grbl_connect_attempt is None
+    assert tool.grbl.grbl_ser_port is None and tool.grbl._grbl_connect_attempt is None
 
 
 def test_find_boards_lists_entries_of_the_given_vid_pid(monkeypatch):
@@ -65,7 +65,7 @@ def test_connect_refuses_when_no_board_and_keeps_state(tool):
     message = tool.app.inform.emit.call_args.args[0]
     assert message.startswith('[ERROR_NOTCL]') and 'not found' in message
     assert '0483' in message and '5750' in message
-    assert tool._grbl_connect_attempt is None and tool.grbl_ser_port is None
+    assert tool.grbl._grbl_connect_attempt is None and tool.grbl.grbl_ser_port is None
     factory.assert_not_called()
 
 
@@ -74,7 +74,7 @@ def test_connect_shows_missing_hidapi(tool):
         tool.on_grbl_connect()
         worker_fcn(tool)()
     assert 'hidapi is not installed' in tool.app.inform.emit.call_args.args[0]
-    assert tool._grbl_connect_attempt is None
+    assert tool.grbl._grbl_connect_attempt is None
 
 
 def test_board_check_runs_off_the_gui_thread(tool):
@@ -102,10 +102,10 @@ def test_connect_creates_the_port_in_a_worker_and_finishes_on_the_result(tool):
             patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot') as timer:
         tool.on_grbl_connect()
         factory.assert_not_called()  # the GUI thread does not create the port
-        assert tool.grbl_ser_port is None
+        assert tool.grbl.grbl_ser_port is None
         worker_fcn(tool)()
     factory.assert_called_once()
-    assert tool.grbl_ser_port is port
+    assert tool.grbl.grbl_ser_port is port
     port.write.assert_called_once_with(b'\r\n\r\n')
     assert callable(port.tool_change_callback)
     assert timer.call_args.args[0] == 1000
@@ -118,17 +118,17 @@ def test_failed_port_creation_reports_and_clears_the_attempt(tool):
             patch('appPlugins.Common.ecut.ecut_protocol.find_boards', return_value=[{'path': b'p'}]):
         tool.on_grbl_connect()
         worker_fcn(tool)()
-    assert tool.grbl_ser_port is None and tool._grbl_connect_attempt is None
+    assert tool.grbl.grbl_ser_port is None and tool.grbl._grbl_connect_attempt is None
     assert 'Could not connect' in tool.app.inform.emit.call_args.args[0]
 
 
 def test_stale_connect_result_is_closed_and_ignored(tool):
     port = MagicMock()
     old_attempt = object()
-    tool._grbl_connect_attempt = object()  # a newer Connect or a Disconnect replaced it
+    tool.grbl._grbl_connect_attempt = object()  # a newer Connect or a Disconnect replaced it
     with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot') as timer:
         tool._on_ecut_connect_result((PORT_NAME, old_attempt, port, None))
-    assert tool.grbl_ser_port is None
+    assert tool.grbl.grbl_ser_port is None
     port.write.assert_not_called()
     timer.assert_not_called()
     port.close.assert_not_called()  # the close runs in a worker, not on the GUI thread
@@ -138,6 +138,6 @@ def test_stale_connect_result_is_closed_and_ignored(tool):
 
 def test_stale_connect_error_does_not_touch_the_new_attempt(tool):
     current = object()
-    tool._grbl_connect_attempt = current
+    tool.grbl._grbl_connect_attempt = current
     tool._on_ecut_connect_result((PORT_NAME, object(), None, EcutUsbError('boom')))
-    assert tool._grbl_connect_attempt is current
+    assert tool.grbl._grbl_connect_attempt is current

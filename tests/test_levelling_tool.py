@@ -84,7 +84,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool._al_data_units = units if tool.al_voronoi_geo_storage else None
     tool.al_heights_valid = heights_valid
     if isinstance(tool, ToolGCodeSender):
-        tool._grbl_caps = {}
+        tool.grbl._grbl_caps = {}
     tool.old_selection_state = True
     tool.build_al_table_sig = MagicMock()
     tool.apply_autolevel_sig = MagicMock()
@@ -104,9 +104,10 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
     tool._command_history = MagicMock()   # connect_signals_at_init does not run here
     tool._simulation = None     # read at aboutToQuit where a test connects the signals
-    # the idle poll gave a fresh Idle report
-    tool._controller_state = 'Idle'
-    tool._controller_state_time = time.monotonic()
+    if isinstance(tool, ToolGCodeSender):
+        # the idle poll gave a fresh Idle report
+        tool.grbl._controller_state = 'Idle'
+        tool.grbl._controller_state_time = time.monotonic()
     tool._al_core_signals_connected = False
     tool.console_line_sig = MagicMock()
     tool.job_map_generation = None
@@ -638,8 +639,8 @@ class TestAutolevellGcodeErrors(unittest.TestCase):
 
 class TestHeightmapSave(unittest.TestCase):
     def _save(self, storage, heights_valid=True):
-        tool = make_tool(storage=storage, heights_valid=heights_valid)
-        tool.grbl_probe_result = 'ok\n[PRB:raw protocol]\n'
+        tool = make_tool(storage=storage, heights_valid=heights_valid, cls=ToolGCodeSender)
+        tool.grbl.grbl_probe_result = 'ok\n[PRB:raw protocol]\n'
         tool.app.options = {'cncjob_line_ending': False}
         tool.app.get_last_save_folder.return_value = 'C:/tmp'
         output_file = mock_open()
@@ -1566,16 +1567,16 @@ class TestJourneyPlaneAllSources(LevellingJourneyTestCase):
                             tool = make_tool(units='MM', storage=storage, heights_valid=False,
                                              cls=ToolGCodeSender)
                             offset_text = make_grbl_offset_text()
-                            tool.grbl_work_offset = parse_grbl_work_offset(offset_text)
+                            tool.grbl.grbl_work_offset = parse_grbl_work_offset(offset_text)
                             # each G38.2 reply goes through the real per-probe check, then the
                             # complete result is published through the real GUI-thread slot
-                            probe_text = make_grbl_probe_text(grid_points, tool.grbl_work_offset)
+                            probe_text = make_grbl_probe_text(grid_points, tool.grbl.grbl_work_offset)
                             replies = [r for r in probe_text.split('ok\n') if r.strip()]
                             points = {k: (v['point'].x, v['point'].y) for k, v in storage.items()}
                             tol = tool._al_match_tolerance(list(points.values()))
                             heights = {
-                                key: tool._al_check_probe_reply('G38.2', reply, key, points, tol,
-                                                                tool.grbl_work_offset, 1.0)
+                                key: tool.grbl._al_check_probe_reply('G38.2', reply, key, points, tol,
+                                                                tool.grbl.grbl_work_offset, 1.0)
                                 for key, reply in zip(sorted(points), replies)
                             }
                             tool._on_al_result_ready({'kind': 'import', 'context': tool._al_capture_context(),
@@ -2277,8 +2278,8 @@ class PlaneHeights(dict):
 def grbl_env(env):
     fake = FakeGrbl(heights=PlaneHeights())
     tool = env.tool
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
     return fake
 
 
@@ -2305,7 +2306,7 @@ def test_grbl_full_journey(sender_env, method, fixture):
     # each stored height is what the fake reported for that point
     for v in env.tool.al_voronoi_geo_storage.values():
         assert v['height'] == pytest.approx(PLANE(v['point'].x, v['point'].y), abs=1e-4)
-    assert env.tool._grbl_op is None
+    assert env.tool.grbl._grbl_op is None
     env.tool._al_on_height_map_ready.assert_called_once_with(env.objects[env.source_name], ANY)
 
 
@@ -2495,70 +2496,70 @@ class TestGrblConnect(unittest.TestCase):
 
     def test_reconnect_turns_needs_reset_into_needs_home(self):
         tool = self._tool()
-        tool._grbl_recovery = 'needs_reset'
+        tool.grbl._grbl_recovery = 'needs_reset'
         port = make_port()
         answer = b"Grbl 1.1h ['$' for help]\r\n"
         port.in_waiting = len(answer)
         port.read.return_value = answer
-        tool.grbl_ser_port = port
-        tool._grbl_connect_attempt = object()
-        tool._grbl_connect_finish('COM3', port, tool._grbl_connect_attempt)
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
+        tool.grbl.grbl_ser_port = port
+        tool.grbl._grbl_connect_attempt = object()
+        tool._grbl_connect_finish('COM3', port, tool.grbl._grbl_connect_attempt)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_home')
 
 
     def test_disconnect_during_operation_waits_and_holds(self):
         tool = self._tool()
         fake = FakeGrbl()
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
-        op = tool._grbl_reserve('probe', motion=True)
-        tool._grbl_disconnect()
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
+        op = tool.grbl._grbl_reserve('probe', motion=True)
+        tool.grbl._grbl_disconnect()
         self.assertTrue(op.cancel.is_set())
         self.assertEqual(fake.commands(), ['!'])
         self.assertTrue(fake.is_open)
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertEqual(tool._grbl_transact(op, 'G0 Z2', timeout=1.0)[1], 'cancelled')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_transact(op, 'G0 Z2', timeout=1.0)[1], 'cancelled')
         self.assertEqual(fake.commands(), ['!'])
-        tool._grbl_release(op)
+        tool.grbl._grbl_release(op)
         self.assertFalse(fake.is_open)
-        self.assertIsNone(tool.grbl_ser_port)
-        self.assertFalse(tool._grbl_close_pending)
+        self.assertIsNone(tool.grbl.grbl_ser_port)
+        self.assertFalse(tool.grbl._grbl_close_pending)
 
 
 class TestGrblRealtime(unittest.TestCase):
     def _tool(self, port=None):
         tool = make_audit_tool()
-        tool.grbl_ser_port = port if port is not None else FakeGrbl()
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = port if port is not None else FakeGrbl()
+        tool.grbl._grbl_connected = True
         return tool
 
     def test_stop_during_operation_cancels_and_blocks_next_write(self):
         tool = self._tool()
-        fake = tool.grbl_ser_port
-        op = tool._grbl_reserve('probe', motion=True)
+        fake = tool.grbl.grbl_ser_port
+        op = tool.grbl._grbl_reserve('probe', motion=True)
         tool.on_grbl_stop()
         self.assertTrue(op.cancel.is_set())
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertEqual(tool._grbl_transact(op, 'G0 X1', timeout=1.0)[1], 'cancelled')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_transact(op, 'G0 X1', timeout=1.0)[1], 'cancelled')
         self.assertEqual(fake.commands(), ['!'])
 
 
     def test_reset_during_operation_needs_home(self):
         tool = self._tool()
-        op = tool._grbl_reserve('probe', motion=True)
+        op = tool.grbl._grbl_reserve('probe', motion=True)
         tool._reset_now()
         self.assertTrue(op.cancel.is_set())
-        self.assertEqual(tool.grbl_ser_port.commands(), ['\x18'])
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertTrue(tool._grbl_reset_pending)
-        self.assertIsNone(tool._grbl_reserve('jog', motion=True))
+        self.assertEqual(tool.grbl.grbl_ser_port.commands(), ['\x18'])
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool.grbl._grbl_reset_pending)
+        self.assertIsNone(tool.grbl._grbl_reserve('jog', motion=True))
 
 
 class TestGrblCommands(unittest.TestCase):
     def _tool(self, port=None):
         tool = make_audit_tool()
-        tool.grbl_ser_port = port if port is not None else FakeGrbl()
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = port if port is not None else FakeGrbl()
+        tool.grbl._grbl_connected = True
         tool.ui.jog_step_entry.get_value.return_value = 1.0
         tool.ui.jog_fr_entry.get_value.return_value = 100.0
         tool.app.options = {'tools_grbl_travelz': 2.0}
@@ -2567,14 +2568,14 @@ class TestGrblCommands(unittest.TestCase):
 
     def test_busy_port_blocks_every_command(self):
         tool = self._tool()
-        tool._grbl_reserve('probe', motion=True)
+        tool.grbl._grbl_reserve('probe', motion=True)
         tool.ui.grbl_command_entry.get_value.return_value = '?'
         tool.on_grbl_jog(direction='xplus')
         tool.on_grbl_send_command()
         tool.on_grbl_report()
         tool.on_grbl_get_parameter('$10')
         tool.app.worker_task.emit.assert_not_called()
-        self.assertEqual(tool.grbl_ser_port.commands(), [])
+        self.assertEqual(tool.grbl.grbl_ser_port.commands(), [])
 
 
 class TestGrblZero(unittest.TestCase):
@@ -2583,8 +2584,8 @@ class TestGrblZero(unittest.TestCase):
             with self.subTest(wcs=wcs):
                 fake = FakeGrbl(replies={'$G': ['[GC:G0 %s G17 G21 G90 G94 M5 M9 T0 F0 S0]' % wcs, 'ok']})
                 tool = make_audit_tool()
-                tool.grbl_ser_port = fake
-                tool._grbl_connected = True
+                tool.grbl.grbl_ser_port = fake
+                tool.grbl._grbl_connected = True
                 tool.on_grbl_zero(axis='x')
                 run_worker(tool)
                 self.assertEqual(fake.commands(), ['$G', 'G10 L20 %s X0' % slot, '?'])
@@ -2592,8 +2593,8 @@ class TestGrblZero(unittest.TestCase):
     def test_bad_wcs_reply_sends_no_g10(self):
         fake = FakeGrbl(replies={'$G': ['garbage', 'ok']})
         tool = make_audit_tool()
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
         tool.on_grbl_zero(axis='z')
         run_worker(tool)
         self.assertEqual(fake.commands(), ['$G', '?'])
@@ -2604,20 +2605,20 @@ class TestGrblHoming(unittest.TestCase):
     def test_stop_reset_home_ends_recovery(self):
         tool = make_audit_tool()
         fake = FakeGrbl()
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
         tool.on_grbl_stop()
         tool.on_grbl_reset()
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
-        self.assertTrue(tool._grbl_reset_pending)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertTrue(tool.grbl._grbl_reset_pending)
         run_worker(tool)  # the reset worker reads the banner: the stop needs Home
-        self.assertEqual(tool._grbl_recovery, 'needs_home')
-        self.assertFalse(tool._grbl_reset_pending)
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_home')
+        self.assertFalse(tool.grbl._grbl_reset_pending)
         tool.on_grbl_homing()
         run_worker(tool)
         self.assertIn('$H', fake.commands())
-        self.assertIsNone(tool._grbl_recovery)
-        self.assertFalse(tool._grbl_reset_pending)
+        self.assertIsNone(tool.grbl._grbl_recovery)
+        self.assertFalse(tool.grbl._grbl_reset_pending)
         self.assertEqual(fake.commands()[-1], '?')
 
 
@@ -2663,8 +2664,8 @@ class TestGrblProbeRun(unittest.TestCase):
         storage = {k: {'point': Point(x, y), 'geo': None, 'height': old_height}
                    for k, (x, y) in self.POINTS.items()}
         tool = make_audit_tool(units=units, storage=storage, heights_valid=heights_valid)
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
         target = SimpleNamespace(obj_options={'name': 'job'}, kind='cncjob')
         tool._al_target_name = 'job'
         tool._al_target_obj = target
@@ -2693,8 +2694,8 @@ class TestGrblProbeRun(unittest.TestCase):
         self.assertAlmostEqual(tool.al_voronoi_geo_storage[2]['height'], 0.2)
         self.assertTrue(tool.al_heights_valid)
         tool._al_on_height_map_ready.assert_called_once_with(target, ANY)
-        self.assertIsNone(tool._grbl_op)
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_recovery)
         self.assertEqual(self._after_last_probe(fake), ['G0 Z2.0000', 'G4 P0'])
         self.assertNotIn('M2', fake.commands())
 
@@ -2739,10 +2740,10 @@ class TestGrblProbeRun(unittest.TestCase):
 
         fake = BlockOnError()
         tool, target = self._tool(fake)
-        tool._grbl_grblhal = True
+        tool.grbl._grbl_grblhal = True
         self._run(tool)
         self.assertEqual(len(fake.refused), 1)
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_recovery)
 
     def test_invalid_inputs_schedule_nothing(self):
         for field, value in (('pdepth_entry', float('nan')), ('feedrate_probe_entry', 'abc'),
@@ -2753,7 +2754,7 @@ class TestGrblProbeRun(unittest.TestCase):
             getattr(tool.ui, field).get_value.return_value = value
             tool.on_grbl_autolevel()
             tool.app.worker_task.emit.assert_not_called()
-            self.assertIsNone(tool._grbl_op)
+            self.assertIsNone(tool.grbl._grbl_op)
 
 
     # ---- errors after the modes are confirmed ----
@@ -2763,7 +2764,7 @@ class TestGrblProbeRun(unittest.TestCase):
         self._run(tool)
         self.assertEqual(fake.commands()[-2:], ['G0 Z2.0000', 'G4 P0'])
         self.assertTrue(any('error:9' in t for t in emitted(tool)))
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_recovery)
         tool._al_on_height_map_ready.assert_not_called()
 
     def test_failed_retract_is_reported_and_needs_recovery(self):
@@ -2771,14 +2772,14 @@ class TestGrblProbeRun(unittest.TestCase):
         tool, target = self._tool(fake)
         self._run(tool)
         self.assertEqual(fake.commands().count('G0 Z2.0000'), 2)
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
         self.assertTrue(any('retract' in t.lower() for t in emitted(tool)))
 
     # ---- each probe must prove success ----
     def _assert_stopped_at_probe(self, tool, fake, probes=1):
         self.assertEqual(len([c for c in fake.commands() if c.startswith('G38.2')]), probes)
         self.assertEqual([c for c in self._after_last_probe(fake) if c != '!'], [])
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
         self.assertFalse(tool.al_heights_valid)
         tool._al_on_height_map_ready.assert_not_called()
 
@@ -2822,8 +2823,8 @@ class TestGrblProbeRun(unittest.TestCase):
 class TestGrblEdgeProbe(unittest.TestCase):
     def _tool(self, fake, units='MM'):
         tool = make_audit_tool(units=units)
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
         tool.ui.check_mode_cb.get_value.return_value = False
         tool.ui.edge_probe_axis_radio.get_value.return_value = 'xplus'
         tool.ui.edge_probe_distance_entry.get_value.return_value = 5.0
@@ -2877,7 +2878,7 @@ class TestGrblEdgeProbe(unittest.TestCase):
                     subsequent = fake.commands()[changed_at[0]:]
                     self.assertEqual([c for c in subsequent if c.startswith(('G0', 'G38'))], [])
                     self.assertEqual(self._result(tool)['kind'], 'failed')
-                    self.assertIsNone(tool._grbl_op)
+                    self.assertIsNone(tool.grbl._grbl_op)
                     self.assertTrue(any('units' in text.lower() for text in emitted(tool)))
 
     def test_directional_contact_is_published_in_work_units(self):
@@ -2890,7 +2891,7 @@ class TestGrblEdgeProbe(unittest.TestCase):
         self.assertEqual(result['contact'], (5.0, 0.0, 0.0))
         self.assertIn('G38.2 X5.0000 F100.0000', fake.commands())
         self.assertIn('G0 X4.0000', fake.commands())
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_recovery)
 
 
     def test_centre_is_the_midpoint_of_opposed_contacts(self):
@@ -2962,7 +2963,7 @@ class TestGrblEdgeProbe(unittest.TestCase):
         run_worker(tool)
         commands = fake.commands()
         self.assertEqual(self._result(tool)['kind'], 'failed')
-        self.assertIsNone(tool._grbl_recovery)
+        self.assertIsNone(tool.grbl._grbl_recovery)
         self.assertEqual([c for c in commands if c in ('G20', 'G21', 'G90', 'G91', 'G93', 'G94')],
                          ['G21', 'G90', 'G94', 'G20', 'G91', 'G93'])
         self.assertLess(commands.index('G0 Z2.0000'), commands.index('G20'))
@@ -2974,7 +2975,7 @@ class TestGrblEdgeProbe(unittest.TestCase):
         tool.on_grbl_edge_probe()
         run_worker(tool)
         self.assertEqual(self._result(tool)['kind'], 'failed')
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
         self.assertEqual([c for c in fake.commands() if c in ('G20', 'G91', 'G93')], [])
         self.assertTrue(any('not restored' in text and 'Reset' in text for text in emitted(tool)))
 
@@ -2985,8 +2986,8 @@ class TestSignalsOnce(unittest.TestCase):
         from appCommon import MachineSafety
         tool = make_audit_tool()
         fake = FakeGrbl()
-        tool.grbl_ser_port = fake
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connected = True
         failing = MagicMock(side_effect=RuntimeError('broken controller'))
         for stopper in (failing, tool.stop_machine):
             MachineSafety.register(stopper)
@@ -3117,24 +3118,24 @@ class TestConnectionRed:
         port.read_hook = MagicMock(side_effect=OSError('handshake read failed'))
         connect(tool, port, callbacks)
         connect(tool, ConnectionPort([b'ok\r\n']), callbacks)
-        tool._grbl_identity_pending = False
-        assert tool._grbl_port_ready()
-        assert tool._grbl_reserve('move', motion=True) is None
+        tool.grbl._grbl_identity_pending = False
+        assert tool.grbl._grbl_port_ready()
+        assert tool.grbl._grbl_reserve('move', motion=True) is None
 
 
     def test_handshake_alarm_latches_recovery_even_after_ok(self):
         tool = make_audit_tool()
         callbacks = []
         connect(tool, ConnectionPort([b'ok\r\n', b'ALARM:4\r\n']), callbacks)
-        assert tool._grbl_recovery is not None
-        assert tool._grbl_reserve('probe', motion=True) is None
+        assert tool.grbl._grbl_recovery is not None
+        assert tool.grbl._grbl_reserve('probe', motion=True) is None
 
 
 def run_home(tool):
-    if tool.__dict__.get('_grbl_identity_pending'):
-        op = tool._grbl_reserve('units')
+    if tool.grbl._grbl_identity_pending:
+        op = tool.grbl._grbl_reserve('units')
         tool._grbl_read_after_connect(op)
-        tool._grbl_release(op)
+        tool.grbl._grbl_release(op)
     tool.on_grbl_homing()
     if not tool.app.worker_task.emit.call_args_list:
         return
@@ -3149,34 +3150,34 @@ class TestFragmentedHandshake:
 
     def test_banner_retires_dirty_stream_for_home(self):
         tool = make_audit_tool()
-        tool._grbl_recovery = 'needs_reset'
-        tool._grbl_stream_dirty = True
+        tool.grbl._grbl_recovery = 'needs_reset'
+        tool.grbl._grbl_stream_dirty = True
         port = ConnectionPort([self.BANNER])
         port.replies['$I'] = ['[VER:1.1h]', '[OPT:V,15,128]', 'ok']
         connect(tool, port, [])
         run_home(tool)
         assert '$H' in port.commands()
-        assert not tool._grbl_stream_dirty
-        assert tool._grbl_recovery is None
+        assert not tool.grbl._grbl_stream_dirty
+        assert tool.grbl._grbl_recovery is None
 
     def test_clean_handshake_alarm_offers_home(self):
         tool = make_audit_tool()
         connect(tool, ConnectionPort([b'<Alarm|MPos:0,0,0>\r\n']), [])
-        assert tool._grbl_recovery == 'needs_home'
+        assert tool.grbl._grbl_recovery == 'needs_home'
 
     def test_fragmented_alarm_after_banner_blocks_home(self):
         tool = make_audit_tool()
-        tool._grbl_recovery = 'needs_reset'
+        tool.grbl._grbl_recovery = 'needs_reset'
         port = ConnectionPort([self.BANNER, b'AL'])
         callbacks = []
         connect(tool, port, callbacks)
-        assert tool._grbl_rx_buffer == b'AL'
-        assert tool._grbl_rx_port is port
+        assert tool.grbl._grbl_rx_buffer == b'AL'
+        assert tool.grbl._grbl_rx_port is port
         port.handshake = []
         port.rx.append(b'ARM:9\r\n')
         run_home(tool)
         assert '$H' not in port.commands()
-        assert tool._grbl_recovery == 'needs_reset'
+        assert tool.grbl._grbl_recovery == 'needs_reset'
 
 
 class TestNetworkConnection:
@@ -3283,7 +3284,7 @@ class TestPrecisionProbing(unittest.TestCase):
                 self.assertFalse(tool.al_heights_valid)
                 self.assertEqual(fake.probe_count, stage)
                 self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
-                self.assertEqual(tool._grbl_recovery, 'needs_reset')
+                self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
                 tool._al_on_height_map_ready.assert_not_called()
 
 
@@ -3327,7 +3328,7 @@ class TestPrecisionProbing(unittest.TestCase):
         self.run_probe(tool)
         self.assertEqual(fake.probe_count, 1)
         self.assertNotIn('G0 Z0.4000', fake.commands())
-        self.assertEqual(tool._grbl_recovery, 'needs_reset')
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
         self.assertFalse(tool.al_heights_valid)
 
 
@@ -3371,7 +3372,7 @@ class TestPrecisionProbing(unittest.TestCase):
                 self.run_probe(tool)
                 coarse = fake.commands().index('G38.2 Z-1.0000 F600.0000')
                 self.assertFalse(any(c.startswith('G0') for c in fake.commands()[coarse + 1:]))
-                self.assertEqual(tool._grbl_recovery, 'needs_reset')
+                self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
                 self.assertFalse(tool.al_heights_valid)
 
 
@@ -3462,16 +3463,16 @@ def test_released_probe_evidence_is_checked_before_gui_storage_update(action):
     """Expected RED: cancellation/safety evidence survives serial ownership release."""
     tool, _ = result_tool()
     tool.on_grbl_autolevel()
-    op = tool._grbl_op
+    op = tool.grbl._grbl_op
     assert op is not None
     in_worker(lambda: run_worker(tool))
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
     assert heights(tool) == {1: 0.5, 2: 0.5}, 'worker must not publish directly'
     if action == 'cancel':
         op.cancel.set()
     else:
         getattr(tool, 'on_grbl_' + action)()
-        assert tool._grbl_safety_generation != op.safety_generation
+        assert tool.grbl._grbl_safety_generation != op.safety_generation
     drain_results()
     assert heights(tool) == {1: 0.5, 2: 0.5}
     assert not tool.al_heights_valid
@@ -3488,7 +3489,7 @@ def test_released_current_probe_publishes_atomically_on_gui_thread():
         (threading.current_thread() is threading.main_thread(), heights(tool)))
     tool.on_grbl_autolevel()
     in_worker(lambda: run_worker(tool))
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
     assert not seen
     assert heights(tool) == {1: 0.5, 2: 0.5}
     drain_results()
@@ -3506,7 +3507,7 @@ def test_existing_point_units_cannot_be_reinterpreted(tmp_path, entry):
     tool.app.worker_task.emit.reset_mock()
     if entry == 'probe':
         tool.on_grbl_autolevel()
-        assert tool._grbl_op is None, 'The refused probe must release the port at once'
+        assert tool.grbl._grbl_op is None, 'The refused probe must release the port at once'
         scheduled = tool.app.worker_task.emit.call_args
         if scheduled:
             in_worker(lambda: run_worker(tool))
@@ -3588,13 +3589,13 @@ def probe_tool(fake, units='MM'):
 def test_home_cancel_inside_final_read(action):
     fake = SafetyGrbl()
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    tool._grbl_recovery = 'needs_home'
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    tool.grbl._grbl_recovery = 'needs_home'
     fake.on_line = lambda line: getattr(tool, 'on_grbl_' + action)() if line == b'ok\r\n' else None
     tool.on_grbl_homing()
     run_worker(tool)
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
     assert not any('[success]' in c.args[0] for c in tool.app.inform.emit.call_args_list)
 
 
@@ -3618,8 +3619,8 @@ def test_motion_failure_blocks_next_motion(entry, failure):
     prefix = {'typed': 'G0', 'jog': '$J=', 'home': '$H'}[entry]
     fake = SafetyGrbl(replies={prefix: [] if failure == 'timeout' else ['ALARM:9']})
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
     tool.ui.grbl_command_entry.get_value.return_value = 'G0 X1'
     tool.ui.jog_step_entry.get_value.return_value = 1.0
     tool.ui.jog_fr_entry.get_value.return_value = 100.0
@@ -3635,8 +3636,8 @@ def test_motion_failure_blocks_next_motion(entry, failure):
     clock = iter(range(0, 10000, 200))
     with patch('appPlugins.Common.grbl.grbl_client.time.monotonic', side_effect=lambda: next(clock)):
         run_worker(tool)
-    assert tool._grbl_recovery == 'needs_reset'
-    assert tool._grbl_reserve('next motion', motion=True) is None
+    assert tool.grbl._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_reserve('next motion', motion=True) is None
     if failure != 'alarm':
         assert '!' in fake.commands(), 'Uncertain motion requires feed hold'
 
@@ -3644,14 +3645,14 @@ def test_motion_failure_blocks_next_motion(entry, failure):
 def test_queued_alarm_between_transactions_is_not_flushed():
     fake = SafetyGrbl()
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    op = tool._grbl_reserve('motion', motion=True)
-    assert tool._grbl_transact(op, 'G90')[1] == 'ok'
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    op = tool.grbl._grbl_reserve('motion', motion=True)
+    assert tool.grbl._grbl_transact(op, 'G90')[1] == 'ok'
     fake._send('ALARM:1')
-    text, status = tool._grbl_transact(op, 'G0 X1')
+    text, status = tool.grbl._grbl_transact(op, 'G0 X1')
     assert status != 'ok', 'An asynchronous alarm must not disappear in an input flush'
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
 
 
 @pytest.mark.parametrize('record', ['[PRB:bad,0,0:1]'])
@@ -3661,7 +3662,7 @@ def test_uncertain_probe_record_sends_hold(record):
     tool.on_grbl_autolevel()
     run_worker(tool)
     assert '!' in fake.commands(), 'Invalid numeric records are uncertainty, not confirmed Alarm'
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
 
 
 def test_duplicate_probe_records_require_recovery():
@@ -3670,7 +3671,7 @@ def test_duplicate_probe_records_require_recovery():
     tool.on_grbl_autolevel()
     run_worker(tool)
     assert '!' in fake.commands()
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
     assert not any(c.args[0]['kind'] == 'probe' for c in tool.al_result_ready_sig.emit.call_args_list)
 
 
@@ -3719,8 +3720,8 @@ def test_nonzero_wcs_g92_tlo_offsets():
 def test_motion_waits_through_run_until_idle(entry):
     fake = SafetyGrbl(state='Run' if entry == 'typed' else 'Jog')
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
     tool.ui.grbl_command_entry.get_value.return_value = 'G0 X1'
     tool.ui.jog_step_entry.get_value.return_value = 1.0
     tool.ui.jog_fr_entry.get_value.return_value = 100.0
@@ -3728,8 +3729,8 @@ def test_motion_waits_through_run_until_idle(entry):
 
     def status_read(line):
         if line.startswith(b'<'):
-            assert tool._grbl_op is not None and tool._grbl_op.motion
-            assert tool._grbl_reserve('other motion', motion=True) is None
+            assert tool.grbl._grbl_op is not None and tool.grbl._grbl_op.motion
+            assert tool.grbl._grbl_reserve('other motion', motion=True) is None
             states.append(line)
             if len(states) == 2:
                 fake.state = 'Idle'
@@ -3743,19 +3744,19 @@ def test_motion_waits_through_run_until_idle(entry):
         run_worker(tool)
     assert len(states) == 3
     assert states[-1].startswith(b'<Idle')
-    assert tool._grbl_op is None
-    assert tool._grbl_recovery is None
+    assert tool.grbl._grbl_op is None
+    assert tool.grbl._grbl_recovery is None
 
 
 def test_alarm_queued_after_final_ok_blocks_home_success():
     fake = SafetyGrbl(replies={'$H': ['ok', 'ALARM:9']})
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    tool._grbl_recovery = 'needs_home'
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    tool.grbl._grbl_recovery = 'needs_home'
     tool.on_grbl_homing()
     run_worker(tool)
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
     assert not any('[success]' in c.args[0] for c in tool.app.inform.emit.call_args_list)
 
 
@@ -3764,19 +3765,19 @@ def test_motion_port_replacement_blocks_without_writing_replacement(raises):
     fake = SafetyGrbl()
     replacement = SafetyGrbl()
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    op = tool._grbl_reserve('motion', motion=True)
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    op = tool.grbl._grbl_reserve('motion', motion=True)
 
     def replace(line):
-        tool.grbl_ser_port = replacement
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = replacement
+        tool.grbl._grbl_connected = True
         if raises:
             raise serial.SerialException('old port failed')
 
     fake.on_line = replace
-    assert tool._grbl_transact(op, 'G0 X1')[1] != 'ok'
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_transact(op, 'G0 X1')[1] != 'ok'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
     assert replacement.commands() == []
 
 
@@ -3819,13 +3820,13 @@ class ResetConfirmationGrbl(SafetyGrbl):
 
 def reset_confirmation_tool(fake):
     tool = make_audit_tool()
-    tool.grbl_ser_port = fake
-    tool._grbl_connected = True
-    old = tool._grbl_reserve('old motion', motion=True)
+    tool.grbl.grbl_ser_port = fake
+    tool.grbl._grbl_connected = True
+    old = tool.grbl._grbl_reserve('old motion', motion=True)
     # A real unacknowledged transaction leaves reply_pending and recovery evidence.
-    assert tool._grbl_transact(old, 'G0 X1', timeout=0.0)[1] == 'timeout'
+    assert tool.grbl._grbl_transact(old, 'G0 X1', timeout=0.0)[1] == 'timeout'
     tool.on_grbl_reset()
-    tool._grbl_release(old)
+    tool.grbl._grbl_release(old)
     return tool
 
 
@@ -3833,7 +3834,7 @@ def run_reset_home(tool):
     ticks = iter(range(10000))
     with patch('appPlugins.Common.grbl.grbl_client.time.monotonic', side_effect=lambda: next(ticks)), \
             patch('appPlugins.Common.grbl.grbl_client.time.sleep'):
-        if tool._grbl_op is not None and tool._grbl_op.name == 'reset':
+        if tool.grbl._grbl_op is not None and tool.grbl._grbl_op.name == 'reset':
             run_worker(tool)  # the reset worker reads the banner before Home
     # Home while the reset waits for its banner: the rules refuse it; the reservation layer under test does not
     with patch.object(tool, 'action_allowed', return_value=None):
@@ -3847,9 +3848,9 @@ def test_delayed_old_ok_without_banner_cannot_acknowledge_home():
     fake = ResetConfirmationGrbl(reset_lines=[b'ok\r\n'], home_reply=False)
     tool = reset_confirmation_tool(fake)
     run_reset_home(tool)
-    assert tool._grbl_recovery == 'needs_reset', 'A delayed old ok must not clear recovery while Run'
+    assert tool.grbl._grbl_recovery == 'needs_reset', 'A delayed old ok must not clear recovery while Run'
     assert '$H' not in fake.commands(), 'Home must not write motion before reset confirmation'
-    assert tool._grbl_reply_pending
+    assert tool.grbl._grbl_reply_pending
     assert not any('[success]' in c.args[0] for c in tool.app.inform.emit.call_args_list)
 
 
@@ -3859,7 +3860,7 @@ def test_alarm_or_missing_banner_sends_no_home(reset_lines):
     tool = reset_confirmation_tool(fake)
     run_reset_home(tool)
     assert '$H' not in fake.commands()
-    assert tool._grbl_recovery == 'needs_reset'
+    assert tool.grbl._grbl_recovery == 'needs_reset'
     assert not any('[success]' in c.args[0] for c in tool.app.inform.emit.call_args_list)
 
 
@@ -3876,21 +3877,21 @@ def status_replies(*states):
 
 def wait_idle_result(tool, op, states, step=10.0):
     monotonic, sleep = fake_time(step)
-    with monotonic, sleep, patch.object(tool, '_grbl_query_status', side_effect=status_replies(*states)):
-        return tool._grbl_wait_idle(op)
+    with monotonic, sleep, patch.object(tool.grbl, '_grbl_query_status', side_effect=status_replies(*states)):
+        return tool.grbl._grbl_wait_idle(op)
 
 
 def motion_tool():
     tool = make_audit_tool()
-    tool.grbl_ser_port = SafetyGrbl()
-    tool._grbl_connected = True
-    return tool, tool._grbl_reserve('motion', motion=True)
+    tool.grbl.grbl_ser_port = SafetyGrbl()
+    tool.grbl._grbl_connected = True
+    return tool, tool.grbl._grbl_reserve('motion', motion=True)
 
 
 def test_long_run_past_two_minutes_is_not_a_timeout():
     tool, op = motion_tool()
     assert wait_idle_result(tool, op, ['Run'] * 40 + ['Idle']) is True
-    assert tool._grbl_recovery is None
+    assert tool.grbl._grbl_recovery is None
 
 
 @pytest.mark.parametrize('answer', [False, True])
@@ -3917,5 +3918,5 @@ def test_outside_samples_need_a_confirmation(answer):
         assert [c for c in fake.commands() if c.startswith('G01 X')]
     else:
         assert [c for c in fake.commands() if c.startswith('G0')] == []
-        assert tool._grbl_op is None
+        assert tool.grbl._grbl_op is None
         assert tool.action_allowed('start') is None

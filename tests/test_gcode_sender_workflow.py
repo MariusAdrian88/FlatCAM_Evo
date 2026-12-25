@@ -177,7 +177,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         tool.on_show_3d()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'cut.nc'
-            tool._grbl_connected = False
+            tool.grbl._grbl_connected = False
             with patch('appPlugins.ToolGcodeSender.Sender.FCFileSaveDialog.get_saved_filename', return_value=(str(path), '')):
                 tool.on_save_levelled_gcode()
             for output in (fake.commands(), path.read_text().splitlines()):
@@ -256,7 +256,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         operations = spy_reserve(tool)
         tool.on_start()
         self.assertEqual(operations, ['probe'])
-        self.assertIsNone(tool._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_op)
         self.assertEqual([event[0] for event in events], ['result', 'finished'])
         tool._on_al_result_ready(events[0][1])
         tool._on_probe_finished(events[1][1], events[1][2])
@@ -398,7 +398,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                                  'tools_grbl_m6_policy': 'send'})
         if levelled:
             tool._al_map_calibration = calibration_hash(profile)       # the map was probed under this correction
-        tool._grbl_report_inches = False        # $13 was read: the positions of the controller are in mm
+        tool.grbl._grbl_report_inches = False        # $13 was read: the positions of the controller are in mm
         tool.ui.ptravelz_entry.get_value.return_value = 2.0
         tool.ui.pdepth_entry.get_value.return_value = -1.0
         tool.ui.feedrate_probe_entry.get_value.return_value = 100.0
@@ -424,7 +424,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         tool, fake = self.make_tool(folder, correction, fake_cls=fake_cls)
         stream = make_stream_tool(fake, source=source)
         stream.app.options.update(tool.app.options)
-        stream._grbl_report_inches = False
+        stream.grbl._grbl_report_inches = False
         stream._confirm_profile_stream = MagicMock(return_value=True)
         return stream, fake
 
@@ -453,14 +453,14 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                     if case == 'rejected stream':
                         tool.on_start()
                         self.assertEqual(self.streamed(fake), [])
-                        self.assertIsNone(tool._grbl_op)
+                        self.assertIsNone(tool.grbl._grbl_op)
                         self.assertTrue([m for m in tool.app.inform.emit.call_args_list if 'not started' in str(m)])
                     else:
                         tool._confirm_profile_stream.return_value = False
                         tool.on_start()
                         self.assertTrue(tool._confirm_profile_stream.called)
                         self.assertEqual(self.streamed(fake), [])
-                        self.assertIsNone(tool._grbl_op)
+                        self.assertIsNone(tool.grbl._grbl_op)
 
     def test_start_checks_inherited_incremental_mode_and_keeps_unknown_modes_unverified(self):
         import tempfile
@@ -477,10 +477,10 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             tool, fake = self.make_stream(folder, False, 'G0 X10 Y10\n')
             fake.replies['$G'] = ['[GC:G54 G21]', 'ok']
-            op = tool._grbl_reserve('stream', motion=True)
+            op = tool.grbl._grbl_reserve('stream', motion=True)
             outcome = tool._profile_compute('G0 X10 Y10\n', tool._target(), active_profile_of(tool.app), op)
             self.assertIsNot(outcome.result.status, CheckStatus.CHECKED)
-            tool._grbl_release(op)
+            tool.grbl._grbl_release(op)
 
     def test_restart_keeps_the_prepared_program_and_is_not_corrected_again(self):
         import tempfile
@@ -555,13 +555,13 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         answers to `$#` from then on. A route that returns a thread (the GUI thread of the user, which waits for
         the stream worker) is waited for before the Stop."""
         state = {'queued': False, 'tried': False, 'thread': None}
-        tool._grbl_caps = {**(tool.__dict__.get('_grbl_caps') or {}), 'manual_tool_change': True}   # a native M6
+        tool.grbl._grbl_caps = {**(tool.grbl._grbl_caps or {}), 'manual_tool_change': True}   # a native M6
 
         def operator():
-            if (not (fake.tool_waiting and tool.__dict__.get('_grbl_tool_change_pending')) or
-                    tool.__dict__.get('_grbl_tool_command_busy')):
+            if (not (fake.tool_waiting and tool.grbl._grbl_tool_change_pending) or
+                    tool.grbl._grbl_tool_command_busy):
                 return
-            tool._controller_state = 'Tool'     # the controller reports the Tool state while it waits
+            tool.grbl._controller_state = 'Tool'     # the controller reports the Tool state while it waits
             if state['thread'] is not None and state['thread'].is_alive():
                 return
             if not state['queued']:
@@ -602,7 +602,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 tool, fake = self.make_stream(folder, False, source, JogFake)
                 fake.jog_x = x
                 fake.report_inches = inches
-                tool._grbl_report_inches = inches
+                tool.grbl._grbl_report_inches = inches
                 if inches:
                     fake.replies['$#'][0] = '[G54:0,0,%.8f]' % (-20 / 25.4)
                 tool._confirm_profile_resume = MagicMock(return_value=True)
@@ -729,7 +729,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         from tests.grbl_stream_helpers import make_stream_tool
         stream = make_stream_tool(FakeGrbl())
         stream.units = 'MM'
-        stream._grbl_report_inches = False
+        stream.grbl._grbl_report_inches = False
         stream.camera_calibration = tool.camera_calibration
         stream._camera_refresh_ui = MagicMock()
         stream._on_status_report({'state': 'Idle', 'mpos': (20.0, 20.0, -5.0)})
@@ -777,7 +777,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 self.assertEqual(fake.probe_count, 0)
                 self.assertFalse([cmd for cmd in fake.commands() if cmd.startswith('G0')])
                 self.assertTrue([m for m in tool.app.inform.emit.call_args_list if 'probe not started' in str(m)])
-                self.assertIsNone(tool._grbl_op)
+                self.assertIsNone(tool.grbl._grbl_op)
 
     def test_get_height_map_refuses_check_mode_and_a_home_cycle_allows_only_stop(self):
         import tempfile
@@ -787,8 +787,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             tool.on_grbl_autolevel()
             self.assertEqual(fake.probe_count, 0)
             # GRBL 1.1 sends no report while it homes: the state stays 'Alarm'
-            tool._controller_state = 'Alarm'
-            tool._grbl_reserve('home', motion=True)
+            tool.grbl._controller_state = 'Alarm'
+            tool.grbl._grbl_reserve('home', motion=True)
             self.assertFalse(tool._action_ok('unlock'))
             self.assertTrue(tool._action_ok('stop'))
 
@@ -1001,7 +1001,7 @@ class SenderSmallUiFixesTest(unittest.TestCase):
         ui.jog_page.setParent(None)
         ui.jog_page.show()
         QtWidgets.QApplication.processEvents()
-        tool._grbl_caps = {'axes': 'XYZA'}
+        tool.grbl._grbl_caps = {'axes': 'XYZA'}
         tool._apply_a_axis_ui(True)
         for button in (ui.zero_axs_wdg.grbl_zerox_button, ui.zero_axs_wdg.grbl_zeroy_button,
                        ui.zero_axs_wdg.grbl_zeroz_button, ui.zero_axs_wdg.grbl_zero_all_button):

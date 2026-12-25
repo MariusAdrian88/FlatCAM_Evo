@@ -1201,7 +1201,7 @@ def test_start_profile_outcomes(outcome):
         tool.on_start()
         tool._on_job_prepared(prepared[0])
     assert [c for c in fake.commands() if c.startswith('G')] == []
-    assert tool._grbl_op is None
+    assert tool.grbl._grbl_op is None
     assert tool.action_allowed('start') is None
     messages = ' '.join(str(call) for call in tool.app.inform.emit.call_args_list)
     if outcome == 'warning_declined':
@@ -1387,7 +1387,7 @@ def _macro_tool(gc_answers, mpos='10.000,20.000,-5.000', threaded=False):
     fake = Modal()
     tool = make_stream_tool(fake)
     tool._plugin_active = True
-    tool._grbl_report_inches = False
+    tool.grbl._grbl_report_inches = False
     tool.op_changed_sig.emit.side_effect = tool._apply_machine_state
     tool.macro_check_sig = MagicMock()
     threads = []
@@ -1439,9 +1439,9 @@ def test_stop_during_the_approval_releases_the_operation_and_a_late_yes_writes_n
         while not tool.macro_check_sig.emit.called and time.monotonic() < deadline:
             time.sleep(0.01)
         assert tool.macro_check_sig.emit.called
-        tool._grbl_op.cancel.set()
+        tool.grbl._grbl_op.cancel.set()
         thread.join(30.0)
-        assert not thread.is_alive() and tool._grbl_op is None
+        assert not thread.is_alive() and tool.grbl._grbl_op is None
         tool._on_macro_check(*tool.macro_check_sig.emit.call_args.args)
     assert _macro_written(fake, 'G0 X50') == []
 

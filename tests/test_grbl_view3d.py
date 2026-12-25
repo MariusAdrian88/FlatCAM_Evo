@@ -188,8 +188,8 @@ class SenderView3dTest(unittest.TestCase):
 
 def status_tool(units='MM', inches=None):
     tool = make_audit_tool(units)
-    tool._last_wco = None
-    tool._grbl_report_inches = inches
+    tool.grbl._last_wco = None
+    tool.grbl._grbl_report_inches = inches
     tool.job_lines = []
     tool.job_line_numbers = []
     tool.view3d = MagicMock()
@@ -306,13 +306,13 @@ class ReportUnitsTest(unittest.TestCase):
             with self.subTest(report_inches=report_inches):
                 tool = make_stream_tool(FakeGrbl(report_inches=report_inches))
                 tool.on_start()
-                self.assertEqual(tool._grbl_report_inches, expected)
+                self.assertEqual(tool.grbl._grbl_report_inches, expected)
         with self.subTest('no report setting'):
             fake = FakeGrbl(has_report_setting=False)
             tool = make_stream_tool(fake)
-            tool._grbl_report_inches = True
+            tool.grbl._grbl_report_inches = True
             tool.on_start()
-            self.assertIsNone(tool._grbl_report_inches)
+            self.assertIsNone(tool.grbl._grbl_report_inches)
             self.assertIn('$$', fake.commands())
         with self.subTest('a plain start reads 13 before C'):
             fake = CheckFake(report_inches=True)
@@ -322,8 +322,8 @@ class ReportUnitsTest(unittest.TestCase):
             self.assertIn('$$', commands)
             self.assertIn('$C', commands)
             self.assertLess(commands.index('$$'), commands.index('$C'))
-            self.assertIs(tool._grbl_report_inches, True)
-            self.assertIsNone(tool._grbl_op)
+            self.assertIs(tool.grbl._grbl_report_inches, True)
+            self.assertIsNone(tool.grbl._grbl_op)
 
 
 class StartReadsReportUnitsTest(unittest.TestCase):
@@ -333,7 +333,7 @@ class StartReadsReportUnitsTest(unittest.TestCase):
         fake = CheckFake(report_inches=True)
         tool, _target = make_levelled_stream_tool(fake)
         tool.on_start()
-        self.assertIs(tool._grbl_report_inches, True)
+        self.assertIs(tool.grbl._grbl_report_inches, True)
 
 
 class ConnectReadsReportUnitsTest(unittest.TestCase):
@@ -345,33 +345,33 @@ class ConnectReadsReportUnitsTest(unittest.TestCase):
         tool.io_discovery_sig = MagicMock()
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
         attempt = object()
-        tool.grbl_ser_port = fake
-        tool._grbl_connect_attempt = attempt
-        tool._last_wco = (1.0, 1.0, 1.0)
-        tool._grbl_report_inches = None
+        tool.grbl.grbl_ser_port = fake
+        tool.grbl._grbl_connect_attempt = attempt
+        tool.grbl._last_wco = (1.0, 1.0, 1.0)
+        tool.grbl._grbl_report_inches = None
         fake.rx.clear()
         fake.rx.append(b'ok\r\n')
         timers = []
         with patch('appPlugins.ToolGcodeSender.Sender.QtCore.QTimer.singleShot',
                    side_effect=lambda delay, callback: timers.append((delay, callback))):
             tool._grbl_connect_finish('COM3', fake, attempt)
-        self.assertTrue(tool._grbl_connected)
-        self.assertIsNone(tool._last_wco)
+        self.assertTrue(tool.grbl._grbl_connected)
+        self.assertIsNone(tool.grbl._last_wco)
         self.assertEqual(len(timers), 1)
-        self.assertIsNone(tool._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_op)
         timers[0][1]()
         self.assertIn('$$', fake.commands())
-        self.assertIs(tool._grbl_report_inches, True)
-        self.assertIsNone(tool._grbl_op)
+        self.assertIs(tool.grbl._grbl_report_inches, True)
+        self.assertIsNone(tool.grbl._grbl_op)
 
     def test_connect_read_is_skipped_when_dirty(self):
         tool = make_audit_tool()
-        tool.grbl_ser_port = FakeGrbl()
-        tool._grbl_connected = True
-        tool._grbl_stream_dirty = True
+        tool.grbl.grbl_ser_port = FakeGrbl()
+        tool.grbl._grbl_connected = True
+        tool.grbl._grbl_stream_dirty = True
         tool._grbl_read_units_after_connect()
         tool.app.worker_task.emit.assert_not_called()
-        self.assertIsNone(tool._grbl_op)
+        self.assertIsNone(tool.grbl._grbl_op)
 
 
 class WcoResetTest(unittest.TestCase):
@@ -381,48 +381,48 @@ class WcoResetTest(unittest.TestCase):
     def connected_tool():
         # the entry points need a connected, idle machine
         tool = status_tool()
-        tool.grbl_ser_port = FakeGrbl()
-        tool._grbl_connected = True
+        tool.grbl.grbl_ser_port = FakeGrbl()
+        tool.grbl._grbl_connected = True
         return tool
 
     def test_every_entry_point_resets_the_wco(self):
         with self.subTest('start'):
             tool = self.connected_tool()
-            tool._last_wco = self.OLD
+            tool.grbl._last_wco = self.OLD
             tool.build_stream_job = MagicMock(return_value=False)
             tool.ui.autolevel_cb.get_value.return_value = False
             tool.on_start()
-            self.assertIsNone(tool._last_wco)
+            self.assertIsNone(tool.grbl._last_wco)
         with self.subTest('zero'):
             tool = self.connected_tool()
-            tool._last_wco = self.OLD
-            tool._grbl_start_op = MagicMock()
+            tool.grbl._last_wco = self.OLD
+            tool.grbl._grbl_start_op = MagicMock()
             tool.on_grbl_zero('x')
-            self.assertIsNone(tool._last_wco)
+            self.assertIsNone(tool.grbl._last_wco)
         with self.subTest('reset'):
             tool = self.connected_tool()
-            tool._last_wco = self.OLD
+            tool.grbl._last_wco = self.OLD
             tool.on_grbl_reset()
-            self.assertIsNone(tool._last_wco)
+            self.assertIsNone(tool.grbl._last_wco)
         with self.subTest('connect click'):
             tool = status_tool()
-            tool._last_wco = self.OLD
-            tool._grbl_report_inches = True
+            tool.grbl._last_wco = self.OLD
+            tool.grbl._grbl_report_inches = True
             tool.ui.com_list_combo.currentText.return_value = 'COM3'
             tool.ui.baudrates_list_combo.currentText.return_value = '115200'
             with patch.object(sg_module.serial, 'serial_for_url', side_effect=OSError('no port')):
                 tool.on_grbl_connect()
-            self.assertIsNone(tool._last_wco)
-            self.assertIsNone(tool._grbl_report_inches)
+            self.assertIsNone(tool.grbl._last_wco)
+            self.assertIsNone(tool.grbl._grbl_report_inches)
         with self.subTest('port close'):
             tool = status_tool()
-            tool.grbl_ser_port = FakeGrbl()
-            tool._grbl_connected = True
-            tool._last_wco = self.OLD
-            tool._grbl_report_inches = False
-            tool._grbl_close_port()
-            self.assertIsNone(tool._last_wco)
-            self.assertIsNone(tool._grbl_report_inches)
+            tool.grbl.grbl_ser_port = FakeGrbl()
+            tool.grbl._grbl_connected = True
+            tool.grbl._last_wco = self.OLD
+            tool.grbl._grbl_report_inches = False
+            tool.grbl._grbl_close_port()
+            self.assertIsNone(tool.grbl._last_wco)
+            self.assertIsNone(tool.grbl._grbl_report_inches)
 
 
 class StaleVisualsTest(unittest.TestCase):
@@ -579,7 +579,7 @@ class ShowIn3dTest(unittest.TestCase):
         self.assertTrue(any('not complete' in text for text in warnings), warnings)
         self.assertTrue(tool.view3d._segments)
         # the stream path of a started job failed: the old path is not left on the screen
-        tool._on_preview_ready({'stream': True, 'op': tool._grbl_op, 'generation': tool._preview_generation,
+        tool._on_preview_ready({'stream': True, 'op': tool.grbl._grbl_op, 'generation': tool._preview_generation,
                                 'view': tool.view3d, 'target': tool._target(), 'error': 'bad line'})
         self.assertEqual(tool.view3d._segments, [])
         # a program that is too long is not drawn, and the operator is told

@@ -2041,8 +2041,8 @@ def test_preferences_apply_reaches_an_idle_ecut_and_else_acts_at_the_next_connec
     wait_for(lambda: port.readline() == b'ok\r\n')
     assert session.pop(key)['machine']['axes'][1]['steps_per_mm'] == 320
     tool.app.options = dict(options)
-    tool.grbl_ser_port = tool._ecut_machine_port = port
-    tool._grbl_connected = True
+    tool.grbl.grbl_ser_port = tool._ecut_machine_port = port
+    tool.grbl._grbl_connected = True
     tool.ecut_motion_result_sig.emit.side_effect = tool._on_ecut_motion_result
     tool._grbl_read_after_connect = lambda op: 'ok'               # the discovery after a save
 
@@ -2190,18 +2190,18 @@ def test_the_sender_jog_works_in_a_limit_alarm_and_a_refusal_is_shown():
 
     try:
         wait_for(lambda: received(b'ALARM:1'))
-        tool.grbl_ser_port, tool._grbl_connected = port, True
-        tool._grbl_recovery = 'needs_home'          # as after the reset of the operator
+        tool.grbl.grbl_ser_port, tool.grbl._grbl_connected = port, True
+        tool.grbl._grbl_recovery = 'needs_home'          # as after the reset of the operator
         start = list(api.position_steps)
         report()
         message = jog('xplus')                      # into the switch: the driver refuses
         assert 'Jog failed' in message and 'active limit X_LIMIT_PLUS' in message, message
-        assert list(api.position_steps) == start and tool._grbl_op is None
+        assert list(api.position_steps) == start and tool.grbl._grbl_op is None
         report()
         message = jog('xminus')
         assert api.position_steps[0] < start[0] and 'still active' in message, message
         # another controller in Alarm with the same report takes no jog
-        tool.grbl_ser_port, tool._grbl_recovery = MagicMock(), None
+        tool.grbl.grbl_ser_port, tool.grbl._grbl_recovery = MagicMock(), None
         tool._on_status_report(parse_grbl_status_report('<Alarm|MPos:0.000,0.000,0.000|Pn:X>'))
         assert 'alarm' in jog('xminus')
     finally:
