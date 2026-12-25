@@ -19,7 +19,7 @@ from typing import List, Optional, Tuple
 from appCommon.machine_profile.calibrate import apply_matrix
 from appCommon.machine_profile.check import check_motion
 from appCommon.machine_profile.correct import correct_program
-from appCommon.machine_profile.motion import interpret
+from appCommon.machine_profile.motion import heidenhain_units, interpret
 from appCommon.machine_profile.profile import MachineProfile, content_hash
 from appCommon.machine_profile.records import CheckResult, Purpose, Setup
 
@@ -140,8 +140,10 @@ def check_probe_moves(profile: MachineProfile, setup: Setup, points, travel_z: f
     return result
 
 
+# a HEIDENHAIN program carries the header as a comment block: N5 ; (...) *
 CORRECTED_HEADER_RE = re.compile(
-    r'^[ \t]*\(Machine profile: ([^()\r\n]*), ([0-9a-f]{12}), XY corrected\)[ \t\r]*$', re.MULTILINE)
+    r'^[ \t]*(?:N\d+[ \t]*;[ \t]*)?\(Machine profile: ([^()\r\n]*), ([0-9a-f]{12}), XY corrected\)(?:[ \t]*\*)?'
+    r'[ \t\r]*$', re.MULTILINE)
 
 
 def corrected_header(text: str) -> Optional[Tuple[str, str]]:
@@ -154,7 +156,10 @@ def _with_header(text: str, profile: MachineProfile) -> str:
     """One comment line near the top: the profile, its hash and the correction."""
     name = re.sub(r'[()\r\n;]', ' ', profile.name)
     line = '(Machine profile: %s, %s, XY corrected)\n' % (name, content_hash(profile)[:12])
-    if text[:1] == '%':
+    if heidenhain_units(text):
+        line = 'N5 ; %s *\n' % line.rstrip()
+    # a '%' line and G291 (Sinumerik ISO dialect) must stay the first block
+    if text[:1] == '%' or re.match(r'G291[ \t\r]*\n', text):
         end = text.find('\n') + 1
         if end == 0:
             return text + '\n' + line
@@ -182,7 +187,7 @@ def prepare_output(text: str, purpose: Purpose, setup: Setup, profile: Optional[
         mapped: List[int] = []
         text = _with_header(correct_program(text, setup, matrix, decimals, line_map=mapped), profile)
         if line_map is not None:
-            at = 1 if text[:1] == '%' else 0
+            at = next(i for i, row in enumerate(text.splitlines()) if CORRECTED_HEADER_RE.match(row))
             mapped.insert(at, 1)
             line_map.extend(mapped)
     result = check_motion(interpret(text, setup), profile)

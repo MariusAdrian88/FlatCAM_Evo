@@ -102,15 +102,24 @@ class TestVirtualGrbl(unittest.TestCase):
             result = stream_lines(program, controller.write, read, clock=lambda: now[0],
                                   on_progress=lambda done, total: accepted.append(now[0]))
             self.assertEqual(result['status'], 'finished')
-            self.assertEqual(accepted[-4:], [0, 1, 11, 15])
+            self.assertEqual(result['done'], 4)
+            # GRBL: an arc has 24 chords, its ok comes when the last one is in the 15 blocks; grblHAL has 100 blocks
+            self.assertEqual(accepted, [0, 0, 13, 16] if backend == 'virtual_grbl' else [0] * 4)
             states = []
             def observe(kind, report):
                 if kind == 'status':
                     states.append(report['state'])
                     now[0] += 10
             self.assertTrue(controller.wait_idle(observe))
-            self.assertEqual(states, ['Run', 'Idle'])
+            self.assertEqual([state for i, state in enumerate(states) if state not in states[:i]], ['Run', 'Idle'])
             self.assertEqual(controller.position, (64, 0, 0))
+            # a job longer than the queue, with lines that wait for its end
+            program = ['G91 F600'] + ['G1 X1', 'G1 Y.5'] * 30 + ['M3 S100', 'G1 Z-1', 'G4 P1', 'G92 X0', 'M5'] + [
+                'G1 X-.5'] * 40
+            result = stream_lines(program, controller.write, read, clock=lambda: now[0])
+            self.assertEqual((result['status'], result['done']), ('finished', len(program)))
+            self.assertTrue(controller.wait_idle(observe))
+            self.assertEqual(controller.position, (74, 15, -1))
 
     def test_virtual_probe_reports_contact_in_mm_for_inch_commands(self):
         from collections import deque
@@ -150,10 +159,10 @@ class TestVirtualBackends(unittest.TestCase):
             # Work X10 is machine X20. At 3000 mm/min the first leg takes .4 s.
             port.write(b'G28 X10\n')
             now[0] += .4
-            self.assertEqual(port.readlines(), [])
+            self.assertEqual(port.readlines(), [b'ok\n'])
             self.assertAlmostEqual(port.position[0], 20)
             now[0] += 1
-            self.assertEqual(port.readlines(), [b'ok\n'])
+            self.assertEqual(port.readlines(), [])
             self.assertEqual(port.position, (10, 2, 0))
             for block, end in ((b'G28', (10, 5, 0)), (b'G30', (0, 2, 0))):
                 port.write(block + b'\n')
@@ -1559,6 +1568,74 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertIn('|Pn:X', talk(b'?')[0])
                 port.set_pins('')
                 self.assertIn('ok', talk(b'$X\n'))
+                # a queued line that leaves the travel: the running move brakes, ALARM:2, no ok for the line
+                port.position = (-100, -1, -1)
+                lines = talk(b'G1 X-90 F600\nX-80\nX5\nX-70\n', 1)
+                self.assertEqual(lines[:3], ['ok', 'ok', 'ALARM:2'])
+                self.assertNotIn('ok', lines[3:])
+                self.assertAlmostEqual(port.position[0], -99.5)
+
+    def test_planner_queue_acknowledges_lines_ahead_of_the_motion(self):
+        for hal, size in ((False, 15), (True, 100)):
+            with self.subTest(hal=hal):
+                port, talk = self._grbl(hal)
+                talk(b'$10=7\n' if hal else b'$10=3\n')
+                lines = b'G91 G1 X1 F60\n' + b'N7 G1 X1\n' * (size + 1)
+                accepted = []
+                for start in range(0, len(lines), 90):
+                    accepted += talk(lines[start:start + 90])
+                self.assertEqual(accepted, ['ok'] * size)       # the first move still stands at its start
+                report = talk(b'?')[0]
+                # one line waits for room in the queue, the last one (9 bytes) waits in the receive buffer
+                self.assertIn('|Bf:0,%d' % ((1024 if hal else 128) - 9), report)
+                self.assertNotIn('Ln:7', report)                # the line that runs, not the last accepted one
+                self.assertEqual(talk(b'', 1.5), ['ok'])
+                self.assertEqual('Ln:7' in talk(b'?')[0], hal)
+                self.assertAlmostEqual(port.position[0], 1.5)
+                talk(b'\x91')                                   # +10 % also for the queued blocks
+                talk(b'', 2)
+                self.assertAlmostEqual(port.position[0], 3.7)
+                # an error and the parser state come at once, ahead of the motion
+                port, talk = self._grbl(hal)
+                lines = talk(b'G1 X10 F60\nG20 X1\nG4\n$G\n')
+                self.assertEqual(lines[:3] + lines[4:], ['ok', 'ok', 'error:28', 'ok'])
+                self.assertIn(' G20 ', lines[3])
+
+    def test_synchronized_lines_wait_for_the_queued_motion(self):
+        for hal in (False, True):
+            for line in (b'G4 P0', b'M0', b'M5', b'S50', b'M8', b'G92 X0', b'G55', b'G10 L2 P1 X1', b'G38.3 Z-1'):
+                with self.subTest(hal=hal, line=line):
+                    port, talk = self._grbl(hal)
+                    self.assertEqual(talk(b'M3 S100\nG1 X1 F60\nX2\n' + line + b'\nX3\n', .5), ['ok'] * 3)
+                    self.assertEqual(talk(b'', 1.4), [])
+                    self.assertEqual((port.spindle, port.rpm, port.wco), (3, 100, (0, 0, 0)))
+                    self.assertIn('ok', talk(b'', .2))
+                    self.assertGreaterEqual(port.position[0], 2)
+
+    def test_hold_keeps_the_planner_queue_and_a_reset_drops_it(self):
+        for hal in (False, True):
+            with self.subTest(hal=hal):
+                port, talk = self._grbl(hal)
+                free = '|Bf:%d,' % (100 if hal else 15)
+                talk(b'$10=3\n')
+                self.assertEqual(talk(b'G91 G1 X.02 F600\n' + b'X.02\n' * 3 + b'X9\n', .001), ['ok'] * 5)
+                talk(b'!', 1)
+                report = talk(b'?')[0]
+                self.assertTrue(report.startswith('<Hold:0|'))
+                # it brakes through the short blocks: v*v/2a = 0.5 mm
+                self.assertAlmostEqual(port.position[0], .51)
+                self.assertIn('|Bf:%d,' % (99 if hal else 14), report)
+                self.assertEqual(talk(b'X1\n', 1), [])          # the main loop waits too
+                self.assertEqual(talk(b'~', 5), ['ok'])
+                self.assertAlmostEqual(port.position[0], 10.08)
+                talk(b'X5\nX5\nX5\n', .1)
+                talk(b'!', 1)
+                stopped = port.position
+                self.assertFalse([row for row in talk(b'\x18', 9) if row.startswith('ALARM')])
+                report = talk(b'?', 9)[0]
+                self.assertTrue(report.startswith('<Idle|'))
+                self.assertIn(free, report)
+                self.assertEqual(port.position, stopped)
 
     def test_homing_result_lock_and_abort(self):
         for hal in (False, True):

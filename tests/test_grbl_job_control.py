@@ -124,6 +124,53 @@ class TestExitCheckMode(unittest.TestCase):
         self.assertTrue(tool._grbl_stream_dirty)
 
 
+class TestStoppedLine(unittest.TestCase):
+    def stopped_job(self, backend, source, stop_at, buffer_report=True):
+        """Stream `source`, press Stop when the tool is at X `stop_at`."""
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+        port = create_virtual_port(backend)
+        self.addCleanup(port.close)
+        port.readlines()
+        port.settings[10] = 3 if buffer_report else 1
+        now = [0.0]
+        port.clock, port.last_time = (lambda: now[0]), 0.0
+        tool = make_stream_tool(port, source)
+        tool._grbl_grblhal = backend == 'virtual_grblhal'
+        readline = port.readline
+        cut = []
+
+        def read(size=-1):
+            if not port.in_waiting:
+                now[0] += .05
+                if port.position[0] >= stop_at and not cut:
+                    cut.append(port.position[0])
+                    tool.on_grbl_stop()
+            return readline(size) if port.in_waiting else b''
+        port.readline = read
+        tool.on_start()
+        self.assertEqual(ended_how(tool), 'stopped', emitted(tool))
+        return tool, cut[0]
+
+    def test_a_stopped_job_marks_no_line_that_was_not_cut(self):
+        header = ['G21', 'G90', 'G94', 'G1 X0 F600']
+        dense = header + ['G1 X%d' % i for i in range(1, 301)]
+        # lines that make no move: they take no planner block
+        sparse = header + [line for i in range(1, 301) for line in ('G1 X%d' % i, 'F600', 'G1 X%d' % i)]
+        for backend, buffer_report in (('virtual_grbl', False), ('virtual_grbl', True), ('virtual_grblhal', True)):
+            for source, per_move in ((dense, 1), (sparse, 3)):
+                with self.subTest(backend=backend, buffer_report=buffer_report, per_move=per_move):
+                    tool, x = self.stopped_job(backend, '\n'.join(source), 60.5, buffer_report)
+                    last_cut = len(header) + per_move * int(x)      # the line of the last complete move
+                    result = tool._stream_result
+                    self.assertGreater(result['acknowledged'], last_cut)
+                    self.assertLessEqual(result['done'], last_cut)
+                    # at most the segment buffer (6 or 10 moves) and 3 moves for the time of the last report earlier
+                    self.assertGreaterEqual(result['done'], last_cut - per_move * 13)
+                    self.assertEqual(tool._progress_latest, (result['done'], len(source)))
+                    self.assertTrue(any('line %d is the last' % result['done'] in text for text in emitted(tool)),
+                                    emitted(tool))
+
+
 class TestCheckModeJob(unittest.TestCase):
     def test_check_job_on_the_virtual_controllers_passes_and_leaves_check_mode(self):
         from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
@@ -778,7 +825,7 @@ class TestStreamAbort(unittest.TestCase):
         def query(op, *args, **kwargs):
             # the final wait for Idle: the user presses Reset here
             latest = tool._progress_latest
-            state['all_acknowledged'] = latest is not None and latest[0] == latest[1]
+            state['all_acknowledged'] = latest is not None and tool._progress_acked == latest[1]
             if state['all_acknowledged'] and not state['reset']:
                 state['reset'] = True
                 state['generation'] = tool._grbl_safety_generation + 1

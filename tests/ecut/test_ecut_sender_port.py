@@ -2002,6 +2002,12 @@ def test_the_preferences_field_keeps_an_empty_option_and_returns_edited_machine_
         value = field.get_value()
         assert edits and value['machine']['axes'][0]['acceleration_mm_s2'] == 123
         assert value['machine']['homing'][0]['retract_mm'] == 3.5
+        sections = field.editor.hardware_tabs
+        sections.homing_fields[1]['retract_mm'].setValue(4.5)
+        sections.section_fields['safety']['feed_hold_on_door_open'].setChecked(True)
+        value = field.get_value()
+        assert (value['machine']['homing'][1]['retract_mm'], value['machine']['safety']['feed_hold_on_door_open']) == (
+            4.5, True)
         x['soft_limits_enabled'].setChecked(True)                       # minimum above maximum: not taken
         x['soft_limit_negative_mm'].setValue(500)
         assert field.get_value() == value and field.status_label.text()
@@ -2015,6 +2021,7 @@ def test_the_preferences_field_keeps_an_empty_option_and_returns_edited_machine_
     try:
         axis = port.get_motion_settings()['axes'][0]
         assert (axis['steps_per_mm'], axis['acceleration_mm_s2']) == (400, 123)
+        assert port.get_motion_settings()['hardware']['homing'][1]['retract_mm'] == 4.5
     finally:
         port.close()
 
@@ -2060,6 +2067,22 @@ def test_preferences_apply_reaches_an_idle_ecut_and_else_acts_at_the_next_connec
     try:
         assert 'has the new machine settings' in apply_preferences(400, 0.03)
         assert on_board() == (400, 0.03)
+
+        # an open motion dialog shows the new values; one with an edit keeps the edit and says so
+        from PyQt6 import QtWidgets
+        from appPlugins.ToolGcodeSender.SenderMotion import EcutMotionDialog
+        qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        dialog = EcutMotionDialog(port.get_motion_settings())
+        tool._ecut_motion_dialog, tool._ecut_motion_port = dialog, port
+        apply_preferences(450, 0.03)
+        assert dialog.values()['axes'][0]['steps_per_mm'] == 450 and not dialog.is_dirty()
+        dialog.motion_fields[0]['steps_per_mm'].setValue(600)
+        apply_preferences(400, 0.03)
+        assert dialog.values()['axes'][0]['steps_per_mm'] == 600
+        assert 'edits are kept' in dialog.status_label.text()
+        tool._ecut_motion_dialog = None
+        dialog.deleteLater()
+
         port.save_motion_settings(port.get_motion_settings())         # the dialog sends the value unchanged
         command(b'$C')                                                # check mode: the driver refuses the push
         message = apply_preferences(500)
@@ -2073,5 +2096,151 @@ def test_preferences_apply_reaches_an_idle_ecut_and_else_acts_at_the_next_connec
     port = connect_with_preferences(monkeypatch, tmp_path, options, session)[0]
     try:
         assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 500
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('motion', ['continuous', 'step'])
+def test_a_limit_alarm_permits_only_a_jog_away_from_the_switch(motion):
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    poll, pressed = api._usb.poll, [True]
+
+    def switch():
+        frame = poll()
+        return dataclasses.replace(frame, inputs_0_15=frame.inputs_0_15 | 4) if pressed[0] else frame
+
+    api._usb.poll = switch
+    port = EcutSenderPort(api=api, timeout=0.2)
+    lines = []
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    def jog(axis, sign):
+        lines.clear()
+        if motion == 'step':
+            port.write(b'$J=G91 G21 %s%s F600\n' % (b'XY'[axis:axis + 1], b'-0.5' if sign < 0 else b'0.5'))
+            return
+        wait_for(lambda: not port._active and port._jog_request is None)
+        port.start_jog(axis, 0 if sign > 0 else 1, 600)
+        for _ in range(8):
+            port.refresh_jog()
+            time.sleep(0.02)
+        port.stop_jog()
+
+    try:
+        wait_for(lambda: received(b'ALARM:1'))
+        start = list(api.position_steps)
+        for axis, sign in ((0, 1), (1, -1)):     # into the switch, another axis
+            jog(axis, sign)
+            wait_for(lambda: received(b'error:9'))
+            assert list(api.position_steps) == start
+        jog(0, -1)
+        wait_for(lambda: received(b'still active'))
+        assert api.position_steps[0] < start[0] and api.position_steps[1:] == start[1:]
+        pressed[0] = False
+        port.write(b'?')
+        wait_for(lambda: received(b'<Alarm'))    # only a reset ends the alarm
+        port.write(b'\x18')
+        wait_for(lambda: received(b'E-Cut host adapter'))
+        port.write(b'?')
+        wait_for(lambda: received(b'<Idle'))
+    finally:
+        port.close()
+
+
+def test_the_sender_jog_works_in_a_limit_alarm_and_a_refusal_is_shown():
+    from unittest.mock import MagicMock
+    from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
+    from tests.test_levelling_tool import make_audit_tool
+
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    poll = api._usb.poll
+
+    def switch():
+        frame = poll()
+        return dataclasses.replace(frame, inputs_0_15=frame.inputs_0_15 | 4)
+
+    api._usb.poll = switch
+    port = EcutSenderPort(api=api, timeout=0.2)
+    tool = make_audit_tool()
+    tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+    tool.ui.jog_fr_entry.get_value.return_value = 600.0
+    tool.ui.jog_step_entry.get_value.return_value = 0.5
+    lines = []
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    def report():
+        lines.clear()
+        port.write(b'?')
+        wait_for(lambda: received(b'<Alarm'))
+        status = next(line for line in lines if line.startswith(b'<'))
+        tool._on_status_report(parse_grbl_status_report(status.decode()))
+
+    def jog(direction):
+        tool.app.inform.emit.reset_mock()
+        tool.on_grbl_jog(direction)
+        return ' '.join(call.args[0] for call in tool.app.inform.emit.call_args_list)
+
+    try:
+        wait_for(lambda: received(b'ALARM:1'))
+        tool.grbl_ser_port, tool._grbl_connected = port, True
+        tool._grbl_recovery = 'needs_home'          # as after the reset of the operator
+        start = list(api.position_steps)
+        report()
+        message = jog('xplus')                      # into the switch: the driver refuses
+        assert 'Jog failed' in message and 'active limit X_LIMIT_PLUS' in message, message
+        assert list(api.position_steps) == start and tool._grbl_op is None
+        report()
+        message = jog('xminus')
+        assert api.position_steps[0] < start[0] and 'still active' in message, message
+        # another controller in Alarm with the same report takes no jog
+        tool.grbl_ser_port, tool._grbl_recovery = MagicMock(), None
+        tool._on_status_report(parse_grbl_status_report('<Alarm|MPos:0.000,0.000,0.000|Pn:X>'))
+        assert 'alarm' in jog('xminus')
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('when', ['connect', 'reset'])
+def test_the_estop_bit_of_the_board_keeps_the_adapter_connected_in_alarm(when):
+    api = make_board_api()
+    poll, pressed = api._usb.poll, [when == 'connect']
+
+    def button():
+        frame = poll()
+        return dataclasses.replace(frame, status=frame.status | 8) if pressed[0] else frame
+
+    api._usb.poll = button
+    port = EcutSenderPort(api=api, timeout=0.2)
+    lines = []
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    try:
+        if when == 'reset':
+            wait_for(lambda: not port._startup_pending and not port._active)
+            pressed[0] = True
+        wait_for(lambda: received(b'ALARM:10'))
+        lines.clear()
+        port.write(b'\x18')                      # the button is still pressed
+        wait_for(lambda: received(b'ALARM:10'), timeout=6)
+        port.write(b'G21 G91 G1 X-1 F600\n')
+        wait_for(lambda: received(b'error:9'))
+        assert port.is_open
+        pressed[0] = False
+        lines.clear()
+        port.write(b'\x18')
+        wait_for(lambda: received(b'E-Cut host adapter'))
+        port.write(b'?')
+        wait_for(lambda: received(b'<Idle'))
     finally:
         port.close()

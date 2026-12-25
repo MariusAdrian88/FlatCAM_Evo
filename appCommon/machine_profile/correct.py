@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 from appParsers.ParseGCode import COMMENT_RE, WORD_RE
 from appCommon.machine_profile.calibrate import apply_matrix
-from appCommon.machine_profile.motion import arc_end_off_circle, interpret
+from appCommon.machine_profile.motion import arc_end_off_circle, heidenhain_code, heidenhain_units, interpret
 from appCommon.machine_profile.records import Setup
 
 TWO_PI = 2.0 * math.pi
@@ -97,8 +97,10 @@ def _word_text(m) -> str:
 
 # ------------------------------------------------------------------------ phase 1: forms and modal state
 def _scan(text: str, setup: Setup) -> List[_Block]:
+    heidenhain = heidenhain_units(text)
+    iso = started = False
     mode = setup.motion_mode if setup.motion_mode in ('G0', 'G1', 'G2', 'G3') else None
-    f = UNITS_FACTOR.get(setup.units)
+    f = UNITS_FACTOR.get(heidenhain or setup.units)
     dist, arc_mode, plane = setup.distance_mode, setup.arc_mode, setup.plane
     blocks: List[_Block] = []
     fixed = False
@@ -106,7 +108,15 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         body = line.rstrip('\r\n')
         block = _Block(number, body, line[len(body):], f=f)
         blocks.append(block)
-        mk = MARKER_RE.match(body)
+        is_percent = body.lstrip()[:1] == '%'
+        code = body
+        if heidenhain and not is_percent:
+            code = heidenhain_code(body)
+            if code is None:
+                raise CorrectionRefused(number, body.split()[0], 'not a HEIDENHAIN DIN/ISO block (N.. .. *)')
+            if code.lstrip()[:1] == '%':
+                continue
+        mk = MARKER_RE.match(re.sub(r'^\s*N\d+\s*|\s*\*\s*$', '', body) if heidenhain else body)
         if mk:
             if mk.group(2):
                 if not fixed:
@@ -119,19 +129,38 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 fixed = True
                 block.kind = 'begin'
             continue
-        if body.lstrip()[:1] == '%':
+        if is_percent:
             continue
-        words, leftover = _split(body)
+        words, leftover = _split(code)
         block.fixed = fixed
         if leftover:
             raise CorrectionRefused(number, leftover.split()[0], 'expression or unreadable text')
+        first_block = not started
+        started = started or bool(words)
+        if any(m.group(1) == 'G' and float(m.group(2)) == 291.0 for m in words):
+            if not first_block or len(words) != 1:
+                raise CorrectionRefused(number, 'G291', 'the ISO dialect word is supported only alone in the '
+                                                        'first block')
+            iso = True
+            continue
+        # the X of a dwell is a time
+        lengths = 'XYZIJR'
+        if any(m.group(1) == 'G' and float(m.group(2)) == 4.0 for m in words):
+            lengths = 'YZIJR'
         gs: List[Tuple[float, 're.Match']] = []
         for m in words:
             letter, value = m.group(1), float(m.group(2))
             if letter not in ALLOWED_LETTERS and letter != 'Q':
                 raise CorrectionRefused(number, _word_text(m), 'word outside the supported set')
+            if iso and letter in lengths and '.' not in m.group(2) and value != 0.0:
+                raise CorrectionRefused(number, _word_text(m), 'a length without a decimal point: the ISO dialect '
+                                                               'may read it in increments')
             if letter == 'G':
                 value = round(value, 2)
+                if heidenhain and value in (2.0, 3.0):
+                    raise CorrectionRefused(number, _label(value), 'arcs of a HEIDENHAIN program are not rewritten')
+                if heidenhain and value in (20.0, 21.0):
+                    raise CorrectionRefused(number, _label(value), 'not a unit word of HEIDENHAIN')
                 # Explicit declarations of the already checked frame change no coordinates.
                 # Other frame/TLO changes still need a rewrite that this corrector cannot do.
                 same_frame = (54 <= value <= 59 and value.is_integer() and

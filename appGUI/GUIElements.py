@@ -1128,7 +1128,7 @@ class FCColorEntry(QtWidgets.QFrame):
 
 class FCSlider(QtWidgets.QSlider):
 
-    def __int__(self, *args, **kwargs):
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 

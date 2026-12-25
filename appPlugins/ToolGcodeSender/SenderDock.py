@@ -487,10 +487,12 @@ class GrblConsole(QtWidgets.QWidget):
         program_header = QtWidgets.QHBoxLayout()
         self.program_status = QtWidgets.QLabel()
         self.program_status.setToolTip(_(
-            "GRBL acknowledged this line. Buffered moves may still be executing."))
+            "Finished line: the motion of the program up to this line has certainly ended (an estimate, the tool can "
+            "be some lines farther).\n"
+            "Acknowledged line: the controller has this line, its move can still wait in the buffer."))
         self.follow_cb = QtWidgets.QCheckBox(_("Follow"))
         self.follow_cb.setChecked(True)
-        self.follow_cb.setToolTip(_("Scroll the program to the line that the controller acknowledged last."))
+        self.follow_cb.setToolTip(_("Scroll the program to the last finished line."))
         program_header.addWidget(self.program_status, 1)
         program_header.addWidget(self.follow_cb)
         program_lay.addLayout(program_header)
@@ -947,7 +949,7 @@ class GrblConsole(QtWidgets.QWidget):
         else:
             wanted = [self._program_line] + list(self._program_errors) + sorted(self._selected_lines)
             if any(start <= index < end for index in wanted):
-                self.update_progress(self._acknowledged, self._program_errors)
+                self.update_progress(self._acknowledged, self._program_errors, self._controller_line)
         if generation != self._program_generation:
             return
         if end < self._program_count:
@@ -955,18 +957,26 @@ class GrblConsole(QtWidgets.QWidget):
         elif self._edit_pending:
             self._enter_edit_mode()
 
-    def update_progress(self, done, errors=()):
+    def update_progress(self, done, errors=(), acknowledged=None):
+        """
+        :param done: the lines up to the marked line.
+        :param acknowledged: the lines that the controller took, when `done` counts the finished ones; else None.
+        """
+        self._controller_line = acknowledged
         self._acknowledged = max(0, min(done, self._program_count))
         self._program_errors = sorted(set(i for i in errors if 0 <= i < self._program_count))
-        text = '%s: %d / %d' % (_("Acknowledged line"), self._acknowledged, self._program_count)
+        text = '%s: %d / %d' % (_("Acknowledged line") if acknowledged is None else _("Finished line"),
+                                self._acknowledged, self._program_count)
+        if acknowledged is not None:
+            text += ' | %s: %d' % (_("Acknowledged line"), acknowledged)
         if self._program_errors:
             text += ' | %s: %s' % (_("Errors on the lines"),
                                    ', '.join(str(i + 1) for i in self._program_errors[:20]))
         self.program_status.setText(text)
 
         selections = []
-        acknowledged = self._acknowledged - 1
-        indexes = [acknowledged] if acknowledged >= 0 and acknowledged not in self._program_errors else []
+        marked = self._acknowledged - 1
+        indexes = [marked] if marked >= 0 and marked not in self._program_errors else []
         for index in indexes + self._program_errors:
             if index >= self._program_loaded:
                 continue
@@ -982,7 +992,7 @@ class GrblConsole(QtWidgets.QWidget):
             selections.append(extra_selection(cursor, fmt))
         self._progress_selections = selections
         self._highlight_program_selection()
-        self._program_line = self._program_errors[-1] if self._program_errors else acknowledged
+        self._program_line = self._program_errors[-1] if self._program_errors else marked
         if self.tool.__dict__.get('_program_paused') is not True:
             self._follow_program(self.follow_cb.isChecked())
 

@@ -142,6 +142,54 @@ class TestGrblSenderConstruct(unittest.TestCase):
         self.assertEqual(tool.ui.spindle_rpm_entry.get_value(), 12000)
         self.assertEqual(tool.ui.edge_probe_distance_entry.get_value(), 7.5)
 
+    def test_the_mouse_wheel_changes_no_value_without_the_focus(self):
+        """A scroll over the panel must not change a feed, a speed, steps/mm, a jog step or the tab."""
+        from appGUI.preferences.tools.ToolsGrblSenderPrefGroupUI import ToolsGrblSenderPrefGroupUI
+        from appPlugins.Common.ecut.ecut_config import EcutBoardConfig
+        from appPlugins.ToolGcodeSender.SenderMotion import EcutMotionDialog
+        from appPlugins.ToolGcodeSender.SenderSimulation import SimulationDialog
+
+        app = make_app()
+        tool = ToolGCodeSender(app)
+        tool.build_ui()
+        with patch('appPlugins.Common.levelling_core.ShapeCollection'):
+            tool._populate_tool_ui()
+        axis = dict(steps_per_mm=400, max_velocity_mm_s=5, acceleration_mm_s2=40, deceleration_mm_s2=None,
+                    soft_limits_enabled=False, soft_limit_negative_mm=-100, soft_limit_positive_mm=100,
+                    backlash_mm=0.0, backlash_compensation_enabled=False)
+        motion = EcutMotionDialog({'revision': 'r1', 'interpolation_factor': 64, 'axes': [dict(axis)] * 4,
+                                   'hardware': EcutBoardConfig().to_dict()})
+        roots = [motion, SimulationDialog(tool), ToolsGrblSenderPrefGroupUI(app)]
+        # some pages of the panel (camera, registration) are not children of the tool until they are shown
+        roots += [w for w in vars(tool.ui).values() if isinstance(w, QtWidgets.QWidget)]
+
+        def state(widget):
+            if isinstance(widget, (QtWidgets.QComboBox, QtWidgets.QTabBar)):
+                return widget.currentIndex()
+            return widget.value()
+
+        kinds = (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QAbstractSlider, QtWidgets.QTabBar)
+        widgets = [w for root in roots for kind in kinds for w in root.findChildren(kind)
+                   if not isinstance(w, QtWidgets.QScrollBar)
+                   and not (isinstance(w, QtWidgets.QTabBar) and w.isHidden())]    # no pointer over a hidden bar
+        widgets += [w for w in vars(tool.ui).values() if isinstance(w, kinds)]
+        self.assertTrue(widgets)
+        changed = []
+        for widget in dict.fromkeys(widgets):
+            for delta in (120, -120):
+                event = QtGui.QWheelEvent(
+                    QtCore.QPointF(2, 2), QtCore.QPointF(2, 2), QtCore.QPoint(), QtCore.QPoint(0, delta),
+                    QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier,
+                    QtCore.Qt.ScrollPhase.NoScrollPhase, False)
+                before = state(widget)
+                # not sendEvent() or event(): a parent would accept the ignored event, a disabled widget would skip it
+                widget.wheelEvent(event)
+                if event.isAccepted() or state(widget) != before:
+                    changed.append('%s %r in %s' % (type(widget).__name__, widget.toolTip()[:40],
+                                                    type(widget.parentWidget()).__name__))
+                    break
+        self.assertEqual(changed, [], '\n' + '\n'.join(changed))
+
     def test_camera_starts_only_at_the_first_gui_run(self):
         """Issue #82: Qt Multimedia kept a headless run on Windows from exiting when a camera was connected."""
         cameras = 'appPlugins.ToolGcodeSender.SenderCameraUI.QMediaDevices.videoInputs'

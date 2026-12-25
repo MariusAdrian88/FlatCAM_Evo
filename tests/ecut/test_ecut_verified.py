@@ -146,7 +146,7 @@ def test_failed_stop_latches_error_and_prevents_more_motion():
     api = EcutAPI()
     api._usb = Board()
     api.push_config()
-    def timeout():
+    def timeout(interlock=False):
         raise EcutError('timeout')
     api._wait_idle = timeout
     with pytest.raises(EcutError, match='timeout'):

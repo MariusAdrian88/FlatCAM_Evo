@@ -39,6 +39,8 @@ KNOWN_LETTERS = 'GMXYZIJKRFSTPLN'
 EXPR_AXIS_RE = re.compile(r'([XYZ])\s*[#\[]')
 CANNED = frozenset((73.0, 74.0, 76.0) + tuple(float(x) for x in range(81, 90)))
 PROBES = frozenset((38.2, 38.3, 38.4, 38.5))
+# the first block of a HEIDENHAIN DIN/ISO program: '%<name> G71 *' (G70 = inch)
+HEIDENHAIN_ENVELOPE_RE = re.compile(r'^\s*%[^*]*?\bG7([01])\s*\*\s*$', re.IGNORECASE)
 # the motion mode of the record of a program that sets spindle speeds but has no move
 SPINDLE_ONLY = 'spindle only'
 SUPPORTED = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 10.0, 17.0, 18.0, 19.0, 20.0, 21.0, 28.0, 30.0, 43.1, 49.0, 53.0,
@@ -47,6 +49,27 @@ SUPPORTED = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 10.0, 17.0, 18.0, 19.0, 20.0, 21
 
 def _label(value: float) -> str:
     return 'G%d' % value if value == int(value) else 'G%g' % value
+
+
+def heidenhain_units(text: str) -> Optional[str]:
+    """The units of a HEIDENHAIN DIN/ISO program ('mm', 'inch'); None: the text is not one."""
+    match = HEIDENHAIN_ENVELOPE_RE.match(text.lstrip().split('\n', 1)[0].rstrip('\r'))
+    return None if match is None else ('inch' if match.group(1) == '0' else 'mm')
+
+
+def heidenhain_code(body: str) -> Optional[str]:
+    """
+    The words of a HEIDENHAIN block 'N<n> <words> *': the block number, the end mark and the comments are blanked,
+    so each word keeps its column. None: the line holds words but is not such a block.
+    """
+    code = COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), body)
+    # a ';' comment swallows the end mark of its own block
+    if re.fullmatch(r'\s*(N\d+)?\s*\*?\s*', code, re.IGNORECASE):
+        return ' ' * len(body)
+    match = re.fullmatch(r'(\s*N\d+(?![\d.]))(.*)\*(\s*)', code, re.IGNORECASE)
+    if match is None:
+        return None
+    return ' ' * len(match.group(1)) + match.group(2) + ' ' + match.group(3)
 
 
 class _State:
@@ -72,6 +95,10 @@ class _State:
         self.dia: Optional[float] = None
         self.pending: List[str] = []
         self.sticky: Dict[str, str] = {}
+        self.heidenhain = False
+        # the Sinumerik ISO dialect (G291); `started`: a block with code was read
+        self.iso = False
+        self.started = False
         self.recompute_w()
 
     # ---- units and offsets
@@ -133,12 +160,26 @@ class _Interpreter:
 
     # ------------------------------------------------------------ lexer
     def run(self, text: str) -> List[MotionRecord]:
+        units = heidenhain_units(text)
+        if units is not None:
+            # the unit word of the envelope is the unit of the program, not the unit of the application
+            self.s.heidenhain = True
+            self.s.units = units
         for number, raw in enumerate(text.splitlines(), start=1):
             if raw.lstrip()[:1] == '%':
                 continue
             for m in COMMENT_TEXT_RE.finditer(raw):
                 self._comment((m.group(1) if m.group(1) is not None else m.group(2)).upper())
             code = COMMENT_RE.sub(' ', raw).upper()
+            if self.s.heidenhain:
+                block = heidenhain_code(raw)
+                if block is None:
+                    self.s.pending.append('not a HEIDENHAIN DIN/ISO block (N.. .. *)')
+                elif block.lstrip()[:1] == '%':
+                    # the numbered end block of the program
+                    continue
+                else:
+                    code = COMMENT_RE.sub(' ', block).upper()
             words = [(letter, float(value)) for letter, value in WORD_RE.findall(code)]
             leftover = WORD_RE.sub(' ', code).strip()
             if not words and not leftover:
@@ -171,7 +212,12 @@ class _Interpreter:
     def _block(self, number, raw, words, leftover, code):
         s = self.s
         g, mcodes, vals, ax = [], [], {}, {}
+        first_block, s.started = not s.started, True
+        # G64 P Q set the path tolerance, they move nothing
+        path_mode = any(letter == 'G' and round(v, 2) == 64.0 for letter, v in words)
         for letter, v in words:
+            if path_mode and letter in 'PQ':
+                continue
             if letter == 'G':
                 g.append(round(v, 2))
             elif letter == 'M':
@@ -198,6 +244,18 @@ class _Interpreter:
             for letter in ('X', 'F') if {3, 4} & set(mcodes) else ('X', 'F', 'S'):
                 vals.pop(letter, None)
 
+        if 291.0 in g:
+            if first_block and len(words) == 1 and not leftover:
+                s.iso = True
+                return
+            s.sticky['G291'] = 'G291 is verified only alone in the first block'
+        elif s.iso and any('.' not in value and float(value) != 0.0
+                           for letter, value in WORD_RE.findall(code)
+                           # the X of a dwell is a time
+                           if letter in ('YZIJKR' if 4.0 in g else 'XYZIJKR')):
+            # the control may read such a value as a count of its smallest increment
+            s.sticky['ISO'] = 'a length without a decimal point is not verified in the ISO dialect'
+
         if 'S' in vals:
             s.s_val = vals['S']
         if 'T' in vals:
@@ -221,7 +279,11 @@ class _Interpreter:
         motion = None
         g53 = False
         for x in g:
-            if x == 20.0:
+            if x == 291.0:
+                continue
+            if s.heidenhain and x in (20.0, 21.0):
+                s.sticky['G20'] = '%s is not a unit word of HEIDENHAIN' % _label(x)
+            elif x == 20.0:
                 s.units = 'inch'
             elif x == 21.0:
                 s.units = 'mm'
@@ -235,8 +297,13 @@ class _Interpreter:
                 s.sticky.pop('G93', None)
             elif x == 93.0:
                 s.sticky['G93'] = 'G93 inverse time feed is not verified'
-            elif x == 4.0:
+            elif x in (4.0, 61.0, 64.0):
+                # a dwell or a path mode: no coordinate changes
                 pass
+            elif x == 40.0:
+                s.sticky.pop('G41', None)
+            elif x in (41.0, 42.0):
+                s.sticky['G41'] = '%s cutter compensation is not verified' % _label(x)
             elif x in WCS_IDS:
                 s.sync()
                 s.active = WCS_IDS[x]
@@ -252,8 +319,8 @@ class _Interpreter:
                 s.mode = 'unsupported ' + _label(x)
                 s.pending.append('%s canned cycle is not verified' % _label(x))
             elif x == 80.0:
+                # cancels a canned cycle: an axis word needs a new motion word
                 s.mode = None
-                s.pending.append('G80 is not verified')
             elif x == 43.0:
                 s.sync()
                 s.tlo = None
@@ -265,6 +332,9 @@ class _Interpreter:
         # the F word is in the units of its block: a G20/G21 of the same block applies first
         if 'F' in vals:
             s.feed = vals['F'] * s.f if s.f else None
+            if s.feed is not None and s.heidenhain and s.units == 'inch':
+                # G70 programs the feed in 1/10 inch/min
+                s.feed /= 10.0
 
         has_arc_words = any(k in vals for k in 'IJKR')
         if consumer is not None:
@@ -413,6 +483,10 @@ class _Interpreter:
     def _arc(self, mode, vals, start_m, end_m, reasons):
         s = self.s
         f = s.f
+        if s.heidenhain:
+            # I J are not read as in the other dialects (they set the circle center of the TNC)
+            reasons.append('arcs of a HEIDENHAIN program are not verified')
+            return None
         if s.plane != 'G17':
             reasons.append('arc in plane %s is not verified' % (s.plane or 'unknown'))
             return None
@@ -496,7 +570,8 @@ class _Interpreter:
             reasons.append(_unknown_text(start_m, 'start', s))
         if end_m is not None and em is None:
             reasons.append(_unknown_text(end_m, 'end', s))
-        if arc is not None and not reasons:
+        # the geometry of an arc stays with an unrelated reason (M8), so the check still follows its path
+        if arc is not None:
             center, direction, extent = arc
         else:
             center = direction = extent = None

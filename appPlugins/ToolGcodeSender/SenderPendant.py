@@ -61,40 +61,60 @@ class _LimitedServer(ThreadingHTTPServer):
         if ':' in address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(address, handler)
-        self._slots = threading.BoundedSemaphore(limit)
-        self._open = {}                 # client address -> open connections
+        self._limit = limit
+        self._open = {}                 # request -> [client address, gave the token, thread], oldest first
         self._open_lock = threading.Lock()
 
-    def _release(self, client_address):
+    def _release(self, request):
         with self._open_lock:
-            count = self._open.get(client_address[0], 1) - 1
-            if count > 0:
-                self._open[client_address[0]] = count
-            else:
-                self._open.pop(client_address[0], None)
-        self._slots.release()
+            self._open.pop(request, None)
+
+    def trust_current(self):
+        """The connection of this thread gave the right token: it is never dropped for a newer one."""
+        with self._open_lock:
+            for entry in self._open.values():
+                if entry[2] == threading.get_ident():
+                    entry[1] = True
 
     def process_request(self, request, client_address):
+        oldest = None
         with self._open_lock:
-            over = self._open.get(client_address[0], 0) >= MAX_PER_ADDRESS
+            over = sum(entry[0] == client_address[0] for entry in self._open.values()) >= MAX_PER_ADDRESS
+            if not over and len(self._open) >= self._limit:
+                # Slow clients without the token must not keep a Stop request out.
+                oldest = next((held for held, entry in self._open.items() if not entry[1]), None)
+                if oldest is None:
+                    over = True
+                else:
+                    del self._open[oldest]
             if not over:
-                over = not self._slots.acquire(blocking=False)
-            if not over:
-                self._open[client_address[0]] = self._open.get(client_address[0], 0) + 1
+                self._open[request] = [client_address[0], False, None]
+        if oldest is not None:
+            try:
+                oldest.shutdown(socket.SHUT_RDWR)     # its thread closes it
+            except OSError:
+                pass                                  # it ended already
         if over:
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._release(client_address)
+            self._release(request)
             raise
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):     # a dropped or lost client is no error of the server
+            super().handle_error(request, client_address)
+
     def process_request_thread(self, request, client_address):
+        with self._open_lock:
+            if request in self._open:
+                self._open[request][2] = threading.get_ident()
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._release(client_address)
+            self._release(request)
 
 
 class PendantServer:
@@ -139,6 +159,10 @@ class PendantServer:
         if self._thread:
             self._thread.join(2)
             self._thread = None
+
+    def trust_current(self):
+        if self._httpd is not None:
+            self._httpd.trust_current()
 
     def locked_out(self, client):
         """True while a client address is locked after too many wrong tokens."""
@@ -269,6 +293,7 @@ class PendantServer:
                 given = self.headers.get('X-Token') or (query.get('t') or [''])[0]
                 token = server.token
                 if bool(token) and hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8')):
+                    server.trust_current()
                     return True     # the right token is never delayed or locked out: Stop/hold must stay immediate
                 if not server.locked_out(client):
                     server.note_failure(client)

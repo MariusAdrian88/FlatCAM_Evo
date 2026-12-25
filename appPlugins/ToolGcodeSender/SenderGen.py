@@ -6,6 +6,7 @@
 # ##########################################################
 """Job preparation of the GRBL Sender: the lines that are streamed."""
 
+import bisect
 import dataclasses
 import math
 import re
@@ -188,6 +189,85 @@ class JobStart:
                    plane=whole(number(modal.get('plane'), 'G')),
                    wcs=wcs, feed=feed, spindle=spindle, speed=speed, coolant=tuple(sorted(coolant)),
                    arc_abs=modal.get('arc_mode') == 'G90.1')
+
+
+class FinishedLines:
+    """
+    The lines of a GRBL or grblHAL job whose motion has certainly ended. An `ok` means only that the line is in the
+    planner. The number of moves that did not end yet is at most the planner blocks in use (Bf: of the status; the
+    whole planner without Bf:) and the segment buffer of the stepper: a block leaves the planner before its last
+    segments run. The count goes back over so many moves from the last acknowledged line.
+
+    Only a line that surely fills a block counts as a move, so the answer can be too early, never too late.
+    """
+    # words that change the frame, or that move by a path which the words do not give: the position is not known then
+    _FRAME_CODES = frozenset((10, 20, 21, 28, 28.1, 30, 30.1, 43.1, 49, 53, 54, 55, 56, 57, 58, 59, 59.1, 59.2, 59.3,
+                              90, 91, 92, 92.1))
+
+    def __init__(self, lines, planner, segments, settings=None, start=None):
+        """
+        :param planner:  the planner blocks of the controller.
+        :param segments: the size of its step segment buffer.
+        :param settings: the `$` settings, for the steps/mm of $100 to $102.
+        :param start:    the JobStart before the first line, or None.
+        """
+        self.lines, self.planner, self.segments = lines, planner, segments
+        settings = settings or {}
+        # a move of 1 step is a block; without the settings: 40 steps/mm
+        self._step = {axis: 1.01 / float(settings.get(100 + i) or 40) for i, axis in enumerate('XYZ')}
+        self._relative = start is not None and start.dist == 91
+        self._factor = 25.4 if start is not None and start.units == 'IN' else 1.0
+        self._motion = 0
+        self._pos, self._ref = {}, {}
+        self._moves = [0]       # [i]: the moves that the first i lines surely make; made as the lines are acknowledged
+
+    def count(self, acknowledged, free=None, idle=False):
+        """
+        :param acknowledged: the lines with an `ok`.
+        :param free: the free planner blocks of a status report, or None.
+        :param idle: the controller reported Idle.
+        :return: the number of lines that have certainly ended.
+        """
+        while len(self._moves) <= acknowledged:
+            self._moves.append(self._moves[-1] + self._is_move(self.lines[len(self._moves) - 1]))
+        waiting = self.planner
+        if free is not None:
+            self.planner = max(self.planner, free)
+            waiting = self.planner - free
+            if idle and not waiting:
+                return acknowledged
+        moves = self._moves
+        return max(0, bisect.bisect_left(moves, moves[acknowledged] - waiting - self.segments, 0, acknowledged) - 1)
+
+    def _is_move(self, line):
+        """1 if the tool is 1 step or more away from the place of the last counted line, else 0."""
+        words = _words(line.upper())
+        codes = [value for letter, value in words if letter == 'G']
+        for code in codes:
+            if code in (0, 1, 2, 3, 80) or 38 < code < 39 or code in (73, 76) or 81 <= code <= 89:
+                self._motion = code
+            elif code in (90, 91):
+                self._relative = code == 91
+            elif code in (20, 21):
+                self._factor = 25.4 if code == 20 else 1.0
+        if (self._motion not in (0, 1, 2, 3) or any(code in self._FRAME_CODES for code in codes) or
+                any(letter == 'M' and value == 6 for letter, value in words)):
+            self._pos, self._ref = {}, {}
+            return 0
+        for axis, value in words:
+            if axis not in self._step:
+                continue
+            value *= self._factor
+            if self._relative:
+                self._ref.setdefault(axis, self._pos.setdefault(axis, 0.0))
+                self._pos[axis] += value
+            else:
+                self._pos[axis] = value
+                self._ref.setdefault(axis, value)
+        if any(abs(value - self._ref[axis]) >= self._step[axis] for axis, value in self._pos.items()):
+            self._ref = dict(self._pos)
+            return 1
+        return 0
 
 
 def _split_comments(line):

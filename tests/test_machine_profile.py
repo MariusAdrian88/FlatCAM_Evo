@@ -1555,6 +1555,41 @@ def test_a_rename_keeps_the_profile_and_the_selection_and_never_overwrites_anoth
     tab.deleteLater()
 
 
+_DIALECT_JOBS = {
+    'sinumerik': 'G291\nG21\nG17\nG90\nG94\nG40\nG49\nG80\nM05\nG00 Z2.0000\nG00 X10.0000 Y10.0000\n'
+                 'G01 X20.0000 F100.00\nG04 X3\nM30\n',
+    'heidenhain': '%FLATCAM G71 *\nN10 ; setup *\nN20 G17 *\nN30 G90 *\nN40 G40 *\nN50 G00 Z2.0000 *\n'
+                  'N60 G00 X10.0000 Y10.0000 *\nN70 G01 X20.0000 F100.00 *\nN80 M02 *\n'
+                  'N99999999 %FLATCAM G71 *\n',
+}
+
+
+@pytest.mark.parametrize('dialect', ['sinumerik', 'heidenhain'])
+def test_sinumerik_and_heidenhain_jobs_are_corrected_and_checked(dialect):
+    from appCommon.machine_profile.output import corrected_header
+    text = _DIALECT_JOBS[dialect]
+    profile = _bed_profile(calibration={'enabled': True, 'matrix': _SHEAR}, rule_modes={'unverified': 'reject'})
+    setup = _known_setup(wcs_offsets={'G54': (0.0, 0.0, -20.0)})
+    out, result = prepare_output(text, Purpose.FILE, setup, profile)
+    assert result.status is CheckStatus.CHECKED, [v.message for v in result.violations]
+    # the first block of the program stays first, and every Heidenhain block keeps its number and end mark
+    assert out.splitlines()[0] == text.splitlines()[0] and corrected_header(out) is not None
+    assert 'X10.1000 Y10.0000' in out
+    if dialect == 'heidenhain':
+        assert all(line.startswith(('%', 'N')) and line.endswith('*') for line in out.splitlines())
+    # forms that the control reads in another way than the check are never "checked"
+    bad = {'sinumerik': text.replace('X20.0000', 'X20'),
+           'heidenhain': text.replace('N80 M02 *', 'N80 G02 X20.0000 Y20.0000 I0.0000 J5.0000 *')}[dialect]
+    assert check_motion(interpret(bad, setup), profile).status is not CheckStatus.CHECKED
+
+
+def test_an_unverified_arc_is_still_checked_along_its_path():
+    # M8 makes the arc unverified; it bulges off the bed although both of its ends are on the bed
+    text = 'G00 X10.0 Y5.0\nM8\nG02 X30.0 Y5.0 I10.0 J0.0 F100\nG00 X10.0 Y5.0\nM8\nG03 X30.0 Y5.0 I10.0 J0.0\n'
+    result = check_motion(interpret(text, _known_setup()), _bed_profile())
+    assert [v.line for v in result.violations if v.kind is ViolationKind.OUT_OF_BED] == [6]
+
+
 @pytest.mark.parametrize('content', [None, '{"name": "Cal", "bed_x": NaN}', '{"name": "Other"}'])
 def test_a_selected_profile_that_cannot_be_loaded_refuses_the_file(tmp_path, content):
     from appCommon.machine_profile.writer import gate_file_text

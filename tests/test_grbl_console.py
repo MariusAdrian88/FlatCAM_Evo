@@ -2260,8 +2260,11 @@ class TestDockedJogPage(unittest.TestCase):
                     self.tool.ui.spindle_button.click()
                     self.assertFalse(self.tool._spindle_on)
                     self.tool.ui.spindle_rpm_entry.set_value(6000)
-                    lines = ['M3 S6000', 'G1 X0 F60'] + ['G1 X%.3f' % (.03 * i) for i in range(1, 121)]
-                    lines += ['S12000'] + ['G1 X%.3f' % (3.9 + .03 * i) for i in range(120)] + ['M5']
+                    # a grblHAL accepts 100 blocks and 1024 bytes ahead: an edit acts about 210 lines later
+                    count, step = (1100, .01) if backend == 'virtual_grblhal' else (120, .03)
+                    lines = ['M3 S6000', 'G1 X0 F60'] + ['G1 X%.3f' % (step * i) for i in range(1, count + 1)]
+                    lines += ['S12000'] + ['G1 X%.3f' % (step * (count + 10 + i)) for i in range(min(count, 300))]
+                    lines += ['M5']
                     op = self.tool._grbl_reserve('stream', motion=True)
                     self.assertIsNotNone(op)
                     result = []
@@ -2277,11 +2280,6 @@ class TestDockedJogPage(unittest.TestCase):
                     worker.start()
                     self.wait_native(lambda: self.tool.__dict__.get('_spindle_on') is True)
                     self.assertTrue(self.tool.ui.spindle_button.isEnabled())
-                    if backend != 'virtual_ecut':
-                        self.tool.ui.spindle_button.click()
-                        self.wait_native(lambda: not self.tool._spindle_on)
-                        self.tool.ui.spindle_button.click()
-                        self.wait_native(lambda: self.tool._spindle_on)
                     field = self.tool.ui.spindle_rpm_entry
                     count = len(commands.call_args_list)
                     field.setFocus()
@@ -2305,30 +2303,41 @@ class TestDockedJogPage(unittest.TestCase):
                     QtTest.QTest.keyClick(field.lineEdit(), QtCore.Qt.Key.Key_Return)
                     self.assertEqual(len(commands.call_args_list), count + 1)
                     self.assertEqual(commands.call_args_list[-1].args[0], 'S9000')
+                    # a manual stop is refused while the job moves, the spindle stays on
+                    replies = self.enterContext(patch.object(port, '_emit', wraps=port._emit))
+                    self.tool.app.inform.emit.reset_mock()
+                    self.tool.ui.spindle_button.click()
                     if backend == 'virtual_ecut':
-                        # E-Cut: a manual stop is refused while the job moves, the spindle stays on
-                        replies = self.enterContext(patch.object(port, '_emit', wraps=port._emit))
-                        self.tool.ui.spindle_button.click()
                         self.wait_native(lambda: any('refused' in str(call.args) for call in replies.call_args_list))
-                        QtTest.QTest.qWait(200)     # status reports after the refusal
-                        self.assertTrue(self.tool._spindle_on)
-                        self.assertTrue(self.tool.ui.spindle_button.isChecked())
-                        # in hold the button stops the spindle and starts it again
-                        self.tool._on_hold_button()
-                        self.wait_native(lambda: self.tool._machine_situation() == 'stream_hold'
-                                         and not self.tool._hold_decelerating())
-                        for running in (False, True, False):
-                            def switched():
-                                if self.tool._spindle_on is running:
-                                    return True
-                                if self.tool.ui.spindle_button.isChecked() is not running:
-                                    self.assertTrue(self.tool.ui.spindle_button.isEnabled())
-                                    self.tool.ui.spindle_button.click()     # refused while it still brakes
-                                    QtTest.QTest.qWait(100)
-                                return False
+                    else:
+                        self.assertIn('Press Hold first', str(self.tool.app.inform.emit.call_args_list))
+                    QtTest.QTest.qWait(200)     # status reports after the refusal
+                    self.assertTrue(self.tool._spindle_on)
+                    self.assertTrue(self.tool.ui.spindle_button.isChecked())
+                    # in hold the button stops the spindle and starts it again
+                    self.tool._on_hold_button()
+                    self.wait_native(lambda: self.tool._machine_situation() == 'stream_hold'
+                                     and not self.tool._hold_decelerating())
+                    for running in (False, True, False):
+                        def switched():
+                            if self.tool._spindle_on is running:
+                                return True
+                            if self.tool.ui.spindle_button.isChecked() is not running:
+                                self.assertTrue(self.tool.ui.spindle_button.isEnabled())
+                                self.tool.ui.spindle_button.click()     # refused while it still brakes
+                                QtTest.QTest.qWait(100)
+                            return False
 
-                            self.wait_native(switched)
-                        self.tool._on_resume_button()
+                        self.wait_native(switched)
+                        if backend != 'virtual_ecut':
+                            # the controller really switched it, in the hold
+                            QtTest.QTest.qWait(100)
+                            self.assertIs(port._spindle_stopped, not running)
+                            self.assertIs(self.tool._spindle_on, running)
+                    self.tool._on_resume_button()
+                    if backend != 'virtual_ecut':
+                        self.wait_native(lambda: self.tool._spindle_on)
+                        self.assertFalse(port._spindle_stopped)
                     self.wait_native(lambda: not worker.is_alive())
                     worker.join()
                     _qapp.processEvents()

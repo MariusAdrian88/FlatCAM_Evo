@@ -182,14 +182,16 @@ def test_disconnected_queued_read_cannot_reopen_panel(sender):
     assert tool._ecut_motion_dialog is None
 
 
-def test_actual_backend_snapshot_roundtrips_through_all_eight_tabs(sender, tmp_path):
+def test_actual_backend_snapshot_roundtrips_through_all_tabs(sender, tmp_path):
     from test_ecut_machine_settings import motion_engine
     tool, port = sender
     engine, api = motion_engine(tmp_path)
     before = engine.get_motion_settings()
     port.get_motion_settings.return_value = before
     dialog = open_panel(tool)
-    assert dialog.tabs.count() == 9
+    assert [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())] == [
+        'Motion', 'Motor setup', 'Calibration', 'Input signals', 'Output signals', 'Motor pins', 'Spindle / VFD',
+        'Homing', 'Probe', 'Safety', 'MPG', 'Not verified', 'Live I/O']
     assert dialog.hardware_tabs is not None
     payload = dialog.values()
     dialog.hardware_tabs.unverified_fields['mpg'].setChecked(True)
@@ -201,8 +203,21 @@ def test_actual_backend_snapshot_roundtrips_through_all_eight_tabs(sender, tmp_p
     dialog.load_settings(saved)
     dialog.hardware_tabs.output_fields['ENABLE1']['enabled'].setChecked(True)
     dialog.hardware_tabs.output_fields['ENABLE1']['pin'].setCurrentIndex(6)
+    dialog.hardware_tabs.homing_fields[1]['max_travel_mm'].setValue(123.5)
+    dialog.hardware_tabs.section_fields['probe']['retract_mm'].setValue(3.25)
+    dialog.hardware_tabs.section_fields['safety']['max_feedrate_override_pct'].setValue(140)
     enabled = engine.save_motion_settings(dialog.values())
     assert enabled['hardware']['outputs']['ENABLE1'] == dict(enabled=True, pin=6, inverted=False)
+    assert enabled['hardware']['homing'][1]['max_travel_mm'] == 123.5
+    assert enabled['hardware']['probe']['retract_mm'] == 3.25
+    assert enabled['hardware']['safety']['max_feedrate_override_pct'] == 140
+    enabled['hardware']['mpg']['x1_pin'] = 9  # read only page: the board value is shown and kept
+    dialog.load_settings(enabled)
+    assert dialog.hardware_tabs.homing_fields[1]['max_travel_mm'].value() == 123.5
+    assert dialog.hardware_tabs.section_fields['probe']['retract_mm'].value() == 3.25
+    assert dialog.hardware_tabs.section_fields['safety']['max_feedrate_override_pct'].value() == 140
+    assert dialog.hardware_tabs.readonly_fields[('mpg', 'x1_pin')].text() == '9'
+    assert dialog.values()['hardware'] == enabled['hardware']
     dialog.update_io(dict(connected=True, fresh=False, age_s=None,
                           inputs=0, outputs=0, busy=True))
     assert not dialog.hardware_tabs.output_buttons[0].isEnabled()

@@ -182,7 +182,12 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             add(ViolationKind.UNVERIFIED, r.line, r.unverified_reason or 'machine position unknown')
             axes = r.end_m if end_known else r.end_m_axes
             ex, ey, ez = axes if axes is not None else (None, None, None)
-            if end_known:
+            # an unrelated word (M8, G93) leaves the path known: a line, or an arc with a computed center
+            path_known = start_known and end_known and (
+                r.motion_mode in ('G0', 'G1') or (r.motion_mode in ('G2', 'G3') and r.arc_center is not None))
+            if path_known and r.arc_center is not None:
+                check_extent(r, *swept_bounds(r), 'path')
+            elif end_known:
                 check_extent(r, ex, ex, ey, ey, ez, ez, 'end point')
             else:
                 if ((ex is not None and (ex < bx0 - EPS or ex > bx1 + EPS)) or
@@ -195,11 +200,9 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             if ex is not None and ey is not None:
                 # the tool edge must not enter the area (an unknown tool is at least 0 wide)
                 reach = (r.tool_diameter or 0.0) / 2.0 + EPS
-                # a straight move with a known start and end has a known path: an unrelated word (M8, G40) must not
-                # hide an area that the move crosses
-                straight = r.motion_mode in ('G0', 'G1') and start_known and end_known
-                shape = swept_path(r) if straight else Point(ex, ey)
-                work_z = (r.start_w[2], r.end_w[2]) if straight else (r.end_w[2],)
+                # a known path: an unrelated word (M8, G93) must not hide an area that the move crosses
+                shape = swept_path(r) if path_known else Point(ex, ey)
+                work_z = (r.start_w[2], r.end_w[2]) if path_known else (r.end_w[2],)
                 wz = None if None in work_z else min(work_z)
                 for name, polygon, strategy, over_z in areas:
                     # a known machine Z with an unknown work Z can not prove that the move is above the area

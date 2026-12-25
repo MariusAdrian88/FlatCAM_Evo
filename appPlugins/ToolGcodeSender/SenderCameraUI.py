@@ -28,7 +28,8 @@ except ImportError as multimedia_error:
     QCamera = QMediaCaptureSession = QMediaDevices = QGraphicsVideoItem = None
     MULTIMEDIA_ERROR = str(multimedia_error)
 
-from appGUI.GUIElements import FCLabel, FCButton, FCComboBox2, FCCheckBox, FCDoubleSpinner
+from appGUI.GUIElements import FCLabel, FCButton, FCComboBox, FCComboBox2, FCCheckBox, FCDoubleSpinner
+from appPlugins.ToolGcodeSender.SenderWidgets import NoWheelTabBar
 from appPlugins.ToolGcodeSender.CameraCalibration import (
     ORIENTATIONS, VERIFY_TOLERANCE_MM, VIEW_Z_TOLERANCE_MM)
 
@@ -68,6 +69,7 @@ class CurrentPageTabWidget(QtWidgets.QTabWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setTabBar(NoWheelTabBar())
         self.currentChanged.connect(lambda index: self.updateGeometry())
 
     def event(self, event):
@@ -288,7 +290,7 @@ class SenderCameraUI(QtWidgets.QWidget):
 
         camera_row = QtWidgets.QHBoxLayout()
         camera_row.addWidget(FCLabel('%s:' % _("Camera")))
-        self.camera_combo = QtWidgets.QComboBox()
+        self.camera_combo = FCComboBox(policy=False)
         self.camera_combo.setToolTip(_("The camera that shows the work area."))
         self.camera_combo.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)

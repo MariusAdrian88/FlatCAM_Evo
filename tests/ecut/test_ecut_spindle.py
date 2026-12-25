@@ -576,3 +576,48 @@ def test_a_manual_spindle_stop_waits_for_a_hold_and_resume_spins_up_before_the_m
         assert bits[0] & 1
     finally:
         port.close()
+
+
+def test_a_spindle_stop_in_the_held_spin_up_of_a_program_is_accepted_and_resume_spins_up_again():
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    board = api._usb
+    sent, started = [], []
+    send, command = board.send_motion, board.cmd
+
+    def send_motion(records):
+        sent.append(time.monotonic())
+        send(records)
+
+    def cmd(opcode, params=b''):
+        was_on = bits[0] & 1
+        result = command(opcode, params)
+        if bits[0] & 1 and not was_on:
+            started.append(time.monotonic())
+        return result
+
+    board.send_motion, board.cmd = send_motion, cmd
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.config.spindle.dwell_on_seconds = 0.5
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        lines = ['G21 G91', 'M3 S1000', 'G1 X1 F600']
+        port.prepare_program(lines)
+        for line in lines:
+            port.write((line + '\n').encode())
+        wait_for(lambda: bits[0] & 1, timeout=5)
+        port.write(b'!')                                # hold during the spin-up
+        wait_for(lambda: api.state == State.PAUSED)
+        port.request_spindle('M5')
+        wait_for(lambda: not bits[0] & 1, timeout=3)
+        assert not sent
+        port.write(b'~')
+        wait_for(lambda: sent, timeout=5)
+        assert bits[0] & 1 and sent[0] - started[-1] >= 0.5
+        wait_for(lambda: api.state == State.IDLE, timeout=8)
+    finally:
+        port.close()

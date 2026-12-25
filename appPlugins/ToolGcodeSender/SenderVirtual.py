@@ -26,6 +26,10 @@ through reference_axes(), but is not evidence of physical switch homing.
 GRBL $H ends at the pull-off from ideal switches at the ends of the travel. Its settings
 are RAM values; the acceleration brakes a hold or a jog cancel and stops a probe beyond its contact, moves have no
 ramps.
+GRBL ports have a planner queue of 15 blocks (grblHAL: 100): a motion line has its ok when it enters the queue, an arc
+when its last chord does. The modal state is the one of the parser, ahead of the tool. Lines that the firmware
+synchronizes (dwell, probe, M0, spindle, coolant and offset changes, ...) wait until the queue is empty. The queue
+has no lookahead: each block runs at its own speed.
 grblHAL tool changes support the Tool/0x83/0xA3/~ confirmation flow or explicit
 confirm_tool_change(tool); before 0xA3 lines wait unread; after it, $J, $TLR, G43.1 and
 G49 work in Tool, other motion gives error:40, and $TPW needs $341=1 or 2.
@@ -115,12 +119,38 @@ class _SoftLimit(ValueError):
     """The target of a move is outside the machine travel ($20)."""
 
 
+class _Block:
+    """An accepted motion line in the planner queue."""
+    __slots__ = ('line', 'state', 'size', 'acknowledged')
+
+    def __init__(self, line, state, size):
+        self.line = line
+        self.state = state          # the values of _RUN_STATE when the block runs
+        self.size = size            # planner blocks: the chords of an arc
+        self.acknowledged = False   # only the last block of a full queue waits for its ok
+
+
+# what belongs to the block that runs; all other modal values belong to the parser
+_RUN_STATE = ('active', '_legs', '_times', '_active_rapid', '_line_number', '_laser_power', '_laser_dynamic')
+_MOVE_STATE = _RUN_STATE + ('position', '_at_end', '_dwelling', 'probing', '_probe_state', '_probe_target',
+                            '_probe_stop')
+# what a refused block must not change
+_BLOCK_STATE = ('scale', 'absolute', 'motion', 'feed', 'wcs', 'offsets', 'g92',
+                'spindle', 'rpm', 'coolant', 'selected_tool', 'pending_tool_change',
+                'outputs', 'probing', 'probe_heights', 'paused', 'check_mode',
+                '_jogging', '_dwelling', '_active_rapid', '_tool_acknowledged', '_check_position',
+                'plane', 'inverse_time', 'tlo', '_tlo_mode', '_times', 'home_positions', '_probe_state', '_line_number',
+                '_homing', '_tool_return', '_tool_measured', 'canned', 'retract_mode', '_synced_outputs',
+                '_laser_power', '_laser_dynamic', '_loaded_tool', 'disabled')
+
+
 class VirtualGrblPort(VirtualGrbl):
     """Serial-shaped protocol layer over the existing timed virtual motion model."""
 
     def __init__(self, *, grblhal=False, clock=time.monotonic):
         super().__init__(clock=clock)
         self.grblhal = grblhal
+        self.planner_size = 100 if grblhal else 15      # DEFAULT_PLANNER_BUFFER_BLOCKS; BLOCK_BUFFER_SIZE 16 - 1
         self.home_positions = {28: (0.0, 0.0, 0.0), 30: (0.0, 0.0, 0.0)}
         self.virtual_backend_id = 'virtual_grblhal' if grblhal else 'virtual_grbl'
         self.timeout = .005
@@ -206,6 +236,9 @@ class VirtualGrblPort(VirtualGrbl):
         self._brake = None                  # Hold:1: [elapsed, total] seconds of the deceleration
         self._cancel_jog = False
         self._resume_on_hold = False
+        self._plan = deque()                # the _Block queue behind the active move; empty when nothing moves
+        self._head_waits = False            # commands[0] is out of RX and waits for the end of the queue
+        self._words = ([], [], False)       # G codes, M codes and "it has a move" of the last block
         self._legs = deque()                # the next moves of the same line: (active, dwelling, rapid, start call)
         self._at_end = None                 # called at the end of the line; True: it started a new move
         self._end_code = 0
@@ -266,44 +299,163 @@ class VirtualGrblPort(VirtualGrbl):
             self._service()
 
     def _service(self):
-        """The lines that the firmware answers while an acknowledged move still runs."""
-        while (self.commands and self.active is not None and self._active_acknowledged and not self.paused and
-               self._brake is None and not isinstance(self.commands[0], _StartupLine)):
-            text = self._stripped(self.commands[0])
-            if not (text.startswith('$') or (self._jogging and text)):
-                break
-            if self._jogging and text.startswith('$J='):
-                if len(self._legs) + 1 >= (100 if self.grblhal else 15):
-                    break  # the planner is full
-            self.commands.popleft()
+        """The main loop of the firmware behind a running move: it reads lines until the planner is full or a line
+        needs the end of the motion."""
+        while self.active is not None and not self.paused and self._brake is None and self._ok_given():
+            if not self.commands or isinstance(self.commands[0], _StartupLine):
+                return
+            line = self.commands.popleft()
+            text = self._stripped(line)
             try:
-                if not text.startswith('$'):
-                    raise _SystemError(9)
                 if text.startswith('$J='):
                     if not self._jogging:
                         raise _SystemError(8)  # gnea system.c: a jog needs Idle or Jog
-                    self._queue_jog(text)
-                else:
+                    self._queue_line(line)
+                elif text.startswith('$'):
                     self._system(text)
+                    self._acknowledge(0)
+                elif self._jogging:
+                    if text:
+                        raise _SystemError(9)
+                    self._acknowledge(0)
+                elif self._head_waits or self._legs or self._at_end is not None or not self._queue_line(line):
+                    self.commands.appendleft(line)
+                    self._head_waits = True
+                    return
             except (ValueError, OverflowError) as error:
                 self._acknowledge(getattr(error, 'status_code', 20))
-            else:
-                self._acknowledge(0)
 
-    def _queue_jog(self, text):
-        """gnea mc_line: a jog behind a running jog goes to the planner and has its ok at once."""
-        names = ('active', 'position', '_legs', 'scale', 'absolute', 'motion', 'feed', 'inverse_time', 'plane',
-                 'probing', '_times', '_line_number', '_dwelling', '_active_rapid', '_laser_power')
-        saved = {name: getattr(self, name) for name in names}
-        self.position = self._legs[-1][0][1] if self._legs else self.active[1]
+    def _ok_given(self):
+        """False while the last accepted line still waits for its ok: a full planner, or a line that is no plain move."""
+        if self._plan:
+            if not self._plan[-1].acknowledged:
+                if self._planned() > self.planner_size:
+                    return False
+                self._plan[-1].acknowledged = True
+                self._acknowledge(0)
+        elif not self._active_acknowledged:
+            if not self._plain_move() or self._planned() > self.planner_size:
+                return False
+            self._active_acknowledged = True
+            self._acknowledge(0)
+        return True
+
+    def _plain_move(self):
+        """The active move is the last thing that its line does."""
+        return (self.active[2] > 0 and not self._dwelling and not self.probing and not self._homing and
+                not self._legs and self._at_end is None)
+
+    def _chords(self, path):
+        """The planner blocks of a move; gnea and grblHAL mc_arc cut an arc into chords ($12), G28 and G30 have 2."""
+        if path is None:
+            return 1
+        if callable(path):
+            return 2
+        radius, sweep, tolerance = path[1], path[3], self.settings[12]
+        return max(1, int(abs(0.5 * sweep * radius) / math.sqrt(max(1e-9, tolerance * (2 * radius - tolerance)))))
+
+    def _planned(self):
+        """The planner blocks in use."""
+        if self.active is None or self._dwelling:
+            return 0
+        _, _, duration, elapsed, path = self.active
+        left = self._chords(path)
+        if duration > 0:
+            left = max(1, math.ceil(left * (1 - elapsed / duration)))
+        return left + sum(block.size for block in self._plan)
+
+    def _queue_line(self, line):
+        """Parse a line behind the running move, from the end of the queue. A move goes to the queue.
+
+        :return: False when the firmware runs the line only after the queue: nothing is changed.
+        """
+        before = self._snapshot()
+        running = {name: getattr(self, name) for name in _MOVE_STATE}
+        last = self._plan[-1].state if self._plan else running
+        self.position = last['_legs'][-1][0][1] if last['_legs'] else last['active'][1]
+        self.active = self._at_end = None
         self._legs = deque()
+        self._dwelling = self.probing = False
+        state, waits, limit = None, False, False
         try:
-            self._block(text)
-            saved['_legs'].append((self.active, False, False, None))
+            self._block(line)
+            waits = not self._jogging and self._synchronizes(before)
+            if not waits and self.active[2] > 0:
+                state = {name: getattr(self, name) for name in _RUN_STATE}
+        except _SoftLimit:
+            limit = True
+        except (ValueError, OverflowError) as error:
+            self._go_back(before)
+            raise self._explained(error) from error
         finally:
-            for name, value in saved.items():
+            for name, value in running.items():
                 setattr(self, name, value)
-            self._jogging = True
+        if waits or limit:
+            self._go_back(before)
+        if waits:
+            return False
+        if limit:
+            # gnea limits.c limits_soft_check: a feed hold, then ALARM:2; the line gets no answer
+            self._limit_stop = True
+            if not self._start_brake():
+                self._hold_complete()
+        elif state is None:
+            self._acknowledge(0)
+        else:
+            # an arc that leaves the travel has 2 legs: it ends in ALARM:2 and never has its ok
+            self._plan.append(_Block(line, state, math.inf if state['_legs'] else self._chords(state['active'][4])))
+        return True
+
+    def _synchronizes(self, before):
+        """The block calls protocol_buffer_synchronize() in the firmware: it acts after the queued motion.
+
+        gnea gcode.c, STEP 4, with the FORCE_BUFFER_SYNC defines of config.h. Words of grblHAL that are not certain
+        wait too.
+        """
+        codes, mcodes, moving = self._words
+        cutting = (1, 2, 3)
+        if (self._at_end is not None or self._dwelling or self.probing or
+                (self._legs and self.motion not in (2, 3))):    # M0 M2 M30 M6, G4, G38, drill cycles
+            return True
+        if any(c in (10, 28.1, 30.1, 92, 92.1) for c in codes) or self.tlo != before['tlo']:
+            return True
+        if self.spindle != before['spindle'] or self.coolant != before['coolant']:
+            return True
+        if self.rpm != before['rpm'] and before['spindle'] != 5 and not (self._laser() and moving):
+            return True
+        if self._laser() and before['spindle'] == 3 and not moving and (
+                (self.motion in cutting) != (before['motion'] in cutting)):
+            return True  # GC_PARSER_LASER_FORCE_SYNC
+        if not self.grblhal:
+            return self.wcs != before['wcs']
+        if any(c in _WCS for c in codes) and int(self.settings[10]) & 256:
+            return True  # system.c: sync_on_wco_change
+        return (any(c in (43.1, 49) for c in codes) or any(c not in (0, 1, 2, 3, 4, 5, 30) for c in mcodes) or
+                (moving and bool(before['_synced_outputs'])))
+
+    def _next_block(self):
+        block = self._plan.popleft()
+        for name, value in block.state.items():
+            setattr(self, name, value)
+        self._active_acknowledged = block.acknowledged
+
+    def _snapshot(self):
+        return {name: copy.deepcopy(getattr(self, name)) for name in _BLOCK_STATE}
+
+    def _go_back(self, snapshot):
+        for name, value in snapshot.items():
+            if name == 'probe_heights':     # the simulation holds this deque
+                self.probe_heights.clear()
+                self.probe_heights.extend(value)
+            else:
+                setattr(self, name, value)
+
+    def _explained(self, error):
+        """The error of a refused block; a limit of this model has no number, so it prints its reason."""
+        if isinstance(error, _SystemError):
+            return error
+        self._emit('[MSG:Virtual controller: %s]' % str(error).replace('\n', ' '))
+        return ValueError(str(error))
 
     def _acknowledge(self, code):
         if code == 0:
@@ -321,10 +473,14 @@ class VirtualGrblPort(VirtualGrbl):
             then()
 
     def _finished(self):
-        if self._brake is not None:
-            self._hold_complete()
+        if self._brake is not None and (self._limit_stop or not self._plan):
+            self._hold_complete()   # else the braking goes on in the next block
         if self._legs and not self._cancel_jog:
             self._next_leg()
+            return True
+        if self._plan:
+            self._next_block()
+            self._service()         # there is room for a line
             return True
         self._dwelling = False
         then, self._at_end = self._at_end, None
@@ -350,9 +506,11 @@ class VirtualGrblPort(VirtualGrbl):
         if self._cancel_jog:
             self._cancel_jog = self._jogging = self._spindle_stopped = False
             self.active = None
-            self._legs.clear()
             # The jog cancel empties the planner; the queued jogs had their ok already. gnea keeps the RX buffer,
             # so the jogs that wait there move next. grblHAL cancel_read_buffer drops them without a reply.
+            if self._plan and not self._plan[-1].acknowledged and not self.grblhal:
+                self.commands.appendleft(self._plan[-1].line)
+            self._plan.clear()
             while self.grblhal and self.commands and self._stripped(self.commands[0]).startswith('$J='):
                 self.commands.popleft()
             self.paused = self.door
@@ -461,6 +619,8 @@ class VirtualGrblPort(VirtualGrbl):
             self.homed.clear()
         self.active = self._brake = self._at_end = None
         self._legs.clear()
+        self._plan.clear()
+        self._head_waits = False
         self.probing = self.door = self._jogging = False
         self.spindle = 5
         self.coolant.clear()
@@ -559,6 +719,7 @@ class VirtualGrblPort(VirtualGrbl):
             self.stop()
             self.commands.clear()
             self.active = None
+            self._plan.clear()
             self.replies.clear()
             self._partial.clear()
             self._read_buffer.clear()
@@ -684,11 +845,12 @@ class VirtualGrblPort(VirtualGrbl):
         distance = min((travel / seconds) ** 2 / (2 * rate), length - travel)
         return tuple(c + part * distance for c, part in zip(contact, parts))
 
-    def _override_ratio(self, old, new):
+    @staticmethod
+    def _override_ratio(times, rapid, old, new):
         """The change of the duration by an override; the feed of a move stays below its axis limits."""
-        if self._times is None or self._active_rapid:
+        if times is None or rapid:
             return old / new
-        seconds, shortest = self._times
+        seconds, shortest = times
         before, after = max(seconds * 100 / old, shortest), max(seconds * 100 / new, shortest)
         return after / before if before else 1.0
 
@@ -730,8 +892,7 @@ class VirtualGrblPort(VirtualGrbl):
         if path is None or callable(path) or self.grblhal:
             return False  # grblHAL check_arc_travel_limits: the whole arc is checked before it starts
         center, radius, angle, sweep, u, v = path
-        tolerance = self.settings[12]
-        count = int(abs(0.5 * sweep * radius) / math.sqrt(max(1e-9, tolerance * (2 * radius - tolerance))))
+        count = self._chords(path)
 
         def point(n):
             if n >= count:
@@ -814,9 +975,9 @@ class VirtualGrblPort(VirtualGrbl):
         else:
             fields = [state, 'WPos:' + self._coordinates(a - b for a, b in zip(self.position, wco))]
         if mask & 2:
-            used = len(self._partial) + sum(len(line) + 1 for line in self.commands)
-            blocks, size = (100, 1024) if self.grblhal else (15, 128)
-            fields.append(f'Bf:{max(0, blocks - len(self.commands) - bool(self.active))},{max(0, size - used)}')
+            used = len(self._partial) + self._rx_lines()
+            size = 1024 if self.grblhal else 128
+            fields.append(f'Bf:{max(0, self.planner_size - self._planned())},{max(0, size - used)}')
         if self.grblhal and mask & 4 and self._line_number:
             fields.append('Ln:%d' % self._line_number)
         if self.grblhal and mask & 8192 and self.active and not self._dwelling:
@@ -879,6 +1040,11 @@ class VirtualGrblPort(VirtualGrbl):
                 self._reported_modes = modes
                 self._emit(modes)
 
+    def _rx_lines(self):
+        """The bytes of the lines in the receive buffer; a line that waits for the planner has left it."""
+        used = sum(len(line) + 1 for line in self.commands)
+        return used - len(self.commands[0]) - 1 if self._head_waits and self.commands else used
+
     def write(self, data):
         with self.lock:
             if not self.is_open:
@@ -890,7 +1056,7 @@ class VirtualGrblPort(VirtualGrbl):
                 # an idle main loop takes the bytes out of the buffer at once; a line that is too long gives error:11
                 waiting = len(self._partial) if self.commands or self.active or self.paused else 0
                 if byte < 128 and byte not in (0x3f, 0x21, 0x7e, 0x18, 0x19) and (
-                        waiting + sum(len(line) + 1 for line in self.commands) >=
+                        waiting + self._rx_lines() >=
                         (1023 if self.grblhal else 127)):  # RX_BUFFER_SIZE 1024 (grblHAL stream.h), 128 (gnea)
                     continue  # gnea serial.c: "Write data to buffer unless it is full." The byte is lost.
                 if byte == ord('?') or (self.grblhal and byte in (0x80, 0x87)):
@@ -944,19 +1110,22 @@ class VirtualGrblPort(VirtualGrbl):
                     if self._jogging and not self._cancel_jog:
                         self._stop_jog()
                 elif 0x90 <= byte <= 0x97 or (self.grblhal and byte == 0x98):
-                    old_factor = self._factors()[self._active_rapid]
+                    old = self._factors()
                     if byte <= 0x94:
                         deltas = {0x90: 0, 0x91: 10, 0x92: -10, 0x93: 1, 0x94: -1}
                         self.feed_override = (100 if byte == 0x90 else
                                               max(10, min(200, self.feed_override + deltas[byte])))
                     else:
                         self.rapid_override = {0x95: 100, 0x96: 50, 0x97: 25, 0x98: 5}[byte]
-                    factor = self._factors()[self._active_rapid]
+                    new = self._factors()
                     # no override in a homing, jog or probe move (gnea PL_COND_FLAG_NO_FEED_OVERRIDE)
                     if self.active is not None and not (self._dwelling or self._homing or self._jogging or self.probing):
-                        ratio = self._override_ratio(old_factor, factor)
-                        self.active[2] *= ratio
-                        self.active[3] *= ratio
+                        for active, times, rapid in [(self.active, self._times, self._active_rapid)] + [
+                                (block.state['active'], block.state['_times'], block.state['_active_rapid'])
+                                for block in self._plan]:
+                            ratio = self._override_ratio(times, rapid, old[rapid], new[rapid])
+                            active[2] *= ratio
+                            active[3] *= ratio
                 elif 0x99 <= byte <= 0x9d:
                     delta = {0x99: 0, 0x9a: 10, 0x9b: -10, 0x9c: 1, 0x9d: -1}[byte]
                     self.spindle_override = (100 if byte == 0x99 else
@@ -1133,15 +1302,9 @@ class VirtualGrblPort(VirtualGrbl):
 
     def _begin(self, line):
         # A rejected block must not partially change modal state or consume a contact.
-        names = ('scale', 'absolute', 'motion', 'feed', 'wcs', 'offsets', 'g92',
-                 'spindle', 'rpm', 'coolant', 'selected_tool', 'pending_tool_change',
-                 'outputs', 'probing', 'probe_heights', 'paused', 'check_mode',
-                 '_jogging', '_dwelling', '_active_rapid', '_tool_acknowledged', '_check_position',
-                 'plane', 'inverse_time', 'tlo', '_tlo_mode', '_times', 'home_positions', '_probe_state', '_line_number',
-                 '_homing', '_tool_return', '_tool_measured', 'canned', 'retract_mode', '_synced_outputs',
-                 '_laser_power', '_laser_dynamic', '_loaded_tool', 'disabled')
         self._startup = str(line) if isinstance(line, _StartupLine) else None
-        snapshot = {name: copy.deepcopy(getattr(self, name)) for name in names}
+        self._head_waits = False
+        snapshot = self._snapshot()
         physical_position = self.position
         checking = self.check_mode
         try:
@@ -1151,21 +1314,10 @@ class VirtualGrblPort(VirtualGrbl):
             if checking:
                 self.position = physical_position
                 self._instant()
-            if self._jogging:
-                return True  # the planner holds an accepted jog
-            # One validated motion slot. Lines behind it are still RX input,
-            # not accepted planner blocks. No arc segmentation or lookahead.
-            if (self.active[2] > 0 and self.motion in (0, 1, 2, 3) and not line.lstrip().startswith('$') and
-                    not self._dwelling and not self.probing and not self._legs and self._at_end is None):
-                text = re.sub(r'\([^)]*\)', '', line).split(';', 1)[0].upper()
-                words = _WORD.findall(''.join(text.split()))
-                return all(letter in 'XYZIJKRFN' or (letter == 'G' and float(value) in
-                           (0, 1, 2, 3, 17, 18, 19, 20, 21, 90, 91, 93, 94))
-                           for letter, value in words)
-            return False
+            # the planner holds an accepted jog or move; a long arc has its ok later, see _ok_given()
+            return self._jogging or (self._plain_move() and self._planned() <= self.planner_size)
         except (ValueError, OverflowError) as error:
-            for name, value in snapshot.items():
-                setattr(self, name, value)
+            self._go_back(snapshot)
             self.active = self._at_end = self._after_ack = None
             self._legs.clear()
             self._end_code = 0
@@ -1173,10 +1325,7 @@ class VirtualGrblPort(VirtualGrbl):
             if isinstance(error, _SoftLimit):
                 self._critical(2)  # gnea limits.c limits_soft_check, in check mode too: no answer to the line
                 raise _SystemError(None) from error
-            if isinstance(error, _SystemError):
-                raise
-            self._emit('[MSG:Virtual controller: %s]' % str(error).replace('\n', ' '))
-            raise ValueError(str(error)) from error
+            raise self._explained(error) from error
 
     def _instant(self):
         self.probing = False
@@ -1230,9 +1379,9 @@ class VirtualGrblPort(VirtualGrbl):
             self._emit(f'[VER:{version}:FlatCAM virtual memory controller]')
             # grblHAL: DEFAULT_PLANNER_BUFFER_BLOCKS 100, RX_BUFFER_SIZE 1024; H and L follow $22 bits 1 and 2
             bits = int(self.settings[22]) if self.grblhal else 0
-            self._emit('[OPT:VNM%s%s%s,100,1024,3,0]' % ('Z' if bits & 9 == 9 else '', 'H' if bits & 3 == 3 else '',
-                                                        '' if bits & 5 == 5 else 'L') if self.grblhal else
-                       '[OPT:VM,15,128]')
+            self._emit('[OPT:VNM%s%s%s,%d,1024,3,0]' % (
+                'Z' if bits & 9 == 9 else '', 'H' if bits & 3 == 3 else '', '' if bits & 5 == 5 else 'L',
+                self.planner_size) if self.grblhal else '[OPT:VM,%d,128]' % self.planner_size)
             if self.grblhal:
                 self._emit('[AXS:3:XYZ]')
                 self._emit('[NEWOPT:ENUMS,RT+,%sTC,SED]' % ('HOME,' if bits & 1 else ''))
@@ -1552,6 +1701,7 @@ class VirtualGrblPort(VirtualGrbl):
     def _block(self, line):
         text = self._stripped(line)
         jog = text.startswith('$J=')
+        self._words = ([], [], False)
         if self._locked:
             raise _SystemError(79 if text.startswith('$') else 9)  # grblHAL: a critical alarm needs a reset
         if len(''.join(text.split())) > (256 if self.grblhal else 79):
@@ -1581,6 +1731,7 @@ class VirtualGrblPort(VirtualGrbl):
         moves = (nonmodal is None and (tlo is None or (tlo == 49 and self.grblhal)) and
                  (bool(axes) or explicit is not None))
         canned = moves and motion in _CANNED
+        self._words = (codes, mcodes, moves and bool(axes))
         if int(values.get('N', 0)) > 10000000:
             raise _SystemError(27)  # gnea gcode.c: [Exceeds max line number] STATUS_GCODE_INVALID_LINE_NUMBER
         if jog and 'F' not in values:
@@ -1757,7 +1908,7 @@ class VirtualGrblPort(VirtualGrbl):
                 self._active_rapid = motion == 0 or home is not None
             if not self.probing and not self._dwelling and not jog and not canned:
                 factor = self._factors()[self._active_rapid]
-                self.active[2] *= self._override_ratio(100, factor)
+                self.active[2] *= self._override_ratio(self._times, self._active_rapid, 100, factor)
                 for leg in self._legs:
                     leg[0][2] *= 100 / factor
             if 4 in codes and moves:

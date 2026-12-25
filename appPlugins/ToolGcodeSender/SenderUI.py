@@ -924,7 +924,7 @@ class GcodeSenderUI:
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.progress_bar.setToolTip(_("Lines acknowledged by the controller, not finished motion."))
+        self.progress_bar.setToolTip(_("The part of the program that is certainly finished (an estimate)."))
         progress_layout.addWidget(self.progress_bar, 1, Qt.AlignmentFlag.AlignVCenter)
         self.time_placeholder = _("Elapsed: --:--") + '\n' + _("Estimated remaining: --:--")
         self.time_label = FCLabel(self.time_placeholder)

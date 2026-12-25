@@ -7398,3 +7398,4 @@ tests/test_automation.py::test_automation_copy_setup_text  # replaced by test_au
 
 # Sender audit: dead code removed.
 tests/test_camera_calibration.py::TestCameraSenderBehaviour::test_a_measurement_without_a_fresh_z_is_refused_by_the_sender  # camera_observe was dead code and is removed
+tests/ecut/test_ecut_settings_sender.py::test_actual_backend_snapshot_roundtrips_through_all_eight_tabs  # renamed to test_actual_backend_snapshot_roundtrips_through_all_tabs

@@ -15,7 +15,8 @@ from PyQt6 import QtCore, QtWidgets
 from appGUI.GUIElements import FCLabel, FCSpinner, FCComboBox
 
 from appPlugins.Common.ecut.ecut_config import (INPUT_SIGNAL_NAMES, OUTPUT_SIGNAL_NAMES, OutputSignal,
-                                                LABEL_MAX_LENGTH, NATIVE_INPUT_COUNT, NATIVE_OUTPUT_COUNT)
+                                                LABEL_MAX_LENGTH, NATIVE_INPUT_COUNT, NATIVE_OUTPUT_COUNT,
+                                                HomingConfig, MPGConfig, ProbeConfig, SafetyConfig)
 
 import appTranslation as fcTranslate
 import builtins
@@ -77,6 +78,9 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         self.output_fields = {}
         self.axis_fields = []
         self.spindle_fields = {}
+        self.homing_fields = []
+        self.section_fields = {}
+        self.readonly_fields = {}
         self.unverified_fields = {}
         self.logical_leds = {}
         self.input_leds = []
@@ -93,6 +97,10 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         self._build_outputs(hardware)
         self._build_axes()
         self._build_spindle()
+        self._build_homing()
+        self._build_probe()
+        self._build_safety()
+        self._build_mpg()
         self._build_unverified()
         if live:
             self._build_live()
@@ -291,6 +299,139 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         form.addRow(_('Frequency profile (fixed)'), self.spindle_frequency)
         layout.addStretch()
 
+    def _readonly(self, key):
+        """A value that the driver does not let a host change: a label, filled by load_settings()."""
+        self.readonly_fields[key] = label = FCLabel()
+        return label
+
+    def _build_homing(self):
+        layout, _label = self._page(_('Homing'), _(
+            'Sensor homing runs only with "Sensor homing" turned on under Not verified. '
+            'Speeds and distances are in mm (A axis: degrees).'))
+        headings = [_('Axis'), _('Enabled'), _('Order'), _('Direction'), _('Fast speed mm/s'),
+                    _('Slow speed mm/s'), _('Home offset mm'), _('Max travel mm'), _('Retract mm'),
+                    _('Ignore limit on home input'), _('Index pulse'), _('Soft limits while homing')]
+        table = self._table(layout, headings)
+        tips = {
+            'enabled': _('Home this axis.'),
+            'sequence': _('The order of this axis in a home cycle of all axes.'),
+            'direction': _('The direction toward the home switch.'),
+            'fast_velocity_mm_s': _('Speed of the search for the switch, mm/s.'),
+            'slow_velocity_mm_s': _('Lowest speed of a repeated search, mm/s.'),
+            'home_offset_mm': _('Machine position at the switch, mm.'),
+            'max_travel_mm': _('Longest search before the cycle fails, mm.'),
+            'retract_mm': _('Move off the switch, mm.'),
+            'hw_limit_when_homing': _('Off: a limit input on the same pin as the home input does not alarm while '
+                                      'this axis homes.')}
+        for row, name in enumerate('XYZA'):
+            table.insertRow(row)
+            table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
+            path = ('homing', row)
+            fields = dict(
+                enabled=self._check((*path, 'enabled')),
+                sequence=self._combo((*path, 'sequence'), [(_('First'), 0), (_('Second'), 1), (_('Third'), 2)]),
+                direction=self._combo((*path, 'direction'), [(_('Forward'), 1), (_('Reverse'), -1)]),
+                fast_velocity_mm_s=self._spin((*path, 'fast_velocity_mm_s'), 0.001, 1e6, False),
+                slow_velocity_mm_s=self._spin((*path, 'slow_velocity_mm_s'), 0.001, 1e6, False),
+                home_offset_mm=self._spin((*path, 'home_offset_mm'), -1e4, 1e4, False),
+                max_travel_mm=self._spin((*path, 'max_travel_mm'), 0.001, 1e6, False),
+                retract_mm=self._spin((*path, 'retract_mm'), 0.001, 1e6, False))
+            # the check box asks for the opposite of the stored value, so that its name says what it does
+            ignore = QtWidgets.QCheckBox()
+            ignore.toggled.connect(lambda value, p=(*path, 'hw_limit_when_homing'): self._edit(p, not value))
+            for column, (key, widget) in enumerate(fields.items(), 1):
+                widget.setToolTip(tips[key])
+                table.setCellWidget(row, column, widget)
+            ignore.setToolTip(tips['hw_limit_when_homing'])
+            table.setCellWidget(row, 9, ignore)
+            table.setCellWidget(row, 10, self._readonly(('homing', row, 'use_index_pulse')))
+            table.setCellWidget(row, 11, self._readonly(('homing', row, 'sw_limit_when_homing')))
+            fields['ignore_limit'] = ignore
+            self.homing_fields.append(fields)
+        layout.addWidget(self._note(_('Read only: index homing is not verified; the driver does not use '
+                                      '"Soft limits while homing".')))
+        form = QtWidgets.QFormLayout()
+        layout.addLayout(form)
+        for key, text in (('homing_mode', _('Homing mode (read only)')),
+                          ('homing_count', _('Repeated homing passes (read only)')),
+                          ('homing_ratio_pct', _('Repeated homing speed ratio % (read only)'))):
+            form.addRow(text, self._readonly((key,)))
+
+    @staticmethod
+    def _note(text):
+        label = FCLabel(text)
+        label.setWordWrap(True)
+        return label
+
+    def _form_page(self, title, note, section, rows):
+        """One page of a settings section; ``rows``: (key, text, tooltip, widget or None for read only)."""
+        layout, _label = self._page(title, note)
+        form = QtWidgets.QFormLayout()
+        layout.addLayout(form)
+        for key, text, tip, widget in rows:
+            if widget is None:
+                widget = self._readonly((section, key))
+            else:
+                self.section_fields.setdefault(section, {})[key] = widget
+            widget.setToolTip(tip)
+            form.addRow(text, widget)
+        layout.addStretch()
+
+    def _build_probe(self):
+        def speed(key):
+            return self._spin(('probe', key), 0.001, 1e6, False)
+
+        self._form_page(_('Probe'), _(
+            'Probing runs only with "Probing" turned on under Not verified. The mode and the retract check are '
+            'read only: probing away from the workpiece is not verified, and the driver does not use the check.'),
+            'probe', (
+                ('mode', _('Mode (read only)'), _('Probe toward or away from the workpiece.'), None),
+                ('fast_velocity_mm_s', _('Fast speed mm/s'), _('Speed of the first touch, mm/s.'),
+                 speed('fast_velocity_mm_s')),
+                ('slow_velocity_mm_s', _('Slow speed mm/s'), _('Speed of the second touch, mm/s.'),
+                 speed('slow_velocity_mm_s')),
+                ('max_travel_mm', _('Max travel mm'), _('Longest probe distance, mm.'), speed('max_travel_mm')),
+                ('retract_mm', _('Retract mm'), _('Move off the workpiece after a touch, mm.'), speed('retract_mm')),
+                ('retract_velocity_mm_s', _('Retract speed mm/s'), _('Speed of the retract, mm/s.'),
+                 speed('retract_velocity_mm_s')),
+                ('retracted_error_check', _('Retract check (read only)'), _('Not used by the driver.'), None)))
+
+    def _build_safety(self):
+        def check(key):
+            return self._check(('safety', key))
+
+        def percent(key):
+            return self._spin(('safety', key), 0, 250)
+
+        self._form_page(_('Safety'), _(
+            'The E-stop input here is an extra to the ESTOP row of Input signals: with both on, the pin and the '
+            'active level must agree.'), 'safety', (
+                ('estop_input_enabled', _('E-stop input enabled'), _('Use this pin as an emergency stop.'),
+                 check('estop_input_enabled')),
+                ('estop_input_pin', _('E-stop input pin'), _('Input number; 16 to 31 are expansion inputs.'),
+                 self._spin(('safety', 'estop_input_pin'), 0, 31)),
+                ('estop_polarity', _('E-stop active level'), _('The level of the pin that stops the machine.'),
+                 self._combo(('safety', 'estop_polarity'), [(_('Active Low'), 0), (_('Active High'), 1)])),
+                ('feed_hold_on_door_open', _('Feed hold on open door'), _('The DOOR input holds a running machine.'),
+                 check('feed_hold_on_door_open')),
+                ('restore_outputs_after_m0', _('Restore outputs after M0'),
+                 _('Switch spindle and coolant on again after the program pause.'), check('restore_outputs_after_m0')),
+                ('min_feedrate_override_pct', _('Minimum feed override %'), _('Lowest feed override, percent.'),
+                 percent('min_feedrate_override_pct')),
+                ('max_feedrate_override_pct', _('Maximum feed override %'), _('Highest feed override, percent.'),
+                 percent('max_feedrate_override_pct')),
+                ('limits_re_engage_after_estop', _('Limits again after E-stop (read only)'),
+                 _('Not used by the driver.'), None)))
+
+    def _build_mpg(self):
+        rows = tuple((key, text + ' ' + _('(read only)'), '', None) for key, text in (
+            ('enabled', _('Enabled')), ('method', _('Method')), ('reverse', _('Reverse')),
+            ('port_select', _('Port selection')), ('x1_pin', _('X1 pin')), ('x10_pin', _('X10 pin')),
+            ('x100_pin', _('X100 pin')), ('lock_pin', _('Lock pin'))))
+        self._form_page(_('MPG'), _(
+            'Board-side handwheel. The driver does not let these values be changed, and the handwheel is not '
+            'verified.'), 'mpg', rows)
+
     def _build_unverified(self):
         layout, _label = self._page(_('Not verified'), _('Turn on a feature that is not verified on hardware.'))
         note = FCLabel(_('These features are not verified on hardware. Use them at your own risk.'))
@@ -351,7 +492,7 @@ class EcutHardwareTabs(QtWidgets.QWidget):
                         target.append({})
                     target = target[key]
                 else:
-                    target = target.setdefault(key, [] if key == 'axes' else {})
+                    target = target.setdefault(key, [] if key in ('axes', 'homing') else {})
             target[path[-1]] = value
         return result
 
@@ -411,6 +552,7 @@ class EcutHardwareTabs(QtWidgets.QWidget):
                    **hardware.get('spindle', {})}
         for key, widget in self.spindle_fields.items():
             self._set_field(widget, spindle[key])
+        self._load_sections(hardware)
         unverified = hardware.get('unverified', {})
         for key, widget in self.unverified_fields.items():
             self._set_field(widget, unverified.get(key, False))
@@ -430,6 +572,32 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             if safety.get('estop_input_enabled') else '')
         self._loading = False
         self._render_io()
+
+    def _load_sections(self, hardware):
+        """The homing, probe, safety and MPG values; a value that the profile lacks shows the driver default."""
+        def show(key, value):
+            if isinstance(value, bool):
+                value = _('Yes') if value else _('No')
+            self.readonly_fields[key].setText(str(value))
+
+        homing = hardware.get('homing', [])
+        for row, fields in enumerate(self.homing_fields):
+            values = {**HomingConfig().to_dict(), **(homing[row] if row < len(homing) else {})}
+            for key, widget in fields.items():
+                self._set_field(widget, not values['hw_limit_when_homing'] if key == 'ignore_limit' else values[key])
+            for key in ('use_index_pulse', 'sw_limit_when_homing'):
+                show(('homing', row, key), values[key])
+        for key, default in (('homing_mode', 2), ('homing_count', 2), ('homing_ratio_pct', 50)):
+            show((key,), hardware.get(key, default))
+        for section, config in (('probe', ProbeConfig()), ('safety', SafetyConfig()), ('mpg', MPGConfig())):
+            values = {**config.to_dict(), **hardware.get(section, {})}
+            for key, widget in self.section_fields.get(section, {}).items():
+                self._set_field(widget, values[key])
+            for key in [path[1] for path in self.readonly_fields if path[0] == section]:
+                value = values[key]
+                if key == 'mode':
+                    value = _('Away from the workpiece') if value else _('Toward the workpiece')
+                show((section, key), value)
 
     def values(self):
         result = self._pending()

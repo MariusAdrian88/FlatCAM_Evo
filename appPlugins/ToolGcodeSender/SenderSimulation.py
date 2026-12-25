@@ -9,7 +9,7 @@ import gettext
 
 from PyQt6 import QtCore, QtWidgets
 
-from appGUI.GUIElements import FCButton, FCLabel
+from appGUI.GUIElements import FCButton, FCLabel, FCSlider
 
 import appTranslation as fcTranslate
 
@@ -437,7 +437,7 @@ class SimulationDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         self.speed_label = FCLabel(_("Speed") + ': 1.00×')
         layout.addWidget(self.speed_label)
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+        self.slider = FCSlider(QtCore.Qt.Orientation.Horizontal)
         self.slider.setRange(0, 100)
         self.slider.setValue(25)
         self.slider.setToolTip(_("Simulation speed from 0.5× to 100× of real time. "
@@ -475,6 +475,8 @@ class SimulationDialog(QtWidgets.QDialog):
         self.stop_button.clicked.connect(self.stop)
         self.pause_button.clicked.connect(self.pause_resume)
         self.close_button.clicked.connect(self.close)
+        # else the slider gets the focus when the window opens, and the wheel changes the speed without a click
+        self.start_button.setFocus()
 
     def change_speed(self, value):
         if self.backend == 'virtual_ecut':

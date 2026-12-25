@@ -14,6 +14,7 @@ import builtins
 from PyQt6 import QtCore, QtWidgets
 from appGUI.GUIElements import FCLabel, FCButton, FCCheckBox, FCSpinner, FCDoubleSpinner, FCComboBox
 from appPlugins.ToolGcodeSender.SenderEcutIO import EcutDoubleSpinBox
+from appPlugins.ToolGcodeSender.SenderWidgets import NoWheelTabBar
 
 import appTranslation as fcTranslate
 
@@ -100,12 +101,14 @@ class EcutSettingsPages(QtWidgets.QWidget):
         if not live:
             layout.addWidget(FCLabel(_('Motion'), bold=True))
         self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setTabBar(NoWheelTabBar())
         layout.addWidget(self.tabs)
         if live:
             self.hardware_book = self.tabs
         else:
             layout.addWidget(FCLabel(_('Hardware'), bold=True))
             self.hardware_book = QtWidgets.QTabWidget()
+            self.hardware_book.setTabBar(NoWheelTabBar())
             layout.addWidget(self.hardware_book)
         self._build_motion()
         self._build_motors()
@@ -132,6 +135,7 @@ class EcutSettingsPages(QtWidgets.QWidget):
 
     def _axis_pages(self, layout):
         tabs = QtWidgets.QTabWidget()
+        tabs.setTabBar(NoWheelTabBar())
         layout.addWidget(tabs)
         forms = []
         for name in 'XYZA':
@@ -710,6 +714,19 @@ class EcutMotionDialog(QtWidgets.QDialog):
         finally:
             self._loading = False
         self.set_busy(False)
+
+    def board_changed(self, snapshot):
+        """
+        The board got new values from outside the dialog. They are loaded only if the dialog has no request
+        in work and no unapplied edit. True if loaded.
+        """
+        if self._busy or self.is_dirty():
+            self.status_label.setText(_(
+                'Preferences changed the settings of the board. Your edits are kept, but Apply is refused: '
+                'close and reopen this dialog to load the new values.'))
+            return False
+        self.load_settings(snapshot)
+        return True
 
     def values(self):
         return dict(revision=self._snapshot['revision'], **self.editor.values())

@@ -900,6 +900,21 @@ class EcutGcodeEngine:
         if held is not None and (self._held_modal is None or self._held_modal[0] != generation):
             self._held_modal = (generation, held)
 
+    def _step_off_limit(self, text):
+        """A jog step in a limit alarm: only an incremental step of one axis; the controller checks the side."""
+        words = self._words(text)
+        modes = {value for letter, value in words if letter == 'G'}
+        axes = [(letter, value) for letter, value in words if letter in 'XYZA']
+        feeds = [value for letter, value in words if letter == 'F']
+        if (91 not in modes or modes - {20, 21, 91} or len(axes) != 1 or len(feeds) != 1 or feeds[0] <= 0
+                or len(words) != sum(letter == 'G' for letter, _ in words) + 2):
+            raise GcodeError(9, 'In a limit alarm only an incremental jog of one axis is permitted')
+        letter, distance = axes[0]
+        units = 25.4 if 20 in modes and letter != 'A' else 1
+        self.api.step_off_limit('XYZA'.index(letter), distance * units, feeds[0] * units)
+        self._parser.position = self._measured_position()
+        return ['[MSG:E-Cut: %s]' % self.api.fault_reason, 'ok']
+
     def _words(self, text):
         text = text.split(';', 1)[0].upper()
         text = re.sub(r'\([^)]*\)', '', text)
@@ -1367,6 +1382,8 @@ class EcutGcodeEngine:
         if text.startswith('$J='):
             if self.check_mode:
                 raise GcodeError(8, 'Jog unavailable in check mode')
+            if self.api.state == State.ESTOP and self.api.limits_triggered:
+                return self._step_off_limit(text[3:])
             parser, _, _, lines, coolant, _ = self._validated_plan(text[3:], jog=True)
             self.api.forget_settle()   # no settle pause belongs to a jog
             self._execute(lines, coolant)

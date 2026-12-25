@@ -53,6 +53,37 @@ GCode Sender, other fixes:
 - fixed: the virtual controllers follow the real controllers more closely in homing, hold and status reports
 - fixed: camera: the calibration follows the position of the machine during the steps, and the registration preview is removed when the residual limit changes
 
+GCode Sender, stopped job and spindle (GRBL, grblHAL):
+- fixed: after a Stop, an error, an alarm or a reset in a job, the marked program line is the last line that is certainly finished. Before, it was the last line that the controller had accepted, which is up to 15 moves (GRBL) or 100 moves (grblHAL) ahead of the tool, so a start from the marked line skipped moves that were never cut. The Sender calculates the line from the planner state of the status report (Bf:) and the planner size of the controller; without Bf: it takes a full planner. The error is always to the early side
+- changed: the console label shows "Finished line" and "Acknowledged line" as two values. The progress bar, the remaining time, the done path of the 3D view and the web pendant use the finished line. The end message of a job that did not finish says that the line is an estimate and that the workpiece must be checked before a start from a line
+- changed: a spindle stop by the Spindle button (or speed 0) during a running job is refused with the message "Press Hold first". Before, the M5 was sent as a program line and the spindle stopped only after all the moves that the controller already had. In a completed hold the button stops the spindle at once and a second press starts it again; Resume starts it again before the machine moves. The E-Cut already had this rule
+- changed: a spindle speed edit during a running job shows a message that the controller runs it after the moves that it already has
+
+GCode Sender, virtual controllers:
+- added: the virtual GRBL has a planner queue of 15 blocks and the virtual grblHAL one of 100 blocks, as the real controllers. A motion line is acknowledged when it enters the queue; a dwell, M0, a tool change, a probe move and the other synchronized lines wait until the queue is empty. Hold keeps the queue, a reset drops it, and the status shows the free blocks. So the simulation now shows what a machine does after a Stop
+- fixed: the Bf: value of the virtual controllers counts only accepted blocks
+
+GCode Sender, E-Cut:
+- added: in a limit alarm with one active limit input, the jog buttons, the keyboard jog and the web pendant can move the axis away from the switch: only that axis, only away from that side, at most 100 mm/min and 5 mm for each jog while the switch is active. Every other move stays refused. With two or more active limit inputs no jog is permitted, because the direction is not known. The direction comes from the name of the input (limit plus / limit minus)
+- fixed: an active E-stop input no longer closes the connection. The E-Cut stays connected in Alarm with the message "The board reports an active E-stop", the outputs are off and moves are refused. After the release of the button, a reset gives Idle
+- fixed: an M5 during the spin-up of the program that waits in a hold is accepted, and Resume starts the spindle again and waits the full spin-up time before the motion
+- fixed: a step jog needs an idle controller and obeys hold, the inputs and stop
+- added: pages Homing, Probe, Safety and MPG in the motion dialog and in Preferences -> Plugins -> GCode Sender -> E-Cut -> Hardware. Values that the controller software does not let the host change are shown read-only
+- fixed: after Preferences sent new machine settings to the board, an open motion dialog shows the new values. A dialog with an edit that is not applied keeps the edit and shows a message
+- fixed: Apply in Preferences while the connect of the E-Cut is in work shows the message that the settings act at the next connect
+
+GCode Sender, mouse wheel:
+- fixed: the speed slider of the simulation, the camera selection and the tab bars of the Sender no longer change with the mouse wheel when the pointer is only over them. The value fields of the dialogs for the work position, the custom baud rate and the start line ignore the wheel. The other value fields of the Sender already needed a click first
+- fixed: the sliders of the application (for example the transparency sliders in Preferences) take the keyboard focus by a click or the Tab key
+
+GCode Sender, other:
+- fixed: web pendant: when all connection slots are busy, a new connection drops the oldest one that gave no token, so idle connections of another device can no longer block the pendant
+- fixed: the camera buttons say that the controller is busy when it is connected but busy. Before, the message asked to connect first
+
+Machine profile:
+- fixed: the check and the correction of a machine profile accept the G-code of the Sinumerik preprocessor (G291) and of the Heidenhain ISO preprocessor. For Heidenhain ISO, arcs, a units change and lines that are not blocks are refused with the reason
+- fixed: an arc in a line that the check could not verify for another reason (for example after M8) is checked along its path against the bed, the Z travel and the areas. Before, only its end point was checked. Moves with an active cutter compensation (G41 / G42) count as not checked until G40
+
 24.12.2026
 
 Projects:

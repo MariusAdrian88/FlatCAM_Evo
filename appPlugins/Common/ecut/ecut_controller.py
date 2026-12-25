@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -711,6 +712,9 @@ class EcutAPI:
     SILENCE_LIMIT_S = 3.0
     MIN_RECORD_S = .00099   # the board runs one record per ms; 1 % for the tolerance of the two clocks
     PROOF_WAIT_S = 0.5      # see _work_ran
+    # a jog that leaves an active limit input: slow, and bounded while the switch stays active
+    LIMIT_OFF_FEED_MM_MIN = 100.0
+    LIMIT_OFF_MAX_MM = 5.0
 
     def __init__(self):
         self._config = EcutBoardConfig()
@@ -737,6 +741,9 @@ class EcutAPI:
         self._dwell_service = None   # True: a stop is queued that the caller of the dwell cannot serve
         self._settle_pending = False   # the last path ended with a rapid: see rapid_settle_ms
         self._spindle_action_active = False
+        self._spindle_waiting = False           # a program spindle word waits for the end of a hold
+        self._operator_stopped_spindle = False  # M5 in that wait: the program word starts it again
+        self._limit_off = None                  # the limit input that a jog leaves now
         self._hold_spindle = None   # (direction, rpm) at the hold, when a manual command changed the spindle
         self._records = None        # the records of the present stream
         self._spindle_action_callback = None  # a prepared program adjusts its spindle actions here
@@ -1004,7 +1011,7 @@ class EcutAPI:
             if self._config.spindle.control == SpindleControl.PWM:
                 self._spindle_period_counts = self._config.spindle.pwm_period_counts
                 self._send_spindle_pwm(0)
-            frame = self._wait_idle()
+            frame = self._wait_idle(interlock=True)
             positions = frame.axis_positions
             for start in range(0, len(payload), REPORT_SIZE):
                 packet = bytearray(payload[start:start + REPORT_SIZE])
@@ -1012,7 +1019,7 @@ class EcutAPI:
                     struct.pack_into('>6i', packet, 6, *positions)
                 self._usb.cmd(packet[1], bytes(packet[2:]))
             self._usb.cmd(Cmd.SET_OUTPUTS, struct.pack('>III', 0, 0xffff, self._expected_outputs))
-            frame = self._wait_idle()
+            frame = self._wait_idle(interlock=True)
             if not frame.configured or frame.axis_positions != positions:
                 raise EcutError('Initialization readback did not preserve configured positions')
             self._acc.steps = list(frame.axis_positions)
@@ -1176,7 +1183,11 @@ class EcutAPI:
         self._running = False
         try:
             self._shutdown(Cmd.STOP)
-            frame = self._wait_idle()
+            try:
+                frame = self._wait_idle(interlock=True)
+            except EcutInterlocked:
+                self._initialized = False   # stopped, outputs off; reset after the release
+                return
             self._acc.steps = list(frame.axis_positions)
             if self._state not in (State.ESTOP, State.ERROR):
                 self._set_state(State.IDLE)
@@ -1293,6 +1304,7 @@ class EcutAPI:
 
     def reset(self) -> None:
         """Software stop and full RAM reinitialization, preserving measured positions."""
+        self._limit_off = None
         self.push_config()
 
     def pause(self) -> None:
@@ -2125,16 +2137,72 @@ class EcutAPI:
         """Thread-safe release request; the owning worker sends the braking tail."""
         self._jog_cancel.set()
 
-    def jog_step(self, axis: int, distance_mm: float) -> None:
+    @contextmanager
+    def _leaving_limit(self, axis: int, direction: int):
+        """Accept the one active limit input for a jog of its axis away from it; the alarm is set again after it.
+
+        The axis and the side come from the input name. With any other active input, or more than one (a shared
+        pin), the way off is not known.
+        """
+        self._require_connected()
+        frame = self._last_rx
+        if (self._state != State.ESTOP or self._fault_alarm == 10 or frame is None or frame.estop_active
+                or self._input_values.get('ESTOP', False)):
+            raise EcutError('Jog off a limit refused: reset first; no E-stop may be active')
+        active = self.limits_triggered
+        away = 'XYZABC'[axis] + ('_LIMIT_MINUS' if direction == 0 else '_LIMIT_PLUS')
+        if active != [away]:
+            raise EcutError('Jog refused: active limit %s. Only a jog of that axis away from the switch is '
+                            'permitted, and only with one active limit input; else move the axis by hand'
+                            % (', '.join(active) or 'none, reset first'))
+        self._limit_off = away
+        try:
+            self.push_config()
+            yield
+        finally:
+            self._limit_off = None
+            if self._state == State.IDLE:   # the operator resets after the move
+                self._fault_alarm = 1
+                self._fault_reason = ('Limit input %s is still active: check its side and wiring, then jog again'
+                                      % away if self._input_values.get(away, False) else
+                                      'Off the limit input %s: reset to continue' % away)
+                self.estop()
+
+    def jog_off_limit(self, axis: int, direction: int, feed_mm_min: float,
+                      *, should_continue: Optional[Callable[[], bool]] = None) -> None:
+        """Continuous jog away from the active limit input, at a low speed."""
+        with self._leaving_limit(axis, direction):
+            start = self._acc.steps[axis]
+            scale = abs(self._axis_scale(axis))
+
+            def keep():
+                if should_continue is not None and not should_continue():
+                    return False
+                return self._limit_off is None or abs(self._acc.steps[axis] - start) / scale < self.LIMIT_OFF_MAX_MM
+
+            self.jog_start(axis, direction, min(feed_mm_min, self.LIMIT_OFF_FEED_MM_MIN), should_continue=keep)
+
+    def step_off_limit(self, axis: int, distance_mm: float, feed_mm_min: float) -> None:
+        """One jog step away from the active limit input, at a low speed."""
+        if not 0 < abs(distance_mm) <= self.LIMIT_OFF_MAX_MM:
+            raise EcutError('Jog off a limit: the step must be at most %g mm' % self.LIMIT_OFF_MAX_MM)
+        with self._leaving_limit(axis, 0 if distance_mm > 0 else 1):
+            self.jog_step(axis, distance_mm, min(feed_mm_min, self.LIMIT_OFF_FEED_MM_MIN))
+
+    def jog_step(self, axis: int, distance_mm: float, feed_mm_min: Optional[float] = None) -> None:
         self._require_connected()
         self._require_no_hold()
         if not (0 <= axis < 6):
             raise ValueError(f'Invalid axis {axis}')
+        self._require_state(State.IDLE)
         target: list[Optional[float]] = [None] * 6
         target[axis] = self.logical_position_mm()[axis] + distance_mm
         self._require_motion_allowed()
+        # a RUNNING move: a hold, an input and stop() act on it
+        self._set_state(State.RUNNING)
+        self._running = True
         try:
-            self._move_linear(_MoveAction(True, True, {axis: target[axis]}, None))
+            self._move_linear(_MoveAction(feed_mm_min is None, True, {axis: target[axis]}, feed_mm_min))
         except Exception:
             self._initialized = False
             if self._state != State.ESTOP:
@@ -2144,6 +2212,10 @@ class EcutAPI:
             except EcutError:
                 log.exception('Failed to stop after jog error')
             raise
+        finally:
+            self._running = False
+            if self._state in (State.RUNNING, State.PAUSED):
+                self._set_state(State.IDLE)
 
     # ------------------------------------------------------------------
     # GCode execution API
@@ -2283,11 +2355,6 @@ class EcutAPI:
         with self._queue_lock:
             self._queue = self._empty_queue()
 
-    def run_gcode_file(self, path: str | Path) -> None:
-        path = Path(path)
-        with open(path) as f:
-            self.run_gcode(f.readlines())
-
     # ------------------------------------------------------------------
     # Spindle API
     # ------------------------------------------------------------------
@@ -2388,12 +2455,26 @@ class EcutAPI:
 
     def _wait_spindle_release(self, generation: int) -> bool:
         """A spindle word of a running program waits for the end of a hold. False: the program was stopped."""
-        while self._running and generation == self._stop_generation and self._spindle_held():
-            if self._state == State.RUNNING:
-                self.pause()
-            self._wait_while_paused()
+        self._spindle_waiting = True
+        try:
+            while self._running and generation == self._stop_generation and self._spindle_held():
+                if self._state == State.RUNNING:
+                    self.pause()
+                self._wait_while_paused()
+        finally:
+            self._spindle_waiting = False
         self._check_spindle_interlocks()
         return self._running and generation == self._stop_generation
+
+    @property
+    def program_spindle_held(self) -> bool:
+        """A spindle word of the program waits in a hold: the operator may stop the spindle."""
+        return self._spindle_waiting and self._state == State.PAUSED
+
+    def stop_held_program_spindle(self) -> None:
+        """M5 in that wait. The program word starts the spindle again at Resume and waits for the spin-up."""
+        self._spindle_off_outputs()
+        self._operator_stopped_spindle = True
 
     def _spindle_off_outputs(self) -> None:
         self._send_spindle_pwm(0)
@@ -2464,22 +2545,30 @@ class EcutAPI:
                     self._spindle_dwell(self._config.spindle.dwell_off_seconds)
             if activate:
                 if program:
+                    self._operator_stopped_spindle = False
                     if not self._wait_spindle_release(generation):
                         return
                 elif self._input_hold():
                     raise EcutRefused('Spindle start refused: door or feed hold input is active')
-                check_active_command()
-                duty = round(self._spindle_period_counts * rpm / self._config.spindle.speed_rpm_max)
-                self._send_spindle_pwm(duty)
-                self.set_output(direction, True)
-                check_active_command()
-                if not was_running or previous != direction:
-                    self._spindle_dwell(self._config.spindle.dwell_on_seconds, energized=True)
-                if program:
+                spin_up = not was_running or previous != direction
+                while True:
+                    check_active_command()
+                    duty = round(self._spindle_period_counts * rpm / self._config.spindle.speed_rpm_max)
+                    self._send_spindle_pwm(duty)
+                    self.set_output(direction, True)
+                    check_active_command()
+                    if program and self._operator_stopped_spindle:
+                        spin_up, self._operator_stopped_spindle = True, False
+                    if spin_up:
+                        self._spindle_dwell(self._config.spindle.dwell_on_seconds, energized=True)
+                    if not program:
+                        break
                     self._spindle_direction, self._spindle_rpm = direction, rpm    # it turns during the hold
                     if not self._wait_spindle_release(generation):
                         return
-                elif self._input_hold():
+                    if not self._operator_stopped_spindle:
+                        break
+                if not program and self._input_hold():
                     self._spindle_off_outputs()
                     raise EcutRefused('Spindle stopped by the feed hold/door input')
             check_active_command()
@@ -2781,6 +2870,11 @@ class EcutAPI:
             if bank is not None:
                 emergency |= bool(bank & (1 << (pin % 16))) == (safety.estop_polarity == SignalPolarity.ACTIVE_HIGH)
         limits = self.limits_triggered
+        if self._limit_off is not None:
+            if self._input_values.get(self._limit_off) is False:
+                self._limit_off = None      # released: it protects again
+            else:
+                limits = [name for name in limits if name != self._limit_off]
         if self._homing_axis is not None:
             homing = self._config.homing[self._homing_axis]
             home = self._config.inputs['XYZABC'[self._homing_axis] + '_HOME']
@@ -3172,15 +3266,26 @@ class EcutAPI:
                     return
             raise EcutError('Cannot drain queued HID status')
 
-    def _wait_idle(self) -> EcutRxFrame:
+    def _wait_idle(self, interlock: bool = False) -> EcutRxFrame:
+        """``interlock``: a board that stays stopped with its E-stop bit set is an interlock, not a fault."""
         end = time.monotonic() + 2.0
         self._drain_rx()
+        pressed = False
         while time.monotonic() < end:
             frame = self.poll()
-            if (frame and not frame.estop_active and not frame.motion_busy
-                    and frame.fifo_free == 12000 and frame.outputs == self._expected_outputs):
-                return frame
+            if frame:
+                pressed = False
+                if (not frame.motion_busy and frame.fifo_free == 12000
+                        and frame.outputs == self._expected_outputs):
+                    if not frame.estop_active:
+                        return frame
+                    pressed = True
             time.sleep(0.001)
+        if pressed and interlock:
+            self._fault_alarm = 10
+            self._fault_reason = 'The board reports an active E-stop'
+            self._set_state(State.ESTOP)
+            raise EcutInterlocked('Initialization refused: the board reports an active E-stop')
         raise EcutError('timeout waiting for stopped board with inactive outputs')
 
     def _wait_for_motion(self, timeout: float = 30.0) -> None:

@@ -182,7 +182,9 @@ class EcutSenderPort:
                     or self._controls or self._pending_tool_change is not None or self._program_failed
                     or self._prepare_request is not None or self._prepared_job is not None
                     or self._jog_request is not None or self._motion_request is not None or self._engine.check_mode
-                    or self._api.hold_requested or self._api.state != State.IDLE):
+                    or self._api.hold_requested
+                    or not (self._api.state == State.IDLE
+                            or (self._api.state == State.ESTOP and self._api.limits_triggered))):
                 raise serial.SerialException('E-Cut is busy or in check mode; cannot jog')
             self._jog_request = _JogRequest(self._epoch, axis, direction, feed_mm_min,
                                             time.monotonic() + self.JOG_LEASE_SECONDS)
@@ -450,6 +452,9 @@ class EcutSenderPort:
     def _jog_on_worker(self, request):
         try:
             if self._jog_continue(request):
+                if self._api.state == State.ESTOP and self._api.limits_triggered and not self._engine.check_mode:
+                    self._jog_off_limit(request)
+                    return
                 if self._api.state != State.IDLE or self._engine.check_mode:
                     self._emit(['error:3', '[MSG:E-Cut is not idle; cannot jog]'])
                     return
@@ -469,6 +474,17 @@ class EcutSenderPort:
                 if self._jog_request is request:
                     self._jog_request = None
                 self._condition.notify_all()
+
+    def _jog_off_limit(self, request):
+        try:
+            self._api.jog_off_limit(request.axis, request.direction, request.feed_mm_min,
+                                    should_continue=lambda: self._jog_continue(request))
+        except EcutError as error:
+            if isinstance(error, EcutUsbError) or self._api.state != State.ESTOP:
+                raise
+            self._emit(['error:9', '[MSG:E-Cut: %s]' % error])
+        else:
+            self._emit(['[MSG:E-Cut: %s]' % self._api.fault_reason])
 
     def _require_open(self):
         if not self._open or self._closing:
@@ -859,13 +875,17 @@ class EcutSenderPort:
                         epoch, command = value
                         if epoch != self._epoch:
                             continue
-                        if (self._api._spindle_action_active or
+                        if command.startswith('M5') and self._api.program_spindle_held:
+                            self._api.stop_held_program_spindle()
+                            self._emit(['[MSG:E-Cut: spindle stopped in the hold; Resume starts it again]'])
+                        elif (self._api._spindle_action_active or
                                 ((self._prepare_request is not None or self._prepared_job is not None)
                                  and not self._engine._program_running)):
                             # Do not change the prepared start snapshot before execute_program validates it.
                             deferred.append((kind, value))
                             continue
-                        self._engine.manual_spindle(command)
+                        else:
+                            self._engine.manual_spindle(command)
                     elif kind == 'tool':
                         tool, token = value
                         with self._condition:
