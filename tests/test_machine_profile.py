@@ -1531,6 +1531,12 @@ def test_a_rename_keeps_the_profile_and_the_selection_and_never_overwrites_anoth
 
     select(old)
     tab.name_entry.set_value(new)
+    app.grbl_sender_tool = SimpleNamespace(job_active=lambda: True)
+    tab.on_delete()
+    tab.on_save()
+    assert {p.name for p in list_profiles(folder)} == {old, 'other'}
+    assert app.options['global_machine_profile'] == old
+    app.grbl_sender_tool = None
     tab.on_save()
     assert {p.name: p.calibration for p in list_profiles(folder)} == {new: calibration, 'other': None}
     assert app.options['global_machine_profile'] == app.defaults['global_machine_profile'] == new

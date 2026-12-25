@@ -536,11 +536,21 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.list.setCurrentRow(-1)
         self.list.blockSignals(False)
 
+    def _active_profile_in_use(self, name):
+        sender = getattr(self.app, 'grbl_sender_tool', None)
+        if (name is not None and self.app.options.get('global_machine_profile') == name and
+                sender is not None and sender.job_active() is True):
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("A job is running. Change the active profile after it ends."))
+            return True
+        return False
+
     def on_delete(self):
         item = self.list.currentItem()
         if item is None:
             return
         name = item.text()
+        if self._active_profile_in_use(name):
+            return
         try:
             delete_profile(name, profiles_folder(self.app))
         except OSError as error:
@@ -555,6 +565,8 @@ class MachineProfilesTab(QtWidgets.QWidget):
 
     def on_save(self):
         old = self.profile.name if self.profile is not None else None
+        if self._active_profile_in_use(old):
+            return
         folder = profiles_folder(self.app)
         try:
             profile = self.from_form()

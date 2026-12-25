@@ -237,7 +237,8 @@ class PendantServer:
         action = data.get('action')
         if action not in SAFE_ACTIONS and action not in MOTION_ACTIONS:
             raise _BadRequest('unknown action')
-        if self.snapshot().get('monitor_only'):
+        snapshot = self.snapshot()
+        if snapshot.get('monitor_only'):
             raise PermissionError('Monitor only: commands are disabled.')
         if action in MOTION_ACTIONS and not self.motion_allowed():
             raise PermissionError('motion not allowed')
@@ -255,12 +256,20 @@ class PendantServer:
                 step = float(step)      # an integer of 400 digits is no float: OverflowError
             except (OverflowError, ValueError, TypeError):
                 raise _BadRequest('bad step')
-            cap = 360.0 if data['direction'] in ('aplus', 'aminus') else self.max_jog_step()    # degrees, not mm/in
+            args = {'direction': data['direction'], 'step': step, 'units': data.get('units')}
+            cap = self.max_jog_step()
+            if data['direction'] in ('aplus', 'aminus'):
+                linear = snapshot.get('a_linear')
+                if linear is None or data.get('a_linear', False) is not linear:
+                    raise _BadRequest('unknown or changed A axis units')
+                args['a_linear'] = linear
+                if not linear:
+                    cap = 360.0
             if not math.isfinite(step) or step <= 0 or step > cap:
                 raise _BadRequest('bad step')
             if data.get('units') not in ('MM', 'IN'):
                 raise _BadRequest('bad units')     # a step has no meaning without the units that the page shows
-            return action, {'direction': data['direction'], 'step': step, 'units': data['units']}
+            return action, args
         if action == 'zero':
             if data.get('axis') not in AXES:
                 raise _BadRequest('bad axis')

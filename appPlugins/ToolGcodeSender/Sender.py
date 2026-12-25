@@ -501,7 +501,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         """True while a job or an operation runs, the job waits at a tool change or the controller holds: the
         operator needs Hold, Resume and Stop on screen."""
         situation = self._machine_situation()
-        return situation.startswith('stream') or situation in ('operation', 'tool_pause', 'held')
+        return situation.startswith('stream') or situation in (
+            'operation', 'tool_pause', 'held', 'program_pause', 'console_tool')
 
     def confirm_panel_release(self, reason):
         """
@@ -1617,14 +1618,21 @@ class ToolGCodeSender(CNCjob, AppTool):
         """The A widgets exist only on a connected XYZA controller."""
         has_a = connected and (self.grbl._grbl_caps or {}).get('axes') == 'XYZA'
         ui = self.ui
-        for widget in (ui.jog_wdg.jog_a_plus_button, ui.jog_wdg.jog_a_minus_button) + tuple(ui.a_axis_widgets):
+        for widget in (ui.jog_wdg.jog_a_plus_button, ui.jog_wdg.jog_a_minus_button):
             widget.setVisible(has_a)
+        self._show_rotary_jog_controls(has_a)
         ui.zero_axs_wdg.grbl_zeroa_button.setVisible(has_a)
         dros = [ui.status_strip.dro]
         if self.view3d is not None and self.view3d.dro is not None:
             dros.append(self.view3d.dro)
         for dro in dros:
             dro.set_axes('XYZA' if has_a else 'XYZ')
+
+    def _show_rotary_jog_controls(self, has_a):
+        # Linear A shares XYZ's step, presets and feed, including the display-unit conversion.
+        rotary = has_a and self._a_axis_linear() is False
+        for widget in self.ui.a_axis_widgets:
+            widget.setVisible(rotary)
 
     def _update_jog_presets(self):
         factor = 25.4 if self.units == 'IN' else 1.0
@@ -1914,7 +1922,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             if self._spindle_on or self._machine_situation() == 'held':
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _(
                     "The spindle is on or the controller holds. Press Stop, then disconnect."))
-                return
+                return False
             self.grbl._grbl_disconnect()
             return
 
@@ -2410,9 +2418,14 @@ class ToolGCodeSender(CNCjob, AppTool):
             (degrees) or the controller has no A axis, None if the controller did not report $376
         """
         if not self._grbl_hal_has_a():
+            if ((self.grbl._grbl_caps or {}).get('axes') == 'XYZA' and
+                    (self.grbl._grbl_grblhal or self.grbl._grbl_caps.get('grblhal'))):
+                return None     # grblHAL banner but incomplete identity
             return False        # no A axis, or an E-Cut (its A is in degrees)
         rotary = (self._grbl_settings or {}).get(376)
-        return None if rotary is None else not int(rotary) & 1
+        if not isinstance(rotary, (int, float)) or not math.isfinite(rotary) or rotary < 0 or int(rotary) != rotary:
+            return None
+        return not int(rotary) & 1
 
     def _a_axis_rule(self):
         """
@@ -3757,8 +3770,10 @@ class ToolGCodeSender(CNCjob, AppTool):
             return      # the click falls through to the fixed-step jog, which queues the tool command
         if not self._continuous_jog_capable(port):
             return
-        if direction[0] == 'a' and (self.grbl._grbl_caps or {}).get('axes') != 'XYZA':
-            return      # like the fixed-step jog: no A move on a controller without A
+        rotary = self._jog_is_rotary(direction)
+        if rotary is None:
+            self._continuous_jog_click_button = button
+            return
         if self.ui.check_mode_cb.isChecked():
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Turn off check mode before jogging."))
             return
@@ -3769,7 +3784,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if op is None:
             return
         try:
-            if direction[0] == 'a':  # rotary: degrees/min, no inch factor
+            if rotary:  # degrees/min, no inch factor
                 feed = self.ui.jog_a_fr_entry.get_value()
                 step = self.ui.jog_a_step_entry.get_value()
             else:
@@ -3807,7 +3822,7 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def _start_native_jog(self, op, button, direction, feed):
         # One 200 ms segment, then confirmed Idle: no planner/serial backlog.
-        fr_entry, step_entry = ((self.ui.jog_a_fr_entry, self.ui.jog_a_step_entry) if direction[0] == 'a'
+        fr_entry, step_entry = ((self.ui.jog_a_fr_entry, self.ui.jog_a_step_entry) if self._jog_is_rotary(direction)
                                 else (self.ui.jog_fr_entry, self.ui.jog_step_entry))
         state = {'op': op, 'until': time.monotonic() + self.CONTINUOUS_JOG_LEASE_S, 'stopped': False,
                  'units': self.units, 'feed': fr_entry.get_value(), 'step': step_entry.get_value(),
@@ -3997,18 +4012,29 @@ class ToolGCodeSender(CNCjob, AppTool):
         dock.show()
         dock.raise_()
 
+    def _jog_is_rotary(self, direction):
+        if direction not in ('aplus', 'aminus'):
+            return False
+        if (self.grbl._grbl_caps or {}).get('axes') != 'XYZA':
+            return None
+        linear = self._a_axis_linear()
+        if linear is None:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                "The controller did not report whether its A axis is linear or rotary ($376)."))
+            return None
+        return not linear
+
     def on_grbl_jog(self, direction=None, step=None):
-        """Jog by the step entry, or by `step` (the web pendant) in the display units; degrees for A."""
+        """Jog by the step entry or pendant step in display units; degrees only for rotary A."""
         if direction is None or not self._action_ok('jog'):
             return
 
-        # A is rotary: its own step (degrees) and feed (degrees/min), never converted for inch
-        is_a = direction in ('aplus', 'aminus')
-        if is_a and (self.grbl._grbl_caps or {}).get('axes') != 'XYZA':
-            return
+        rotary = self._jog_is_rotary(direction)
+        if rotary is None:
+            return False
         if step is None:
-            step = (self.ui.jog_a_step_entry if is_a else self.ui.jog_step_entry).get_value()
-        feedrate = (self.ui.jog_a_fr_entry if is_a else self.ui.jog_fr_entry).get_value()
+            step = (self.ui.jog_a_step_entry if rotary else self.ui.jog_step_entry).get_value()
+        feedrate = (self.ui.jog_a_fr_entry if rotary else self.ui.jog_fr_entry).get_value()
         units, port, session = self.units, self.grbl.grbl_ser_port, self.grbl._start_seq
         if units not in ('MM', 'IN') or self.app.app_units != units:
             # the step and feed entries still hold values in the old units
@@ -4017,12 +4043,12 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not all(math.isfinite(value) and value > 0 for value in (step, feedrate)):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Jog requires positive finite step and feed."))
             return
-        decimals = 3 if is_a else self.app.decimals
+        decimals = 3 if rotary else self.app.decimals
         if float('%.*f' % (decimals, step)) == 0:
             self.app.inform.emit('[WARNING_NOTCL] %s' % (
                 _("The jog step is below the resolution %s.") % ('%.*f' % (decimals, 10 ** -decimals))))
             return
-        feed_text = '%g' % feedrate if is_a else str(feedrate)
+        feed_text = '%g' % feedrate if rotary else str(feedrate)
         travelz = 0.0
         if direction == 'origin':
             try:
@@ -6051,6 +6077,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             return      # the widgets of the old project are deleted: run() builds the UI again
         ui = self.ui
         situation = self._machine_situation()
+        # $376 may arrive after capabilities, or change during a settings operation.
+        self._show_rotary_jog_controls(not ui.jog_wdg.jog_a_plus_button.isHidden())
         allowed = {action: self.action_allowed(action) is None for action in SENDER_ACTIONS}
         pending, active = self._job_button_state()
         home_available = allowed['home'] and not pending and not active
@@ -7492,7 +7520,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         The work Z of the controller now, in mm (a worker thread, under `op`): `$G` for the work coordinate system,
         `?` for the position.
 
-        :return: the Z, or None if the controller does not answer, is not Idle, or the position is not known
+        :return: the Z and its frame, or None if the machine is not Idle or the position is not known
         """
         if self.grbl._grbl_report_inches is None and self._grbl_read_report_units(op) != 'ok':
             return None
@@ -7503,16 +7531,27 @@ class ToolGCodeSender(CNCjob, AppTool):
         if status != 'ok' or report is None or report['state'] != 'Idle' or op.cancel.is_set():
             return None     # a Z read during motion is not the Z at which the restart moves start
         position = work_position(report)
-        if position is None and 'mpos' in report:
-            try:
-                offset = parse_grbl_work_offset(offsets_text, parse_grbl_active_wcs(modal_text))
-            except ValueError:
-                return None
-            position = tuple(m - o for m, o in zip(report['mpos'], offset))
+        try:
+            wcs = parse_grbl_active_wcs(modal_text)
+            frame = self._restart_frame(float(wcs[1:]), offsets_text)
+            if position is None and 'mpos' in report:
+                offset = parse_grbl_work_offset(offsets_text, wcs)
+                position = tuple(m - o for m, o in zip(report['mpos'], offset))
+        except ValueError:
+            return None
         if position is None or len(position) < 3:
             return None
         z = position[2] * (25.4 if self.grbl._grbl_report_inches else 1.0)
-        return z if math.isfinite(z) else None
+        return (z, frame) if math.isfinite(z) else None
+
+    def _restart_frame(self, wcs, offsets_text):
+        records = parse_grbl_offsets(offsets_text)
+        to_mm = grbl_report_scale('MM', self.grbl._grbl_report_inches)
+        tlo = records.get('TLO')
+        tlo_z = tlo[2] if isinstance(tlo, tuple) else tlo
+        return (wcs, {float(name[1:]): value[2] * to_mm for name, value in records.items()
+                      if re.fullmatch(r'G5[4-9](\.[1-3])?', name)},
+                None if tlo_z is None else tlo_z * to_mm)
 
     def _prepare_job_start(self, inputs, prepared):
         """
@@ -7604,13 +7643,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         except ValueError:
             tlo = None
         if machine is not None:
-            records = parse_grbl_offsets(offsets_text)
-            to_mm = grbl_report_scale('MM', self.grbl._grbl_report_inches)
-            tlo_z = tlo[2] if isinstance(tlo, tuple) else tlo
             machine['state'] = report['state']
-            machine['frame'] =(start.wcs, {float(name[1:]): value[2] * to_mm for name, value in records.items()
-                                         if re.fullmatch(r'G5[4-9](\.[1-3])?', name)},
-                             None if tlo_z is None else tlo_z * to_mm)
+            machine['frame'] = self._restart_frame(start.wcs, offsets_text)
         return start, tlo, None
 
     def _rapid_mm_min(self, profile):
@@ -8276,11 +8310,14 @@ class ToolGCodeSender(CNCjob, AppTool):
             return False
         if self._profile_unusable():
             return False
+        profile = pause.inputs.profile
+        if active_profile_of(self.app) != profile:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("The machine profile changed. Stop and start the job again."))
+            return False
         op = self.grbl._grbl_reserve('stream', motion=True)
         if op is None:
             return False
         target = pause.target
-        profile = active_profile_of(self.app)
         context = SimpleNamespace(op=op, target=target, source=pause.source, seq=self.grbl._start_seq,
                                   generation=pause.generation, lines=pause.lines,
                                   numbers=pause.numbers, check_mode=False, poll_ms=pause.poll_ms, req=None,
@@ -8318,15 +8355,15 @@ class ToolGCodeSender(CNCjob, AppTool):
                 "A G92 offset is active. A tool change pause cannot be resumed. Clear G92, then press Resume."))
         if pause.map_generation is not None and not self._pause_frame_unchanged(op, pause, _text):
             return SenderGen._PreparedRestart(error=self._pause_map_text())
-        live_z = self._read_live_z_mm(op, _text)
-        if live_z is None:
+        live = self._read_live_z_mm(op, _text)
+        if live is None:
             return SenderGen._PreparedRestart(error=_(
                 "Resume needs an Idle machine with a known position. Wait for the motion to end, then press Resume."))
         target = pause.target
         try:
             preamble, tail = SenderGen.tool_change_resume(pause.lines, pause.m6_index, pause.index, pause.inputs.travel_z,
                                                           pause.inputs.units, pause.inputs.decimals, spindle_dwell,
-                                                          pause.job_start, live_z=live_z)
+                                                          pause.job_start, live_z=live[0], live_frame=live[1])
             if validate_stream_lines(preamble + tail, *limits) is not None:
                 raise ValueError(_("The restart preparation exceeds the GRBL line length limit."))
         except ValueError as err:
@@ -8396,6 +8433,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _tool_resume_current(self, c):
         """:return: True if the operation, the pause and the program are the ones of the Resume (GUI thread)."""
         return (self._tool_pause is c.resume and self._pause_map_current(c.resume) and
+                not self._profile_unusable() and active_profile_of(self.app) == c.profile and
                 self._start_current(c.op, c.seq, c.generation, c.target, c.source))
 
     def _pause_map_current(self, pause):
@@ -9430,6 +9468,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             'mpos': None if machine is None or scale is None else list(
                 scale_position(machine, scale, self._a_axis_linear())),
             'axes': (self.grbl._grbl_caps or {}).get('axes') or 'XYZ',
+            'a_linear': self._a_axis_linear(),
             'report_time': self._pendant_now()}
         values.update(self._pendant_recovery(self._machine_situation()))
         if ov is not None:
@@ -9499,15 +9538,16 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.log.debug('Web pendant: %s dropped, the request is too old.' % action)
             self._pendant_refused(action, _("The request is too old."), request_id)
             return
-        if (action == 'jog' and args.get('direction') not in ('aplus', 'aminus') and
-                args.get('units', self.units) != self.units):
-            self._pendant_refused(action, _("The units changed. Check the jog step."), request_id)
-            return
-        if (action == 'jog' and args.get('direction') not in ('aplus', 'aminus') and
-                args['step'] > (500.0 if self.units == 'MM' else 20.0)):
-            self.app.log.debug('Web pendant: jog dropped, the step is over the limit in the current units.')
-            self._pendant_refused(action, _("The step is too large."), request_id)
-            return
+        if action == 'jog':
+            rotary = self._jog_is_rotary(args.get('direction'))
+            if (rotary is None or ('a_linear' in args and args['a_linear'] is not (not rotary))
+                    or (not rotary and args.get('units', self.units) != self.units)):
+                self._pendant_refused(action, _("The units changed. Check the jog step."), request_id)
+                return
+            cap = 360.0 if rotary else (500.0 if self.units == 'MM' else 20.0)
+            if args['step'] > cap:
+                self._pendant_refused(action, _("The step is too large."), request_id)
+                return
         if action in SenderPendant.MOTION_ACTIONS and not self.app.options.get('tools_grbl_pendant_motion', False):
             self.app.log.debug('Web pendant: %s dropped, motion is off.' % action)
             self._pendant_refused(action, _("Pendant motion is off."), request_id)
@@ -10133,14 +10173,18 @@ class ToolGCodeSender(CNCjob, AppTool):
             if any(not math.isfinite(value) for point in points for value in point):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map contains invalid values."))
                 return
+            segment = None
             if self._job_text(target) != target.source_file or SenderGen.needs_segmentation(target):
+                segment = self._seg_len(target)
                 lines, _count = split_long_moves(
-                    lines, self._seg_len(target),
+                    lines, segment,
                     decimals=target.coords_decimals)
             # a private engine: the simulated heights stay out of the interpolation state of the real map
             leveler = LevellingEngine(self.app, arc_segment=self.levelling._al_arc_segment(target))
+            job = SenderGen.job_proxy(target, lines)
+            job.level_segment = segment
             result = leveler.autolevell_gcode(
-                SenderGen.job_proxy(target, lines), self.ui.al_method_radio.get_value(),
+                job, self.ui.al_method_radio.get_value(),
                 snapshot=(points, target.units.upper(), self.levelling._al_grid_tolerance()), strict=True)
             if result is None:
                 return

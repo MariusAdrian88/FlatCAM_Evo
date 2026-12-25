@@ -310,6 +310,66 @@ def test_delayed_reports_and_prefetch_do_not_false_trip_on_coarse_steps(monkeypa
     assert api.state == State.IDLE
 
 
+def test_cancel_before_first_packet_does_not_create_a_backlash_reversal(monkeypatch):
+    api, clock = jog_api(monkeypatch, reverse=True)
+    api.config.axes[0].backlash_mm = .2
+    api.config.axes[0].backlash_compensation_enabled = True
+    api.config.unverified.backlash = True
+    api.push_config()
+    api._usb.positions[0] = api._acc.steps[0] = 10000
+    held = iter((True, False))
+    api.jog_start(0, 0, 120, should_continue=lambda: next(held, False))
+    assert not sent_deltas(api)
+    api.jog_start(0, 1, 120)
+    assert api._usb.positions[0] == 0
+
+
+def test_limit_step_inherits_inches_unless_overridden(monkeypatch):
+    from dataclasses import replace
+    from appPlugins.Common.ecut import SignalPolarity
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+
+    api, clock = jog_api(monkeypatch, reverse=True)
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    engine = EcutGcodeEngine(api)
+    engine.execute_line('G20')
+    poll = api._usb.poll
+    api._usb.poll = lambda: replace(poll(), inputs_0_15=4)
+    api.poll()
+    engine.execute_line('$J=G91 X-0.05 F2')
+    assert api.logical_position_mm()[0] == pytest.approx(.73)
+    engine.execute_line('$J=G21 G91 X-0.1 F50')
+    assert api.logical_position_mm()[0] == pytest.approx(.63)
+
+
+@pytest.mark.parametrize('name, already_active', [('DOOR', True), ('FEED_HOLD', False)])
+def test_limit_recovery_requires_clear_hold_inputs(monkeypatch, name, already_active):
+    from dataclasses import replace
+    from appPlugins.Common.ecut import SignalPolarity
+
+    api, clock = jog_api(monkeypatch, reverse=True)
+    api.config.safety.feed_hold_on_door_open = True
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    api.configure_input(name, pin=3, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=50)
+    poll = api._usb.poll
+    bits = 12 if already_active else 4
+    api._usb.poll = lambda: replace(poll(), inputs_0_15=bits)
+    api.poll()
+    clock.sleep(.1)
+    api.poll()
+    assert api.state == State.ESTOP
+    bits = 12
+    with pytest.raises(EcutError):
+        api.jog_off_limit(0, 1, 120)
+    assert not sent_deltas(api)
+    bits = 4
+    api.poll()
+    clock.sleep(.1)
+    api.poll()
+    api.step_off_limit(0, -.1, 120)
+    assert api.logical_position_mm()[0] == pytest.approx(1.9)
+
+
 def backlash_jog_api(monkeypatch):
     api, clock = jog_api(monkeypatch, reverse=True)
     api.config.axes[0].backlash_mm = 1.0

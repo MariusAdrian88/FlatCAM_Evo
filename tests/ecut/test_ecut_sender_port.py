@@ -1282,10 +1282,43 @@ def test_utf8_comment_bytes_are_text_not_realtime_commands(connection):
     assert engine.lines == ['(Plăcuță ș à Å)G21']
 
 
+def test_reset_rejects_a_write_waiting_for_queue_space(connection):
+    port, api, engine = connection
+    port.MAX_PENDING_BYTES = 4
+    port.write(b'G1 X')
+    waiting = threading.Event()
+    errors = []
+
+    def writer():
+        with port._condition:
+            waiting.set()
+            try:
+                port.write(b'1\n')
+            except serial.SerialException as exc:
+                errors.append(exc)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    assert waiting.wait(1)
+    port.write(b'\x18')
+    thread.join(1)
+    assert errors and not engine.lines
+
+
 def test_soft_reset_wins_over_jog_cancel_in_one_write(connection):
+    _assert_soft_reset_wins_over_jog_cancel(connection, (b'\x18\x85',))
+
+
+def test_soft_reset_wins_over_jog_cancel_in_separate_writes(connection):
+    _assert_soft_reset_wins_over_jog_cancel(connection, (b'\x18', b'\x85'))
+
+
+def _assert_soft_reset_wins_over_jog_cancel(connection, writes):
     port, api, engine = connection
     wait_for(lambda: not port._startup_pending and not port._active)
-    port.write(b'\x18\x85')
+    with port._condition:
+        for data in writes:
+            port.write(data)
     wait_for(lambda: any(name == 'reset' for name, _ in api.calls))
 
 

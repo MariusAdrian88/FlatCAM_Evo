@@ -382,6 +382,32 @@ class TestToolPassesTheUnits(unittest.TestCase):
         return tool, target
 
 
+    def test_strict_import_refuses_unsplit_cuts_and_ambiguous_blocks(self):
+        for move in ('G91 G1 X10', 'G1 X10 S9000', 'G1 X10 Z-0.1 Z-4 F100',
+                     'G1 X10 F100 F200', 'G0 G1 X10', 'G91 G90 G1 X10',
+                     'G1 G1.01 X10', 'G1.01 X10', 'G1.01'):
+            with self.subTest(move=move):
+                tool, target = self.tool_and_target('G90\nG0 X0 Y0 Z0\n' + move + '\n')
+                target.gcode_imported = True
+                target.seg_x = target.seg_y = 1
+                tool.levelling._al_offset_fn = lambda x, y: 0.6 if x == 5 else 0
+                self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
+
+    def test_probe_zero_outside_triangle_loses_map_reference(self):
+        tool, target = self.tool_and_target(
+            'G90\nG0 X9 Y9 Z2\nG38.2 Z-1 F50\nG92 Z0\nG0 X0 Y0 Z2\nG1 Z-0.1 F100\n')
+        points = [(0, 0, 0), (10, 0, 0.5), (0, 10, 0.5)]
+        tool.levelling._al_points = points
+        tool.levelling._al_offset_fn = lambda x, y: nearest_offset(points, x, y)
+        self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
+
+    def test_drilling_requires_xy_plane_before_expansion(self):
+        from appPlugins.ToolGcodeSender.SenderGen import inherited_mode_error
+        for cycle in ('G81', 'G82', 'G83'):
+            for plane in ('G18', 'G19'):
+                self.assertIsNotNone(inherited_mode_error([cycle], (plane, 'G0')))
+                self.assertIsNone(inherited_mode_error(['G17', cycle], (plane, 'G0')))
+
     def test_strict_rejects_an_unsupported_cycle(self):
         from tests.test_levelling_tool import emitted
         tool, target = self.tool_and_target(

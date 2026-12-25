@@ -2018,7 +2018,7 @@ class EcutAPI:
             if self._state in (State.RUNNING, State.PAUSED):
                 self._set_state(State.IDLE)
             return
-        self._travel(axis, (1 if direction == 0 else -1) * (1 if self._axis_scale(axis) > 0 else -1))
+        moved = False
         self._running = self._jog_active = True
         self._traj_id = (self._traj_id + 1) & 0xffffff
         submitted = 0
@@ -2079,6 +2079,9 @@ class EcutAPI:
                     return
                 last_send = time.monotonic()
                 self._usb.send_motion([encode_motion_record(self._traj_id, value) for value in chunk])
+                if not moved and any(value[axis] for value in chunk):
+                    self._travel(axis, (1 if direction == 0 else -1) * (1 if self._axis_scale(axis) > 0 else -1))
+                    moved = True
                 for value in chunk:
                     self._acc.advance(value)
                 submitted += len(chunk)
@@ -2161,10 +2164,30 @@ class EcutAPI:
             raise EcutError('Jog refused: active limit %s. Only a jog of that axis away from the switch is '
                             'permitted, and only with one active limit input; else move the axis by hand'
                             % (', '.join(active) or 'none, reset first'))
+        self._check_resume_inputs()
+        holds = ['FEED_HOLD']
+        if self._config.safety.feed_hold_on_door_open:
+            holds.append('DOOR')
+        enabled = [name for name in holds if self._config.inputs[name].enabled]
         self._limit_off = away
         self._limit_jog = True
         try:
             self.push_config()
+            # Initialization clears debounce history. Require fresh, stable releases before moving.
+            if enabled:
+                delay = max(self._config.inputs[name].debounce_ms for name in enabled) / 1000
+                deadline = time.monotonic() + delay + .5
+                while True:
+                    self._require_state(State.IDLE)
+                    self._check_resume_inputs()
+                    if any(self._input_pending.get(name, (False,))[0] for name in enabled):
+                        raise EcutRefused('Jog off a limit refused: a hold input is active')
+                    if all(self._input_values.get(name) is False for name in enabled):
+                        break
+                    if time.monotonic() >= deadline:
+                        raise EcutRefused('Jog off a limit refused: hold inputs not confirmed')
+                    time.sleep(.001)
+                    self.poll()
             yield
         finally:
             self._limit_off = None

@@ -490,7 +490,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
             if live_wcs not in wcs_z or wcs not in wcs_z:
                 raise ValueError(_("The %s at the job start is not known.") % _("work coordinate system"))
             live_z += wcs_z[live_wcs] - wcs_z[wcs]
-        if offset is not None:
+        if offset is not None and not tool_change:
             if live_tlo is None:
                 raise ValueError(_("The %s at the job start is not known.") % _("tool length offset"))
             live_z += live_tlo - offset_z
@@ -589,17 +589,22 @@ def _dwell_after_spindle_start(lines, seconds, motion):
         if 4 in g_words:
             return      # the dwell of the job
         axes = any(k in 'XYZA' for k, _v in words)
+        cycle = any(v in (73, 76) or 81 <= v <= 89 for v in g_words)
+        if cycle or (axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5})):
+            if free is None:
+                raise ValueError(_("Cannot add the spindle dwell before the first feed move. "
+                                   "Put M3 or M4 on a separate line."))
+            break
         if free is None and not axes and not any(k == 'P' for k, _v in words) and not any(
                 v in (10, 28, 30, 53, 92, 92.1) for v in g_words) and not any(
                 k == 'M' and v in (0, 1, 2, 5, 30) for k, v in words):
             free = index
-        if axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5}):
-            break
     if free is not None:
         lines[free] = '%s G4 P%g' % (lines[free].split(';', 1)[0].rstrip(), seconds)
 
 
-def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, spindle_dwell, initial, live_z=None):
+def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, spindle_dwell, initial, live_z=None,
+                       live_frame=None):
     """The lines to write after the operator changed the tool at the M6 line `m6_index` (0-based).
 
     :param next_index: the index of the line that the stream continues with (after the M6 and an M0-only line)
@@ -609,7 +614,7 @@ def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, s
     lines_tc = list(lines)
     lines_tc[m6_index] = _strip_m6_block(lines_tc[m6_index])
     preamble, resumed = restart_preamble(lines_tc, m6_index + 1, travel_z, units, decimals, spindle_dwell,
-                                         tool_change=True, initial=initial, live_z=live_z)
+                                         tool_change=True, initial=initial, live_z=live_z, live_frame=live_frame)
     if resumed[0]:
         preamble.append(resumed[0])
     return preamble, resumed[next_index - m6_index:]
@@ -841,8 +846,8 @@ def inherited_mode_error(lines, live):
         codes = {value for letter, value in words if letter == 'G'}
         plane_set = plane_set or bool(codes & {17, 18, 19})
         motion_set = motion_set or bool(codes & {0, 1, 2, 3, 80, 81, 82, 83})
-        if not plane_set and plane not in (None, 'G17') and codes & {2, 3}:
-            return _("The program has an arc and no plane word, and the controller is not in G17. "
+        if not plane_set and plane not in (None, 'G17') and codes & {2, 3, 81, 82, 83}:
+            return _("The program has an arc or drilling cycle and no plane word, and the controller is not in G17. "
                      "Send G17, then press Start again.")
         axes = any(letter in 'XYZ' for letter, _value in words)
         if axes and not motion_set and motion not in (None, 'G0') and not codes & {28, 30, 53, 92, 10}:
@@ -992,7 +997,10 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
         if count:
             prepared.diagnostics.append('%s: %d' % (_("Long G1 moves split for the levelling"), count))
     stats = {}
-    result = autolevell(job_proxy(target, lines), level.method, snapshot=level.snapshot,
+    job = job_proxy(target, lines)
+    if level.split_moves:
+        job.level_segment = level.seg_len
+    result = autolevell(job, level.method, snapshot=level.snapshot,
                         diagnostics=prepared.diagnostics, home_wcs=level.home_wcs, strict=True, stats=stats)
     if result is None:
         prepared.error = ''

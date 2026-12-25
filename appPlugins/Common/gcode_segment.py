@@ -38,8 +38,8 @@ def _fmt(value, decimals):
 
 
 def _g_key(g):
-    """The G number as a rounded string: 38.2 -> '38.2', 1 -> '1.0'."""
-    return '%.1f' % g
+    """Keep distinct G numbers distinct: G1.01 must never become G1."""
+    return str(float(g))
 
 
 class _ModalState:
@@ -186,6 +186,28 @@ class _ModalState:
                 'keys': keys, 'start': start, 'blocked': blocked}
 
 
+def ambiguous_block(words):
+    """A rewrite must not collapse repeated values or competing modal commands."""
+    seen = set()
+    for letter, value in words:
+        if letter == 'G':
+            key = next((group for group in _MODAL_GROUPS if value in group), ('G', value))
+        elif letter in 'XYZFSNIJKRPQL':
+            key = letter
+        else:
+            continue
+        if key in seen:
+            return True
+        seen.add(key)
+    return False
+
+
+_MODAL_GROUPS = ((0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80, 81, 82, 83),
+                 (17, 18, 19), (20, 21), (40, 41, 42), (43, 43.1, 49),
+                 (54, 55, 56, 57, 58, 59, 59.1, 59.2, 59.3),
+                 (90, 91), (90.1, 91.1), (93, 94, 95), (98, 99))
+
+
 def split_long_moves(lines, max_len, decimals=4):
     """
     Split each absolute G1 move with X or Y that is longer than `max_len`
@@ -235,6 +257,7 @@ def split_long_moves(lines, max_len, decimals=4):
             state.motion == 1 and state.dist == 90 and state.inverse is False and
             ('X' in axes or 'Y' in axes) and
             letters <= set('GXYZFN') and all(k in _SPLIT_G_KEYS for k in keys) and
+            not ambiguous_block(words) and
             None not in (start['X'], start['Y'], start['Z']) and
             None not in (pos['X'], pos['Y'], pos['Z'])
         )

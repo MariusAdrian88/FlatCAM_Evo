@@ -649,20 +649,28 @@ class EcutSenderPort:
                 if emergency == 0x85 and self._jog_request is not None:
                     self.stop_jog()
                 else:
+                    reset_pending = emergency == 0x85 and ('realtime', 0x18) in self._controls
                     self._clear_commands()
+                    if reset_pending:
+                        self._controls.append(('realtime', 0x18))
                     self._rx.clear()
                 self._controls.append(('realtime', emergency))
-            if normal and (self._program_failed or self._prepare_request is not None
-                           or self._prepared_ready or self._jog_request is not None or self._motion_request is not None):
-                raise serial.SerialException('E-Cut program is preparing, executing or requires reset')
-            if len(normal) > self.MAX_PENDING_BYTES:
-                raise serial.SerialTimeoutException('E-Cut host queue capacity exceeded')
-            while self._queued_bytes + len(normal) > self.MAX_PENDING_BYTES:
+            epoch = self._epoch
+            while True:
+                if normal and (self._program_failed or self._prepare_request is not None or self._prepared_ready
+                               or self._jog_request is not None or self._motion_request is not None):
+                    raise serial.SerialException('E-Cut program is preparing, executing or requires reset')
+                if len(normal) > self.MAX_PENDING_BYTES:
+                    raise serial.SerialTimeoutException('E-Cut host queue capacity exceeded')
+                if self._queued_bytes + len(normal) <= self.MAX_PENDING_BYTES:
+                    break
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     raise serial.SerialTimeoutException('E-Cut host queue is full')
                 self._condition.wait(remaining)
                 self._require_open()
+                if epoch != self._epoch:
+                    raise serial.SerialException('E-Cut write cancelled while waiting for queue space')
             candidate = self._partial + normal
             if any(len(line) > self.MAX_LINE_BYTES for line in candidate.replace(b'\r', b'\n').split(b'\n')):
                 raise serial.SerialException('E-Cut command line is too long')

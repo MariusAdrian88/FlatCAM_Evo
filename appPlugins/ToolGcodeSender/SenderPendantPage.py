@@ -105,7 +105,7 @@ function api(path, body, signal) {
     return r.json();
   });
 }
-var latest = 0, pending = null, units = null;
+var latest = 0, pending = null, units = null, aLinear = null;
 function feedback(text) { $('refusal').textContent = text; $('refusal').style.display = 'block'; }
 function send(body) {
   var attempt = ++latest;
@@ -135,10 +135,13 @@ function clock(s) {
 function show(s) {
   $('offline').style.display = 'none';
   // a step typed for other units is never kept
-  if (s.units && s.units !== units) {
+  var hasA = (s.axes || '').indexOf('A') >= 0 && typeof s.a_linear === 'boolean';
+  var nextLinear = hasA ? s.a_linear : null;
+  if (s.units && (s.units !== units || nextLinear !== aLinear)) {
     units = s.units;
+    aLinear = nextLinear;
     $('step').value = units === 'IN' ? '0.05' : '1';
-    $('stepunit').textContent = units === 'IN' ? '(inch)' : '(mm)';
+    $('stepunit').textContent = (units === 'IN' ? '(inch)' : '(mm)') + (aLinear === false ? ' (A: degrees)' : '');
   }
   var live = s.connected && s.fresh === true;
   $('controls').disabled = !live || s.monitor_only;
@@ -175,7 +178,7 @@ function show(s) {
   $('ovs').textContent = 'Feed ' + (s.feed_ov == null ? '-' : s.feed_ov) + '%  Rapid ' +
     (s.rapid_ov == null ? '-' : s.rapid_ov) + '%  Spindle ' + (s.spindle_ov == null ? '-' : s.spindle_ov) + '%';
   $('motion').style.display = s.motion === true ? 'block' : 'none';
-  var hasA = (s.axes || '').indexOf('A') >= 0, aOnly = document.querySelectorAll('.aonly');
+  var aOnly = document.querySelectorAll('.aonly');
   for (var k = 0; k < aOnly.length; k++) { aOnly[k].style.visibility = hasA ? 'visible' : 'hidden'; }
 }
 var polling = false, lastStatus = null;
@@ -221,7 +224,7 @@ document.addEventListener('click', function (e) {
   else if (b.dataset.a) { send({ action: b.dataset.a }); }
   else if (b.dataset.j) {
     var step = parseFloat($('step').value);
-    if (step > 0) { send({ action: 'jog', direction: b.dataset.j, step: step, units: units }); }
+    if (step > 0) { send({ action: 'jog', direction: b.dataset.j, step: step, units: units, a_linear: aLinear }); }
   } else if (b.dataset.z) { send({ action: 'zero', axis: b.dataset.z }); }
 });
 poll();

@@ -390,14 +390,30 @@ class LevellingEngine:
                 state['map_ceiling'] = ceiling / text_factor
             offset_fn = self._al_offset_fn
 
+            def in_footprint(x, y):
+                return footprint.distance(Point(x * text_factor, y * text_factor)) <= tol
+
             def coverage_offset(x, y):
-                if footprint.distance(Point(x * text_factor, y * text_factor)) > tol:
+                if not in_footprint(x, y):
                     state['outside'] += 1
                 return offset_fn(x, y)
 
             state['coverage_offset'] = coverage_offset
+            state['in_footprint'] = in_footprint
         sources = {tooluid: target_obj.tools[tooluid].get('gcode') or '' for tooluid in target_obj.tools.keys()}
+        if strict:
+            from appPlugins.Common.gcode_segment import ambiguous_block, _words, _COMMENT_RE
+
+            for source in sources.values():
+                for line in source.splitlines():
+                    if ambiguous_block(_words(_COMMENT_RE.sub(' ', line).split(';', 1)[0])):
+                        self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                            _("Repeated words or conflicting modes in the G-code"), line))
+                        return None
+            state['max_cut'] = getattr(target_obj, 'level_segment', None)
         if target_obj.gcode_imported is True:
+            if strict and state['max_cut'] is None:
+                state['max_cut'] = state['arc_segment']
             # the moves of an imported file are not segmented: split the long G1 moves so that the height map
             # levels the cut between their ends too
             sources = self._al_split_imported(sources, state['arc_segment'], self._al_decimals)
@@ -414,6 +430,10 @@ class LevellingEngine:
             result[tooluid] = text
 
         if strict:
+            if state.get('long_cut'):
+                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                    _("A long G1 move could not be split for height compensation"), state['long_cut']))
+                return None
             counts = [(_("arcs"), state['arcs']), (_("relative moves"), state['relative']),
                       (_("unparsed lines"), state['unparsed']), (_("unknown position or mode"), state['unknown']),
                       (_("other frame or work origin"), state['frame']),

@@ -779,6 +779,8 @@ def _in_map(state, point):
     """
     :return: True if `point` (x, y) is inside the bounds of the probe points.
     """
+    if 'in_footprint' in state:
+        return state['in_footprint'](*point)
     bounds = state['map_bounds']
     if bounds is None:
         return False
@@ -1818,6 +1820,8 @@ def _level_line(line, state, offset_fn, decimals):
                 state['cycles'] += 1
             else:
                 state['unknown'] += 1
+        elif unknown_gs:
+            state['unknown'] += 1
         return line
 
     if (state['cycle'] is True and state['cycle_code'] in _SUPPORTED_CYCLE_G_CODES
@@ -1844,6 +1848,7 @@ def _level_line(line, state, offset_fn, decimals):
     absolute = state.get('abs', True)
     start = (state['X'], state['Y'], state['Z'])
     was_known = _all_known(state)
+    xy_known = {'X', 'Y'} <= state['known']
     is_motion = state['G'] in _MOTION_G_CODES and not is_non_motion_cmd
     for axis, value in [('X', x_val), ('Y', y_val), ('Z', z_val)]:
         if value is not None:
@@ -1858,6 +1863,13 @@ def _level_line(line, state, offset_fn, decimals):
                 state['known'].add(axis)
             elif state[axis] is not None:
                 state[axis] += value
+
+    max_cut = state.get('max_cut')
+    if (max_cut is not None and is_motion and state['G'] == 1 and xy_known
+            and absolute is not None and has_xyz):
+        # Two rounded coordinates per endpoint can lengthen a split chord slightly.
+        if math.hypot(state['X'] - start[0], state['Y'] - start[1]) > max_cut + math.sqrt(2) * 10 ** -decimals:
+            state['long_cut'] = line
 
     if (state['G'] in (2, 3) and not is_non_motion_cmd
             and (has_xyz or any(letter in info['words'] for letter in 'IJR'))):

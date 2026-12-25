@@ -39,6 +39,9 @@ class TclCommandSetMachineProfile(TclCommand):
     }
 
     def execute(self, args, unnamed_args):
+        sender = getattr(self.app, 'grbl_sender_tool', None)
+        if sender is not None and sender.job_active() is True:
+            self.raise_tcl_error('A job is running. Select another machine profile after it ends.')
         name = str(args['name'])
         if name != RESERVED_NAME and name not in [p.name for p in list_profiles(profiles_folder(self.app))]:
             self.raise_tcl_error('Machine profile not found: %s' % name)

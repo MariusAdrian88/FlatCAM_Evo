@@ -132,6 +132,25 @@ def machine_client():
     return client, sender, job, calls
 
 
+def test_machine_disconnect_reports_native_refusal(subtests):
+    from types import SimpleNamespace
+
+    from appMCP import Machine
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+
+    for situation in ('held', 'idle'):
+        with subtests.test(situation):
+            client, sender, job, calls = machine_client()
+            sender._connect_dialog_open = sender._reconnect_ticking = False
+            sender._reconnect_stop = lambda: False
+            sender._continuous_jog = None
+            sender._spindle_on = situation == 'idle'
+            sender._machine_situation = lambda: situation
+            sender.app.inform = SimpleNamespace(emit=lambda text: None)
+            sender.on_grbl_connect = lambda: ToolGCodeSender.on_grbl_connect(sender)
+            assert Machine.dispatch(client, 'flatcam_machine_disconnect', {})['status'] == 'error'
+
+
 def test_machine_approved_native_actions(monkeypatch, subtests):
     from appMCP import Machine
 

@@ -1840,6 +1840,45 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._on_status_report({'state': 'Idle', 'ov': (100, 100, 100)})
         self.assertEqual(self.tool.ui.spindle_button.text(), 'Spindle OFF')
 
+    def test_paused_console_keeps_job_controls_available(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.connect(FakeGrbl())
+        self.tool.grbl._controller_state = 'Tool'
+        self.assertTrue(self.tool.job_active())
+        self.tool.grbl._controller_state = 'Idle'
+        op = self.tool.grbl._grbl_reserve('command')
+        try:
+            self.tool.grbl._controller_state = 'Hold'
+            self.assertTrue(self.tool.job_active())
+        finally:
+            self.tool.grbl._grbl_release(op)
+
+    def test_linear_a_uses_display_step_and_feed_and_unknown_type_cannot_jog(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        port = FakeGrbl()
+        self.connect(port)
+        tool = self.tool
+        tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        tool.grbl._grbl_caps = {'axes': 'XYZA'}
+        tool.grbl._grbl_identity = {'firmware': 'grblHAL', 'axis_letters': 'XYZA'}
+        tool.units = tool.app.app_units = 'IN'
+        tool._grbl_settings = {}
+        tool.on_grbl_jog('aplus')
+        self.assertFalse(any(cmd.startswith('$J') for cmd in port.commands()))
+        tool._grbl_settings = {376: 2}
+        tool._grbl_apply_capabilities()
+        self.assertTrue(tool.ui.jog_a_step_entry.isHidden())
+        tool.ui.jog_step_entry.set_value(0.125)
+        tool.ui.jog_fr_entry.set_value(12)
+        tool.app.options['tools_grbl_keyboard_jog'] = True
+        tool.ui.continuous_jog_cb.setChecked(False)
+        tool.key_jog('aminus', True)
+        self.assertEqual([cmd.split() for cmd in port.commands() if cmd.startswith('$J')],
+                         [['$J=G91', 'G20', 'A-%.*f' % (tool.app.decimals, 0.125),
+                           'F%s' % tool.ui.jog_fr_entry.get_value()]])
+
     def test_a_axis_controls(self):
         from tests.test_levelling_tool import FakeGrbl
 
@@ -2725,6 +2764,27 @@ class TestDockedJogPage(unittest.TestCase):
         self.wait_native(lambda: self.tool.grbl._grbl_op is None)
         button.setDown(False)
 
+    def test_held_linear_a_converts_inch_feed_to_metric_segments(self):
+        port = self.native_ready()
+        tool = self.tool
+        tool.grbl._grbl_caps = {'axes': 'XYZA'}
+        tool.grbl._grbl_identity = {'firmware': 'grblHAL', 'axis_letters': 'XYZA'}
+        tool._grbl_settings = {376: 0}
+        tool.units = tool.app.app_units = 'IN'
+        tool.ui.jog_fr_entry.set_value(10)
+        button = tool.ui.jog_wdg.jog_a_plus_button
+        button.setVisible(True)
+        button.setDown(True)
+        button.pressed.emit()
+        try:
+            self.wait_native(lambda: any(d.startswith(b'$J') for d in port.written))
+            command = next(d for d in port.written if d.startswith(b'$J'))
+            self.assertEqual(command.strip(), b'$J=G91 G21 A0.846666667 F254.000000000')
+        finally:
+            button.setDown(False)
+            tool._stop_continuous_jog()
+            self.wait_native(lambda: tool.grbl._grbl_op is None)
+
     def test_held_a_button_stays_enabled_and_refresh_keeps_the_jog(self):
         from PyQt6 import QtTest
 
@@ -3567,6 +3627,31 @@ class TestActionRules(unittest.TestCase):
         ('hold', {}), ('resume', {}), ('stop', {}), ('estop', {}), ('feed_ov', {'value': '+10'}),
         ('jog', {'direction': 'xplus', 'step': 1.0}), ('zero', {'axis': 'x'}), ('home', {}))
 
+    def test_pendant_linear_a_limits_and_stale_units(self):
+        import json
+        from appPlugins.ToolGcodeSender.SenderPendant import PendantServer, _BadRequest
+
+        tool, fake = self.make()
+        tool.app.options['tools_grbl_pendant_motion'] = True
+        tool.app.app_units = tool.units = 'IN'
+        tool.ui.jog_fr_entry.get_value.return_value = 10.0
+        tool.grbl._grbl_caps = {'axes': 'XYZA'}
+        tool.grbl._grbl_identity = {'firmware': 'grblHAL', 'axis_letters': 'XYZA'}
+        tool._grbl_settings = {376: 0}
+        tool._pendant_data = {'a_linear': True}
+        server = PendantServer(lambda: tool._pendant_data, None, 'tok', lambda: True, lambda: 20.0)
+        tool._pendant = server
+        request = dict(action='jog', direction='aplus', step=21, units='IN', a_linear=True)
+        with self.assertRaises(_BadRequest):
+            server.checked_command(json.dumps(request).encode())
+        request['step'] = 0.125
+        action, args = server.checked_command(json.dumps(request).encode())
+        for stale in (dict(units='MM'), dict(step=21), dict(a_linear=False)):
+            tool._on_pendant_request(action, {**args, **stale}, tool._pendant_generation)
+        self.assertFalse(fake.written)
+        tool._on_pendant_request(action, args, tool._pendant_generation)
+        self.assertTrue(any(data.startswith(b'$J=G91 G20 A0.125') for data in fake.written), fake.written)
+
     def test_pendant_requests_follow_action_rules(self):
         """The pendant has no policy of its own: a request writes exactly when the S7 rules allow its action."""
         names = {'feed_ov': 'override'}
@@ -3791,6 +3876,48 @@ class TestIOStatusMonitor(unittest.TestCase):
             self.read_status(tool)
             self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
             self.assertEqual(tool.grbl._grbl_safety_generation, 1)
+
+    def test_unterminated_serial_input_yields_to_cancellation(self):
+        import serial
+
+        class NoisyPort(serial.Serial):
+            @property
+            def in_waiting(self):
+                return 1
+
+            def read(self, size=1):
+                if op.cancel.is_set():
+                    raise AssertionError('continued reading after cancellation')
+                op.cancel.set()
+                return b'x' * size
+
+        tool, fake = self.make()
+        port = NoisyPort(timeout=0.1)
+        port.is_open = True
+        tool.grbl.grbl_ser_port = port
+        op = tool.grbl._grbl_reserve('command')
+        try:
+            self.assertEqual(tool.grbl._grbl_readline(op, port), b'x')
+            self.assertEqual(tool.grbl._grbl_readline(op, port), b'')
+        finally:
+            port.is_open = False
+            tool.grbl._grbl_release(op)
+
+    def test_buffered_external_owner_stops_next_macro_move(self):
+        for field in ('MPG:1', 'SD:Pending'):
+            with self.subTest(field=field):
+                tool, fake = self.make()
+                op = tool.grbl._grbl_reserve('macro', motion=True)
+                fake.rx.append(('<Idle|MPos:0,0,0|%s>\r\n' % field).encode())
+                self.assertEqual(tool.grbl._grbl_transact(op, 'G0 X2')[1], 'error')
+                self.assertNotIn(b'G0 X2\n', fake.written)
+                tool.grbl._grbl_release(op)
+
+    def test_delayed_port_loss_does_not_close_replacement(self):
+        tool, replacement = self.make()
+        self.assertFalse(tool.grbl._grbl_close_port(port=MonitorFake()))
+        self.assertIs(tool.grbl.grbl_ser_port, replacement)
+        self.assertTrue(self.read_status(tool).startswith('<Idle'))
 
     def test_reply_pending_does_not_stop_the_query_but_stops_a_command(self):
         tool, fake = self.make()

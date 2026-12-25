@@ -892,8 +892,8 @@ class GrblClient:
             comes from there); a failed close shows its error instead.
         """
         with self._grbl_op_lock:
-            if attempt is not None and (self._grbl_connect_attempt is not attempt or (
-                    port is not None and self.grbl_ser_port is not port)):
+            if ((attempt is not None and self._grbl_connect_attempt is not attempt) or
+                    (port is not None and self.grbl_ser_port is not port)):
                 return False
             # a pending levelled Start request is old (we hold the lock: no helper call)
             self._start_seq += 1
@@ -1283,6 +1283,10 @@ class GrblClient:
             if (op.cancel.is_set() or op.safety_generation != self._grbl_safety_generation or
                     op.port is not port or self.grbl_ser_port is not port):
                 return b''
+            # pyserial's readline restarts its timeout for every byte. Take one bounded
+            # chunk instead; the caller buffers partial lines and checks the epoch again.
+            if isinstance(port, serial.serialutil.SerialBase):
+                return port.read(max(1, min(port.in_waiting, 1024)))
             return port.readline()
 
     def _grbl_read_more_locked(self, op, port):
@@ -1534,6 +1538,9 @@ class GrblClient:
             text, status = self._grbl_prepare_locked(op, port)
             if status is not None:
                 return text, status
+            if (op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned) and
+                    cmd.upper() not in ('', '$G', '$#', '$$', '$I', '$+', '$X', 'M5')):
+                return _("External SD/MPG execution owns the controller. Release it at its source first."), 'error'
             # Tool measurements must also retire changed settings/requests at the write boundary.
             if guard is not None:
                 reason = guard()
@@ -2222,7 +2229,7 @@ class GrblClient:
                 command = 'G38.2 %s%.4f F%.4f' % (axis.upper(), target, feed)
                 text = step(command, timeout=probe_timeout)
                 position = self._al_check_axis_probe_reply(
-                    command, text, direction, start, distance, offset, scale)
+                    command, text, direction, start, distance, offset, scale, report_setting == 1.0)
                 staged[direction] = position
 
                 # Pull off the contact along the approach axis, then lift to the safe Z.
@@ -2353,7 +2360,7 @@ class GrblClient:
         self._emit_edge_probe_result(result)
         return True
 
-    def _al_check_axis_probe_reply(self, command, text, direction, start, distance, offset, scale):
+    def _al_check_axis_probe_reply(self, command, text, direction, start, distance, offset, scale, report_inches):
         """
         Check the reply of 1 directional G38.2 move.
 
@@ -2373,7 +2380,9 @@ class GrblClient:
         travelled = (primary - primary_start) * sign
         if travelled <= tolerance or abs(primary - primary_start) > distance + tolerance:
             raise _GrblProbeAbort(command, text, 'probe_invalid')
-        if abs(other - other_start) > tolerance:
+        # Status and PRB are rounded independently, to three mm or four inch decimals.
+        resolution = (0.0001 if report_inches else 0.001) * scale
+        if abs(other - other_start) > tolerance or abs(z - start[2]) > resolution + 1e-9:
             raise _GrblProbeAbort(command, text, 'probe_invalid')
         return x, y, z
 

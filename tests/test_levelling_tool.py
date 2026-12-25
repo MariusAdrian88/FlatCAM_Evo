@@ -2977,6 +2977,15 @@ class TestGrblEdgeProbe(unittest.TestCase):
         self.assertIsNone(tool.grbl._grbl_recovery)
 
 
+    def test_horizontal_contact_must_keep_z_within_report_resolution(self):
+        for z, kind in ((0.001, 'edge'), (1.0, 'failed')):
+            with self.subTest(z=z):
+                fake = AxisFakeGrbl(machine_offset=(0.0, 0.0, z))
+                tool = self._tool(fake)
+                tool.on_grbl_edge_probe()
+                run_worker(tool)
+                self.assertEqual(self._result(tool)['kind'], kind)
+
     def test_centre_is_the_midpoint_of_opposed_contacts(self):
         fake = AxisFakeGrbl(edges={'xplus': 3.2, 'xminus': -3.8, 'yplus': 2.5, 'yminus': -1.5})
         tool = self._tool(fake)

@@ -940,13 +940,18 @@ class TestHostToolChangePreamble(unittest.TestCase):
 
     def test_the_spindle_start_of_the_job_after_the_resume_waits_once_before_the_first_cut(self):
         head = ['G0 X1 Y1 Z5', 'M5', 'T2 M6']
+        drill = ['G81 X5 Y5 Z-2 R1 F100', 'G80']
         for tail, expected in (
+                (['M3 S10000'] + drill, ['M3 S10000 G4 P3'] + drill),
                 (['M3 S9000', 'G0 X2', 'G1 Z-1 F100'], ['M3 S9000 G4 P3', 'G0 X2', 'G1 Z-1 F100']),
                 (['M3 S9000 X2', 'S9000', 'G1 Z-1 F100'], ['M3 S9000 X2', 'S9000 G4 P3', 'G1 Z-1 F100']),
                 (['M3 S9000', 'G0 X2', 'G4 P1', 'G1 Z-1 F100'], None),     # the dwell of the job
                 (['T3 M6', 'M3 S9000', 'G1 Z-1 F100'], None)):             # its own Resume starts the spindle
             with self.subTest(tail):
                 self.assertEqual(self.resume(head + tail, 2, dwell=3.0)[1], tail if expected is None else expected)
+        for tail in (['M3 S9000 G1 Z-1 F100'], ['M3 G0 X12', 'G1 Z-1 F100'], ['M3 S10000 G0 X5'] + drill):
+            with self.subTest(tail), self.assertRaisesRegex(ValueError, 'dwell'):
+                self.resume(head + tail, 2, dwell=3.0)
         # one dwell only: the preamble has it already
         preamble, rest = self.resume(['G0 X1 Y1 Z5', 'M3 S9000', 'T2 M6', 'M3 S9000', 'G1 Z-1 F100'], 2, dwell=3.0)
         self.assertEqual(sum('G4 ' in line for line in preamble + rest), 1)
@@ -1001,12 +1006,14 @@ class ToolPauseFake(FakeGrbl):
         self.g92 = (0.0, 0.0, 0.0)
         self.mpos = (0.0, 0.0, 0.0)
         self.g54 = (0.0, 0.0, 0.0)
+        self.tlo = 0.0
 
     def _answer(self, cmd):
         if cmd == '$G' and self.gc is not None:
             self._send(self.gc, 'ok')
         elif cmd == '$#':
-            self._send('[G54:%.3f,%.3f,%.3f]' % self.g54,'[G92:%.3f,%.3f,%.3f]' % self.g92, '[TLO:0.000]', 'ok')
+            self._send('[G54:%.3f,%.3f,%.3f]' % self.g54, '[G55:0,0,-20]',
+                       '[G92:%.3f,%.3f,%.3f]' % self.g92, '[TLO:%.3f]' % self.tlo, 'ok')
         elif cmd == '?':
             self._send('<%s|MPos:%.3f,%.3f,%.3f|FS:0,0>' % ((self.state,) + self.mpos))
         else:
@@ -1079,6 +1086,21 @@ class TestHostToolChangePolicy(unittest.TestCase):
         written = self.resume(tool, fake)
         self.assertLess(written.index('G0 Z5.0000'), written.index('G0 X20.0000 Y10.0000'))
 
+    def test_resume_raises_before_xy_with_the_new_tool_offset(self):
+        tool, fake = self.start('pause', 'G49\n' + self.PROGRAM)
+        fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        fake.tlo = 10.0
+        fake.mpos = (100.0, 100.0, 10.0)  # work Z is zero with the new tool
+        written = self.resume(tool, fake)
+        self.assertNotIn('G49', written)
+        self.assertLess(written.index('G0 Z5.0000'), written.index('G0 X20.0000 Y10.0000'))
+
+    def test_resume_raises_in_the_restored_work_frame_before_xy(self):
+        tool, fake = self.start('pause')
+        fake.gc = '[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        written = self.resume(tool, fake)
+        self.assertLess(written.index('G0 Z5.0000'), written.index('G0 X20.0000 Y10.0000'))
+
     def test_resume_refused_when_the_live_z_cannot_be_read(self):
         tool, fake = self.start('pause')
         fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
@@ -1089,12 +1111,10 @@ class TestHostToolChangePolicy(unittest.TestCase):
         self.assertIsNotNone(tool._tool_pause)
 
     def test_resume_rejected_by_the_profile_recheck_writes_nothing(self):
-        tool, fake = self.start('pause')
-        profile = object()
+        tool, fake = self.start_with_profile()
         tool._profile_compute = MagicMock(return_value=SenderGen._ProfileOutcome(out='', refused=SimpleNamespace()))
         tool._profile_present = MagicMock(return_value=False)
-        with patch('appPlugins.ToolGcodeSender.Sender.active_profile_of', return_value=profile):
-            written = self.resume(tool, fake)
+        written = self.resume(tool, fake)
         self.assertEqual(written, ['$#', '$G'])
         self.assertIs(tool._profile_compute.call_args.kwargs['correct'], False)
         tool._profile_present.assert_called_once()
@@ -1128,46 +1148,66 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 self.assertIn('X30', self.resume(tool, fake))
 
     def test_resume_refused_by_the_final_setup_read_keeps_the_pause(self):
-        tool, fake = self.start('pause')
+        tool, fake = self.start_with_profile()
         tool._stream_setup_key = 'k0'
         tool._profile_compute = MagicMock(return_value=SimpleNamespace(setup_key='k0'))
         tool._profile_present = MagicMock(return_value=True)
         tool.live_setup_changed = MagicMock(side_effect=[True, False])
-        with patch('appPlugins.ToolGcodeSender.Sender.active_profile_of',
-                   return_value=SimpleNamespace(name='P', rapid_max=1000.0)):
-            written = self.resume(tool, fake)
-            self.assertNotIn('X30', written)
-            self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'G21', 'G90'))], written)
-            self.assertIsNotNone(tool._tool_pause)
-            self.assertIsNone(tool.grbl._grbl_op)
-            self.assertIsNone(tool.action_allowed('resume'))
-            written = self.resume(tool, fake)
+        written = self.resume(tool, fake)
+        self.assertNotIn('X30', written)
+        self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'G21', 'G90'))], written)
+        self.assertIsNotNone(tool._tool_pause)
+        self.assertIsNone(tool.grbl._grbl_op)
+        self.assertIsNone(tool.action_allowed('resume'))
+        written = self.resume(tool, fake)
         self.assertIn('X30', written)
         self.assertIsNone(tool._tool_pause)
 
-    def test_resume_checks_the_offsets_that_the_operator_set_during_the_pause(self):
+    def start_with_profile(self):
         import tempfile
         from appCommon.machine_profile.profile import MachineProfile, save_profile
-        with tempfile.TemporaryDirectory() as folder:
-            save_profile(MachineProfile(name='Small', bed_x=100.0, bed_y=100.0), folder)
-            fake = ToolPauseFake()
-            fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
-            from tests.grbl_stream_helpers import make_stream_tool
-            tool = make_stream_tool(fake, source=self.PROGRAM)
-            tool.app.collection.get_by_name.return_value.z_move = 5.0
-            tool.app.options.update({'tools_grbl_m6_policy': 'pause', 'global_machine_profile': 'Small',
-                                     'global_machine_profiles_folder': folder})
-            tool.grbl._grbl_report_inches = False
-            tool._confirm_profile_stream = MagicMock(return_value=True)
-            tool._confirm_profile_resume = MagicMock(return_value=True)
-            tool.on_start()
-            self.assertIsNotNone(tool._tool_pause)
-            # G10 L2 P1 X250 of the operator: the work X moves 250 mm out of the 100 mm bed
-            fake.g54 = (250.0, 0.0, 0.0)
-            written = self.resume(tool, fake)
-            self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
-            self.assertIsNotNone(tool._tool_pause)
-            self.assertIsNone(tool.grbl._grbl_op)
+        from tests.grbl_stream_helpers import make_stream_tool
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        save_profile(MachineProfile(name='Small', bed_x=100.0, bed_y=100.0), folder)
+        fake = ToolPauseFake()
+        fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
+        tool = make_stream_tool(fake, source=self.PROGRAM)
+        tool.app.collection.get_by_name.return_value.z_move = 5.0
+        tool.app.options.update({'tools_grbl_m6_policy': 'pause', 'global_machine_profile': 'Small',
+                                 'global_machine_profiles_folder': folder})
+        tool.grbl._grbl_report_inches = False
+        tool._confirm_profile_stream = MagicMock(return_value=True)
+        tool._confirm_profile_resume = MagicMock(return_value=True)
+        tool.on_start()
+        self.assertIsNotNone(tool._tool_pause)
+        return tool, fake
+
+    def test_resume_requires_the_original_profile_even_after_confirmation(self):
+        tool, fake = self.start_with_profile()
+        tool.app.options['global_machine_profile'] = 'None'
+        self.assertEqual(self.resume(tool, fake), [])
+        self.assertIsNotNone(tool._tool_pause)
+        tool.app.options['global_machine_profile'] = 'Small'
+
+        def change_profile(*args, **kwargs):
+            tool.app.options['global_machine_profile'] = 'None'
+            return True
+
+        tool._profile_present = change_profile
+        written = self.resume(tool, fake)
+        self.assertEqual(tool.app.options['global_machine_profile'], 'None')
+        self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
+        self.assertIsNotNone(tool._tool_pause)
+        self.assertIsNone(tool.grbl._grbl_op)
+
+    def test_resume_checks_the_offsets_that_the_operator_set_during_the_pause(self):
+        tool, fake = self.start_with_profile()
+        # G10 L2 P1 X250 of the operator: the work X moves 250 mm out of the 100 mm bed
+        fake.g54 = (250.0, 0.0, 0.0)
+        written = self.resume(tool, fake)
+        self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
+        self.assertIsNotNone(tool._tool_pause)
+        self.assertIsNone(tool.grbl._grbl_op)
 
     def test_levelled_job_resumes_only_with_its_height_map_and_frame(self):
         from tests.grbl_stream_helpers import make_levelled_stream_tool

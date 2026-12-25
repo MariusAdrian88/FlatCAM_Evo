@@ -321,6 +321,11 @@ def test_set_machine_profile_takes_none_or_a_saved_name_and_refuses_an_unknown_o
     with pytest.raises(Exception, match='nope'):
         command.execute({'name': 'nope'}, [])
     assert app.defaults['global_machine_profile'] == 'bench'
+    app.grbl_sender_tool = SimpleNamespace(job_active=lambda: True)
+    with pytest.raises(Exception, match='job'):
+        command.execute({'name': 'None'}, [])
+    assert app.defaults['global_machine_profile'] == app.options['global_machine_profile'] == 'bench'
+    app.grbl_sender_tool = None
     command.execute({'name': 'None'}, [])
     assert app.options['global_machine_profile'] == 'None'
 

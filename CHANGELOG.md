@@ -30,6 +30,24 @@ GCode Sender, E-Cut planner:
 - changed: the time estimate of an E-Cut job uses the selected profile and the rapid values
 - fixed: older saved E-Cut settings without the new values are accepted
 
+GCode Sender, tool change and controller safety:
+- fixed: after a manual tool change, Resume checks the travel height in the work coordinate system of the job and keeps the new tool length offset. Switching work coordinates during the pause could cause a rapid X/Y move before the tool lifted
+- fixed: if the spindle cannot wait for the configured time before the first cut or drilling cycle on restart, the Sender refuses the restart and asks for M3 or M4 on a separate line
+- fixed: the active machine profile is protected during a job, including a tool change pause. Resume checks that the original profile still applies
+- fixed: an incomplete reply from a GRBL controller can no longer keep Reset waiting indefinitely. Losing a connection no longer closes a replacement port
+- fixed: a macro stops sending moves when the controller reports that the MPG or the SD card has taken control
+- fixed: an edge probe rejects a contact that reports a change in Z during a horizontal probe move
+- fixed: a paused console command or macro and a pending console tool change now count as active operations for the exit warning
+
+GCode Sender, levelling:
+- fixed: the Sender and simulation refuse long cuts that cannot be split at the requested spacing. Checking only the ends of such a move could miss a rise in the board between them
+- fixed: levelling rejects repeated axis or feed words, conflicting modes and unsupported motion codes before they can become valid cutting moves
+- fixed: a probe used to set Z zero must lie inside the measured area of the height map. A point inside its bounding rectangle but outside the measured area could shift every cutting depth
+- fixed: levelling refuses to expand drilling cycles that inherit G18 or G19 from the controller. Select G17 for drilling in the X/Y plane
+
+GCode Sender, jogging:
+- fixed: a linear A axis uses the X/Y/Z jog step, feedrate and units, including on the web pendant. A rotary A axis keeps its degree settings. Jogging A is refused if grblHAL does not report its axis type
+
 GCode Sender, safety:
 - fixed: Stop, Esc and E-Stop during a home cycle send the reset to the controller at once. Before, only a feed hold went out, which GRBL and grblHAL ignore in a home cycle, and the reset came 2 to 5 seconds later. The same is fixed for a Stop during a probe move or a dwell. After a Stop in a home cycle the machine needs Home
 - fixed: E-Cut: a feed hold is no longer lost when it comes while the next part of the program is planned, or in the last records of a part. Before, the rest of the program ran while the status showed Hold. The hold now stays until Resume, Stop or Reset, and the coolant outputs of the next part wait too
@@ -64,6 +82,9 @@ GCode Sender, virtual controllers:
 - fixed: the Bf: value of the virtual controllers counts only accepted blocks
 
 GCode Sender, E-Cut:
+- fixed: jogging away from a limit switch respects an active feed hold and the configured door interlock. A jog command without G20 or G21 uses the current units during limit recovery
+- fixed: Reset cancels writes waiting for space in the queue. A later jog cancel no longer discards a pending Reset
+- fixed: cancelling a jog before the axis moves no longer adds backlash compensation to the next move
 - added: in a limit alarm with one active limit input, the jog buttons, the keyboard jog and the web pendant can move the axis away from the switch: only that axis, only away from that side, at most 100 mm/min and 5 mm for each jog while the switch is active. Every other move stays refused. With two or more active limit inputs no jog is permitted, because the direction is not known. The direction comes from the name of the input (limit plus / limit minus)
 - fixed: an active E-stop input no longer closes the connection. The E-Cut stays connected in Alarm with the message "The board reports an active E-stop", the outputs are off and moves are refused. After the release of the button, a reset gives Idle
 - fixed: an M5 during the spin-up of the program that waits in a hold is accepted, and Resume starts the spindle again and waits the full spin-up time before the motion
@@ -114,6 +135,7 @@ Machine profile:
 - fixed: an arc in a line that the check could not verify for another reason (for example after M8) is checked along its path against the bed, the Z travel and the areas. Before, only its end point was checked. Moves with an active cutter compensation (G41 / G42) count as not checked until G40
 
 Automation (MCP):
+- fixed: a disconnect refused by the Sender because the spindle is on or the controller is in Hold is reported as rejected
 - fixed: when the selected machine profile cannot be loaded (for example its file was removed), the G-code check tells the AI client again to ask you to select a machine profile and to check again. The file stays refused. The hint was lost when the check started to refuse a file for a profile that cannot be loaded
 
 24.12.2026

@@ -913,7 +913,8 @@ class EcutGcodeEngine:
         if len(groups) != len(set(groups)):
             raise GcodeError(21, 'More than one command in a modal group')
         letter, distance = axes[0]
-        units = 25.4 if 20 in modes and letter != 'A' else 1
+        inches = 20 in modes or (21 not in modes and self._parser.units == 20)
+        units = 25.4 if inches and letter != 'A' else 1
         self.api.step_off_limit('XYZA'.index(letter), distance * units, feeds[0] * units)
         self._parser.position = self._measured_position()
         return ['[MSG:E-Cut: %s]' % self.api.fault_reason, 'ok']
