@@ -44,7 +44,8 @@ from appPlugins.Common.gcode_segment import split_long_moves, parse_toolpath, _w
 from appPlugins.Common.levelling_interp import build_bilinear_grid
 from appPlugins.ToolGcodeSender import SenderGen, SenderKeys, SenderEstimate, SenderMacros, SenderPendant
 from appPlugins.Common.grbl.grbl_client import (
-    GrblClientMixin, STATUS_POLL, IO_STATUS, IO_STATUS_PERIOD, MONITOR_OPS, is_controller_banner, is_grblhal_banner, is_native_jog_banner,
+    GrblClientMixin, STATUS_POLL, IO_STATUS, IO_STATUS_PERIOD, MONITOR_OPS, is_controller_banner, is_grblhal_banner,
+    is_native_jog_banner, list_serial_ports,
     stream_lines, StepGate, validate_stream_lines, _GrblProbeAbort, GRBL_RX_BUFFER, GRBL_MAX_LINE, HOMING_LINE_RE)
 from appPlugins.Common.grbl.grbl_protocol import parse_grbl_identity, grbl_capabilities, single_axis_homing_axes
 from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
@@ -284,10 +285,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     unlock_result_sig = QtCore.pyqtSignal(bool, int, object)     # ok, the safety generation and the port at the $X send
     # the capabilities of the controller are known (worker thread): the GUI slot sets the A axis widgets
     capabilities_applied_sig = QtCore.pyqtSignal()
-    # set by a 'port_error' failure (worker thread); the GUI slot closes the port
-    _grbl_port_lost = False
-    # set when the lost port is closed: None, or 'job' (an operation was running) / 'idle'
-    _grbl_lost_close = None
+    _simulation = None      # the open simulation dialog
     # the timer of the automatic reconnect, and the state of the lost session
     _reconnect_timer = None
     _reconnect_job = False
@@ -394,7 +392,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 pass
         self._clear_dock()
         try:
-            self._grbl_shutdown()
+            self.stop_machine()
         except Exception:
             log.exception('ToolGcodeSender.uninstall() -> the controller did not stop')
         with self._grbl_op_lock:
@@ -414,7 +412,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             timer = self.__dict__.get(name)
             if timer is not None:
                 timer.stop()
-        MachineSafety.unregister(self._grbl_shutdown)
+        MachineSafety.unregister(self.stop_machine)
         qt_app = QtWidgets.QApplication.instance()
         if qt_app is not None:
             for slot in (self._close_simulation, self._pendant_stop, self._camera_stop_preview):
@@ -450,7 +448,26 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         nothing: the panel hide never stops a connected machine (on_plugin_cleanup()).
         """
         if decision == 'stop':
-            self._grbl_shutdown()
+            self.stop_machine()
+
+    def stop_machine(self):
+        """
+        The plugin closes: no reconnect and no E-Cut motion dialog stay, then the client stops the machine and
+        closes the port. MachineSafety holds this method: it must be a method of the plugin (a Qt object).
+        """
+        self._reconnect_stop()      # no automatic reconnect after the close
+        dialog = self.__dict__.get('_ecut_motion_dialog')
+        if dialog is not None:
+            self._ecut_motion_dialog = None
+            try:
+                dialog.close()
+            except RuntimeError:
+                pass  # the dialog was already deleted
+        self._grbl_shutdown()
+
+    def simulation_open(self):
+        """:return: True while a simulation dialog is open: the client sends nothing to the port."""
+        return self._simulation is not None
 
     def detach_for_reset(self):
         """
@@ -479,6 +496,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                 self.sender_io.detach()
         except RuntimeError:
             pass  # the application already deleted the dock
+
+    # temporary, until the mixins become objects of their own: the client and the levelling part are this object
+    @property
+    def grbl(self):
+        return self
+
+    @property
+    def levelling(self):
+        return self
 
     def __init__(self, app):
         self.app = app
@@ -518,13 +544,9 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         self._plugin_active = False
         self._kept_across_reset = False
         self._bound_collection = None
-        self._last_wco = None
         # what the stream worker tells the GUI thread with stream_ended_sig: {'done', 'last_text', 'errors'}
         self._stream_result = {}
         self._simulation = None
-        self._controller_state = 'Idle'
-        # no report yet: the default state is not evidence that the machine stands still
-        self._controller_state_time = float('-inf')
         # drill-referenced camera calibration: stored values, per-session verification and
         # the fresh machine position of the last camera capture
         self.camera_calibration = CameraCalibration.from_options(self.app.options)
@@ -761,7 +783,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             # Cleanup on Graceful exit (CTRL+ALT+X combo key)
             self.app.cleanup.connect(self._on_app_cleanup)
             # the application closes or crashes: stop the motion, the spindle and the outputs, then close the port
-            MachineSafety.register(self._grbl_shutdown)
+            MachineSafety.register(self.stop_machine)
             # a new project calls uninstall(): the replaced plugin stops its controller and leaves the registry
             qt_app = QtWidgets.QApplication.instance()
             if qt_app is not None:
@@ -1568,7 +1590,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
     def on_grbl_list_serial_ports(self):
         if not self._physical_connection_allowed():
             return []
-        return super().on_grbl_list_serial_ports()
+        return list_serial_ports()
 
     def _virtual_connect_start(self, controller):
         self._save_connection_settings()
@@ -2920,9 +2942,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             self._ecut_motion_io_timer.stop()
             self._ecut_motion_dialog = self._ecut_motion_port = self._ecut_motion_revision = None
 
-    def _grbl_console_message(self, line):
-        self.console_line_sig.emit(line)
-
     def _ecut_queue_suffix(self):
         """Host-side queue of an E-Cut port for the status line; empty for any other controller."""
         port = self.grbl_ser_port
@@ -3377,7 +3396,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             commands = op.__dict__.get('spindle_commands')
             return commands.popleft() if commands else None
 
-    def _service_stream_spindle(self, op):
+    def service_stream_spindle(self, op):
         command = self._pop_stream_spindle(op)
         if command is not None:
             # Called only by the stream owner after all source acknowledgements have retired.
@@ -3720,7 +3739,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         status = parse_grbl_status_state(report)
                         parsed = parse_grbl_status_report(report) if report else None
                         if parsed is not None:
-                            self._emit_sender_status(parsed, op)
+                            self.emit_sender_status(parsed, op)
                         if status == 'Idle':
                             break
                         if status != 'Jog' or time.monotonic() >= deadline:
@@ -3753,7 +3772,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                         parsed = parse_grbl_status_report(report) if report else None
                         if parsed is not None:
                             # the confirmed state reaches the Sender now: a stale 'Jog' would refuse the next jog
-                            self._emit_sender_status(parsed, op)
+                            self.emit_sender_status(parsed, op)
                         if status == 'Idle':
                             break
                         if status != 'Jog' or time.monotonic() >= deadline:
@@ -6026,7 +6045,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             text, color = _("Homing..."), '#b7791f'
         elif (not self._grbl_port_ready() or self._controller_state is None or
               time.monotonic() - self._controller_state_time > self.STALE_LINK_S or
-              self.__dict__.get('_controller_state_generation') != self._grbl_safety_generation):
+              self._controller_state_generation != self._grbl_safety_generation):
             text, color = _("Home status unknown"), '#777777'
         elif self._controller_state == 'Home':
             text, color = _("Homing..."), '#b7791f'
@@ -8766,7 +8785,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
                             self._grbl_tool_fence_op = op
                     elif report['state'] in ('Run', 'Idle'):
                         self._grbl_tool_change_pending = False
-            self._emit_sender_status(report, op)
+            self.emit_sender_status(report, op)
 
         def on_tool_change(m6_index=None):
             with self._grbl_op_lock:
@@ -10648,7 +10667,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         """
         return self._controller_state == 'Idle' and time.monotonic() - self._controller_state_time <= 3.0
 
-    def _emit_sender_status(self, report, op):
+    def emit_sender_status(self, report, op):
         if report is None:
             return
         self.status_report_sig.emit(dict(report, _sender_port=op.port,
@@ -11313,7 +11332,7 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         # a connected machine and its job go on: only an explicit "Stop and disconnect" (apply_machine_decision()),
         # the plugin uninstall or the application quit stop it, never a panel hide without an answer of the user
         if not self.machine_connected():
-            self._grbl_shutdown()
+            self.stop_machine()
         self._plugin_active = False
         self._sync_console_filter()
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1

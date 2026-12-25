@@ -180,6 +180,8 @@ def make_camera_tool():
     tool.app.app_units = 'MM'
     tool.app.options = dict(AppDefaults.factory_defaults)
     tool.app.defaults = tool.app.options
+    tool._grbl_init_state()
+    tool._al_init_state()
     tool.units = 'MM'
     tool.decimals = 4
     tool._grbl_report_inches = False

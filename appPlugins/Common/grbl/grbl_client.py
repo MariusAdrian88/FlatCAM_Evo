@@ -9,8 +9,11 @@ The GRBL serial client of the GRBL Sender Plugin: 1 operation owns the port at
 a time, every reply is classified, and an uncertain motion latches recovery.
 
 The class that uses GrblClientMixin must have self.app and must call
-self._grbl_init_state() in __init__. It must also have the hook
-_grbl_set_ui_connected(connected) and the signals grbl_port_closed_sig and reply_overdue_sig.
+self._grbl_init_state() in __init__. The client reaches the plugin through self.host, which must have:
+- units, the units of the plugin;
+- the signals grbl_port_closed_sig, op_changed_sig, console_line_sig, spindle_state_sig, reply_overdue_sig,
+  al_result_ready_sig and edge_probe_result_sig;
+- emit_sender_status(report, op), service_stream_spindle(op) and simulation_open().
 """
 
 import math
@@ -736,23 +739,32 @@ class _GrblOperation:
         self.job_inputs = None
 
 
+def list_serial_ports():
+    """
+    List the serial ports of the system. The ports are not opened, so this
+    is fast and does not reset a board through DTR.
+
+    :returns: a list of port names
+    """
+    return [port_info.device for port_info in serial.tools.list_ports.comports()]
+
+
 class GrblClientMixin:
-    # Counts the events that make a pending levelled Start request old (A8.3). It changes only
-    # under _grbl_op_lock. The class value is the default for the first increment.
-    _start_seq = 0
-    # $13 of GRBL: True (the status reports are in inches), False (mm) or None (not known)
-    _grbl_report_inches = None
-    # the continuous jog operation whose refusal the operator already saw
-    _grbl_jog_refused_op = None
-    # True while the IO tab monitors the controller (set by the Sender, set_io_monitor)
-    _io_monitor_active = False
-    # True until the controller identity of the connect read is known (set by _grbl_init_state)
-    _grbl_identity_pending = False
+    # temporary, until the client is an object of its own: the plugin that owns the client is this object
+    @property
+    def host(self):
+        return self
 
     def _grbl_init_state(self):
+        # True while the IO tab monitors the controller (set by the Sender, set_io_monitor)
         self._io_monitor_active = False
+        # Counts the events that make a pending levelled Start request old (A8.3). It changes only
+        # under _grbl_op_lock.
         self._start_seq = 0
+        # $13 of GRBL: True (the status reports are in inches), False (mm) or None (not known)
         self._grbl_report_inches = None
+        # the last work offset that the controller reported, or None
+        self._last_wco = None
         self.grbl_probe_result = ''
         self.grbl_work_offset = (0.0, 0.0, 0.0)
 
@@ -778,6 +790,21 @@ class GrblClientMixin:
         # True from the first write of a stream until a confirmed completion or the reset banner:
         # GRBL can still hold lines (and their ok replies) of the stopped job
         self._grbl_stream_dirty = False
+        # the state of the last report, its time and its safety generation (None: the present generation)
+        self._controller_state = 'Idle'
+        # no report yet: the default state is not evidence that the machine stands still
+        self._controller_state_time = float('-inf')
+        self._controller_state_generation = None
+        # the continuous jog operation whose refusal the operator already saw
+        self._grbl_jog_refused_op = None
+        # the operation whose last line got an error reply, or None
+        self._grbl_error_op = None
+        # the newest status report that _grbl_prepare_locked() read, or None
+        self._grbl_drained_status = None
+        # set by a 'port_error' failure (worker thread); _grbl_release() closes the port
+        self._grbl_port_lost = False
+        # set when the lost port is closed: None, or 'job' (an operation was running) / 'idle'
+        self._grbl_lost_close = None
 
         # grblHAL: its own banner was seen, and the answer of $I+ and what it allows
         self._grbl_grblhal = False
@@ -789,6 +816,7 @@ class GrblClientMixin:
         self._grbl_motion_blocked = None
         # True while the controller waits in the Tool state for a manual M6
         self._grbl_tool_change_pending = False
+        # True until the controller identity of the connect read is known
         self._grbl_identity_pending = False
         self._grbl_tool_commands = []
         self._grbl_tool_command_busy = False
@@ -802,16 +830,6 @@ class GrblClientMixin:
         self._grbl_unclosed_ports = []
         # E-Cut ports that a worker closes now: no new connection starts until the close ended (_grbl_op_lock)
         self._grbl_closing_ports = []
-
-    @staticmethod
-    def on_grbl_list_serial_ports():
-        """
-        List the serial ports of the system. The ports are not opened, so this
-        is fast and does not reset a board through DTR.
-
-        :returns: a list of port names
-        """
-        return [port_info.device for port_info in serial.tools.list_ports.comports()]
 
     def _grbl_close_port(self, port=None, attempt=None, closed_text=None):
         """
@@ -871,7 +889,7 @@ class GrblClientMixin:
         elif closed_text:
             self.app.inform.emit("%s" % closed_text)
         try:
-            self.grbl_port_closed_sig.emit()
+            self.host.grbl_port_closed_sig.emit()
         except RuntimeError:
             pass  # a new project deleted the plugin: the port is closed and no UI is left to update
         return True
@@ -920,14 +938,6 @@ class GrblClientMixin:
         The plugin closes: feed hold and soft reset (motion, spindle and outputs stop), then close the
         port. The next session starts clean; only a motion that the reset cut leaves 'needs_home'.
         """
-        self._reconnect_stop()      # no automatic reconnect after the close
-        dialog = self.__dict__.get('_ecut_motion_dialog')
-        if dialog is not None:
-            self._ecut_motion_dialog = None
-            try:
-                dialog.close()
-            except RuntimeError:
-                pass  # the dialog was already deleted
         port = None
         sent = True
         with self._grbl_op_lock:
@@ -974,13 +984,13 @@ class GrblClientMixin:
 
     def _grbl_port_ready(self):
         """:return: True only after an open port has completed the GRBL handshake."""
-        port = getattr(self, 'grbl_ser_port', None)
+        port = self.grbl_ser_port
         return self._grbl_connected and port is not None and bool(getattr(port, 'is_open', False))
 
     def _grbl_recovery_text(self):
         if self._grbl_recovery == 'needs_reset':
             return _("GRBL needs recovery. Press Reset, then Home.")
-        if callable(getattr(getattr(self, 'grbl_ser_port', None), 'reference_axes', None)):
+        if callable(getattr(self.grbl_ser_port, 'reference_axes', None)):
             return _("The controller needs recovery. Press Home, or set the machine home of X, Y and Z "
                      "in the E-Cut settings.")
         return _("GRBL needs recovery. Press Home.")
@@ -998,7 +1008,7 @@ class GrblClientMixin:
             refused without a message while a reset waits for its banner.
         :return: a _GrblOperation, or None (the user was told why).
         """
-        if self.__dict__.get('_simulation') is not None:
+        if self.host.simulation_open():
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Close the simulation first."))
             return None
         if not self._grbl_port_ready() or self._grbl_close_pending:
@@ -1041,7 +1051,7 @@ class GrblClientMixin:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % self._grbl_recovery_text())
                 return None
             # an unsupported controller configuration (for example more than the X, Y and Z axes) takes no motion
-            blocked = self.__dict__.get('_grbl_motion_blocked')
+            blocked = self._grbl_motion_blocked
             if motion and blocked:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % blocked)
                 return None
@@ -1050,11 +1060,11 @@ class GrblClientMixin:
                     "Controller discovery is incomplete. Wait, or reconnect after the external job finishes."))
                 return None
             # a pendant that has taken the input stream would run our motion under its own control
-            if motion and self.__dict__.get('_grbl_mpg_owned'):
+            if motion and self._grbl_mpg_owned:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "The MPG pendant has control of the input stream. Release it in the pendant."))
                 return None
-            if motion and self.__dict__.get('_grbl_sd_owned'):
+            if motion and self._grbl_sd_owned:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "An SD job owns the controller. Finish or stop it at its source before sending motion."))
                 return None
@@ -1064,7 +1074,7 @@ class GrblClientMixin:
             if motion and self._grbl_reported_busy(name):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller is busy. Wait, or press Stop."))
                 return None
-            if name == 'probe' and (self.__dict__.get('_grbl_caps') or {}).get('probe') is False:
+            if name == 'probe' and (self._grbl_caps or {}).get('probe') is False:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller has no probe input. Probing is unavailable."))
                 return None
             op = _GrblOperation(name, motion)
@@ -1072,14 +1082,14 @@ class GrblClientMixin:
             op.port = self.grbl_ser_port
             self._grbl_op = op
         if name not in MONITOR_OPS:
-            self.op_changed_sig.emit()
+            self.host.op_changed_sig.emit()
         return op
 
     def _grbl_reported_busy(self, name):
         """:return: True if the last report (of this safety generation) says that the machine is busy for `name`."""
         busy_states = ('Run', 'Home', 'Tool') if name == 'jog' else ('Run', 'Jog', 'Home', 'Tool')
-        return self.__dict__.get('_controller_state') in busy_states and self.__dict__.get(
-            '_controller_state_generation', self._grbl_safety_generation) == self._grbl_safety_generation
+        return self._controller_state in busy_states and self._controller_state_generation in (
+            None, self._grbl_safety_generation)
 
     def _grbl_refresh_state(self):
         """
@@ -1122,7 +1132,7 @@ class GrblClientMixin:
                     lost = op.port
                     self._grbl_lost_close = 'idle' if op.name in MONITOR_OPS else 'job'
         if op.name not in MONITOR_OPS:
-            self.op_changed_sig.emit()
+            self.host.op_changed_sig.emit()
         if close_now:
             self._grbl_close_port()
         if lost is not None:
@@ -1316,7 +1326,7 @@ class GrblClientMixin:
                 partial_until = None
                 if observe or not self._grbl_reply_pending:
                     return '', None
-                if getattr(self, '_grbl_stale_notified', False):
+                if self._grbl_stale_notified:
                     self._grbl_failure_locked(op, 'timeout')
                     return text, 'timeout'
                 if pending_until is None:
@@ -1341,8 +1351,7 @@ class GrblClientMixin:
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):
                     return False
-            service_spindle = getattr(self, '_service_stream_spindle', None)
-            if op.name == 'stream' and callable(service_spindle) and not service_spindle(op):
+            if op.name == 'stream' and not self.host.service_stream_spindle(op):
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'error')
                 return False
@@ -1366,7 +1375,7 @@ class GrblClientMixin:
         :param data: b'?', b'!' or b'~' (another byte is returned unchanged).
         :return: bytes
         """
-        if self.__dict__.get('_grbl_top_bit_realtime', False):
+        if self._grbl_top_bit_realtime:
             return GRBL_TOP_BIT_REALTIME.get(data, data)
         return data
 
@@ -1377,7 +1386,7 @@ class GrblClientMixin:
 
         :return: True if the byte was written.
         """
-        if self.__dict__.get('_simulation') is not None or not self._grbl_port_ready():
+        if self.host.simulation_open() or not self._grbl_port_ready():
             return False
         try:
             write_all(self.grbl_ser_port, self._grbl_realtime_byte(data))
@@ -1396,7 +1405,7 @@ class GrblClientMixin:
             return
         self._grbl_jog_refused_op = op
         message = next((line[5:].rstrip(']') for line in lines if line.startswith('[MSG:')), None)
-        reason = message or code_text(grbl_reply_error(error), self.__dict__.get('_grbl_grblhal')) or error
+        reason = message or code_text(grbl_reply_error(error), self._grbl_grblhal) or error
         self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Jog failed"), reason))
 
     def _grbl_publish_status(self, line, op):
@@ -1410,7 +1419,7 @@ class GrblClientMixin:
         report = parse_grbl_status_report(line)
         if report is not None:
             self._grbl_update_ownership(report)
-            self._emit_sender_status(report, op)
+            self.host.emit_sender_status(report, op)
         return report
 
     def _grbl_transact(self, op, command, timeout=10.0, echo=True, guard=None):
@@ -1440,16 +1449,16 @@ class GrblClientMixin:
             status: 'ok', 'error', 'timeout', 'cancelled' or 'port_error'.
         """
         cmd = command.strip()
-        if (self.__dict__.get('_grbl_caps') or {}).get('probe') is False and re.search(
+        if (self._grbl_caps or {}).get('probe') is False and re.search(
                 r'G\s*38\.[2345](?!\d)', cmd, re.IGNORECASE):
             return _("The controller has no probe input. Probing is unavailable."), 'error'
         # grblHAL protocol.c "Block if error is active": after an error it refuses each G-code line until an empty line
         # or a $ line. A new operation starts clean; the lines that follow in the failed operation stay refused.
-        failed_op = self.__dict__.get('_grbl_error_op')
+        failed_op = self._grbl_error_op
         if cmd and failed_op is not None and failed_op is not op:
             # a controller in Hold takes no line: the mark stays for the next line
-            held = self.__dict__.get('_controller_state') in ('Hold', 'Door', 'Tool')
-            if cmd and not cmd.startswith('$') and self.__dict__.get('_grbl_grblhal') and not held:
+            held = self._controller_state in ('Hold', 'Door', 'Tool')
+            if cmd and not cmd.startswith('$') and self._grbl_grblhal and not held:
                 text, status = self._grbl_transact(op, '', timeout=min(timeout, 5.0), echo=False)
                 if status != 'ok':
                     return text, status
@@ -1478,7 +1487,7 @@ class GrblClientMixin:
                 return '', 'port_error'
 
         if echo:
-            self.console_line_sig.emit(cmd)
+            self.host.console_line_sig.emit(cmd)
 
         decoded_lines = []
         follow = op.motion and timeout > 1.0
@@ -1533,14 +1542,14 @@ class GrblClientMixin:
                             continue
                     decoded_lines.append(decoded_line)
                     if echo:
-                        self.console_line_sig.emit(CONSOLE_ANSWER + decoded_line.upper())
+                        self.host.console_line_sig.emit(CONSOLE_ANSWER + decoded_line.upper())
                     lowered = decoded_line.lower()
                     if lowered == 'ok':
                         self._grbl_reply_pending = False
                         op.homing = False
                         spindle = spindle_state_of_line(cmd)
                         if spindle is not None:
-                            self.spindle_state_sig.emit(spindle)
+                            self.host.spindle_state_sig.emit(spindle)
                         text, status = self._grbl_prepare_locked(op, port, observe=monitor)
                         if status is not None:
                             return '\n'.join(decoded_lines + [text]), status
@@ -1556,7 +1565,7 @@ class GrblClientMixin:
                 return '\n'.join(decoded_lines), 'cancelled'
             self._grbl_failure_locked(op, 'timeout')
         if follow and state in ('Run', 'Jog', 'Home'):
-            self.reply_overdue_sig.emit()
+            self.host.reply_overdue_sig.emit()
         return '\n'.join(decoded_lines), 'timeout'
 
     def _grbl_update_ownership(self, report):
@@ -1565,9 +1574,6 @@ class GrblClientMixin:
             self._grbl_mpg_owned = report['mpg']
         sd = report.get('sd', '')
         self._grbl_sd_owned = sd == 'Pending' or ',' in sd
-
-    def _grbl_console_message(self, line):
-        """A controller message that came with a status query. A plugin with a console shows it."""
 
     def _grbl_query_status(self, op, timeout=2.0, observe=False):
         """
@@ -1621,7 +1627,7 @@ class GrblClientMixin:
                     if observe and (line.lower() == 'ok' or line.lower().startswith('error:')):
                         self._grbl_reply_pending = False
                     if line.startswith('[MSG:'):
-                        self._grbl_console_message(line)
+                        self.host.console_line_sig.emit(line)
                     if line.startswith('<'):
                         report = self._grbl_publish_status(line, op)
                         if report is None and op.motion:
@@ -1630,7 +1636,7 @@ class GrblClientMixin:
                                 "check the controller axis configuration."))
                             return None
                         if report is not None:
-                            if op.motion and (self.__dict__.get('_grbl_mpg_owned') or self._grbl_sd_owned):
+                            if op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned):
                                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                                     "External SD/MPG execution owns the controller. Release it at its source first."))
                                 return None
@@ -1646,7 +1652,7 @@ class GrblClientMixin:
                     text, status = self._grbl_prepare_locked(op, port, observe=observe)
                     if status is not None and parse_grbl_status_state(answer) != 'Alarm':
                         return None
-                    if op.motion and (self.__dict__.get('_grbl_mpg_owned') or self._grbl_sd_owned):
+                    if op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned):
                         return None
                     return self._grbl_drained_status or answer
                 if op.failed:
@@ -1979,7 +1985,7 @@ class GrblClientMixin:
                     raise _GrblProbeAbort('G4 P0', '', 'cancelled')
         except _GrblProbeAbort as abort:
             self._grbl_handle_abort(op, abort, travel_z, modes_ok)
-            self.al_result_ready_sig.emit(dict(evidence, kind='failed'))
+            self.host.al_result_ready_sig.emit(dict(evidence, kind='failed'))
             return False
         except ValueError as err:
             # the $G or $# reply could not be read; the modes are confirmed, so lift Z
@@ -1989,21 +1995,19 @@ class GrblClientMixin:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % self._grbl_recovery_text())
             elif offset is not None:
                 self._grbl_retract(op, travel_z)
-            self.al_result_ready_sig.emit(dict(evidence, kind='failed'))
+            self.host.al_result_ready_sig.emit(dict(evidence, kind='failed'))
             return False
 
         self.app.inform.emit('%s' % _("Finished probing. Doing the autolevelling."))
         # the frame of the map: the WCS, the work offset and the report units of GRBL ($13)
         frame = (active_wcs, offset, report_setting == 1.0)
         extra = {} if calibration is None else {'calibration': calibration}
-        self.al_result_ready_sig.emit(dict(evidence, kind='probe', heights=staged, frame=frame, **extra))
+        self.host.al_result_ready_sig.emit(dict(evidence, kind='probe', heights=staged, frame=frame, **extra))
         return True
 
     def _emit_edge_probe_result(self, result):
-        """Publish 1 complete directional-probe result; a test double may have no signal."""
-        signal = getattr(self, 'edge_probe_result_sig', None)
-        if signal is not None:
-            signal.emit(result)
+        """Publish 1 complete directional-probe result."""
+        self.host.edge_probe_result_sig.emit(result)
 
     def _grbl_edge_probe_run(self, op, units, directions, travel_z, distance, feed, pulloff,
                              units_cmd, probe_timeout):
@@ -2036,7 +2040,7 @@ class GrblClientMixin:
         evidence = {'operation': op, 'units': units, 'safety_generation': op.safety_generation}
 
         def guard():
-            if str(self.units).upper() != units or str(self.app.app_units).upper() != units:
+            if str(self.host.units).upper() != units or str(self.app.app_units).upper() != units:
                 raise _GrblProbeAbort('', _(
                     "The probe units changed. Probing stopped; refresh the Sender before probing again."),
                     'units_changed')
@@ -2429,7 +2433,7 @@ class GrblClientMixin:
         :return: True only after the accepted move physically completed.
         """
         status = 'ok'
-        if self.__dict__.get('_grbl_grblhal'):
+        if self._grbl_grblhal:
             # grblHAL refuses each G-code line after an error until an empty line
             text, status = self._grbl_transact(op, '', timeout=5.0, echo=False)
         if status == 'ok':

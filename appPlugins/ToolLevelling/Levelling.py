@@ -52,6 +52,11 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
     apply_autolevel_sig = QtCore.pyqtSignal()
     show_probing_geo_sig = QtCore.pyqtSignal(bool, bool)
 
+    # temporary, until the mixin becomes an object of its own: the levelling part is this object
+    @property
+    def levelling(self):
+        return self
+
     def __init__(self, app):
         self.app = app
         self.decimals = self.app.decimals

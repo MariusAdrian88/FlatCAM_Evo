@@ -64,6 +64,9 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.app.decimals = 4
     tool.app.app_units = units
     tool.app.options = {}
+    if isinstance(tool, ToolGCodeSender):
+        tool._grbl_init_state()
+    tool._al_init_state()
     tool.app.inform_shell = MagicMock()
     # the dock keeps the console that _console() sets: no new parentless console per call
     holder = {}
@@ -79,19 +82,9 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.decimals = 4
     tool.al_voronoi_geo_storage = storage if storage is not None else {}
     tool._al_data_units = units if tool.al_voronoi_geo_storage else None
-    tool.al_bilinear_geo_storage = []
     tool.al_heights_valid = heights_valid
-    tool.probing_gcode_text = ''
-    tool.grbl_probe_result = ''
-    tool.grbl_work_offset = (0.0, 0.0, 0.0)
-    tool.grbl_ser_port = None
-    tool._grbl_grblhal = False
-    tool._grbl_identity = None      # set by _grbl_init_state() in __init__
-    tool._grbl_caps = {}
-    tool.probing_shapes = None
-    tool.solid_geo = None
-    tool.mouse_events_connected = False
-    tool.mouse_is_dragging = False
+    if isinstance(tool, ToolGCodeSender):
+        tool._grbl_caps = {}
     tool.old_selection_state = True
     tool.build_al_table_sig = MagicMock()
     tool.apply_autolevel_sig = MagicMock()
@@ -109,31 +102,11 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     # publish results at once (in tests the worker runs inline, in the main thread)
     tool.al_result_ready_sig = MagicMock()
     tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
-    tool._al_apply_running = False
-    tool._grbl_op_lock = threading.Lock()
-    tool._grbl_receive_lock = threading.RLock()
-    tool._al_lock = threading.RLock()
-    tool._grbl_op = None
-    tool._grbl_unclosed_ports = []
-    tool._grbl_closing_ports = []
     tool._command_history = MagicMock()   # connect_signals_at_init does not run here
     tool._simulation = None     # read at aboutToQuit where a test connects the signals
-    tool._grbl_recovery = None
-    tool._grbl_close_pending = False
-    tool._grbl_connected = False
-    tool._grbl_connect_attempt = None
-    tool._grbl_safety_generation = 0
-    tool._grbl_rx_port = None
-    tool._grbl_rx_buffer = b''
-    tool._grbl_reply_pending = False
-    tool._grbl_reset_pending = False
-    tool._grbl_stream_dirty = False
     # the idle poll gave a fresh Idle report
     tool._controller_state = 'Idle'
     tool._controller_state_time = time.monotonic()
-    tool._al_generation = 0
-    tool._al_target_name = None
-    tool._al_target_obj = None
     tool._al_core_signals_connected = False
     tool.console_line_sig = MagicMock()
     tool.job_map_generation = None
@@ -427,14 +400,12 @@ def run_set_tool_ui(storage, heights_valid, loaded_obj=None, plot_points=False, 
         'tools_al_method': global_method,
         'tools_al_mode': 'manual',
     }
+    tool._al_init_state()
     tool.app.collection.get_active.return_value = None
     tool.app.collection.get_by_name.return_value = loaded_obj
     tool.layout = MagicMock()
-    tool.form_fields = {}
     tool.al_voronoi_geo_storage = storage
-    tool.al_bilinear_geo_storage = []
     tool.al_heights_valid = heights_valid
-    tool.probing_gcode_text = ''
     tool.probing_gcode = MagicMock(return_value='')
     tool.clear_ui = MagicMock()
     tool.connect_signals_at_init = MagicMock()
@@ -445,11 +416,6 @@ def run_set_tool_ui(storage, heights_valid, loaded_obj=None, plot_points=False, 
     tool.build_al_table = MagicMock()
     tool.show_probing_geo = MagicMock()
     tool.on_avoid_exc_holes = MagicMock()
-    tool.mouse_events_connected = False
-    tool.probing_shapes = None
-    tool._al_target_name = None
-    tool._al_target_obj = None
-    tool._al_generation = 0
     if owner is not None:
         tool._al_target_name, tool._al_target_obj = owner
     ui = MagicMock()
@@ -484,34 +450,27 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     tool.app.proc_container = MagicMock()
     tool.app.app_units = units
     tool.app.options = {}       # no active machine profile
+    if isinstance(tool, ToolGCodeSender):
+        tool._grbl_init_state()
+    tool._al_init_state()
     tool.ui = MagicMock()
     tool.ui.plot_probing_pts_cb.get_value.return_value = False
     tool.units = units
     tool.al_voronoi_geo_storage = storage if storage is not None else {}
     tool._al_data_units = units if tool.al_voronoi_geo_storage else None
     tool.al_heights_valid = heights_valid
-    tool.grbl_probe_result = ''
-    tool.grbl_work_offset = (0.0, 0.0, 0.0)
     tool.build_al_table_sig = MagicMock()
     tool.apply_autolevel_sig = MagicMock()
     tool.show_probing_geo_sig = MagicMock()
-    tool._al_apply_running = False
-    tool.mouse_events_connected = False
     tool.app.collection = MagicMock()
     tool.app.app_obj = MagicMock()
     tool.app.worker_task = MagicMock()
-    tool._al_generation = 0
-    tool._grbl_op_lock = threading.Lock()
-    tool._al_lock = threading.RLock()
-    tool._al_target_name = None
-    tool._al_target_obj = None
     # publish results at once (the worker runs inline in these tests)
     tool.al_result_ready_sig = MagicMock()
     tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
     tool.console_line_sig = MagicMock()
     tool.job_map_generation = None
     tool.view3d = None
-    tool._grbl_stream_dirty = False
     tool.stream_progress_sig = MagicMock()
     tool.status_report_sig = MagicMock()
     tool.spindle_state_sig = MagicMock()
@@ -3029,7 +2988,7 @@ class TestSignalsOnce(unittest.TestCase):
         tool.grbl_ser_port = fake
         tool._grbl_connected = True
         failing = MagicMock(side_effect=RuntimeError('broken controller'))
-        for stopper in (failing, tool._grbl_shutdown):
+        for stopper in (failing, tool.stop_machine):
             MachineSafety.register(stopper)
             self.addCleanup(MachineSafety.unregister, stopper)
         MachineSafety.stop_all()  # a failing stop function does not stop the others

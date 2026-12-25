@@ -674,7 +674,7 @@ class TestFirstJobWrite(unittest.TestCase):
             tool.on_grbl_connect.assert_not_called()
 
         tool = lost_tool()
-        tool._grbl_shutdown()
+        tool.stop_machine()
         assert_cancelled(tool)
         tool = lost_tool()
         tool.machine_connected = MagicMock(return_value=False)

@@ -2779,17 +2779,17 @@ class TestStopResets(unittest.TestCase):
                 tool, fake = self.make_tool()
                 if case == 'resets_and_disconnects':
                     tool._grbl_recovery = 'needs_reset'
-                    tool._grbl_shutdown()
+                    tool.stop_machine()
                     self.assertEqual(fake.written[:2], [b'!', b'\x18'])
                     self.assertFalse(fake.is_open)
                     self.assertIsNone(tool.grbl_ser_port)
                     self.assertFalse(tool._grbl_connected)
                     # no banner and no Home confirmed the reset: a second close keeps that too
-                    tool._grbl_shutdown()
+                    tool.stop_machine()
                     self.assertEqual(tool._grbl_recovery, 'needs_reset')
                 else:
                     self.assertIsNotNone(tool._grbl_reserve('command', motion=True))
-                    tool._grbl_shutdown()
+                    tool.stop_machine()
                     self.assertIn(b'\x18', fake.written)
                     self.assertEqual(tool._grbl_recovery, 'needs_home')
 
@@ -2833,7 +2833,7 @@ class TestStopResets(unittest.TestCase):
                 tool = make_stream_tool(port)
                 tool.grbl_port_closed_sig = MagicMock()
                 started = time.monotonic()
-                tool._grbl_shutdown()
+                tool.stop_machine()
                 self.assertLess(time.monotonic() - started, 2.0)
                 self.assertFalse(port.is_open)
                 self.assertEqual(port.written[-2:], [b'!', b'\x18'])
@@ -2856,7 +2856,7 @@ class TestStopResets(unittest.TestCase):
         tool.grbl_port_closed_sig = MagicMock()
         op = tool._grbl_reserve('command', motion=True)
         port.hook = lambda: tool._grbl_transact(op, 'G0 X10', timeout=0.05)
-        tool._grbl_shutdown()
+        tool.stop_machine()
         self.assertIn(b'\x18', port.written)
         self.assertNotIn(b'G0 X10\n', port.written)
 

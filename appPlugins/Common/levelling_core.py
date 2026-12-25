@@ -116,6 +116,11 @@ def _al_locked(method):
 
 class LevellingCoreMixin:
 
+    # temporary, until the levelling part is an object of its own: the plugin that owns it is this object
+    @property
+    def host(self):
+        return self
+
     def _al_init_state(self):
         """Set the probe-point state. Call it from __init__ of the tool."""
 
