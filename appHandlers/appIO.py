@@ -1987,7 +1987,7 @@ class appIO(QtCore.QObject):
 
         # clear the possible drawn probing shapes for Levelling Tool
         try:
-            self.app.levelling_tool.probing_shapes.clear(update=True)
+            self.app.levelling_tool.levelling.probing_shapes.clear(update=True)
         except AttributeError:
             pass
 

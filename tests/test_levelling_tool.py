@@ -81,12 +81,12 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.ui.avoid_exc_combo.count.return_value = 0
     tool.units = units
     tool.decimals = 4
-    tool.al_voronoi_geo_storage = storage if storage is not None else {}
-    tool._al_data_units = units if tool.al_voronoi_geo_storage else None
-    tool.al_heights_valid = heights_valid
+    tool.levelling.al_voronoi_geo_storage = storage if storage is not None else {}
+    tool.levelling._al_data_units = units if tool.levelling.al_voronoi_geo_storage else None
+    tool.levelling.al_heights_valid = heights_valid
     if isinstance(tool, ToolGCodeSender):
         tool.grbl._grbl_caps = {}
-    tool.old_selection_state = True
+    tool.levelling.old_selection_state = True
     tool.build_al_table_sig = MagicMock()
     tool.apply_autolevel_sig = MagicMock()
     tool.show_probing_geo_sig = MagicMock()
@@ -102,7 +102,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
         tool.connect_result_sig.emit.side_effect = tool._on_connect_result
     # publish results at once (in tests the worker runs inline, in the main thread)
     tool.al_result_ready_sig = MagicMock()
-    tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
+    tool.al_result_ready_sig.emit.side_effect = lambda result: tool.levelling._on_al_result_ready(result)
     tool._command_history = MagicMock()   # connect_signals_at_init does not run here
     tool._simulation = None     # read at aboutToQuit where a test connects the signals
     if isinstance(tool, ToolGCodeSender):
@@ -406,20 +406,20 @@ def run_set_tool_ui(storage, heights_valid, loaded_obj=None, plot_points=False, 
     tool.app.collection.get_active.return_value = None
     tool.app.collection.get_by_name.return_value = loaded_obj
     tool.layout = MagicMock()
-    tool.al_voronoi_geo_storage = storage
-    tool.al_heights_valid = heights_valid
+    tool.levelling.al_voronoi_geo_storage = storage
+    tool.levelling.al_heights_valid = heights_valid
     tool.probing_gcode = MagicMock(return_value='')
     tool.clear_ui = MagicMock()
     tool.connect_signals_at_init = MagicMock()
     tool.to_form = MagicMock()
     tool.on_controller_change_alter_ui = MagicMock()
-    tool.change_level = MagicMock()
-    tool.build_tool_ui = MagicMock()
-    tool.build_al_table = MagicMock()
-    tool.show_probing_geo = MagicMock()
-    tool.on_avoid_exc_holes = MagicMock()
+    tool.levelling.change_level = MagicMock()
+    tool.levelling.build_tool_ui = MagicMock()
+    tool.levelling.build_al_table = MagicMock()
+    tool.levelling.show_probing_geo = MagicMock()
+    tool.levelling.on_avoid_exc_holes = MagicMock()
     if owner is not None:
-        tool._al_target_name, tool._al_target_obj = owner
+        tool.levelling._al_target_name, tool.levelling._al_target_obj = owner
     ui = MagicMock()
     if real_radios:
         from appGUI.GUIElements import RadioSet
@@ -458,9 +458,9 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     tool.ui = MagicMock()
     tool.ui.plot_probing_pts_cb.get_value.return_value = False
     tool.units = units
-    tool.al_voronoi_geo_storage = storage if storage is not None else {}
-    tool._al_data_units = units if tool.al_voronoi_geo_storage else None
-    tool.al_heights_valid = heights_valid
+    tool.levelling.al_voronoi_geo_storage = storage if storage is not None else {}
+    tool.levelling._al_data_units = units if tool.levelling.al_voronoi_geo_storage else None
+    tool.levelling.al_heights_valid = heights_valid
     tool.build_al_table_sig = MagicMock()
     tool.apply_autolevel_sig = MagicMock()
     tool.show_probing_geo_sig = MagicMock()
@@ -469,7 +469,7 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     tool.app.worker_task = MagicMock()
     # publish results at once (the worker runs inline in these tests)
     tool.al_result_ready_sig = MagicMock()
-    tool.al_result_ready_sig.emit.side_effect = lambda result: tool._on_al_result_ready(result)
+    tool.al_result_ready_sig.emit.side_effect = lambda result: tool.levelling._on_al_result_ready(result)
     tool.console_line_sig = MagicMock()
     tool.job_map_generation = None
     tool.view3d = None
@@ -520,7 +520,7 @@ class TestHeightMapCoverage(unittest.TestCase):
         tool = make_tool(storage=make_storage_grid([0, 10], [0, 10]))
         target = make_tool_target({1: 'G21 G90\nG1 X20 Y0 Z-1\n',
                                    2: 'G1 X30 Y0\nG1 X40 Y0\n'})
-        result = tool.autolevell_gcode(target, 'b')
+        result = tool.levelling.autolevell_gcode(target, 'b')
         self.assertIn('Z-0.8000', result[1])
         self.assertEqual(result[2], 'G1 X30 Y0 Z-0.8000\nG1 X40 Y0 Z-0.8000\n')
         warnings = self.warnings(tool)
@@ -537,7 +537,7 @@ class TestConcurrentLevelling(unittest.TestCase):
                      for name, h in heights.items()}
         first_inside = threading.Event()
         second_inside = threading.Event()
-        real_prepare = tool._al_prepare_interp
+        real_prepare = tool.levelling._al_prepare_interp
         calls = []
 
         def prepare(target, method, snapshot=None):
@@ -550,12 +550,12 @@ class TestConcurrentLevelling(unittest.TestCase):
             else:
                 second_inside.set()
             return ok
-        tool._al_prepare_interp = prepare
+        tool.levelling._al_prepare_interp = prepare
         results = {}
 
         def run(name):
             target = make_tool_target({1: 'G21 G90\nG1 X5 Y5 Z-1\n'})
-            results[name] = tool.autolevell_gcode(target, 'b', snapshot=snapshots[name])
+            results[name] = tool.levelling.autolevell_gcode(target, 'b', snapshot=snapshots[name])
 
         first = threading.Thread(target=run, args=('A',))
         first.start()
@@ -594,7 +594,7 @@ class TestAutolevellGcodeBilinear(unittest.TestCase):
         self.target = make_tool_target({1: GCODE_SAMPLE})
 
     def test_g1_lines_get_height_compensated(self):
-        result = self.tool.autolevell_gcode(self.target, 'b')
+        result = self.tool.levelling.autolevell_gcode(self.target, 'b')
         self.assertIsNotNone(result)
         lines = result[1].splitlines()
 
@@ -622,7 +622,7 @@ class TestAutolevellGcodeErrors(unittest.TestCase):
     def test_not_segmented_returns_none_and_errors(self):
         tool = make_tool(storage=self.storage)
         target = make_tool_target({1: "G1 X0 Y0 Z0\n"}, is_segmented_gcode=False)
-        result = tool.autolevell_gcode(target, 'b')
+        result = tool.levelling.autolevell_gcode(target, 'b')
         self.assertIsNone(result)
         tool.app.inform.emit.assert_called()
         self.assertIn('[ERROR_NOTCL]', tool.app.inform.emit.call_args.args[0])
@@ -633,7 +633,7 @@ class TestAutolevellGcodeErrors(unittest.TestCase):
         # when probe points are added) but they were never actually probed
         tool = make_tool(storage=self.storage, heights_valid=False)
         target = make_tool_target({1: "G1 X0 Y0 Z0\n"})
-        result = tool.autolevell_gcode(target, 'b')
+        result = tool.levelling.autolevell_gcode(target, 'b')
         self.assertIsNone(result)
         self.assertIn('[ERROR_NOTCL]', tool.app.inform.emit.call_args.args[0])
 
@@ -649,7 +649,7 @@ class TestHeightmapSave(unittest.TestCase):
                 'appPlugins.ToolLevelling.FCFileSaveDialog.get_saved_filename',
                 return_value=('C:/tmp/map.txt', '')
         ) as dialog, patch('builtins.open', output_file):
-            tool.on_grbl_heightmap_save()
+            tool.levelling.on_grbl_heightmap_save()
         return tool, dialog, output_file
 
     def test_saves_normalized_rows_in_storage_order(self):
@@ -679,13 +679,13 @@ class TestImportHeightMap(unittest.TestCase):
     def test_mach3_comma_format_empty_storage_creates_points(self):
         path = self._write('mach3.txt', "0.0,0.0,-0.010\n10.0,0.0,-0.020\n")
         tool = make_tool(storage={}, heights_valid=False)
-        tool.import_height_map(path)
+        tool.levelling.import_height_map(path)
 
-        self.assertTrue(tool.al_heights_valid)
-        self.assertEqual(len(tool.al_voronoi_geo_storage), 2)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[1]['point'].x, 0.0)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[1]['height'], -0.010)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[2]['point'].x, 10.0)
+        self.assertTrue(tool.levelling.al_heights_valid)
+        self.assertEqual(len(tool.levelling.al_voronoi_geo_storage), 2)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['point'].x, 0.0)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], -0.010)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[2]['point'].x, 10.0)
         tool.build_al_table_sig.emit.assert_called_once()
         tool.apply_autolevel_sig.emit.assert_not_called()
 
@@ -698,9 +698,9 @@ class TestImportHeightMap(unittest.TestCase):
         # only 1 row: point 'b' has no match
         path = self._write('missing.txt', "0.0,0.0,-0.01\n")
         tool = make_tool(storage=storage, heights_valid=False)
-        tool.import_height_map(path)
+        tool.levelling.import_height_map(path)
 
-        self.assertFalse(tool.al_heights_valid)
+        self.assertFalse(tool.levelling.al_heights_valid)
         tool.apply_autolevel_sig.emit.assert_not_called()
         error_calls = [
             c for c in tool.app.inform.emit.call_args_list
@@ -752,7 +752,7 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
         tool = make_tool(storage=make_storage_grid([0.0, 5.0, 10.0], [0.0, 5.0, 10.0]), heights_valid=False, cls=cls)
         tool.app.options = self.options if options is None else options
         tool.app.data_path = ''
-        for value in tool.al_voronoi_geo_storage.values():
+        for value in tool.levelling.al_voronoi_geo_storage.values():
             value['height'] = 0.0
         return tool
 
@@ -761,9 +761,9 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
 
     def test_each_row_maps_back_to_its_grid_point_and_the_map_keeps_the_calibration(self):
         tool = self._tool(cls=ToolGCodeSender)
-        tool.import_height_map(self._log(self._mapped_rows()))
-        self.assertTrue(tool.al_heights_valid, self._errors(tool))
-        for value in tool.al_voronoi_geo_storage.values():
+        tool.levelling.import_height_map(self._log(self._mapped_rows()))
+        self.assertTrue(tool.levelling.al_heights_valid, self._errors(tool))
+        for value in tool.levelling.al_voronoi_geo_storage.values():
             self.assertAlmostEqual(value['height'], plane(value['point'].x, value['point'].y), places=4)
         self.assertEqual(tool._al_map_calibration, self.hash)
 
@@ -771,22 +771,22 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
         tool = self._tool()
         rows = self._mapped_rows()
         rows[2] = (500.0, 500.0, 0.1)
-        tool.import_height_map(self._log(rows))
-        self.assertFalse(tool.al_heights_valid)
+        tool.levelling.import_height_map(self._log(rows))
+        self.assertFalse(tool.levelling.al_heights_valid)
         self.assertTrue([e for e in self._errors(tool) if 'line 4' in e], self._errors(tool))
 
     def test_two_rows_for_one_grid_point_are_refused_and_named(self):
         tool = self._tool()
         rows = self._mapped_rows()
         rows.append(rows[0])
-        tool.import_height_map(self._log(rows))
-        self.assertFalse(tool.al_heights_valid)
+        tool.levelling.import_height_map(self._log(rows))
+        self.assertFalse(tool.levelling.al_heights_valid)
         self.assertTrue([e for e in self._errors(tool) if 'lines 2 and 11' in e], self._errors(tool))
 
     def test_a_log_without_the_header_is_refused_with_the_correction_on(self):
         tool = self._tool()
-        tool.import_height_map(self._log(self._mapped_rows(), header=''))
-        self.assertFalse(tool.al_heights_valid)
+        tool.levelling.import_height_map(self._log(self._mapped_rows(), header=''))
+        self.assertFalse(tool.levelling.al_heights_valid)
         self.assertTrue([e for e in self._errors(tool) if 'MP:PROBE' in e], self._errors(tool))
 
     def test_a_log_of_another_calibration_or_other_units_is_refused(self):
@@ -794,15 +794,15 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
                        '(MP:PROBE hash=%s units=inch frame=G54)\n' % self.hash):
             with self.subTest(header=header):
                 tool = self._tool()
-                tool.import_height_map(self._log(self._mapped_rows(), header=header))
-                self.assertFalse(tool.al_heights_valid)
+                tool.levelling.import_height_map(self._log(self._mapped_rows(), header=header))
+                self.assertFalse(tool.levelling.al_heights_valid)
                 self.assertTrue(self._errors(tool))
 
     def test_a_log_without_the_header_is_read_as_before_when_the_correction_is_off(self):
         tool = self._tool(options=calibrated_options(self.tmpdir.name, enabled=False))
         rows = [(x, y, plane(x, y)) for x, y in self.grid]
-        tool.import_height_map(self._log(rows, header=''))
-        self.assertTrue(tool.al_heights_valid, self._errors(tool))
+        tool.levelling.import_height_map(self._log(rows, header=''))
+        self.assertTrue(tool.levelling.al_heights_valid, self._errors(tool))
 
     def test_an_ambiguous_row_is_refused(self):
         from appPlugins.Common.levelling_interp import match_probe_rows
@@ -821,12 +821,12 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
                 tool.app.options = calibrated_options(self.tmpdir.name, enabled=enabled)
                 tool.app.data_path = ''
                 tool.units = 'MM'
-                tool.al_voronoi_geo_storage = {1: {'point': Point(5.0, 5.0), 'geo': None, 'height': 0.0}}
-                text = tool.probing_gcode(storage=tool.al_voronoi_geo_storage)
+                tool.levelling.al_voronoi_geo_storage = {1: {'point': Point(5.0, 5.0), 'geo': None, 'height': 0.0}}
+                text = tool.probing_gcode(storage=tool.levelling.al_voronoi_geo_storage)
                 self.assertEqual('(MP:PROBE hash=%s units=mm frame=G54)' % self.hash in text, enabled)
                 self.assertEqual('X5.05Y5.0' in text, enabled)
                 self.assertEqual('X5.0Y5.0' in text, not enabled)
-                tool.probing_gcode_text = text
+                tool.levelling.probing_gcode_text = text
                 output = mock_open()
                 with patch('appPlugins.ToolLevelling.FCFileSaveDialog.get_saved_filename',
                            return_value=('C:/tmp/probe.nc', '')), \
@@ -897,9 +897,9 @@ class TestApplyAutolevel(unittest.TestCase):
         self.storage = make_storage_grid([0, 10, 20], [0, 5, 10])
 
     def _set_owner(self, tool, target):
-        tool._al_target_name = target.obj_options['name']
-        tool._al_target_obj = target
-        tool._al_data_units = target.units.upper()
+        tool.levelling._al_target_name = target.obj_options['name']
+        tool.levelling._al_target_obj = target
+        tool.levelling._al_data_units = target.units.upper()
         tool.app.collection.get_by_name.return_value = target
 
 
@@ -922,7 +922,7 @@ class TestApplyAutolevel(unittest.TestCase):
 
         tool.app.app_obj.new_object.assert_not_called()
         self.assertTrue(any('[ERROR_NOTCL]' in c.args[0] for c in tool.app.inform.emit.call_args_list))
-        self.assertFalse(tool._al_apply_running)
+        self.assertFalse(tool.levelling._al_apply_running)
 
     def _run_worker(self, tool, target, new_obj_factory=FakeNewCNCJob):
         """Trigger apply_autolevel(), capture the emitted worker_task, run
@@ -945,7 +945,7 @@ class TestApplyAutolevel(unittest.TestCase):
         tool.app.app_obj.new_object.side_effect = fake_new_object
 
         tool.apply_autolevel()
-        self.assertTrue(tool._al_apply_running)
+        self.assertTrue(tool.levelling._al_apply_running)
 
         worker_dict = tool.app.worker_task.emit.call_args.args[0]
         worker_dict['fcn']()
@@ -984,7 +984,7 @@ class TestApplyAutolevel(unittest.TestCase):
         tool.app.worker_task.emit.assert_not_called()
 
         tool.app.app_obj.new_object.assert_not_called()
-        self.assertFalse(tool._al_apply_running)
+        self.assertFalse(tool.levelling._al_apply_running)
 
 
 class TestApplyInputFreshness(unittest.TestCase):
@@ -994,8 +994,8 @@ class TestApplyInputFreshness(unittest.TestCase):
             2: 'X10 Y0\n',
         })
         self.tool = make_tool(storage=make_storage_grid([0, 10], [0, 10]))
-        self.tool._al_target_name = 'job1'
-        self.tool._al_target_obj = self.target
+        self.tool.levelling._al_target_name = 'job1'
+        self.tool.levelling._al_target_obj = self.target
         self.tool.app.collection.get_by_name.return_value = self.target
         self.tool.ui.al_method_radio.get_value.return_value = 'b'
         self.outputs = []
@@ -1012,14 +1012,14 @@ class TestApplyInputFreshness(unittest.TestCase):
     def schedule(self):
         self.tool.apply_autolevel(self.target)
         self.tool.app.worker_task.emit.assert_called_once()
-        self.assertTrue(self.tool._al_apply_running)
+        self.assertTrue(self.tool.levelling._al_apply_running)
         return self.tool.app.worker_task.emit.call_args.args[0]['fcn']
 
     def assert_original_map_or_refusal(self):
         for obj in self.outputs:
             self.assertIn('Z0.0000', obj.tools[1]['gcode'])
             self.assertIn('Z0.1000', obj.tools[2]['gcode'])
-        self.assertFalse(self.tool._al_apply_running)
+        self.assertFalse(self.tool.levelling._al_apply_running)
 
 
     def test_delayed_worker_never_reads_replaced_storage(self):
@@ -1027,7 +1027,7 @@ class TestApplyInputFreshness(unittest.TestCase):
         replacement = make_storage_grid([0, 10], [0, 10])
         for value in replacement.values():
             value['height'] = 5.0
-        self.tool.al_voronoi_geo_storage = replacement
+        self.tool.levelling.al_voronoi_geo_storage = replacement
         worker()
         self.assert_original_map_or_refusal()
 
@@ -1037,7 +1037,7 @@ class TestApplyInputFreshness(unittest.TestCase):
         self.tool.app.app_units = 'IN'
         worker()
         self.tool.app.app_obj.new_object.assert_not_called()
-        self.assertFalse(self.tool._al_apply_running)
+        self.assertFalse(self.tool.levelling._al_apply_running)
 
     def test_same_name_target_replacement_rejects_delayed_apply(self):
         worker = self.schedule()
@@ -1045,7 +1045,7 @@ class TestApplyInputFreshness(unittest.TestCase):
         self.tool.app.collection.get_by_name.return_value = replacement
         worker()
         self.tool.app.app_obj.new_object.assert_not_called()
-        self.assertFalse(self.tool._al_apply_running)
+        self.assertFalse(self.tool.levelling._al_apply_running)
 
 
 class TestApplyCompatibility(unittest.TestCase):
@@ -1072,13 +1072,13 @@ class TestDirectMapUnits(unittest.TestCase):
     setUp = TestApplyInputFreshness.setUp
 
     def test_direct_call_rejects_mm_map_for_in_target_despite_tool_units(self):
-        self.assertEqual(self.tool._al_data_units, 'MM')
+        self.assertEqual(self.tool.levelling._al_data_units, 'MM')
         self.tool.units = 'IN'
         self.target.units = 'IN'
         self.target.tools[1]['gcode'] = self.target.tools[1]['gcode'].replace('G21', 'G20')
         source = deepcopy(self.target.tools)
 
-        result = self.tool.autolevell_gcode(self.target, 'b')
+        result = self.tool.levelling.autolevell_gcode(self.target, 'b')
 
         self.assertIsNone(result)
         self.assertEqual(self.target.tools, source)
@@ -1476,7 +1476,7 @@ class LevellingJourneyTestCase(unittest.TestCase):
 
     def assert_journey(self, tool, target, tooluid, al_method, offset_fn, expect_warning=None, tol=None):
         original = target.tools[tooluid]['gcode']
-        result = tool.autolevell_gcode(target, al_method)
+        result = tool.levelling.autolevell_gcode(target, al_method)
         self.assertIsNotNone(result, "autolevell_gcode() returned None")
 
         # source untouched
@@ -1542,26 +1542,26 @@ class TestJourneyPlaneAllSources(LevellingJourneyTestCase):
                             tool = make_tool(units='MM', storage=storage, heights_valid=False)
                             path = os.path.join(tmpdir, 'hm.txt')
                             write_mach3(path, shuffled_rows(grid_points), decimals=3)
-                            tool.import_height_map(path)
+                            tool.levelling.import_height_map(path)
                             tol = rounded_height_tol
                         elif source == 'mach3_empty_storage':
                             tool = make_tool(units='MM', storage={}, heights_valid=False)
                             path = os.path.join(tmpdir, 'hm.txt')
                             write_mach3(path, grid_points)
-                            tool.import_height_map(path)
+                            tool.levelling.import_height_map(path)
                         elif source == 'mach4':
                             storage = prefill_storage(grid_points)
                             tool = make_tool(units='MM', storage=storage, heights_valid=False)
                             path = os.path.join(tmpdir, 'hm.txt')
                             write_mach4_extra_columns(path, shuffled_rows(grid_points, seed=42), decimals=3)
-                            tool.import_height_map(path)
+                            tool.levelling.import_height_map(path)
                             tol = rounded_height_tol
                         elif source == 'linuxcnc':
                             storage = prefill_storage(grid_points)
                             tool = make_tool(units='MM', storage=storage, heights_valid=False)
                             path = os.path.join(tmpdir, 'hm.txt')
                             write_linuxcnc(path, shuffled_rows(grid_points, seed=99), decimals=3)
-                            tool.import_height_map(path)
+                            tool.levelling.import_height_map(path)
                             tol = rounded_height_tol
                         else:  # grbl
                             storage = prefill_storage(grid_points)
@@ -1574,16 +1574,17 @@ class TestJourneyPlaneAllSources(LevellingJourneyTestCase):
                             probe_text = make_grbl_probe_text(grid_points, tool.grbl.grbl_work_offset)
                             replies = [r for r in probe_text.split('ok\n') if r.strip()]
                             points = {k: (v['point'].x, v['point'].y) for k, v in storage.items()}
-                            tol = tool._al_match_tolerance(list(points.values()))
+                            tol = tool.levelling._al_match_tolerance(list(points.values()))
                             heights = {
                                 key: tool.grbl._al_check_probe_reply('G38.2', reply, key, points, tol,
                                                                 tool.grbl.grbl_work_offset, 1.0)
                                 for key, reply in zip(sorted(points), replies)
                             }
-                            tool._on_al_result_ready({'kind': 'import', 'context': tool._al_capture_context(),
-                                                      'heights': heights})
+                            tool.levelling._on_al_result_ready(
+                                {'kind': 'import', 'context': tool.levelling._al_capture_context(),
+                                 'heights': heights})
 
-                        self.assertTrue(tool.al_heights_valid)
+                        self.assertTrue(tool.levelling.al_heights_valid)
                         self.assert_journey(tool, target, 1, 'b', plane_fn, tol=tol)
 
 
@@ -1615,8 +1616,8 @@ class TestJourneyIrregularGridFallback(LevellingJourneyTestCase):
                     tool = make_tool(units='MM', storage={}, heights_valid=False)
                     path = os.path.join(tmpdir, 'hm.txt')
                     write_mach3(path, grid_points)
-                    tool.import_height_map(path)
-                    self.assertTrue(tool.al_heights_valid)
+                    tool.levelling.import_height_map(path)
+                    self.assertTrue(tool.levelling.al_heights_valid)
 
                     target = make_tool_target({1: gcode_text}, units='MM')
 
@@ -1676,10 +1677,10 @@ class TestJourneyMultiTool(LevellingJourneyTestCase):
             tool = make_tool(units='MM', storage={}, heights_valid=False)
             path = os.path.join(tmpdir, 'hm.txt')
             write_mach3(path, grid_points)
-            tool.import_height_map(path)
-            self.assertTrue(tool.al_heights_valid)
+            tool.levelling.import_height_map(path)
+            self.assertTrue(tool.levelling.al_heights_valid)
 
-            result = tool.autolevell_gcode(target, 'b')
+            result = tool.levelling.autolevell_gcode(target, 'b')
             self.assertIsNotNone(result)
 
             # tool 9's cut line got compensated
@@ -1758,15 +1759,15 @@ def import_tool():
         2: {'point': Point(10.0, 0.0), 'geo': None, 'height': 0.0},
     }
     tool = make_audit_tool(storage=storage, cls=ToolLevelling)
-    tool._al_target_name = 'job'
-    tool._al_target_obj = target
+    tool.levelling._al_target_name = 'job'
+    tool.levelling._al_target_obj = target
     tool.app.collection.get_by_name.return_value = target
     tool.apply_autolevel = MagicMock()
     return tool
 
 
 def ctx_result(tool, kind, **extra):
-    result = {'kind': kind, 'context': tool._al_capture_context()}
+    result = {'kind': kind, 'context': tool.levelling._al_capture_context()}
     result.update(extra)
     return result
 
@@ -1818,12 +1819,12 @@ def test_controller_change_drops_old_controller_code(new):
     tool = gcode_tool('MACH3')
     tool.on_controller_change_alter_ui = MagicMock()
     tool.ui.object_combo.get_value.return_value = 'job'
-    tool.probing_gcode_text = tool.probing_gcode(storage=storage())
-    assert 'G31' in tool.probing_gcode_text
-    tool.al_voronoi_geo_storage = storage()
+    tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+    assert 'G31' in tool.levelling.probing_gcode_text
+    tool.levelling.al_voronoi_geo_storage = storage()
     tool.ui.al_controller_combo.get_value.return_value = new
     tool.on_controller_change()
-    text = tool.probing_gcode_text
+    text = tool.levelling.probing_gcode_text
     if new == 'LinuxCNC':
         assert 'G38.2' in text
         assert 'G31' not in text and 'M40' not in text and 'M41' not in text
@@ -1841,14 +1842,14 @@ def grid_tool(step):
     for name, value in values.items():
         getattr(tool.ui, name).get_value.return_value = value
     tool.ui.al_method_radio.get_value.return_value = 'v'
-    tool.solid_geo = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    tool.levelling.solid_geo = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
     tool.app.dec_format.side_effect = lambda value, dec=4: round(value, 4)
-    tool.generate_voronoi_geometry = MagicMock()
-    tool.plot_probing_geo = MagicMock()
-    tool.plot_probing_geo = MagicMock()
+    tool.levelling.generate_voronoi_geometry = MagicMock()
+    tool.levelling.plot_probing_geo = MagicMock()
+    tool.levelling.plot_probing_geo = MagicMock()
     tool.probing_gcode = MagicMock(return_value='')
     hole = Polygon([(4, 4), (6, 4), (6, 6), (4, 6)])
-    tool.check_point_over_excellon = lambda pol, check: pol.intersection(hole) if pol.intersects(hole) \
+    tool.levelling.check_point_over_excellon = lambda pol, check: pol.intersection(hole) if pol.intersects(hole) \
         else Polygon()
     return tool
 
@@ -1868,12 +1869,12 @@ def run_guarded(tool):
     def run():
         try:
             with patch.object(lc_module, 'box', wraps=lc_module.box) as _b:
-                tool.on_add_grid_points()
+                tool.levelling.on_add_grid_points()
         except BaseException as err:
             errors.append(err)
 
     # limit by wrapping check_point_over_excellon, which runs once per iteration
-    inner = tool.check_point_over_excellon
+    inner = tool.levelling.check_point_over_excellon
 
     def counting(pol, check):
         counter['n'] += 1
@@ -1881,7 +1882,7 @@ def run_guarded(tool):
             raise RuntimeError('avoidance loop did not terminate')
         return inner(pol, check)
 
-    tool.check_point_over_excellon = counting
+    tool.levelling.check_point_over_excellon = counting
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     worker.join(timeout=10)
@@ -1893,7 +1894,7 @@ def run_guarded(tool):
 def test_zero_avoid_step_is_rejected_without_points():
     tool = grid_tool(0.0)
     run_guarded(tool)
-    assert tool.al_voronoi_geo_storage == {}
+    assert tool.levelling.al_voronoi_geo_storage == {}
     messages = [c.args[0] for c in tool.app.inform.emit.call_args_list]
     assert any(m.startswith('[ERROR_NOTCL]') for m in messages)
 
@@ -1982,7 +1983,7 @@ class Env:
         app.worker_task.emit.side_effect = lambda d: d['fcn'](*d.get('params', []))
         # the apply step is the real one
         tool.apply_autolevel_sig = MagicMock()
-        tool.plot_probing_geo = MagicMock()
+        tool.levelling.plot_probing_geo = MagicMock()
         tool.on_grbl_search_ports = MagicMock()
         monkeypatch.setattr(lc_module, 'ShapeCollection', MagicMock())
 
@@ -2029,7 +2030,7 @@ class Env:
         ui.object_combo.get_value.return_value = name
         self.tool.on_object_changed()
         ui.al_method_radio.get_value.return_value = method
-        self.tool.on_method_radio(method)
+        self.tool.levelling.on_method_radio(method)
         if isinstance(self.tool, ToolGCodeSender):
             # the sender is always GRBL: it has no controller combo
             return
@@ -2037,8 +2038,8 @@ class Env:
         self.tool.on_controller_change()
 
     def add_points(self):
-        assert self.tool.on_add_al_probepoints() != 'fail'
-        storage = self.tool.al_voronoi_geo_storage
+        assert self.tool.levelling.on_add_al_probepoints() != 'fail'
+        storage = self.tool.levelling.al_voronoi_geo_storage
         assert len(storage) == COLS * ROWS
         return [(v['point'].x, v['point'].y) for v in storage.values()]
 
@@ -2157,7 +2158,7 @@ def write_height_map(path, controller, probe_points, drop_last=False, shuffle=Fa
 
 def import_through_button(env, path):
     with patch.object(tl_module.QtWidgets.QFileDialog, 'getOpenFileName', return_value=(str(path), '')):
-        env.tool.on_import_height_map()
+        env.tool.levelling.on_import_height_map()
 
 
 # --------------------------------------------------------------------------------------
@@ -2172,10 +2173,10 @@ def test_file_controller_full_journey(env, controller, method, fixture):
     points = env.add_points()
 
     # probing G-code through the real export path (dialog patched to a tmp file)
-    assert env.tool.probing_gcode_text
+    assert env.tool.levelling.probing_gcode_text
     env.tool.on_save_probing_gcode()
     text = check_probing_file(env.save_path, controller, points)
-    assert text == env.tool.probing_gcode_text
+    assert text == env.tool.levelling.probing_gcode_text
 
     # the controller writes a height map; the import button reads it
     hm = env.tmp_path / 'heights.txt'
@@ -2183,7 +2184,7 @@ def test_file_controller_full_journey(env, controller, method, fixture):
     env.assert_no_levelled()
     import_through_button(env, hm)
 
-    assert env.tool.al_heights_valid
+    assert env.tool.levelling.al_heights_valid
     assert not env.errors(), env.errors()
     env.assert_levelled(method, points)
 
@@ -2199,7 +2200,7 @@ def test_file_controller_incomplete_height_map_makes_no_levelled_job(env, contro
 
     env.assert_no_levelled()
     env.tool.app.app_obj.new_object.assert_not_called()
-    assert not env.tool.al_heights_valid
+    assert not env.tool.levelling.al_heights_valid
     assert any('no matching row' in m for m in env.errors()), env.messages()
 
 
@@ -2236,7 +2237,7 @@ def test_file_controller_arc_and_g91_block_is_levelled(env):
     write_height_map(hm, 'MACH3', points)
     import_through_button(env, hm)
 
-    assert env.tool.al_heights_valid
+    assert env.tool.levelling.al_heights_valid
     assert not env.errors(), env.errors()
     new = env.objects[env.levelled_name()]
     assert env.objects[env.source_name].tools[1]['gcode'] == gcode
@@ -2292,23 +2293,23 @@ def test_grbl_full_journey(sender_env, method, fixture):
     env.select('job_grbl_' + fixture, 'GRBL', method)
     points = env.add_points()
     # GRBL has no probing G-code file: it probes through the serial port
-    storage = env.tool.al_voronoi_geo_storage if method == 'v' else env.tool.al_bilinear_geo_storage
+    storage = env.tool.levelling.al_voronoi_geo_storage if method == 'v' else env.tool.levelling.al_bilinear_geo_storage
     assert not env.tool.probing_gcode(storage)
     env.assert_no_levelled()
 
-    env.tool._al_on_height_map_ready = MagicMock()
+    env.tool.levelling._al_on_height_map_ready = MagicMock()
     env.tool.on_grbl_autolevel()
 
     cmds = fake.commands()
     probes = [c for c in cmds if c.startswith('G38.2')]
     assert len(probes) == len(points)
     assert not env.errors(), env.messages()
-    assert env.tool.al_heights_valid
+    assert env.tool.levelling.al_heights_valid
     # each stored height is what the fake reported for that point
-    for v in env.tool.al_voronoi_geo_storage.values():
+    for v in env.tool.levelling.al_voronoi_geo_storage.values():
         assert v['height'] == pytest.approx(PLANE(v['point'].x, v['point'].y), abs=1e-4)
     assert env.tool.grbl._grbl_op is None
-    env.tool._al_on_height_map_ready.assert_called_once_with(env.objects[env.source_name], ANY)
+    env.tool.levelling._al_on_height_map_ready.assert_called_once_with(env.objects[env.source_name], ANY)
 
 
 def test_grbl_failed_probe_makes_no_levelled_job(sender_env):
@@ -2319,13 +2320,13 @@ def test_grbl_failed_probe_makes_no_levelled_job(sender_env):
     env.select('job_grbl_neg', 'GRBL', 'b')
     env.add_points()
 
-    env.tool._al_on_height_map_ready = MagicMock()
+    env.tool.levelling._al_on_height_map_ready = MagicMock()
     env.tool.on_grbl_autolevel()
 
     env.assert_no_levelled()
-    env.tool._al_on_height_map_ready.assert_not_called()
+    env.tool.levelling._al_on_height_map_ready.assert_not_called()
     env.tool.app.app_obj.new_object.assert_not_called()
-    assert not env.tool.al_heights_valid
+    assert not env.tool.levelling.al_heights_valid
     assert env.errors(), env.messages()
 
 
@@ -2405,7 +2406,7 @@ def test_save_probing_gcode_writes_with_the_correction_on_or_off(env, tmp_path, 
                                 calibration={'matrix': [[1.0, 0.01], [0.0, 1.0]], 'enabled': correction}),
                  str(tmp_path))
     env.tool.app.options.update({'global_machine_profile': 'Cal', 'global_machine_profiles_folder': str(tmp_path)})
-    env.tool.probing_gcode_text = 'G21\nG90\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG38.2 Z-1.0000 F50\n'
+    env.tool.levelling.probing_gcode_text = 'G21\nG90\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG38.2 Z-1.0000 F50\n'
     env.tool.on_save_probing_gcode()
     assert env.save_path.exists()
     assert not any('corrects XY' in m for m in env.messages())
@@ -2423,11 +2424,11 @@ class TestRadioSettings(unittest.TestCase):
         b = TestTargetOwnership.target('b', tools_al_mode='manual', tools_al_method='v')
         tool = self.open_tool(a)
         globals_before = dict(tool.app.options)
-        tool._al_target_obj = b
+        tool.levelling._al_target_obj = b
         tool.ui.al_method_radio.set_value('b')
         self.assertEqual(a.obj_options['tools_al_method'], 'b')
         self.assertEqual(b.obj_options['tools_al_method'], 'v')
-        tool._new_probing_shapes = MagicMock()
+        tool.levelling._new_probing_shapes = MagicMock()
         for target, method in ((b, 'v'), (a, 'b')):
             tool.app.collection.get_by_name.return_value = target
             tool.ui.object_combo.currentText.return_value = target.obj_options['name']
@@ -2631,30 +2632,30 @@ class TestResultPublication(unittest.TestCase):
         }
         tool = make_audit_tool(storage=storage, heights_valid=False, cls=ToolLevelling)
         target = SimpleNamespace(obj_options={'name': 'job'}, kind='cncjob')
-        tool._al_target_name = 'job'
-        tool._al_target_obj = target
+        tool.levelling._al_target_name = 'job'
+        tool.levelling._al_target_obj = target
         tool.app.collection.get_by_name.return_value = target
         tool.apply_autolevel = MagicMock()
         return tool, target
 
     def test_stale_generation_is_discarded(self):
         tool, target = self._tool()
-        ctx = tool._al_capture_context()
-        tool._al_bump_generation()
-        tool._on_al_result_ready({'kind': 'probe', 'context': ctx, 'heights': {1: -0.1, 2: 0.2}})
-        self.assertEqual(tool.al_voronoi_geo_storage[1]['height'], 0.5)
-        self.assertFalse(tool.al_heights_valid)
+        ctx = tool.levelling._al_capture_context()
+        tool.levelling._al_bump_generation()
+        tool.levelling._on_al_result_ready({'kind': 'probe', 'context': ctx, 'heights': {1: -0.1, 2: 0.2}})
+        self.assertEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], 0.5)
+        self.assertFalse(tool.levelling.al_heights_valid)
         tool.apply_autolevel.assert_not_called()
         self.assertTrue(any('[WARNING_NOTCL]' in t for t in emitted(tool)))
 
 
     def test_incomplete_heights_are_not_published(self):
         tool, target = self._tool()
-        tool.al_heights_valid = True
-        ctx = tool._al_capture_context()
-        tool._on_al_result_ready({'kind': 'probe', 'context': ctx, 'heights': {1: -0.1}})
-        self.assertEqual(tool.al_voronoi_geo_storage[1]['height'], 0.5)
-        self.assertFalse(tool.al_heights_valid)
+        tool.levelling.al_heights_valid = True
+        ctx = tool.levelling._al_capture_context()
+        tool.levelling._on_al_result_ready({'kind': 'probe', 'context': ctx, 'heights': {1: -0.1}})
+        self.assertEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], 0.5)
+        self.assertFalse(tool.levelling.al_heights_valid)
         tool.apply_autolevel.assert_not_called()
 
 
@@ -2668,13 +2669,13 @@ class TestGrblProbeRun(unittest.TestCase):
         tool.grbl.grbl_ser_port = fake
         tool.grbl._grbl_connected = True
         target = SimpleNamespace(obj_options={'name': 'job'}, kind='cncjob')
-        tool._al_target_name = 'job'
-        tool._al_target_obj = target
+        tool.levelling._al_target_name = 'job'
+        tool.levelling._al_target_obj = target
         tool.app.collection.get_by_name.return_value = target
         tool.ui.ptravelz_entry.get_value.return_value = 2.0
         tool.ui.feedrate_probe_entry.get_value.return_value = 600.0
         tool.ui.pdepth_entry.get_value.return_value = -1.0
-        tool._al_on_height_map_ready = MagicMock()
+        tool.levelling._al_on_height_map_ready = MagicMock()
         return tool, target
 
     def _run(self, tool):
@@ -2691,10 +2692,10 @@ class TestGrblProbeRun(unittest.TestCase):
         fake = FakeGrbl(heights={(0.0, 0.0): -0.1, (10.0, 0.0): 0.2})
         tool, target = self._tool(fake)
         self._run(tool)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[1]['height'], -0.1)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[2]['height'], 0.2)
-        self.assertTrue(tool.al_heights_valid)
-        tool._al_on_height_map_ready.assert_called_once_with(target, ANY)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], -0.1)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[2]['height'], 0.2)
+        self.assertTrue(tool.levelling.al_heights_valid)
+        tool.levelling._al_on_height_map_ready.assert_called_once_with(target, ANY)
         self.assertIsNone(tool.grbl._grbl_op)
         self.assertIsNone(tool.grbl._grbl_recovery)
         self.assertEqual(self._after_last_probe(fake), ['G0 Z2.0000', 'G4 P0'])
@@ -2766,7 +2767,7 @@ class TestGrblProbeRun(unittest.TestCase):
         self.assertEqual(fake.commands()[-2:], ['G0 Z2.0000', 'G4 P0'])
         self.assertTrue(any('error:9' in t for t in emitted(tool)))
         self.assertIsNone(tool.grbl._grbl_recovery)
-        tool._al_on_height_map_ready.assert_not_called()
+        tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_failed_retract_is_reported_and_needs_recovery(self):
         fake = FakeGrbl(replies={'G0 Z2': ['error:9']})
@@ -2781,8 +2782,8 @@ class TestGrblProbeRun(unittest.TestCase):
         self.assertEqual(len([c for c in fake.commands() if c.startswith('G38.2')]), probes)
         self.assertEqual([c for c in self._after_last_probe(fake) if c != '!'], [])
         self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
-        self.assertFalse(tool.al_heights_valid)
-        tool._al_on_height_map_ready.assert_not_called()
+        self.assertFalse(tool.levelling.al_heights_valid)
+        tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_alarm_on_probe_stops(self):
         fake = FakeGrbl(replies={'G38.2': ['ALARM:4']})
@@ -2818,7 +2819,7 @@ class TestGrblProbeRun(unittest.TestCase):
         self._run(tool)
         cmds = fake.commands()
         self.assertEqual(cmds[cmds.index('!') + 1:], [])
-        tool._al_on_height_map_ready.assert_not_called()
+        tool.levelling._al_on_height_map_ready.assert_not_called()
 
 
 class TestGrblEdgeProbe(unittest.TestCase):
@@ -3008,28 +3009,28 @@ class TestTargetOwnership(unittest.TestCase):
     def _tool(self, owner_name, owner_obj, new_name, new_obj):
         storage = {1: {'point': Point(0.0, 0.0), 'geo': None, 'height': 0.3}}
         tool = make_audit_tool(storage=storage, heights_valid=True)
-        tool.al_bilinear_geo_storage = [(0.0, 0.0, 0.0)]
-        tool.probing_gcode_text = 'OLD'
-        tool._al_target_name = owner_name
-        tool._al_target_obj = owner_obj
+        tool.levelling.al_bilinear_geo_storage = [(0.0, 0.0, 0.0)]
+        tool.levelling.probing_gcode_text = 'OLD'
+        tool.levelling._al_target_name = owner_name
+        tool.levelling._al_target_obj = owner_obj
         tool.ui.object_combo.currentText.return_value = new_name
         tool.app.collection.get_by_name.return_value = new_obj
-        tool._new_probing_shapes = MagicMock()
-        tool._update_mode_radio_ui = MagicMock()
-        tool._update_method_radio_ui = MagicMock()
-        tool.show_probing_geo = MagicMock()
+        tool.levelling._new_probing_shapes = MagicMock()
+        tool.levelling._update_mode_radio_ui = MagicMock()
+        tool.levelling._update_method_radio_ui = MagicMock()
+        tool.levelling.show_probing_geo = MagicMock()
         return tool
 
     def test_other_object_clears_probe_data(self):
         a = self.target('job_a')
         tool = self._tool('job_a', a, 'job_b', self.target('job_b'))
         tool.on_object_changed()
-        self.assertEqual(tool.al_voronoi_geo_storage, {})
-        self.assertEqual(tool.al_bilinear_geo_storage, [])
-        self.assertFalse(tool.al_heights_valid)
-        self.assertEqual(tool.probing_gcode_text, '')
-        self.assertIsNone(tool._al_target_name)
-        self.assertEqual(tool._al_generation, 1)
+        self.assertEqual(tool.levelling.al_voronoi_geo_storage, {})
+        self.assertEqual(tool.levelling.al_bilinear_geo_storage, [])
+        self.assertFalse(tool.levelling.al_heights_valid)
+        self.assertEqual(tool.levelling.probing_gcode_text, '')
+        self.assertIsNone(tool.levelling._al_target_name)
+        self.assertEqual(tool.levelling._al_generation, 1)
 
 
 class TestPolygonsAndAdd(unittest.TestCase):
@@ -3041,7 +3042,7 @@ class TestPolygonsAndAdd(unittest.TestCase):
         tool.app.collection.get_list.return_value = [exc]
         tool.ui.avoid_exc_combo.get_value.return_value = 'drills'
         tool.app.collection.get_by_name.return_value = exc
-        result = tool.check_point_over_excellon(Point(0.0, 0.0).buffer(0.1), True)
+        result = tool.levelling.check_point_over_excellon(Point(0.0, 0.0).buffer(0.1), True)
         self.assertFalse(result.is_empty)
 
 
@@ -3251,9 +3252,9 @@ class TestPrecisionProbing(unittest.TestCase):
         lateral = commands.index('G0 X10.0000 Y0.0000')
         self.assertIn('G0 Z2.0000', commands[fine + 1:lateral])
         self.assertNotIn('G91', commands)
-        self.assertTrue(tool.al_heights_valid)
-        self.assertEqual([v['height'] for v in tool.al_voronoi_geo_storage.values()], [-0.12, -0.12])
-        tool._al_on_height_map_ready.assert_called_once_with(target, ANY)
+        self.assertTrue(tool.levelling.al_heights_valid)
+        self.assertEqual([v['height'] for v in tool.levelling.al_voronoi_geo_storage.values()], [-0.12, -0.12])
+        tool.levelling._al_on_height_map_ready.assert_called_once_with(target, ANY)
         self.assertEqual(sum(c.args[0]['kind'] == 'probe'
                              for c in tool.al_result_ready_sig.emit.call_args_list), 1)
         self.assertEqual(commands[-2:], ['G0 Z2.0000', 'G4 P0'])
@@ -3263,8 +3264,8 @@ class TestPrecisionProbing(unittest.TestCase):
         self.run_probe(tool)
         self.assertIn('G0 Z0.4000', fake.commands())
         self.assertNotIn('G0 Z30.4000', fake.commands())
-        self.assertTrue(tool.al_heights_valid)
-        self.assertAlmostEqual(tool.al_voronoi_geo_storage[1]['height'], -0.12)
+        self.assertTrue(tool.levelling.al_heights_valid)
+        self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], -0.12)
 
 
     def test_inch_units_and_inch_reports(self):
@@ -3272,21 +3273,21 @@ class TestPrecisionProbing(unittest.TestCase):
             with self.subTest(units=units, report_inches=report_inches):
                 tool, target, fake = self.tool(PrecisionGrbl(report_inches=report_inches), units)
                 self.run_probe(tool)
-                self.assertTrue(tool.al_heights_valid)
+                self.assertTrue(tool.levelling.al_heights_valid)
                 # GRBL's four-place inch report is quantized to 0.00254 mm.
                 resolution = 0.00254 if report_inches and units == 'MM' else 0.0001
-                self.assertAlmostEqual(tool.al_voronoi_geo_storage[1]['height'], -0.12, delta=resolution / 2)
+                self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], -0.12, delta=resolution / 2)
 
     def test_fast_or_fine_failure_never_publishes_or_moves_laterally(self):
         for stage in (1, 2):
             with self.subTest(stage=stage):
                 tool, target, fake = self.tool(PrecisionGrbl(fail_probe_at=stage))
                 self.run_probe(tool)
-                self.assertFalse(tool.al_heights_valid)
+                self.assertFalse(tool.levelling.al_heights_valid)
                 self.assertEqual(fake.probe_count, stage)
                 self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
                 self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
-                tool._al_on_height_map_ready.assert_not_called()
+                tool.levelling._al_on_height_map_ready.assert_not_called()
 
 
     def test_invalid_precision_settings_schedule_no_motion(self):
@@ -3310,7 +3311,7 @@ class TestPrecisionProbing(unittest.TestCase):
                 tool, target, fake = self.tool(PrecisionGrbl(coarse=coarse))
                 self.run_probe(tool)
                 self.assertEqual(fake.probe_count, 1)
-                self.assertFalse(tool.al_heights_valid)
+                self.assertFalse(tool.levelling.al_heights_valid)
                 self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
                 self.assertTrue(any('clearance' in text.lower() or 'probe_invalid' in text
                                     for text in emitted(tool)))
@@ -3330,7 +3331,7 @@ class TestPrecisionProbing(unittest.TestCase):
         self.assertEqual(fake.probe_count, 1)
         self.assertNotIn('G0 Z0.4000', fake.commands())
         self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
-        self.assertFalse(tool.al_heights_valid)
+        self.assertFalse(tool.levelling.al_heights_valid)
 
 
     def test_invalid_fine_measurements_never_publish(self):
@@ -3350,10 +3351,10 @@ class TestPrecisionProbing(unittest.TestCase):
 
                 fake._answer = answer
                 self.run_probe(tool)
-                self.assertFalse(tool.al_heights_valid)
+                self.assertFalse(tool.levelling.al_heights_valid)
                 self.assertEqual(fake.probe_count, 2)
                 self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
-                tool._al_on_height_map_ready.assert_not_called()
+                tool.levelling._al_on_height_map_ready.assert_not_called()
 
 
     def test_unknown_modes_or_offset_after_touch_require_recovery(self):
@@ -3374,7 +3375,7 @@ class TestPrecisionProbing(unittest.TestCase):
                 coarse = fake.commands().index('G38.2 Z-1.0000 F600.0000')
                 self.assertFalse(any(c.startswith('G0') for c in fake.commands()[coarse + 1:]))
                 self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
-                self.assertFalse(tool.al_heights_valid)
+                self.assertFalse(tool.levelling.al_heights_valid)
 
 
 def result_tool(units='MM'):
@@ -3386,15 +3387,15 @@ def result_tool(units='MM'):
     tool.ui.object_combo.get_value.return_value = 'job'
     # Create the points through production publication, rather than inventing
     # the name of the units metadata that GREEN will introduce.
-    tool.al_voronoi_geo_storage.clear()
+    tool.levelling.al_voronoi_geo_storage.clear()
     tool.al_result_ready_sig.emit({
-        'kind': 'import_points', 'context': tool._al_capture_context(),
+        'kind': 'import_points', 'context': tool.levelling._al_capture_context(),
         'points': [(0.0, 0.0, 0.5), (10.0, 0.0, 0.5)],
     })
     tool.build_al_table_sig.reset_mock()
     tool.show_probing_geo_sig.reset_mock()
     # the setup import applies the map (import now applies); tests count only their own applies
-    tool._al_on_height_map_ready.reset_mock()
+    tool.levelling._al_on_height_map_ready.reset_mock()
     return tool, fake
 
 
@@ -3421,13 +3422,13 @@ def drain_results():
 
 
 def heights(tool):
-    return {key: value['height'] for key, value in tool.al_voronoi_geo_storage.items()}
+    return {key: value['height'] for key, value in tool.levelling.al_voronoi_geo_storage.items()}
 
 
 def start_import(tool, path):
     with patch('appPlugins.ToolLevelling.QtWidgets.QFileDialog.getOpenFileName',
                return_value=(str(path), '')):
-        tool.on_import_height_map()
+        tool.levelling.on_import_height_map()
     task = tool.app.worker_task.emit.call_args
     return task.args[0] if task is not None else None
 
@@ -3449,13 +3450,13 @@ def test_old_import_result_cannot_change_replacement(tmp_path, old_kind, complet
         run_import(b)
         drain_results()
         assert heights(tool) == {1: 0.3, 2: 0.4}
-        assert tool.al_heights_valid
-    before = heights(tool), tool.al_heights_valid
+        assert tool.levelling.al_heights_valid
+    before = heights(tool), tool.levelling.al_heights_valid
     publications = tool.build_al_table_sig.emit.call_count
     result = {'kind': old_kind, 'context': old_context, 'heights': {1: 9.0, 2: 9.0}}
     in_worker(lambda: tool.al_result_ready_sig.emit(result))
     drain_results()
-    assert (heights(tool), tool.al_heights_valid) == before
+    assert (heights(tool), tool.levelling.al_heights_valid) == before
     assert tool.build_al_table_sig.emit.call_count == publications
 
 
@@ -3476,8 +3477,8 @@ def test_released_probe_evidence_is_checked_before_gui_storage_update(action):
         assert tool.grbl._grbl_safety_generation != op.safety_generation
     drain_results()
     assert heights(tool) == {1: 0.5, 2: 0.5}
-    assert not tool.al_heights_valid
-    tool._al_on_height_map_ready.assert_not_called()
+    assert not tool.levelling.al_heights_valid
+    tool.levelling._al_on_height_map_ready.assert_not_called()
     tool.build_al_table_sig.emit.assert_not_called()
     tool.show_probing_geo_sig.emit.assert_not_called()
 
@@ -3495,8 +3496,8 @@ def test_released_current_probe_publishes_atomically_on_gui_thread():
     assert heights(tool) == {1: 0.5, 2: 0.5}
     drain_results()
     assert seen == [(True, {1: 0.1, 2: 0.2})]
-    assert tool.al_heights_valid
-    tool._al_on_height_map_ready.assert_called_once_with(tool._al_target_obj, ANY)
+    assert tool.levelling.al_heights_valid
+    tool.levelling._al_on_height_map_ready.assert_called_once_with(tool.levelling._al_target_obj, ANY)
 
 
 @pytest.mark.parametrize('entry', ['probe', 'gui_import'])
@@ -3522,8 +3523,8 @@ def test_existing_point_units_cannot_be_reinterpreted(tmp_path, entry):
             start_import(tool, path)
             tool.app.worker_task.emit.assert_not_called()
         else:
-            tool.import_height_map(str(path))
-        assert not tool.al_heights_valid
+            tool.levelling.import_height_map(str(path))
+        assert not tool.levelling.al_heights_valid
         assert heights(tool) != {1: 0.3, 2: 0.4}
 
 
@@ -3551,14 +3552,14 @@ def test_probe_data_is_forgotten_when_the_project_removes_the_target(removal):
         col.beginInsertRows(gidx, group.child_count(), group.child_count())
         obj.item = TreeItem([obj.obj_options['name']], col.icons['cncjob'], obj=obj, parent_item=group)
         col.endInsertRows()
-    tool._al_target_name, tool._al_target_obj = 'job', job
+    tool.levelling._al_target_name, tool.levelling._al_target_obj = 'job', job
 
     getattr(col, removal)(*(['other'] if removal == 'delete_by_name' else []))
     if removal == 'delete_by_name':
-        assert tool._al_target_obj is job and tool.al_heights_valid  # another object: the map stays
+        assert tool.levelling._al_target_obj is job and tool.levelling.al_heights_valid  # another object: the map stays
         col.delete_by_name('job')
-    assert tool._al_target_obj is None
-    assert not tool.al_heights_valid and not tool.al_voronoi_geo_storage
+    assert tool.levelling._al_target_obj is None
+    assert not tool.levelling.al_heights_valid and not tool.levelling.al_voronoi_geo_storage
 
 
 class SafetyGrbl(FakeGrbl):
@@ -3709,7 +3710,7 @@ def test_nonzero_wcs_g92_tlo_offsets():
     })
     tool = probe_tool(fake)
     # One point makes a fixed controller record unambiguous.
-    tool.al_voronoi_geo_storage.pop(2)
+    tool.levelling.al_voronoi_geo_storage.pop(2)
     tool.on_grbl_autolevel()
     run_worker(tool)
     payload = tool.al_result_ready_sig.emit.call_args.args[0]

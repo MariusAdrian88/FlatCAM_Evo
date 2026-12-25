@@ -319,12 +319,12 @@ class TestCheckModeJob(unittest.TestCase):
             tool._confirm_profile_stream = MagicMock(
                 side_effect=lambda note: seen['confirm'].append(threading.current_thread()) or True)
             seen = collections.defaultdict(list)
-            real_level = tool.autolevell_gcode
+            real_level = tool.levelling.autolevell_gcode
 
             def level(*args, **kwargs):
                 seen['level'].append(threading.current_thread())
                 return real_level(*args, **kwargs)
-            tool.autolevell_gcode = level
+            tool.levelling.autolevell_gcode = level
             prepared = []
             frames = []
             tool.job_prepared_sig.emit.side_effect = prepared.append
@@ -745,7 +745,7 @@ class TestStreamAbort(unittest.TestCase):
         # the error of one axis does not bring the old reference of the others back
         tool._on_ecut_motion_result((tool.grbl.grbl_ser_port, None, 'reference', None, 'axis 2'))
         self.assertGreater(tool._camera_session_id, session)
-        self.assertFalse(tool.al_heights_valid)
+        self.assertFalse(tool.levelling.al_heights_valid)
 
     def test_an_ecut_fault_stops_the_job_and_is_not_called_a_hard_limit(self):
         for reply in ('ALARM:1', 'error:9'):
@@ -1250,7 +1250,7 @@ class TestSenderRestart(unittest.TestCase):
         with self.subTest('cancel precedes automatic probing'):
             tool, fake = self.make_tool(None)
             tool.ui.autolevel_cb.get_value.return_value = True
-            tool.al_heights_valid = False
+            tool.levelling.al_heights_valid = False
             tool._queue_probe = MagicMock()
             tool.on_start()
             tool._queue_probe.assert_not_called()
@@ -2869,13 +2869,13 @@ class TestStopResets(unittest.TestCase):
         port = FakeGrbl()
         tool.grbl.grbl_ser_port = port
         tool.grbl._grbl_connected = True
-        tool.al_heights_valid = True
+        tool.levelling.al_heights_valid = True
         # Ctrl+Alt+X: the application emits cleanup
         for connected in tool.app.cleanup.connect.call_args_list:
             connected.args[0]()
         self.assertTrue(port.is_open)
         self.assertEqual(port.written, [])
-        self.assertTrue(tool.al_heights_valid)
+        self.assertTrue(tool.levelling.al_heights_valid)
         # Disconnect with the spindle on
         tool._spindle_on = True
         tool.on_grbl_connect()

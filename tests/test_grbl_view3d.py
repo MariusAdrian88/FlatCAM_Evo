@@ -435,8 +435,8 @@ class StaleVisualsTest(unittest.TestCase):
             tool.job_map_generation = 3
             other = SimpleNamespace(kind='geometry')
             tool.app.collection.get_by_name.return_value = other
-            tool._al_target_name = 'job'
-            tool._al_target_obj = other
+            tool.levelling._al_target_name = 'job'
+            tool.levelling._al_target_obj = other
             tool.ui.object_combo.currentText.return_value = 'job'
             tool.on_object_changed()
             self.assertEqual(tool.job_lines, [])
@@ -449,8 +449,8 @@ class StaleVisualsTest(unittest.TestCase):
             tool.job_lines = ['G0 X1']
             other = SimpleNamespace(kind='geometry')
             tool.app.collection.get_by_name.return_value = other
-            tool._al_target_name = 'job'
-            tool._al_target_obj = other
+            tool.levelling._al_target_name = 'job'
+            tool.levelling._al_target_obj = other
             tool.ui.object_combo.currentText.return_value = 'job'
             tool.on_object_changed()
             self.assertEqual(tool.job_lines, [])
@@ -489,31 +489,31 @@ class ShowIn3dTest(unittest.TestCase):
 
     def test_probe_shapes_follow_toggle_refresh_and_reopen(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
-        tool.probing_shapes = ShapeCollection(layers=1)
+        tool.levelling.probing_shapes = ShapeCollection(layers=1)
         tool.drawing_tolerance = 0.001
-        tool.al_voronoi_geo_storage = make_storage()
+        tool.levelling.al_voronoi_geo_storage = make_storage()
         tool.ui.al_method_radio.get_value.return_value = 'b'
         tool.ui.probe_tip_dia_entry.get_value.return_value = 0.5
         tool.ui.plot_probing_pts_cb.get_value.return_value = True
         tool.on_show_3d()
         shapes = tool.view3d.probing_shapes
         self.assertTrue(shapes.data)
-        self.assertEqual(len(shapes.data), len(tool.probing_shapes.data))
-        for key, data in tool.probing_shapes.data.items():
+        self.assertEqual(len(shapes.data), len(tool.levelling.probing_shapes.data))
+        for key, data in tool.levelling.probing_shapes.data.items():
             for field in ('mesh_vertices', 'mesh_rgba', 'line_pts', 'line_rgba'):
                 np.testing.assert_equal(data[field], shapes.data[key][field])
         count = len(shapes.data)
-        tool.show_probing_geo(True, reset=True)
+        tool.levelling.show_probing_geo(True, reset=True)
         self.assertEqual(len(shapes.data), count)
-        tool.show_probing_geo(False)
+        tool.levelling.show_probing_geo(False)
         self.assertFalse(shapes.data)
-        tool.show_probing_geo(True)
+        tool.levelling.show_probing_geo(True)
         self.assertEqual(len(shapes.data), count)
-        tool.plot_probing_geo(None, False)
+        tool.levelling.plot_probing_geo(None, False)
         self.assertFalse(shapes.data)
         tool.on_show_3d()
         self.assertEqual(len(shapes.data), count)
-        tool._clear_probe_data()
+        tool.levelling._clear_probe_data()
         self.assertFalse(shapes.data)
         tool.view3d.clear()
         self.assertIsNone(shapes.parent)
@@ -611,11 +611,11 @@ class ShowIn3dTest(unittest.TestCase):
     def test_height_map_hook_updates_the_mesh(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
         tool.on_show_3d()
-        tool.al_voronoi_geo_storage = make_storage()
-        tool.al_heights_valid = True
-        tool._al_on_height_map_ready(None, {'kind': 'probe', 'frame': ('G54', (0.0, 0.0, 0.0), False)})
+        tool.levelling.al_voronoi_geo_storage = make_storage()
+        tool.levelling.al_heights_valid = True
+        tool.levelling._al_on_height_map_ready(None, {'kind': 'probe', 'frame': ('G54', (0.0, 0.0, 0.0), False)})
         self.assertIsNotNone(tool.view3d.mesh)
-        tool.al_heights_valid = False
+        tool.levelling.al_heights_valid = False
         tool._update_3d_height_map()
         self.assertIsNone(tool.view3d.mesh)
 
@@ -715,13 +715,13 @@ class SenderLifecycle3dTest(unittest.TestCase):
 
             tool = self.make_tool()
             tool.run()
-            tool.al_heights_valid = True
+            tool.levelling.al_heights_valid = True
             other = AppTool(tool.app)
             other.pluginName = 'Other plugin'
             other.run()
             self.process_events()
             self.assertIsNone(tool.view3d)
-            self.assertFalse(tool.al_heights_valid)
+            self.assertFalse(tool.levelling.al_heights_valid)
             tool.app.on_3d_area.assert_not_called()
 
     def test_cleanup_clears_visuals_and_closes_tab_once(self):
@@ -844,18 +844,18 @@ class TestStaleHeightMesh(unittest.TestCase):
             with self.subTest(case=case):
                 tool = self.make_display_tool()
                 if case == 'probe_clear':
-                    tool._clear_probe_data()
-                    self.assertFalse(tool.al_heights_valid)
+                    tool.levelling._clear_probe_data()
+                    self.assertFalse(tool.levelling.al_heights_valid)
                     tool.view3d.set_height_map.assert_called_once_with(None)
                 elif case == 'failed_3d_build':
-                    tool.al_heights_valid = False
+                    tool.levelling.al_heights_valid = False
                     tool.app.collection.get_by_name.return_value = None
                     tool.on_show_3d()
                     tool.view3d.set_toolpath.assert_called_once_with([])
                     tool.view3d.set_height_map.assert_called_once_with(None)
                 else:
-                    self.assertIsNotNone(tool._al_capture_context(replacement=True))
-                    self.assertFalse(tool.al_heights_valid)
+                    self.assertIsNotNone(tool.levelling._al_capture_context(replacement=True))
+                    self.assertFalse(tool.levelling.al_heights_valid)
                     tool.view3d.set_height_map.assert_called_once_with(None)
 
 

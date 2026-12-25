@@ -35,8 +35,8 @@ sender_module = sys.modules['appPlugins.ToolGcodeSender.Sender']
 def make_sender(text, frame=FRAME, method='b', segmented=True):
     target = make_job_target(text, segmented)
     tool = make_audit_tool(units='MM', storage=make_storage(), heights_valid=True, cls=ToolGCodeSender)
-    tool._al_map_frame = frame
-    tool._al_map_imported = frame is None
+    tool.levelling._al_map_frame = frame
+    tool.levelling._al_map_imported = frame is None
     tool.ui.autolevel_cb.get_value.return_value = True
     tool.ui.al_method_radio.get_value.return_value = method
     tool.ui.object_combo.get_value.return_value = 'job'
@@ -54,7 +54,7 @@ class TestBuildLevelledJobFrame(unittest.TestCase):
         tool, _target = make_sender("G90 G21 G54\nG0 X0 Y0 Z5\nG1 Z0 F100\nG1 X10 Y0\n")
         self.assertTrue(tool.build_levelled_job())
         self.assertEqual(messages(tool, '[ERROR_NOTCL]'), [])
-        self.assertEqual(tool.job_map_generation, tool._al_generation)
+        self.assertEqual(tool.job_map_generation, tool.levelling._al_generation)
 
     def test_refuses_an_unsafe_program(self):
         tlo_frame = ('G54', (0.0, 0.0, -1.5), False)
@@ -94,7 +94,7 @@ class TestStrictMode(unittest.TestCase):
         # without the strict keyword, the same program only warns (a relative move at an unknown position)
         tool = make_tool(units='MM', storage=make_storage())
         target = make_job_target("G90 G21\nG91\nG1 X5 Y0 Z-1 F100\n")
-        self.assertIsNotNone(tool.autolevell_gcode(target, 'b'))
+        self.assertIsNotNone(tool.levelling.autolevell_gcode(target, 'b'))
         self.assertEqual(messages(tool, '[ERROR_NOTCL]'), [])
         self.assertEqual(len(messages(tool, '[WARNING_NOTCL]')), 1)
 
@@ -123,7 +123,7 @@ class TestNoNewKeywords(unittest.TestCase):
 
     def test_autolevell_gcode_without_keywords_unchanged(self):
         tool = make_tool(units='MM', storage=make_storage())
-        result = tool.autolevell_gcode(make_job_target(JOB), 'b')
+        result = tool.levelling.autolevell_gcode(make_job_target(JOB), 'b')
         self.assertEqual(result[1], self.EXPECTED)
 
 
@@ -181,10 +181,10 @@ def fresh_target(text=JOB):
 def patch_object_changed(tool):
     """on_object_changed() with the drawing parts replaced."""
     tool.ui.object_combo.currentText.return_value = 'job'
-    tool._new_probing_shapes = MagicMock()
-    tool._restore_al_radios = MagicMock()
+    tool.levelling._new_probing_shapes = MagicMock()
+    tool.levelling._restore_al_radios = MagicMock()
     tool._restore_al_precision = MagicMock()
-    tool._on_show_probing_geo_sig = MagicMock()
+    tool.levelling._on_show_probing_geo_sig = MagicMock()
 
 
 class TestLevelledStart(unittest.TestCase):
@@ -259,7 +259,7 @@ class TestLevelledStart(unittest.TestCase):
         tool._confirm_imported_frame.assert_called_once_with()
         self.assertEqual(names, [])
         self.assertEqual(fake.written, [])
-        self.assertIsNone(tool._al_map_frame)
+        self.assertIsNone(tool.levelling._al_map_frame)
         self.assertEqual(tool.job_lines, [])
 
     def test_imported_map_yes_binds_then_another_offset_is_refused(self):
@@ -268,7 +268,7 @@ class TestLevelledStart(unittest.TestCase):
         tool, _target = make_levelled_stream_tool(fake, imported=True)
         tool.on_start()
         self.assertEqual(ended_how(tool), 'finished')
-        self.assertEqual(tool._al_map_frame, ('G54', (1.0, 2.0, 0.0), False))
+        self.assertEqual(tool.levelling._al_map_frame, ('G54', (1.0, 2.0, 0.0), False))
         self.assertEqual(tool._confirm_imported_frame.call_count, 1)
 
         # the 2nd Start asks again, and the machine has another offset now
@@ -279,7 +279,7 @@ class TestLevelledStart(unittest.TestCase):
         self.assertEqual(tool._confirm_imported_frame.call_count, 2)
         self.assertEqual(names, ['frame'])
         self.assertEqual(job_commands(fake), [])
-        self.assertEqual(tool._al_map_frame, ('G54', (1.0, 2.0, 0.0), False))
+        self.assertEqual(tool.levelling._al_map_frame, ('G54', (1.0, 2.0, 0.0), False))
         self.assertTrue(any('machine frame' in text for text in emitted(tool)))
 
     def test_not_levelled_start_keeps_one_phase(self):
@@ -320,8 +320,8 @@ class TestRequestDroppedInPhase1(unittest.TestCase):
             tool.on_start()
             self.check_dropped(tool, fake, names)
             # the frame of phase 1 was not bound to the new map
-            self.assertIsNone(tool._al_map_frame)
-            self.assertTrue(tool._al_map_imported)
+            self.assertIsNone(tool.levelling._al_map_frame)
+            self.assertTrue(tool.levelling._al_map_imported)
         with self.subTest('the target changes'):
             fake = HookFake()
             tool, _target = make_levelled_stream_tool(fake)
@@ -347,7 +347,7 @@ class TestRequestDroppedInPhase1(unittest.TestCase):
         tool.on_start()
         self.assertEqual(names, [])
         self.assertEqual(fake.written, [])
-        self.assertIsNone(tool._al_map_frame)
+        self.assertIsNone(tool.levelling._al_map_frame)
         self.assertEqual(tool.job_lines, [])
         self.assertTrue(any('while the dialog was open' in text for text in emitted(tool)))
 
@@ -377,7 +377,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
             # the request gets old during the last frame query: no $C is sent (A8.3 step 4.3)
             fake = HookFake()
             tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-            fake.actions[('$#', 2)] = tool._invalidate_start_requests
+            fake.actions[('$#', 2)] = tool.levelling._invalidate_start_requests
             tool.on_start()
             self.assertNotIn('$C', fake.commands())
             self.assertFalse(fake.in_check)
@@ -419,7 +419,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         real_worker = tool._start_stream_worker
 
         def worker(op, lines, numbers, check_mode, poll_ms, req=None):
-            tool._invalidate_start_requests()
+            tool.levelling._invalidate_start_requests()
             real_worker(op, lines, numbers, check_mode, poll_ms, req)
         tool._start_stream_worker = worker
         tool.on_start()
@@ -445,7 +445,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         with self.subTest('GRBL is Idle'):
             fake = HookFake()
             tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-            fake.actions[('$C', 1)] = tool._invalidate_start_requests
+            fake.actions[('$C', 1)] = tool.levelling._invalidate_start_requests
             tool.on_start()
             self.assertEqual(job_commands(fake), [])
             self.assertEqual(ended_how(tool), 'stale')
@@ -458,7 +458,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
             fake = HookFake()
             fake.after_exit_state = 'Alarm'
             tool, _target = make_levelled_stream_tool(fake, check_mode=True)
-            fake.actions[('$C', 1)] = tool._invalidate_start_requests
+            fake.actions[('$C', 1)] = tool.levelling._invalidate_start_requests
             tool.on_start()
             self.assertEqual(job_commands(fake), [])
             self.assertEqual(fake.commands().count('$C'), 2)
@@ -473,7 +473,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         fake.exit_lines = ['[MSG:Disabled]', 'ok']          # no banner
         tool, _target = make_levelled_stream_tool(fake, check_mode=True)
         fast_timeouts(tool)
-        fake.actions[('$C', 1)] = tool._invalidate_start_requests
+        fake.actions[('$C', 1)] = tool.levelling._invalidate_start_requests
         tool.on_start()
         self.assertEqual(job_commands(fake), [])
         self.assertEqual(ended_how(tool), 'check_exit_failed')
@@ -484,7 +484,7 @@ class TestRequestDroppedInPhase2(unittest.TestCase):
         fake = HookFake()
         tool, _target = make_levelled_stream_tool(fake, check_mode=True)
         fast_timeouts(tool)
-        fake.actions[('$C', 1)] = tool._invalidate_start_requests
+        fake.actions[('$C', 1)] = tool.levelling._invalidate_start_requests
         stop = []
         hook_actions = fake.readline
 
@@ -547,7 +547,7 @@ class TestFirstJobWrite(unittest.TestCase):
         writer = threading.Thread(target=lambda: out.append(write(b'G1 X1.000 Y1.000\n')), daemon=True)
         writer.start()
         self.assertTrue(entered.wait(2.0))              # the writer holds the lock in port.write()
-        invalidator = threading.Thread(target=tool._invalidate_start_requests, daemon=True)
+        invalidator = threading.Thread(target=tool.levelling._invalidate_start_requests, daemon=True)
         invalidator.start()
         invalidator.join(0.05)
         self.assertTrue(invalidator.is_alive())         # it waits for the lock
@@ -718,7 +718,7 @@ class TestInvalidationEvents(unittest.TestCase):
         tool = self.make()[0]
         tool.app.worker_task.emit.side_effect = None
         with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=('map.txt', '')):
-            self.check(lambda t: t.on_import_height_map(), tool)
+            self.check(lambda t: t.levelling.on_import_height_map(), tool)
 
 
     def test_event_connect(self):

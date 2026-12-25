@@ -1074,13 +1074,13 @@ class AppUIActions(QtCore.QObject):
 
         try:
             # clear the possible drawn probing shapes for Levelling Tool
-            self.app.levelling_tool.probing_shapes.clear(update=True)
+            self.app.levelling_tool.levelling.probing_shapes.clear(update=True)
         except AttributeError:
             pass
 
         try:
             # clear the possible drawn probing shapes for GRBL Sender Plugin
-            self.app.grbl_sender_tool.probing_shapes.clear(update=True)
+            self.app.grbl_sender_tool.levelling.probing_shapes.clear(update=True)
         except AttributeError:
             pass
 

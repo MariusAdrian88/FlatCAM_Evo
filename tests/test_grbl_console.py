@@ -1046,11 +1046,11 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertEqual(self.tool.job_lines, ['G1 X1 F100'])
         self.assertTrue(self.dock.isVisible())
         # another panel took the tab: the job keeps its height map and pendant, and reopening keeps the UI
-        self.tool.al_heights_valid = True
+        self.tool.levelling.al_heights_valid = True
         pendant = self.tool._pendant = MagicMock()
         self.app.ui.plugin_scroll_area.takeWidget()
         self.tool.on_plugin_cleanup()
-        self.assertTrue(self.tool.al_heights_valid)
+        self.assertTrue(self.tool.levelling.al_heights_valid)
         pendant.stop.assert_not_called()
         self.tool._pendant = None
         with patch('appPlugins.Common.levelling_core.ShapeCollection'):
@@ -1931,7 +1931,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.full_mode()
         self.assertIsNotNone(self.tool._pendant)
         self.tool.ui.level.setChecked(False)    # Beginner: a running pendant can still be seen and switched off
-        self.tool.on_level_changed(False)
+        self.tool.levelling.on_level_changed(False)
         self.assertFalse(self.tool.ui.pendant_section.isHidden())
         self.assertTrue(self.tool.ui.pendant_cb.isChecked())
         self.assertTrue(options['tools_grbl_pendant_token'])

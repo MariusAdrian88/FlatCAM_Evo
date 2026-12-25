@@ -235,19 +235,19 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
         tool.ui.avoid_exc_combo.get_value.return_value = 'drills'
         tool.ui.avoid_exc_holes_cb.get_value.return_value = True
         tool.ui.probe_tip_dia_entry.get_value.return_value = 0.2
-        tool.solid_geo = box(0, 0, 10, 10)
-        tool.mouse_events_connected = True
-        tool.plot_probing_geo = MagicMock()
+        tool.levelling.solid_geo = box(0, 0, 10, 10)
+        tool.levelling.mouse_events_connected = True
+        tool.levelling.plot_probing_geo = MagicMock()
         return tool
 
     def test_only_selected_object_is_checked_even_when_not_plotted(self):
         tool = self.make_tool()
-        self.assertFalse(tool.check_point_over_excellon(Point(5, 5).buffer(0.1), True).is_empty)
-        self.assertTrue(tool.check_point_over_excellon(Point(8, 8).buffer(0.1), True).is_empty)
+        self.assertFalse(tool.levelling.check_point_over_excellon(Point(5, 5).buffer(0.1), True).is_empty)
+        self.assertTrue(tool.levelling.check_point_over_excellon(Point(8, 8).buffer(0.1), True).is_empty)
         tool.ui.avoid_exc_combo.get_value.return_value = 'other'
-        self.assertFalse(tool.check_point_over_excellon(Point(8, 8).buffer(0.1), True).is_empty)
-        self.assertTrue(tool.check_point_over_excellon(Point(5, 5).buffer(0.1), True).is_empty)
-        self.assertTrue(tool.check_point_over_excellon(Point(8, 8).buffer(0.1), False).is_empty)
+        self.assertFalse(tool.levelling.check_point_over_excellon(Point(8, 8).buffer(0.1), True).is_empty)
+        self.assertTrue(tool.levelling.check_point_over_excellon(Point(5, 5).buffer(0.1), True).is_empty)
+        self.assertTrue(tool.levelling.check_point_over_excellon(Point(8, 8).buffer(0.1), False).is_empty)
 
     def test_manual_and_grid_points_use_selected_object(self):
         with self.subTest('manual points'):
@@ -255,8 +255,8 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
             for xy, expected_count in (((5, 5), 0), ((8, 8), 1)):
                 tool.app.plotcanvas.translate_coords.return_value = xy
                 tool.app.geo_editor.snap.return_value = xy
-                tool.on_mouse_click_release(SimpleNamespace(pos=xy, button=1))
-                self.assertEqual(len(tool.al_voronoi_geo_storage), expected_count)
+                tool.levelling.on_mouse_click_release(SimpleNamespace(pos=xy, button=1))
+                self.assertEqual(len(tool.levelling.al_voronoi_geo_storage), expected_count)
         with self.subTest('grid points'):
             tool = self.make_tool()
             tool.ui.avoid_exc_holes_size_entry.get_value.return_value = 0.5
@@ -264,10 +264,10 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
             tool.ui.al_rows_entry.get_value.return_value = 11
             tool.ui.al_method_radio.get_value.return_value = 'b'
             tool.app.dec_format.side_effect = lambda value, decimals: round(value, decimals)
-            tool.generate_bilinear_geometry = MagicMock()
+            tool.levelling.generate_bilinear_geometry = MagicMock()
             tool.probing_gcode = MagicMock(return_value='')
-            tool.on_add_grid_points()
-            points = [(v['point'].x, v['point'].y) for v in tool.al_voronoi_geo_storage.values()]
+            tool.levelling.on_add_grid_points()
+            points = [(v['point'].x, v['point'].y) for v in tool.levelling.al_voronoi_geo_storage.values()]
             self.assertNotIn((5, 5), points)
             self.assertIn((8, 8), points)
 
@@ -277,19 +277,19 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
                 tool = self.make_tool()
                 tool.ui.avoid_exc_combo.get_value.return_value = name
                 tool.ui.object_combo.get_value.return_value = 'job'
-                job = SimpleNamespace(kind='cncjob', gcode_parsed=[{'kind': ['C'], 'geom': tool.solid_geo}])
+                job = SimpleNamespace(kind='cncjob', gcode_parsed=[{'kind': ['C'], 'geom': tool.levelling.solid_geo}])
                 tool.app.collection.get_by_name.side_effect = lambda n: job if n == 'job' else None
-                tool.al_voronoi_geo_storage = {1: {'point': Point(1, 1), 'geo': None, 'height': 0.0}}
-                tool.on_add_grid_points = MagicMock()
-                tool.on_add_manual_points = MagicMock()
-                self.assertEqual(tool.on_add_al_probepoints(), 'fail')
-                tool.on_add_grid_points.assert_not_called()
-                tool.on_add_manual_points.assert_not_called()
+                tool.levelling.al_voronoi_geo_storage = {1: {'point': Point(1, 1), 'geo': None, 'height': 0.0}}
+                tool.levelling.on_add_grid_points = MagicMock()
+                tool.levelling.on_add_manual_points = MagicMock()
+                self.assertEqual(tool.levelling.on_add_al_probepoints(), 'fail')
+                tool.levelling.on_add_grid_points.assert_not_called()
+                tool.levelling.on_add_manual_points.assert_not_called()
                 tool.app.plotcanvas.translate_coords.return_value = (5, 5)
                 tool.app.geo_editor.snap.return_value = (5, 5)
-                tool.mouse_events_connected = True
-                tool.on_mouse_click_release(SimpleNamespace(pos=(5, 5), button=1))
-                self.assertEqual(len(tool.al_voronoi_geo_storage), 1)
+                tool.levelling.mouse_events_connected = True
+                tool.levelling.on_mouse_click_release(SimpleNamespace(pos=(5, 5), button=1))
+                self.assertEqual(len(tool.levelling.al_voronoi_geo_storage), 1)
                 self.assertIn('Excellon', str(tool.app.inform.emit.call_args))
 
 

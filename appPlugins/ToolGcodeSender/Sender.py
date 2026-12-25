@@ -519,9 +519,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self.grbl._grbl_recovery, self.grbl._grbl_stream_dirty = self.app.__dict__.pop(
             'sender_machine_recovery', (None, False))
         self._plate_on_board = self.app.__dict__.pop('sender_plate_on_board', False)
-        # the GRBL frame (WCS, work offset, report in inches) that the height map is bound to
-        self._al_map_frame = None
-        self._al_map_imported = False
         # the settings that the plugin widgets changed, by option key. They are never saved; the app keeps the dict,
         # so the plugin of the next project has them too. Read with session_option()
         self._session = self.app.__dict__.setdefault('sender_session', {})
@@ -742,9 +739,9 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             self.ecut_connect_result_sig.connect(self._on_ecut_connect_result)
             self.connect_result_sig.connect(self._on_connect_result)
             self.configuration_result_sig.connect(self._on_configuration_result)
-            self.al_result_ready_sig.connect(self._on_al_result_ready)
-            self.build_al_table_sig.connect(self.build_al_table)
-            self.show_probing_geo_sig.connect(self._on_show_probing_geo_sig)
+            self.al_result_ready_sig.connect(self.levelling._on_al_result_ready)
+            self.build_al_table_sig.connect(self.levelling.build_al_table)
+            self.show_probing_geo_sig.connect(self.levelling._on_show_probing_geo_sig)
             self.stream_progress_sig.connect(self._on_stream_progress)
             self.status_report_sig.connect(self._on_status_report)
             self.pendant_request_sig.connect(self._on_pendant_request)
@@ -790,18 +787,18 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 qt_app.aboutToQuit.connect(self._camera_stop_preview)
         if self.ui is None:
             return
-        self.ui.level.toggled.connect(self.on_level_changed)
+        self.ui.level.toggled.connect(self.levelling.on_level_changed)
         self._select_available_excellon()
 
-        self.ui.avoid_exc_holes_cb.toggled.connect(self.on_avoid_exc_holes)
+        self.ui.avoid_exc_holes_cb.toggled.connect(self.levelling.on_avoid_exc_holes)
         self.ui.avoid_exc_combo.currentIndexChanged.connect(self._update_3d_excellon)
 
-        self.ui.al_mode_radio.activated_custom.connect(self.on_mode_radio)
-        self.ui.al_method_radio.activated_custom.connect(self.on_method_radio)
+        self.ui.al_mode_radio.activated_custom.connect(self.levelling.on_mode_radio)
+        self.ui.al_method_radio.activated_custom.connect(self.levelling.on_method_radio)
         self.ui.precision_probe_cb.toggled.connect(self.on_precision_probe_changed)
         self.ui.precision_feed_entry.valueChanged.connect(self.on_precision_probe_changed)
         self.ui.precision_retract_entry.valueChanged.connect(self.on_precision_probe_changed)
-        self.ui.plot_probing_pts_cb.toggled.connect(self.show_probing_geo)
+        self.ui.plot_probing_pts_cb.toggled.connect(self.levelling.show_probing_geo)
         self.ui.plot_height_map_cb.toggled.connect(self._update_3d_height_map)
         # GRBL
         self.ui.com_search_button.clicked.connect(self.on_grbl_search_ports)
@@ -886,10 +883,10 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self.ui.grbl_report_button.clicked.connect(self.on_grbl_report)
         self.ui.grbl_get_param_button.clicked.connect(self._on_get_parameter_clicked)
         self.ui.grbl_parameter_entry.returnPressed.connect(self._on_get_parameter_clicked)
-        self.ui.import_heights_button.clicked.connect(self.on_import_height_map)
+        self.ui.import_heights_button.clicked.connect(self.levelling.on_import_height_map)
         self.ui.grbl_get_heightmap_button.clicked.connect(self.on_grbl_autolevel)
         self.ui.stop_probing_button.clicked.connect(self.on_stream_stop)
-        self.ui.grbl_save_height_map_button.clicked.connect(self.on_grbl_heightmap_save)
+        self.ui.grbl_save_height_map_button.clicked.connect(self.levelling.on_grbl_heightmap_save)
         self.ui.edge_probe_button.clicked.connect(self.on_grbl_edge_probe)
         self.ui.edge_center_button.clicked.connect(self.on_grbl_center_probe)
         self.ui.edge_set_zero_button.clicked.connect(self.on_edge_set_zero)
@@ -978,7 +975,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if self.grbl._grbl_op is not None:
             return  # a running operation owns the widgets: app.cleanup does not rebuild them
         self._probe_start_op = None
-        self._clear_probe_data()
+        self.levelling._clear_probe_data()
         self.set_tool_ui()
 
     def set_tool_ui(self):
@@ -996,7 +993,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if self.__dict__.get('_simulation') is not None:
             self._simulation.close()
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
-        self._release_manual_mouse_events()
+        self.levelling._release_manual_mouse_events()
         old_registration = getattr(getattr(self, 'ui', None), 'registration_widget', None)
         if old_registration is not None:
             try:
@@ -1005,8 +1002,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 pass
 
         self.units = self.app.app_units.upper()
-        self.al_heights_valid = bool(getattr(self, 'al_heights_valid', False)) and \
-            self._height_map_is_complete()
+        self.levelling.al_heights_valid = bool(self.levelling.al_heights_valid) and \
+            self.levelling._height_map_is_complete()
         # the check mode and the levelling request stay for the session; the first UI starts unchecked
         check_mode = autolevel = False
         if self.ui is not None:
@@ -1184,19 +1181,19 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
         loaded_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
         # kept probe data belongs to its owner object; drop it if the tool opens on another object
-        if not self.job_active() and getattr(self, '_al_target_name', None) is not None and (
-                self.ui.object_combo.get_value() != self._al_target_name or
-                loaded_obj is not getattr(self, '_al_target_obj', None)):
-            self._clear_probe_data()
+        if not self.job_active() and self.levelling._al_target_name is not None and (
+                self.ui.object_combo.get_value() != self.levelling._al_target_name or
+                loaded_obj is not self.levelling._al_target_obj):
+            self.levelling._clear_probe_data()
         if loaded_obj and loaded_obj.kind == 'cncjob':
             name = loaded_obj.obj_options['name']
         else:
             name = ''
 
         # Shapes container for the Voronoi cells in Autolevelling
-        self._new_probing_shapes(name)
+        self.levelling._new_probing_shapes(name)
 
-        self.form_fields.update({
+        self.levelling.form_fields.update({
             "tools_al_probe_tip_dia":           self.ui.probe_tip_dia_entry,
             "tools_al_travel_z":                self.ui.ptravelz_entry,
             "tools_al_probe_depth":             self.ui.pdepth_entry,
@@ -1252,7 +1249,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
         # Show/Hide Advanced Options
         app_mode = app_option(self.app, 'global_app_level')
-        self.change_level(app_mode)
+        self.levelling.change_level(app_mode)
 
         try:
             self.ui.object_combo.currentIndexChanged.disconnect()
@@ -1260,11 +1257,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             pass
         self.ui.object_combo.currentIndexChanged.connect(self.on_object_changed)
 
-        self.build_tool_ui()
+        self.levelling.build_tool_ui()
 
         if self._is_supported_target(loaded_obj):
             self.ui.al_frame.setDisabled(False)
-            self._restore_al_radios(loaded_obj)
+            self.levelling._restore_al_radios(loaded_obj)
             self._restore_al_precision(loaded_obj)
         else:
             self.ui.al_frame.setDisabled(True)
@@ -1272,12 +1269,12 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         # a retained (probed/imported) height map was preserved above (its
         # validity was already computed at the top of this method); rebuild
         # the table so the kept points show up again
-        if self.al_heights_valid:
-            self.build_al_table()
+        if self.levelling.al_heights_valid:
+            self.levelling.build_al_table()
             # the slot plots only if 'Plot probing points' is checked
-            self._on_show_probing_geo_sig(True, True)
+            self.levelling._on_show_probing_geo_sig(True, True)
 
-        self.on_avoid_exc_holes(
+        self.levelling.on_avoid_exc_holes(
             app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
@@ -1309,7 +1306,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("A job is running. Select another object after it ends."))
             return
         # first: a pending levelled Start request is old before the new target is published
-        self._invalidate_start_requests()
+        self.levelling._invalidate_start_requests()
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
         self._probe_start_op = None
         self._edited_program = None
@@ -1339,22 +1336,22 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
         # probe points, heights and probing G-code belong to 1 object (name and
         # identity); forget them when the user selects a different object
-        if obj_name != getattr(self, '_al_target_name', None) or \
-                target_obj is not getattr(self, '_al_target_obj', None):
-            self._clear_probe_data()
+        if obj_name != self.levelling._al_target_name or \
+                target_obj is not self.levelling._al_target_obj:
+            self.levelling._clear_probe_data()
 
         if self._is_supported_target(target_obj):
             self.ui.al_frame.setDisabled(False)
 
             # Shapes container for the Voronoi cells in Autolevelling
-            self._new_probing_shapes(obj_name)
+            self.levelling._new_probing_shapes(obj_name)
 
-            self._restore_al_radios(target_obj)
+            self.levelling._restore_al_radios(target_obj)
             self._restore_al_precision(target_obj)
 
             # the new container is empty: draw the kept points again
-            if self.al_voronoi_geo_storage:
-                self._on_show_probing_geo_sig(True, True)
+            if self.levelling.al_voronoi_geo_storage:
+                self.levelling._on_show_probing_geo_sig(True, True)
         else:
             self.ui.al_frame.setDisabled(True)
 
@@ -1548,12 +1545,12 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if storage is None:
             storage = self.app.options
 
-        for k in self.form_fields:
+        for k in self.levelling.form_fields:
             for option in storage:
                 if option.startswith('tools_al_') or option.startswith('tools_grbl_'):
                     if k == option:
                         try:
-                            self.form_fields[k].set_value(storage[option])
+                            self.levelling.form_fields[k].set_value(storage[option])
                         except Exception:
                             # it may fail for form fields found in the tools tables if there are no rows
                             pass
@@ -4659,16 +4656,16 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             known frame, complete, and in the application units. An imported map or a
             map without a bound frame has no verified provenance and is refused.
         """
-        frame = self.__dict__.get('_al_map_frame')
-        valid = bool(self.__dict__.get('al_heights_valid', False))
-        imported = bool(self.__dict__.get('_al_map_imported', False))
+        frame = self.levelling._al_map_frame
+        valid = bool(self.levelling.al_heights_valid)
+        imported = bool(self.levelling._al_map_imported)
         if not valid and frame is None and not imported:
             return None
-        if not valid or not self._height_map_is_complete():
+        if not valid or not self.levelling._height_map_is_complete():
             return {'ok': False, 'reason': 'map_incomplete', 'frame': frame}
         if imported or frame is None:
             return {'ok': False, 'reason': 'map_provenance', 'frame': frame}
-        if str(self.__dict__.get('_al_data_units') or '').upper() != str(units).upper():
+        if str(self.levelling._al_data_units or '').upper() != str(units).upper():
             return {'ok': False, 'reason': 'map_units', 'frame': frame}
         try:
             if (len(frame) != 3 or len(frame[1]) != 3 or
@@ -4708,26 +4705,26 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
     def _toolchange_map_unchanged(self, context):
         """The map captured when the operation started must not change under it."""
-        return (self.__dict__.get('_al_map_frame') == context.get('map_frame') and
-                bool(self.__dict__.get('_al_map_imported', False)) == context.get('map_imported') and
-                bool(self.__dict__.get('al_heights_valid', False)) == context.get('map_heights_valid') and
-                self.__dict__.get('_al_generation', 0) == context.get('map_generation') and
-                self.__dict__.get('_al_data_units') == context.get('map_units'))
+        return (self.levelling._al_map_frame == context.get('map_frame') and
+                bool(self.levelling._al_map_imported) == context.get('map_imported') and
+                bool(self.levelling.al_heights_valid) == context.get('map_heights_valid') and
+                self.levelling._al_generation == context.get('map_generation') and
+                self.levelling._al_data_units == context.get('map_units'))
 
     def _toolchange_invalidate_map(self, frame=None):
         """Retire the height map (and the levelled job) when its frame can not be proven."""
-        current = self.__dict__.get('_al_map_frame')
+        current = self.levelling._al_map_frame
         if frame is not None and current != frame:
             return False
-        if (current is None and not self.__dict__.get('al_heights_valid', False)
-                and not self.__dict__.get('_al_map_imported', False)):
+        if (current is None and not self.levelling.al_heights_valid
+                and not self.levelling._al_map_imported):
             return False
-        self.__dict__['al_heights_valid'] = False
-        self.__dict__['_al_map_frame'] = None
-        self.__dict__['_al_map_imported'] = False
+        self.levelling.al_heights_valid = False
+        self.levelling._al_map_frame = None
+        self.levelling._al_map_imported = False
         self.__dict__['job_map_generation'] = None
-        self._al_bump_generation()
-        self._invalidate_start_requests()
+        self.levelling._al_bump_generation()
+        self.levelling._invalidate_start_requests()
         try:
             self._update_3d_height_map()
         except (AttributeError, RuntimeError):
@@ -4739,8 +4736,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         Bind the map to a verified fixed-reference tool correction. The surface contact
         and WCS move by the same tool-length delta: board work heights stay unchanged.
         """
-        frame = self.__dict__.get('_al_map_frame')
-        if frame is None or not self.__dict__.get('al_heights_valid', False):
+        frame = self.levelling._al_map_frame
+        if frame is None or not self.levelling.al_heights_valid:
             return False
         if self._toolchange_mode() != PLATE_FIXED:
             self._toolchange_invalidate_map(frame)
@@ -4754,26 +4751,26 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         except (TypeError, ValueError):
             self._toolchange_invalidate_map(frame)
             return False
-        heights = self.__dict__.get('al_voronoi_geo_storage') or {}
+        heights = self.levelling.al_voronoi_geo_storage or {}
         if not heights or any(
                 not isinstance(value.get('height'), (int, float)) or
                 not math.isfinite(float(value['height'])) for value in heights.values()):
             self._toolchange_invalidate_map(frame)
             return False
         new_frame = (frame[0], (frame[1][0], frame[1][1], frame[1][2] + delta / scale), bool(frame[2]))
-        self.__dict__['_al_map_frame'] = new_frame
+        self.levelling._al_map_frame = new_frame
         # the job and a tool change pause that were bound to this map stay bound to the map that Apply kept
         job_bound = self.__dict__.get('job_map_generation') is not None
         pause = self._tool_pause
         pause_bound = (pause is not None and pause.map_generation is not None and
                        pause.map_generation == self.__dict__.get('job_map_generation') and pause.map_frame == frame)
         self.__dict__['job_map_generation'] = None
-        self._al_bump_generation()
+        self.levelling._al_bump_generation()
         if job_bound:
-            self.__dict__['job_map_generation'] = self._al_generation
+            self.__dict__['job_map_generation'] = self.levelling._al_generation
         if pause_bound:
-            pause.map_generation, pause.map_frame = self._al_generation, new_frame
-        self._invalidate_start_requests()
+            pause.map_generation, pause.map_frame = self.levelling._al_generation, new_frame
+        self.levelling._invalidate_start_requests()
         try:
             self._update_3d_height_map()
         except (AttributeError, RuntimeError):
@@ -4821,7 +4818,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     def _toolchange_new_session(self, reason=''):
         """Connect, disconnect, reset or home: a fixed reference and a measurement are old."""
         was_busy = bool(self.__dict__.get('_toolchange_busy', False))
-        map_frame = self.__dict__.get('_al_map_frame')
+        map_frame = self.levelling._al_map_frame
         self.__dict__['_toolchange_session_id'] = self.__dict__.get('_toolchange_session_id', 0) + 1
         self.__dict__['_toolchange_request_id'] = self.__dict__.get('_toolchange_request_id', 0) + 1
         self.__dict__['_toolchange_busy'] = False
@@ -4830,8 +4827,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if measurement is not None:
             measurement.start_session(self.__dict__['_toolchange_session_id'])
         invalidated = False
-        has_map = (map_frame is not None or bool(self.__dict__.get('al_heights_valid', False))
-                   or bool(self.__dict__.get('_al_map_imported', False)))
+        has_map = (map_frame is not None or bool(self.levelling.al_heights_valid)
+                   or bool(self.levelling._al_map_imported))
         if has_map and (was_busy or reason in ('zero', 'disconnect', 'reset')):
             invalidated = self._toolchange_invalidate_map()
         if reason:
@@ -5012,11 +5009,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         return {'mode': mode, 'settings': settings.signature(), 'units': units, 'session': session,
                 'request': request, 'port': self.grbl.grbl_ser_port,
                 'stored_units': self.app.options.get('tools_grbl_toolchange_units', 'MM'),
-                'map_frame': self.__dict__.get('_al_map_frame'),
-                'map_imported': bool(self.__dict__.get('_al_map_imported', False)),
-                'map_heights_valid': bool(self.__dict__.get('al_heights_valid', False)),
-                'map_generation': self.__dict__.get('_al_generation', 0),
-                'map_units': self.__dict__.get('_al_data_units')}
+                'map_frame': self.levelling._al_map_frame,
+                'map_imported': bool(self.levelling._al_map_imported),
+                'map_heights_valid': bool(self.levelling.al_heights_valid),
+                'map_generation': self.levelling._al_generation,
+                'map_units': self.levelling._al_data_units}
 
     def _toolchange_guard(self, op, context):
         """No widgets: also used under the transaction's Stop lock immediately before a write."""
@@ -5500,8 +5497,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             reconciled = False
             if old_offset_z is not None:
                 reconciled = self._toolchange_reconcile_map(old_offset_z, new_offset_z)
-            elif self.__dict__.get('_al_map_frame') is not None:
-                self._toolchange_invalidate_map(self.__dict__.get('_al_map_frame'))
+            elif self.levelling._al_map_frame is not None:
+                self._toolchange_invalidate_map(self.levelling._al_map_frame)
             measurement.mark_applied(new_offset_z)
             if mode == PLATE_FIXED:
                 text = _("Work offset Z corrected to %.*f. The next tool is measured against the same plate.") % (
@@ -6532,7 +6529,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         shapes.clear()
         if self.ui.avoid_exc_holes_cb.get_value():
             try:
-                objects = self._avoidance_excellon_objects()
+                objects = self.levelling._avoidance_excellon_objects()
             except ValueError:
                 objects = []
             for obj in objects:
@@ -6615,7 +6612,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         precision = self._al_read_precision_inputs(travel_z, depth, probe_fr)
         if precision is None:
             return
-        if not self.al_voronoi_geo_storage:
+        if not self.levelling.al_voronoi_geo_storage:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("There are no probe points. Add probe points first."))
             return
 
@@ -6625,7 +6622,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             return
         op.precision_inputs = precision
 
-        points = {key: (value['point'].x, value['point'].y) for key, value in self.al_voronoi_geo_storage.items()}
+        points = {key: (value['point'].x, value['point'].y)
+                  for key, value in self.levelling.al_voronoi_geo_storage.items()}
         # with an active machine profile the controller is commanded to the work points W = C(D) of the grid points
         # (identity without a correction); the height is stored under the grid point. The moves are checked first:
         # a refused probe must not retire a valid map
@@ -6645,7 +6643,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             with self.grbl._grbl_op_lock:
                 current = (self.grbl._grbl_active_locked(op) and
                            self.grbl._grbl_safety_generation == op.safety_generation)
-            now = {key: (value['point'].x, value['point'].y) for key, value in self.al_voronoi_geo_storage.items()}
+            now = {key: (value['point'].x, value['point'].y)
+                   for key, value in self.levelling.al_voronoi_geo_storage.items()}
             if not current or now != points or self.app.app_units.upper() != units:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _("Probing was stopped."))
             elif self._check_probe_moves(profile, setup, list(commanded.values()), travel_z, depth, units,
@@ -6669,7 +6668,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
     def _start_probe(self, op, start_after_probe, points, travel_z, depth, probe_fr, extra):
         """Retire the old map and start the probe worker for the reserved `op` (GUI thread)."""
-        context = self._al_capture_context(replacement=True)
+        context = self.levelling._al_capture_context(replacement=True)
         if context is None:
             self.grbl._grbl_release(op)
             return
@@ -6871,7 +6870,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             return
         self._probe_start_op = None
         if (op.cancel.is_set() or op.failed or op.safety_generation != self.grbl._grbl_safety_generation or
-                not self._al_context_current(context) or not self.al_heights_valid or
+                not self.levelling._al_context_current(context) or not self.levelling.al_heights_valid or
                 self.ui.autolevel_cb.get_value() is not True):
             self._start_free_button()
             return
@@ -6943,8 +6942,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         return ''
 
     def ui_connect(self):
-        self.ui.al_add_button.clicked.connect(self.on_add_al_probepoints)
-        self.ui.show_al_table.stateChanged.connect(self.on_show_al_table)
+        self.ui.al_add_button.clicked.connect(self.levelling.on_add_al_probepoints)
+        self.ui.show_al_table.stateChanged.connect(self.levelling.on_show_al_table)
 
     def ui_disconnect(self):
         try:
@@ -6958,7 +6957,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             pass
 
     def reset_fields(self):
-        self.al_heights_valid = False
+        self.levelling.al_heights_valid = False
         self.ui.object_combo.setRootModelIndex(self.app.collection.index(3, 0, QtCore.QModelIndex()))
 
     # ------------------------------------------------------------------
@@ -6967,6 +6966,10 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     def _al_set_buttons_enabled(self, enabled):
         self.ui.grbl_get_heightmap_button.setEnabled(enabled and self.action_allowed('probe') is None)
         self.ui.grbl_save_height_map_button.setDisabled(not enabled)
+
+    def _al_map_changed(self):
+        # the 3D view holds a cached mesh; clear it when the map is gone or invalidated
+        self._update_3d_height_map()
 
     def _al_result_lock(self):
         return self.grbl._grbl_op_lock
@@ -6989,16 +6992,16 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     def _start_request_current(self, req):
         """:return: True if nothing changed since the request was made (GUI thread; takes no lock)."""
         return (req.seq == self.grbl._start_seq
-                and self._al_context_current(req.al_ctx)
+                and self.levelling._al_context_current(req.al_ctx)
                 and self._target() is req.target_obj
                 and self.grbl._grbl_safety_generation == req.safety_generation
-                and self._al_map_frame == req.map_frame
-                and self._al_map_imported == req.map_imported)
+                and self.levelling._al_map_frame == req.map_frame
+                and self.levelling._al_map_imported == req.map_imported)
 
     def _al_on_height_map_ready(self, target_obj, result=None):
         # _on_al_result_ready() calls this hook after it released _grbl_op_lock, so the helper is safe here
         # (the increment under the lock, before the publication, is _al_on_publish_locked)
-        self._invalidate_start_requests()
+        self.levelling._invalidate_start_requests()
         # the levelled job belongs to the old map; the next Start makes it again
         self.job_map_generation = None
         # the map belongs to the correction that its points were probed under (a probe log of an imported map
@@ -7006,11 +7009,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self._al_map_calibration = None if result is None else result.get('calibration')
         # bind the map to the GRBL frame of the probe; an imported map has no frame yet
         if result is not None and result.get('kind') == 'probe':
-            self._al_map_frame = result.get('frame')
-            self._al_map_imported = False
+            self.levelling._al_map_frame = result.get('frame')
+            self.levelling._al_map_imported = False
         else:
-            self._al_map_frame = None
-            self._al_map_imported = True
+            self.levelling._al_map_frame = None
+            self.levelling._al_map_imported = True
         self.app.inform.emit('[success] %s' % _("The height map is ready."))
         self._update_3d_height_map()
 
@@ -7032,7 +7035,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
     def _seg_len(self, target_obj):
         """The longest piece of a split G1 move, in the units of the G-code text of the job."""
-        return self._mm_option("tools_grbl_seg_len", 1.0, target_obj.units) / self._al_text_scale(target_obj)[1]
+        return (self._mm_option("tools_grbl_seg_len", 1.0, target_obj.units) /
+                self.levelling._al_text_scale(target_obj)[1])
 
     # ------------------------------------------------------------------
     # Run control. T16 replaces build_job() with the levelled job and the write callable
@@ -7116,8 +7120,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         inputs = self._level_inputs(op, apply_profile)
         if inputs is None:
             return False
-        prepared = SenderGen.prepare_levelled_job(inputs, self._profile_compute, self.autolevell_gcode, self._tlo_line,
-                                                  self._line_limits())
+        prepared = SenderGen.prepare_levelled_job(inputs, self._profile_compute, self.levelling.autolevell_gcode,
+                                                  self._tlo_line, self._line_limits())
         return self._apply_prepared(prepared)
 
     def _level_inputs(self, op, apply_profile=True, request=None):
@@ -7145,20 +7149,20 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             except (CorrectionRefused, ValueError) as err:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
                 return None
-        ctx = self._al_capture_context()
-        snapshot = self._al_capture_apply_input(target, units=ctx.units, require_segmented=False)
+        ctx = self.levelling._al_capture_context()
+        snapshot = self.levelling._al_capture_apply_input(target, units=ctx.units, require_segmented=False)
         if snapshot is None:
             return None
         home_wcs = None
-        if self._al_map_frame is not None:
+        if self.levelling._al_map_frame is not None:
             # the frame holds the WCS as GRBL names it ('G54'); the levelling state wants the G number
-            home_wcs = float(str(self._al_map_frame[0])[1:])
+            home_wcs = float(str(self.levelling._al_map_frame[0])[1:])
         # with a profile the marker lines of the fixed sequences go through the levelling (it keeps comments), so
         # that the correction after it leaves the stations alone
         level = SenderGen._LevelInput(
             method=self.ui.al_method_radio.get_value(), snapshot=snapshot,
             seg_len=self._seg_len(target), home_wcs=home_wcs,
-            keep_markers=True, generation=self._al_generation, request=request,
+            keep_markers=True, generation=self.levelling._al_generation, request=request,
             split_moves=inputs.source != target.source_file or SenderGen.needs_segmentation(target))
         return dataclasses.replace(inputs, level=level)
 
@@ -7351,20 +7355,20 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self._sync_ecut_planner_tuning()    # for the time estimate and a probe run before the job
         # the WCO of an earlier session or job is not trusted
         self.grbl._last_wco = None
-        owner = self.__dict__.get('_al_target_obj')
+        owner = self.levelling._al_target_obj
         if owner is not None and not self.job_active() and owner is not self._target():
-            self._clear_probe_data()        # the map was kept for a job whose object is not the selected one
+            self.levelling._clear_probe_data()        # the map was kept for a job whose object is not the selected one
         if getattr(self, '_probe_start_op', None) is not None:
             return
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
         if self.ui.autolevel_cb.get_value() is True:
             choice = 'new'
-            if self.al_heights_valid and self._height_map_is_complete():
-                context = self._al_capture_context()
+            if self.levelling.al_heights_valid and self.levelling._height_map_is_complete():
+                context = self.levelling._al_capture_context()
                 seq = self.grbl._start_seq
                 safety_generation = self.grbl._grbl_safety_generation
                 choice = self._choose_height_map()
-                if (not self._al_context_current(context) or seq != self.grbl._start_seq or
+                if (not self.levelling._al_context_current(context) or seq != self.grbl._start_seq or
                         safety_generation != self.grbl._grbl_safety_generation):
                     self.app.inform.emit('[WARNING_NOTCL] %s' % _(
                         "The height map, source object or machine state changed. Press Start again."))
@@ -7384,12 +7388,12 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 self._console().set_program(self.job_lines)
                 target = self._target()
                 source = self._job_text(target)
-                context = self._al_capture_context()
+                context = self.levelling._al_capture_context()
                 generation = self.grbl._grbl_safety_generation
                 start_line = self._choose_start_line(len(self.job_lines), beginning_only=True)
                 if start_line is None:
                     return
-                if (self.ui.check_mode_cb.get_value() is True or not self._al_context_current(context) or
+                if (self.ui.check_mode_cb.get_value() is True or not self.levelling._al_context_current(context) or
                         generation != self.grbl._grbl_safety_generation or
                         self._target() is not target or self._job_text(target) != source):
                     self.app.inform.emit('[WARNING_NOTCL] %s' % _(
@@ -7622,7 +7626,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             optional_stop=self.ui.optional_stop_cb.get_value() is True,
             block_delete=self.ui.block_delete_cb.get_value() is True,
             arc_mode=self.app.options.get("tools_grbl_arc_mode", 'split'),
-            arc_segment=self._al_arc_segment(target), units=target.units,
+            arc_segment=self.levelling._al_arc_segment(target), units=target.units,
             decimals=target.coords_decimals, profile=profile,
             poll_ms=int(self.app.options.get("tools_grbl_status_ms", 200)), seq=seq, generation=generation,
             rapid_mm_min=self._rapid_mm_min(active_profile_of(self.app)), m6_policy=self._effective_m6_policy(),
@@ -7871,8 +7875,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if not self.grbl._grbl_port_ready():
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Not connected to a controller."))
             return
-        ctx = self._al_capture_context()
-        if self._al_capture_apply_input(target, units=ctx.units, require_segmented=False) is None:
+        ctx = self.levelling._al_capture_context()
+        if self.levelling._al_capture_apply_input(target, units=ctx.units, require_segmented=False) is None:
             return
         units_cmd = 'G20' if ctx.units == 'IN' else 'G21'
 
@@ -7881,7 +7885,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             self.grbl._start_seq += 1
             seq = self.grbl._start_seq
             safety_generation = self.grbl._grbl_safety_generation
-        req = _StartRequest(seq, ctx, target, self._al_map_frame, self._al_map_imported,
+        req = _StartRequest(seq, ctx, target, self.levelling._al_map_frame, self.levelling._al_map_imported,
                             safety_generation, check_mode)
         req.start_line = start_line
 
@@ -7951,11 +7955,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             return
 
         frame = result['frame']
-        if self._al_map_imported and self._al_map_frame is None:
+        if self.levelling._al_map_imported and self.levelling._al_map_frame is None:
             # the first Start with this imported map binds it to the live frame
-            self._al_map_frame = frame
+            self.levelling._al_map_frame = frame
             req.map_frame = frame
-        elif not self._frames_match(frame, self._al_map_frame):
+        elif not self._frames_match(frame, self.levelling._al_map_frame):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "The machine frame (WCS or work offset) changed after the height map was made. Probe again."))
             self._start_free_button()
@@ -7980,8 +7984,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
         def level_task():
             try:
-                prepared = SenderGen.prepare_levelled_job(inputs, self._profile_compute, self.autolevell_gcode,
-                                                          self._tlo_line, limits)
+                prepared = SenderGen.prepare_levelled_job(
+                    inputs, self._profile_compute, self.levelling.autolevell_gcode, self._tlo_line, limits)
                 if inputs.m6_policy == 'pause' and not inputs.check_mode and prepared.error is None and prepared.lines:
                     self._prepare_job_start(inputs, prepared)
             except Exception as err:
@@ -8348,9 +8352,9 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         it was made with (Zero, a new map, a probe or a frame change retire them)."""
         if pause.map_generation is None:
             return True
-        return (bool(self.__dict__.get('al_heights_valid')) and
+        return (bool(self.levelling.al_heights_valid) and
                 self.__dict__.get('job_map_generation') == pause.map_generation and
-                self.__dict__.get('_al_map_frame') == pause.map_frame)
+                self.levelling._al_map_frame == pause.map_frame)
 
     def _start_current(self, op, seq, generation, target, source):
         """:return: True if the operation, the start sequence, the safety generation and the program are the ones of
@@ -8422,7 +8426,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         continuation = dict(lines=lines, numbers=numbers, inputs=inputs, target=target,
                             source=inputs.source, poll_ms=poll_ms, check_mode=check_mode,
                             job_start=self._job_start, map_generation=None if inputs.level is None else inputs.level.generation,
-                            map_frame=self.__dict__.get('_al_map_frame'))
+                            map_frame=self.levelling._al_map_frame)
 
         def worker_task():
             how = 'error'
@@ -9172,16 +9176,17 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             target, source = self._job_source()
             if target is None:
                 return
-            ctx = self._al_capture_context()
-            if self._al_capture_apply_input(target, units=ctx.units, require_segmented=False) is None:
+            ctx = self.levelling._al_capture_context()
+            if self.levelling._al_capture_apply_input(target, units=ctx.units, require_segmented=False) is None:
                 return
-            if self._al_map_imported and self._al_map_frame is None and not self._confirm_imported_frame():
+            if (self.levelling._al_map_imported and self.levelling._al_map_frame is None
+                    and not self._confirm_imported_frame()):
                 return
             op = self.grbl._grbl_reserve('frame', motion=False)
             if op is None:
                 return
-            req = _StartRequest(self.grbl._start_seq, ctx, target, self._al_map_frame, self._al_map_imported,
-                                self.grbl._grbl_safety_generation, False)
+            req = _StartRequest(self.grbl._start_seq, ctx, target, self.levelling._al_map_frame,
+                                self.levelling._al_map_imported, self.grbl._grbl_safety_generation, False)
             req.source = source
             req.calibration = calibration_hash(active_profile_of(self.app))
 
@@ -9207,9 +9212,9 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % result['error'])
             return
         frame = result['frame']
-        if self._al_map_imported and self._al_map_frame is None:
-            self._al_map_frame = frame
-        elif not self._frames_match(frame, self._al_map_frame):
+        if self.levelling._al_map_imported and self.levelling._al_map_frame is None:
+            self.levelling._al_map_frame = frame
+        elif not self._frames_match(frame, self.levelling._al_map_frame):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 'The machine frame (WCS or work offset) changed after the height map was made. Probe again.'))
             return
@@ -9228,7 +9233,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if inputs is None:
             return
         if level:
-            prepared = SenderGen.prepare_levelled_job(inputs, self._profile_compute, self.autolevell_gcode,
+            prepared = SenderGen.prepare_levelled_job(inputs, self._profile_compute, self.levelling.autolevell_gcode,
                                                       self._tlo_line, self._line_limits())
         else:
             prepared = SenderGen.prepare_job(inputs, self._profile_compute, self._line_limits())
@@ -10042,10 +10047,10 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 except (CorrectionRefused, ValueError) as err:
                     self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
                     return
-            if not self.al_voronoi_geo_storage:
+            if not self.levelling.al_voronoi_geo_storage:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Add probe points before simulating auto-levelling."))
                 return
-            if self._al_data_units != target.units.upper():
+            if self.levelling._al_data_units != target.units.upper():
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "The units of the CNCJob object and of the height map do not match."))
                 return
@@ -10067,7 +10072,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             # a fixed seed: 2 runs of the same map give the same heights
             heights = random.Random(0)
             points = tuple((v['point'].x, v['point'].y, heights.uniform(0.0, 0.25) / scale)
-                           for v in self.al_voronoi_geo_storage.values())
+                           for v in self.levelling.al_voronoi_geo_storage.values())
             if any(not math.isfinite(value) for point in points for value in point):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map contains invalid values."))
                 return
@@ -10076,10 +10081,10 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                     lines, self._seg_len(target),
                     decimals=target.coords_decimals)
             # a private engine: the simulated heights stay out of the interpolation state of the real map
-            leveler = LevellingEngine(self.app, arc_segment=self._al_arc_segment(target))
+            leveler = LevellingEngine(self.app, arc_segment=self.levelling._al_arc_segment(target))
             result = leveler.autolevell_gcode(
                 SenderGen.job_proxy(target, lines), self.ui.al_method_radio.get_value(),
-                snapshot=(points, target.units.upper(), self._al_grid_tolerance()), strict=True)
+                snapshot=(points, target.units.upper(), self.levelling._al_grid_tolerance()), strict=True)
             if result is None:
                 return
             lines = [line for line in result['job'].splitlines() if line.strip()]
@@ -10407,7 +10412,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 # the preview of the probing made the same check: only the path is missing
                 self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
                 dialog.preview = ([], ())
-            dialog.height_map = build_bilinear_grid(points, self._al_grid_tolerance())
+            dialog.height_map = build_bilinear_grid(points, self.levelling._al_grid_tolerance())
             dialog.progress = 0
             self._console().set_program(lines)
             self.ui.progress_bar.setValue(0)
@@ -10833,8 +10838,8 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 self.on_fit_view()
             return
         self._update_3d_excellon()
-        if self.ui.plot_probing_pts_cb.get_value() and self.al_voronoi_geo_storage:
-            self.show_probing_geo(True, reset=True)
+        if self.ui.plot_probing_pts_cb.get_value() and self.levelling.al_voronoi_geo_storage:
+            self.levelling.show_probing_geo(True, reset=True)
         else:
             self.view3d.probing_shapes.clear(update=True)
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
@@ -10852,13 +10857,13 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         source = self._job_text(target)
         units, decimals = target.units, target.coords_decimals
         arc_mode = self.app.options.get("tools_grbl_arc_mode", 'split')
-        arc_segment = self._al_arc_segment(target)
+        arc_segment = self.levelling._al_arc_segment(target)
         level = self.ui.autolevel_cb.get_value() is True
         inputs = self._level_inputs(None) if level else self._start_inputs(None)
         if inputs is None:
             self.view3d.set_toolpath([])
             return
-        map_generation = self._al_generation
+        map_generation = self.levelling._al_generation
         limits = self._line_limits()
         view = self.view3d
         app = self.app
@@ -10930,7 +10935,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if (self.grbl._grbl_op is not None or result['generation'] != self._preview_generation or
                 result['view'] is not self.view3d or
                 self.view3d is None or self.view3d.canvas is not getattr(self.app, 'plotcanvas3d', None) or
-                result['map_generation'] != self._al_generation or self._target() is not result['target'] or
+                result['map_generation'] != self.levelling._al_generation or self._target() is not result['target'] or
                 self._job_text(result['target']) != result['source']):
             return
         if 'error' in result:
@@ -11010,13 +11015,13 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         split_for_display = (self.ui.autolevel_cb.get_value() is not True and
                              self.app.options.get("tools_grbl_arc_mode", 'split') != 'split')
         return SenderGen.display_lines(
-            lines, target.units, self._al_arc_segment(target),
+            lines, target.units, self.levelling._al_arc_segment(target),
             getattr(target, 'coords_decimals', 4), split_for_display)
 
     def _update_3d_height_map(self):
         if self.view3d is None:
             return
-        if not self.al_voronoi_geo_storage:
+        if not self.levelling.al_voronoi_geo_storage:
             self.view3d.probing_shapes.clear(update=True)
         if not self.ui.plot_height_map_cb.get_value():
             self.view3d.set_height_map(None)
@@ -11025,11 +11030,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         if dialog is not None:
             self.view3d.set_height_map(dialog.__dict__.get('height_map'))
             return
-        if not self.al_heights_valid:
+        if not self.levelling.al_heights_valid:
             self.view3d.set_height_map(None)
             return
-        points = [(v['point'].x, v['point'].y, v['height']) for v in self.al_voronoi_geo_storage.values()]
-        self.view3d.set_height_map(build_bilinear_grid(points, self._al_grid_tolerance()))
+        points = [(v['point'].x, v['point'].y, v['height']) for v in self.levelling.al_voronoi_geo_storage.values()]
+        self.view3d.set_height_map(build_bilinear_grid(points, self.levelling._al_grid_tolerance()))
 
     def _on_stream_ended(self, how):
         """
@@ -11337,10 +11342,10 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self._sync_console_filter()
         self._preview_generation = getattr(self, '_preview_generation', 0) + 1
         if keep_map:
-            self._release_manual_mouse_events()
+            self.levelling._release_manual_mouse_events()
         else:
             self._probe_start_op = None
-            self._clear_probe_data()
+            self.levelling._clear_probe_data()
         self.hide_console()
         view = self.view3d
         self.view3d = None

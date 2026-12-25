@@ -59,11 +59,11 @@ def map_frame(fake):
 
 
 def attach_map(tool, frame, height, units='MM'):
-    tool.al_voronoi_geo_storage = {1: {'point': Point((0.0, 0.0)), 'geo': None, 'height': float(height)}}
-    tool._al_data_units = units
-    tool.al_heights_valid = True
-    tool._al_map_imported = False
-    tool._al_map_frame = frame
+    tool.levelling.al_voronoi_geo_storage = {1: {'point': Point((0.0, 0.0)), 'geo': None, 'height': float(height)}}
+    tool.levelling._al_data_units = units
+    tool.levelling.al_heights_valid = True
+    tool.levelling._al_map_imported = False
+    tool.levelling._al_map_frame = frame
     tool.job_map_generation = 99
     tool.job_lines = ['G1 Z-1.0']
     tool.job_line_numbers = [1]
@@ -299,7 +299,7 @@ class TestToolChangeSender(unittest.TestCase):
         tool.on_toolchange_measure()
         self.assertEqual(fake.commands(), [])
         tool._ecut_settings_capable = lambda port: False
-        tool.al_heights_valid = True
+        tool.levelling.al_heights_valid = True
         tool.on_toolchange_measure()
         self.assertEqual(fake.commands(), [])
 
@@ -435,16 +435,16 @@ class TestToolChangeSender(unittest.TestCase):
             self.assertEqual(tool.toolchange.state(), STATE_MEASURED)
             tool.on_toolchange_apply()
             self.assertAlmostEqual(fake.wcs_z, expected_offset)
-            self.assertTrue(tool.al_heights_valid)
-            self.assertEqual(tool._al_map_frame, ('G54', (0.0, 0.0, expected_offset), False))
-            result = tool.autolevell_gcode(target, 'v', strict=True)
+            self.assertTrue(tool.levelling.al_heights_valid)
+            self.assertEqual(tool.levelling._al_map_frame, ('G54', (0.0, 0.0, expected_offset), False))
+            result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
             self.assertIsNotNone(result)
             cut = result[1].splitlines()[-1]
             commanded_work_z = float(cut.split('Z')[1].split()[0])
             # The board contact and WCS both follow the tool-length change.
             board_machine_z = -49.8 + (contact - (-40.0))
             self.assertAlmostEqual(commanded_work_z + fake.wcs_z - board_machine_z, -0.1)
-            self.assertEqual(tool.job_map_generation, tool._al_generation)    # the job stays bound to the kept map
+            self.assertEqual(tool.job_map_generation, tool.levelling._al_generation)  # the job stays on the kept map
             self.assertNotEqual(tool.grbl._start_seq, 5)
             self.assertAlmostEqual(tool.toolchange.reference['offset_z'], expected_offset)
             self.assertAlmostEqual(tool.toolchange.reference['contact_machine_z'], contact)
@@ -460,26 +460,27 @@ class TestToolChangeSender(unittest.TestCase):
         tool.on_toolchange_apply()
         self.assertEqual(fake.commands(), [])
         self.assertIsNone(tool.toolchange.measurement)
-        self.assertTrue(tool.al_heights_valid)
-        self.assertEqual(tool._al_map_frame, ('G54', (0.0, 0.0, 0.0), False))
+        self.assertTrue(tool.levelling.al_heights_valid)
+        self.assertEqual(tool.levelling._al_map_frame, ('G54', (0.0, 0.0, 0.0), False))
         self.assertTrue(any('removable' in str(call).lower() and 'map' in str(call).lower()
                             for call in tool.ui.toolchange_widget.set_message.call_args_list))
 
     def test_height_map_with_unknown_provenance_or_another_frame_refuses_the_measurement(self):
         variants = {
-            'imported': lambda tool: setattr(tool, '_al_map_imported', True),
-            'no_frame': lambda tool: setattr(tool, '_al_map_frame', None),
-            'units': lambda tool: setattr(tool, '_al_data_units', 'IN'),
+            'imported': lambda tool: setattr(tool.levelling, '_al_map_imported', True),
+            'no_frame': lambda tool: setattr(tool.levelling, '_al_map_frame', None),
+            'units': lambda tool: setattr(tool.levelling, '_al_data_units', 'IN'),
             'other_wcs': lambda tool: setattr(
-                tool, '_al_map_frame', ('G55', tool._al_map_frame[1], tool._al_map_frame[2])),
+                tool.levelling, '_al_map_frame',
+                ('G55', tool.levelling._al_map_frame[1], tool.levelling._al_map_frame[2])),
             'other_offset': lambda tool: setattr(
-                tool, '_al_map_frame', (tool._al_map_frame[0],
-                                        (tool._al_map_frame[1][0], tool._al_map_frame[1][1],
-                                         tool._al_map_frame[1][2] + 1.0), tool._al_map_frame[2])),
+                tool.levelling, '_al_map_frame', (tool.levelling._al_map_frame[0],
+                                        (tool.levelling._al_map_frame[1][0], tool.levelling._al_map_frame[1][1],
+                                         tool.levelling._al_map_frame[1][2] + 1.0), tool.levelling._al_map_frame[2])),
             'other_report_units': lambda tool: setattr(
-                tool, '_al_map_frame', (tool._al_map_frame[0], tool._al_map_frame[1],
-                                        not tool._al_map_frame[2])),
-            'incomplete': lambda tool: tool.al_voronoi_geo_storage[1].__setitem__('height', None),
+                tool.levelling, '_al_map_frame', (tool.levelling._al_map_frame[0], tool.levelling._al_map_frame[1],
+                                        not tool.levelling._al_map_frame[2])),
+            'incomplete': lambda tool: tool.levelling.al_voronoi_geo_storage[1].__setitem__('height', None),
             'live_wcs': lambda tool: setattr(fake, 'wcs', 'G55'),
             'live_report_units': lambda tool: setattr(fake, 'report_inches', True),
         }
@@ -521,8 +522,8 @@ class TestToolChangeSender(unittest.TestCase):
                     self.assertTrue(any(command.startswith('G10') for command in fake.commands()))
 
                 self.assertIsNone(tool.toolchange.measurement, fault)
-                self.assertFalse(tool.al_heights_valid, fault)
-                self.assertIsNone(tool._al_map_frame, fault)
+                self.assertFalse(tool.levelling.al_heights_valid, fault)
+                self.assertIsNone(tool.levelling._al_map_frame, fault)
                 self.assertIsNone(tool.job_map_generation, fault)
                 before = len(fake.commands())
                 tool.on_toolchange_measure()
@@ -541,8 +542,8 @@ class TestToolChangeSender(unittest.TestCase):
                     tool.on_grbl_stop()
                 else:
                     tool.on_grbl_zero('z')
-                self.assertFalse(tool.al_heights_valid, action)
-                self.assertIsNone(tool._al_map_frame, action)
+                self.assertFalse(tool.levelling.al_heights_valid, action)
+                self.assertIsNone(tool.levelling._al_map_frame, action)
                 self.assertIsNone(tool.job_map_generation, action)
         for action in ('zero', 'reset'):
             for imported in (True, False):
@@ -550,15 +551,15 @@ class TestToolChangeSender(unittest.TestCase):
                     fake = ToolChangeFake(wcs_z=-50.0, start_z=0.0, heights={(0.0, 0.0): -40.0})
                     tool = make_tool(fake, options(PLATE_FIXED))
                     attach_map(tool, None, 10.0)
-                    tool._al_map_imported = imported
+                    tool.levelling._al_map_imported = imported
                     start_seq = tool.grbl._start_seq
                     if action == 'zero':
                         tool.on_grbl_zero('z')
                     else:
                         tool._toolchange_new_session('reset')
-                    self.assertFalse(tool.al_heights_valid, action)
-                    self.assertIsNone(tool._al_map_frame, action)
-                    self.assertFalse(tool._al_map_imported, action)
+                    self.assertFalse(tool.levelling.al_heights_valid, action)
+                    self.assertIsNone(tool.levelling._al_map_frame, action)
+                    self.assertFalse(tool.levelling._al_map_imported, action)
                     self.assertIsNone(tool.job_map_generation, action)
                     self.assertNotEqual(tool.grbl._start_seq, start_seq, action)
 
@@ -575,12 +576,12 @@ class TestToolChangeSender(unittest.TestCase):
             payloads.append(payload), tool._on_toolchange_result(payload))
         tool.on_toolchange_apply()
         applied = [payload for payload in payloads if payload.get('action') == 'apply'][0]
-        height = tool.al_voronoi_geo_storage[1]['height']
-        frame = tool._al_map_frame
+        height = tool.levelling.al_voronoi_geo_storage[1]['height']
+        frame = tool.levelling._al_map_frame
 
         tool._on_toolchange_result(applied)
-        self.assertEqual(tool.al_voronoi_geo_storage[1]['height'], height)
-        self.assertEqual(tool._al_map_frame, frame)
+        self.assertEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], height)
+        self.assertEqual(tool.levelling._al_map_frame, frame)
         self.assertAlmostEqual(height, 10.0)
 
     def test_inch_report_units_convert_and_preserve_the_wcs_xy(self):
@@ -1182,7 +1183,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 self.assertIsNotNone(tool._tool_pause, [str(c) for c in tool.app.inform.emit.call_args_list])
                 if change == 'zero':
                     tool.on_grbl_zero('x')
-                    self.assertFalse(tool.al_heights_valid)
+                    self.assertFalse(tool.levelling.al_heights_valid)
                 elif change is not None:
                     fake.g54 = change       # G10 L2 P1 of the operator in the console
                 written = self.resume(tool, fake)
@@ -1209,13 +1210,13 @@ class TestHostToolChangePolicy(unittest.TestCase):
                 tool.app.options['tools_grbl_m6_policy'] = 'pause'
                 tool.on_start()
                 self.assertIsNotNone(tool._tool_pause, [str(c) for c in tool.app.inform.emit.call_args_list])
-                tool.al_voronoi_geo_storage = {1: {'height': 0.1}}
+                tool.levelling.al_voronoi_geo_storage = {1: {'height': 0.1}}
                 tool._toolchange_mode = MagicMock(return_value=PLATE_FIXED)
                 tool._update_3d_height_map = MagicMock()
                 self.assertTrue(tool._toolchange_reconcile_map(10.0, 12.0))
-                self.assertTrue(tool.al_heights_valid)
+                self.assertTrue(tool.levelling.al_heights_valid)
                 if later_change == 'map':
-                    tool._al_on_height_map_ready(target)
+                    tool.levelling._al_on_height_map_ready(target)
                 elif later_change == 'clear':
                     tool._toolchange_invalidate_map()
                 written = self.resume(tool, fake)
@@ -1311,7 +1312,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
                     self.assertIsNone(tool._tool_pause)
                     self.assertFalse([c for c in sent if c.startswith(('G0', 'G1', 'X'))], sent)
                 else:
-                    tool._invalidate_start_requests()                               # another object selected, before the completion
+                    tool.levelling._invalidate_start_requests()  # another object selected, before the completion
                     before = tool.app.inform.emit.call_count
                     tool._on_stream_ended(delivered[0])
                     self.assertIsNone(tool._tool_pause)

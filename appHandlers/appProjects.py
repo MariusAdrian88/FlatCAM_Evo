@@ -462,7 +462,7 @@ class ProjectManager(QtCore.QObject):
                     app.log.error("ProjectManager.before_switch() %s --> %s" % (attr, str(err)))
 
         try:
-            app.levelling_tool.probing_shapes.clear(update=True)
+            app.levelling_tool.levelling.probing_shapes.clear(update=True)
         except AttributeError:
             pass
 

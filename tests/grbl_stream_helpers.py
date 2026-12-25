@@ -134,13 +134,13 @@ def make_levelled_stream_tool(fake, text=JOB, frame=FRAME, imported=False, check
     target = make_job_target(text)
     tool.app.collection.get_by_name.return_value = target
     tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task.get('params', []))
-    tool.al_voronoi_geo_storage = make_storage()
-    tool._al_data_units = 'MM'
-    tool.al_heights_valid = True
-    tool._al_target_name = 'job'
-    tool._al_target_obj = target
-    tool._al_map_frame = None if imported else frame
-    tool._al_map_imported = imported
+    tool.levelling.al_voronoi_geo_storage = make_storage()
+    tool.levelling._al_data_units = 'MM'
+    tool.levelling.al_heights_valid = True
+    tool.levelling._al_target_name = 'job'
+    tool.levelling._al_target_obj = target
+    tool.levelling._al_map_frame = None if imported else frame
+    tool.levelling._al_map_imported = imported
     tool.ui.autolevel_cb.get_value.return_value = True
     tool.ui.al_method_radio.get_value.return_value = 'b'
     tool.ui.object_combo.get_value.return_value = 'job'
@@ -167,10 +167,10 @@ def import_map_b(tool, directory):
     """The user imports another map for the same points (the import runs inline in the tests)."""
     path = os.path.join(directory, 'map_b.txt')
     with open(path, 'w') as f:
-        for value in tool.al_voronoi_geo_storage.values():
+        for value in tool.levelling.al_voronoi_geo_storage.values():
             f.write('%s,%s,%s\n' % (value['point'].x, value['point'].y, 0.5))
     with patch.object(QtWidgets.QFileDialog, 'getOpenFileName', return_value=(path, '')):
-        tool.on_import_height_map()
+        tool.levelling.on_import_height_map()
 
 
 class HookFake(CheckFake):

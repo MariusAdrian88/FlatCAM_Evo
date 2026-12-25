@@ -373,10 +373,10 @@ class TestToolPassesTheUnits(unittest.TestCase):
     def tool_and_target(self, gcode, units='MM', **target_attrs):
         from tests.test_levelling_tool import make_audit_tool
         tool = make_audit_tool(units=units or 'MM')
-        tool._al_prepare_interp = MagicMock(return_value=True)
-        tool._al_offset_fn = up
-        tool._al_decimals = 4
-        tool._al_points = [(0.0, 0.0, 0.5)]
+        tool.levelling._al_prepare_interp = MagicMock(return_value=True)
+        tool.levelling._al_offset_fn = up
+        tool.levelling._al_decimals = 4
+        tool.levelling._al_points = [(0.0, 0.0, 0.5)]
         target = SimpleNamespace(tools={1: {'gcode': gcode}}, **target_attrs)
         if units is not None:
             target.units = units
@@ -387,13 +387,13 @@ class TestToolPassesTheUnits(unittest.TestCase):
         from tests.test_levelling_tool import emitted
         tool, target = self.tool_and_target(
             'G21\nG0 X0 Y0 Z5\nG81 X1 Y1 Z-1 R1\n', units='MM')
-        self.assertIsNone(tool.autolevell_gcode(target, 'v', strict=True))
+        self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
         self.assertTrue(any('can not be height-compensated' in m for m in emitted(tool)))
 
     def test_strict_accepts_an_expanded_drill_cycle(self):
         tool, target = self.tool_and_target(
             'G21\nG0 X0 Y0 Z5\nG81 X1 Y1 Z-1 R1 F100\n', units='MM')
-        result = tool.autolevell_gcode(target, 'v', strict=True)
+        result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
         self.assertIsNotNone(result)
         self.assertIn('G1 Z-0.5000 F100', result[1])
 
@@ -408,7 +408,7 @@ class TestToolPassesTheUnits(unittest.TestCase):
                             'G21 G54\nG0 X0 Y0 Z5\n' + setting +
                             'N10 %s%s X1 Y1 Z-1 R1 F100%s (hole)\nX2 Y1\nG80\n' %
                             (inline, cycle, extra))
-                        result = tool.autolevell_gcode(target, 'v', strict=True)
+                        result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
                         self.assertIsNotNone(result)
                         output = result[1]
                         self.assertNotRegex(output, r'\bG(?:98|99|81|82|83)\b')
@@ -428,8 +428,8 @@ class TestToolPassesTheUnits(unittest.TestCase):
         tool, target = self.tool_and_target(
             'G21\nG0 X0 Y0 Z5\nG81 X1 Y1 Z-1 R1 F100\n', units='MM')
         # no probe point: there is no provable ceiling of the XY segment
-        tool._al_points = []
-        self.assertIsNone(tool.autolevell_gcode(target, 'v', strict=True))
+        tool.levelling._al_points = []
+        self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
         self.assertTrue(any('can not be height-compensated' in m for m in emitted(tool)))
 
 

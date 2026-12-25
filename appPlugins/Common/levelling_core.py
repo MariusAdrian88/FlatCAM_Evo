@@ -11,9 +11,12 @@ Levelling Plugin (MACH3, MACH4, LinuxCNC) and the GRBL Sender Plugin.
 LevellingEngine levels G-code with a height map. It needs only the application,
 so a worker or an automation client can make a private one.
 
-The class that uses LevellingCoreMixin must have: self.app, self.ui (with the
-widgets made by build_probe_points_ui()), self.units, self.decimals,
-self.drawing_tolerance (from CNCjob), and the 4 hooks at the end of the class.
+LevellingCoreMixin reaches the plugin that owns it through self.host. The plugin
+must have: app, ui (with the widgets made by build_probe_points_ui(), or None
+before the first run), units and drawing_tolerance (from CNCjob),
+probing_gcode(), ui_connect(), ui_disconnect() and the signals
+al_result_ready_sig, build_al_table_sig and show_probing_geo_sig.
+The hooks are at the end of the class.
 """
 
 import contextlib
@@ -315,7 +318,7 @@ class LevellingEngine:
 
         # the bounds of the probe points: a Z zero after a contact probe inside them
         # re-references the map to the probed point
-        map_points = getattr(self, '_al_points', None) or []
+        map_points = self._al_points or []
         # the height map and the job are in the app units; the text of an imported file may be in the other ones:
         # the probe X / Y / Z are converted to the units of the text before they are written into it
         text_units, text_factor = self._al_text_scale(target_obj)
@@ -340,7 +343,7 @@ class LevellingEngine:
                 footprint = MultiPoint([(p[0], p[1]) for p in map_points]).convex_hull
             # A provable ceiling of the map, for the XY plane of a canned cycle:
             # the segment between 2 holes must be cleared, not only its ends.
-            grid_data = getattr(self, '_al_grid', None) if al_method in ('b', 'c') else None
+            grid_data = self._al_grid if al_method in ('b', 'c') else None
             ceiling = conservative_ceiling(
                 points=map_points, grid_data=grid_data,
                 bicubic=(al_method == 'c' and grid_data is not None
@@ -555,6 +558,10 @@ class LevellingCoreMixin(LevellingEngine):
         # the object that the probe points belong to (name and the object itself)
         self._al_target_name = None
         self._al_target_obj = None
+        # the GRBL frame (WCS, work offset, report in inches) that the height map is bound to, and True for an
+        # imported map, which has no frame yet (used by the GRBL Sender only)
+        self._al_map_frame = None
+        self._al_map_imported = False
 
         '''
         dictionary of dictionaries to store the information's for the autolevelling
@@ -601,7 +608,7 @@ class LevellingCoreMixin(LevellingEngine):
         Make a new container for the probe shapes. The old container is
         cleared first, so its shapes do not stay on the canvas.
         """
-        old_shapes = getattr(self, 'probing_shapes', None)
+        old_shapes = self.probing_shapes
         if old_shapes is not None:
             try:
                 old_shapes.clear(update=True)
@@ -624,25 +631,21 @@ class LevellingCoreMixin(LevellingEngine):
         self.solid_geo = None
         self._al_target_name = None
         self._al_target_obj = None
-        # the GRBL frame that the map is bound to (used by the GRBL Sender only)
         self._al_map_frame = None
         self._al_map_imported = False
         self._al_bump_generation()
-        self.ui.al_probe_points_table.setRowCount(0)
-        shapes = getattr(self, 'probing_shapes', None)
+        self.host.ui.al_probe_points_table.setRowCount(0)
+        shapes = self.probing_shapes
         if shapes is not None:
             shapes.clear(update=True)
-        # the 3D view holds a cached mesh; clear it when the data is gone (Sender only)
-        update_3d = getattr(type(self), '_update_3d_height_map', None)
-        if callable(update_3d):
-            update_3d(self)
+        self._al_map_changed()
 
     def on_object_deleted(self, obj):
         """
         The app deletes an object. If it is the target of the probe points, forget the probe data and clear the
         probe shapes, so they do not stay on the canvas.
         """
-        if obj is None or obj is not getattr(self, '_al_target_obj', None):
+        if obj is None or obj is not self._al_target_obj:
             return
         try:
             self._clear_probe_data()
@@ -651,7 +654,7 @@ class LevellingCoreMixin(LevellingEngine):
 
     def on_all_objects_deleted(self):
         """The project is emptied (New / Close project): forget all the probe data and the probe shapes."""
-        if getattr(self, 'ui', None) is None:
+        if self.host.ui is None:
             return  # the GCode sender builds its UI at its first run
         try:
             self._clear_probe_data()
@@ -664,11 +667,11 @@ class LevellingCoreMixin(LevellingEngine):
         )
 
     def on_object_selection_changed(self, current, previous):
-        if getattr(self, 'ui', None) is None:
+        if self.host.ui is None:
             return  # the GCode sender builds its UI at its first run
         found_idx = None
         for tab_idx in range(self.app.ui.notebook.count()):
-            if self.app.ui.notebook.tabText(tab_idx) == self.ui.pluginName:
+            if self.app.ui.notebook.tabText(tab_idx) == self.host.ui.pluginName:
                 found_idx = True
                 break
 
@@ -681,7 +684,7 @@ class LevellingCoreMixin(LevellingEngine):
                 kind = sel_obj.kind
 
                 if kind == 'cncjob':
-                    self.ui.object_combo.set_value(name)
+                    self.host.ui.object_combo.set_value(name)
             except IndexError:
                 pass
 
@@ -694,14 +697,14 @@ class LevellingCoreMixin(LevellingEngine):
         """
 
         if level == 'a':
-            self.ui.level.setChecked(True)
+            self.host.ui.level.setChecked(True)
         else:
-            self.ui.level.setChecked(False)
-        self.on_level_changed(self.ui.level.isChecked())
+            self.host.ui.level.setChecked(False)
+        self.on_level_changed(self.host.ui.level.isChecked())
 
     def on_level_changed(self, checked):
 
-        # target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
+        # target_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
 
         # if 'Roland' in target_obj.pp_excellon_name or 'Roland' in target_obj.pp_geometry_name or 'hpgl' in \
         #         target_obj.pp_geometry_name:
@@ -709,49 +712,49 @@ class LevellingCoreMixin(LevellingEngine):
         #     pass
 
         if not checked:
-            self.ui.level.setText('%s' % _('Beginner'))
-            self.ui.level.setStyleSheet("""
+            self.host.ui.level.setText('%s' % _('Beginner'))
+            self.host.ui.level.setStyleSheet("""
                                         QToolButton
                                         {
                                             color: green;
                                         }
                                         """)
 
-            self.ui.al_title.hide()
-            self.ui.show_al_table.hide()
-            self.ui.al_probe_points_table.hide()
+            self.host.ui.al_title.hide()
+            self.host.ui.show_al_table.hide()
+            self.host.ui.al_probe_points_table.hide()
 
             # Context Menu section
-            # self.ui.al_probe_points_table.removeContextMenu()
+            # self.host.ui.al_probe_points_table.removeContextMenu()
         else:
-            self.ui.level.setText('%s' % _('Advanced'))
-            self.ui.level.setStyleSheet("""
+            self.host.ui.level.setText('%s' % _('Advanced'))
+            self.host.ui.level.setStyleSheet("""
                                         QToolButton
                                         {
                                             color: red;
                                         }
                                         """)
 
-            self.ui.al_title.show()
-            self.ui.show_al_table.show()
-            if self.ui.show_al_table.get_value():
-                self.ui.al_probe_points_table.show()
+            self.host.ui.al_title.show()
+            self.host.ui.show_al_table.show()
+            if self.host.ui.show_al_table.get_value():
+                self.host.ui.al_probe_points_table.show()
 
             # Context Menu section
-            # self.ui.al_probe_points_table.setupContextMenu()
+            # self.host.ui.al_probe_points_table.setupContextMenu()
 
     def build_tool_ui(self):
-        self.ui_disconnect()
+        self.host.ui_disconnect()
 
         self.build_al_table()
 
-        self.ui_connect()
+        self.host.ui_connect()
 
     def build_al_table(self):
         tool_idx = 0
 
         n = len(self.al_voronoi_geo_storage)
-        self.ui.al_probe_points_table.setRowCount(n)
+        self.host.ui.al_probe_points_table.setRowCount(n)
 
         for id_key, value in self.al_voronoi_geo_storage.items():
             tool_idx += 1
@@ -769,14 +772,14 @@ class LevellingCoreMixin(LevellingEngine):
             coords_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
             height_item.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
 
-            self.ui.al_probe_points_table.setItem(row_no, 0, t_id)  # Tool name/id
-            self.ui.al_probe_points_table.setItem(row_no, 1, coords_item)  # X-Y coords
-            self.ui.al_probe_points_table.setItem(row_no, 2, height_item)  # Determined Height
+            self.host.ui.al_probe_points_table.setItem(row_no, 0, t_id)  # Tool name/id
+            self.host.ui.al_probe_points_table.setItem(row_no, 1, coords_item)  # X-Y coords
+            self.host.ui.al_probe_points_table.setItem(row_no, 2, height_item)  # Determined Height
 
-        self.ui.al_probe_points_table.resizeColumnsToContents()
-        self.ui.al_probe_points_table.resizeRowsToContents()
+        self.host.ui.al_probe_points_table.resizeColumnsToContents()
+        self.host.ui.al_probe_points_table.resizeRowsToContents()
 
-        h_header = self.ui.al_probe_points_table.horizontalHeader()
+        h_header = self.host.ui.al_probe_points_table.horizontalHeader()
         h_header.setMinimumSectionSize(10)
         h_header.setDefaultSectionSize(70)
         h_header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Fixed)
@@ -784,14 +787,14 @@ class LevellingCoreMixin(LevellingEngine):
         h_header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         h_header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
 
-        self.ui.al_probe_points_table.setMinimumHeight(self.ui.al_probe_points_table.getHeight())
-        self.ui.al_probe_points_table.setMaximumHeight(self.ui.al_probe_points_table.getHeight())
+        self.host.ui.al_probe_points_table.setMinimumHeight(self.host.ui.al_probe_points_table.getHeight())
+        self.host.ui.al_probe_points_table.setMaximumHeight(self.host.ui.al_probe_points_table.getHeight())
 
-        self._al_set_buttons_enabled(bool(self.ui.al_probe_points_table.model().rowCount()))
+        self._al_set_buttons_enabled(bool(self.host.ui.al_probe_points_table.model().rowCount()))
 
     def on_add_al_probepoints(self):
         self._release_manual_mouse_events()
-        if self.ui.avoid_exc_holes_cb.get_value() is True:
+        if self.host.ui.avoid_exc_holes_cb.get_value() is True:
             try:
                 self._avoidance_excellon_objects()
             except ValueError as e:
@@ -799,7 +802,7 @@ class LevellingCoreMixin(LevellingEngine):
                 return 'fail'
         # create the solid_geo
 
-        loaded_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
+        loaded_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
         if loaded_obj is None:
             self.app.log.error("ToolLevelling.on_add_al_probepoints() -> No object loaded.")
             return 'fail'
@@ -815,7 +818,7 @@ class LevellingCoreMixin(LevellingEngine):
             return 'fail'
 
         # reset al table
-        self.ui.al_probe_points_table.setRowCount(0)
+        self.host.ui.al_probe_points_table.setRowCount(0)
 
         # reset the al dict
         self.al_voronoi_geo_storage.clear()
@@ -824,12 +827,12 @@ class LevellingCoreMixin(LevellingEngine):
         self.al_bilinear_geo_storage = []
         self.probing_gcode_text = ''
         # the new points belong to this object
-        self._al_target_name = self.ui.object_combo.get_value()
+        self._al_target_name = self.host.ui.object_combo.get_value()
         self._al_target_obj = loaded_obj
         self._al_data_units = self.app.app_units.upper()
         self._al_bump_generation()
 
-        if self.ui.al_mode_radio.get_value() == 'grid':
+        if self.host.ui.al_mode_radio.get_value() == 'grid':
             self.on_add_grid_points()
         else:
             self.on_add_manual_points()
@@ -853,9 +856,9 @@ class LevellingCoreMixin(LevellingEngine):
     def on_add_grid_points(self):
         self.al_heights_valid = False
 
-        check_overlap = self.ui.avoid_exc_holes_cb.get_value()
-        avoid_step = self.ui.avoid_exc_holes_size_entry.get_value()
-        radius = self.ui.probe_tip_dia_entry.get_value() / 2
+        check_overlap = self.host.ui.avoid_exc_holes_cb.get_value()
+        avoid_step = self.host.ui.avoid_exc_holes_size_entry.get_value()
+        radius = self.host.ui.probe_tip_dia_entry.get_value() / 2
 
         if check_overlap and avoid_step <= 0:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The Avoid Step must be greater than zero."))
@@ -865,8 +868,8 @@ class LevellingCoreMixin(LevellingEngine):
 
         width = abs(xmax - xmin)
         height = abs(ymax - ymin)
-        cols = self.ui.al_columns_entry.get_value()
-        rows = self.ui.al_rows_entry.get_value()
+        cols = self.host.ui.al_columns_entry.get_value()
+        rows = self.host.ui.al_rows_entry.get_value()
 
         dx = 0 if cols == 1 else width / (cols - 1)
         dy = 0 if rows == 1 else height / (rows - 1)
@@ -954,22 +957,22 @@ class LevellingCoreMixin(LevellingEngine):
             }
             self.al_voronoi_geo_storage[pt_id] = deepcopy(new_dict)
 
-        al_method = self.ui.al_method_radio.get_value()
+        al_method = self.host.ui.al_method_radio.get_value()
         if al_method == 'v':
             if VORONOI_ENABLED is True:
                 self.generate_voronoi_geometry(pts=vor_pts_list)
                 # generate Probing GCode
-                self.probing_gcode_text = self.probing_gcode(storage=self.al_voronoi_geo_storage)
+                self.probing_gcode_text = self.host.probing_gcode(storage=self.al_voronoi_geo_storage)
             else:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Voronoi function can not be loaded.\n"
                                                             "Shapely >= 1.8 is required"))
         else:
             self.generate_bilinear_geometry(pts=bl_pts_list)
             # generate Probing GCode
-            self.probing_gcode_text = self.probing_gcode(storage=self.al_bilinear_geo_storage)
+            self.probing_gcode_text = self.host.probing_gcode(storage=self.al_bilinear_geo_storage)
 
-        self.build_al_table_sig.emit()
-        if self.ui.plot_probing_pts_cb.get_value():
+        self.host.build_al_table_sig.emit()
+        if self.host.ui.plot_probing_pts_cb.get_value():
             self.show_probing_geo(state=True, reset=True)
         else:
             # clear probe shapes
@@ -996,8 +999,8 @@ class LevellingCoreMixin(LevellingEngine):
 
         self.mouse_events_connected = True
 
-        self.build_al_table_sig.emit()
-        if self.ui.plot_probing_pts_cb.get_value():
+        self.host.build_al_table_sig.emit()
+        if self.host.ui.plot_probing_pts_cb.get_value():
             self.show_probing_geo(state=True, reset=True)
         else:
             # clear probe shapes
@@ -1008,7 +1011,7 @@ class LevellingCoreMixin(LevellingEngine):
         Slot of show_probing_geo_sig. It runs in the GUI thread, so it can read
         the 'Plot probing points' checkbox. Worker threads only emit the signal.
         """
-        if state and not self.ui.plot_probing_pts_cb.get_value():
+        if state and not self.host.ui.plot_probing_pts_cb.get_value():
             return
         self.show_probing_geo(state=state, reset=reset)
 
@@ -1022,8 +1025,8 @@ class LevellingCoreMixin(LevellingEngine):
         points_geo = []
         poly_geo = []
 
-        al_method = self.ui.al_method_radio.get_value()
-        radius = self.ui.probe_tip_dia_entry.get_value() / 2
+        al_method = self.host.ui.al_method_radio.get_value()
+        radius = self.host.ui.probe_tip_dia_entry.get_value() / 2
 
         # voronoi diagram
         if al_method == 'v':
@@ -1202,12 +1205,12 @@ class LevellingCoreMixin(LevellingEngine):
             self.probing_shapes.clear(update=True)
 
     def add_probing_shape(self, **kwargs):
-        key = self.probing_shapes.add(tolerance=self.drawing_tolerance, layer=0, **kwargs)
+        key = self.probing_shapes.add(tolerance=self.host.drawing_tolerance, layer=0, **kwargs)
         return key
 
     def generate_voronoi_geometry(self, pts):
         env = self.solid_geo.envelope
-        fact = 1 if self.units == 'MM' else 0.039
+        fact = 1 if self.host.units == 'MM' else 0.039
         env = env.buffer(fact)
 
         new_pts = deepcopy(pts)
@@ -1237,7 +1240,7 @@ class LevellingCoreMixin(LevellingEngine):
 
     # def generate_voronoi_geometry_2(self, pts):
     #     env = self.solid_geo.envelope
-    #     fact = 1 if self.units == 'MM' else 0.039
+    #     fact = 1 if self.host.units == 'MM' else 0.039
     #     env = env.buffer(fact)
     #     env_poly = voronoi_poly(tuple(env.exterior.coords))
     #
@@ -1299,7 +1302,7 @@ class LevellingCoreMixin(LevellingEngine):
         Give the canvas mouse and key events back to the app, and restore the
         selection shape setting. Does nothing if manual adding is not active.
         """
-        if not getattr(self, 'mouse_events_connected', False):
+        if not self.mouse_events_connected:
             return
         self.mouse_events_connected = False
 
@@ -1323,25 +1326,25 @@ class LevellingCoreMixin(LevellingEngine):
         pts_list = [value['point'] for value in self.al_voronoi_geo_storage.values()]
         if not pts_list:
             self.probing_gcode_text = ''
-            self.build_al_table_sig.emit()
+            self.host.build_al_table_sig.emit()
             return
 
-        al_method = self.ui.al_method_radio.get_value()
+        al_method = self.host.ui.al_method_radio.get_value()
         if al_method == 'v':
             if VORONOI_ENABLED is True:
                 self.generate_voronoi_geometry(pts=pts_list)
-                self.probing_gcode_text = self.probing_gcode(self.al_voronoi_geo_storage)
+                self.probing_gcode_text = self.host.probing_gcode(self.al_voronoi_geo_storage)
             else:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Voronoi function can not be loaded.\n"
                                                             "Shapely >= 1.8 is required"))
         else:
             self.generate_bilinear_geometry(pts=[(pt.x, pt.y, 0.0) for pt in pts_list])
-            self.probing_gcode_text = self.probing_gcode(storage=self.al_bilinear_geo_storage)
+            self.probing_gcode_text = self.host.probing_gcode(storage=self.al_bilinear_geo_storage)
 
         # rebuild the al table
-        self.build_al_table_sig.emit()
+        self.host.build_al_table_sig.emit()
 
-        if self.ui.plot_probing_pts_cb.get_value():
+        if self.host.ui.plot_probing_pts_cb.get_value():
             self.show_probing_geo(state=True, reset=True)
         else:
             # clear probe shapes
@@ -1381,7 +1384,7 @@ class LevellingCoreMixin(LevellingEngine):
         if event.button == 1:
             if self.solid_geo is None:
                 return
-            check_for_exc_hole = self.ui.avoid_exc_holes_cb.get_value()
+            check_for_exc_hole = self.host.ui.avoid_exc_holes_cb.get_value()
 
             pos = self.app.plotcanvas.translate_coords(event_pos)
             # use the snapped position as reference
@@ -1426,9 +1429,9 @@ class LevellingCoreMixin(LevellingEngine):
             self._al_bump_generation()
 
             # rebuild the al table
-            self.build_al_table_sig.emit()
+            self.host.build_al_table_sig.emit()
 
-            radius = self.ui.probe_tip_dia_entry.get_value() / 2
+            radius = self.host.ui.probe_tip_dia_entry.get_value() / 2
             probe_pt_buff = probe_pt.buffer(radius)
 
             self.plot_probing_geo(geometry=probe_pt_buff, visibility=True, custom_color="#0000FFFA")
@@ -1486,12 +1489,12 @@ class LevellingCoreMixin(LevellingEngine):
         :param units: captured data units; None preserves the direct-call default.
         :return: tolerance (float), in the requested units.
         """
-        cap = 0.5 if (self.units if units is None else units) == 'MM' else 0.02
+        cap = 0.5 if (self.host.units if units is None else units) == 'MM' else 0.02
         return match_tolerance(points_xy, cap)
 
     def _al_bump_generation(self):
         """Retire older results when points change or a replacement attempt starts."""
-        self._al_generation = getattr(self, '_al_generation', 0) + 1
+        self._al_generation += 1
 
     def _al_capture_context(self, replacement=False):
         """Capture data identity/tolerance; a replacement retires prior results first.
@@ -1504,30 +1507,27 @@ class LevellingCoreMixin(LevellingEngine):
             self._invalidate_start_requests()
             self._al_bump_generation()
             self.al_heights_valid = False
-            # the 3D view holds a cached mesh; clear it when the map is invalidated (Sender only)
-            update_3d = getattr(type(self), '_update_3d_height_map', None)
-            if callable(update_3d):
-                update_3d(self)
+            self._al_map_changed()
             if units != self.app.app_units.upper():
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "The units of the probe points and of the project do not match. Add probe points again."))
                 return None
         points = [(value['point'].x, value['point'].y) for value in self.al_voronoi_geo_storage.values()]
         return _AlContext(
-            generation=getattr(self, '_al_generation', 0),
-            target_name=getattr(self, '_al_target_name', None),
-            target_obj=getattr(self, '_al_target_obj', None),
+            generation=self._al_generation,
+            target_name=self._al_target_name,
+            target_obj=self._al_target_obj,
             units=units,
             tolerance=self._al_match_tolerance(points, units=units)
         )
 
     def _al_context_current(self, ctx):
         """:return: True if the probe points, the owner object and the units did not change."""
-        if ctx.generation != getattr(self, '_al_generation', 0):
+        if ctx.generation != self._al_generation:
             return False
-        if ctx.target_name != getattr(self, '_al_target_name', None):
+        if ctx.target_name != self._al_target_name:
             return False
-        if ctx.target_obj is not getattr(self, '_al_target_obj', None):
+        if ctx.target_obj is not self._al_target_obj:
             return False
         if ctx.target_obj is not None and self.app.collection.get_by_name(ctx.target_name) is not ctx.target_obj:
             return False
@@ -1586,14 +1586,14 @@ class LevellingCoreMixin(LevellingEngine):
                     storage[key]['height'] = z
 
             self.al_heights_valid = True
-        self.build_al_table_sig.emit()
-        self.show_probing_geo_sig.emit(True, True)
+        self.host.build_al_table_sig.emit()
+        self.host.show_probing_geo_sig.emit(True, True)
         # probe and both import kinds reach this point only with a complete, valid height map
         if kind in ('probe', 'import', 'import_points'):
             self._al_on_height_map_ready(result['context'].target_obj, result)
 
     def on_show_al_table(self, state):
-        self.ui.al_probe_points_table.show() if state else self.ui.al_probe_points_table.hide()
+        self.host.ui.al_probe_points_table.show() if state else self.host.ui.al_probe_points_table.hide()
 
     def on_mode_radio(self, val):
         if val not in ('grid', 'manual'):
@@ -1604,9 +1604,9 @@ class LevellingCoreMixin(LevellingEngine):
         self.build_al_table()
 
         self._update_mode_radio_ui(val)
-        method = self.ui.al_method_radio.get_value()
+        method = self.host.ui.al_method_radio.get_value()
         self._update_method_radio_ui(method)
-        target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
+        target_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
         if self._is_supported_al_target(target_obj) and getattr(target_obj, 'kind', None) == 'cncjob':
             target_obj.obj_options['tools_al_mode'] = val
             if method in ('v', 'b', 'c'):
@@ -1617,16 +1617,16 @@ class LevellingCoreMixin(LevellingEngine):
         method = target_obj.obj_options.get('tools_al_method', 'v')
         mode = mode if mode in ('grid', 'manual') else 'grid'
         method = method if method in ('v', 'b', 'c') and mode != 'manual' else 'v'
-        mode_blocked = self.ui.al_mode_radio.blockSignals(True)
-        method_blocked = self.ui.al_method_radio.blockSignals(True)
+        mode_blocked = self.host.ui.al_mode_radio.blockSignals(True)
+        method_blocked = self.host.ui.al_method_radio.blockSignals(True)
         try:
-            self.ui.al_mode_radio.set_value(mode)
-            self.ui.al_method_radio.set_value(method)
+            self.host.ui.al_mode_radio.set_value(mode)
+            self.host.ui.al_method_radio.set_value(method)
             self._update_mode_radio_ui(val=mode)
             self._update_method_radio_ui(val=method)
         finally:
-            self.ui.al_method_radio.blockSignals(method_blocked)
-            self.ui.al_mode_radio.blockSignals(mode_blocked)
+            self.host.ui.al_method_radio.blockSignals(method_blocked)
+            self.host.ui.al_mode_radio.blockSignals(mode_blocked)
 
     def _update_mode_radio_ui(self, val):
         # enable/disable the widgets relevant to the selected AL mode, without
@@ -1636,49 +1636,49 @@ class LevellingCoreMixin(LevellingEngine):
         # handler); set_tool_ui() calls this helper directly so that a
         # retained (probed/imported) height map survives re-opening the tool.
         if val == "manual":
-            method_blocked = self.ui.al_method_radio.blockSignals(True)
+            method_blocked = self.host.ui.al_method_radio.blockSignals(True)
             try:
-                self.ui.al_method_radio.set_value('v')
+                self.host.ui.al_method_radio.set_value('v')
             finally:
-                self.ui.al_method_radio.blockSignals(method_blocked)
-            self.ui.al_rows_entry.setDisabled(True)
-            self.ui.al_rows_label.setDisabled(True)
-            self.ui.al_columns_entry.setDisabled(True)
-            self.ui.al_columns_label.setDisabled(True)
-            self.ui.al_method_lbl.setDisabled(True)
-            self.ui.al_method_radio.setDisabled(True)
-            # self.ui.avoid_exc_holes_cb.setDisabled(False)
+                self.host.ui.al_method_radio.blockSignals(method_blocked)
+            self.host.ui.al_rows_entry.setDisabled(True)
+            self.host.ui.al_rows_label.setDisabled(True)
+            self.host.ui.al_columns_entry.setDisabled(True)
+            self.host.ui.al_columns_label.setDisabled(True)
+            self.host.ui.al_method_lbl.setDisabled(True)
+            self.host.ui.al_method_radio.setDisabled(True)
+            # self.host.ui.avoid_exc_holes_cb.setDisabled(False)
         else:
-            self.ui.al_rows_entry.setDisabled(False)
-            self.ui.al_rows_label.setDisabled(False)
-            self.ui.al_columns_entry.setDisabled(False)
-            self.ui.al_columns_label.setDisabled(False)
-            self.ui.al_method_lbl.setDisabled(False)
-            self.ui.al_method_radio.setDisabled(False)
-            # self.ui.avoid_exc_holes_cb.setDisabled(True)
+            self.host.ui.al_rows_entry.setDisabled(False)
+            self.host.ui.al_rows_label.setDisabled(False)
+            self.host.ui.al_columns_entry.setDisabled(False)
+            self.host.ui.al_columns_label.setDisabled(False)
+            self.host.ui.al_method_lbl.setDisabled(False)
+            self.host.ui.al_method_radio.setDisabled(False)
+            # self.host.ui.avoid_exc_holes_cb.setDisabled(True)
 
     def on_avoid_exc_holes(self, state):
-        self.ui.avoid_exc_holes_size_label.show() if state else self.ui.avoid_exc_holes_size_label.hide()
-        self.ui.avoid_exc_holes_size_entry.show() if state else self.ui.avoid_exc_holes_size_entry.hide()
+        self.host.ui.avoid_exc_holes_size_label.show() if state else self.host.ui.avoid_exc_holes_size_label.hide()
+        self.host.ui.avoid_exc_holes_size_entry.show() if state else self.host.ui.avoid_exc_holes_size_entry.hide()
 
     def on_method_radio(self, val):
         if val not in ('v', 'b', 'c'):
             return
-        if self.ui.al_mode_radio.get_value() == 'manual':
+        if self.host.ui.al_mode_radio.get_value() == 'manual':
             val = 'v'
             self._update_mode_radio_ui('manual')
         self._update_method_radio_ui(val)
-        target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
+        target_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
         if self._is_supported_al_target(target_obj) and getattr(target_obj, 'kind', None) == 'cncjob':
             target_obj.obj_options['tools_al_method'] = val
 
     def _update_method_radio_ui(self, val):
         if val in ('b', 'c'):
-            self.ui.al_columns_entry.setMinimum(2)
-            self.ui.al_rows_entry.setMinimum(2)
+            self.host.ui.al_columns_entry.setMinimum(2)
+            self.host.ui.al_rows_entry.setMinimum(2)
         else:
-            self.ui.al_columns_entry.setMinimum(1)
-            self.ui.al_rows_entry.setMinimum(1)
+            self.host.ui.al_columns_entry.setMinimum(1)
+            self.host.ui.al_rows_entry.setMinimum(1)
 
     def on_import_height_map(self):
         """
@@ -1702,10 +1702,10 @@ class LevellingCoreMixin(LevellingEngine):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
         else:
             # the imported map belongs to the object selected now
-            current_name = self.ui.object_combo.get_value()
+            current_name = self.host.ui.object_combo.get_value()
             current_obj = self.app.collection.get_by_name(current_name)
-            if current_name != getattr(self, '_al_target_name', None) or \
-                    current_obj is not getattr(self, '_al_target_obj', None):
+            if current_name != self._al_target_name or \
+                    current_obj is not self._al_target_obj:
                 self._clear_probe_data()
                 self._al_target_name = current_name
                 self._al_target_obj = current_obj
@@ -1740,7 +1740,7 @@ class LevellingCoreMixin(LevellingEngine):
         except IOError:
             self.app.log.error("Failed to open height map file: %s" % filename)
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Failed to open height map file"), filename))
-            self.al_result_ready_sig.emit(failed)
+            self.host.al_result_ready_sig.emit(failed)
             return
 
         rows = []
@@ -1758,7 +1758,7 @@ class LevellingCoreMixin(LevellingEngine):
 
         if not rows:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map file has no valid rows."))
-            self.al_result_ready_sig.emit(failed)
+            self.host.al_result_ready_sig.emit(failed)
             return
 
         # a log of probing under the correction of a machine profile holds the work points C(p): map them back
@@ -1769,13 +1769,14 @@ class LevellingCoreMixin(LevellingEngine):
             problem = self._probe_log_problem(profile, header, context.units)
             if problem is not None:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % problem)
-                self.al_result_ready_sig.emit(failed)
+                self.host.al_result_ready_sig.emit(failed)
                 return
             rows = [unmap_point(profile, x, y) + (z,) for x, y, z in rows]
             extra = {'calibration': header['hash']}
 
         if not points:
-            self.al_result_ready_sig.emit(dict({'kind': 'import_points', 'context': context, 'points': rows}, **extra))
+            self.host.al_result_ready_sig.emit(
+                dict({'kind': 'import_points', 'context': context, 'points': rows}, **extra))
             return
 
         tol = context.tolerance
@@ -1785,9 +1786,10 @@ class LevellingCoreMixin(LevellingEngine):
                 errors = [_("Some probe points have no matching row in the height map file.")]
             if errors:
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The probe log was not imported"), '; '.join(errors)))
-                self.al_result_ready_sig.emit(failed)
+                self.host.al_result_ready_sig.emit(failed)
                 return
-            self.al_result_ready_sig.emit(dict({'kind': 'import', 'context': context, 'heights': heights}, **extra))
+            self.host.al_result_ready_sig.emit(
+                dict({'kind': 'import', 'context': context, 'heights': heights}, **extra))
             return
 
         heights = {}
@@ -1810,10 +1812,10 @@ class LevellingCoreMixin(LevellingEngine):
                 '[ERROR_NOTCL] %s' %
                 _("Some probe points have no matching row in the height map file.")
             )
-            self.al_result_ready_sig.emit(failed)
+            self.host.al_result_ready_sig.emit(failed)
             return
 
-        self.al_result_ready_sig.emit({'kind': 'import', 'context': context, 'heights': heights})
+        self.host.al_result_ready_sig.emit({'kind': 'import', 'context': context, 'heights': heights})
 
     @staticmethod
     def _probe_log_problem(profile, header, units):
@@ -1872,10 +1874,20 @@ class LevellingCoreMixin(LevellingEngine):
                 return 'fail'
 
     # ------------------------------------------------------------------
-    # hooks: each tool that uses this mixin overrides these 4 methods
+    # hooks: the tool that uses this mixin overrides the ones that it needs
     # ------------------------------------------------------------------
     def _al_set_buttons_enabled(self, enabled):
         """Enable the buttons that need probe points. `enabled` is True if the table has rows."""
+        pass
+
+    def _is_supported_al_target(self, target_obj):
+        """:return: True if the tool can level the G-code of `target_obj`."""
+        return False
+
+    def _al_map_changed(self):
+        """
+        The height map was cleared or invalidated. The GRBL Sender overrides it: its 3D view holds a cached mesh.
+        """
         pass
 
     def _al_result_lock(self):

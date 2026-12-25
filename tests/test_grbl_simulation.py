@@ -1066,14 +1066,14 @@ class TestSimulationControls(unittest.TestCase):
                 tool.ui.ptravelz_entry.set_value(1 / scale)
                 tool.ui.pdepth_entry.set_value(-1 / scale)
                 tool.ui.feedrate_probe_entry.set_value(600 / scale)
-                tool.al_voronoi_geo_storage = {
+                tool.levelling.al_voronoi_geo_storage = {
                     i: {'point': Point(x, y), 'height': -0.3}
                     for i, (x, y) in enumerate(((0, 0), (0.01, 0), (0, 0.01), (0.01, 0.01)))}
-                tool._al_data_units = units
-                tool.al_heights_valid = units == 'MM'
-                valid = tool.al_heights_valid
-                tool._al_points = ('real interpolation cache',)
-                original = {i: dict(v) for i, v in tool.al_voronoi_geo_storage.items()}
+                tool.levelling._al_data_units = units
+                tool.levelling.al_heights_valid = units == 'MM'
+                valid = tool.levelling.al_heights_valid
+                tool.levelling._al_points = ('real interpolation cache',)
+                original = {i: dict(v) for i, v in tool.levelling.al_voronoi_geo_storage.items()}
                 tool.grbl.grbl_ser_port = MagicMock()
                 tool.grbl._grbl_connected = True
                 tool._console = MagicMock()
@@ -1088,9 +1088,9 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertTrue(all(call.args == (0.0, 0.25) for call in detected.call_args_list))
                 logged = '\n'.join(call.args[0] for call in tool._console().append.call_args_list)
                 self.assertEqual(logged.count('[PRB:'), 4)
-                self.assertEqual(tool.al_voronoi_geo_storage, original)
-                self.assertEqual(tool.al_heights_valid, valid)
-                self.assertEqual(tool._al_points, ('real interpolation cache',))
+                self.assertEqual(tool.levelling.al_voronoi_geo_storage, original)
+                self.assertEqual(tool.levelling.al_heights_valid, valid)
+                self.assertEqual(tool.levelling._al_points, ('real interpolation cache',))
                 self.assertEqual(target.source_file.splitlines()[-2], 'G1 Z-0.01 F600')
                 self.assertFalse(dialog.running)
                 self.assertIn('Finished', tool.ui.status_label.text())
@@ -1113,7 +1113,7 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertIn('Stopped', tool.ui.status_label.text())
                 self.assertEqual(tool._console().set_program.call_count, 1)
                 self.assertIsNone(tool.view3d.set_height_map.call_args.args[0])
-                self.assertEqual(tool.al_voronoi_geo_storage, original)
+                self.assertEqual(tool.levelling.al_voronoi_geo_storage, original)
                 dialog.close()
 
     def test_simulated_autolevelling_requires_probe_points(self):
@@ -1138,8 +1138,8 @@ class TestSimulationControls(unittest.TestCase):
         from appPlugins.Common.levelling_interp import build_bilinear_grid
         tool = self.make_tool()
         tool.view3d = MagicMock()
-        tool.al_voronoi_geo_storage = make_storage()
-        tool.al_heights_valid = True
+        tool.levelling.al_voronoi_geo_storage = make_storage()
+        tool.levelling.al_heights_valid = True
         checkbox = tool.ui.plot_height_map_cb
         self.assertTrue(checkbox.isChecked())
         self.assertTrue(checkbox.toolTip())
@@ -1184,11 +1184,11 @@ class TestSimulationControls(unittest.TestCase):
         tool.ui.ptravelz_entry.set_value(1)
         tool.ui.pdepth_entry.set_value(-1)
         tool.ui.feedrate_probe_entry.set_value(600)
-        tool.al_voronoi_geo_storage = {
+        tool.levelling.al_voronoi_geo_storage = {
             i: {'point': Point(x, y), 'height': None}
             for i, (x, y) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1)))}
-        tool._al_data_units = 'MM'
-        tool.al_heights_valid = False
+        tool.levelling._al_data_units = 'MM'
+        tool.levelling.al_heights_valid = False
         tool._console = MagicMock()
         canvas = fake_canvas()
         tool.app.plotcanvas3d = canvas

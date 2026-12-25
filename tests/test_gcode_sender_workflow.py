@@ -100,17 +100,17 @@ class SenderSelectionTest(unittest.TestCase):
         tool.build_ui()
         for action in ('reset', 'close'):
             with self.subTest(action=action):
-                tool.al_heights_valid = True
-                tool._al_map_imported = True
-                tool._al_map_frame = ('G54', (0, 0, 0), False)
+                tool.levelling.al_heights_valid = True
+                tool.levelling._al_map_imported = True
+                tool.levelling._al_map_frame = ('G54', (0, 0, 0), False)
                 with patch('appPlugins.Common.levelling_core.ShapeCollection'):
                     if action == 'reset':
                         tool.ui.reset_button.click()
                     else:
                         tool.on_plugin_cleanup()
-                self.assertFalse(tool.al_heights_valid)
-                self.assertIsNone(tool._al_map_frame)
-                self.assertFalse(tool._al_map_imported)
+                self.assertFalse(tool.levelling.al_heights_valid)
+                self.assertIsNone(tool.levelling._al_map_frame)
+                self.assertFalse(tool.levelling._al_map_imported)
 
 
 class SenderStartWorkflowTest(unittest.TestCase):
@@ -214,13 +214,13 @@ class SenderStartWorkflowTest(unittest.TestCase):
 
     def test_missing_map_probes_then_levels_and_streams(self):
         tool, target, fake = self.make_tool()
-        tool.al_heights_valid = False
+        tool.levelling.al_heights_valid = False
         operations = spy_reserve(tool)
         tool.on_start()
         self.assertEqual(operations, ['probe', 'frame', 'stream'])
-        self.assertEqual(fake.probe_count, len(tool.al_voronoi_geo_storage))
-        self.assertTrue(tool.al_heights_valid)
-        self.assertEqual(tool.job_map_generation, tool._al_generation)
+        self.assertEqual(fake.probe_count, len(tool.levelling.al_voronoi_geo_storage))
+        self.assertTrue(tool.levelling.al_heights_valid)
+        self.assertEqual(tool.job_map_generation, tool.levelling._al_generation)
         commands = fake.commands()
         self.assertLess(max(i for i, cmd in enumerate(commands) if cmd.startswith('G38.2')),
                         next(i for i, cmd in enumerate(commands) if cmd.startswith('M03')))
@@ -240,16 +240,16 @@ class SenderStartWorkflowTest(unittest.TestCase):
 
     def test_failed_probe_never_streams(self):
         tool, _target, fake = self.make_tool(fail_probe_at=2)
-        tool.al_heights_valid = False
+        tool.levelling.al_heights_valid = False
         operations = spy_reserve(tool)
         tool.on_start()
         self.assertEqual(operations, ['probe'])
-        self.assertFalse(tool.al_heights_valid)
+        self.assertFalse(tool.levelling.al_heights_valid)
         self.assertFalse(any(cmd.startswith('M03') for cmd in fake.commands()))
 
     def test_queued_probe_results_are_published_before_continuing(self):
         tool, _target, _fake = self.make_tool()
-        tool.al_heights_valid = False
+        tool.levelling.al_heights_valid = False
         events = []
         tool.al_result_ready_sig.emit.side_effect = lambda result: events.append(('result', result))
         tool.probe_finished_sig.emit.side_effect = lambda op, ctx: events.append(('finished', op, ctx))
@@ -258,7 +258,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         self.assertEqual(operations, ['probe'])
         self.assertIsNone(tool.grbl._grbl_op)
         self.assertEqual([event[0] for event in events], ['result', 'finished'])
-        tool._on_al_result_ready(events[0][1])
+        tool.levelling._on_al_result_ready(events[0][1])
         tool._on_probe_finished(events[1][1], events[1][2])
         self.assertEqual(operations, ['probe', 'frame', 'stream'])
 
@@ -279,16 +279,16 @@ class SenderStartWorkflowTest(unittest.TestCase):
             with self.subTest(case=case):
                 tool, _target, fake = self.make_tool()
                 if case == 'check mode without a map':
-                    tool.al_heights_valid = False
+                    tool.levelling.al_heights_valid = False
                     tool.ui.check_mode_cb.get_value.return_value = True
                 else:
-                    tool._choose_height_map.side_effect = lambda: (tool._clear_probe_data(), 'existing')[1]
+                    tool._choose_height_map.side_effect = lambda: (tool.levelling._clear_probe_data(), 'existing')[1]
                 tool.on_start()
                 self.assertEqual(fake.commands(), [])
 
     def test_close_during_probe_prevents_stream(self):
         tool, _target, fake = self.make_tool()
-        tool.al_heights_valid = False
+        tool.levelling.al_heights_valid = False
         def close_after_probe():
             if fake.probe_count:
                 fake.read_hook = None
@@ -298,7 +298,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         operations = spy_reserve(tool)
         tool.on_start()
         self.assertEqual(operations, ['probe'])
-        self.assertFalse(tool.al_heights_valid)
+        self.assertFalse(tool.levelling.al_heights_valid)
 
 
 class SenderPreviewWorkerTest(unittest.TestCase):
@@ -336,7 +336,7 @@ class SenderPreviewWorkerTest(unittest.TestCase):
     def test_inch_job_splits_moves_and_arcs_at_the_mm_lengths(self):
         from appPlugins.Common.gcode_segment import _words
         tool, target = make_levelled_stream_tool(FakeGrbl())
-        target.units = tool._al_data_units = tool.app.app_units = 'IN'
+        target.units = tool.levelling._al_data_units = tool.app.app_units = 'IN'
         target.gcode_imported = True
         target.obj_options['gcode_units'] = 'IN'
         target.source_file = target.source_file.replace('G21', 'G20').replace(
@@ -506,7 +506,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             plain = make_levelled_stream_tool(FakeGrbl())[0]
             plain.on_start()
             tool, fake = self.make_tool(folder, True, levelled=True)
-            tool._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)      # the work offset of the fake controller
+            tool.levelling._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)    # the work offset of the fake controller
             tool._confirm_profile_stream = MagicMock(return_value=True)
             tool.on_start()
             self.assertTrue(tool.job_lines, tool.app.inform.emit.call_args_list)
@@ -523,7 +523,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             tool, _fake = self.make_tool(folder, True, levelled=True, source=self.LEVELLED_MARKED)
-            tool._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
+            tool.levelling._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
             tool._confirm_profile_stream = MagicMock(return_value=True)
             tool.on_start()
             self.assertTrue(tool.job_lines, tool.app.inform.emit.call_args_list)
@@ -761,10 +761,11 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 moves = [cmd for cmd in fake.commands() if cmd.startswith('G0 X')]
                 self.assertIn('G0 X%.4f Y5.0000' % (5.0 + shift), moves)
                 self.assertEqual('G0 X5.0000 Y5.0000' in moves, not correction)
-                by_xy = {(v['point'].x, v['point'].y): v['height'] for v in tool.al_voronoi_geo_storage.values()}
+                by_xy = {(v['point'].x, v['point'].y): v['height']
+                     for v in tool.levelling.al_voronoi_geo_storage.values()}
                 self.assertAlmostEqual(by_xy[(5.0, 5.0)], 0.3 + self.Z_OFFSET)       # under the grid point
                 self.assertAlmostEqual(by_xy[(10.0, 10.0)], 0.4 + self.Z_OFFSET)
-                self.assertTrue(tool.al_heights_valid)
+                self.assertTrue(tool.levelling.al_heights_valid)
                 self.assertEqual(tool._al_map_calibration, calibration_hash(active_profile_of(tool.app)))
                 self.assertEqual(tool._al_map_calibration is not None, correction)
 
@@ -799,7 +800,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             with self.subTest(correction=correction, map_calibration=map_calibration), \
                     tempfile.TemporaryDirectory() as folder:
                 tool, fake = self.make_tool(folder, correction, levelled=True)
-                tool._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
+                tool.levelling._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
                 tool._al_map_calibration = map_calibration
                 tool._confirm_profile_stream = MagicMock(return_value=True)
                 tool.on_start()
@@ -811,8 +812,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             tool, fake = self.make_tool(folder, False, levelled=True)
-            tool._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
-            for value in tool.al_voronoi_geo_storage.values():
+            tool.levelling._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
+            for value in tool.levelling.al_voronoi_geo_storage.values():
                 if (value['point'].x, value['point'].y) == (10.0, 10.0):
                     value['height'] = -200.0
             tool._confirm_profile_stream = MagicMock(return_value=True)
@@ -883,7 +884,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         from appCommon.machine_profile.output import calibration_hash
         with tempfile.TemporaryDirectory() as folder:
             tool, _fake = self.make_tool(folder, True, levelled=True, source=self.LEVELLED_MARKED)
-            tool._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
+            tool.levelling._al_map_frame = ('G54', (0.0, 0.0, -20.0), False)
             tool.save_frame_ready_sig = MagicMock()
             tool.save_frame_ready_sig.emit.side_effect = tool._on_save_frame_ready
             tool._confirm_profile_stream = MagicMock(return_value=True)
@@ -904,7 +905,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             self.assertFalse(os.path.exists(target))
 
             tool._al_map_calibration = calibration_hash(active_profile_of(tool.app))
-            tool._al_map_frame = ('G54', (1.0, 0.0, -20.0), False)
+            tool.levelling._al_map_frame = ('G54', (1.0, 0.0, -20.0), False)
             with patch('appPlugins.ToolGcodeSender.Sender.FCFileSaveDialog.get_saved_filename',
                        return_value=(target, '')):
                 tool.on_save_levelled_gcode()

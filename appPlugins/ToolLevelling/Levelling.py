@@ -52,6 +52,9 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
     apply_autolevel_sig = QtCore.pyqtSignal()
     show_probing_geo_sig = QtCore.pyqtSignal(bool, bool)
 
+    # None until __init__ makes the UI: the levelling core reads it
+    ui = None
+
     # temporary, until the mixin becomes an object of its own: the levelling part is this object
     @property
     def levelling(self):
@@ -147,15 +150,15 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         # connect them only 1 time
         if not getattr(self, '_al_core_signals_connected', False):
             self._al_core_signals_connected = True
-            self.al_result_ready_sig.connect(self._on_al_result_ready)
-            self.build_al_table_sig.connect(self.build_al_table)
+            self.al_result_ready_sig.connect(self.levelling._on_al_result_ready)
+            self.build_al_table_sig.connect(self.levelling.build_al_table)
             self.apply_autolevel_sig.connect(self.apply_autolevel)
-            self.show_probing_geo_sig.connect(self._on_show_probing_geo_sig)
+            self.show_probing_geo_sig.connect(self.levelling._on_show_probing_geo_sig)
             # Cleanup on Graceful exit (CTRL+ALT+X combo key)
             self.app.cleanup.connect(self.set_tool_ui)
         # When object selection on canvas change; the close of the plugin tab disconnects this signal
         self.connect_selection_signal()
-        self.ui.level.toggled.connect(self.on_level_changed)
+        self.ui.level.toggled.connect(self.levelling.on_level_changed)
 
         self.ui.persist_probe_preference = self.persist_probe_preference
         for signal, slot in (
@@ -167,15 +170,15 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
                 pass
         self.ui.plot_probing_pts_cb.stateChanged.connect(self.on_plot_points_changed)
         self.ui.avoid_exc_holes_cb.stateChanged.connect(self.on_avoid_exc_holes_changed)
-        self.ui.avoid_exc_holes_cb.toggled.connect(self.on_avoid_exc_holes)
+        self.ui.avoid_exc_holes_cb.toggled.connect(self.levelling.on_avoid_exc_holes)
 
-        self.ui.al_mode_radio.activated_custom.connect(self.on_mode_radio)
-        self.ui.al_method_radio.activated_custom.connect(self.on_method_radio)
+        self.ui.al_mode_radio.activated_custom.connect(self.levelling.on_mode_radio)
+        self.ui.al_method_radio.activated_custom.connect(self.levelling.on_method_radio)
         self.ui.al_controller_combo.currentIndexChanged.connect(self.on_controller_change)
-        self.ui.plot_probing_pts_cb.toggled.connect(self.show_probing_geo)
+        self.ui.plot_probing_pts_cb.toggled.connect(self.levelling.show_probing_geo)
         self.ui.view_h_gcode_button.clicked.connect(self.on_edit_probing_gcode)
         self.ui.h_gcode_button.clicked.connect(self.on_save_probing_gcode)
-        self.ui.import_heights_button.clicked.connect(self.on_import_height_map)
+        self.ui.import_heights_button.clicked.connect(self.levelling.on_import_height_map)
 
         # Reset Tool
         self.ui.reset_button.clicked.connect(self.set_tool_ui)
@@ -197,13 +200,13 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
     def set_tool_ui(self):
         # closing or resetting the tool while adding manual points must give
         # the canvas events back to the app
-        self._release_manual_mouse_events()
+        self.levelling._release_manual_mouse_events()
 
         self.units = self.app.app_units.upper()
         # new probe points carry a placeholder height of 0.0, so a full storage
         # alone does not make a valid map: keep the flag that a probe or an import set
-        self.al_heights_valid = bool(getattr(self, 'al_heights_valid', False)) and \
-            self._height_map_is_complete()
+        self.levelling.al_heights_valid = bool(self.levelling.al_heights_valid) and \
+            self.levelling._height_map_is_complete()
         self.clear_ui(self.layout)
         self.ui = sys.modules[__package__].LevelUI(layout=self.layout, app=self.app)
         self.add_object_creation_controls()
@@ -232,19 +235,19 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
         loaded_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
         # kept probe data belongs to its owner object; drop it if the tool opens on another object
-        if getattr(self, '_al_target_name', None) is not None and (
-                self.ui.object_combo.get_value() != self._al_target_name or
-                loaded_obj is not getattr(self, '_al_target_obj', None)):
-            self._clear_probe_data()
+        if self.levelling._al_target_name is not None and (
+                self.ui.object_combo.get_value() != self.levelling._al_target_name or
+                loaded_obj is not self.levelling._al_target_obj):
+            self.levelling._clear_probe_data()
         if loaded_obj and loaded_obj.kind == 'cncjob':
             name = loaded_obj.obj_options['name']
         else:
             name = ''
 
         # Shapes container for the Voronoi cells in Autolevelling
-        self._new_probing_shapes(name)
+        self.levelling._new_probing_shapes(name)
 
-        self.form_fields.update({
+        self.levelling.form_fields.update({
             "tools_al_probe_tip_dia":           self.ui.probe_tip_dia_entry,
             "tools_al_travel_z":                self.ui.ptravelz_entry,
             "tools_al_probe_depth":             self.ui.pdepth_entry,
@@ -301,7 +304,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
         # Show/Hide Advanced Options
         app_mode = app_option(self.app, 'global_app_level')
-        self.change_level(app_mode)
+        self.levelling.change_level(app_mode)
 
         try:
             self.ui.object_combo.currentIndexChanged.disconnect()
@@ -309,11 +312,11 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             pass
         self.ui.object_combo.currentIndexChanged.connect(self.on_object_changed)
 
-        self.build_tool_ui()
+        self.levelling.build_tool_ui()
 
         if self._is_supported_al_target(loaded_obj):
             self.ui.al_frame.setDisabled(False)
-            self._restore_al_radios(loaded_obj)
+            self.levelling._restore_al_radios(loaded_obj)
             self.on_controller_change()
         else:
             self.ui.al_frame.setDisabled(True)
@@ -321,12 +324,12 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         # a retained (probed/imported) height map was preserved above (its
         # validity was already computed at the top of this method); rebuild
         # the table so the kept points show up again
-        if self.al_heights_valid:
-            self.build_al_table()
+        if self.levelling.al_heights_valid:
+            self.levelling.build_al_table()
             # the slot plots only if 'Plot probing points' is checked
-            self._on_show_probing_geo_sig(True, True)
+            self.levelling._on_show_probing_geo_sig(True, True)
 
-        self.on_avoid_exc_holes(
+        self.levelling.on_avoid_exc_holes(
             app_option(self.app, 'tools_al_avoid_exc_holes')
         )
 
@@ -344,21 +347,21 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
         # probe points, heights and probing G-code belong to 1 object (name and
         # identity); forget them when the user selects a different object
-        if obj_name != getattr(self, '_al_target_name', None) or \
-                target_obj is not getattr(self, '_al_target_obj', None):
-            self._clear_probe_data()
+        if obj_name != self.levelling._al_target_name or \
+                target_obj is not self.levelling._al_target_obj:
+            self.levelling._clear_probe_data()
 
         if self._is_supported_al_target(target_obj):
             self.ui.al_frame.setDisabled(False)
 
             # Shapes container for the Voronoi cells in Autolevelling
-            self._new_probing_shapes(obj_name)
+            self.levelling._new_probing_shapes(obj_name)
 
-            self._restore_al_radios(target_obj)
+            self.levelling._restore_al_radios(target_obj)
 
             # the new container is empty: draw the kept points again
-            if self.al_voronoi_geo_storage:
-                self._on_show_probing_geo_sig(True, True)
+            if self.levelling.al_voronoi_geo_storage:
+                self.levelling._on_show_probing_geo_sig(True, True)
         else:
             self.ui.al_frame.setDisabled(True)
 
@@ -377,12 +380,12 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         if storage is None:
             storage = self.app.options
 
-        for k in self.form_fields:
+        for k in self.levelling.form_fields:
             for option in storage:
                 if option.startswith('tools_al_'):
                     if k == option:
                         try:
-                            self.form_fields[k].set_value(storage[option])
+                            self.levelling.form_fields[k].set_value(storage[option])
                         except Exception:
                             # it may fail for form fields found in the tools tables if there are no rows
                             pass
@@ -392,13 +395,14 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
         # the cached Probing GCode belongs to the previous controller: drop it and build it again for the new one
         # (GRBL gets it's Probing GCode differently, so for GRBL it stays empty)
-        self.probing_gcode_text = ''
+        self.levelling.probing_gcode_text = ''
         target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
         if target_obj is not None:
             # generate Probing GCode
             al_method = self.ui.al_method_radio.get_value()
-            storage = self.al_voronoi_geo_storage if al_method == 'v' else self.al_bilinear_geo_storage
-            self.probing_gcode_text = self.probing_gcode(storage=storage) or ''
+            storage = (self.levelling.al_voronoi_geo_storage if al_method == 'v'
+                       else self.levelling.al_bilinear_geo_storage)
+            self.levelling.probing_gcode_text = self.probing_gcode(storage=storage) or ''
 
     def on_controller_change_alter_ui(self):
         self.ui.h_gcode_button.show()
@@ -458,7 +462,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         return probe_header(profile, self.units) + text
 
     def on_save_probing_gcode(self):
-        lines = StringIO(self.probing_gcode_text)
+        lines = StringIO(self.levelling.probing_gcode_text)
         _filter_ = app_option(self.app, 'cncjob_save_filters')
         name = "probing_gcode"
         # Resolve the public dialog too: callers can replace the legacy export.
@@ -481,7 +485,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         else:
             profile_folder = self.app.options.get('global_machine_profiles_folder') or ''
             gate = gate_file_text(self.app.options.get('global_machine_profile'), profile_folder,
-                                  '' if profile_folder else self.app.data_path, self.probing_gcode_text, None,
+                                  '' if profile_folder else self.app.data_path, self.levelling.probing_gcode_text, None,
                                   self.app.app_units)
             report_gate(self.app, gate)
             if not gate.ok:
@@ -512,7 +516,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
     def on_edit_probing_gcode(self):
         self.app.proc_container.view.set_busy('%s...' % _("Loading"))
 
-        gco = self.probing_gcode_text
+        gco = self.levelling.probing_gcode_text
         if gco is None or gco == '':
             self.app.inform.emit('[WARNING_NOTCL] %s...' % _('There is nothing to view'))
             return
@@ -560,7 +564,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.app.inform.emit('[success] %s...' % _('Loaded Machine Code into Code Viewer'))
 
     def on_update_probing_gcode(self):
-        self.probing_gcode_text = self.gcode_viewer_tab.code_editor.toPlainText()
+        self.levelling.probing_gcode_text = self.gcode_viewer_tab.code_editor.toPlainText()
 
     def apply_autolevel(self, target_obj=None):
         """
@@ -573,7 +577,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         import), reads the widgets it needs here, then hands the actual
         levelling + object creation off to a worker thread.
         """
-        if self._al_apply_running:
+        if self.levelling._al_apply_running:
             self.app.inform.emit(
                 '[WARNING_NOTCL] %s' % _("Autolevelling apply is already running.")
             )
@@ -592,15 +596,15 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             )
             return
 
-        ctx = self._al_capture_context()
-        snapshot = self._al_capture_apply_input(target_obj, units=ctx.units)
+        ctx = self.levelling._al_capture_context()
+        snapshot = self.levelling._al_capture_apply_input(target_obj, units=ctx.units)
         if snapshot is None:
             return
 
         def context_current():
-            if (self._al_context_current(ctx) and ctx.target_obj is target_obj and
+            if (self.levelling._al_context_current(ctx) and ctx.target_obj is target_obj and
                     ctx.target_name == target_obj.obj_options['name'] and
-                    ctx.units == self._al_data_units and
+                    ctx.units == self.levelling._al_data_units and
                     ctx.units == str(target_obj.units).upper()):
                 return True
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
@@ -609,7 +613,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
 
         if not context_current():
             return
-        self._al_apply_running = True
+        self.levelling._al_apply_running = True
 
         def worker_task():
             try:
@@ -617,7 +621,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
                     if not context_current():
                         return
                     diagnostics = []
-                    tools_gcode = self.autolevell_gcode(
+                    tools_gcode = self.levelling.autolevell_gcode(
                         target_obj, al_method, snapshot=snapshot, diagnostics=diagnostics)
                     if tools_gcode is None:
                         return
@@ -706,7 +710,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
                             'kind': 'coverage', 'context': ctx, 'warnings': diagnostics})
                     self.app.inform.emit('[success] %s' % _("Finished autolevelling."))
             finally:
-                self._al_apply_running = False
+                self.levelling._al_apply_running = False
 
         self.app.worker_task.emit({'fcn': worker_task, 'params': []})
 
@@ -754,8 +758,8 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         new_obj.create_geometry()
 
     def ui_connect(self):
-        self.ui.al_add_button.clicked.connect(self.on_add_al_probepoints)
-        self.ui.show_al_table.stateChanged.connect(self.on_show_al_table)
+        self.ui.al_add_button.clicked.connect(self.levelling.on_add_al_probepoints)
+        self.ui.show_al_table.stateChanged.connect(self.levelling.on_show_al_table)
 
     def ui_disconnect(self):
         try:
@@ -769,7 +773,7 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             pass
 
     def reset_fields(self):
-        self.al_heights_valid = False
+        self.levelling.al_heights_valid = False
         self.ui.object_combo.setRootModelIndex(self.app.collection.index(0, 0, QtCore.QModelIndex()))
 
     # ------------------------------------------------------------------
