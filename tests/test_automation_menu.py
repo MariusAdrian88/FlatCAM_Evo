@@ -3180,11 +3180,33 @@ def _select_profile(app, profile):
     combo.setCurrentIndex(combo.findData(profile))
 
 
-def test_changes_need_the_project_that_the_ai_saw(tmp_path, real_app, monkeypatch, subtests):  # noqa: F811
+@pytest.fixture
+def binding_app(real_app, monkeypatch):
+    # Project binding needs a fresh Automation panel on each switch. The server lifetime test below
+    # exercises the complete plugin installation, including the other tools' menus and shortcuts.
+    from appPlugins.ToolAutomation.Tool import ToolAutomation
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+
+    app = real_app
+
+    def install_tools(init_tcl=False):
+        app.grbl_sender_tool = ToolGCodeSender(app)
+        app.grbl_sender_tool.install(pos=app.ui.menu_plugins_machining)
+        app.automation_tool = ToolAutomation(app)
+        app.automation_tool.install(pos=app.ui.menu_plugins, before=app.ui.menu_plugins_shell)
+        app.app_plugins = [app.grbl_sender_tool, app.automation_tool]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, 'install_tools', install_tools)
+        yield app
+    app.init_tools()  # restore the module-scoped real_app for the next test
+
+
+def test_changes_need_the_project_that_the_ai_saw(tmp_path, binding_app, monkeypatch, subtests):
     from appMCP import Machine
     from appPlugins.ToolAutomation.Tool import PERMISSION_WIDGETS, ToolAutomation
 
-    app = real_app
+    app = binding_app
     projects = app.projects
     sent = []
 
