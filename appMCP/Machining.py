@@ -3,7 +3,6 @@
 from dataclasses import asdict
 import json
 import math
-from threading import RLock
 
 from shapely import Point, Polygon
 
@@ -197,7 +196,7 @@ def _edit_zone(client, args):
 def _level(client, args):
     from appMCP.Cam import _output_name
     from appObjects.ProjectContext import is_valid_name
-    from appPlugins.Common.levelling_core import LevellingCoreMixin
+    from appPlugins.Common.levelling_core import LevellingEngine
     from appPlugins.ToolLevelling.Levelling import ToolLevelling
     from camlib import deepcopy_keep_geometry
 
@@ -214,9 +213,7 @@ def _level(client, args):
     if job.snippets_enabled and (job.prepend_snippet or job.append_snippet):
         raise ValueError('Cannot safely level independent program snippets.')
     # Keep temporary interpolation and lock state isolated from the interactive probe tools.
-    core = LevellingCoreMixin()
-    core.app = app
-    core._al_lock = RLock()
+    core = LevellingEngine(app)
     core.al_voronoi_geo_storage = {i: dict(point=Point(x, y), height=z)
                                    for i, (x, y, z) in enumerate(args['measurements'])}
     core.al_heights_valid = True

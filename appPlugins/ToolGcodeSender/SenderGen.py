@@ -634,7 +634,7 @@ def needs_segmentation(target_obj):
 
 def job_proxy(target_obj, lines):
     """
-    A stand-in for the CNCJob that LevellingCoreMixin.autolevell_gcode() can level:
+    A stand-in for the CNCJob that LevellingEngine.autolevell_gcode() can level:
     1 tool with the stream text.
     """
     return SimpleNamespace(

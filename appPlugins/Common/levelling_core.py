@@ -8,6 +8,9 @@
 The probe points, the height map and the levelling of G-code, shared by the
 Levelling Plugin (MACH3, MACH4, LinuxCNC) and the GRBL Sender Plugin.
 
+LevellingEngine levels G-code with a height map. It needs only the application,
+so a worker or an automation client can make a private one.
+
 The class that uses LevellingCoreMixin must have: self.app, self.ui (with the
 widgets made by build_probe_points_ui()), self.units, self.decimals,
 self.drawing_tolerance (from CNCjob), and the 4 hooks at the end of the class.
@@ -114,7 +117,405 @@ def _al_locked(method):
     return locked
 
 
-class LevellingCoreMixin:
+class LevellingEngine:
+    """
+    The levelling of G-code with a height map: computation only, no widgets and no plugin.
+
+    A private engine levels with its own map and its own working state, so that it can not disturb the plugin.
+    """
+
+    # the fixed value of _al_arc_segment(); a class default, because LevellingCoreMixin does not run __init__
+    _arc_segment = None
+
+    def __init__(self, app, arc_segment=None):
+        """
+        :param app:         the application (decimals, messages)
+        :param arc_segment: the longest line segment of a split arc, in the units of the job; None: from the CNCJob
+        """
+        self.app = app
+        self._arc_segment = arc_segment
+
+        # one call of autolevell_gcode() at a time per instance: it keeps its working state on self
+        self._al_lock = threading.RLock()
+
+        # the height map: {id: {'point': Shapely Point, 'height': float}}, its units, and if the heights are measured
+        self.al_voronoi_geo_storage = {}
+        self._al_data_units = None
+        self.al_heights_valid = False
+
+        # working state of autolevell_gcode(), see LevellingCoreMixin._al_init_state()
+        self._al_points = []
+        self._al_grid = None
+        self._al_offset_fn = None
+        self._al_decimals = 4
+
+    def _al_grid_tolerance(self):
+        """
+        Tolerance used to snap probe X/Y values into a bilinear grid
+        (build_bilinear_grid()), i.e. to decide which probe points share
+        an X column / Y row.
+
+        This is based on `self.app.decimals` (not `target_obj.coords_decimals`,
+        which is only used later to format the levelled Z output) because
+        the probe point coordinates stored in `self.al_voronoi_geo_storage`
+        were themselves generated/rounded with `self.app.dec_format(...,
+        self.app.decimals)` (see on_add_grid_points()); 10x the smallest
+        unit at that resolution absorbs the resulting float noise without
+        risking merging 2 genuinely different grid rows/columns.
+
+        :return: tolerance (float), in the units of `self.units`.
+        """
+        return 10 ** -self.app.decimals * 10
+
+    def autolevell_gcode_line(self, gcode_line, state):
+        return level_gcode_line(gcode_line, state, self._al_offset_fn, self._al_decimals)
+
+    def _al_capture_apply_input(self, target_obj, units=None, require_segmented=True):
+        """Validate the source/map and freeze points, units and grid tolerance."""
+        # an imported G-code file is levelled as it is: its moves were not made by the application
+        imported = getattr(target_obj, 'gcode_imported', False) is True
+        if target_obj is None or (require_segmented and not imported and target_obj.is_segmented_gcode is not True):
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s' % _("The CNCJob object must be made from segmented G-code.")
+            )
+            return None
+        # the words of a program with macros or subprograms run with other values or more than once: the levelled
+        # Z of a word would be right for one run only
+        blocked = target_obj.gcode_flow_blocked('level') \
+            if imported and callable(getattr(target_obj, 'gcode_flow_blocked', None)) else None
+        if blocked:
+            self.app.inform.emit(blocked)
+            return None
+
+        # level_gcode_line() only understands standard G-code motion; Roland,
+        # HPGL and laser preprocessors emit a completely different dialect
+        # (see camlib.CNCjob.codes_split()), and solder-paste jobs are XY-only
+        # dispense moves, not height-compensable milling. Refuse rather than
+        # silently mis-level.
+        pp_geometry_name = str(getattr(target_obj, 'pp_geometry_name', '') or '')
+        pp_excellon_name = str(getattr(target_obj, 'pp_excellon_name', '') or '')
+        pp_solderpaste_name = getattr(target_obj, 'pp_solderpaste_name', None)
+
+        unsupported_markers = ('roland', 'hpgl', 'laser')
+        bad_pp_name = None
+        if pp_solderpaste_name is not None:
+            bad_pp_name = pp_solderpaste_name
+        elif any(marker in pp_geometry_name.lower() for marker in unsupported_markers):
+            bad_pp_name = pp_geometry_name
+        elif any(marker in pp_excellon_name.lower() for marker in unsupported_markers):
+            bad_pp_name = pp_excellon_name
+
+        if bad_pp_name is not None:
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s: %s.' %
+                (_("Autolevelling is not supported for this preprocessor"), bad_pp_name)
+            )
+            return None
+
+        storage = self.al_voronoi_geo_storage
+        if not storage or not self.al_heights_valid:
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s' %
+                _("No height map. Probe the points or import a height map first.")
+            )
+            return None
+
+        units = self._al_data_units if units is None else units
+        if units not in ('MM', 'IN') or str(target_obj.units).upper() != units:
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s' % _("The units of the CNCJob object and of the height map do not match.")
+            )
+            return None
+
+        points = tuple((v['point'].x, v['point'].y, v['height']) for v in storage.values())
+        if any(value is None or not math.isfinite(value) for point in points for value in point):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map contains invalid values."))
+            return None
+        return points, units, self._al_grid_tolerance()
+
+    def _al_prepare_interp(self, target_obj, al_method, snapshot=None):
+        """Set up per-call interpolation from validated immutable input.
+
+        Direct callers capture the current map; scheduled apply passes the
+        GUI-thread snapshot without reading mutable map storage or tool units.
+        """
+        if snapshot is None:
+            snapshot = self._al_capture_apply_input(target_obj)
+        if snapshot is None:
+            return False
+        points, units, tol = snapshot
+        if str(target_obj.units).upper() != units:
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s' % _("The units of the CNCJob object and of the height map do not match.")
+            )
+            return False
+        self._al_points = points
+        self._al_decimals = target_obj.coords_decimals
+
+        if al_method in ('b', 'c'):
+            self._al_grid = build_bilinear_grid(points, tol)
+            if self._al_grid is None:
+                self.app.inform.emit(
+                    '[WARNING_NOTCL] %s' %
+                    _("Probe points do not form a regular grid. Using nearest-point levelling.")
+                )
+                self._al_offset_fn = self.autolevell_voronoi
+            elif al_method == 'c' and not bicubic_supported(self._al_grid):
+                self.app.inform.emit(
+                    '[WARNING_NOTCL] %s' %
+                    _("Bicubic needs a grid of at least 4 x 4 points with equal spacing. "
+                      "Using bilinear levelling.")
+                )
+                self._al_offset_fn = self.autolevell_bilinear
+            elif al_method == 'c':
+                self._al_offset_fn = self.autolevell_bicubic
+            else:
+                self._al_offset_fn = self.autolevell_bilinear
+        else:
+            self._al_offset_fn = self.autolevell_voronoi
+
+        return True
+
+    @_al_locked
+    def autolevell_gcode(self, target_obj, al_method, snapshot=None, diagnostics=None,
+                         home_wcs=None, strict=False, stats=None):
+        """
+        Apply the probed height map (self.al_voronoi_geo_storage) to each
+        of a CNCJob object's per-tool G-code texts
+        (`target_obj.tools[k]['gcode']`). A single modal G-code state is
+        shared across all tools, processed in `target_obj.tools`'s
+        (dict/insertion) order - the same order export_gcode() uses to
+        concatenate them into source_file - so a Z/G-mode set by 1
+        tool's trailing lines carries into the next tool's leading
+        lines exactly as it would in the assembled G-code.
+
+        Not reentrant: it stores per-call interpolation state on `self`
+        (`self._al_points`, `self._al_grid`, `self._al_offset_fn`,
+        `self._al_decimals`). The caller must not start a 2nd call before
+        the 1st one returns (e.g. from another thread).
+
+        :param target_obj:  the CNCJobObject whose tools' G-code is to be
+                             height-compensated. Not modified.
+        :param al_method:   'v' (Voronoi/nearest-point), 'b' (bilinear) or 'c' (bicubic).
+        :param snapshot:    optional validated (points, units, grid tolerance).
+        :param diagnostics: optional list receiving the coverage warning for later
+                             GUI-thread publication; otherwise emit it directly.
+        :param home_wcs:    the WCS of the height map as a G number (54.0 for G54), or
+                             None: the first WCS word of the program declares it.
+        :param strict:      if True, a program with any move that was not compensated
+                             (arcs, relative, unparsed, unknown, frame, cutter, cycles)
+                             gives 1 error and None.
+        :param stats:       optional dict that receives 'outside': the count of the samples outside the map.
+        :return:             {tooluid: levelled G-code text} for every tool
+                              in target_obj.tools, or None on error.
+        :rtype:              dict | None
+        """
+        if not self._al_prepare_interp(target_obj, al_method, snapshot=snapshot):
+            return None
+
+        # the bounds of the probe points: a Z zero after a contact probe inside them
+        # re-references the map to the probed point
+        map_points = getattr(self, '_al_points', None) or []
+        # the height map and the job are in the app units; the text of an imported file may be in the other ones:
+        # the probe X / Y / Z are converted to the units of the text before they are written into it
+        text_units, text_factor = self._al_text_scale(target_obj)
+        map_bounds = None
+        if map_points:
+            map_bounds = (min(p[0] for p in map_points) / text_factor, min(p[1] for p in map_points) / text_factor,
+                          max(p[0] for p in map_points) / text_factor, max(p[1] for p in map_points) / text_factor)
+        state = new_levelling_state(arc_segment=self._al_arc_segment(target_obj) / text_factor,
+                                    units=text_units if text_factor != 1.0 else getattr(target_obj, 'units', None),
+                                    map_bounds=map_bounds, home_wcs=home_wcs)
+        state['outside'] = 0
+        if text_factor != 1.0:
+            map_offset_fn = self._al_offset_fn
+            self._al_offset_fn = lambda x, y: map_offset_fn(x * text_factor, y * text_factor) / text_factor
+        if map_points:
+            tol = snapshot[2] if snapshot is not None else self._al_grid_tolerance()
+            if al_method in ('b', 'c') and self._al_grid is not None:
+                xs, ys, _grid = self._al_grid
+                footprint = box(xs[0], ys[0], xs[-1], ys[-1])
+            else:
+                # A degenerate hull is a measured line or point, not a filled rectangle.
+                footprint = MultiPoint([(p[0], p[1]) for p in map_points]).convex_hull
+            # A provable ceiling of the map, for the XY plane of a canned cycle:
+            # the segment between 2 holes must be cleared, not only its ends.
+            grid_data = getattr(self, '_al_grid', None) if al_method in ('b', 'c') else None
+            ceiling = conservative_ceiling(
+                points=map_points, grid_data=grid_data,
+                bicubic=(al_method == 'c' and grid_data is not None
+                         and bicubic_supported(grid_data)))
+            if ceiling is not None:
+                state['map_ceiling'] = ceiling / text_factor
+            offset_fn = self._al_offset_fn
+
+            def coverage_offset(x, y):
+                if footprint.distance(Point(x * text_factor, y * text_factor)) > tol:
+                    state['outside'] += 1
+                return offset_fn(x, y)
+
+            state['coverage_offset'] = coverage_offset
+        sources = {tooluid: target_obj.tools[tooluid].get('gcode') or '' for tooluid in target_obj.tools.keys()}
+        if getattr(target_obj, 'gcode_imported', False) is True:
+            # the moves of an imported file are not segmented: split the long G1 moves so that the height map
+            # levels the cut between their ends too
+            sources = self._al_split_imported(sources, state['arc_segment'], self._al_decimals)
+        result = {}
+        for tooluid, tool_gcode in sources.items():
+            source_lines = tool_gcode.splitlines()
+            trailing_newline = tool_gcode.endswith('\n')
+
+            new_lines = [self.autolevell_gcode_line(line, state) for line in source_lines]
+
+            text = '\n'.join(new_lines)
+            if trailing_newline:
+                text += '\n'
+            result[tooluid] = text
+
+        if strict:
+            counts = [(_("arcs"), state['arcs']), (_("relative moves"), state['relative']),
+                      (_("unparsed lines"), state['unparsed']), (_("unknown position or mode"), state['unknown']),
+                      (_("other frame or work origin"), state['frame']),
+                      (_("cutter compensation"), state['cutter']), (_("canned cycles"), state['cycles'])]
+            if any(count > 0 for _name, count in counts):
+                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                    _("The G-code has moves that can not be height-compensated"),
+                    ', '.join('%s %d' % (name, count) for name, count in counts if count > 0)))
+                return None
+
+        if state['arcs'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' % (_("Arc moves were not height-compensated"), state['arcs'])
+            )
+
+        if state['relative'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Relative (G91) moves were not height-compensated"), state['relative'])
+            )
+
+        if state['unparsed'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Lines with expressions or unknown words were not height-compensated"), state['unparsed'])
+            )
+
+        if state['unknown'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Moves at an unknown position or mode were not height-compensated"), state['unknown'])
+            )
+
+        if state['frame'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Moves in another coordinate system or units, or after a change of the work origin "
+                   "or of the Z zero, a subprogram call or a G word that can not be read, "
+                   "were not height-compensated"), state['frame'])
+            )
+
+        if state['cycles'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Canned cycle moves or parameters that are not supported (G73, G76, G84..G89, "
+                   "another plane, missing or invalid R, Z, Q, P or feed, a repetition) "
+                   "were not height-compensated"), state['cycles'])
+            )
+
+        if state['cutter'] > 0:
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s: %d' %
+                (_("Moves with cutter radius compensation (G41/G42) were not height-compensated"),
+                 state['cutter'])
+            )
+
+        if state['arcs_split'] > 0:
+            self.app.inform.emit("%s: %d" % (_("Arc moves split into line moves"), state['arcs_split']))
+
+        if stats is not None:
+            stats['outside'] = state['outside']
+        if state['outside'] > 0:
+            warning = '[WARNING_NOTCL] %s: %d. %s' % (
+                _("Compensation samples outside the measured height map"), state['outside'],
+                _("Extend and reprobe the height map over the cutting path. "
+                  "Existing height compensation was retained."))
+            if diagnostics is None:
+                self.app.inform.emit(warning)
+            else:
+                diagnostics.append(warning)
+
+        return result
+
+    def _al_split_imported(self, sources, max_len, decimals):
+        """
+        Split the long G1 moves of the tool blocks of an imported job. The blocks are slices of 1 program: they are
+        split together (the modal state goes on from a block to the next) and partitioned again by tool.
+
+        :param sources:  {tooluid: G-code text of the block}, in the order of the program
+        :param max_len:  the longest XY length of 1 piece, in the units of the text
+        :param decimals: decimals of the new X/Y/Z words
+        :return:         {tooluid: G-code text}; the sources unchanged if nothing is split
+        """
+        from appParsers.ParseGCode import split_tool_blocks
+        from appPlugins.Common.gcode_segment import split_long_moves
+
+        text = ''.join(sources.values())
+        new_lines, count = split_long_moves(text.splitlines(), max_len, decimals)
+        if count == 0:
+            return sources
+        new_line = '\r\n' if '\r\n' in text else '\n'
+        new_text = new_line.join(new_lines) + (new_line if text.endswith('\n') else '')
+        blocks = split_tool_blocks(new_text)
+        if len(blocks) != len(sources):
+            # a split line can not change the tool words; keep the program as it is if the blocks do not match
+            return sources
+        self.app.inform.emit("%s: %d" % (_("Long moves split into shorter line moves"), count))
+        return {tooluid: block['gcode'] for tooluid, block in zip(sources.keys(), blocks)}
+
+    @staticmethod
+    def _al_text_scale(target_obj):
+        """
+        The units of the G-code text of the job and the factor from them to the units of the job (and of the height
+        map). They differ only for a job imported from a G-code file in the other units than the application's.
+
+        :return: (units of the text, factor); the factor is 1.0 when the text is in the units of the job
+        """
+        units = str(getattr(target_obj, 'units', '') or '').upper()
+        if getattr(target_obj, 'gcode_imported', False) is True:
+            file_units = str((getattr(target_obj, 'obj_options', None) or {}).get('gcode_units') or '').upper()
+            if file_units in ('MM', 'IN') and units in ('MM', 'IN') and file_units != units:
+                return file_units, (25.4 if file_units == 'IN' else 1 / 25.4)
+        return units, 1.0
+
+    def _al_arc_segment(self, target_obj):
+        """
+        Longest line segment that a split arc may have: the fixed value of the
+        engine if it has one, else the smallest positive of the CNCJob's
+        seg_x / seg_y, else 1.0 for MM or 0.04 for IN.
+
+        :param target_obj: the CNCJobObject being levelled.
+        :return: segment length in the units of the object.
+        :rtype: float
+        """
+        if self._arc_segment is not None:
+            return self._arc_segment
+        segments = [value for value in (getattr(target_obj, 'seg_x', 0) or 0,
+                                        getattr(target_obj, 'seg_y', 0) or 0) if value > 0]
+        if segments:
+            return min(segments)
+        return 0.04 if str(getattr(target_obj, 'units', 'MM')).upper() == 'IN' else 1.0
+
+    def autolevell_bilinear(self, x, y):
+        return bilinear_offset(self._al_grid, x, y)
+
+    def autolevell_bicubic(self, x, y):
+        return bicubic_offset(self._al_grid, x, y)
+
+    def autolevell_voronoi(self, x, y):
+        return nearest_offset(self._al_points, x, y)
+
+
+class LevellingCoreMixin(LevellingEngine):
 
     # temporary, until the levelling part is an object of its own: the plugin that owns it is this object
     @property
@@ -1066,24 +1467,6 @@ class LevellingCoreMixin:
         if key == QtCore.Qt.Key.Key_J or key == 'J':
             self.app.on_jump_to()
 
-    def _al_grid_tolerance(self):
-        """
-        Tolerance used to snap probe X/Y values into a bilinear grid
-        (build_bilinear_grid()), i.e. to decide which probe points share
-        an X column / Y row.
-
-        This is based on `self.app.decimals` (not `target_obj.coords_decimals`,
-        which is only used later to format the levelled Z output) because
-        the probe point coordinates stored in `self.al_voronoi_geo_storage`
-        were themselves generated/rounded with `self.app.dec_format(...,
-        self.app.decimals)` (see on_add_grid_points()); 10x the smallest
-        unit at that resolution absorbs the resulting float noise without
-        risking merging 2 genuinely different grid rows/columns.
-
-        :return: tolerance (float), in the units of `self.units`.
-        """
-        return 10 ** -self.app.decimals * 10
-
     def _al_match_tolerance(self, points_xy, units=None):
         """
         Tolerance used to match a GRBL probe result back to the storage
@@ -1105,351 +1488,6 @@ class LevellingCoreMixin:
         """
         cap = 0.5 if (self.units if units is None else units) == 'MM' else 0.02
         return match_tolerance(points_xy, cap)
-
-    def autolevell_gcode_line(self, gcode_line, state):
-        return level_gcode_line(gcode_line, state, self._al_offset_fn, self._al_decimals)
-
-    def _al_capture_apply_input(self, target_obj, units=None, require_segmented=True):
-        """Validate the source/map and freeze points, units and grid tolerance."""
-        # an imported G-code file is levelled as it is: its moves were not made by the application
-        imported = getattr(target_obj, 'gcode_imported', False) is True
-        if target_obj is None or (require_segmented and not imported and target_obj.is_segmented_gcode is not True):
-            self.app.inform.emit(
-                '[ERROR_NOTCL] %s' % _("The CNCJob object must be made from segmented G-code.")
-            )
-            return None
-        # the words of a program with macros or subprograms run with other values or more than once: the levelled
-        # Z of a word would be right for one run only
-        blocked = target_obj.gcode_flow_blocked('level') \
-            if imported and callable(getattr(target_obj, 'gcode_flow_blocked', None)) else None
-        if blocked:
-            self.app.inform.emit(blocked)
-            return None
-
-        # level_gcode_line() only understands standard G-code motion; Roland,
-        # HPGL and laser preprocessors emit a completely different dialect
-        # (see camlib.CNCjob.codes_split()), and solder-paste jobs are XY-only
-        # dispense moves, not height-compensable milling. Refuse rather than
-        # silently mis-level.
-        pp_geometry_name = str(getattr(target_obj, 'pp_geometry_name', '') or '')
-        pp_excellon_name = str(getattr(target_obj, 'pp_excellon_name', '') or '')
-        pp_solderpaste_name = getattr(target_obj, 'pp_solderpaste_name', None)
-
-        unsupported_markers = ('roland', 'hpgl', 'laser')
-        bad_pp_name = None
-        if pp_solderpaste_name is not None:
-            bad_pp_name = pp_solderpaste_name
-        elif any(marker in pp_geometry_name.lower() for marker in unsupported_markers):
-            bad_pp_name = pp_geometry_name
-        elif any(marker in pp_excellon_name.lower() for marker in unsupported_markers):
-            bad_pp_name = pp_excellon_name
-
-        if bad_pp_name is not None:
-            self.app.inform.emit(
-                '[ERROR_NOTCL] %s: %s.' %
-                (_("Autolevelling is not supported for this preprocessor"), bad_pp_name)
-            )
-            return None
-
-        storage = self.al_voronoi_geo_storage
-        if not storage or not self.al_heights_valid:
-            self.app.inform.emit(
-                '[ERROR_NOTCL] %s' %
-                _("No height map. Probe the points or import a height map first.")
-            )
-            return None
-
-        units = self._al_data_units if units is None else units
-        if units not in ('MM', 'IN') or str(target_obj.units).upper() != units:
-            self.app.inform.emit(
-                '[ERROR_NOTCL] %s' % _("The units of the CNCJob object and of the height map do not match.")
-            )
-            return None
-
-        points = tuple((v['point'].x, v['point'].y, v['height']) for v in storage.values())
-        if any(value is None or not math.isfinite(value) for point in points for value in point):
-            self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map contains invalid values."))
-            return None
-        return points, units, self._al_grid_tolerance()
-
-    def _al_prepare_interp(self, target_obj, al_method, snapshot=None):
-        """Set up per-call interpolation from validated immutable input.
-
-        Direct callers capture the current map; scheduled apply passes the
-        GUI-thread snapshot without reading mutable map storage or tool units.
-        """
-        if snapshot is None:
-            snapshot = self._al_capture_apply_input(target_obj)
-        if snapshot is None:
-            return False
-        points, units, tol = snapshot
-        if str(target_obj.units).upper() != units:
-            self.app.inform.emit(
-                '[ERROR_NOTCL] %s' % _("The units of the CNCJob object and of the height map do not match.")
-            )
-            return False
-        self._al_points = points
-        self._al_decimals = target_obj.coords_decimals
-
-        if al_method in ('b', 'c'):
-            self._al_grid = build_bilinear_grid(points, tol)
-            if self._al_grid is None:
-                self.app.inform.emit(
-                    '[WARNING_NOTCL] %s' %
-                    _("Probe points do not form a regular grid. Using nearest-point levelling.")
-                )
-                self._al_offset_fn = self.autolevell_voronoi
-            elif al_method == 'c' and not bicubic_supported(self._al_grid):
-                self.app.inform.emit(
-                    '[WARNING_NOTCL] %s' %
-                    _("Bicubic needs a grid of at least 4 x 4 points with equal spacing. "
-                      "Using bilinear levelling.")
-                )
-                self._al_offset_fn = self.autolevell_bilinear
-            elif al_method == 'c':
-                self._al_offset_fn = self.autolevell_bicubic
-            else:
-                self._al_offset_fn = self.autolevell_bilinear
-        else:
-            self._al_offset_fn = self.autolevell_voronoi
-
-        return True
-
-    @_al_locked
-    def autolevell_gcode(self, target_obj, al_method, snapshot=None, diagnostics=None,
-                         home_wcs=None, strict=False, stats=None):
-        """
-        Apply the probed height map (self.al_voronoi_geo_storage) to each
-        of a CNCJob object's per-tool G-code texts
-        (`target_obj.tools[k]['gcode']`). A single modal G-code state is
-        shared across all tools, processed in `target_obj.tools`'s
-        (dict/insertion) order - the same order export_gcode() uses to
-        concatenate them into source_file - so a Z/G-mode set by 1
-        tool's trailing lines carries into the next tool's leading
-        lines exactly as it would in the assembled G-code.
-
-        Not reentrant: it stores per-call interpolation state on `self`
-        (`self._al_points`, `self._al_grid`, `self._al_offset_fn`,
-        `self._al_decimals`). The caller must not start a 2nd call before
-        the 1st one returns (e.g. from another thread).
-
-        :param target_obj:  the CNCJobObject whose tools' G-code is to be
-                             height-compensated. Not modified.
-        :param al_method:   'v' (Voronoi/nearest-point), 'b' (bilinear) or 'c' (bicubic).
-        :param snapshot:    optional validated (points, units, grid tolerance).
-        :param diagnostics: optional list receiving the coverage warning for later
-                             GUI-thread publication; otherwise emit it directly.
-        :param home_wcs:    the WCS of the height map as a G number (54.0 for G54), or
-                             None: the first WCS word of the program declares it.
-        :param strict:      if True, a program with any move that was not compensated
-                             (arcs, relative, unparsed, unknown, frame, cutter, cycles)
-                             gives 1 error and None.
-        :param stats:       optional dict that receives 'outside': the count of the samples outside the map.
-        :return:             {tooluid: levelled G-code text} for every tool
-                              in target_obj.tools, or None on error.
-        :rtype:              dict | None
-        """
-        if not self._al_prepare_interp(target_obj, al_method, snapshot=snapshot):
-            return None
-
-        # the bounds of the probe points: a Z zero after a contact probe inside them
-        # re-references the map to the probed point
-        map_points = getattr(self, '_al_points', None) or []
-        # the height map and the job are in the app units; the text of an imported file may be in the other ones:
-        # the probe X / Y / Z are converted to the units of the text before they are written into it
-        text_units, text_factor = self._al_text_scale(target_obj)
-        map_bounds = None
-        if map_points:
-            map_bounds = (min(p[0] for p in map_points) / text_factor, min(p[1] for p in map_points) / text_factor,
-                          max(p[0] for p in map_points) / text_factor, max(p[1] for p in map_points) / text_factor)
-        state = new_levelling_state(arc_segment=self._al_arc_segment(target_obj) / text_factor,
-                                    units=text_units if text_factor != 1.0 else getattr(target_obj, 'units', None),
-                                    map_bounds=map_bounds, home_wcs=home_wcs)
-        state['outside'] = 0
-        if text_factor != 1.0:
-            map_offset_fn = self._al_offset_fn
-            self._al_offset_fn = lambda x, y: map_offset_fn(x * text_factor, y * text_factor) / text_factor
-        if map_points:
-            tol = snapshot[2] if snapshot is not None else self._al_grid_tolerance()
-            if al_method in ('b', 'c') and self._al_grid is not None:
-                xs, ys, _grid = self._al_grid
-                footprint = box(xs[0], ys[0], xs[-1], ys[-1])
-            else:
-                # A degenerate hull is a measured line or point, not a filled rectangle.
-                footprint = MultiPoint([(p[0], p[1]) for p in map_points]).convex_hull
-            # A provable ceiling of the map, for the XY plane of a canned cycle:
-            # the segment between 2 holes must be cleared, not only its ends.
-            grid_data = getattr(self, '_al_grid', None) if al_method in ('b', 'c') else None
-            ceiling = conservative_ceiling(
-                points=map_points, grid_data=grid_data,
-                bicubic=(al_method == 'c' and grid_data is not None
-                         and bicubic_supported(grid_data)))
-            if ceiling is not None:
-                state['map_ceiling'] = ceiling / text_factor
-            offset_fn = self._al_offset_fn
-
-            def coverage_offset(x, y):
-                if footprint.distance(Point(x * text_factor, y * text_factor)) > tol:
-                    state['outside'] += 1
-                return offset_fn(x, y)
-
-            state['coverage_offset'] = coverage_offset
-        sources = {tooluid: target_obj.tools[tooluid].get('gcode') or '' for tooluid in target_obj.tools.keys()}
-        if getattr(target_obj, 'gcode_imported', False) is True:
-            # the moves of an imported file are not segmented: split the long G1 moves so that the height map
-            # levels the cut between their ends too
-            sources = self._al_split_imported(sources, state['arc_segment'], self._al_decimals)
-        result = {}
-        for tooluid, tool_gcode in sources.items():
-            source_lines = tool_gcode.splitlines()
-            trailing_newline = tool_gcode.endswith('\n')
-
-            new_lines = [self.autolevell_gcode_line(line, state) for line in source_lines]
-
-            text = '\n'.join(new_lines)
-            if trailing_newline:
-                text += '\n'
-            result[tooluid] = text
-
-        if strict:
-            counts = [(_("arcs"), state['arcs']), (_("relative moves"), state['relative']),
-                      (_("unparsed lines"), state['unparsed']), (_("unknown position or mode"), state['unknown']),
-                      (_("other frame or work origin"), state['frame']),
-                      (_("cutter compensation"), state['cutter']), (_("canned cycles"), state['cycles'])]
-            if any(count > 0 for _name, count in counts):
-                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                    _("The G-code has moves that can not be height-compensated"),
-                    ', '.join('%s %d' % (name, count) for name, count in counts if count > 0)))
-                return None
-
-        if state['arcs'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' % (_("Arc moves were not height-compensated"), state['arcs'])
-            )
-
-        if state['relative'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Relative (G91) moves were not height-compensated"), state['relative'])
-            )
-
-        if state['unparsed'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Lines with expressions or unknown words were not height-compensated"), state['unparsed'])
-            )
-
-        if state['unknown'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Moves at an unknown position or mode were not height-compensated"), state['unknown'])
-            )
-
-        if state['frame'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Moves in another coordinate system or units, or after a change of the work origin "
-                   "or of the Z zero, a subprogram call or a G word that can not be read, "
-                   "were not height-compensated"), state['frame'])
-            )
-
-        if state['cycles'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Canned cycle moves or parameters that are not supported (G73, G76, G84..G89, "
-                   "another plane, missing or invalid R, Z, Q, P or feed, a repetition) "
-                   "were not height-compensated"), state['cycles'])
-            )
-
-        if state['cutter'] > 0:
-            self.app.inform.emit(
-                '[WARNING_NOTCL] %s: %d' %
-                (_("Moves with cutter radius compensation (G41/G42) were not height-compensated"),
-                 state['cutter'])
-            )
-
-        if state['arcs_split'] > 0:
-            self.app.inform.emit("%s: %d" % (_("Arc moves split into line moves"), state['arcs_split']))
-
-        if stats is not None:
-            stats['outside'] = state['outside']
-        if state['outside'] > 0:
-            warning = '[WARNING_NOTCL] %s: %d. %s' % (
-                _("Compensation samples outside the measured height map"), state['outside'],
-                _("Extend and reprobe the height map over the cutting path. "
-                  "Existing height compensation was retained."))
-            if diagnostics is None:
-                self.app.inform.emit(warning)
-            else:
-                diagnostics.append(warning)
-
-        return result
-
-    def _al_split_imported(self, sources, max_len, decimals):
-        """
-        Split the long G1 moves of the tool blocks of an imported job. The blocks are slices of 1 program: they are
-        split together (the modal state goes on from a block to the next) and partitioned again by tool.
-
-        :param sources:  {tooluid: G-code text of the block}, in the order of the program
-        :param max_len:  the longest XY length of 1 piece, in the units of the text
-        :param decimals: decimals of the new X/Y/Z words
-        :return:         {tooluid: G-code text}; the sources unchanged if nothing is split
-        """
-        from appParsers.ParseGCode import split_tool_blocks
-        from appPlugins.Common.gcode_segment import split_long_moves
-
-        text = ''.join(sources.values())
-        new_lines, count = split_long_moves(text.splitlines(), max_len, decimals)
-        if count == 0:
-            return sources
-        new_line = '\r\n' if '\r\n' in text else '\n'
-        new_text = new_line.join(new_lines) + (new_line if text.endswith('\n') else '')
-        blocks = split_tool_blocks(new_text)
-        if len(blocks) != len(sources):
-            # a split line can not change the tool words; keep the program as it is if the blocks do not match
-            return sources
-        self.app.inform.emit("%s: %d" % (_("Long moves split into shorter line moves"), count))
-        return {tooluid: block['gcode'] for tooluid, block in zip(sources.keys(), blocks)}
-
-    @staticmethod
-    def _al_text_scale(target_obj):
-        """
-        The units of the G-code text of the job and the factor from them to the units of the job (and of the height
-        map). They differ only for a job imported from a G-code file in the other units than the application's.
-
-        :return: (units of the text, factor); the factor is 1.0 when the text is in the units of the job
-        """
-        units = str(getattr(target_obj, 'units', '') or '').upper()
-        if getattr(target_obj, 'gcode_imported', False) is True:
-            file_units = str((getattr(target_obj, 'obj_options', None) or {}).get('gcode_units') or '').upper()
-            if file_units in ('MM', 'IN') and units in ('MM', 'IN') and file_units != units:
-                return file_units, (25.4 if file_units == 'IN' else 1 / 25.4)
-        return units, 1.0
-
-    @staticmethod
-    def _al_arc_segment(target_obj):
-        """
-        Longest line segment that a split arc may have: the smallest positive
-        of the CNCJob's seg_x / seg_y, else 1.0 for MM or 0.04 for IN.
-
-        :param target_obj: the CNCJobObject being levelled.
-        :return: segment length in the units of the object.
-        :rtype: float
-        """
-        segments = [value for value in (getattr(target_obj, 'seg_x', 0) or 0,
-                                        getattr(target_obj, 'seg_y', 0) or 0) if value > 0]
-        if segments:
-            return min(segments)
-        return 0.04 if str(getattr(target_obj, 'units', 'MM')).upper() == 'IN' else 1.0
-
-    def autolevell_bilinear(self, x, y):
-        return bilinear_offset(self._al_grid, x, y)
-
-    def autolevell_bicubic(self, x, y):
-        return bicubic_offset(self._al_grid, x, y)
-
-    def autolevell_voronoi(self, x, y):
-        return nearest_offset(self._al_points, x, y)
 
     def _al_bump_generation(self):
         """Retire older results when points change or a replacement attempt starts."""

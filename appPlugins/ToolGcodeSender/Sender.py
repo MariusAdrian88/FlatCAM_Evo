@@ -34,7 +34,7 @@ from appEditors.text_editor.code_edit import CodeEdit
 from appGUI.machine_profile_ui import report_gate
 from camlib import CNCjob, flatten_shapely_geometry
 
-from appPlugins.Common.levelling_core import LevellingCoreMixin
+from appPlugins.Common.levelling_core import LevellingCoreMixin, LevellingEngine
 from appPlugins.ToolGcodeSender.SenderEstimate import line_parts, rapid_rate
 from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_status_state, parse_grbl_setting, parse_grbl_active_wcs, grbl_reply_error, probe_timeout_s,
@@ -10075,19 +10075,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 lines, _count = split_long_moves(
                     lines, self._seg_len(target),
                     decimals=target.coords_decimals)
-            # The leveller keeps interpolation caches on self. Keep simulated data private too.
-            cache_names = ('_al_points', '_al_grid', '_al_decimals', '_al_offset_fn')
-            # the lock keeps a Start worker out of the caches while they are swapped
-            with self._al_lock:
-                caches = {name: self.__dict__[name] for name in cache_names if name in self.__dict__}
-                try:
-                    result = self.autolevell_gcode(
-                        SenderGen.job_proxy(target, lines), self.ui.al_method_radio.get_value(),
-                        snapshot=(points, target.units.upper(), self._al_grid_tolerance()), strict=True)
-                finally:
-                    for name in cache_names:
-                        self.__dict__.pop(name, None)
-                    self.__dict__.update(caches)
+            # a private engine: the simulated heights stay out of the interpolation state of the real map
+            leveler = LevellingEngine(self.app, arc_segment=self._al_arc_segment(target))
+            result = leveler.autolevell_gcode(
+                SenderGen.job_proxy(target, lines), self.ui.al_method_radio.get_value(),
+                snapshot=(points, target.units.upper(), self._al_grid_tolerance()), strict=True)
             if result is None:
                 return
             lines = [line for line in result['job'].splitlines() if line.strip()]
@@ -10877,10 +10869,7 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             try:
                 if level:
                     # Interpolation state is per instance; preview and Start must not share it.
-                    leveler = LevellingCoreMixin()
-                    leveler._al_lock = threading.RLock()
-                    leveler.app = app
-                    leveler._al_arc_segment = lambda obj: arc_segment
+                    leveler = LevellingEngine(app, arc_segment=arc_segment)
                     prepared = SenderGen.prepare_levelled_job(
                         inputs, self._profile_compute, leveler.autolevell_gcode, self._tlo_line, limits)
                 else:
