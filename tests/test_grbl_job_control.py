@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tests.test_grbl_protocol import FakeClock
-from tests.test_levelling_tool import emitted, FakeGrbl
+from tests.test_levelling_tool import emitted, fake_job, FakeGrbl
 from tests.grbl_stream_helpers import (
     make_stream_tool, make_levelled_stream_tool, ended_how, has_success, CheckFake, gcode)
 from tests.test_grbl_sender_construct import make_app
@@ -2917,7 +2917,7 @@ class TestSimulationErrorReport(unittest.TestCase):
         controller.wait_idle.return_value = True
         controller.position = (0, 0, 0)
         tool.simulation_event_sig = MagicMock()
-        target = SimpleNamespace(units='mm', coords_decimals=4)
+        target = fake_job(units='mm')
         failed = {'status': 'error', 'done': 0, 'errors': [(1, 'error:20')], 'last_text': 'error:20'}
         with patch.object(sender_module, 'stream_lines', return_value=failed), \
                 patch.object(tool, '_console', MagicMock()):

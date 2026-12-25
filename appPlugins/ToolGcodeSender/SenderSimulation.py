@@ -431,6 +431,7 @@ class SimulationDialog(QtWidgets.QDialog):
         self.controller = None
         self.running = False
         self.closing = False
+        self.showed_status = False      # the status line showed the state of the simulation
         self.height_map = self.units = None     # the 3D view can read these before the first Start
         self.preview, self.progress = ([], ()), 0
         self.saved_progress = None      # the progress bar value before the first run: it comes back at the close

@@ -181,7 +181,7 @@ class LevellingEngine:
     def _al_capture_apply_input(self, target_obj, units=None, require_segmented=True):
         """Validate the source/map and freeze points, units and grid tolerance."""
         # an imported G-code file is levelled as it is: its moves were not made by the application
-        imported = getattr(target_obj, 'gcode_imported', False) is True
+        imported = target_obj is not None and target_obj.gcode_imported is True
         if target_obj is None or (require_segmented and not imported and target_obj.is_segmented_gcode is not True):
             self.app.inform.emit(
                 '[ERROR_NOTCL] %s' % _("The CNCJob object must be made from segmented G-code.")
@@ -189,8 +189,7 @@ class LevellingEngine:
             return None
         # the words of a program with macros or subprograms run with other values or more than once: the levelled
         # Z of a word would be right for one run only
-        blocked = target_obj.gcode_flow_blocked('level') \
-            if imported and callable(getattr(target_obj, 'gcode_flow_blocked', None)) else None
+        blocked = target_obj.gcode_flow_blocked('level') if imported else None
         if blocked:
             self.app.inform.emit(blocked)
             return None
@@ -200,9 +199,9 @@ class LevellingEngine:
         # (see camlib.CNCjob.codes_split()), and solder-paste jobs are XY-only
         # dispense moves, not height-compensable milling. Refuse rather than
         # silently mis-level.
-        pp_geometry_name = str(getattr(target_obj, 'pp_geometry_name', '') or '')
-        pp_excellon_name = str(getattr(target_obj, 'pp_excellon_name', '') or '')
-        pp_solderpaste_name = getattr(target_obj, 'pp_solderpaste_name', None)
+        pp_geometry_name = str(target_obj.pp_geometry_name or '')
+        pp_excellon_name = str(target_obj.pp_excellon_name or '')
+        pp_solderpaste_name = target_obj.pp_solderpaste_name
 
         unsupported_markers = ('roland', 'hpgl', 'laser')
         bad_pp_name = None
@@ -332,7 +331,7 @@ class LevellingEngine:
             map_bounds = (min(p[0] for p in map_points) / text_factor, min(p[1] for p in map_points) / text_factor,
                           max(p[0] for p in map_points) / text_factor, max(p[1] for p in map_points) / text_factor)
         state = new_levelling_state(arc_segment=self._al_arc_segment(target_obj) / text_factor,
-                                    units=text_units if text_factor != 1.0 else getattr(target_obj, 'units', None),
+                                    units=text_units if text_factor != 1.0 else target_obj.units,
                                     map_bounds=map_bounds, home_wcs=home_wcs)
         state['outside'] = 0
         if text_factor != 1.0:
@@ -364,7 +363,7 @@ class LevellingEngine:
 
             state['coverage_offset'] = coverage_offset
         sources = {tooluid: target_obj.tools[tooluid].get('gcode') or '' for tooluid in target_obj.tools.keys()}
-        if getattr(target_obj, 'gcode_imported', False) is True:
+        if target_obj.gcode_imported is True:
             # the moves of an imported file are not segmented: split the long G1 moves so that the height map
             # levels the cut between their ends too
             sources = self._al_split_imported(sources, state['arc_segment'], self._al_decimals)
@@ -488,8 +487,9 @@ class LevellingEngine:
 
         :return: (units of the text, factor); the factor is 1.0 when the text is in the units of the job
         """
-        units = str(getattr(target_obj, 'units', '') or '').upper()
-        if getattr(target_obj, 'gcode_imported', False) is True:
+        units = str(target_obj.units or '').upper()
+        if target_obj.gcode_imported is True:
+            # a worker calls this: an object that is deleted meanwhile has no obj_options (FlatCAMObj.delete())
             file_units = str((getattr(target_obj, 'obj_options', None) or {}).get('gcode_units') or '').upper()
             if file_units in ('MM', 'IN') and units in ('MM', 'IN') and file_units != units:
                 return file_units, (25.4 if file_units == 'IN' else 1 / 25.4)
@@ -507,11 +507,10 @@ class LevellingEngine:
         """
         if self._arc_segment is not None:
             return self._arc_segment
-        segments = [value for value in (getattr(target_obj, 'seg_x', 0) or 0,
-                                        getattr(target_obj, 'seg_y', 0) or 0) if value > 0]
+        segments = [value for value in (target_obj.seg_x or 0, target_obj.seg_y or 0) if value > 0]
         if segments:
             return min(segments)
-        return 0.04 if str(getattr(target_obj, 'units', 'MM')).upper() == 'IN' else 1.0
+        return 0.04 if str(target_obj.units).upper() == 'IN' else 1.0
 
     def autolevell_bilinear(self, x, y):
         return bilinear_offset(self._al_grid, x, y)
@@ -1596,7 +1595,7 @@ class LevellingCore(LevellingEngine):
         method = self.host.ui.al_method_radio.get_value()
         self._update_method_radio_ui(method)
         target_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
-        if self._is_supported_al_target(target_obj) and getattr(target_obj, 'kind', None) == 'cncjob':
+        if self._is_supported_al_target(target_obj) and target_obj.kind == 'cncjob':
             target_obj.obj_options['tools_al_mode'] = val
             if method in ('v', 'b', 'c'):
                 target_obj.obj_options['tools_al_method'] = method
@@ -1658,7 +1657,7 @@ class LevellingCore(LevellingEngine):
             self._update_mode_radio_ui('manual')
         self._update_method_radio_ui(val)
         target_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
-        if self._is_supported_al_target(target_obj) and getattr(target_obj, 'kind', None) == 'cncjob':
+        if self._is_supported_al_target(target_obj) and target_obj.kind == 'cncjob':
             target_obj.obj_options['tools_al_method'] = val
 
     def _update_method_radio_ui(self, val):

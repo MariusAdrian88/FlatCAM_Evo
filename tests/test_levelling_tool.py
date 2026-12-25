@@ -491,6 +491,16 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     return tool
 
 
+def fake_job(**values):
+    """A SimpleNamespace CNCJob with the attributes that CNCjob and CNCJobObject set on every job."""
+    job = dict(kind='cncjob', obj_options={'name': 'job'}, units='MM', coords_decimals=4, z_move=2.0, source_file='',
+               tools={}, exc_tools={}, is_segmented_gcode=False, gcode_imported=False, gcode_encoding='utf-8',
+               gcode_flow_blocked=lambda action: None, pp_geometry_name='default', pp_excellon_name='default',
+               pp_solderpaste_name=None, seg_x=0.0, seg_y=0.0)
+    job.update(values)
+    return SimpleNamespace(**job)
+
+
 def make_tool_target(tools_gcode_by_key, **overrides):
     """A minimal SimpleNamespace target for autolevell_gcode() (the
     per-tool API): tools_gcode_by_key maps tooluid -> raw gcode text."""
@@ -504,7 +514,7 @@ def make_tool_target(tools_gcode_by_key, **overrides):
         },
     )
     kwargs.update(overrides)
-    return SimpleNamespace(**kwargs)
+    return fake_job(**kwargs)
 
 
 def make_storage_grid(xs, ys):
@@ -883,7 +893,7 @@ class FakeNewCNCJob:
 
 
 def make_apply_target(tools_gcode_by_key):
-    return SimpleNamespace(
+    return fake_job(
         kind='cncjob',
         obj_options={'name': 'job1', 'type': 'Geometry'},
         units='MM',
@@ -1670,7 +1680,7 @@ class TestJourneyMultiTool(LevellingJourneyTestCase):
         # cutting move and would be left untouched.
         gcode_2 = "X{0:.4f} Y{1:.4f}\n".format(bx0, by0)
 
-        target = SimpleNamespace(
+        target = fake_job(
             is_segmented_gcode=True, coords_decimals=4, units='MM',
             tools={
                 9: {'gcode': gcode_1, 'data': {}},
@@ -1757,6 +1767,8 @@ def make_real_cncjob():
     obj.gc_start = ''
     obj.prepend_snippet = ''
     obj.append_snippet = ''
+    obj.source_file = ''
+    obj.gcode_encoding = 'utf-8'
     obj.is_segmented_gcode = True
     return obj
 
@@ -2642,7 +2654,7 @@ class TestResultPublication(unittest.TestCase):
             2: {'point': Point(10.0, 0.0), 'geo': None, 'height': 0.5},
         }
         tool = make_audit_tool(storage=storage, heights_valid=False, cls=ToolLevelling)
-        target = SimpleNamespace(obj_options={'name': 'job'}, kind='cncjob')
+        target = fake_job(obj_options={'name': 'job'})
         tool.levelling._al_target_name = 'job'
         tool.levelling._al_target_obj = target
         tool.app.collection.get_by_name.return_value = target
@@ -2679,7 +2691,7 @@ class TestGrblProbeRun(unittest.TestCase):
         tool = make_audit_tool(units=units, storage=storage, heights_valid=heights_valid)
         tool.grbl.grbl_ser_port = fake
         tool.grbl._grbl_connected = True
-        target = SimpleNamespace(obj_options={'name': 'job'}, kind='cncjob')
+        target = fake_job(obj_options={'name': 'job'})
         tool.levelling._al_target_name = 'job'
         tool.levelling._al_target_obj = target
         tool.app.collection.get_by_name.return_value = target
@@ -3015,7 +3027,7 @@ class TestTargetOwnership(unittest.TestCase):
     def target(name='job_a', **options):
         opts = {'type': 'Geometry', 'name': name}
         opts.update(options)
-        return SimpleNamespace(kind='cncjob', is_segmented_gcode=True, obj_options=opts)
+        return fake_job(is_segmented_gcode=True, obj_options=opts)
 
     def _tool(self, owner_name, owner_obj, new_name, new_obj):
         storage = {1: {'point': Point(0.0, 0.0), 'geo': None, 'height': 0.3}}
@@ -3581,8 +3593,8 @@ def test_probe_data_is_forgotten_when_the_project_removes_the_target(removal):
     col = ObjectCollection(tool.app)
     group = col.group_items['cncjob']
     gidx = col.index(col.root_item.child_items.index(group), 0, QtCore.QModelIndex())
-    job = SimpleNamespace(kind='cncjob', obj_options={'name': 'job', 'plot': True}, clear=lambda *a: None, delete=lambda: None)
-    other = SimpleNamespace(kind='cncjob', obj_options={'name': 'other', 'plot': True}, clear=lambda *a: None, delete=lambda: None)
+    job = fake_job(obj_options={'name': 'job', 'plot': True}, clear=lambda *a: None, delete=lambda: None)
+    other = fake_job(obj_options={'name': 'other', 'plot': True}, clear=lambda *a: None, delete=lambda: None)
     for obj in (job, other):
         col.beginInsertRows(gidx, group.child_count(), group.child_count())
         obj.item = TreeItem([obj.obj_options['name']], col.icons['cncjob'], obj=obj, parent_item=group)

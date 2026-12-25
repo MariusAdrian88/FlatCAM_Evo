@@ -28,7 +28,7 @@ from appPlugins.ToolGcodeSender.ToolChange import (
     STATE_NEEDS_REMOVAL, STATE_READY)
 from appPlugins.Common.grbl.grbl_protocol import parse_grbl_modal
 from appPlugins.ToolGcodeSender import SenderGen
-from tests.test_levelling_tool import FakeGrbl, make_audit_tool
+from tests.test_levelling_tool import FakeGrbl, fake_job, make_audit_tool
 from tests.grbl_stream_helpers import make_stream_tool
 
 
@@ -426,8 +426,8 @@ class TestToolChangeSender(unittest.TestCase):
 
         # the map was probed in the calibrated frame; its height is a work-coordinate contact
         attach_map(tool, map_frame(fake), 0.2)
-        target = SimpleNamespace(units='MM', coords_decimals=4, is_segmented_gcode=True,
-                                 tools={1: {'gcode': 'G21 G54\nG0 X0 Y0 Z5\nG1 X0 Y0 Z-0.1 F100\n'}})
+        target = fake_job(is_segmented_gcode=True,
+                          tools={1: {'gcode': 'G21 G54\nG0 X0 Y0 Z5\nG1 X0 Y0 Z-0.1 F100\n'}})
         for contact, expected_offset in ((-38.0, -48.0), (-37.0, -47.0), (-41.0, -51.0)):
             fake.heights = {(0.0, 0.0): contact}
             fake.start_z = 0.0

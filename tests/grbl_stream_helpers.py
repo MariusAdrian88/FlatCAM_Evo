@@ -3,13 +3,12 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from PyQt6 import QtCore, QtWidgets
 from shapely import Point
 
-from tests.test_levelling_tool import make_audit_tool, FakeGrbl, emitted
+from tests.test_levelling_tool import make_audit_tool, FakeGrbl, emitted, fake_job
 
 
 def gcode(count):
@@ -31,8 +30,7 @@ def make_stream_tool(fake, source=None, check_mode=False):
     tool.job_target_name = None
     tool.grbl._last_wco = None
     tool._stream_result = {}
-    target = SimpleNamespace(kind='cncjob', source_file=source if source is not None else gcode(10),
-                             obj_options={'name': 'job'}, units='MM', coords_decimals=4)
+    target = fake_job(source_file=source if source is not None else gcode(10))
     tool.app.collection.get_by_name.return_value = target
     tool.ui.check_mode_cb.get_value.return_value = check_mode
     tool._choose_start_line = MagicMock(return_value=1)
@@ -115,11 +113,7 @@ def make_storage():
 
 
 def make_job_target(text, segmented=True):
-    return SimpleNamespace(
-        kind='cncjob', source_file=text, units='MM', coords_decimals=4, obj_options={'name': 'job'},
-        tools={1: {'gcode': text, 'data': {}}}, is_segmented_gcode=segmented,
-        pp_geometry_name='default', pp_excellon_name='default', pp_solderpaste_name=None,
-        seg_x=0, seg_y=0)
+    return fake_job(source_file=text, tools={1: {'gcode': text, 'data': {}}}, is_segmented_gcode=segmented)
 
 
 def make_levelled_stream_tool(fake, text=JOB, frame=FRAME, imported=False, check_mode=False):

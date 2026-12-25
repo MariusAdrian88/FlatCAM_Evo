@@ -640,10 +640,10 @@ def job_proxy(target_obj, lines):
     return SimpleNamespace(
         tools={'job': {'gcode': '\n'.join(lines) + '\n'}},
         units=target_obj.units,
-        gcode_imported=getattr(target_obj, 'gcode_imported', False) is True,
+        gcode_imported=target_obj.gcode_imported is True,
         coords_decimals=target_obj.coords_decimals,
-        seg_x=getattr(target_obj, 'seg_x', 0) or 0,
-        seg_y=getattr(target_obj, 'seg_y', 0) or 0,
+        seg_x=target_obj.seg_x or 0,
+        seg_y=target_obj.seg_y or 0,
         obj_options=target_obj.obj_options,
     )
 
@@ -659,6 +659,7 @@ def correction_required(text, target, profile):
 
     if target is None:
         return True
+    # a worker calls this: an object that is deleted meanwhile has no obj_options (FlatCAMObj.delete())
     record = (getattr(target, 'obj_options', None) or {}).get('machine_profile') or {}
     if record.get('bed_legacy') and correction_matrix(profile) is not None:
         raise CorrectionRefused(1, 'XY', _('The job has legacy bed compensation. Regenerate it.'))
@@ -680,7 +681,7 @@ def correction_required(text, target, profile):
             raise CorrectionRefused(number, 'XY', _(
                 'The corrected export belongs to another machine profile or calibration. Regenerate it.'))
         return False
-    if getattr(target, 'gcode_imported', False) is True and correction_matrix(profile) is not None:
+    if target.gcode_imported is True and correction_matrix(profile) is not None:
         raise CorrectionRefused(1, 'XY', _(
             'The imported file has unknown correction provenance. Use an uncorrected generated job, '
             'or select a profile without XY correction.'))

@@ -19,7 +19,7 @@ from vispy import scene
 from vispy.gloo.context import FakeCanvas, set_current_canvas
 from appGUI.VisPyVisuals import ShapeCollection
 
-from tests.test_levelling_tool import FakeGrbl, make_audit_tool, sg_module
+from tests.test_levelling_tool import FakeGrbl, fake_job, make_audit_tool, sg_module
 from tests.grbl_stream_helpers import make_stream_tool, make_levelled_stream_tool, make_storage, CheckFake
 from appPlugins.Common.levelling_interp import build_bilinear_grid
 from appPlugins.ToolGcodeSender import SenderView3d as view3d_module
@@ -193,8 +193,7 @@ def status_tool(units='MM', inches=None):
     tool.job_lines = []
     tool.job_line_numbers = []
     tool.view3d = MagicMock()
-    target = SimpleNamespace(kind='cncjob', units=units, source_file='', obj_options={'name': 'job'},
-                             coords_decimals=4)
+    target = fake_job(units=units)
     tool.app.collection.get_by_name.return_value = target
     return tool
 
@@ -433,7 +432,7 @@ class StaleVisualsTest(unittest.TestCase):
             tool.job_lines = ['G0 X1']
             tool.job_line_numbers = [1]
             tool.job_map_generation = 3
-            other = SimpleNamespace(kind='geometry')
+            other = SimpleNamespace(kind='geometry', source_file='')
             tool.app.collection.get_by_name.return_value = other
             tool.levelling._al_target_name = 'job'
             tool.levelling._al_target_obj = other
@@ -447,7 +446,7 @@ class StaleVisualsTest(unittest.TestCase):
             tool = status_tool()
             tool.view3d = None
             tool.job_lines = ['G0 X1']
-            other = SimpleNamespace(kind='geometry')
+            other = SimpleNamespace(kind='geometry', source_file='')
             tool.app.collection.get_by_name.return_value = other
             tool.levelling._al_target_name = 'job'
             tool.levelling._al_target_obj = other

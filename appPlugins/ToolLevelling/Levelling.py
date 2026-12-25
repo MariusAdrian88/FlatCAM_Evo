@@ -378,11 +378,9 @@ class ToolLevelling(CNCjob, AppTool):
     def _is_supported_al_target(target_obj):
         if target_obj is None:
             return False
-        obj_options = getattr(target_obj, 'obj_options', None) or {}
         return (
-                (bool(getattr(target_obj, 'is_segmented_gcode', False)) or
-                 getattr(target_obj, 'gcode_imported', False) is True) and
-                obj_options.get('type') in ('Geometry', 'Excellon')
+                (bool(target_obj.is_segmented_gcode) or target_obj.gcode_imported is True) and
+                target_obj.obj_options.get('type') in ('Geometry', 'Excellon')
         )
 
     def to_form(self, storage=None):
@@ -660,16 +658,16 @@ class ToolLevelling(CNCjob, AppTool):
                         new_obj.prepend_snippet = target_obj.prepend_snippet
                         new_obj.append_snippet = target_obj.append_snippet
                         new_obj.is_segmented_gcode = target_obj.is_segmented_gcode
-                        new_obj.pp_geometry_name = getattr(target_obj, 'pp_geometry_name', 'default')
-                        new_obj.pp_excellon_name = getattr(target_obj, 'pp_excellon_name', 'default')
-                        new_obj.pp_solderpaste_name = getattr(target_obj, 'pp_solderpaste_name', None)
+                        new_obj.pp_geometry_name = target_obj.pp_geometry_name
+                        new_obj.pp_excellon_name = target_obj.pp_excellon_name
+                        new_obj.pp_solderpaste_name = target_obj.pp_solderpaste_name
                         # the text of the new job is made from the text of the source: the same preprocessor wrote
                         # it and it has the same decimals, so a units change of the new job uses the right rule
                         new_obj.text_pp_name = target_obj.text_pp_name
                         new_obj.coords_decimals = target_obj.coords_decimals
                         new_obj.fr_decimals = target_obj.fr_decimals
                         new_obj.units_decimals = deepcopy(target_obj.units_decimals)
-                        new_obj.exc_tools = deepcopy_keep_geometry(getattr(target_obj, 'exc_tools', {}))
+                        new_obj.exc_tools = deepcopy_keep_geometry(target_obj.exc_tools)
                         # deepcopy(target_obj.tools) also carries over each tool's
                         # 'solid_geometry' unchanged, on purpose: levelling only ever
                         # rewrites the Z word of cutting moves, never X/Y, so the XY
@@ -683,7 +681,7 @@ class ToolLevelling(CNCjob, AppTool):
                         # result would silently drop every other tool's geometry
                         total_gcode = ''
                         total_gcode_parsed = []
-                        if getattr(target_obj, 'gcode_imported', False) is True:
+                        if target_obj.gcode_imported is True:
                             self._al_imported_result(new_obj, target_obj, tools_gcode)
                             return
                         for tooluid, levelled_text in tools_gcode.items():
@@ -733,7 +731,7 @@ class ToolLevelling(CNCjob, AppTool):
         from appParsers.ParseGCode import parse_gcode
 
         new_obj.gcode_imported = True
-        new_obj.gcode_encoding = getattr(target_obj, 'gcode_encoding', 'utf-8')
+        new_obj.gcode_encoding = target_obj.gcode_encoding
         texts ={key: text for key, text in tools_gcode.items() if key in new_obj.tools}
         total_gcode = ''.join(texts.values())
         for key, text in texts.items():

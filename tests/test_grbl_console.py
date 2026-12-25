@@ -19,7 +19,7 @@ from appPlugins.ToolGcodeSender.Sender import GrblConsole, WIDGET_ACTIONS
 import appPlugins.Common.grbl.grbl_client  # noqa: F401
 from tests.grbl_stream_helpers import CheckFake, make_stream_tool, make_levelled_stream_tool, \
     drop_console_event_filters
-from tests.test_levelling_tool import FakeGrbl
+from tests.test_levelling_tool import FakeGrbl, fake_job
 from tests.test_grbl_sender_construct import make_app
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
@@ -607,7 +607,7 @@ class TestGrblConsole(unittest.TestCase):
         for source, expected in (('(header)\nG21\nG1 X3\n', ['G21', 'G1 X3']),
                                  ('G90\nG1 X8\n', ['G90', 'G1 X8']), ('', []), (None, [])):
             with self.subTest(source=source):
-                target = SimpleNamespace(kind='cncjob', source_file=source, obj_options={'name': 'job'})
+                target = fake_job(source_file=source)
                 tool.app.collection.get_by_name.return_value = target if source is not None else None
                 console.tabs.setCurrentIndex(1)
                 tool.on_object_changed()
@@ -1228,8 +1228,7 @@ class TestDockedJogPage(unittest.TestCase):
     def test_simulation_starts_at_the_chosen_line_and_refuses_an_open_edit(self):
         tool = self.tool
         source = 'G21 G90 G94 G17\nG0 X0 Y0 Z2\nM3 S1000\nG0 X1 Y1\nG1 Z-0.1 F100\nG1 X5 F100\nG1 X6\nG0 Z2\n'
-        target = SimpleNamespace(kind='cncjob', units='MM', coords_decimals=4, z_move=2.0, source_file=source,
-                                 obj_options={'name': 'job'}, is_segmented_gcode=True)
+        target = fake_job(source_file=source, is_segmented_gcode=True)
         tool._target = lambda: target
         tool.app.options['tools_grbl_spindle_dwell'] = 0.0
         tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('virtual_grbl'))
@@ -1744,7 +1743,7 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(self.tool.ui.step_button.isHidden())
 
     def test_cncjob_handoff_reopens_closed_dock_on_program(self):
-        job = SimpleNamespace(kind='cncjob', obj_options={'name': 'job'})
+        job = fake_job()
         self.tool.ui.console_cb.setChecked(False)
         self.assertFalse(self.dock.isVisible())
         with patch('appPlugins.Common.levelling_core.ShapeCollection'), \

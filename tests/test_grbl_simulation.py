@@ -3,6 +3,7 @@ import unittest
 
 from appPlugins.ToolGcodeSender.SenderSimulation import speed_multiplier
 from appPlugins.ToolGcodeSender.SenderVirtual import VirtualGrblPort
+from tests.test_levelling_tool import fake_job
 
 
 class TestVirtualGrbl(unittest.TestCase):
@@ -831,7 +832,6 @@ class TestSimulationControls(unittest.TestCase):
             self.assertIsNone(tool.grbl.grbl_ser_port)
 
     def test_selected_model_simulation_validates_and_closes_private_port(self):
-        from types import SimpleNamespace
         from unittest.mock import MagicMock, patch
         for backend, program, succeeds in (
                 ('virtual_grbl', 'G21 G90\nG1 X0.01 F600\n', True),
@@ -845,8 +845,8 @@ class TestSimulationControls(unittest.TestCase):
                 tool = self.make_tool()
                 self.addCleanup(tool.deleteLater)
                 tool._console = MagicMock()
-                tool._target = lambda: SimpleNamespace(
-                    kind='cncjob', units='MM', coords_decimals=6, obj_options={'name': 'memory'},
+                tool._target = lambda: fake_job(
+                    coords_decimals=6, obj_options={'name': 'memory'},
                     is_segmented_gcode=True, source_file=program)
                 tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData(backend))
                 tool.on_simulation()
@@ -909,7 +909,6 @@ class TestSimulationControls(unittest.TestCase):
         self.assertEqual(given, [self.APPLIED])
 
     def test_new_planner_preferences_of_a_busy_ecut_act_before_the_next_job(self):
-        from types import SimpleNamespace
         from unittest.mock import MagicMock, patch
         with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
             tool = self.connect_virtual_ecut()
@@ -929,9 +928,8 @@ class TestSimulationControls(unittest.TestCase):
             self.assertEqual(port.get_planner_tuning(), before)
             check_mode(False)
             tool._console = MagicMock()
-            tool._target = lambda: SimpleNamespace(
-                kind='cncjob', units='MM', coords_decimals=6, z_move=1.0, obj_options={'name': 'job'},
-                is_segmented_gcode=True, source_file='G21 G90\nG1 X0.01 F600\n')
+            tool._target = lambda: fake_job(
+                coords_decimals=6, z_move=1.0, is_segmented_gcode=True, source_file='G21 G90\nG1 X0.01 F600\n')
             tool._start_stream_thread = lambda task: None
             tool.on_start()
             self.assertEqual(port.get_planner_tuning(), self.APPLIED)
@@ -976,7 +974,6 @@ class TestSimulationControls(unittest.TestCase):
     def test_model_pause_tool_confirmation_stop_and_check_are_memory_only(self):
         import threading
         import time
-        from types import SimpleNamespace
         from unittest.mock import MagicMock, patch
         from PyQt6 import QtWidgets
 
@@ -996,9 +993,9 @@ class TestSimulationControls(unittest.TestCase):
                 tool = self.make_tool()
                 self.addCleanup(tool.deleteLater)
                 tool._console = MagicMock()
-                target = SimpleNamespace(kind='cncjob', units='MM', coords_decimals=6, z_move=1.0,
-                                         obj_options={'name': 'pause'}, is_segmented_gcode=True,
-                                         source_file='G21 G90\nG0 Z1\n' + pause_line + '\nG1 X0.01 F600\n')
+                target = fake_job(coords_decimals=6, z_move=1.0, obj_options={'name': 'pause'},
+                                  is_segmented_gcode=True,
+                                  source_file='G21 G90\nG0 Z1\n' + pause_line + '\nG1 X0.01 F600\n')
                 tool._target = lambda: target
                 # the capabilities of an earlier live grblHAL: the Simulation follows the simulated family
                 tool.grbl._grbl_caps = {'manual_tool_change': True}
@@ -1050,16 +1047,15 @@ class TestSimulationControls(unittest.TestCase):
                     QtWidgets.QApplication.processEvents()
 
     def test_simulated_probing_compensates_without_changing_real_map(self):
-        from types import SimpleNamespace
         from unittest.mock import MagicMock, patch
         from shapely import Point
         for units, scale in (('MM', 1), ('IN', 25.4)):
             with self.subTest(units=units):
                 tool = self.make_tool()
-                target = SimpleNamespace(kind='cncjob', units=units, coords_decimals=6,
-                                         obj_options={'name': 'simulation'}, is_segmented_gcode=True,
-                                         source_file=('G20' if units == 'IN' else 'G21') +
-                                         '\nG90\nG0 X0 Y0 Z0.1\nG1 Z-0.01 F600\nG1 X0.01\n')
+                target = fake_job(units=units, coords_decimals=6,
+                                  obj_options={'name': 'simulation'}, is_segmented_gcode=True,
+                                  source_file=('G20' if units == 'IN' else 'G21') +
+                                  '\nG90\nG0 X0 Y0 Z0.1\nG1 Z-0.01 F600\nG1 X0.01\n')
                 tool._target = lambda: target
                 tool.ui.al_method_radio.set_value('b')
                 tool.ui.autolevel_cb.setChecked(True)
@@ -1117,10 +1113,9 @@ class TestSimulationControls(unittest.TestCase):
                 dialog.close()
 
     def test_simulated_autolevelling_requires_probe_points(self):
-        from types import SimpleNamespace
         tool = self.make_tool()
         tool.ui.autolevel_cb.setChecked(True)
-        tool._target = lambda: SimpleNamespace(units='MM')
+        tool._target = lambda: fake_job()
         tool.build_job = lambda **kwargs: True
         tool.job_lines = ['G21 G90', 'G0 X0 Y0 Z1']
         tool.on_simulation()
@@ -1151,7 +1146,7 @@ class TestSimulationControls(unittest.TestCase):
         self.assertIsNotNone(tool.view3d.set_height_map.call_args.args[0])
         grid = build_bilinear_grid([(0, 0, 0.1), (1, 0, 0.2), (0, 1, 0), (1, 1, 0.25)])
         dialog = SimpleNamespace(height_map=None, running=True)
-        tool._target = lambda: SimpleNamespace(units='MM', coords_decimals=6)
+        tool._target = lambda: fake_job(coords_decimals=6)
         tool._simulation = dialog
         tool._console = MagicMock()
         checkbox.setChecked(False)
@@ -1169,15 +1164,13 @@ class TestSimulationControls(unittest.TestCase):
         tool._simulation = None
 
     def test_autolevel_simulation_keeps_cutting_path_and_draws_probe_contacts_in_3d(self):
-        from types import SimpleNamespace
         from unittest.mock import MagicMock, patch
         from shapely import Point
         from tests.test_grbl_view3d import fake_canvas
         from appPlugins.ToolGcodeSender.SenderView3d import SenderView3d
         tool = self.make_tool()
-        target = SimpleNamespace(kind='cncjob', units='MM', coords_decimals=6,
-                                 obj_options={'name': 'simulation'}, is_segmented_gcode=True,
-                                 source_file='G21\nG90\nG0 X0 Y0 Z1\nG1 Z-0.01 F600\nG1 X1\n')
+        target = fake_job(coords_decimals=6, obj_options={'name': 'simulation'}, is_segmented_gcode=True,
+                          source_file='G21\nG90\nG0 X0 Y0 Z1\nG1 Z-0.01 F600\nG1 X1\n')
         tool._target = lambda: target
         tool.ui.al_method_radio.set_value('b')
         tool.ui.autolevel_cb.setChecked(True)
@@ -1250,7 +1243,7 @@ class TestSimulationControls(unittest.TestCase):
         dialog.slider.setValue(100)
         tool.job_lines = ['G1 X0 F600'] * 1000
         tool.build_stream_job = lambda **kwargs: True
-        tool._target = lambda: type('Target', (), {'units': 'MM'})()
+        tool._target = lambda: fake_job()
         tool._console = MagicMock()
         events = []
         tool.simulation_event_sig.disconnect(tool._on_simulation_event)
@@ -1279,7 +1272,7 @@ class TestSimulationControls(unittest.TestCase):
         self.assertEqual(dialog.slider.value(), 25)
         tool.job_lines = ['G21 G90', 'G1 X0.01 F600']
         tool.build_stream_job = lambda **kwargs: True
-        tool._target = lambda: type('Target', (), {'units': 'MM'})()
+        tool._target = lambda: fake_job()
         tool._console = MagicMock()
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
         self.assertIsNone(tool.grbl._grbl_reserve('stream', motion=True))
@@ -1307,7 +1300,7 @@ class TestSimulationControls(unittest.TestCase):
         self.addCleanup(dialog.close)
         tool.job_lines = ['G21 G90', 'G1 X60 F60']
         tool.build_stream_job = lambda **kwargs: True
-        tool._target = lambda: type('Target', (), {'units': 'MM'})()
+        tool._target = lambda: fake_job()
         tool._start_simulation()
         task = tool.app.worker_task.emit.call_args.args[0]
         tool.on_emergency_stop()
@@ -1328,7 +1321,7 @@ class TestSimulationControls(unittest.TestCase):
         dialog = tool._simulation
         tool.job_lines = ['G21 G90', 'G1 X60 F60']
         tool.build_stream_job = lambda **kwargs: True
-        tool._target = lambda: type('Target', (), {'units': 'MM'})()
+        tool._target = lambda: fake_job()
         tool.ui.progress_bar.setValue(40)       # the progress of the last real job
         tool._start_simulation()
         self.assertTrue(dialog.running)

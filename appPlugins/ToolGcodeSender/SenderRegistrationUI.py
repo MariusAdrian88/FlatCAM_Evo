@@ -992,13 +992,13 @@ class SenderRegistrationUI(QtWidgets.QWidget):
     def _object_geometries(obj):
         """Every shapely geometry of an object, including its tool paths."""
         if str(obj.kind).lower() == 'geometry':
-            tools = getattr(obj, 'tools', None)
+            tools = obj.tools
             if isinstance(tools, dict):
                 out = []
                 for tool in tools.values():
                     out.extend(SenderRegistrationUI._flatten(tool.get('solid_geometry')))
                 return out
-        return SenderRegistrationUI._flatten(getattr(obj, 'solid_geometry', None))
+        return SenderRegistrationUI._flatten(obj.solid_geometry)
 
     @staticmethod
     def _flatten(geometry):

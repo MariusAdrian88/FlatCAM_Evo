@@ -87,6 +87,7 @@ class _PanelToggle(QtWidgets.QToolButton):
 
 class GcodeSenderUI:
     pluginName = _("GCode sender")
+    controller_combo = None     # the camera widget is made first and asks _hardware_allowed()
 
     def update_connection_controls(self, locked=False):
         controller = self.controller_combo.currentData()
@@ -145,7 +146,7 @@ class GcodeSenderUI:
 
     def _hardware_allowed(self):
         from .Sender import sender_enabled
-        combo = getattr(self, 'controller_combo', None)
+        combo = self.controller_combo
         if combo is not None:
             controller = combo.currentData()
         else:   # the value of the session, as ToolGCodeSender.session_option()

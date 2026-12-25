@@ -27,7 +27,6 @@ from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_active_wcs,
     parse_grbl_work_offset,
 )
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 from appPlugins.Common.levelling_interp import level_gcode_line, new_levelling_state
 
@@ -371,13 +370,13 @@ class TestNoDefaultStart(unittest.TestCase):
 
 class TestToolPassesTheUnits(unittest.TestCase):
     def tool_and_target(self, gcode, units='MM', **target_attrs):
-        from tests.test_levelling_tool import make_audit_tool
+        from tests.test_levelling_tool import fake_job, make_audit_tool
         tool = make_audit_tool(units=units or 'MM')
         tool.levelling._al_prepare_interp = MagicMock(return_value=True)
         tool.levelling._al_offset_fn = up
         tool.levelling._al_decimals = 4
         tool.levelling._al_points = [(0.0, 0.0, 0.5)]
-        target = SimpleNamespace(tools={1: {'gcode': gcode}}, **target_attrs)
+        target = fake_job(tools={1: {'gcode': gcode}}, **target_attrs)
         if units is not None:
             target.units = units
         return tool, target

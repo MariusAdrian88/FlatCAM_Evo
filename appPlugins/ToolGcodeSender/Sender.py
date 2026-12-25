@@ -444,8 +444,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             connections = [(self.app.cleanup, self._on_app_cleanup)]
             collection = self._bound_collection
             if collection is not None:
-                connections += [(getattr(collection, name), self._select_available_excellon)
-                                for name in ('rowsInserted', 'rowsRemoved', 'modelReset')]
+                connections += [(signal, self._select_available_excellon) for signal in (
+                    collection.rowsInserted, collection.rowsRemoved, collection.modelReset)]
             for signal, slot in connections:
                 try:
                     signal.disconnect(slot)
@@ -789,9 +789,11 @@ class ToolGCodeSender(CNCjob, AppTool):
             return
         super().set_project_collection(old_collection, collection)
         self._bound_collection = collection
-        for name in ('rowsInserted', 'rowsRemoved', 'modelReset'):
-            getattr(old_collection, name).disconnect(self._select_available_excellon)
-            getattr(collection, name).connect(self._select_available_excellon)
+        for old_signal, signal in ((old_collection.rowsInserted, collection.rowsInserted),
+                                   (old_collection.rowsRemoved, collection.rowsRemoved),
+                                   (old_collection.modelReset, collection.modelReset)):
+            old_signal.disconnect(self._select_available_excellon)
+            signal.connect(self._select_available_excellon)
         self._select_available_excellon()
 
     def connect_signals_at_init(self):
@@ -1158,7 +1160,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not isinstance(header, QtWidgets.QWidget) or not isinstance(button, QtWidgets.QWidget):
             return
         tabs = self.app.ui.plot_tab_area
-        signal = getattr(tabs, 'tab_closed_signal', None)
+        signal = tabs.tab_closed_signal
         if isinstance(signal, QtCore.pyqtBoundSignal) and not self._overlay_tab_hooked:
             signal.connect(self._on_overlay_tab_closed)
             tabs.currentChanged.connect(self._on_overlay_tab_changed)
@@ -1208,9 +1210,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             ui.homing_popup.hide()
         view = self.view3d
         if view is not None:
-            detach = getattr(view, 'detach_controls', None)
-            if callable(detach):
-                detach()
+            view.detach_controls()
         if ui is None:
             return
         for widget in (ui.operate_header, ui.estop_button, ui.progress_row, ui.ctrl_grbl_frame):
@@ -1433,7 +1433,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     @staticmethod
     def _is_supported_target(target_obj):
         """The sender accepts every CNCJob; it segments the G-code itself."""
-        return target_obj is not None and getattr(target_obj, 'kind', None) == 'cncjob'
+        return target_obj is not None and target_obj.kind == 'cncjob'
 
     def session_option(self, key):
         """A setting that a plugin widget shows: the value of this session, else the value of Preferences."""
@@ -2211,7 +2211,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         with self.grbl._grbl_op_lock:
             if self.grbl.grbl_ser_port is not port or self.grbl._grbl_connect_attempt is not attempt:
                 return
-            if port is None or not getattr(port, 'is_open', False):
+            if port is None or not port.is_open:
                 return
             safety_generation = self.grbl._grbl_safety_generation
 
@@ -6965,7 +6965,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     def on_precision_probe_changed(self, *args):
         self._update_precision_probe_ui()
         target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
-        if self._is_supported_target(target_obj) and getattr(target_obj, 'kind', None) == 'cncjob':
+        if self._is_supported_target(target_obj):
             target_obj.obj_options.update({
                 'tools_al_precision_probe': self.ui.precision_probe_cb.get_value() is True,
                 'tools_al_precision_feed': self.ui.precision_feed_entry.get_value(),
@@ -7035,8 +7035,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Select a CNCJob object."))
             return None, None
         source = self._job_text(target)
-        dialects = [str(getattr(target, name, '') or '').lower()
-                    for name in ('pp_geometry_name', 'pp_excellon_name', 'pp_solderpaste_name')]
+        dialects = [str(name or '').lower()
+                    for name in (target.pp_geometry_name, target.pp_excellon_name, target.pp_solderpaste_name)]
         hpgl = re.search(r'^\s*(?:IN\s*;|(?:PU|PD|PA|PR|SP)\s*[-+0-9, ]+;)',
                          SenderGen._COMMENT_PAREN_RE.sub('', source), re.IGNORECASE | re.MULTILINE)
         if hpgl or any(name in ('hpgl', 'roland_mdx_20', 'roland_mdx_540', 'isel_icp_cnc', 'isel_cnc', 'nccad9')
@@ -7167,7 +7167,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         elif units is None:
             units = self.app.app_units
         units = 'inch' if str(units).upper() in ('IN', 'INCH') else 'mm'
-        dialect = getattr(target, 'pp_geometry_name', None)
+        dialect = None if target is None else target.pp_geometry_name
         live = self.live_setup(op, profile, dialect, refresh=refresh) if op is not None else None
         if live is None:
             return setup_from_profile(profile, dialect, units), [], None
@@ -7615,7 +7615,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             poll_ms=int(self.app.options.get("tools_grbl_status_ms", 200)), seq=seq, generation=generation,
             rapid_mm_min=self._rapid_mm_min(active_profile_of(self.app)), m6_policy=self._effective_m6_policy(),
             a_rule=self._a_axis_rule(), motion=self._estimate_motion(),
-            travel_z=getattr(target, 'z_move', None),
+            travel_z=target.z_move,
             spindle_dwell=float(self.app.options.get("tools_grbl_spindle_dwell", 3.0)),
             options=self._start_options(target))
 
@@ -7637,7 +7637,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                     'tools_grbl_seg_len', 'tools_grbl_m6_policy'):
             options[key] = self.app.options.get(key)
         options['profile'] = active_profile_of(self.app)
-        options['target'] = (target.units, target.coords_decimals, getattr(target, 'z_move', None))
+        options['target'] = (target.units, target.coords_decimals, target.z_move)
         return options
 
     def _on_start_option_toggled(self, *_args):
@@ -8084,7 +8084,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             then()
             return
         c.verified = then
-        key, dialect = self._stream_setup_key, getattr(c.target, 'pp_geometry_name', None)
+        key, dialect = self._stream_setup_key, None if c.target is None else c.target.pp_geometry_name
 
         def verify_task():
             prepared = SenderGen._PreparedRestart()
@@ -9243,7 +9243,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if active_profile_of(self.app) is not None:
             gate = gate_file_text(
                 self.app.options.get('global_machine_profile'), self.app.options.get('global_machine_profiles_folder'),
-                self.app.data_path, text, getattr(target, 'pp_geometry_name', None), target.units, correct=False,
+                self.app.data_path, text, target.pp_geometry_name, target.units, correct=False,
                 decimals=target.coords_decimals)
             report_gate(self.app, gate)
             if not gate.ok:
@@ -10014,7 +10014,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if start_line > 1:
             # the same re-entry lines as a real Start from a line, from the state of the new simulated controller
             restart = SenderGen.prepare_restart(
-                lines, start_line, getattr(target, 'z_move', None), target.units, target.coords_decimals,
+                lines, start_line, target.z_move, target.units, target.coords_decimals,
                 None if profile is None else lambda text: self._profile_compute(text, target, profile, None,
                                                                                 correct=False),
                 float(self.app.options.get("tools_grbl_spindle_dwell", 3.0)), (rx_size, max_line),
@@ -10051,9 +10051,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "Simulation probe travel Z must be above the 0.25 mm simulated surface."))
                 return
-            preprocessors = [str(getattr(target, name, '') or '').lower()
-                             for name in ('pp_geometry_name', 'pp_excellon_name')]
-            if (self._tlo_line(lines) is not None or getattr(target, 'pp_solderpaste_name', None) is not None or
+            preprocessors = [str(name or '').lower() for name in (target.pp_geometry_name, target.pp_excellon_name)]
+            if (self._tlo_line(lines) is not None or target.pp_solderpaste_name is not None or
                     any(marker in name for name in preprocessors for marker in ('roland', 'hpgl', 'laser'))):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("This program can not be height-compensated."))
                 return
@@ -10221,7 +10220,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             program, first = list(preamble) + list(resumed), first - len(preamble)
 
         # the inputs of a tool change Resume, as _start_inputs() reads them for a real Start
-        travel_z = getattr(target, 'z_move', None)
+        travel_z = target.z_move
         spindle_dwell = float(self.app.options.get("tools_grbl_spindle_dwell", 3.0))
 
         def worker_task():
@@ -10478,7 +10477,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         dialog = self._simulation
         self._simulation = None
         dialog.deleteLater()
-        if getattr(dialog, 'showed_status', False):
+        if dialog.showed_status:
             # Don't present virtual coordinates or Idle as observations from the real controller.
             self._last_work = None
             self._invalidate_coordinates()
@@ -10983,7 +10982,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                              self.app.options.get("tools_grbl_arc_mode", 'split') != 'split')
         return SenderGen.display_lines(
             lines, target.units, self.levelling._al_arc_segment(target),
-            getattr(target, 'coords_decimals', 4), split_for_display)
+            target.coords_decimals, split_for_display)
 
     def _update_3d_height_map(self):
         if self.view3d is None:
@@ -11198,10 +11197,10 @@ class ToolGCodeSender(CNCjob, AppTool):
             return
         edited = self._edited_program
         if edited is not None and (edited['target'] is not target_obj or
-                                   edited['base'] != (getattr(target_obj, 'source_file', '') or '')):
+                                   edited['base'] != (target_obj.source_file or '')):
             self._edited_program = None
         text = self._job_text(target_obj) if self._is_supported_target(target_obj) else ''
-        source = getattr(target_obj, 'source_file', '') or ''
+        source = '' if target_obj is None else target_obj.source_file or ''
         self._view_source = (target_obj, source)
         console = self._console()
         lines = [line for _number, line in SenderGen.clean_lines_numbered(
@@ -11219,13 +11218,13 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _on_object_source_changed(self, obj):
         """An object changed: if it is the object of the program view and its G-code is new, load it again."""
         shown = self._view_source
-        if shown is None or obj is not shown[0] or (getattr(obj, 'source_file', '') or '') == shown[1]:
+        if shown is None or obj is not shown[0] or (obj.source_file or '') == shown[1]:
             return
         self._job_preview_options_changed()
 
     def _job_text(self, target):
         """:return: the G-code of the target for Start: the text applied on the program page, or its source."""
-        source = getattr(target, 'source_file', '') or ''
+        source = '' if target is None else target.source_file or ''
         edited = self._edited_program
         if edited is not None and edited['target'] is target and edited['base'] == source:
             return edited['text']
@@ -11235,7 +11234,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         target = self._target()
         if not self._is_supported_target(target) or self.action_allowed('edit') is not None:
             return
-        source = getattr(target, 'source_file', '') or ''
+        source = target.source_file or ''
         console = self._console()
         if console.edit_target is not None and (console.edit_target is not target or console.edit_base != source):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _(

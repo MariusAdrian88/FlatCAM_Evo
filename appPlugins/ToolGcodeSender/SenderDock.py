@@ -426,6 +426,8 @@ class GrblConsole(QtWidgets.QWidget):
     _edit_pending = False   # Edit was clicked while the program still loads: it starts after the last block
     edit_target = None      # the object of the open edit
     edit_base = ''          # its G-code at the start of the edit
+    _edit_preview_source = None     # the program lines to show again when the edit ends
+    _edit_initial_display = None    # the text of the view at the start of the edit
 
     def __init__(self, tool, parent=None):
         super().__init__(parent)
@@ -627,9 +629,7 @@ class GrblConsole(QtWidgets.QWidget):
             self._stop_continuous_jog()
 
     def _stop_continuous_jog(self):
-        stop = getattr(self.tool, '_stop_continuous_jog', None)
-        if callable(stop):
-            stop()
+        self.tool._stop_continuous_jog()
 
     def jog_block_visible(self):
         return (self.isVisible() and self._jog_widget is not None
@@ -771,7 +771,7 @@ class GrblConsole(QtWidgets.QWidget):
         tool = self.tool
         if not tool._plugin_active:
             return False
-        ui = getattr(getattr(tool, 'app', None), 'ui', None)
+        ui = tool.app.ui
         try:
             dock = ui.grbl_console_dock
             windows = (ui.notebook.window(), dock.window())
@@ -802,9 +802,8 @@ class GrblConsole(QtWidgets.QWidget):
             return True
         if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
                 and event.key() == QtCore.Qt.Key.Key_Space:
-            ui = getattr(self.tool, 'ui', None)
-            if obj in (getattr(ui, 'start_button', None), getattr(ui, 'hold_button', None),
-                       getattr(ui, 'stop_probing_button', None), getattr(ui, 'estop_button', None)):
+            ui = self.tool.ui
+            if ui is not None and obj in (ui.start_button, ui.hold_button, ui.stop_probing_button, ui.estop_button):
                 # Let the focused safety button handle Space, never the Hold / Resume shortcut.
                 return False
         if event.type() in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) \
@@ -1043,7 +1042,7 @@ class GrblConsole(QtWidgets.QWidget):
             target = self.tool._target()
             self._edit_preview_source = self._program_source
             self.edit_target = target
-            self.edit_base = getattr(target, 'source_file', '') or ''
+            self.edit_base = '' if target is None else target.source_file or ''
             text = self.tool._job_text(target) if target is not None else ''
             self._edit_raw_text = text
             # Editing is always of the raw source, never the cleaned/corrected status display.
@@ -1065,14 +1064,14 @@ class GrblConsole(QtWidgets.QWidget):
             self.program_view.setReadOnly(True)
             self.program_view.setUndoRedoEnabled(False)
             # an edit that is not applied is dropped: show the program again
-            lines = getattr(self, '_edit_preview_source', self._program_source)
+            lines = self._edit_preview_source
             self._program_source = None
             self.set_program(lines if lines is not None else [])
         self.update_edit_controls()
 
     def _apply_clicked(self):
         text = self.program_view.toPlainText()
-        if text == getattr(self, '_edit_initial_display', None):
+        if text == self._edit_initial_display:
             text = self._edit_raw_text
         self.edit_button.setChecked(False)
         self.program_applied.emit(text)

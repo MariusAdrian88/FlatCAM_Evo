@@ -185,9 +185,9 @@ class CameraRegistration:
         """Snapshot the explicitly chosen objects; a later selection change can not retarget Apply."""
         chosen, seen = [], set()
         for obj in objects:
-            if obj is None or getattr(obj, 'deleted', False):
+            if obj is None or obj.deleted:
                 continue
-            if str(getattr(obj, 'kind', '')).lower() not in ELIGIBLE_KINDS:
+            if str(obj.kind).lower() not in ELIGIBLE_KINDS:
                 continue
             key = id(obj)
             if key in seen:
@@ -402,9 +402,9 @@ def _validate_objects(app, objects):
         live = None
     chosen, seen = [], set()
     for obj in objects:
-        if obj is None or getattr(obj, 'deleted', False):
+        if obj is None or obj.deleted:
             raise RegistrationError(_("A selected object was deleted."))
-        if str(getattr(obj, 'kind', '')).lower() not in ELIGIBLE_KINDS:
+        if str(obj.kind).lower() not in ELIGIBLE_KINDS:
             raise RegistrationError(_("Only Gerber, Excellon and Geometry objects can be registered."))
         if live is not None and obj not in live:
             raise RegistrationError(_("A selected object is not in the project anymore."))
@@ -421,41 +421,35 @@ def _after_apply(app, obj, matrix):
         obj.set_offset_values(bounds=obj.bounds())
     except Exception as exc:
         log.debug("CameraRegistration._after_apply() set_offset_values --> %s" % str(exc))
-    if str(getattr(obj, 'kind', '')).lower() in ('gerber', 'excellon'):
+    if str(obj.kind).lower() in ('gerber', 'excellon'):
         if obj.regenerate_source() is False:
             raise RegistrationError(_("The source of %s could not be regenerated.") %
-                                    getattr(obj, 'obj_options', {}).get('name', obj.kind))
+                                    obj.obj_options.get('name', obj.kind))
     try:
         app.app_obj.object_changed.emit(obj)
     except Exception as exc:
         log.debug("CameraRegistration._after_apply() object_changed --> %s" % str(exc))
-    if hasattr(obj, 'plot_transformed'):
-        obj.plot_transformed(matrix)
-    elif hasattr(obj, 'plot'):
-        obj.plot()
+    obj.plot_transformed(matrix)
 
 
 def _snapshot(obj):
     """The complete prior state that a failed transform must give back, including the source text."""
     return {
         'state': object_state(obj),
-        'has_source': hasattr(obj, 'source_file'),
-        'source': getattr(obj, 'source_file', None),
+        'source': obj.source_file,
     }
 
 
 def _restore(app, obj, snapshot):
     """Put back the exact geometry, options, tools, source and plot of one object."""
     restore_object_state(obj, snapshot['state'])
-    if snapshot['has_source']:
-        obj.source_file = snapshot['source']
+    obj.source_file = snapshot['source']
     try:
         obj.set_offset_values(bounds=obj.bounds())
     except Exception as exc:
         log.debug("CameraRegistration._restore() set_offset_values --> %s" % str(exc))
     try:
-        if hasattr(obj, 'plot'):
-            obj.plot()
+        obj.plot()
     except Exception as exc:
         log.error("CameraRegistration._restore() plot --> %s" % str(exc))
     try:
