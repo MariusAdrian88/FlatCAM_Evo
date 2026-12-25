@@ -32,7 +32,7 @@ from appGUI.machine_profile_ui import report_gate
 
 from camlib import CNCjob, deepcopy_keep_geometry
 
-from appPlugins.Common.levelling_core import LevellingCoreMixin, _AlContext, _iter_polygons, VORONOI_ENABLED, MAX_AVOID_TRIES
+from appPlugins.Common.levelling_core import LevellingCore, _AlContext, _iter_polygons, VORONOI_ENABLED, MAX_AVOID_TRIES
 from appPlugins.ToolLevelling.LevellingGen import generate_probing_gcode
 
 from io import StringIO
@@ -45,7 +45,21 @@ if '_' not in builtins.__dict__:
 log = logging.getLogger('base')
 
 
-class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
+class PluginLevelling(LevellingCore):
+    """The levelling part of the Levelling Plugin (tool.levelling). self.host is the ToolLevelling."""
+
+    def _is_supported_al_target(self, target_obj):
+        return self.host._is_supported_al_target(target_obj)
+
+    def _al_set_buttons_enabled(self, enabled):
+        self.host.ui.h_gcode_button.setDisabled(not enabled)
+        self.host.ui.view_h_gcode_button.setDisabled(not enabled)
+
+    def _al_on_height_map_ready(self, target_obj, result=None):
+        self.host.apply_autolevel(target_obj=target_obj)
+
+
+class ToolLevelling(CNCjob, AppTool):
     # a worker sends a probing/import result to the GUI thread with this signal
     al_result_ready_sig = QtCore.pyqtSignal(object)
     build_al_table_sig = QtCore.pyqtSignal()
@@ -55,13 +69,9 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
     # None until __init__ makes the UI: the levelling core reads it
     ui = None
 
-    # temporary, until the mixin becomes an object of its own: the levelling part is this object
-    @property
-    def levelling(self):
-        return self
-
     def __init__(self, app):
         self.app = app
+        self.levelling = PluginLevelling(self)
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
@@ -70,8 +80,6 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
             steps_per_circle=app_option(self.app, 'cncjob_steps_per_circle'),
             app=app
         )
-
-        self._al_init_state()
 
         self.gcode_viewer_tab = None
 
@@ -776,12 +784,12 @@ class ToolLevelling(LevellingCoreMixin, CNCjob, AppTool):
         self.levelling.al_heights_valid = False
         self.ui.object_combo.setRootModelIndex(self.app.collection.index(0, 0, QtCore.QModelIndex()))
 
-    # ------------------------------------------------------------------
-    # LevellingCoreMixin hooks
-    # ------------------------------------------------------------------
-    def _al_set_buttons_enabled(self, enabled):
-        self.ui.h_gcode_button.setDisabled(not enabled)
-        self.ui.view_h_gcode_button.setDisabled(not enabled)
+    # the application calls these 3 on the plugin (AppTool.connect_selection_signal(), ObjectCollection)
+    def on_object_selection_changed(self, current, previous):
+        self.levelling.on_object_selection_changed(current, previous)
 
-    def _al_on_height_map_ready(self, target_obj, result=None):
-        self.apply_autolevel(target_obj=target_obj)
+    def on_object_deleted(self, obj):
+        self.levelling.on_object_deleted(obj)
+
+    def on_all_objects_deleted(self):
+        self.levelling.on_all_objects_deleted()

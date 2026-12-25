@@ -172,6 +172,7 @@ def make_camera_tool():
     """ToolGCodeSender with only the state the camera handlers touch."""
     from appPlugins.Common.grbl.grbl_client import GrblClient
     from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+    from appPlugins.ToolGcodeSender.SenderLevelling import SenderLevelling
 
     tool = ToolGCodeSender.__new__(ToolGCodeSender)
     tool.app = MagicMock()
@@ -182,7 +183,7 @@ def make_camera_tool():
     tool.app.options = dict(AppDefaults.factory_defaults)
     tool.app.defaults = tool.app.options
     tool.grbl = GrblClient(tool)
-    tool._al_init_state()
+    tool.levelling = SenderLevelling(tool)
     tool.units = 'MM'
     tool.decimals = 4
     tool.grbl._grbl_report_inches = False

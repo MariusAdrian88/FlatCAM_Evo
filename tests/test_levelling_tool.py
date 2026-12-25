@@ -24,7 +24,9 @@ from shapely import Point, Polygon
 from shapely.ops import unary_union
 
 from appPlugins.ToolLevelling import ToolLevelling
+from appPlugins.ToolLevelling.Levelling import PluginLevelling
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+from appPlugins.ToolGcodeSender.SenderLevelling import SenderLevelling
 from appPlugins.Common.grbl.grbl_client import GrblClient
 from appPlugins.Common.levelling_interp import parse_height_map_line
 from copy import deepcopy
@@ -67,7 +69,9 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.app.options = {}
     if isinstance(tool, ToolGCodeSender):
         tool.grbl = GrblClient(tool)
-    tool._al_init_state()
+        tool.levelling = SenderLevelling(tool)
+    else:
+        tool.levelling = PluginLevelling(tool)
     tool.app.inform_shell = MagicMock()
     # the dock keeps the console that _console() sets: no new parentless console per call
     holder = {}
@@ -402,7 +406,7 @@ def run_set_tool_ui(storage, heights_valid, loaded_obj=None, plot_points=False, 
         'tools_al_method': global_method,
         'tools_al_mode': 'manual',
     }
-    tool._al_init_state()
+    tool.levelling = PluginLevelling(tool)
     tool.app.collection.get_active.return_value = None
     tool.app.collection.get_by_name.return_value = loaded_obj
     tool.layout = MagicMock()
@@ -454,7 +458,9 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     tool.app.options = {}       # no active machine profile
     if isinstance(tool, ToolGCodeSender):
         tool.grbl = GrblClient(tool)
-    tool._al_init_state()
+        tool.levelling = SenderLevelling(tool)
+    else:
+        tool.levelling = PluginLevelling(tool)
     tool.ui = MagicMock()
     tool.ui.plot_probing_pts_cb.get_value.return_value = False
     tool.units = units
@@ -3498,6 +3504,30 @@ def test_released_current_probe_publishes_atomically_on_gui_thread():
     assert seen == [(True, {1: 0.1, 2: 0.2})]
     assert tool.levelling.al_heights_valid
     tool.levelling._al_on_height_map_ready.assert_called_once_with(tool.levelling._al_target_obj, ANY)
+
+
+def test_height_map_of_a_worker_is_published_on_the_gui_thread(tmp_path):
+    """The real signal of the plugin: its slot is a method of the levelling part, which is not a QObject."""
+    import threading
+    from tests.test_grbl_sender_construct import make_app
+
+    path = tmp_path / 'map.txt'
+    path.write_text('0,0,0.1\n10,0,0.2\n0,10,0.3\n10,10,0.4\n')
+    tool = ToolGCodeSender(make_app())
+    tool.build_ui()
+    tool._populate_tool_ui()
+    ready = []
+    tool.app.inform.emit.side_effect = lambda text: ready.append(
+        threading.current_thread()) if 'height map is ready' in text else None
+    worker = threading.Thread(target=tool.levelling.import_height_map, args=(str(path),))
+    worker.start()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert ready == [] and not tool.levelling.al_heights_valid      # nothing is published in the worker
+    _qapp.processEvents()
+    assert ready == [threading.main_thread()]
+    assert [v['height'] for v in tool.levelling.al_voronoi_geo_storage.values()] == [0.1, 0.2, 0.3, 0.4]
+    assert tool.ui.al_probe_points_table.rowCount() == 4
 
 
 @pytest.mark.parametrize('entry', ['probe', 'gui_import'])

@@ -34,7 +34,8 @@ from appEditors.text_editor.code_edit import CodeEdit
 from appGUI.machine_profile_ui import report_gate
 from camlib import CNCjob, flatten_shapely_geometry
 
-from appPlugins.Common.levelling_core import LevellingCoreMixin, LevellingEngine
+from appPlugins.Common.levelling_core import LevellingEngine
+from appPlugins.ToolGcodeSender.SenderLevelling import SenderLevelling
 from appPlugins.ToolGcodeSender.SenderEstimate import line_parts, rapid_rate
 from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_status_state, parse_grbl_setting, parse_grbl_active_wcs, grbl_reply_error, probe_timeout_s,
@@ -228,7 +229,7 @@ class EcutBoardError(Exception):
     """The E-Cut board check failed (no board, no hidapi): the text is shown to the user as it is."""
 
 
-class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
+class ToolGCodeSender(CNCjob, AppTool):
     CONTINUOUS_JOG_LEASE_S = 0.15   # the native jog ends when the GUI does not renew it within this time
     grbl_port_closed_sig = QtCore.pyqtSignal()
     # the hash of the correction that the height map was probed under (None: no correction)
@@ -497,15 +498,11 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         except RuntimeError:
             pass  # the application already deleted the dock
 
-    # temporary, until the mixin becomes an object of its own: the levelling part is this object
-    @property
-    def levelling(self):
-        return self
-
     def __init__(self, app):
         self.app = app
         # before AppTool.__init__: Qt can call event() while it builds the widget
         self.grbl = GrblClient(self)
+        self.levelling = SenderLevelling(self)
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
@@ -514,7 +511,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             steps_per_circle=app_option(self.app, 'cncjob_steps_per_circle'),
             app=app
         )
-        self._al_init_state()
         # what the replaced plugin of the last project knew of the machine (see uninstall())
         self.grbl._grbl_recovery, self.grbl._grbl_stream_dirty = self.app.__dict__.pop(
             'sender_machine_recovery', (None, False))
@@ -963,11 +959,14 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
 
     def on_object_deleted(self, obj):
         if not self.job_active():       # the job goes on: a tool change Resume needs its height map
-            super().on_object_deleted(obj)
+            self.levelling.on_object_deleted(obj)
 
     def on_all_objects_deleted(self):
         if self.ui is None or not self.job_active():
-            super().on_all_objects_deleted()
+            self.levelling.on_all_objects_deleted()
+
+    def on_object_selection_changed(self, current, previous):
+        self.levelling.on_object_selection_changed(current, previous)
 
     def on_reset_tool(self):
         if self.ui is None:
@@ -1362,9 +1361,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     def _is_supported_target(target_obj):
         """The sender accepts every CNCJob; it segments the G-code itself."""
         return target_obj is not None and getattr(target_obj, 'kind', None) == 'cncjob'
-
-    # the mixin methods on_mode_radio() and on_method_radio() call this name
-    _is_supported_al_target = _is_supported_target
 
     def session_option(self, key):
         """A setting that a plugin widget shows: the value of this session, else the value of Preferences."""
@@ -2975,13 +2971,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             port.confirm_tool_change(tool, token=token)
         else:
             self._reset_now()
-
-    def on_level_changed(self, checked):
-        """Beginner hides the web pendant, Optional stop, Block delete, the baud list menu and the Configuration tab."""
-        super().on_level_changed(checked)
-        self.ui.set_advanced(checked)
-        self._connection_controls()
-        self._pendant_show()    # a running pendant stays visible also in Beginner
 
     def on_grbl_add_baudrate(self, value=None):
         """Add a custom baud rate to the list; without a value the user is asked for it."""
@@ -6516,12 +6505,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
             combo.setCurrentIndex(0)
         self._update_3d_excellon()
 
-    def on_avoid_exc_holes(self, state):
-        super().on_avoid_exc_holes(state)
-        self.ui.avoid_exc_label.setVisible(bool(state))
-        self.ui.avoid_exc_combo.setVisible(bool(state))
-        self._update_3d_excellon()
-
     def _update_3d_excellon(self, *args):
         if self.view3d is None:
             return
@@ -6536,13 +6519,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 for geo in flatten_shapely_geometry(obj.solid_geometry):
                     shapes.add(shape=geo, color=TOOL_COLOR, layer=0)
         shapes.redraw()
-
-    def _avoidance_excellon_objects(self):
-        name = self.ui.avoid_exc_combo.get_value()
-        obj = self.app.collection.get_by_name(name) if name else None
-        if obj is None or obj.kind != 'excellon':
-            raise ValueError(_("Select an Excellon object to avoid its holes."))
-        return [obj]
 
     def _al_read_probe_inputs(self):
         """
@@ -6960,35 +6936,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         self.levelling.al_heights_valid = False
         self.ui.object_combo.setRootModelIndex(self.app.collection.index(3, 0, QtCore.QModelIndex()))
 
-    # ------------------------------------------------------------------
-    # LevellingCoreMixin hooks
-    # ------------------------------------------------------------------
-    def _al_set_buttons_enabled(self, enabled):
-        self.ui.grbl_get_heightmap_button.setEnabled(enabled and self.action_allowed('probe') is None)
-        self.ui.grbl_save_height_map_button.setDisabled(not enabled)
-
-    def _al_map_changed(self):
-        # the 3D view holds a cached mesh; clear it when the map is gone or invalidated
-        self._update_3d_height_map()
-
-    def _al_result_lock(self):
-        return self.grbl._grbl_op_lock
-
-    def _al_result_retired(self, result):
-        op = result.get('operation')
-        return (op is not None and op.cancel.is_set()) or (
-                'safety_generation' in result and
-                result['safety_generation'] != self.grbl._grbl_safety_generation)
-
-    def _al_on_publish_locked(self, result):
-        # _on_al_result_ready() holds _grbl_op_lock: the heights and this increment are 1 step
-        self.grbl._start_seq += 1
-
-    def _invalidate_start_requests(self):
-        """Make the pending levelled Start requests old. Never call it with _grbl_op_lock held."""
-        with self.grbl._grbl_op_lock:
-            self.grbl._start_seq += 1
-
     def _start_request_current(self, req):
         """:return: True if nothing changed since the request was made (GUI thread; takes no lock)."""
         return (req.seq == self.grbl._start_seq
@@ -6997,25 +6944,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
                 and self.grbl._grbl_safety_generation == req.safety_generation
                 and self.levelling._al_map_frame == req.map_frame
                 and self.levelling._al_map_imported == req.map_imported)
-
-    def _al_on_height_map_ready(self, target_obj, result=None):
-        # _on_al_result_ready() calls this hook after it released _grbl_op_lock, so the helper is safe here
-        # (the increment under the lock, before the publication, is _al_on_publish_locked)
-        self.levelling._invalidate_start_requests()
-        # the levelled job belongs to the old map; the next Start makes it again
-        self.job_map_generation = None
-        # the map belongs to the correction that its points were probed under (a probe log of an imported map
-        # names it in its header); a map of no correction has None
-        self._al_map_calibration = None if result is None else result.get('calibration')
-        # bind the map to the GRBL frame of the probe; an imported map has no frame yet
-        if result is not None and result.get('kind') == 'probe':
-            self.levelling._al_map_frame = result.get('frame')
-            self.levelling._al_map_imported = False
-        else:
-            self.levelling._al_map_frame = None
-            self.levelling._al_map_imported = True
-        self.app.inform.emit('[success] %s' % _("The height map is ready."))
-        self._update_3d_height_map()
 
     @staticmethod
     def _tlo_line(lines):
@@ -7028,10 +6956,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     def _mm_option(self, key, default, units):
         """A length option of the sender, which is stored in mm, in `units`."""
         return float(self.app.options.get(key, default)) / (25.4 if str(units).upper() == 'IN' else 1.0)
-
-    def _al_arc_segment(self, target_obj):
-        """The longest chord of 1 piece of a split arc, in the units of the job: a preference of the sender."""
-        return self._mm_option("tools_grbl_arc_segment", 0.5, target_obj.units)
 
     def _seg_len(self, target_obj):
         """The longest piece of a split G1 move, in the units of the G-code text of the job."""
@@ -10764,25 +10688,6 @@ class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
         except (RuntimeError, TypeError):
             pass  # the application may already have deleted the plot tabs
         self._execution_bar = None
-
-    def show_probing_geo(self, state, reset=False):
-        if self.view3d is not None and (reset or not state):
-            self.view3d.probing_shapes.clear(update=True)
-        super().show_probing_geo(state, reset=reset)
-
-    def add_probing_shape(self, **kwargs):
-        key = super().add_probing_shape(**kwargs)
-        if self.view3d is not None:
-            self.view3d.probing_shapes.add(tolerance=self.drawing_tolerance, layer=0, **kwargs)
-        return key
-
-    def plot_probing_geo(self, geometry, visibility, custom_color=None):
-        super().plot_probing_geo(geometry, visibility, custom_color=custom_color)
-        if self.view3d is not None:
-            if visibility:
-                self.view3d.probing_shapes.redraw()
-            else:
-                self.view3d.probing_shapes.clear(update=True)
 
     def _job_preview_options_changed(self, *_args):
         dialog = self.__dict__.get('_simulation')

@@ -7,5 +7,5 @@ from appPlugins.ToolLevelling.LevellingUI import (
 from appPlugins.ToolLevelling.Levelling import (
     ToolLevelling, AppTool, AppDefaults, VerticalScrollArea, FCFileSaveDialog,
     logging, log, deepcopy, sys, dt, AppTextEditor, CNCjob, StringIO,
-    LevellingCoreMixin, _AlContext, _iter_polygons, VORONOI_ENABLED, MAX_AVOID_TRIES
+    LevellingCore, _AlContext, _iter_polygons, VORONOI_ENABLED, MAX_AVOID_TRIES
 )

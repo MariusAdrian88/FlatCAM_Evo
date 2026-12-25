@@ -11,12 +11,10 @@ Levelling Plugin (MACH3, MACH4, LinuxCNC) and the GRBL Sender Plugin.
 LevellingEngine levels G-code with a height map. It needs only the application,
 so a worker or an automation client can make a private one.
 
-LevellingCoreMixin reaches the plugin that owns it through self.host. The plugin
-must have: app, ui (with the widgets made by build_probe_points_ui(), or None
-before the first run), units and drawing_tolerance (from CNCjob),
-probing_gcode(), ui_connect(), ui_disconnect() and the signals
-al_result_ready_sig, build_al_table_sig and show_probing_geo_sig.
-The hooks are at the end of the class.
+LevellingCore is the levelling part of a plugin (tool.levelling). It reaches the
+plugin that owns it through self.host: LevellingHost names what the plugin must
+have. Each plugin has a subclass of it with the hooks that it needs:
+SenderLevelling and PluginLevelling. The hooks are at the end of the class.
 """
 
 import contextlib
@@ -26,6 +24,7 @@ import sys
 import threading
 import functools
 from copy import deepcopy
+from typing import Protocol
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 from shapely import Point, MultiPoint, MultiPolygon, Polygon, box
@@ -127,26 +126,32 @@ class LevellingEngine:
     A private engine levels with its own map and its own working state, so that it can not disturb the plugin.
     """
 
-    # the fixed value of _al_arc_segment(); a class default, because LevellingCoreMixin does not run __init__
-    _arc_segment = None
-
     def __init__(self, app, arc_segment=None):
         """
         :param app:         the application (decimals, messages)
         :param arc_segment: the longest line segment of a split arc, in the units of the job; None: from the CNCJob
         """
         self.app = app
+        # the fixed value of _al_arc_segment()
         self._arc_segment = arc_segment
 
         # one call of autolevell_gcode() at a time per instance: it keeps its working state on self
         self._al_lock = threading.RLock()
 
-        # the height map: {id: {'point': Shapely Point, 'height': float}}, its units, and if the heights are measured
+        # the height map: {id: {'point': Shapely Point, 'geo': its Voronoi cell (Shapely Polygon), 'height': float}}
         self.al_voronoi_geo_storage = {}
+        # coordinate/height units of the point set; None when no data exists
         self._al_data_units = None
+        # True only right after a successful probing pass (_on_al_result_ready())
+        # or a successful height-map import; False whenever probe points are
+        # (re)created or cleared, since their 'height' is then just a placeholder.
         self.al_heights_valid = False
 
-        # working state of autolevell_gcode(), see LevellingCoreMixin._al_init_state()
+        # working state used by autolevell_gcode() / autolevell_gcode_line()
+        # while levelling a CNCJob's G-code: the (x, y, height) points used
+        # for interpolation, the bilinear grid built out of them (if any),
+        # the offset function currently selected, and the coordinate
+        # decimals used to format the new Z values
         self._al_points = []
         self._al_grid = None
         self._al_offset_fn = None
@@ -518,17 +523,34 @@ class LevellingEngine:
         return nearest_offset(self._al_points, x, y)
 
 
-class LevellingCoreMixin(LevellingEngine):
+class LevellingHost(Protocol):
+    """
+    What LevellingCore needs from the plugin that owns it. The core reads each member at the time of the use.
+    The signals belong to the plugin, because only a QObject can have them; a worker thread can emit them.
+    """
+    app: object
+    ui: object              # with the widgets made by build_probe_points_ui(); None before the first run
+    units: str
+    drawing_tolerance: float
+    al_result_ready_sig: object
+    build_al_table_sig: object
+    show_probing_geo_sig: object
 
-    # temporary, until the levelling part is an object of its own: the plugin that owns it is this object
-    @property
-    def host(self):
-        return self
+    def probing_gcode(self, storage) -> str: ...
 
-    def _al_init_state(self):
-        """Set the probe-point state. Call it from __init__ of the tool."""
+    def ui_connect(self): ...
 
-        # updated in the self.set_tool_ui()
+    def ui_disconnect(self): ...
+
+
+class LevellingCore(LevellingEngine):
+    """The probe points of a plugin: how they are made, shown, probed or imported, and the height map."""
+
+    def __init__(self, host: LevellingHost):
+        super().__init__(host.app)
+        self.host = host
+
+        # updated in the set_tool_ui() of the plugin
         self.form_fields = {}
 
         self.first_click = False
@@ -542,19 +564,12 @@ class LevellingCoreMixin(LevellingEngine):
 
         self.probing_gcode_text = ''
 
-        # True only right after a successful probing pass (_on_al_result_ready())
-        # or a successful height-map import; False whenever probe points are
-        # (re)created or cleared, since their 'height' is then just a placeholder.
-        self.al_heights_valid = False
-
         # busy guard for apply_autolevel() (creates the new '_levelled' CNCJob object)
         self._al_apply_running = False
 
         # changes each time the probe points change or a replacement attempt
         # starts; a result of an older generation is discarded
         self._al_generation = 0
-        # coordinate/height units of the point set; None when no data exists
-        self._al_data_units = None
         # the object that the probe points belong to (name and the object itself)
         self._al_target_name = None
         self._al_target_obj = None
@@ -564,37 +579,11 @@ class LevellingCoreMixin(LevellingEngine):
         self._al_map_imported = False
 
         '''
-        dictionary of dictionaries to store the information's for the autolevelling
-        format when using Voronoi diagram:
-        {
-            id: {
-                    'point': Shapely Point
-                    'geo': Shapely Polygon from Voronoi diagram,
-                    'height': float
-                }
-        }
-        '''
-        self.al_voronoi_geo_storage = {}
-
-        '''
         list of (x, y, x) tuples to store the information's for the autolevelling
         format when using bilinear interpolation:
         [(x0, y0, z0), (x1, y1, z1), ...]
         '''
         self.al_bilinear_geo_storage = []
-
-        # one call of autolevell_gcode() at a time per instance: it keeps its working state on self
-        self._al_lock = threading.RLock()
-
-        # working state used by autolevell_gcode() / autolevell_gcode_line()
-        # while levelling a CNCJob's G-code: the (x, y, height) points used
-        # for interpolation, the bilinear grid built out of them (if any),
-        # the offset function currently selected, and the coordinate
-        # decimals used to format the new Z values
-        self._al_points = []
-        self._al_grid = None
-        self._al_offset_fn = None
-        self._al_decimals = 4
 
         self.solid_geo = None
 
@@ -1874,7 +1863,7 @@ class LevellingCoreMixin(LevellingEngine):
                 return 'fail'
 
     # ------------------------------------------------------------------
-    # hooks: the tool that uses this mixin overrides the ones that it needs
+    # hooks: the subclass of each plugin overrides the ones that it needs
     # ------------------------------------------------------------------
     def _al_set_buttons_enabled(self, enabled):
         """Enable the buttons that need probe points. `enabled` is True if the table has rows."""
