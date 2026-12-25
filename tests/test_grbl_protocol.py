@@ -437,9 +437,8 @@ class TestNeedsSegmentation(unittest.TestCase):
     def test_needs_segmentation(self):
         with self.subTest(case='flag_true'):
             self.assertFalse(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=True)))
-        with self.subTest(case='flag_false_or_missing'):
+        with self.subTest(case='flag_false'):
             self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=False)))
-            self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace()))
 
 
 class TestSplitArcs(unittest.TestCase):

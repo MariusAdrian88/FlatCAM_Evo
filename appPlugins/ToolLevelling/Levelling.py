@@ -456,7 +456,7 @@ class ToolLevelling(CNCjob, AppTool):
         controller = self.ui.al_controller_combo.get_value()
 
         if controller not in ('MACH3', 'MACH4', 'LinuxCNC'):
-            self.app.log.debug("CNCJobObject.probing_gcode() -> controller not supported")
+            self.app.log.debug("ToolLevelling.probing_gcode() -> controller not supported")
             return
 
         text = generate_probing_gcode(

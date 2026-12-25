@@ -629,7 +629,7 @@ def check_tool_change_job(lines, numbers, travel_z, units, decimals, spindle_dwe
 
 def needs_segmentation(target_obj):
     """:return: True if the G-code of the CNCJob was not made with segmented lines."""
-    return getattr(target_obj, 'is_segmented_gcode', False) is not True
+    return target_obj.is_segmented_gcode is not True
 
 
 def job_proxy(target_obj, lines):

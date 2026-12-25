@@ -601,7 +601,7 @@ class LevellingCore(LevellingEngine):
             try:
                 old_shapes.clear(update=True)
             except Exception as err:
-                self.app.log.debug("ToolLevelling._new_probing_shapes() -> %s" % str(err))
+                self.app.log.debug("LevellingCore._new_probing_shapes() -> %s" % str(err))
 
         self.probing_shapes = self.app.plotcanvas.new_shape_collection(layers=1)
 
@@ -792,7 +792,7 @@ class LevellingCore(LevellingEngine):
 
         loaded_obj = self.app.collection.get_by_name(self.host.ui.object_combo.get_value())
         if loaded_obj is None:
-            self.app.log.error("ToolLevelling.on_add_al_probepoints() -> No object loaded.")
+            self.app.log.error("LevellingCore.on_add_al_probepoints() -> No object loaded.")
             return 'fail'
 
         try:
@@ -1004,7 +1004,7 @@ class LevellingCore(LevellingEngine):
         self.show_probing_geo(state=state, reset=reset)
 
     def show_probing_geo(self, state, reset=False):
-        self.app.log.debug("ToolLevelling.show_probing_geo() -> %s" % ('cleared' if state is False else 'displayed'))
+        self.app.log.debug("LevellingCore.show_probing_geo() -> %s" % ('cleared' if state is False else 'displayed'))
         if reset or not state:
             self.probing_shapes.clear(update=True)
         if not state:
@@ -1185,10 +1185,10 @@ class LevellingCore(LevellingEngine):
 
                 self.probing_shapes.redraw()
             except (ObjectDeleted, AttributeError) as e:
-                self.app.log.error("ToolLevelling.plot_probing_geo() -> %s" % str(e))
+                self.app.log.error("LevellingCore.plot_probing_geo() -> %s" % str(e))
                 self.probing_shapes.clear(update=True)
             except Exception as e:
-                self.app.log.exception("CNCJobObject.plot_probing_geo() --> %s" % str(e))
+                self.app.log.exception("LevellingCore.plot_probing_geo() --> %s" % str(e))
         else:
             self.probing_shapes.clear(update=True)
 
@@ -1206,7 +1206,7 @@ class LevellingCore(LevellingEngine):
             pts_union = MultiPoint(pts)
             voronoi_union = voronoi_diagram(geom=pts_union, envelope=env)
         except Exception as e:
-            self.app.log.exception("CNCJobObject.generate_voronoi_geometry() --> %s" % str(e))
+            self.app.log.exception("LevellingCore.generate_voronoi_geometry() --> %s" % str(e))
             for pt_index in range(len(pts)):
                 new_pts[pt_index] = translate(
                     new_pts[pt_index], random.random() * 1e-09, random.random() * 1e-09)
@@ -1243,7 +1243,7 @@ class LevellingCore(LevellingEngine):
     #     try:
     #         v.create_diagram(new_pts)
     #     except AttributeError as e:
-    #         self.app.log.error("CNCJobObject.generate_voronoi_geometry_2() --> %s" % str(e))
+    #         self.app.log.error("LevellingCore.generate_voronoi_geometry_2() --> %s" % str(e))
     #         new_pts_2 = []
     #         for pt_index in range(len(new_pts)):
     #             new_pts_2.append([
@@ -1738,7 +1738,7 @@ class LevellingCore(LevellingEngine):
             if parsed is None:
                 if line.strip() != '':
                     self.app.log.debug(
-                        "ToolLevelling.import_height_map() -> could not parse line %d: %r" % (line_no, line)
+                        "LevellingCore.import_height_map() -> could not parse line %d: %r" % (line_no, line)
                     )
                 continue
             rows.append(parsed)

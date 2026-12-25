@@ -2938,7 +2938,7 @@ class TestActionRules(unittest.TestCase):
         elif name.startswith('stream'):
             tool.grbl._grbl_reserve('stream', motion=True)
             tool.grbl._controller_state = {'stream_check': 'Check', 'stream_hold': 'Hold', 'stream_door': 'Door',
-                                      'stream_tool': 'Tool', 'stream_step': 'Idle', 'stream_run': 'Run'}[name]
+                                           'stream_tool': 'Tool', 'stream_step': 'Idle', 'stream_run': 'Run'}[name]
             tool._step_waiting = name == 'stream_step'
 
     def test_reconnect_keeps_the_recovery_of_its_own_controller_and_start_tells_why(self):

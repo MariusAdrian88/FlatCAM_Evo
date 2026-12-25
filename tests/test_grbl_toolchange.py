@@ -475,11 +475,13 @@ class TestToolChangeSender(unittest.TestCase):
                 ('G55', tool.levelling._al_map_frame[1], tool.levelling._al_map_frame[2])),
             'other_offset': lambda tool: setattr(
                 tool.levelling, '_al_map_frame', (tool.levelling._al_map_frame[0],
-                                        (tool.levelling._al_map_frame[1][0], tool.levelling._al_map_frame[1][1],
-                                         tool.levelling._al_map_frame[1][2] + 1.0), tool.levelling._al_map_frame[2])),
+                                                  (tool.levelling._al_map_frame[1][0],
+                                                   tool.levelling._al_map_frame[1][1],
+                                                   tool.levelling._al_map_frame[1][2] + 1.0),
+                                                  tool.levelling._al_map_frame[2])),
             'other_report_units': lambda tool: setattr(
                 tool.levelling, '_al_map_frame', (tool.levelling._al_map_frame[0], tool.levelling._al_map_frame[1],
-                                        not tool.levelling._al_map_frame[2])),
+                                                  not tool.levelling._al_map_frame[2])),
             'incomplete': lambda tool: tool.levelling.al_voronoi_geo_storage[1].__setitem__('height', None),
             'live_wcs': lambda tool: setattr(fake, 'wcs', 'G55'),
             'live_report_units': lambda tool: setattr(fake, 'report_inches', True),

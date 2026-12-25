@@ -214,7 +214,7 @@ class _StartRequest:
     """1 levelled Start: the live frame result is valid only for this request."""
 
     def __init__(self, seq, al_ctx, target_obj, map_frame, map_imported, safety_generation, check_mode):
-        self.seq = seq                          # value of ToolGcodeSender._start_seq at the request
+        self.seq = seq                          # value of GrblClient._start_seq at the request
         self.al_ctx = al_ctx                    # _al_capture_context(): map generation, target, units
         self.target_obj = target_obj
         self.map_frame = map_frame              # _al_map_frame at the request
@@ -2248,7 +2248,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.grbl._grbl_reply_pending = False
             self._grbl_recovery_virtual = virtual
             if error is not None:
-                self.app.log.error("ToolLevelling._grbl_connect_finish() -> %s" % str(error))
+                self.app.log.error("ToolGCodeSender._grbl_connect_finish() -> %s" % str(error))
                 self.grbl._grbl_failure_locked(None, 'port_error')
             buffered = self.grbl._grbl_rx_buffer if self.grbl._grbl_rx_port is port else b''
             # Only complete records are classified. A fragment stays buffered so the
@@ -2876,7 +2876,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 dialog.show_error(reason)
                 return
         op = self.grbl._grbl_reserve('E-Cut calibration' if action == 'calibrate' else 'E-Cut settings',
-                                motion=action == 'calibrate')
+                                     motion=action == 'calibrate')
         if op is not None:
             self._ecut_settings_task(op, dialog, action, args)
         else:
@@ -6720,7 +6720,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             try:
                 with self.app.proc_container.new('%s...' % _("Probing")):
                     self.grbl._grbl_probe_run(op, context, points, tol, travel_z, depth, probe_fr,
-                                         units_cmd, probe_timeout, **extra)
+                                              units_cmd, probe_timeout, **extra)
             finally:
                 self.grbl._grbl_release(op)
                 if start_after_probe:
@@ -6803,7 +6803,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             try:
                 with self.app.proc_container.new('%s...' % _("Probing")):
                     self.grbl._grbl_edge_probe_run(op, units, directions, travel_z, distance, feed, pulloff,
-                                              units_cmd, probe_timeout)
+                                                   units_cmd, probe_timeout)
             finally:
                 self.grbl._grbl_release(op)
 

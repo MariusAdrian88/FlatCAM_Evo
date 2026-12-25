@@ -885,7 +885,7 @@ class GrblClient:
                 except errors as err:
                     with self._grbl_op_lock:
                         self._grbl_unclosed_ports.append(port)
-                    self.app.log.error("ToolLevelling._grbl_close_port() -> %s" % str(err))
+                    self.app.log.error("GrblClient._grbl_close_port() -> %s" % str(err))
                     self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The port did not close"), str(err)))
                 else:
                     if closed_text:
@@ -985,7 +985,7 @@ class GrblClient:
                 sent = False        # the reset did not leave the output buffer
         except (serial.SerialException, OSError) as err:
             sent = False
-            self.app.log.error("ToolGcodeSender._grbl_shutdown() -> %s" % str(err))
+            self.app.log.error("GrblClient._grbl_shutdown() -> %s" % str(err))
         self._grbl_force_close()
         with self._grbl_op_lock:
             # a stop that nothing confirmed stays known through a second shutdown and a reconnect: only the
@@ -1177,7 +1177,7 @@ class GrblClient:
             except (serial.SerialException, OSError) as err:
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
-                self.app.log.error("ToolLevelling._grbl_start_op(%s) -> %s" % (name, str(err)))
+                self.app.log.error("GrblClient._grbl_start_op(%s) -> %s" % (name, str(err)))
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The serial port failed"), str(err)))
             finally:
                 self._grbl_release(op)
@@ -1238,7 +1238,7 @@ class GrblClient:
                     try:
                         op.port.write(self._grbl_realtime_byte(b'!'))
                     except (serial.SerialException, OSError) as err:
-                        self.app.log.error("ToolLevelling._grbl_failure_locked() -> %s" % str(err))
+                        self.app.log.error("GrblClient._grbl_failure_locked() -> %s" % str(err))
 
     def _grbl_readline(self, op, port):
         """One reader across the reset boundary; never acquire the operation lock here."""
@@ -1268,7 +1268,7 @@ class GrblClient:
         finally:
             self._grbl_op_lock.acquire()
         if error is not None:
-            self.app.log.error("ToolLevelling._grbl_read_more_locked() -> %s" % str(error))
+            self.app.log.error("GrblClient._grbl_read_more_locked() -> %s" % str(error))
             self._grbl_failure_locked(op, 'port_error')
             return 'port_error'
         if not self._grbl_active_locked(op, port):
@@ -1310,7 +1310,7 @@ class GrblClient:
                     reads_left -= 1
                     bytes_left -= len(chunk)
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolLevelling._grbl_prepare_locked() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_prepare_locked() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
                 return '', 'port_error'
             lines = self._grbl_rx_buffer.split(b'\n')
@@ -1407,7 +1407,7 @@ class GrblClient:
         try:
             write_all(self.grbl_ser_port, self._grbl_realtime_byte(data))
         except (serial.SerialException, OSError) as err:
-            self.app.log.error("ToolLevelling._grbl_write_realtime_locked() -> %s" % str(err))
+            self.app.log.error("GrblClient._grbl_write_realtime_locked() -> %s" % str(err))
             return False
         return True
 
@@ -1498,7 +1498,7 @@ class GrblClient:
                 op.homing = HOMING_LINE_RE.fullmatch(cmd.replace(' ', '')) is not None
                 write_all(port, (cmd + '\n').encode('utf-8'))
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolLevelling._grbl_transact() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_transact() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
                 return '', 'port_error'
 
@@ -1527,7 +1527,7 @@ class GrblClient:
             try:
                 chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolLevelling._grbl_transact() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_transact() -> %s" % str(err))
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
                 return '\n'.join(decoded_lines), 'port_error'
@@ -1613,7 +1613,7 @@ class GrblClient:
                 if self._grbl_identity_pending and not callable(getattr(port, 'prepare_program', None)):
                     write_all(port, b'\x80')
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolLevelling._grbl_query_status() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_query_status() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
                 return None
 
@@ -1697,7 +1697,7 @@ class GrblClient:
             try:
                 chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolLevelling._grbl_confirm_reset() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_confirm_reset() -> %s" % str(err))
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
                 return False
@@ -1746,7 +1746,7 @@ class GrblClient:
         try:
             write_all(op.port, self._grbl_realtime_byte(b'!'))
         except (serial.SerialException, OSError) as err:
-            self.app.log.error("ToolGcodeSender._grbl_abort_stream_locked() -> %s" % str(err))
+            self.app.log.error("GrblClient._grbl_abort_stream_locked() -> %s" % str(err))
         self._grbl_recovery = 'needs_reset'
         self._grbl_reset_pending = False
         self._grbl_safety_generation += 1
@@ -1778,7 +1778,7 @@ class GrblClient:
         try:
             port.reset_input_buffer()
         except (serial.SerialException, OSError) as err:
-            self.app.log.error("ToolGcodeSender._grbl_begin_reset_epoch_locked() -> %s" % str(err))
+            self.app.log.error("GrblClient._grbl_begin_reset_epoch_locked() -> %s" % str(err))
             return False
         return True
 
@@ -1798,7 +1798,7 @@ class GrblClient:
             try:
                 write_all(port, self._grbl_realtime_byte(b'?'))
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolGcodeSender._grbl_post_reset_state() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_post_reset_state() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
                 return None
 
@@ -1810,7 +1810,7 @@ class GrblClient:
             try:
                 chunk = b'' if b'\n' in self._grbl_rx_buffer else self._grbl_readline(op, port)
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolGcodeSender._grbl_post_reset_state() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_post_reset_state() -> %s" % str(err))
                 with self._grbl_op_lock:
                     self._grbl_failure_locked(op, 'port_error')
                 return None
@@ -1858,7 +1858,7 @@ class GrblClient:
             try:
                 write_all(port, b'$C\n')
             except (serial.SerialException, OSError) as err:
-                self.app.log.error("ToolGcodeSender._grbl_exit_check_mode() -> %s" % str(err))
+                self.app.log.error("GrblClient._grbl_exit_check_mode() -> %s" % str(err))
                 self._grbl_failure_locked(op, 'port_error')
                 return 'failed'
 

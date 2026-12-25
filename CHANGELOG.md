@@ -79,6 +79,7 @@ GCode Sender, mouse wheel:
 GCode Sender, other:
 - fixed: web pendant: when all connection slots are busy, a new connection drops the oldest one that gave no token, so idle connections of another device can no longer block the pendant
 - fixed: the camera buttons say that the controller is busy when it is connected but busy. Before, the message asked to connect first
+- changed: internal structure: the GRBL client and the levelling part of the GCode Sender and of the Levelling plugin are now separate objects (tool.grbl, tool.levelling), not mixin classes. A new class LevellingEngine does the levelling computation, so the simulation and the preview use a private copy and do not wait for the live height map. The plugins read their own state directly. No setting and no file format changed
 
 Machine profile:
 - fixed: the check and the correction of a machine profile accept the G-code of the Sinumerik preprocessor (G291) and of the Heidenhain ISO preprocessor. For Heidenhain ISO, arcs, a units change and lines that are not blocks are refused with the reason

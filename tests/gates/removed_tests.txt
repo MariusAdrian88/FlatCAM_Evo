@@ -7399,3 +7399,10 @@ tests/test_automation.py::test_automation_copy_setup_text  # replaced by test_au
 # Sender audit: dead code removed.
 tests/test_camera_calibration.py::TestCameraSenderBehaviour::test_a_measurement_without_a_fresh_z_is_refused_by_the_sender  # camera_observe was dead code and is removed
 tests/ecut/test_ecut_settings_sender.py::test_actual_backend_snapshot_roundtrips_through_all_eight_tabs  # renamed to test_actual_backend_snapshot_roundtrips_through_all_tabs
+
+# Sender audit 4bf5bc31: tests renamed or changed with the behaviour.
+tests/ecut/test_ecut_spindle.py::test_feed_hold_arriving_during_startup_clears_spindle[False]  # now unparametrized test_feed_hold_arriving_during_startup_clears_spindle
+tests/ecut/test_ecut_spindle.py::test_feed_hold_arriving_during_startup_clears_spindle[True]  # a program now pauses on a hold: test_a_hold_during_a_spindle_command_pauses_the_job_until_resume
+tests/test_grbl_console.py::TestDockedJogPage::test_simulation_starts_at_the_chosen_line_and_asks_about_an_open_edit  # renamed to ..._and_refuses_an_open_edit
+tests/test_grbl_sender_construct.py::TestBaudratePersists::test_baudrate_is_added_selected_and_saved  # renamed to ..._kept_for_the_session (plugin settings last for the session)
+tests/test_machine_profile.py::test_over_area_passes_above_over_z_and_fails_below  # now parametrized by offset_z

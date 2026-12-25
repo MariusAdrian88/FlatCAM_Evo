@@ -1598,7 +1598,7 @@ class TestJourneyPlaneAllSources(LevellingJourneyTestCase):
                             tol = tool.levelling._al_match_tolerance(list(points.values()))
                             heights = {
                                 key: tool.grbl._al_check_probe_reply('G38.2', reply, key, points, tol,
-                                                                tool.grbl.grbl_work_offset, 1.0)
+                                                                     tool.grbl.grbl_work_offset, 1.0)
                                 for key, reply in zip(sorted(points), replies)
                             }
                             tool.levelling._on_al_result_ready(
