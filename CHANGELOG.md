@@ -84,6 +84,9 @@ Machine profile:
 - fixed: the check and the correction of a machine profile accept the G-code of the Sinumerik preprocessor (G291) and of the Heidenhain ISO preprocessor. For Heidenhain ISO, arcs, a units change and lines that are not blocks are refused with the reason
 - fixed: an arc in a line that the check could not verify for another reason (for example after M8) is checked along its path against the bed, the Z travel and the areas. Before, only its end point was checked. Moves with an active cutter compensation (G41 / G42) count as not checked until G40
 
+Automation (MCP):
+- fixed: when the selected machine profile cannot be loaded (for example its file was removed), the G-code check tells the AI client again to ask you to select a machine profile and to check again. The file stays refused. The hint was lost when the check started to refuse a file for a profile that cannot be loaded
+
 24.12.2026
 
 Projects:

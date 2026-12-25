@@ -901,9 +901,11 @@ def _finisher(client, tool, action, before, targets, filled):
         names = new or ([] if action.startswith('import') else targets)
         key = action
         if action == 'check' and result.get('check') != 'checked':
-            # no export hint after violations; an 'error' says why a check could not run
-            key = None if result.get('error') else {'partial': 'check_partial',
-                                                    'not_checked': 'check_no_profile'}.get(result.get('check'))
+            # no export hint after violations. An 'error' without a note says why a check could not run.
+            # Without a usable profile the check always has a note (see Gcode._check).
+            key = {'partial': 'check_partial', 'not_checked': 'check_no_profile'}.get(result.get('check'))
+            if result.get('error') and not result.get('note'):
+                key = None
         hint = _next(key, names)
         if hint:
             result['next'] = hint

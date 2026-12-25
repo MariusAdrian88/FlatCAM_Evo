@@ -332,9 +332,11 @@ def _check(gate, profile, args):
     violations = result.violations if result else []
     assumptions = result.assumptions if result else []
     note = gate.note
-    if result is None and gate.error is None:
-        reason = ('Machine profile "%s" was not found' % profile if profile and profile != 'None'
-                  else 'No machine profile is selected')
+    # no check ran. A gate with an error and a note: the selected profile can not be loaded.
+    # An error without a note: the profile is good, but the correction of this text is refused.
+    if result is None and (gate.error is None or gate.note):
+        reason = ('Machine profile "%s" was not found or can not be loaded' % profile
+                  if profile and profile != 'None' else 'No machine profile is selected')
         note = reason + ': ask the user to select one in FlatCAM, then check again.'
     offset, limit = args.get('offset', 0), args.get('limit', 100)
     end = offset + limit
