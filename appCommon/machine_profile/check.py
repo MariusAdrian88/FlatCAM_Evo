@@ -193,14 +193,23 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
                     add(ViolationKind.Z_TRAVEL, r.line,
                         'Z %.3f is outside the travel 0..-%.3f' % (ez, profile.z_travel))
             if ex is not None and ey is not None:
-                # the tool is at least 0 wide: an end within the margin is in the area for every tool size
-                reach = (r.tool_diameter or 0.0) / 2.0 + EXCLUSION_MARGIN
+                # the tool edge must not enter the area (an unknown tool is at least 0 wide)
+                reach = (r.tool_diameter or 0.0) / 2.0 + EPS
+                # a straight move with a known start and end has a known path: an unrelated word (M8, G40) must not
+                # hide an area that the move crosses
+                straight = r.motion_mode in ('G0', 'G1') and start_known and end_known
+                shape = swept_path(r) if straight else Point(ex, ey)
+                work_z = (r.start_w[2], r.end_w[2]) if straight else (r.end_w[2],)
+                wz = None if None in work_z else min(work_z)
                 for name, polygon, strategy, over_z in areas:
-                    if strategy != 'forbid' and over_z is not None and (ez is None or ez >= over_z - EPS):
+                    # a known machine Z with an unknown work Z can not prove that the move is above the area
+                    above = ez is None if wz is None or over_z is None else wz >= over_z - EPS
+                    if strategy != 'forbid' and over_z is not None and above:
                         continue
-                    if Point(ex, ey).distance(polygon) <= reach:
-                        add(ViolationKind.EXCLUSION, r.line, 'the end point is in the exclusion area %s' % name,
-                            area=name)
+                    if shape.distance(polygon) <= reach:
+                        text = ('the end point is in the exclusion area %s' if Point(ex, ey).distance(polygon) <= reach
+                                else 'the tool path enters the exclusion area %s')
+                        add(ViolationKind.EXCLUSION, r.line, text % name, area=name)
             xy_length, z_length = known_lengths(r)
             check_feed(r, xy_length, z_length, False)
             check_spindle(r)
@@ -210,9 +219,11 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
         check_extent(r, xmin, xmax, ymin, ymax, zmin, zmax, 'path')
         if areas:
             path = swept_path(r)
-            low_z = min(r.start_m[2], r.end_m[2])
+            # Over Z is a work height, like in the travel router: the work offset of the machine does not move it
+            work_z = (r.start_w[2], r.end_w[2])
+            low_z = None if None in work_z else min(work_z)
             for name, polygon, strategy, over_z in areas:
-                if strategy != 'forbid' and over_z is not None and low_z >= over_z - EPS:
+                if strategy != 'forbid' and over_z is not None and low_z is not None and low_z >= over_z - EPS:
                     continue
                 distance = path.distance(polygon)
                 if r.tool_diameter is None and distance > EPS:
@@ -220,7 +231,8 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
                     if distance <= unknown_reach:
                         add(ViolationKind.UNVERIFIED, r.line, 'tool size unknown near area %s' % name)
                     continue
-                if distance <= (r.tool_diameter or 0.0) / 2.0 + EXCLUSION_MARGIN:
+                # the travel router stays EXCLUSION_MARGIN farther, so its detours pass
+                if distance <= (r.tool_diameter or 0.0) / 2.0 + EPS:
                     add(ViolationKind.EXCLUSION, r.line, 'the tool path enters the exclusion area %s' % name,
                         area=name)
         if r.arc_center is not None and r.arc_extent is not None:

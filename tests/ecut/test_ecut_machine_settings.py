@@ -22,9 +22,14 @@ def test_a_file_of_a_released_version_loads_with_axis_a_off(tmp_path):
     data = json.loads(engine.settings_path.read_text())
     data['machine'].pop('config_version', None)    # saved when the default had all six axes on
     data['machine']['axes'][3]['enabled'] = True
+    added = {'acceleration_profile': 'trapezoid', 'scurve_strength': 100.0,
+             'rapid_acceleration_percent': 100.0, 'rapid_settle_ms': 0.0}
+    for key in added:
+        data['machine'].pop(key, None)             # saved before the key existed
     engine.settings_path.write_text(json.dumps(data))
     module = importlib.import_module('appPlugins.Common.ecut.ecut_gcode_engine')
     restored = module.EcutGcodeEngine(pwm_api(), engine.settings_path)
+    assert {key: restored.api.config.to_dict().get(key) for key in added} == added
     assert not restored.api.config.axes[3].enabled
     assert restored.get_motion_settings()['migrated_a_off']
     with pytest.raises(Exception):
@@ -299,6 +304,24 @@ def test_manual_generic_output_preserves_spindle_cache_and_manual_spindle_off_re
         assert api._spindle_rpm == 1000
         assert api._spindle_direction == 'SPINDLE_CW'
         port.set_manual_output(7, False, revision)
+        port.set_manual_output(0, False, revision)
+        port.set_manual_output(0, True, revision)       # the spindle output by hand: the status says it runs
+        port.reset_input_buffer()
+        port.write(b'?')
+        assert b'|A:S' in read_reply(port)
+        port.set_manual_output(0, False, revision)
+        # an inverted output starts its load at the low level: that is the click the open door refuses
+        api.config.outputs['SPINDLE_CW'].inverted = True
+        api._initialized_config = api.config.to_dict()
+        refused = []
+        api._check_resume_inputs, check = lambda: refused.append(True), api._check_resume_inputs
+        port.set_manual_output(0, True, engine.get_motion_settings()['revision'])
+        assert not refused
+        port.set_manual_output(0, False, engine.get_motion_settings()['revision'])
+        assert refused
+        api._check_resume_inputs = check
+        api.config.outputs['SPINDLE_CW'].inverted = False
+        api._initialized_config = api.config.to_dict()
         port.set_manual_output(0, False, revision)
         with pytest.raises(Exception, match='spindle.*off'):
             port.calibration_move(0, 1, 60, revision)

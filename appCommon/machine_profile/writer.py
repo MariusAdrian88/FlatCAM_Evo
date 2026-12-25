@@ -17,14 +17,13 @@ import re
 from typing import NamedTuple, Optional
 
 from appCommon.machine_profile.correct import CorrectionRefused
-from appCommon.machine_profile.output import correction_matrix, has_reject, prepare_output, setup_from_profile
-from appCommon.machine_profile.profile import RESERVED_NAME, active_profile, resolve_profiles_folder
+from appCommon.machine_profile.output import corrected_header, correction_matrix, has_reject, prepare_output, \
+    setup_from_profile
+from appCommon.machine_profile.profile import RESERVED_NAME, content_hash, load_active, resolve_profiles_folder
 from appCommon.machine_profile.records import CheckResult, CheckStatus, Purpose, ViolationKind
 
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
-
-_MISSING_WARNED = set()
 
 
 class OutputRejected(Exception):
@@ -50,19 +49,26 @@ def _join(*notes) -> Optional[str]:
     return '. '.join(notes) if notes else None
 
 
+def _unloadable(name: str, reason: str) -> FileGate:
+    """A selected profile that cannot be loaded refuses the file: it would be written with no check."""
+    return FileGate(False, _('Machine profile "%s": file not written. The profile cannot be loaded: %s. Repair it '
+                             'or select "None".') % (name, reason),
+                    note=_('Machine profile "%s" was not found or cannot be loaded') % name)
+
+
 def calibration_file_text(name: str, configured_folder: str, data_path: str, text: str, dialect: Optional[str],
                           units: str, decimals: int = 4) -> FileGate:
     """
     The gate of the calibration pattern (Purpose.CALIBRATION): the text is checked but never corrected, not by the
     matrix of the profile (which is the one under test) and not by a candidate. The text to write (`FileGate.text`)
-    has the first comment line `(Machine profile: <name>, uncorrected (calibration))`. With the profile "None" or a
-    missing profile nothing is added (`text` is None).
+    has the first comment line `(Machine profile: <name>, uncorrected (calibration))`. With the profile "None"
+    nothing is added (`text` is None). A selected profile that cannot be loaded refuses the file.
     """
     if not name or name == RESERVED_NAME:
         return FileGate()
-    profile = active_profile(name, resolve_profiles_folder(configured_folder or '', data_path))
+    profile, reason = load_active(name, resolve_profiles_folder(configured_folder or '', data_path))
     if profile is None:
-        return FileGate(note=_('Machine profile "%s" not found: the output is not checked') % name)
+        return _unloadable(name, reason)
     out, result = prepare_output(text, Purpose.CALIBRATION, setup_from_profile(profile, dialect, _units_word(units)),
                                  profile, decimals)
     if has_reject(result):
@@ -92,16 +98,21 @@ def gate_file_text(name: str, configured_folder: str, data_path: str, text: str,
     """
     if not name or name == RESERVED_NAME:
         return FileGate()
-    profile = active_profile(name, resolve_profiles_folder(configured_folder or '', data_path))
+    profile, reason = load_active(name, resolve_profiles_folder(configured_folder or '', data_path))
     if profile is None:
-        if name in _MISSING_WARNED:
-            return FileGate()
-        _MISSING_WARNED.add(name)
-        return FileGate(note=_('Machine profile "%s" not found: the output is not checked') % name)
+        return _unloadable(name, reason)
     apply = False
     source_note = None
     ask = False
-    if correct and correction_matrix(profile) is not None:
+    header = corrected_header(text) if correct else None
+    if header is not None:
+        # never correct a text a second time, and the user has nothing to answer
+        if header == (re.sub(r'[()\r\n;]', ' ', profile.name), content_hash(profile)[:12]):
+            source_note = _('not corrected again: the text is already corrected')
+        else:
+            source_note = _('not corrected again: the text is already corrected by another machine profile or '
+                            'calibration, regenerate the job')
+    elif correct and correction_matrix(profile) is not None:
         if provenance:
             if provenance.get('bed_legacy'):
                 return FileGate(False, _('Machine profile "%s": file not written. The job holds the old bed '

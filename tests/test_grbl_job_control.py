@@ -141,6 +141,18 @@ class TestCheckModeJob(unittest.TestCase):
                 self.assertTrue(any('[success]' in t and 'no error' in t for t in emitted(tool)))
                 self.assertFalse(tool._grbl_stream_dirty)
 
+        # grblHAL refuses all G-code after an error: only the bad line is reported
+        with self.subTest(case='grblhal_error'):
+            port = create_virtual_port('virtual_grblhal')
+            self.addCleanup(port.close)
+            port.readlines()
+            tool = make_stream_tool(port, 'G1 X1 F100\nG5000\nG1 X2\nG1 X3', check_mode=True)
+            tool._grbl_grblhal = True
+            fast_timeouts(tool)
+            tool.on_start()
+            self.assertEqual(ended_how(tool), 'check_failed', emitted(tool))
+            self.assertEqual(tool._stream_result['errors'], [2])
+
     def test_a_refused_check_mode_tells_the_reason(self):
         fake = FakeGrbl(replies={'$C': ['error:9']})
         tool = make_stream_tool(fake, check_mode=True)
@@ -164,7 +176,7 @@ class TestCheckModeJob(unittest.TestCase):
                 tool.app.ui.plot_tab_area = tabs
                 tool.app.area_3d_tab = plot
                 tool.view3d = MagicMock()
-                tool.on_show_3d = lambda: tabs.setCurrentWidget(plot)
+                tool.on_show_3d = lambda prepare=True: tabs.setCurrentWidget(plot)
                 during = []
 
                 def observe():
@@ -1136,6 +1148,34 @@ class TestSenderRestart(unittest.TestCase):
                     self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in commands))
                     self.assertIn('ERROR', str(tool.app.inform.emit.call_args_list[-1]))
 
+    def test_restart_above_the_clearance_moves_xy_before_z_and_never_uses_the_cutting_feed_to_plunge(self):
+        cases = (
+            # (status report, $# TLO) of a tool above the clearance, in the work frame of the preamble
+            ('<Idle|MPos:50.000,60.000,20.000|FS:0,0>', '[TLO:0.000]'),
+            # the preamble writes G49: the live Z -5 is Z 5 after it
+            ('<Idle|MPos:50.000,60.000,5.000|FS:0,0>', '[TLO:10.000]'),
+        )
+        for report, tlo in cases:
+            with self.subTest(report=report):
+                tool, fake = self.make_tool()
+                fake.replies['?'] = [report]
+                fake.replies['$#'] = ['[G54:0,0,0]', '[G92:0,0,0]', tlo, 'ok']
+                tool.on_start()
+                commands = fake.commands()
+                self.assertLess(commands.index('G0 X1.0000 Y2.0000'), commands.index('G0 Z3.0000'))
+        with self.subTest('plunge feed, then the modal feed again'):
+            lines = PROGRAM[:8] + ['G1 Z-1 F60', 'G1 X10 F300', 'G1 Y10']
+            out = SenderGen.restart_preamble(lines, len(lines), 3, 'MM')[0]
+            self.assertEqual(out[out.index('G1 Z-1.0000 F60.0000') + 1], 'F300.0000')
+
+    def test_restart_of_a_relative_program_without_a_program_start_position_is_refused(self):
+        tool, fake = self.make_tool(5)
+        tool._target().source_file = '\n'.join(
+            ['G21 G94 G17 M5 M9', 'G91', 'G0 Z5', 'G0 X10 Y10', 'G1 X5 F100'])
+        tool.on_start()
+        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
+        self.assertIn('G91', str(tool.app.inform.emit.call_args_list[-1]))
+
     def test_a_cancelled_or_unknown_restart_writes_nothing(self):
         with self.subTest('cancel releases the reserved operation'):
             tool, fake = self.make_tool(None)
@@ -1687,8 +1727,9 @@ class BrakeFake(FakeGrbl):
     `banner_at` is a startup banner instead. Each '?' takes 1 s of the fake clock.
     """
 
-    def __init__(self, clock, holds=3, banner_at=None, stopped_at=None, stopped='Alarm:1', **kwargs):
+    def __init__(self, clock, holds=3, banner_at=None, stopped_at=None, stopped='Alarm:1', silent=False, **kwargs):
         super().__init__(**kwargs)
+        self.silent = silent
         self.stopped_at = stopped_at
         self.stopped = stopped
         self.clock = clock
@@ -1701,6 +1742,8 @@ class BrakeFake(FakeGrbl):
         if cmd == '?':
             self.clock.now += 1.0
             self.queries += 1
+            if self.silent:
+                return
             if self.queries == self.banner_at:
                 self._send("Grbl 1.1h ['$' for help]")
             elif self.queries == self.stopped_at:
@@ -1804,6 +1847,59 @@ class TestStopResetsAfterHold(unittest.TestCase):
         self.assertFalse(tool.ui.hold_button.setEnabled.call_args.args[0])
         self.assertIsNone(tool.ui.status_strip.set_recovery.call_args.args[0])
 
+    def test_stop_during_homing_resets_at_once(self):
+        # GRBL and grblHAL ignore a feed hold in a home cycle: the reset byte cannot wait for one
+        for case in ('home_button', 'console_home', 'reported_home', 'emergency_stop'):
+            with self.subTest(case=case):
+                self.setUp()
+                sent = threading.Event()
+
+                class Homing(BrakeFake):
+                    def _answer(self, cmd):
+                        if cmd.upper().startswith('$H'):
+                            sent.set()      # no ok while the machine homes
+                            return
+                        super()._answer(cmd)
+
+                fake = Homing(self.clock, holds=float('inf'))
+                tool = self.make_tool(fake)
+                tool._grbl_stale_notified = False
+                tool._controller_state = 'Home' if case == 'reported_home' else 'Idle'
+                thread = None
+                if case == 'console_home':
+                    tool.ui.grbl_command_entry.get_value.return_value = '$hx'
+                    tool.on_grbl_send_command()
+                    thread = threading.Thread(target=self.queue.pop(0)[1])
+                    thread.start()
+                    self.assertTrue(sent.wait(30))
+                elif case != 'reported_home':
+                    self.assertIsNotNone(tool._grbl_reserve('home', motion=True))
+                getattr(tool, 'on_emergency_stop' if case == 'emergency_stop' else 'on_stream_stop')()
+                self.assertIn(b'\x18', fake.written)
+                self.assertNotIn(b'?', fake.written)
+                self.assertEqual(tool._grbl_recovery, 'needs_reset')
+                if thread is not None:
+                    thread.join(30)
+                    self.assertFalse(thread.is_alive())
+
+    def test_stop_with_no_ok_yet_or_a_silent_controller_resets_early_and_shows_no_error(self):
+        for silent in (False, True):
+            with self.subTest(silent=silent):
+                self.setUp()
+
+                def tick():
+                    self.clock.now += 0.01      # time goes on also while nothing is asked
+                    return self.clock.now
+                sys.modules[ToolGCodeSender.__module__].time.monotonic = tick
+                fake = BrakeFake(self.clock, holds=1, silent=silent)
+                tool = self.make_tool(fake)
+                tool._grbl_rx_port, tool._grbl_reply_pending = fake, True       # a probe move or G4 waits for ok
+                tool._grbl_stale_notified = False
+                tool.on_stream_stop()
+                self.pump()
+                self.assertLess(fake.reset_at, 3.0)
+                self.assertFalse(any('did not answer' in text for text in emitted(tool)))
+
     def test_stop_resets_after_5_s_of_hold(self):
         fake = BrakeFake(self.clock, holds=float('inf'))
         tool = self.make_tool(fake)
@@ -1900,10 +1996,10 @@ class TestStopResetsAfterHold(unittest.TestCase):
         started, release = threading.Event(), threading.Event()
         real_query = tool._grbl_query_status
 
-        def blocked_query(op, timeout=0.5):
+        def blocked_query(op, **kwargs):
             started.set()
             release.wait(30)
-            return real_query(op, timeout=timeout)
+            return real_query(op, **kwargs)
         tool._grbl_query_status = blocked_query
         tool.on_stream_stop()
         thread = threading.Thread(target=self.queue.pop(0)[1])
@@ -2696,6 +2792,49 @@ class TestStopResets(unittest.TestCase):
                 self.assertEqual(port.written[-2:], [b'!', b'\x18'])
                 if not stuck:
                     self.assertGreater(port.closed_after, 3)
+
+    def test_plugin_close_during_an_operation_writes_nothing_after_the_reset(self):
+        class BusyPort(FakeGrbl):
+            """The worker of the operation acts while the stop bytes leave the output buffer."""
+            hook = None
+
+            @property
+            def out_waiting(self):
+                if self.hook is not None:
+                    hook, self.hook = self.hook, None
+                    hook()
+                return 0
+        port = BusyPort()
+        tool = make_stream_tool(port)
+        tool.grbl_port_closed_sig = MagicMock()
+        op = tool._grbl_reserve('command', motion=True)
+        port.hook = lambda: tool._grbl_transact(op, 'G0 X10', timeout=0.05)
+        tool._grbl_shutdown()
+        self.assertIn(b'\x18', port.written)
+        self.assertNotIn(b'G0 X10\n', port.written)
+
+    def test_abort_current_task_and_disconnect_leave_a_working_machine_alone(self):
+        from tests.test_grbl_console import drop_console_event_filters
+        tool = ToolGCodeSender(make_app())
+        tool.build_ui()
+        self.addCleanup(drop_console_event_filters)
+        port = FakeGrbl()
+        tool.grbl_ser_port = port
+        tool._grbl_connected = True
+        tool.al_heights_valid = True
+        # Ctrl+Alt+X: the application emits cleanup
+        for connected in tool.app.cleanup.connect.call_args_list:
+            connected.args[0]()
+        self.assertTrue(port.is_open)
+        self.assertEqual(port.written, [])
+        self.assertTrue(tool.al_heights_valid)
+        # Disconnect with the spindle on
+        tool._spindle_on = True
+        tool.on_grbl_connect()
+        self.assertTrue(port.is_open)
+        tool._spindle_on = False
+        tool.on_grbl_connect()
+        self.assertFalse(port.is_open)
 
     def test_manual_reference_of_xyz_ends_needs_home(self):
         tool, fake = self.make_tool()

@@ -13,6 +13,7 @@ from camlib import app_option as project_option, deepcopy_keep_geometry
 from PyQt6 import QtCore, QtWidgets, QtGui
 from PyQt6.QtCore import Qt
 from appEditors.removed_object import exit_editor_of_removed_object
+from appTool import AppTool
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
 from appEditors.exc_plugins.ExcDrillPlugin import ExcDrillEditorTool
 from appEditors.exc_plugins.ExcSlotPlugin import ExcSlotEditorTool
@@ -250,7 +251,8 @@ class SelectEditorExc(FCShapeTool):
 
         # make sure that the Tools tab is removed
         try:
-            self.draw_app.app.ui.notebook.removeTab(2)
+            if not AppTool.machine_needs_panel(self.draw_app.app):
+                self.draw_app.app.ui.notebook.removeTab(2)
         except Exception:
             pass
 

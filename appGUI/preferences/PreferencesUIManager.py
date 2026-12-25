@@ -26,6 +26,18 @@ if '_' not in builtins.__dict__:
 # '#RRGGBB' or '#RRGGBBAA'
 _COLOR_RE = re.compile(r'#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?')
 
+# Sender lengths and feeds that are stored in the units that a key names: {units key: option keys}
+SENDER_UNIT_GROUPS = {
+    'tools_grbl_toolchange_units': (
+        'tools_grbl_toolchange_probe_distance', 'tools_grbl_toolchange_clearance', 'tools_grbl_toolchange_probe_feed',
+        'tools_grbl_toolchange_xy_tolerance', 'tools_grbl_toolchange_thickness'),
+    'tools_grbl_edge_units': (
+        'tools_grbl_edge_distance', 'tools_grbl_edge_feed', 'tools_grbl_edge_pulloff', 'tools_grbl_edge_travelz'),
+    'tools_camera_tolerance_units': ('tools_camera_verify_tolerance', 'tools_camera_view_tolerance'),
+    'tools_camera_alignment_tolerance_units': ('tools_camera_alignment_tolerance',),
+}
+SENDER_UNITS_KEYS = {key: units_key for units_key, keys in SENDER_UNIT_GROUPS.items() for key in keys}
+
 
 class PreferencesUIManager(QtCore.QObject):
 
@@ -584,6 +596,44 @@ class PreferencesUIManager(QtCore.QObject):
                 self.ui.plugin_eng_pref_form.tools_grbl_group.toolchange_xy_entry,
             "tools_grbl_toolchange_thickness":
                 self.ui.plugin_eng_pref_form.tools_grbl_group.toolchange_thickness_entry,
+            "tools_grbl_ecut_accel_profile":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.ecut_accel_profile_combo,
+            "tools_grbl_ecut_scurve_strength":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.ecut_scurve_strength_entry,
+            "tools_grbl_ecut_rapid_accel":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.ecut_rapid_accel_entry,
+            "tools_grbl_ecut_rapid_settle":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.ecut_rapid_settle_entry,
+            "tools_grbl_ecut_machine":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.ecut_machine_field,
+            "tools_grbl_spindle_rpm":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.spindle_rpm_entry,
+            "tools_grbl_console_visible":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.console_visible_cb,
+            "tools_gcode_fit_view":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.fit_view_cb,
+            "tools_grbl_pendant_enabled":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.pendant_enabled_cb,
+            "tools_grbl_edge_distance":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.edge_distance_entry,
+            "tools_grbl_edge_feed":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.edge_feed_entry,
+            "tools_grbl_edge_pulloff":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.edge_pulloff_entry,
+            "tools_grbl_edge_travelz":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.edge_travelz_entry,
+            "tools_camera_device":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_device_entry,
+            "tools_camera_rotation":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_rotation_combo,
+            "tools_camera_mirror":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_mirror_cb,
+            "tools_camera_verify_tolerance":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_verify_tolerance_entry,
+            "tools_camera_view_tolerance":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_view_tolerance_entry,
+            "tools_camera_alignment_tolerance":
+                self.ui.plugin_eng_pref_form.tools_grbl_group.camera_alignment_tolerance_entry,
 
             # Drilling Tool
             "tools_drill_tool_order":   self.ui.plugin_pref_form.tools_drill_group.order_combo,
@@ -1366,18 +1416,17 @@ class PreferencesUIManager(QtCore.QObject):
                 # Convert straight from the original draft, not from the rounded restored widget.
                 canonical[key] = convert_options({**effective, key: value}, draft_units, 'MM', (key,)).get(key, value)
                 project[key] = convert_options({**effective, key: value}, draft_units, units, (key,)).get(key, value)
-        grbl_lengths = ('tools_grbl_toolchange_probe_distance', 'tools_grbl_toolchange_clearance',
-                        'tools_grbl_toolchange_probe_feed', 'tools_grbl_toolchange_xy_tolerance',
-                        'tools_grbl_toolchange_thickness')
-        # The Sender form always shows mm, independent of the project. If a legacy inch setting
-        # is edited, move the whole group to mm without rounding its untouched values.
-        if self.defaults.get('tools_grbl_toolchange_units') == 'IN' and any(key in edited for key in grbl_lengths):
-            for key in grbl_lengths:
+        # The Sender form always shows mm, independent of the project. If a value of a group that is stored in
+        # inches is edited, move the whole group to mm without rounding its untouched values.
+        for units_key, lengths in SENDER_UNIT_GROUPS.items():
+            if self.defaults.get(units_key) != 'IN' or not any(key in edited for key in lengths):
+                continue
+            for key in lengths:
                 if key not in edited:
                     value = self._pref(key)
                     if isinstance(value, (int, float)):
                         self.defaults[key] = value * 25.4
-            self.defaults['tools_grbl_toolchange_units'] = 'MM'
+            self.defaults[units_key] = 'MM'
         for option, value in edited.items():
             try:
                 if option in self.alpha_color_keys:
@@ -1479,11 +1528,11 @@ class PreferencesUIManager(QtCore.QObject):
                 value = convert_options(conversion, source_units, self._shown_units, (field,)).get(field, value)
             if field == 'tools_grbl_toolchange_plate' and value in (None, 'none'):
                 value = 'disabled'
-            if (field.startswith('tools_grbl_toolchange_') and isinstance(value, (int, float)) and
-                    self._pref('tools_grbl_toolchange_units', def_dict) == 'IN'):
+            units_key = SENDER_UNITS_KEYS.get(field)
+            if units_key and isinstance(value, (int, float)) and self._pref(units_key, def_dict) == 'IN':
                 value *= 25.4
             # log.debug("value is " + str(value) + " and factor is "+str(factor))
-            if (factor is not None and not isinstance(value, str) and
+            if (factor is not None and not isinstance(value, str) and units_key is None and
                     not field.startswith('tools_grbl_toolchange_')):
                 value *= factor
 

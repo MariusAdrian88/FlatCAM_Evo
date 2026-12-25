@@ -1738,6 +1738,24 @@ def test_factory_probe_keeps_the_film_fullprecision_sibling(pref_app):
     pref_app.options = mm
 
 
+def test_unit_switch_shows_the_profile_station_in_the_new_units():
+    from appCommon.machine_profile.profile import MachineProfile
+    from appHandlers.appUnits import refresh_unit_views
+    from unittest.mock import patch
+
+    profile = MachineProfile(name='m', toolchange=(25.4, 50.8, -2.0))
+    preferences = Mock(locked_values={})
+    preferences.has_pending_edits.return_value = False
+    app = SimpleNamespace(headless=False, ui=SimpleNamespace(), options={'units': 'IN', 'global_machine_profile': 'm'},
+                          app_units='IN', preferencesUiManager=preferences, milling_tool=None, drilling_tool=None,
+                          paste_tool=None, plotcanvas=None)
+    with patch('appCommon.machine_profile.facts.active_profile', return_value=profile), \
+            patch('appCommon.machine_profile.facts._selection', return_value=('', 'm')):
+        refresh_unit_views(app)
+
+    assert preferences.set_locked.call_args.args[1]['tools_mill_toolchangexy'] == '1.0, 2.0'
+
+
 def _reopen_in_context(app, tab, panel=None, kind=None):
     """Close the Preferences window and open it again with the notebook on the tab (the Plugin tab holds the panel)."""
     from appTool import AppTool

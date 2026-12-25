@@ -11,6 +11,7 @@ import itertools
 import math
 import re
 
+from appPlugins.Common.ecut.ecut_planner import SCURVE_PEAK
 from appPlugins.Common.gcode_segment import _ModalState, _COMMENT_RE, _WORD_RE, _words
 from appPlugins.Common.grbl.grbl_client import dwell_seconds
 
@@ -148,23 +149,36 @@ def _a_move_seconds(motion, length_mm, d_a, feed_mm, a_feed, imperial, rule, rap
 
 @dataclasses.dataclass(frozen=True)
 class Motion:
-    """The acceleration settings of a GRBL / grblHAL controller: `$120`-`$122` (mm/s^2) and `$11` (mm)."""
+    """
+    The acceleration settings of a controller: `$120`-`$122` (mm/s^2) and `$11` (mm). The other fields are the
+    planner settings of the E-Cut; their defaults are the GRBL behavior.
+    """
     accel: tuple
     deviation: float
+    ramp: float = 1.0           # the ramps along the path take this much longer (S-curve)
+    rapid_scale: float = 1.0    # the part of the acceleration that a rapid uses
+    settle_s: float = 0.0       # the pause between a rapid and the next feed move
 
     def limit(self, unit):
         """:return: the highest acceleration along the unit vector that overloads no axis (mm/s^2)"""
         return min(value / abs(part) for value, part in zip(self.accel, unit) if abs(part) > 1e-12)
 
 
-def motion_of(settings):
-    """:return: the Motion of the parsed `$$` values, or None when one of them is not known"""
+def motion_of(settings, tuning=None):
+    """
+    :param tuning: the planner values of the E-Cut (the keys of EcutBoardConfig), or None
+    :return: the Motion of the parsed `$$` values, or None when one of them is not known
+    """
     values = [(settings or {}).get(number) for number in (120, 121, 122, 11)]
     if any(value is None or not math.isfinite(value) for value in values):
         return None
     if min(values[:3]) <= 0.0 or values[3] < 0.0:
         return None
-    return Motion(tuple(values[:3]), values[3])
+    tuning = tuning or {}
+    strength = tuning.get('scurve_strength', 0.0) if tuning.get('acceleration_profile') == 'scurve' else 0.0
+    return Motion(tuple(values[:3]), values[3], ramp=1.0 + (SCURVE_PEAK - 1.0) * strength / 100.0,
+                  rapid_scale=tuning.get('rapid_acceleration_percent', 100.0) / 100.0,
+                  settle_s=tuning.get('rapid_settle_ms', 0.0) / 1000.0)
 
 
 def _unit(vector):
@@ -215,9 +229,12 @@ def _run_seconds(run, motion):
     """
     The seconds of the moves of a run that starts and ends with the machine at rest.
 
-    :param run: 1 (length mm, speed mm/s, direction at the start, direction at the end) per move
+    :param run: 1 (rapid, length mm, speed mm/s, direction at the start, direction at the end) per move
     """
-    accels = [min(motion.limit(first), motion.limit(last)) for _length, _speed, first, last in run]
+    # the ramp and rapid settings change the acceleration along the path, not the speed through a corner
+    accels = [min(motion.limit(first), motion.limit(last)) / motion.ramp * (motion.rapid_scale if rapid else 1.0)
+              for rapid, _length, _speed, first, last in run]
+    run = [move[1:] for move in run]
     speeds = [0.0] * (len(run) + 1)         # the speed at the start of each move, and at the end of the last
     for k in range(1, len(run)):
         speeds[k] = min(run[k - 1][1], run[k][1], _junction_speed(run[k - 1][3], run[k][2], motion))
@@ -228,20 +245,22 @@ def _run_seconds(run, motion):
     return [_block_seconds(run[k][0], speeds[k], speeds[k + 1], run[k][1], accels[k]) for k in range(len(run))]
 
 
-def _add_acceleration(out, moves, motion):
+def _add_acceleration(out, moves, motion, stops=()):
     """Replace the times of the `moves` (line index, rapid, length, speed, directions) in `out`; a line between 2
-    moves that has a time of its own (a dwell, a move with A, G93) stops the machine."""
+    moves that has a time of its own (a dwell, a move with A, G93) stops the machine, and so does each line index
+    of `stops` before its move."""
     run = []
 
     def flush():
-        for (index, rapid, *_block), seconds in zip(run, _run_seconds([move[2:] for move in run], motion)):
+        for (index, rapid, *_block), seconds in zip(run, _run_seconds([move[1:] for move in run], motion)):
             out[index] = (0.0, seconds, out[index][2]) if rapid else (seconds, 0.0, out[index][2])
         run.clear()
 
     for move in moves:
         if run:
             between = out[run[-1][0] + 1:move[0]]
-            if any(sum(part) > 0.0 for part in between) or out[move[0]][2] > 0.0 or out[run[-1][0]][2] > 0.0:
+            if (move[0] in stops or any(sum(part) > 0.0 for part in between) or out[move[0]][2] > 0.0
+                    or out[run[-1][0]][2] > 0.0):
                 flush()
         run.append(move)
     flush()
@@ -285,6 +304,8 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
     plane = 17
     out = []
     moves = []                          # the moves that the acceleration model times
+    settles = set()                     # the lines of the feed moves that wait for the machine to settle
+    after_rapid = False
     for raw in lines:
         # the controller reads lower case words: read them as the stream does
         line = _COMMENT_RE.sub(' ', raw).split(';')[0].upper()
@@ -314,6 +335,9 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
         feed_s = 0.0
         rapid_s = 0.0
         if info is not None:
+            # a canned cycle (grblHAL) moves more than its words say: no estimate is better than 0 seconds
+            if any(letter == 'G' and value in (73, 76, 81, 82, 83, 84, 85, 86, 89) for letter, value in info['words']):
+                return None
             d_a = 0.0
             if 'A' in info['letters']:
                 if a_rule is None:
@@ -327,6 +351,16 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
             # a native full circle has no axis word: its end is its start
             full_circle = state.motion in (2, 3) and any(letter in 'IJK' for letter, _value in info['words'])
             moved = bool(info['axes']) or full_circle or d_a > 0.0
+            # the E-Cut rule: 1 pause between a rapid that moves and the next feed move that moves
+            if (motion is not None and motion.settle_s and not info['blocked']
+                    and state.motion in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5)
+                    and (full_circle or d_a > 0.0
+                         or any(info['start'][a] != state.pos[a] for a in info['axes'] if a in 'XYZ'))):
+                if state.motion == 0:
+                    after_rapid = True
+                elif after_rapid:
+                    settles.add(len(out))
+                    after_rapid = False
             if moved and not info['blocked'] and state.inverse and state.motion in (1, 2, 3):
                 # G93: the block takes 60 / F seconds, with the F word of that block
                 block_feed = [value for letter, value in info['words'] if letter == 'F']
@@ -380,7 +414,10 @@ def line_parts(lines, rapid_mm_min, units, a_rule=None, motion=None):
                                           first, last))
         out.append((feed_s, rapid_s, dwell_s))
     if moves:
-        _add_acceleration(out, moves, motion)
+        _add_acceleration(out, moves, motion, settles)
+    for index in settles:
+        feed_s, rapid_s, dwell_s = out[index]
+        out[index] = (feed_s, rapid_s, dwell_s + motion.settle_s)     # no override changes the pause
     return out
 
 

@@ -55,14 +55,15 @@ input { width:100%; font-size:18px; padding:8px; border-radius:6px; border:0; }
 <div id="recovery"></div>
 <div id="refusal"></div>
 <div id="permissions" class="card">Waiting for pendant status</div>
+<!-- Outside the fieldset: a stale or lost status must never block a stop. -->
+<div class="row">
+  <button class="stop" id="stop" data-a="stop">Stop</button>
+  <button class="estop" id="estop" data-a="estop">E-Stop</button>
+</div>
 <fieldset id="controls" disabled>
 <div class="row">
   <button class="hold" data-a="hold">Hold</button>
   <button class="resume" data-a="resume">Resume</button>
-</div>
-<div class="row">
-  <button class="stop" data-a="stop">Stop</button>
-  <button class="estop" data-a="estop">E-Stop</button>
 </div>
 <div class="row">
   <button data-a="feed_ov" data-v="-10">Feed -10</button>
@@ -70,7 +71,7 @@ input { width:100%; font-size:18px; padding:8px; border-radius:6px; border:0; }
   <button data-a="feed_ov" data-v="+10">Feed +10</button>
 </div>
 <div class="card" id="motion" style="display:none">
-  <label>Step <input id="step" type="number" inputmode="decimal" min="0.001" step="any" value="1"></label>
+  <label>Step <span id="stepunit"></span> <input id="step" type="number" inputmode="decimal" min="0.001" step="any" value="1"></label>
   <div class="pad" style="margin-top:8px">
     <button data-j="xminus_yplus">X- Y+</button><button data-j="yplus">Y+</button>
     <button data-j="xplus_yplus">X+ Y+</button><button data-j="zplus">Z+</button>
@@ -104,19 +105,26 @@ function api(path, body, signal) {
     return r.json();
   });
 }
-var latest = 0, pending = null;
+var latest = 0, pending = null, units = null;
 function feedback(text) { $('refusal').textContent = text; $('refusal').style.display = 'block'; }
 function send(body) {
   var attempt = ++latest;
   pending = null;
   feedback(body.action + ': sending');
+  setTimeout(function () {
+    if (attempt === latest && $('refusal').textContent === body.action + ': sending') { lost(body); }
+  }, statusTimeout);
   api('/cmd', body).then(function (receipt) {
     if (attempt !== latest) { return; }
     pending = {id:receipt.id, action:body.action, since:performance.now()};
     feedback(body.action + ': queued');
   }).catch(function (err) {
-    if (attempt === latest) { feedback(body.action + ': ' + (err.message.startsWith('Refused:') ? err.message : 'delivery unknown')); }
+    if (attempt !== latest) { return; }
+    if (err.message.startsWith('Refused:')) { feedback(body.action + ': ' + err.message); } else { lost(body); }
   });
+}
+function lost(body) {
+  feedback(body.action + ': NOT CONFIRMED, no answer from FlatCAM. Check the machine and use its own controls.');
 }
 function fmt(n) { return (typeof n === 'number') ? n.toFixed(3) : '-'; }
 function clock(s) {
@@ -126,11 +134,18 @@ function clock(s) {
 }
 function show(s) {
   $('offline').style.display = 'none';
+  // a step typed for other units is never kept
+  if (s.units && s.units !== units) {
+    units = s.units;
+    $('step').value = units === 'IN' ? '0.05' : '1';
+    $('stepunit').textContent = units === 'IN' ? '(inch)' : '(mm)';
+  }
   var live = s.connected && s.fresh === true;
   $('controls').disabled = !live || s.monitor_only;
   $('permissions').textContent = s.monitor_only ? 'Monitor only: no commands.' :
     'Hold, Resume (can restart motion), Stop, E-Stop and feed override.' + (s.motion ? ' Jog, zero and home enabled.' : '');
-  document.querySelectorAll('button').forEach(function (b) {
+  $('stop').disabled = $('estop').disabled = !!s.monitor_only;
+  document.querySelectorAll('#controls button').forEach(function (b) {
     var action = b.dataset.a || (b.dataset.j ? 'jog' : 'zero');
     b.disabled = !(s.available || []).includes(action);
   });
@@ -167,7 +182,7 @@ var polling = false, lastStatus = null;
 var statusTimeout = 2000, statusStaleAge = 3000;
 function markStatusUnavailable() {
   $('controls').disabled = true;
-  $('permissions').textContent = 'Pendant permissions unavailable';
+  $('permissions').textContent = 'No pendant status. Only Stop and E-Stop can be tried.';
   $('ovs').textContent = '';
   $('offline').style.display = 'block';
   $('state').textContent = lastStatus === null ? 'Not connected' : 'No live status';
@@ -190,7 +205,9 @@ function poll() {
   Promise.race([api('/state', null, controller.signal), deadline]).then(function (s) {
     show(s);
     lastStatus = performance.now();
-  }).catch(function () {
+  }).catch(function (err) {
+    $('offline').textContent = err.message === 'Refused: forbidden' ?
+      'Access refused. Open the full pendant link again.' : 'Pendant link unavailable';
     markStatusUnavailable();
   }).finally(function () {
     clearTimeout(timer);
@@ -204,7 +221,7 @@ document.addEventListener('click', function (e) {
   else if (b.dataset.a) { send({ action: b.dataset.a }); }
   else if (b.dataset.j) {
     var step = parseFloat($('step').value);
-    if (step > 0) { send({ action: 'jog', direction: b.dataset.j, step: step }); }
+    if (step > 0) { send({ action: 'jog', direction: b.dataset.j, step: step, units: units }); }
   } else if (b.dataset.z) { send({ action: 'zero', axis: b.dataset.z }); }
 });
 poll();

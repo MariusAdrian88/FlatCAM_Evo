@@ -34,6 +34,22 @@ LABEL_MAX_LENGTH = 32
 SOFT_LIMIT_TOLERANCE_MAX_MM = 1.0
 BACKLASH_MAX_MM = 1.0
 CONFIG_VERSION = 2   # 2: axis A is off by default
+ACCELERATION_PROFILES = ('trapezoid', 'scurve')
+
+
+# The planner settings that the application owns (Preferences): the driver does not keep them in its file.
+PLANNER_TUNING_FIELDS = ('acceleration_profile', 'scurve_strength', 'rapid_acceleration_percent', 'rapid_settle_ms')
+
+
+def check_planner_tuning(acceleration_profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms):
+    """Raise EcutConfigError (a ValueError) for a value outside the range of the planner."""
+    if acceleration_profile not in ACCELERATION_PROFILES:
+        raise EcutConfigError(f'Acceleration profile must be one of {", ".join(ACCELERATION_PROFILES)}')
+    for value, low, high, name in ((scurve_strength, 0, 100, 'S-curve strength (%)'),
+                                   (rapid_acceleration_percent, 1, 100, 'Rapid acceleration (%)'),
+                                   (rapid_settle_ms, 0, 2000, 'Rapid settle time (ms)')):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high:
+            raise EcutConfigError(f'{name} must be {low}..{high}')
 
 
 class EcutConfigError(EcutError, ValueError):
@@ -442,6 +458,12 @@ class EcutBoardConfig:
     # Other periods are refused before motion submission.
     motion_period_s: Optional[float] = 0.001
     junction_deviation_mm: float = 0.01
+    # Time law of the planner ramps: 'scurve' starts and ends each speed change with zero acceleration.
+    acceleration_profile: str = 'trapezoid'
+    # Vibration tuning of one machine; the defaults change nothing.
+    scurve_strength: float = 100.0              # % of S-curve in each 'scurve' ramp, 0 = straight ramp
+    rapid_acceleration_percent: float = 100.0   # % of the axis acceleration and braking of rapid moves
+    rapid_settle_ms: float = 0.0                # pause after a rapid that stops, before a feed move
     # The board moves in whole counts: a target can land this far outside a soft limit (mm).
     soft_limit_tolerance_mm: float = 0.05
     # Operator names of the 16 native inputs I0..I15 and the 8 outputs O0..O7; empty = no name.
@@ -477,6 +499,10 @@ class EcutBoardConfig:
             'unverified': self.unverified.to_dict(),
             'motion_period_s': self.motion_period_s,
             'junction_deviation_mm': self.junction_deviation_mm,
+            'acceleration_profile': self.acceleration_profile,
+            'scurve_strength': self.scurve_strength,
+            'rapid_acceleration_percent': self.rapid_acceleration_percent,
+            'rapid_settle_ms': self.rapid_settle_ms,
             'soft_limit_tolerance_mm': self.soft_limit_tolerance_mm,
             'input_labels': list(self.input_labels),
             'output_labels': list(self.output_labels),
@@ -498,6 +524,10 @@ class EcutBoardConfig:
         cfg.motion_period_s = d.get('motion_period_s', cfg.motion_period_s)
         cfg.junction_deviation_mm = d.get('junction_deviation_mm', cfg.junction_deviation_mm)
         cfg.soft_limit_tolerance_mm = d.get('soft_limit_tolerance_mm', cfg.soft_limit_tolerance_mm)
+        cfg.acceleration_profile = d.get('acceleration_profile', cfg.acceleration_profile)
+        cfg.scurve_strength = d.get('scurve_strength', cfg.scurve_strength)
+        cfg.rapid_acceleration_percent = d.get('rapid_acceleration_percent', cfg.rapid_acceleration_percent)
+        cfg.rapid_settle_ms = d.get('rapid_settle_ms', cfg.rapid_settle_ms)
         for key in ('input_labels', 'output_labels'):
             if key in d:
                 setattr(cfg, key, list(d[key]))
@@ -537,6 +567,8 @@ class EcutBoardConfig:
                 or isinstance(self.junction_deviation_mm, bool)
                 or not math.isfinite(self.junction_deviation_mm) or self.junction_deviation_mm < 0):
             raise EcutConfigError('Junction deviation must be finite and nonnegative')
+        check_planner_tuning(self.acceleration_profile, self.scurve_strength, self.rapid_acceleration_percent,
+                             self.rapid_settle_ms)
         if (not isinstance(self.soft_limit_tolerance_mm, (int, float)) or isinstance(self.soft_limit_tolerance_mm, bool)
                 or not 0 <= self.soft_limit_tolerance_mm <= SOFT_LIMIT_TOLERANCE_MAX_MM):
             raise EcutConfigError(f'Soft limit tolerance must be 0..{SOFT_LIMIT_TOLERANCE_MAX_MM} mm')

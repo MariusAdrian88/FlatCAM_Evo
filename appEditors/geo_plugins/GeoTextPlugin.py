@@ -1,6 +1,6 @@
 
 from PyQt6 import QtWidgets, QtGui
-from appTool import AppToolEditor
+from appTool import AppTool, AppToolEditor
 from appGUI.GUIElements import VerticalScrollArea, FCLabel, FCButton, FCFrame, GLay, FCTextAreaRich, FCComboBox, FCDoubleSpinner
 from appParsers.ParseFont import ParseFont
 
@@ -237,7 +237,8 @@ class TextInputTool(AppToolEditor):
         self.app.ui.notebook.setCurrentWidget(self.app.ui.properties_tab)
         # self.app.ui.splitter.setSizes([0, 1])
         # self.app.ui.notebook.setTabText(2, _("Tool"))
-        self.app.ui.notebook.removeTab(2)
+        if not AppTool.machine_needs_panel(self.app):
+            self.app.ui.notebook.removeTab(2)
 
 
 class TextEditorUI:

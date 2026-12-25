@@ -2365,7 +2365,7 @@ class ToolDrilling(Geometry, AppTool):
         # the machine facts of the active Machine Profile win over the form and the options (a job-local copy)
         profile = active_profile_of(self.app)
         for tool in gen_tools.values():
-            tool['data'] = resolve_job_facts('drill', tool['data'], profile)
+            tool['data'] = resolve_job_facts('drill', tool['data'], profile, self.units)
         machine_profile = job_provenance('drill', profile, self.app.options.get)
         gen_tools = merge_same_diameter_tools(gen_tools, app_option(self.app, 'cncjob_atc', False) is True)
         job_to_attributes = deepcopy(self.merged_to_attributes if self._merged_extras else
@@ -2376,7 +2376,8 @@ class ToolDrilling(Geometry, AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % message)
         sel_tools = list(gen_tools)
         profile_areas = permanent_areas(profile, self.units)
-        pp_name =profile_facts('drill', profile).get('tools_drill_ppname_e', self.ui.pp_excellon_name_cb.get_value())
+        pp_name = profile_facts('drill', profile, self.units).get(
+            'tools_drill_ppname_e', self.ui.pp_excellon_name_cb.get_value())
 
         # #############################################################################################################
         # #### Create Points (Group by tool): a dictionary of shapely Point geo elements grouped by tool number #######

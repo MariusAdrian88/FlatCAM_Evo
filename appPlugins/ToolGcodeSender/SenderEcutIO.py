@@ -17,7 +17,12 @@ from appGUI.GUIElements import FCLabel, FCSpinner, FCComboBox
 from appPlugins.Common.ecut.ecut_config import (INPUT_SIGNAL_NAMES, OUTPUT_SIGNAL_NAMES, OutputSignal,
                                                 LABEL_MAX_LENGTH, NATIVE_INPUT_COUNT, NATIVE_OUTPUT_COUNT)
 
-_ = gettext.gettext
+import appTranslation as fcTranslate
+import builtins
+
+fcTranslate.apply_language('strings')
+if '_' not in builtins.__dict__:
+    _ = gettext.gettext
 
 
 def ecut_queue_text(state):
@@ -35,6 +40,8 @@ def ecut_queue_text(state):
         parts.append(_("%d records unsent") % state['records_unsent'])
     if state['program']:
         parts.append(_("Program running"))
+        if state.get('program_line'):
+            parts.append(_("sent line %d of %d") % (state['program_line'], state['program_lines']))
     if state['board_queued']:
         parts.append(_("Board busy"))
     elif state['board_queued'] is None:
@@ -42,13 +49,29 @@ def ecut_queue_text(state):
     return _("Queue: %s") % (', '.join(parts) if parts else _("busy"))
 
 
+class EcutDoubleSpinBox(QtWidgets.QDoubleSpinBox):
+    """A Qt spin box that the mouse wheel changes only with the focus, so a scroll of the page changes no value."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
 class EcutHardwareTabs(QtWidgets.QWidget):
     changed = QtCore.pyqtSignal()
     output_requested = QtCore.pyqtSignal(int, bool)
 
-    def __init__(self, hardware, parent=None):
+    def __init__(self, hardware, parent=None, live=True):
+        """``live`` False: settings only, without the Live I/O page and the applied input states."""
         super().__init__(parent)
         self.hide()
+        self.live = live
         self.pages = []
         self.input_fields = {}
         self.output_fields = {}
@@ -71,7 +94,8 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         self._build_axes()
         self._build_spindle()
         self._build_unverified()
-        self._build_live()
+        if live:
+            self._build_live()
         self.load_settings(hardware)
 
     def _page(self, title, note, configurable=True):
@@ -104,7 +128,7 @@ class EcutHardwareTabs(QtWidgets.QWidget):
     def _spin(self, path, minimum, maximum, integer=True):
         # The float variant stays a Qt spin box: with FCDoubleSpinner (3 decimals, minimum 0) a typed '-7' in the
         # 0..1e6 range silently became 7 (the Qt box keeps the old value).
-        widget = FCSpinner(policy=False) if integer else QtWidgets.QDoubleSpinBox()
+        widget = FCSpinner(policy=False) if integer else EcutDoubleSpinBox()
         if not integer:
             widget.setDecimals(3)
         widget.setRange(minimum, maximum)
@@ -189,6 +213,7 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             self.logical_leds[name] = self._indicator()
             table.setCellWidget(row, 6, self.logical_leds[name])
             self.input_fields[name] = fields
+        table.setColumnHidden(6, not self.live)
         self.input_label_fields = self._label_grid(layout, 'input_labels', 'I', NATIVE_INPUT_COUNT, 4,
                                                    _('Input names (I0-I15)'))
 
@@ -458,6 +483,8 @@ class EcutHardwareTabs(QtWidgets.QWidget):
         del blocker
 
     def _render_io(self):
+        if not self.live:
+            return
         fresh = self._fresh()
         config = self._hardware
         inputs = self._io.get('inputs', 0) if fresh else 0

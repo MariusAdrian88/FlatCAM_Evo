@@ -9,6 +9,7 @@ from PyQt6 import QtCore
 from camlib import app_option
 from appTool import AppTool
 from appHandlers.appHistory import history_of, supports_matrix, transform_metadata
+from appHandlers.appObjectOps import change_object
 from appObjects.AppObjectTemplate import plot_transformed_many
 from appHandlers.appSourceRegen import schedule as schedule_source, supersede as supersede_source
 from camlib import affine_translate_matrix
@@ -232,11 +233,11 @@ class ToolMove(AppTool):
         def offset_one(sel_obj):
             error = None
             try:
-                if sel_obj.offset((dx, dy)) == 'fail':
-                    error = 'Object movement failed'
-                elif sel_obj.kind == 'cncjob' and sel_obj.regenerate_source() is False:
-                    # 'Export G-Code' writes source_file; it is in the Undo snapshot of a CNCJob, so make it here
-                    error = 'Source regeneration failed'
+                # 'Export G-Code' writes source_file; it is in the Undo snapshot of a CNCJob, so it is made here too.
+                # A CNCJob that fails is left as it was.
+                if not change_object(sel_obj, lambda item: item.offset((dx, dy))):
+                    error = (_("CNC Machine Code could not be updated") if sel_obj.kind == 'cncjob'
+                             else 'Object movement failed')
             except Exception as err:
                 self.app.log.exception('ToolMove.move_handler()')
                 error = str(err)
@@ -340,6 +341,8 @@ class ToolMove(AppTool):
                     obj.set_offset_values(bounds=bounds)
                 except AttributeError:
                     pass
+                # like the other transforms: e.g. a camera registration must drop its points of the old position
+                self.app.app_obj.object_changed.emit(obj)
             self.app.delete_selection_shape()
         except Exception as err:
             self.app.log.exception('ToolMove GUI refresh failed')

@@ -207,6 +207,14 @@ class AppTool(QtWidgets.QWidget):
                 on_replaced()
         return previous
 
+    @staticmethod
+    def machine_needs_panel(app):
+        """True while the Plugin tab shows the G-code Sender with a job or a connection: do not take it away."""
+        panel = app.ui.plugin_scroll_area.widget()
+        if panel is None or panel is not getattr(app, 'grbl_sender_tool', None):
+            return False
+        return panel.job_active() or panel.machine_connected()
+
     def confirm_panel_release(self, reason):
         """The panel of this plugin is about to close or be replaced: False cancels the action."""
         return True

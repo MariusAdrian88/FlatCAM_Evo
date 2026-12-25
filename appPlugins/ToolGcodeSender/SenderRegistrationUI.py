@@ -210,7 +210,18 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         self.cancel_button.clicked.connect(self.on_cancel)
         self.apply_button.clicked.connect(self.on_apply)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._app_connected:
+            # shut down when the panel closed and shown again during a job: geometry changes were not seen
+            self._connect_app_selection()
+            self.fit = None
+            self.registration.invalidate('geometry_changed')
+            self.refresh_table()
+            self._update_buttons()
+
     def _connect_app_selection(self):
+        self._app_connected = True
         try:
             self.app.proj_selection_changed.connect(self._on_selection_changed)
         except (AttributeError, TypeError, RuntimeError):
@@ -232,6 +243,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             self._selection_signal = None
 
     def _disconnect_app_selection(self):
+        self._app_connected = False
         for signal, slot in (
                 (self.app.proj_selection_changed, self._on_selection_changed),
                 (self.app.app_obj.object_changed, self._on_object_changed),
@@ -263,8 +275,10 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             self.tolerance_entry.blockSignals(False)
 
     def remember_settings(self):
-        self.app.options[ALIGNMENT_TOLERANCE_KEY] = self.tolerance()
-        self.app.options[ALIGNMENT_TOLERANCE_UNITS_KEY] = self.units
+        # for this session only (Preferences keep their value); in mm, as Preferences store it
+        self.app.__dict__.setdefault('sender_session', {}).update({
+            ALIGNMENT_TOLERANCE_KEY: self.tolerance() * (25.4 if self.units == 'IN' else 1.0),
+            ALIGNMENT_TOLERANCE_UNITS_KEY: 'MM'})
 
     def tolerance(self):
         return alignment_tolerance(self.units, self.tolerance_entry.get_value())
@@ -790,9 +804,24 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             _("Mean residual"), self.decimals, fit.mean_error, self.units,
             _("Max residual"), self.decimals, fit.max_error, self.units)
         warning = '' if fit.max_error <= fit.tolerance else _("; above the warning limit")
-        self._set_message('%s  (%s: %s%s)' % (
-            text, _("residual warning limit"), self._format_limit(fit.tolerance), warning))
+        self._set_message('\n'.join(['%s  (%s: %s%s)' % (
+            text, _("residual warning limit"), self._format_limit(fit.tolerance), warning)] +
+            self._point_warnings(fit)))
         self._update_buttons()
+
+    def _point_warnings(self, fit):
+        """:return: what the chosen design points can not prove, as texts for the operator."""
+        warnings = []
+        if fit.short_baseline:
+            text = _("Warning: the design points are near each other, a small capture error turns the board.")
+            if fit.far_error is not None:
+                text += ' ' + _("A capture error of %s can move the far corner of the chosen objects by %s.") % (
+                    self._format_limit(fit.tolerance), self._format_limit(fit.far_error))
+            warnings.append(text)
+        if fit.mirror_unchecked:
+            warnings.append(_("Warning: 2 points, or points on one line, can not detect a mirrored board. "
+                              "Check the side of the board."))
+        return warnings
 
     def on_cancel(self):
         self._cancel_operation()
@@ -825,7 +854,7 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         if self.fit.needs_question():
             answer = QtWidgets.QMessageBox.question(
                 self, _("Registration"),
-                (_("The fit rotates the board by %.*f degrees. The maximum error %s is above the tolerance %s. "
+                ''.join(warning + '\n\n' for warning in self._point_warnings(self.fit)) + (_("The fit rotates the board by %.*f degrees. The maximum error %s is above the tolerance %s. "
                    "Apply?") if self.fit.max_error > self.fit.tolerance else
                  _("The fit rotates the board by %.*f degrees. The maximum error is %s (tolerance %s). "
                    "Apply?")) % (
@@ -886,7 +915,9 @@ class SenderRegistrationUI(QtWidgets.QWidget):
         self.fit = None
         self.clear_preview()
         self.refresh_table()
-        self._set_message(_("Applied to %d object(s) as one Undo step.") % len(self.registration.objects))
+        self._set_message('%s %s' % (
+            _("Applied to %d object(s) as one Undo step.") % len(self.registration.objects),
+            _("Make the CNC jobs and derived geometry of these objects again.")))
         self._update_buttons()
 
     def on_context_changed(self, reason):
@@ -1031,6 +1062,9 @@ class SenderRegistrationUI(QtWidgets.QWidget):
             'home': _("The machine homed. Registration restarted."),
             'connect': _("A new controller session started. Registration restarted."),
         }
+        if reason == 'not_connected' and self._connected:
+            # the Sender also sends this reason when another operation holds the controller
+            return _("The controller is busy or not ready. Try again when the current operation ends.")
         return messages.get(reason, _("The registration operation was refused."))
 
     def shutdown(self):

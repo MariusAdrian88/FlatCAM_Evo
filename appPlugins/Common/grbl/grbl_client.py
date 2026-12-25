@@ -10,7 +10,7 @@ a time, every reply is classified, and an uncertain motion latches recovery.
 
 The class that uses GrblClientMixin must have self.app and must call
 self._grbl_init_state() in __init__. It must also have the hook
-_grbl_set_ui_connected(connected) and the signal grbl_port_closed_sig.
+_grbl_set_ui_connected(connected) and the signals grbl_port_closed_sig and reply_overdue_sig.
 """
 
 import math
@@ -44,6 +44,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
     GRBL_RX_BUFFER,
     GRBL_MAX_LINE,
 )
+from appPlugins.Common.grbl.grbl_messages import code_text
 from appPlugins.Common.levelling_interp import match_nearest_point
 
 fcTranslate.apply_language('strings')
@@ -77,6 +78,10 @@ def is_native_jog_banner(line):
 
 _GCODE_WORD_RE = re.compile(r'([A-Za-z])\s*([+-]?(?:\d+\.?\d*|\.\d+))')
 _GCODE_COMMENT_RE = re.compile(r'\([^)]*\)')
+# a home cycle command ($H, $HX, ...), not $HELP
+# the longest time that a moving machine may take for 1 reply, on top of the limit of the caller (s)
+MOTION_REPLY_LIMIT = 600.0
+HOMING_LINE_RE = re.compile(r'\$H[XYZABCUVW]*', re.IGNORECASE)
 
 
 # the console shows a controller reply on its own line: 'Answer:' tells it from the command
@@ -237,7 +242,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                  status_request=b'?', write_control=None, tool_change_ack=False,
                  on_tool_change=None, tool_command=None, on_tool_command_done=None, reply_timeout=5.0,
                  step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None,
-                 spindle_command=None):
+                 spindle_command=None, error_reset=False):
     """
     Send `lines` to GRBL with the character-counting protocol: a new line
     is written only while the bytes of the lines in flight (each line + '\\n')
@@ -297,6 +302,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     :param host_tool_change: True (not in check mode): an M6 line is not written. The stream waits until nothing
         is in flight and an Idle report came after the last acknowledgement (no stall), counts the M6 line and an
         M0-only line that follows it as done, and returns 'tool_change' with 'index' (the next line).
+    :param error_reset: True on grblHAL, only used in check mode: after an error grblHAL refuses every G-code line
+        until an empty line. 1 empty line follows each job line, so each line gets its own result.
     :return: dict: 'status' ('finished', 'tool_change', 'error', 'alarm', 'timeout', 'port_error',
         'cancelled', 'stale', 'line_too_long' or 'unexpected_reset'), 'done' (acknowledged lines),
         'errors' (list of (line index, reply text)), 'last_text' (the last reply line),
@@ -420,7 +427,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 # and keep one reply per source row, including a bare M6.
                 line = ' '.join(M6_WORD_RE.sub(' ', line).split()) or 'G4 P0'
             data = (line + '\n').encode('utf-8')
-            if used + len(data) > rx_size:
+            # the empty line has its own `ok`: it takes 1 byte and 1 reply, and it is no line of the job
+            reset = b'\n' if check_mode and error_reset and len(data) < rx_size else b''
+            if used + len(data) + len(reset) > rx_size:
                 break
             # in Check mode the controller does not move and reports Check, never Idle: no gate
             enabled, revision = step_gate.mode if step_gate is not None else (False, 0)
@@ -437,7 +446,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                             on_step_wait(sent)
                     break
             try:
-                status = write(data)
+                status = write(data + reset)
             except (serial.SerialException, OSError):
                 return result('port_error')
             if status != 'ok':
@@ -446,6 +455,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 step_gate.consume()
             in_flight.append((sent, len(data)))
             used += len(data)
+            if reset:
+                in_flight.append((-1, len(reset)))
+                used += len(reset)
             if on_line is not None:
                 on_line(lines[sent])
             sent += 1
@@ -473,6 +485,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 if status != 'ok':
                     return result(status)
                 manual_deadline = clock() + stall_timeout
+                manual_limit = manual_deadline + MOTION_REPLY_LIMIT
                 if on_line is not None:
                     on_line(manual_command)
 
@@ -530,6 +543,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     return result('error', last_text='External SD/MPG execution owns the controller.')
                 if state in ('Run', 'Jog', 'Home', 'Hold', 'Door', 'Tool'):
                     last_progress = clock()     # Check is link liveness, not command progress
+                    if manual_deadline is not None and state in ('Run', 'Jog', 'Home'):
+                        # a tool command that still moves the machine ($TPW) is not overdue
+                        manual_deadline = min(max(manual_deadline, clock() + stall_timeout), manual_limit)
                 elif state == 'Idle' and poll_status:
                     arm_dwell()
                 if state == 'Idle':
@@ -669,6 +685,17 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     return result('finished')
 
 
+def spindle_reported_off(gc_text):
+    """
+    :param gc_text: the reply of the '$G' command.
+    :return: True only if the controller reports M5 as the only spindle mode. No report is not 'off'.
+    """
+    words = gc_text.replace('[GC:', '').replace(']', '').split()
+    spindle = [float(match.group(2)) for match in _GCODE_WORD_RE.finditer(gc_text)
+               if match.group(1).upper() == 'M' and 3.0 <= float(match.group(2)) < 6.0]
+    return '[GC:' in gc_text and 'M5' in words and spindle == [5.0]
+
+
 class _GrblProbeAbort(Exception):
     """
     Stops a GRBL probing run.
@@ -701,6 +728,8 @@ class _GrblOperation:
         self.failed = False
         self.safety_generation = 0
         self.port = None
+        # True while a home cycle command of this operation has no reply: a Stop must reset at once
+        self.homing = False
         # the controller state that the prepared job depends on (a JobStart of the Sender), read again before the
         # first job line; None: the job sets its modes itself
         self.live_start = None
@@ -713,6 +742,8 @@ class GrblClientMixin:
     _start_seq = 0
     # $13 of GRBL: True (the status reports are in inches), False (mm) or None (not known)
     _grbl_report_inches = None
+    # the continuous jog operation whose refusal the operator already saw
+    _grbl_jog_refused_op = None
     # True while the IO tab monitors the controller (set by the Sender, set_io_monitor)
     _io_monitor_active = False
     # True until the controller identity of the connect read is known (set by _grbl_init_state)
@@ -903,12 +934,21 @@ class GrblClientMixin:
             op = self._grbl_op
             recovery = self._grbl_recovery
             moving = (op is not None and op.motion) or self._grbl_stream_dirty
+            # cancel before the stop bytes, in 1 locked section: the worker writes nothing after the reset
+            self._start_seq += 1
+            self._grbl_safety_generation += 1
+            if op is not None:
+                op.cancel.set()
             if self._grbl_port_ready():
                 held = self._grbl_write_realtime_locked(b'!')
                 sent = self._grbl_write_realtime_locked(b'\x18') and held
                 port = self.grbl_ser_port
             elif moving:
                 sent = False        # no port took the stop of this motion
+        # the worker ends before the port closes; a task that never started must not hang the quit (1 s)
+        deadline = time.monotonic() + 1.0
+        while op is not None and self._grbl_op is op and time.monotonic() < deadline:
+            time.sleep(0.01)
         # the 2 bytes must leave the output buffer before the close; a dead port must not hang the quit (0.5 s)
         deadline = time.monotonic() + 0.5
         try:
@@ -1250,6 +1290,7 @@ class GrblClientMixin:
             lines = self._grbl_rx_buffer.split(b'\n')
             self._grbl_rx_buffer = lines.pop()
             text = '\n'.join(line.decode('utf-8', errors='replace').strip() for line in lines)
+            self._grbl_report_jog_refusal(op, text)
             # a drained status report is a report: ownership and the GUI know it before any write guard runs
             for line in text.splitlines():
                 if line.startswith('<'):
@@ -1345,6 +1386,19 @@ class GrblClientMixin:
             return False
         return True
 
+    def _grbl_report_jog_refusal(self, op, text):
+        """Show why the controller refused the continuous jog of `op`: 'error:N' (+ [MSG:]) in `text`. Once."""
+        if op.name != 'continuous jog' or self._grbl_jog_refused_op is op or op.failed:
+            return
+        lines = [line.strip() for line in text.splitlines()]
+        error = next((line for line in lines if line.lower().startswith('error:')), None)
+        if error is None:
+            return
+        self._grbl_jog_refused_op = op
+        message = next((line[5:].rstrip(']') for line in lines if line.startswith('[MSG:')), None)
+        reason = message or code_text(grbl_reply_error(error), self.__dict__.get('_grbl_grblhal')) or error
+        self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Jog failed"), reason))
+
     def _grbl_publish_status(self, line, op):
         """
         The 1 delivery of a status report to the GUI (the signal of the Sender), for every reader
@@ -1371,7 +1425,13 @@ class GrblClientMixin:
 
         While the IO monitor is active, the read loop sends the status request every
         IO_STATUS_PERIOD s and publishes each status report. A status report is not the reply,
-        it does not clear the pending acknowledgement and it does not extend `timeout`.
+        it does not clear the pending acknowledgement.
+
+        A motion operation (with `timeout` over 1 s) sends the status request too, because the controller
+        answers some lines only when the machine is done. The dwell of a G4 line is added to `timeout`.
+        Run, Jog and Home reports move the limit on, up to MOTION_REPLY_LIMIT more. Hold, Door and Tool
+        wait for the operator and have no limit. A limit that ends while the machine still moves stops it
+        (reply_overdue_sig).
 
         :param guard: callable() run under the operation lock after the buffer preparation and just
             before the write. It may raise, or return a reason (str): nothing is written then and the
@@ -1410,6 +1470,7 @@ class GrblClientMixin:
             try:
                 self._grbl_reply_pending = True
                 self._grbl_stale_notified = False
+                op.homing = HOMING_LINE_RE.fullmatch(cmd.replace(' ', '')) is not None
                 write_all(port, (cmd + '\n').encode('utf-8'))
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("ToolLevelling._grbl_transact() -> %s" % str(err))
@@ -1420,14 +1481,20 @@ class GrblClientMixin:
             self.console_line_sig.emit(cmd)
 
         decoded_lines = []
-        deadline = time.monotonic() + timeout
-        next_status = time.monotonic() + IO_STATUS_PERIOD
-        while time.monotonic() < deadline:
+        follow = op.motion and timeout > 1.0
+        allowed = timeout + dwell_seconds(cmd)
+        start = time.monotonic()
+        deadline = start + allowed
+        last_limit = deadline + MOTION_REPLY_LIMIT
+        state, polled = None, False
+        next_status = start + IO_STATUS_PERIOD
+        while time.monotonic() < min(deadline, last_limit):
             monitor = self._io_monitor_active
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op, port):
                     return '\n'.join(decoded_lines), 'cancelled'
-                if monitor and time.monotonic() >= next_status:
+                if (monitor or follow) and time.monotonic() >= next_status:
+                    polled = True
                     next_status = time.monotonic() + IO_STATUS_PERIOD
                     if not self._grbl_write_realtime_locked(b'?'):
                         self._grbl_failure_locked(op, 'port_error')
@@ -1453,15 +1520,24 @@ class GrblClientMixin:
                     decoded_line = raw_line.decode('utf-8', errors='replace').strip()
                     if not decoded_line:
                         continue
-                    if decoded_line.startswith('<') and self._grbl_publish_status(decoded_line, op) is not None \
-                            and monitor:
-                        continue
+                    if decoded_line.startswith('<'):
+                        published = self._grbl_publish_status(decoded_line, op)
+                        state = parse_grbl_status_state(decoded_line)
+                        now = time.monotonic()
+                        if state in ('Run', 'Jog', 'Home'):
+                            deadline = max(deadline, now + allowed)
+                        elif state in ('Hold', 'Door', 'Tool'):
+                            deadline = now + allowed
+                            last_limit = deadline + MOTION_REPLY_LIMIT
+                        if published is not None and (monitor or polled):
+                            continue
                     decoded_lines.append(decoded_line)
                     if echo:
                         self.console_line_sig.emit(CONSOLE_ANSWER + decoded_line.upper())
                     lowered = decoded_line.lower()
                     if lowered == 'ok':
                         self._grbl_reply_pending = False
+                        op.homing = False
                         spindle = spindle_state_of_line(cmd)
                         if spindle is not None:
                             self.spindle_state_sig.emit(spindle)
@@ -1471,6 +1547,7 @@ class GrblClientMixin:
                         return '\n'.join(decoded_lines), 'ok'
                     if lowered.startswith('error:'):
                         self._grbl_reply_pending = False
+                        op.homing = False
                         self._grbl_error_op = op
                         return '\n'.join(decoded_lines), 'error'
 
@@ -1478,6 +1555,8 @@ class GrblClientMixin:
             if not self._grbl_active_locked(op, port):
                 return '\n'.join(decoded_lines), 'cancelled'
             self._grbl_failure_locked(op, 'timeout')
+        if follow and state in ('Run', 'Jog', 'Home'):
+            self.reply_overdue_sig.emit()
         return '\n'.join(decoded_lines), 'timeout'
 
     def _grbl_update_ownership(self, report):
@@ -1486,6 +1565,9 @@ class GrblClientMixin:
             self._grbl_mpg_owned = report['mpg']
         sd = report.get('sd', '')
         self._grbl_sd_owned = sd == 'Pending' or ',' in sd
+
+    def _grbl_console_message(self, line):
+        """A controller message that came with a status query. A plugin with a console shows it."""
 
     def _grbl_query_status(self, op, timeout=2.0, observe=False):
         """
@@ -1531,12 +1613,15 @@ class GrblClientMixin:
                 complete = self._grbl_rx_buffer.rsplit(b'\n', 1)[0] if b'\n' in self._grbl_rx_buffer else b''
                 text = complete.decode('utf-8', errors='replace')
                 self._grbl_failure_locked(op, 'error', text, observe=observe)
+                self._grbl_report_jog_refusal(op, text)
                 answer = None
                 while b'\n' in self._grbl_rx_buffer:
                     raw_line, self._grbl_rx_buffer = self._grbl_rx_buffer.split(b'\n', 1)
                     line = raw_line.decode('utf-8', errors='replace').strip()
                     if observe and (line.lower() == 'ok' or line.lower().startswith('error:')):
                         self._grbl_reply_pending = False
+                    if line.startswith('[MSG:'):
+                        self._grbl_console_message(line)
                     if line.startswith('<'):
                         report = self._grbl_publish_status(line, op)
                         if report is None and op.motion:
@@ -1783,7 +1868,7 @@ class GrblClientMixin:
         result carries it.
 
         Preconditions before any motion: GRBL is Idle, setting $13 is known,
-        the units, G90 and G94 are acknowledged and confirmed by $G.
+        the units, G90 and G94 are acknowledged and confirmed by $G, and $G reports M5.
         Each probe must give 1 valid record for its point before the next move.
         A complete result goes to the GUI thread through al_result_ready_sig.
         """
@@ -1842,6 +1927,9 @@ class GrblClientMixin:
             step('G90')
             step('G94')
             gc_text = step('$G')
+            if not spindle_reported_off(gc_text):
+                raise _GrblProbeAbort('$G', _(
+                    "Stop the spindle before probing. GRBL must explicitly report M5."), 'spindle_active')
             if not grbl_modes_confirmed(gc_text, units_cmd):
                 raise _GrblProbeAbort('$G', gc_text, 'modes_not_confirmed')
             modes_ok = True
@@ -1954,10 +2042,7 @@ class GrblClientMixin:
                     'units_changed')
 
         def check_spindle(text):
-            words = text.replace('[GC:', '').replace(']', '').split()
-            spindle = [float(match.group(2)) for match in _GCODE_WORD_RE.finditer(text)
-                       if match.group(1).upper() == 'M' and 3.0 <= float(match.group(2)) < 6.0]
-            if '[GC:' not in text or 'M5' not in words or spindle != [5.0]:
+            if not spindle_reported_off(text):
                 raise _GrblProbeAbort('$G', _(
                     "Stop the spindle before probing. GRBL must explicitly report M5."), 'spindle_active')
 
@@ -2343,7 +2428,12 @@ class GrblClientMixin:
 
         :return: True only after the accepted move physically completed.
         """
-        text, status = self._grbl_transact(op, 'G0 Z{0:.4f}'.format(travel_z), timeout=30.0)
+        status = 'ok'
+        if self.__dict__.get('_grbl_grblhal'):
+            # grblHAL refuses each G-code line after an error until an empty line
+            text, status = self._grbl_transact(op, '', timeout=5.0, echo=False)
+        if status == 'ok':
+            text, status = self._grbl_transact(op, 'G0 Z{0:.4f}'.format(travel_z), timeout=30.0)
         if status == 'ok':
             text, status = self._grbl_transact(op, 'G4 P0', timeout=120.0)
             if status == 'ok':
@@ -2364,6 +2454,10 @@ class GrblClientMixin:
             if self._grbl_recovery is not None:
                 text += ' ' + self._grbl_recovery_text()
             self.app.inform.emit('[WARNING_NOTCL] %s' % text)
+            return
+
+        if status == 'spindle_active':
+            self.app.inform.emit('[ERROR_NOTCL] %s' % abort.text)
             return
 
         if status == 'not_idle':

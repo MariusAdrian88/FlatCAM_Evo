@@ -1034,7 +1034,7 @@ class SolderPaste(AppTool):
             # the machine facts of the active Machine Profile win over the tool data (a job-local copy)
             profile = active_profile_of(app_obj)
             for tool in new_obj.tools.values():
-                tool['data'] = resolve_job_facts('solderpaste', tool['data'], profile)
+                tool['data'] = resolve_job_facts('solderpaste', tool['data'], profile, app_obj.app_units)
             machine_profile = job_provenance('solderpaste', profile, app_obj.options.get)
             if machine_profile:
                 new_obj.obj_options['machine_profile'] = machine_profile

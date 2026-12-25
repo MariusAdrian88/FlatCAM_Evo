@@ -6,6 +6,53 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+25.12.2026
+
+GCode Sender, settings:
+- changed: a setting that is changed in the GCode Sender plugin now lasts until the application closes. Only Preferences keeps a value for the next start, as in the other plugins. Before, the plugin saved its own changes: controller, serial port, baud rate, network host and port, spindle speed, edge probe values, console, Fit view, web pendant, camera, camera orientation and mirror, and the camera tolerances
+- changed: Apply or Save in Preferences replaces the value that the plugin uses in the session, and the plugin shows the new value at once. A change of the connection values shows after a disconnect
+- added: Preferences -> Plugins -> GCode Sender has categories: General, GRBL, grblHAL, E-Cut, Edge probe and Camera. It has new fields for the values that only the plugin had before: spindle speed, edge probe distance, feed, pull-off and travel Z, console visible, Fit view, web pendant, camera device, orientation, mirror and the three camera tolerances
+- changed: closing the console dock no longer changes the saved value of the console option
+- fixed: the command history of the console is kept for the next start. Before, it was never saved
+- fixed: after a switch from a virtual controller to a physical controller, the plugin shows the set baud rate and serial port. Before, it could show 115200 and an empty port
+
+GCode Sender, E-Cut machine settings:
+- added: the machine settings of the E-Cut are in Preferences -> Plugins -> GCode Sender -> E-Cut, in the sections Motion and Hardware. Motion has, for each axis, the steps/mm, maximum speed, acceleration, deceleration, machine limits, soft limits and backlash, the soft limit tolerance, the junction deviation and the motor setup. Hardware has the input signals, output signals, motor pins and the spindle / VFD values. The pages are the same as in the motion dialog of the plugin, without the live parts
+- changed: Preferences is now the permanent store of the E-Cut machine settings. At the first connect, the tuned values of the settings file of the E-Cut are copied into Preferences, and the board gets the same values as before. The settings file keeps the work coordinate systems, the stored positions, the startup lines and the host settings
+- changed: Apply in the motion dialog of the plugin and a $ write of a machine value act on the board and last for the session. A note in the dialog says so
+- added: Apply or Save in Preferences sends the new machine settings to a connected idle E-Cut. During a job, or if the controller refuses them, the job is not disturbed and a message says that the settings act at the next connect
+- changed: machine settings in Preferences that are not valid refuse the connect with a message
+- fixed: the mouse wheel no longer changes the soft limit tolerance, the bed size and the number fields of the hardware pages while the page scrolls
+
+GCode Sender, E-Cut planner:
+- added: an S-curve acceleration profile for the E-Cut, as an option beside the trapezoid profile. Each acceleration and deceleration ramp of a planned path starts and ends with zero acceleration, so the machine gets less vibration, mainly at the fast rapids of a drill job. A feed hold and a live feed override keep the linear ramps
+- added: Preferences -> Plugins -> GCode Sender -> E-Cut -> Planner: Acceleration profile (Trapezoid or S-curve), S-curve strength, Rapid acceleration (percent of the axis acceleration, used for rapids only) and Settle time after a rapid (a pause after a rapid that ends in a stop, before the next move). The values act at the connect, and at Apply for a connected idle E-Cut
+- changed: the time estimate of an E-Cut job uses the selected profile and the rapid values
+- fixed: older saved E-Cut settings without the new values are accepted
+
+GCode Sender, safety:
+- fixed: Stop, Esc and E-Stop during a home cycle send the reset to the controller at once. Before, only a feed hold went out, which GRBL and grblHAL ignore in a home cycle, and the reset came 2 to 5 seconds later. The same is fixed for a Stop during a probe move or a dwell. After a Stop in a home cycle the machine needs Home
+- fixed: E-Cut: a feed hold is no longer lost when it comes while the next part of the program is planned, or in the last records of a part. Before, the rest of the program ran while the status showed Hold. The hold now stays until Resume, Stop or Reset, and the coolant outputs of the next part wait too
+- fixed: Start from a line: if the tool is above the travel height, the X/Y move to the start point comes before the Z move. Before, Z went down to the travel height at the present position, where a clamp can be. The start is refused if the controller is not Idle or if its Z position is not known
+- fixed: Start from a line refuses a program with incremental moves (G91) from a position that the program does not set. The plunge uses the plunge feed of the program, and the cutting feed is set again after it
+- fixed: inch project with a machine profile: the tool change and end positions of the profile (stored in mm) are converted to inch in Drilling, Milling, Solder Paste and the Tcl command drillcncjob. Before, the mm numbers went into the inch G-code
+- fixed: the Over Z value of a machine profile area is a work height. Before, the check compared it with the machine Z and refused correct paths with a negative work offset
+- fixed: the fixed areas of a machine profile follow the calibration of the machine
+- changed: E-Cut: a manual M5 is refused while a job, a jog or a move runs. In a hold, M5 and a spindle start are permitted, and the Spindle button works. Resume starts a spindle of the program again that was stopped by hand, and waits for the spin-up before the motion
+- fixed: E-Cut: the feed hold and resume ramps keep the acceleration limits; a jog and the tuning requests are refused during a hold
+- changed: the editors do not start while the GCode Sender panel is open with a connected controller, and the shortcut Ctrl+Alt+X does not touch the Sender while a machine is connected
+- fixed: the reply limit of a $H typed in the console is 600 s, as for the Home button. Before, a home cycle longer than 30 s was reported as a timeout
+- changed: a connect to a port that does not answer fails after 2.5 s
+
+GCode Sender, other fixes:
+- fixed: tool change: Measure and Apply set the modal modes of the controller back after their moves, and Apply no longer refuses a controller that is in G91
+- fixed: "Save levelled G-code" refuses a G-code edit that is not applied
+- fixed: messages of the E-Cut ([MSG:...]) show in the console during a job
+- fixed: the web pendant keeps running when the plugin level changes to Beginner, and it starts again after a change of its settings
+- fixed: the texts of the grblHAL settings in the Configuration table, the right-click menu of disabled buttons, the keyboard jog, the macros, the simulation and the time estimate (no estimate for a program with a canned cycle), found in an audit of the plugin
+- fixed: the virtual controllers follow the real controllers more closely in homing, hold and status reports
+- fixed: camera: the calibration follows the position of the machine during the steps, and the registration preview is removed when the residual limit changes
+
 24.12.2026
 
 Projects:

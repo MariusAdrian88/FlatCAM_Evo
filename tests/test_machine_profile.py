@@ -7,7 +7,7 @@ import pytest
 from appCommon.machine_profile.motion import interpret
 from appCommon.machine_profile.records import Setup
 from appCommon.machine_profile.profile import (
-    MachineProfile, content_hash, delete_profile, from_dict, list_profiles, load_profile, save_profile, to_dict)
+    MachineProfile, active_profile, content_hash, delete_profile, from_dict, list_profiles, load_profile, save_profile, to_dict)
 from defaults import is_project_key
 
 
@@ -55,6 +55,11 @@ def test_unknown_key_refused():
     data['bogus_key'] = 1
     with pytest.raises(ValueError, match='bogus_key'):
         from_dict(data)
+    # a wrong type or a non-finite number is a damaged profile
+    for key, value in (('bed_x', float('nan')), ('bed_y', '300'), ('work_offset', [1.0]), ('rpm_max', float('inf')),
+                       ('calibration', {'enabled': True, 'matrix': [[1.0, float('nan')], [0.0, 1.0]]})):
+        with pytest.raises(ValueError, match=key):
+            from_dict(dict(to_dict(_profile()), **{key: value}))
 
 
 # ---------------------------------------------------------------- motion interpreter (task 1.2)
@@ -379,13 +384,13 @@ def test_prepare_output_keeps_text_and_checks_it():
 
 def test_locked_keys_follow_the_fields_the_profile_sets():
     from appCommon.machine_profile.facts import locked_keys, locked_values
-    assert locked_keys(None) == {} and locked_values(None) == {}
+    assert locked_keys(None) == {} and locked_values(None, 'MM') == {}
     profile = MachineProfile(name='Bench', bed_x=300.0, bed_y=180.0, toolchange=(5.0, 6.0, -2.0))
     note = 'Set by machine profile "Bench"'
     keys = locked_keys(profile)
     assert keys['tools_mill_toolchangexy'] == note and keys['tools_drill_toolchangez'] == note
     assert 'tools_mill_endxy' not in keys and 'tools_mill_ppname_g' not in keys
-    assert locked_values(profile)['tools_mill_toolchangexy'] == '5.0, 6.0'
+    assert locked_values(profile, 'MM')['tools_mill_toolchangexy'] == '5.0, 6.0'
 
 
 class _Widget:
@@ -472,7 +477,7 @@ def _facts_profile(**kw):
 def test_profile_none_leaves_the_options_unchanged():
     from appCommon.machine_profile.facts import resolve_job_facts
     options = {'tools_mill_toolchangexy': '0.0, 0.0', 'tools_mill_ppname_g': 'default'}
-    snapshot = resolve_job_facts('mill', options, None)
+    snapshot = resolve_job_facts('mill', options, None, 'MM')
     assert snapshot == options and snapshot is not options
 
 
@@ -489,15 +494,25 @@ def test_an_active_profile_overrides_the_machine_facts_in_a_new_dict(kind, expec
     from appCommon.machine_profile.facts import resolve_job_facts
     options = {'unrelated': 5, **{key: 'old' for key in expected}}
     before = dict(options)
-    snapshot = resolve_job_facts(kind, options, _facts_profile())
+    snapshot = resolve_job_facts(kind, options, _facts_profile(), 'MM')
     assert options == before
     assert snapshot == {**before, **expected}
+
+
+def test_an_inch_job_gets_the_profile_stations_in_inch():
+    from appCommon.machine_profile.facts import locked_values, resolve_job_facts
+    profile = _facts_profile()      # stations in mm: toolchange W = (10, 6, 40), end W = (-1.5, 1, 50)
+    for values in (resolve_job_facts('drill', {}, profile, 'IN'), locked_values(profile, 'IN')):
+        xy = [float(v) for v in values['tools_drill_toolchangexy'].split(',')]
+        assert xy == pytest.approx([10 / 25.4, 6 / 25.4], abs=1e-5)
+        assert values['tools_drill_toolchangez'] == pytest.approx(40 / 25.4, abs=1e-5)
+        assert values['tools_drill_endz'] == pytest.approx(50 / 25.4, abs=1e-5)
 
 
 def test_a_fact_the_profile_does_not_set_keeps_the_option():
     from appCommon.machine_profile.facts import resolve_job_facts
     snapshot = resolve_job_facts('mill', {'tools_mill_toolchangexy': '3, 4', 'tools_mill_ppname_g': 'default'},
-                                 MachineProfile(name='bare'))
+                                 MachineProfile(name='bare'), 'MM')
     assert snapshot == {'tools_mill_toolchangexy': '3, 4', 'tools_mill_ppname_g': 'default'}
 
 
@@ -548,11 +563,14 @@ def test_rapid_crossing_a_forbid_area_with_both_ends_outside_is_an_exclusion():
     assert result.status is CheckStatus.VIOLATIONS
 
 
-def test_over_area_passes_above_over_z_and_fails_below():
+@pytest.mark.parametrize('offset_z', [0.0, -30.0])
+def test_over_area_passes_above_over_z_and_fails_below(offset_z):
+    # Over Z is a work height (the travel router lifts to it): the work offset Z does not move it
     text = 'G00 Z10\nG00 X10 Y10\nG00 X90 Y10\nG00 Z-1\nG00 X10 Y10\n'
-    _, found = _exclusion_lines(text, _area_profile('over', over_z=5.0))
+    setup = {'wcs_offsets': {'G54': (0.0, 0.0, offset_z)}}
+    _, found = _exclusion_lines(text, _area_profile('over', over_z=5.0), **setup)
     assert found == [(5, 'clamp')]
-    _, found = _exclusion_lines(text, _area_profile('around', over_z=5.0))
+    _, found = _exclusion_lines(text, _area_profile('around', over_z=5.0), **setup)
     assert found == [(5, 'clamp')]
     _, found = _exclusion_lines(text, _area_profile('forbid'))
     assert [line for line, _ in found] == [3, 5]
@@ -560,7 +578,7 @@ def test_over_area_passes_above_over_z_and_fails_below():
 
 def test_tool_envelope_catches_a_move_beside_the_area_edge():
     text = '(TOOL DIAMETER: 0.2 mm)\nG00 X39.95 Y5\nG01 X39.95 Y15 F100\nG01 X39.5 Y15 F100\nG01 X39.5 Y5 F100\n'
-    # the move of line 3 runs 0.05 mm beside the edge; the envelope is 0.1 + 0.1 mm wide
+    # the move of line 3 runs 0.05 mm beside the edge; the tool radius is 0.1 mm
     _, found = _exclusion_lines(text, _area_profile())
     assert [line for line, _ in found] == [2, 3, 4]
     _, found = _exclusion_lines(text.replace('39.95', '39.5'), _area_profile())
@@ -625,6 +643,9 @@ def test_permanent_areas_are_in_the_job_frame_and_units():
     inch = permanent_areas(profile, 'IN')
     assert inch[0]['shape'].bounds == pytest.approx((5 / 25.4, 5 / 25.4, 15 / 25.4, 15 / 25.4))
     assert inch[1]['overz'] == pytest.approx(0.5)
+    # with a calibration the router plans in the design frame, so that the corrected move misses the real area
+    profile.calibration = {'enabled': True, 'matrix': [[1.01, 0.0], [0.0, 1.0]]}
+    assert permanent_areas(profile, 'MM')[0]['shape'].bounds == pytest.approx((5 / 1.01, 5.0, 15 / 1.01, 15.0))
 
 
 def test_forbid_area_is_avoided_with_the_job_areas_off_and_never_crossed_over_z():
@@ -640,6 +661,24 @@ def test_forbid_area_is_avoided_with_the_job_areas_off_and_never_crossed_over_z(
     exc.exclusion_areas_storage = [dict(obj_type='geometry', shape=area, strategy='around', overz=5.0)]
     assert exc.travel_coordinates((0, 0), (10, 0), 1.0, permanent_areas=[], job_areas=False) == [[None, (10, 0)]]
     assert len(exc.travel_coordinates((0, 0), (10, 0), 1.0)) > 1
+
+
+def test_the_detour_of_the_router_passes_the_profile_check():
+    from shapely.geometry import box
+    exc = _router()
+    for i in range(12):
+        x, y, w, h, dia = 30.0 + i * 5.37, 40.0 + i * 3.11, 7.13 + i * 1.7, 9.41 + i * 0.93, (0.8, 2.0, 3.175)[i % 3]
+        area = box(x, y, x + w, y + h)
+        start, end = (x - 10, y + h / 2), (x + w + 10, y + h / 2 + 1)
+        route = exc.travel_coordinates(start, end, dia, permanent_areas=[_record(area, 'around')], job_areas=False)
+        text = '(TOOL DIAMETER: %s mm)\nG00 X%.4f Y%.4f\n' % ((dia,) + start)
+        text += ''.join('G00 X%.4f Y%.4f\n' % tuple(xy) for _z, xy in route)
+        profile = _bed_profile(exclusions=[{'name': 'clamp', 'polygon': list(area.exterior.coords)[:-1],
+                                            'strategy': 'around', 'over_z': None}])
+        assert _exclusion_lines(text, profile)[1] == []
+        # the tool edge 0.01 mm in the area is still refused
+        near = '(TOOL DIAMETER: %s mm)\nG00 X%.4f Y%.4f\nG00 Y%.4f\n' % (dia, x - dia / 2 + 0.01, y, y + h)
+        assert _exclusion_lines(near, profile)[1]
 
 
 def test_over_area_lifts_before_the_entry_and_stays_up_until_the_exit():
@@ -778,6 +817,31 @@ def test_pattern_gcode_is_the_square_from_the_zero_corner():
     assert cut == [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0), (0.0, 0.0)]
     assert min(r.end_w[2] for r in records) == -0.1 and records[-1].end_w[2] == 2.0
     assert 'F120' in text
+
+
+def test_the_calibration_tab_starts_and_stops_the_spindle(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from PyQt6 import QtWidgets
+    from appGUI import machine_profile_manager as manager
+    qt = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    app = _cal_app(tmp_path)
+    app.defaults, app.inform = {}, SimpleNamespace(emit=lambda message: None)
+    target = tmp_path / 'square.nc'
+    monkeypatch.setattr(manager.FCFileSaveDialog, 'get_saved_filename', lambda **kw: (str(target), ''))
+    tab = manager.MachineProfilesTab(app)
+    tab.list.setCurrentRow(0)
+
+    def blocks(speed):
+        tab.cal_spindle.set_value(speed)
+        tab.on_cal_make()
+        return [line for line in target.read_text().splitlines() if not line.startswith('(')]
+
+    lines = blocks(9000)
+    start = lines.index('M3 S9000')
+    assert lines[start + 1].startswith('G4') and start < min(i for i, line in enumerate(lines) if line[:3] == 'G01')
+    assert lines[-2:] == ['M5', 'M02']
+    assert not [line for line in blocks(0) if line.startswith(('M3', 'M5', 'G4'))]
+    tab.deleteLater()
 
 
 def test_calibration_file_is_never_corrected_and_the_check_cut_is(tmp_path):
@@ -980,6 +1044,22 @@ def test_the_gate_corrects_by_the_provenance_of_the_job(tmp_path):
     declared = _gate(tmp_path, 'G00 X10 Y10\n', uncorrected_source=False)
     assert declared.text is None and not declared.ask_source and 'declared as not to correct' in declared.source_note
     assert _gate(tmp_path, 'G00 X10 Y10\n', uncorrected_source=True).text.splitlines()[1] == 'G00 X10.1000 Y10.0000'
+
+
+def test_the_gate_does_not_correct_or_ask_about_a_corrected_text(tmp_path):
+    corrected = _gate(tmp_path, 'G00 X10 Y10\n', uncorrected_source=True).text
+    for answer in (True, None):
+        again = _gate(tmp_path, corrected, uncorrected_source=answer)
+        assert again.ok and again.text is None and not again.ask_source
+        assert 'already corrected' in again.source_note
+
+
+def test_path_mode_cancel_and_dwell_words_do_not_stop_the_correction(tmp_path):
+    words = 'G40\nG80\nG64 P0.03 Q0.01\nG04 X3.000\n'
+    gate = _gate(tmp_path, words + 'G00 X10 Y10\n', uncorrected_source=True)
+    assert gate.ok and gate.text.split('\n', 1)[1] == words + 'G00 X10.1000 Y10.0000\n'
+    # G80 ends the motion mode: a move without a G word after it is not rewritten
+    assert not _gate(tmp_path, 'G00 X1 Y1\nG80\nX10 Y10\n', uncorrected_source=True).ok
 
 
 def test_a_refused_correction_writes_no_file_and_names_the_line_and_word(tmp_path):
@@ -1427,3 +1507,67 @@ def test_ecut_axis_updates_gives_only_the_set_fields_and_axes():
         'X': {'axis_velocity_max': 1800.0}, 'Z': {'soft_limit_min': -40.0, 'soft_limit_max': 0.0}}
     # an axis that the E-Cut does not have is skipped
     assert ecut_axis_updates(profile, {'X': _ECUT_CURRENT['X']}) == {'X': {'axis_velocity_max': 1800.0}}
+
+
+@pytest.mark.parametrize('old, new', [('mill', 'Mill'), ('CNC #1', 'CNC $1'), ('mill', 'router')])
+def test_a_rename_keeps_the_profile_and_the_selection_and_never_overwrites_another(tmp_path, monkeypatch, old, new):
+    from types import SimpleNamespace
+    from PyQt6 import QtWidgets
+    from PyQt6.QtCore import Qt
+    from appGUI import machine_profile_manager as manager
+    qt = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(manager, 'apply_machine_profile_locks', lambda app: None)
+    folder = str(tmp_path)
+    calibration = {'matrix': _CAL_MATRIX, 'enabled': True}
+    save_profile(MachineProfile(name=old, bed_x=300.0, bed_y=300.0, calibration=calibration,
+                                preprocessor_mill='grbl_11'), folder)
+    save_profile(MachineProfile(name='other', bed_x=50.0, bed_y=50.0), folder)
+    messages = []
+    app = SimpleNamespace(options={'global_machine_profile': old, 'global_machine_profiles_folder': folder},
+                          defaults={}, data_path='', app_units='MM',
+                          inform=SimpleNamespace(emit=messages.append))
+    tab = manager.MachineProfilesTab(app)
+    select = lambda name: tab.list.setCurrentItem(tab.list.findItems(name, Qt.MatchFlag.MatchExactly |
+                                                                     Qt.MatchFlag.MatchCaseSensitive)[0])
+
+    select(old)
+    tab.name_entry.set_value(new)
+    tab.on_save()
+    assert {p.name: p.calibration for p in list_profiles(folder)} == {new: calibration, 'other': None}
+    assert app.options['global_machine_profile'] == app.defaults['global_machine_profile'] == new
+
+    tab.name_entry.set_value('other')
+    tab.on_save()
+    assert messages[-1].startswith('[ERROR_NOTCL]')
+    assert {p.name: p.bed_x for p in list_profiles(folder)} == {new: 300.0, 'other': 50.0}
+    select('other')
+    select(new)
+
+    tab.on_duplicate()
+    tab.on_save()
+    copy = active_profile(new + ' copy', folder)
+    assert (copy.calibration, copy.preprocessor_mill) == (calibration, 'grbl_11')
+
+    tab.on_new()
+    tab.name_entry.set_value('no bed')
+    tab.on_save()
+    assert messages[-1].startswith('[ERROR_NOTCL]') and active_profile('no bed', folder) is None
+    tab.deleteLater()
+
+
+@pytest.mark.parametrize('content', [None, '{"name": "Cal", "bed_x": NaN}', '{"name": "Other"}'])
+def test_a_selected_profile_that_cannot_be_loaded_refuses_the_file(tmp_path, content):
+    from appCommon.machine_profile.writer import gate_file_text
+    from appCommon.machine_profile.facts import active_profile_problem
+    from types import SimpleNamespace
+    if content is not None:
+        (tmp_path / 'Cal.json').write_text(content, encoding='utf-8')
+    for _export in range(2):
+        gate = gate_file_text('Cal', str(tmp_path), '', 'G00 X10 Y10\n', 'default', 'MM', correct=True)
+        assert not gate.ok and gate.text is None and '"Cal"' in gate.error
+    options = {'global_machine_profile': 'Cal', 'global_machine_profiles_folder': str(tmp_path)}
+    app = SimpleNamespace(options=options, data_path='')
+    assert '"Cal"' in active_profile_problem(app)
+    options['global_machine_profile'] = 'None'
+    assert active_profile_problem(app) is None
+    assert gate_file_text('None', str(tmp_path), '', 'G00 X10 Y10\n', 'default', 'MM').ok

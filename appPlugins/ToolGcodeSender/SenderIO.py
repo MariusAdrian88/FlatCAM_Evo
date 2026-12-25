@@ -344,6 +344,26 @@ class SenderIOController:
             return _("Waiting for the previous request")
         return None
 
+    def _output_refusal(self, name, wanted):
+        """:return: why a request for this output is refused (str), or None."""
+        # A G-code line gets no 'ok' in Hold or Door and stays queued in the controller.
+        # Flood and Mist are real-time toggles on GRBL, and the E-Cut writes no line.
+        if self.kind != 'ecut' and name not in COOLANT_BYTE \
+                and self.tool._controller_state.split(':')[0] in ('Hold', 'Door'):
+            return _("The controller is in Hold or Door")
+        if not wanted:
+            return None
+        if self.kind == 'ecut':
+            # the E-Cut outputs carry the role names of the board settings; 1 pin can have several
+            roles = next((e['names'] for e in self.ecut_outputs if e['names'][0] == name), [])
+            states = self._display()
+            for role, other in (('SPINDLE_CW', 'SPINDLE_CCW'), ('SPINDLE_CCW', 'SPINDLE_CW')):
+                if role in roles and other not in roles and other in states and states[other][0] is not False:
+                    return _("Stop the spindle first")
+        elif name in SPINDLES and self.acc_states[SPINDLE_CCW if name == SPINDLE_CW else SPINDLE_CW]:
+            return _("Stop the spindle first")
+        return None
+
     def _display(self):
         """:return: {name: (state, reason, source)} of every signal."""
         states = {}
@@ -443,7 +463,7 @@ class SenderIOController:
     def on_output_requested(self, name, wanted):
         """A click on an output (GUI thread). 1 request at a time."""
         self._message('')
-        reason = self.block_reason()
+        reason = self.block_reason() or self._output_refusal(name, wanted)
         if reason is not None:
             self._message(reason)
             return
@@ -479,7 +499,7 @@ class SenderIOController:
         def guard():
             if not self._current(pending):
                 return _("The request is old")
-            return self.block_reason(for_write=True)
+            return self.block_reason(for_write=True) or self._output_refusal(name, wanted)
 
         def task(op):
             text, status = tool._grbl_transact(op, command, timeout=10.0, guard=guard)

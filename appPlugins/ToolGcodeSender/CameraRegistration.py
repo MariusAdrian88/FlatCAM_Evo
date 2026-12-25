@@ -35,6 +35,9 @@ ALIGNMENT_TOLERANCE_MM = 0.1
 MAX_SCALE_ERROR = 0.05      # a real board keeps its size: a larger difference is a wrong point or unit
 MAX_RMS_PART = 0.1          # the largest rms error, as a part of the size of the point set
 ASK_ANGLE_DEG = 15.0        # a board at 90 or 180 degrees can be wanted: ask
+# a capture error of one tolerance turns the board: ask when the design points are too near each other
+MIN_BASELINE_TOLERANCES = 100.0     # below this many tolerances of distance
+MAX_LEVER = 5.0                     # or with a part of the board this many distances away
 ALIGNMENT_TOLERANCE_KEY = 'tools_camera_alignment_tolerance'
 ALIGNMENT_TOLERANCE_UNITS_KEY = 'tools_camera_alignment_tolerance_units'
 
@@ -46,7 +49,7 @@ class RegistrationError(Exception):
 class RegistrationFit:
     """A rigid fit and the residual of every design/measured pair."""
 
-    def __init__(self, matrix, design, measured, errors, rms, tolerance):
+    def __init__(self, matrix, design, measured, errors, rms, tolerance, corners=(), refuse_above=None):
         self.matrix = tuple(float(value) for value in matrix)
         self.design = list(design)
         self.measured = list(measured)
@@ -56,8 +59,34 @@ class RegistrationFit:
         self.mean_error = sum(self.errors) / len(self.errors) if self.errors else 0.0
         self.max_error = max(self.errors) if self.errors else 0.0
         self.tolerance = float(tolerance)
+        # a raised warning limit must not switch off the mirror and error refusals
+        self.refuse_above = self.tolerance if refuse_above is None else min(self.tolerance, float(refuse_above))
         self.angle = math.degrees(math.atan2(self.matrix[2], self.matrix[0]))
         self.translation = (self.matrix[4], self.matrix[5])
+        self.short_baseline, self.far_error, self.mirror_unchecked = self._weak_points(corners)
+
+    def _weak_points(self, corners):
+        """
+        What the design points can not prove.
+
+        :return: (short baseline, possible error at the farthest corner or None, mirroring not detectable)
+        """
+        points = self.design
+        baseline, start, end = max(
+            ((math.dist(a, b), a, b) for i, a in enumerate(points) for b in points[i + 1:]),
+            default=(0.0, None, None))
+        if baseline <= 0.0:
+            return False, None, False
+        cx = sum(x for x, _y in points) / len(points)
+        cy = sum(y for _x, y in points) / len(points)
+        reach = max((math.dist((cx, cy), corner) for corner in corners), default=None)
+        short = (baseline < MIN_BASELINE_TOLERANCES * self.tolerance or
+                 (reach is not None and reach > MAX_LEVER * baseline))
+        far_error = None if reach is None else self.tolerance * reach / baseline
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        off_line = max(abs(dx * (y - start[1]) - dy * (x - start[0])) for x, y in points) / baseline
+        # points on one line (or only two) look the same mirrored
+        return short, far_error, off_line <= 2.0 * self.tolerance
 
     def refusal(self):
         """:return: None, or why this fit can not be the placement of a real board (Apply is refused)."""
@@ -73,7 +102,7 @@ class RegistrationFit:
         if abs(scale - 1.0) > MAX_SCALE_ERROR:
             return _("The measured points are %.1f %% of the design size. Check the points and the units.") % (
                 scale * 100.0)
-        if self.max_error <= self.tolerance:
+        if self.max_error <= self.refuse_above:
             return None
         # a rigid fit has no mirror: if the mirrored design fits much better, the board is upside down
         mirrored = [(x, -y) for x, y in self.design]
@@ -85,8 +114,9 @@ class RegistrationFit:
         return None
 
     def needs_question(self):
-        """:return: True if the operator must confirm: the error is above the limit, or the board is turned."""
-        return self.max_error > self.tolerance or abs(self.angle) > ASK_ANGLE_DEG
+        """:return: True if the operator must confirm: a large error, a turned board, or points that prove little."""
+        return (self.max_error > self.tolerance or abs(self.angle) > ASK_ANGLE_DEG or
+                self.short_baseline or self.mirror_unchecked)
 
 
 def _positive(value):
@@ -317,8 +347,19 @@ class CameraRegistration:
         if not all(math.isfinite(error) for error in errors):
             self.preview = None
             raise RegistrationError(_("The points can not give a valid rigid registration."))
-        self.preview = RegistrationFit(matrix, self.design, self.measured, errors, rms, limit)
+        self.preview = RegistrationFit(matrix, self.design, self.measured, errors, rms, limit,
+                                       corners=self._object_corners(),
+                                       refuse_above=alignment_tolerance(self.design_units))
         return self.preview
+
+    def _object_corners(self):
+        """:return: the corners of the bounding boxes of the chosen objects."""
+        corners = []
+        for obj in self.objects:
+            xmin, ymin, xmax, ymax = obj.bounds()
+            if all(math.isfinite(value) for value in (xmin, ymin, xmax, ymax)):
+                corners += [(xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)]
+        return corners
 
     def _decimals(self):
         return self.decimals

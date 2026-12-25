@@ -117,9 +117,8 @@ class MacroPage(QtWidgets.QWidget):
             widget = QtWidgets.QPushButton(button['name'])
             widget.setToolTip(button['tip'])
             widget.setEnabled(self._run_enabled)
-            widget.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+            widget.installEventFilter(self)
             widget.clicked.connect(lambda _checked=False, i=index: self.run(i))
-            widget.customContextMenuRequested.connect(lambda pos, i=index, w=widget: self._menu(i, w.mapToGlobal(pos)))
             self.grid.addWidget(widget, index // COLUMNS, index % COLUMNS)
         self.add_button.setEnabled(len(self.buttons()) < MAX_BUTTONS)
 
@@ -166,6 +165,15 @@ class MacroPage(QtWidgets.QWidget):
         if 0 <= target < len(buttons):
             buttons[index], buttons[target] = buttons[target], buttons[index]
             self.rebuild()
+
+    def eventFilter(self, obj, event):
+        # not customContextMenuRequested: a disabled button does not emit it, but its event filter gets the event
+        if event.type() == QtCore.QEvent.Type.ContextMenu:
+            index = self.grid.indexOf(obj)
+            if index >= 0:
+                self._menu(index, event.globalPos())
+            return True
+        return super().eventFilter(obj, event)
 
     def _menu(self, index, global_pos):
         menu = QtWidgets.QMenu(self)

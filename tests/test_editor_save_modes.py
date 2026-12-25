@@ -75,6 +75,44 @@ def finish(app_stub, click, force_cancel=None):
 
 
 
+def test_the_sender_panel_stays_while_a_job_runs():
+    from appEditors.removed_object import leave_editor_of_removed_object
+
+    def app_with_job(kind):
+        app_stub, obj = editor_app(kind)
+        sender = app_stub.grbl_sender_tool
+        sender.job_active.return_value = True
+        sender.machine_connected.return_value = True
+        app_stub.ui.plugin_scroll_area.widget.return_value = sender
+        app_stub.ui.plot_tab_area.count.return_value = 0
+        app_stub.ui.notebook.count.return_value = 1
+        app_stub.ui.notebook.indexOf.return_value = 2
+        app_stub.ui.notebook.widget.return_value.objectName.return_value = 'plugin_tab'
+        return app_stub, obj
+
+    # the exit of an editor
+    app_stub, obj = app_with_job('cncjob')
+    app_stub.call_source = 'gcode_editor'
+    app_stub.gcode_editor.edited_obj = obj
+    finish(app_stub, 'No')
+    app_stub.ui.plugin_scroll_area.takeWidget.assert_not_called()
+    app_stub.ui.notebook.removeTab.assert_not_called()
+
+    # the edited object was removed
+    app_stub, _obj = app_with_job('gerber')
+    leave_editor_of_removed_object(app_stub)
+    app_stub.ui.notebook.removeTab.assert_not_called()
+
+    # no editor starts over the panel
+    app_stub, obj = app_with_job('gerber')
+    app_stub.call_source = 'app'
+    app_stub.collection.get_active.return_value = obj
+    with patch('appMain.object_job_running', return_value=False):
+        assert App.on_editing_start(app_stub) == 'fail'
+    app_stub.grb_editor.edit_fcgerber.assert_not_called()
+    assert any('Sender' in call.args[0] for call in app_stub.inform.emit.call_args_list)
+
+
 def test_geometry_save_as_new_removes_the_copy_when_the_save_is_rejected():
     app_stub, _obj = editor_app('geometry')
     copy_obj = SimpleNamespace(obj_options={'name': 'obj_edit'})

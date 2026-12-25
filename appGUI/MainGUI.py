@@ -3256,7 +3256,8 @@ class MainGUI(QtWidgets.QMainWindow):
             self.grbl_console_dock.hide()
         else:
             sender.hide_console()
-        self.app.options["tools_grbl_console_visible"] = False
+        # for this session only; the plugin may not exist yet, so write its session store on the app
+        self.app.__dict__.setdefault('sender_session', {})['tools_grbl_console_visible'] = False
         if sender is not None and sender.ui is not None:
             sender.ui.console_cb.set_value(False)
 

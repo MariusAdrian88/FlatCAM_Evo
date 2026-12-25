@@ -10,6 +10,8 @@ The machine profile: passive facts of one machine (mm, machine frame M) and its 
 No Qt, no app import. The folder of the profiles is resolved by the caller (see `resolve_profiles_folder`).
 """
 
+import builtins
+import gettext
 import hashlib
 import json
 import os
@@ -19,6 +21,9 @@ from dataclasses import dataclass, field, fields
 from typing import Dict, List, Optional, Tuple
 
 from appCommon.machine_profile.records import ViolationKind
+
+if '_' not in builtins.__dict__:
+    _ = gettext.gettext
 
 RESERVED_NAME = 'None'
 CORNERS = ('bl', 'br', 'tl', 'tr')
@@ -72,18 +77,68 @@ def to_dict(profile: MachineProfile) -> dict:
                                   if n not in _OPTIONAL_KEYS or getattr(profile, n) is not None}))
 
 
+def _is_number(value) -> bool:
+    # the range also refuses NaN, infinity and an integer too large for a float
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -1e12 < value < 1e12
+
+
+def _is_point(value, length: int) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) == length and all(map(_is_number, value))
+
+
+def _is_area(area) -> bool:
+    return (isinstance(area, dict) and isinstance(area.get('polygon', []), (list, tuple))
+            and all(_is_point(p, 2) for p in area.get('polygon', []))
+            and (area.get('over_z') is None or _is_number(area['over_z']))
+            and isinstance(area.get('strategy', ''), str))
+
+
+def _is_calibration(value) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, dict):
+        return False
+    matrix = value.get('matrix')
+    return matrix is None or (isinstance(matrix, (list, tuple)) and len(matrix) == 2
+                              and all(_is_point(row, 2) for row in matrix))
+
+
+_CHECKS = {
+    'name': lambda v: isinstance(v, str),
+    'origin_corner': lambda v: v in CORNERS,
+    **dict.fromkeys(('bed_x', 'bed_y', 'z_travel'), _is_number),
+    **dict.fromkeys(('feed_xy_max', 'feed_z_max', 'rapid_max', 'rpm_min', 'rpm_max', 'cut_depth_max'),
+                    lambda v: v is None or _is_number(v)),
+    **dict.fromkeys(('preprocessor_mill', 'preprocessor_drill', 'preprocessor_solderpaste'),
+                    lambda v: v is None or isinstance(v, str)),
+    'work_offset': lambda v: _is_point(v, 3),
+    'toolchange': lambda v: v is None or _is_point(v, 3),
+    'end': lambda v: v is None or _is_point(v, 3),
+    'probe_plate': lambda v: v is None or _is_point(v, 2),
+    'exclusions': lambda v: isinstance(v, list) and all(map(_is_area, v)),
+    'calibration': _is_calibration,
+    'rule_modes': lambda v: isinstance(v, dict) and all(isinstance(mode, str) for mode in v.values()),
+}
+
+
 def from_dict(data: dict) -> MachineProfile:
-    """Build a profile. A key that is not a field is refused with a ValueError that names it."""
+    """Build a profile. A wrong key, type or a non-finite number is refused with a ValueError that names the key."""
+    if not isinstance(data, dict):
+        raise ValueError("The file is not a machine profile.")
     for key in data:
         if key not in _FIELD_NAMES:
             raise ValueError("Unknown machine profile key: %s" % key)
+    for key, value in data.items():
+        if key in _CHECKS and not _CHECKS[key](value):
+            raise ValueError("Wrong value of the machine profile key: %s" % key)
     values = dict(data)
     for key in _XYZ_FIELDS + ('probe_plate',):
         if values.get(key) is not None:
             values[key] = tuple(values[key])
     for key in _OPTIONAL_KEYS:
         if values.get(key) is not None:
-            if not isinstance(values[key], dict) or any(axis not in AXIS_NAMES for axis in values[key]):
+            if not isinstance(values[key], dict) or any(axis not in AXIS_NAMES or not _is_number(number)
+                                                        for axis, number in values[key].items()):
                 raise ValueError("%s must map the axis names X, Y, Z to numbers." % key)
             values[key] = {axis: float(number) for axis, number in values[key].items()}
     if 'exclusions' in values:
@@ -116,11 +171,33 @@ def resolve_profiles_folder(configured: str, data_path: str) -> str:
     return configured if configured else os.path.join(data_path, 'machine_profiles')
 
 
-def save_profile(profile: MachineProfile, folder: str) -> str:
-    """Write the profile as one JSON file in the folder (made if missing). Return the path."""
+def profile_path(name: str, folder: str) -> str:
+    return os.path.join(folder, _safe_filename(name))
+
+
+def _name_in_file(path: str) -> Optional[str]:
+    """The profile name that the file holds, or None: no file, or not readable as a profile."""
+    try:
+        with open(path, 'r', encoding='utf-8') as stream:
+            held = json.load(stream).get('name')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return held if isinstance(held, str) else None
+
+
+def save_profile(profile: MachineProfile, folder: str, replaces: Optional[str] = None) -> str:
+    """
+    Write the profile as one JSON file in the folder (made if missing). Return the path.
+
+    A file that holds a profile of another name is not overwritten. `replaces` is the name that the file may hold:
+    None for the name of `profile`, the old name for a rename, '' for a new profile.
+    """
     _check_name(profile.name)
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, _safe_filename(profile.name))
+    path = profile_path(profile.name, folder)
+    held = _name_in_file(path)
+    if held is not None and held != (profile.name if replaces is None else replaces):
+        raise ValueError(_('The machine profile "%s" already uses this file name. Choose another name.') % held)
     fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
@@ -138,17 +215,26 @@ def load_profile(path: str) -> MachineProfile:
         return from_dict(json.load(stream))
 
 
-def active_profile(name: str, folder: str) -> Optional[MachineProfile]:
-    """The profile of this name, or None: the name is empty or "None", or the file is missing or unreadable."""
+def load_active(name: str, folder: str) -> Tuple[Optional[MachineProfile], Optional[str]]:
+    """
+    (profile, reason). (None, None): no profile is selected. (None, reason): a profile is selected, but it cannot be
+    loaded.
+    """
     if not name or name == RESERVED_NAME:
-        return None
-    path = os.path.join(folder, _safe_filename(name))
-    if not os.path.isfile(path):
-        return None
+        return None, None
+    path = profile_path(name, folder)
     try:
-        return load_profile(path)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
+        profile = load_profile(path)
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        return None, str(error)
+    if profile.name != name:
+        return None, 'the file %s holds the profile "%s"' % (path, profile.name)
+    return profile, None
+
+
+def active_profile(name: str, folder: str) -> Optional[MachineProfile]:
+    """The profile of this name, or None: none is selected, or it cannot be loaded (see `load_active`)."""
+    return load_active(name, folder)[0]
 
 
 def list_profiles(folder: str) -> List[MachineProfile]:
@@ -168,7 +254,7 @@ def list_profiles(folder: str) -> List[MachineProfile]:
 
 def delete_profile(name: str, folder: str) -> bool:
     """Delete the profile file of this name. Return True if a file was removed."""
-    path = os.path.join(folder, _safe_filename(name))
+    path = profile_path(name, folder)
     if os.path.isfile(path):
         os.remove(path)
         return True

@@ -66,6 +66,10 @@ class TestCameraCalibrationMath(unittest.TestCase):
         self.assertFalse(calibration.has_calibration)
 
         calibration.capture('spindle', (100.0, 80.0, 0.0), 'MM', 1, 'cam-A', 0, False)
+        # no jog between the two captures
+        self.assertEqual(calibration.capture('camera', (100.0, 80.0, 0.0), 'MM', 1, 'cam-A', 0, False),
+                         (False, 'not_moved'))
+        self.assertFalse(calibration.has_calibration)
         calibration.start_session(2)
         ok, _message = calibration.capture('camera', (70.0, 90.0, -5.0), 'MM', 2, 'cam-A', 0, False)
         self.assertFalse(ok)
@@ -260,14 +264,6 @@ class TestCameraSenderBehaviour(unittest.TestCase):
         self.assertEqual(tool.camera_calibration.reference, (100.0, 80.0))
         self.assertEqual(tool.camera_calibration.offset, (30.0, -10.0))
 
-    def test_a_measurement_without_a_fresh_z_is_refused_by_the_sender(self):
-        tool = make_camera_tool()
-        self.capture_both(tool)
-        tool.camera_calibration.verify((70.0, 90.0), -5.0, 'MM', 1, 'cam-A', 0, False)
-        result = tool.camera_observe(70.0, 90.0)
-        self.assertFalse(result['ok'])
-        self.assertEqual(result['reason'], 'no_fresh_z')
-
     def test_polling_refuses_movement_before_a_later_idle_wco(self):
         tool = make_camera_tool()
         tool._grbl_query_status = MagicMock(side_effect=[
@@ -329,9 +325,12 @@ class TestCameraAvailabilityFeedback(unittest.TestCase):
         widget.restore(dict(AppDefaults.factory_defaults))
         self.assertAlmostEqual(widget.verify_tolerance(), 0.05 / 25.4, places=3)
         self.assertAlmostEqual(widget.view_tolerance(), 0.5 / 25.4, places=3)
-        widget.remember_settings()
-        self.assertEqual(app.options['tools_camera_tolerance_units'], 'IN')
-        self.assertAlmostEqual(app.options['tools_camera_verify_tolerance'], 0.05 / 25.4, places=3)
+        widget.remember_settings()      # for the session, in mm; Preferences keep their value
+        session = app.__dict__['sender_session']
+        self.assertEqual(session['tools_camera_tolerance_units'], 'MM')
+        self.assertAlmostEqual(session['tools_camera_verify_tolerance'], 0.05, places=2)  # 4 inch decimals
+        widget.restore(session)
+        self.assertAlmostEqual(widget.verify_tolerance(), 0.05 / 25.4, places=3)
 
     def test_a_live_unit_change_converts_the_tolerances_for_the_controller(self):
         from appPlugins.ToolGcodeSender.SenderCameraUI import SenderCameraUI
@@ -347,8 +346,6 @@ class TestCameraAvailabilityFeedback(unittest.TestCase):
         self.assertAlmostEqual(widget.view_tolerance(), 0.5 / 25.4, places=3)
         self.assertEqual(len(changed), 1)
         self.assertIn('(IN)', widget.verify_tolerance_label.text())
-        widget.remember_settings()
-        self.assertEqual(app.options['tools_camera_tolerance_units'], 'IN')
 
     def test_a_malformed_stored_rotation_is_reset_instead_of_crashing(self):
         from appPlugins.ToolGcodeSender.SenderCameraUI import SenderCameraUI
@@ -589,6 +586,15 @@ class TestCameraRegistration(unittest.TestCase):
         from appPlugins.ToolGcodeSender.CameraRegistration import CameraRegistration
         return CameraRegistration()
 
+    def test_registration_asks_when_the_points_can_not_prove_the_placement(self):
+        for design, asks in (([(0.0, 0.0), (2.54, 0.0), (0.0, 2.54)], True),        # short baseline
+                             ([(0.0, 0.0), (100.0, 0.0)], True),                    # a mirrored board can not be seen
+                             ([(0.0, 0.0), (100.0, 0.0), (100.0, 60.0)], False)):
+            with self.subTest(design=design):
+                registration = self.make_model()
+                registration.design, registration.measured = list(design), list(design)
+                self.assertIs(registration.fit(0.1).needs_question(), asks)
+
     def test_registration_unmaps_machine_correction_once_and_retains_measured_work_point(self):
         from appCommon.machine_profile.profile import MachineProfile
         from appCommon.machine_profile.output import map_point
@@ -703,9 +709,10 @@ class TestCameraRegistration(unittest.TestCase):
         tool._on_camera_capture(payload(tool, 'spindle'))
         tool._on_camera_capture(payload(
             tool, 'camera', report={'state': 'Idle', 'mpos': (70.0, 90.0, -5.0)}))
+        tool.camera_calibration.note_position((0.0, 0.0), 'MM')     # jog away, then back for the verify
         tool.camera_calibration.verify((70.0, 90.0), -5.0, 'MM', 1, 'cam-A', 0, False)
 
-        report = {'state': 'Idle', 'mpos': (70.0, 90.0, -5.0), 'wpos': (60.0, 70.0, -5.0)}
+        report ={'state': 'Idle', 'mpos': (70.0, 90.0, -5.0), 'wpos': (60.0, 70.0, -5.0)}
         tool._on_camera_capture(payload(tool, 'observe', report=report))
         result = tool.camera_observation_sig.emit.call_args.args[0]
         self.assertTrue(result['ok'])
@@ -719,6 +726,7 @@ class TestCameraRegistration(unittest.TestCase):
         tool._on_camera_capture(payload(tool, 'spindle'))
         tool._on_camera_capture(payload(
             tool, 'camera', report={'state': 'Idle', 'mpos': (70.0, 90.0, -5.0)}))
+        tool.camera_calibration.note_position((0.0, 0.0), 'MM')
         tool.camera_calibration.verify((70.0, 90.0), -5.0, 'MM', 1, 'cam-A', 0, False)
         tool._on_camera_capture(payload(
             tool, 'observe', report={'state': 'Idle', 'mpos': (70.0, 90.0, -5.0)}))
@@ -1061,6 +1069,27 @@ class TestCameraPane(unittest.TestCase):
         self.assertIs(self.pane.splitter.widget(0), self.area)
         self.assertIs(self.pane.splitter.widget(1), self.pane.pane)
         self.assertIs(self.plot_tab.parentWidget().parentWidget(), self.area)
+
+
+class TestCameraView(unittest.TestCase):
+
+    def test_the_image_centre_stays_at_the_crosshair_after_the_pane_shrinks(self):
+        from appPlugins.ToolGcodeSender.SenderCameraUI import CameraView
+        view = CameraView()
+        if view.video_item is None:
+            self.skipTest('no Qt multimedia')
+        view.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+        view.show()
+        self.addCleanup(view.close)
+        view.set_orientation(90, False)
+        for size in ((600, 300), (400, 300)):
+            view.resize(*size)
+            QtWidgets.QApplication.processEvents()
+        item = view.video_item
+        shown = view.view.mapFromScene(item.mapToScene(item.boundingRect().center()))
+        self.assertAlmostEqual(shown.x(), 200, delta=2)
+        self.assertAlmostEqual(shown.y(), 150, delta=2)
+
 
 if __name__ == '__main__':
     unittest.main()

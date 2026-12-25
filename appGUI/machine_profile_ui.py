@@ -383,6 +383,9 @@ def refresh_profile_selector(app):
     active = app.options.get('global_machine_profile') or RESERVED_NAME
     combo.blockSignals(True)
     combo.clear()
+    # A selected profile that cannot be loaded stays in the list: "None" shown for it could not be selected.
+    if active != RESERVED_NAME and active not in names:
+        names.append(active)
     combo.addItems([RESERVED_NAME] + names)
     index = combo.findText(active)
     combo.setCurrentIndex(index if index >= 0 else 0)
@@ -391,6 +394,12 @@ def refresh_profile_selector(app):
 
 def on_selector_changed(app, name):
     """The user picked a profile in the status bar: make it the active one."""
+    # a running job was checked with its profile: resume, tool change and macros must not read another one
+    sender = getattr(app, 'grbl_sender_tool', None)
+    if sender is not None and sender.job_active() is True:
+        app.inform.emit('[WARNING_NOTCL] %s' % _("A job is running. Select another machine profile after it ends."))
+        refresh_profile_selector(app)
+        return
     app.defaults['global_machine_profile'] = name
     app.options['global_machine_profile'] = name
     apply_machine_profile_locks(app)
@@ -440,7 +449,7 @@ def lock_plugin_fields(plugin):
 def apply_machine_profile_locks(app):
     """Lock the Preferences fields and the plugin fields that the active profile overrides. No profile: unlock all."""
     profile = active_profile_of(app)
-    app.preferencesUiManager.set_locked(locked_keys(profile), locked_values(profile))
+    app.preferencesUiManager.set_locked(locked_keys(profile), locked_values(profile, app.app_units))
     for plugin in (app.milling_tool, app.drilling_tool, app.paste_tool):
         if plugin is not None:
             lock_plugin_fields(plugin)

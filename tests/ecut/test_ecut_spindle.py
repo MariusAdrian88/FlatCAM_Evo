@@ -1,4 +1,5 @@
 """Spindle wire fixtures verified against unloaded SH-9001 DAC measurements."""
+import dataclasses
 import struct
 import time
 
@@ -7,7 +8,9 @@ import pytest
 from appPlugins.Common.ecut import EcutBoardConfig, EcutError, SpindleControl
 from appPlugins.Common.ecut import ecut_protocol
 from appPlugins.Common.ecut import EcutAPI, EcutUsbError, State
+from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
 from test_ecut_capabilities import IoBoard
+from test_ecut_sender_port import make_board_api, wait_for
 
 
 def test_pwm_builder_matches_the_measured_half_scale_packet():
@@ -372,8 +375,7 @@ def test_connect_cannot_replace_an_open_transport():
         api.connect()
 
 
-@pytest.mark.parametrize('program', [False, True])
-def test_feed_hold_arriving_during_startup_clears_spindle(program):
+def test_feed_hold_arriving_during_startup_clears_spindle():
     from test_ecut_verified import report
     from appPlugins.Common.ecut import decode_rx_report, ecut_crc60, SignalPolarity
     api = pwm_api()
@@ -388,9 +390,189 @@ def test_feed_hold_arriving_during_startup_clears_spindle(program):
 
     api._usb.poll = hold_after_run_assertion
     with pytest.raises(EcutError):
-        if program:
-            api.run_gcode(['M3 S6000'])
-        else:
-            api.spindle_on_cw(6000)
+        api.spindle_on_cw(6000)
     assert pwm_values(api)[-1] == 0
     assert api._usb.outputs == 0
+    assert (api.state, api._initialized) == (State.IDLE, True)     # refused, no fault
+
+
+def reporting_outputs(api):
+    """Let the fake board of the port tests report its output bitmap; returns the current bitmap."""
+    board, bits = api._usb, [0]
+    command, poll = board.cmd, board.poll
+
+    def cmd(opcode, params=b''):
+        if opcode == ecut_protocol.Cmd.SET_OUTPUTS:
+            _unused, mask, value = struct.unpack('>III', params[:12])
+            bits[0] = (bits[0] & ~mask) | (value & mask)
+        return command(opcode, params)
+
+    board.cmd = cmd
+    board.poll = lambda: dataclasses.replace(poll(), field_778=bits[0])
+    return bits
+
+
+@pytest.mark.parametrize('how', ['hold_in_dwell', 'input_before_start'])
+def test_a_hold_during_a_spindle_command_pauses_the_job_until_resume(how):
+    api = pwm_api()
+    api.config.spindle.dwell_on_seconds = 0.05
+    api.push_config()
+    original = api._usb.poll
+    paused = []
+    if how == 'input_before_start':
+        api._input_values['FEED_HOLD'] = True
+
+    def poll():
+        if api.state == State.PAUSED:
+            paused.append(api._usb.outputs)
+            if len(paused) == 100:
+                api._input_values['FEED_HOLD'] = False
+                api.resume()
+        elif how == 'hold_in_dwell' and api._usb.outputs == 1 and not paused:
+            api.pause()
+        return original()
+
+    api._usb.poll = poll
+    api.run_gcode(['M3 S6000', 'G1 X1 F600'])
+    assert len(paused) == 100
+    if how == 'input_before_start':
+        assert not any(paused)      # the spindle does not start while the input holds
+    assert (api.state, api._initialized, api._usb.outputs) == (State.IDLE, True, 1)
+
+
+@pytest.mark.parametrize('byte', [b'\x18', b'!'])
+def test_reset_and_hold_act_during_the_dwell_of_a_manual_spindle_command(byte):
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.config.spindle.dwell_on_seconds = 3.0
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.request_spindle('M3 S1000')
+        wait_for(lambda: bits[0] & 1)
+        port.reset_input_buffer()
+        port.write(byte)
+        if byte == b'!':
+            port.write(b'?')
+            wait_for(lambda: port.in_waiting, timeout=0.5)
+            assert port.readline().startswith(b'<Hold')
+        else:
+            wait_for(lambda: not bits[0] & 1 and port.in_waiting, timeout=0.5)
+            assert api.state == State.IDLE
+    finally:
+        port.close()
+
+
+def test_a_manual_spindle_start_while_the_machine_moves_is_refused_and_the_motion_goes_on():
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.config.spindle.dwell_on_seconds = 1.0
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    lines = []
+
+    def refused():
+        port.refresh_jog()
+        lines.extend(port.readlines())
+        return any(b'refused while the machine moves' in line for line in lines)
+
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.start_jog(0, 0, 600)
+        wait_for(lambda: api.jogging)
+        port.request_spindle('M3 S1000')
+        wait_for(refused)
+        assert api.jogging and port.is_open and not bits[0] & 1
+        port.stop_jog()
+        wait_for(lambda: api.state == State.IDLE and not port.jogging)
+        port.request_spindle('M3 S1000')
+        wait_for(lambda: api._spindle_rpm, timeout=3)     # the spin-up is over
+        port.start_jog(0, 0, 600)
+        wait_for(lambda: api.jogging)
+        lines.clear()
+        port.request_spindle('M5')                  # a stop is refused too: the spindle stays on
+        wait_for(refused)
+        assert api.jogging and bits[0] & 1
+        port.stop_jog()
+        wait_for(lambda: api.state == State.IDLE and not port.jogging)
+    finally:
+        port.close()
+
+
+def test_a_manual_spindle_stop_waits_for_a_hold_and_resume_spins_up_before_the_motion():
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    board = api._usb
+    queued, drained, sent, started = [0.0], [time.monotonic()], [], []
+    poll, send, command = board.poll, board.send_motion, board.cmd
+
+    def fifo_poll():    # the board runs one record per millisecond
+        now = time.monotonic()
+        queued[0], drained[0] = max(0.0, queued[0] - (now - drained[0]) * 1000), now
+        return dataclasses.replace(poll(), field_790=12000 - int(queued[0]))
+
+    def send_motion(records):
+        fifo_poll()
+        queued[0] += len(records)
+        sent.append(time.monotonic())
+        send(records)
+
+    def cmd(opcode, params=b''):
+        was_on = bits[0] & 1
+        result = command(opcode, params)
+        if bits[0] & 1 and not was_on:
+            started.append(time.monotonic())
+        return result
+
+    board.poll, board.send_motion, board.cmd = fifo_poll, send_motion, cmd
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.config.spindle.dwell_on_seconds = 0.5
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    replies = bytearray()
+
+    def said(text):
+        replies.extend(port.read(port.in_waiting))
+        return text in replies
+
+    def still():
+        return sent and time.monotonic() - sent[-1] > 0.3 and not fifo_poll().fifo_free < 12000
+
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.request_spindle('M3 S1000')
+        wait_for(lambda: bits[0] & 1)
+        lines = ['G21 G91', 'G4 P0.5', 'G1 X20 F600']
+        port.prepare_program(lines)
+        for line in lines:
+            port.write((line + '\n').encode())
+        wait_for(lambda: api.state == State.RUNNING, timeout=5)
+        port.request_spindle('M5')                      # the job runs, a move follows the dwell: refused
+        wait_for(lambda: said(b'hold the job first'))
+        assert bits[0] & 1 and not sent
+        wait_for(lambda: sent, timeout=5)
+        port.write(b'!')
+        wait_for(lambda: api.state == State.PAUSED and still(), timeout=8)
+        port.request_spindle('M5')
+        wait_for(lambda: not bits[0] & 1)
+        port.request_spindle('M3 S1000')                # a start in the hold is permitted
+        wait_for(lambda: bits[0] & 1)
+        port.request_spindle('M5')
+        wait_for(lambda: not bits[0] & 1)
+        held_records = len(sent)
+        port.write(b'~')                                # the program says M3: on again, then the motion
+        wait_for(lambda: len(sent) > held_records, timeout=5)
+        assert bits[0] & 1 and sent[held_records] - started[-1] >= 0.5
+        wait_for(lambda: api.state == State.IDLE, timeout=8)
+        assert bits[0] & 1
+    finally:
+        port.close()

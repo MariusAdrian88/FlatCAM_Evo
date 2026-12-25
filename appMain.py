@@ -2717,6 +2717,13 @@ class App(QtCore.QObject):
             self.inform.emit('[ERROR_NOTCL] %s %s' % (_("The Editor could not start."), _("No object is selected.")))
             return
 
+        # the Select tool of these editors removes the Plugin tab, so the Sender would lose its panel
+        if edited_object.kind in ('excellon', 'geometry', 'gerber') and AppTool.machine_needs_panel(self):
+            self.inform.emit('[WARNING_NOTCL] %s %s' % (
+                _("The Editor could not start."),
+                _("The G-code Sender has a running job or a connected machine. Disconnect it first.")))
+            return 'fail'
+
         if edited_object and edited_object.kind in ['cncjob', 'excellon', 'geometry', 'gerber']:
             if edited_object.kind != 'geometry':
                 edited_object.build_ui()
@@ -3029,13 +3036,16 @@ class App(QtCore.QObject):
                     if self.old_state_of_tools_toolbar is True:
                         plugins_tb.show()
 
+                    # a Sender with a job or a connection keeps its panel
+                    keep_panel = AppTool.machine_needs_panel(self)
+
                     # clean the Tools Tab
                     found_idx = None
                     for idx in range(self.ui.notebook.count()):
                         if self.ui.notebook.widget(idx).objectName() == "plugin_tab":
                             found_idx = idx
                             break
-                    if found_idx is not None:
+                    if found_idx is not None and not keep_panel:
                         self.ui.notebook.setCurrentWidget(self.ui.properties_tab)
                         self.ui.notebook.removeTab(found_idx)
 
@@ -3045,7 +3055,8 @@ class App(QtCore.QObject):
 
                         # restore GUI to the Selected TAB
                         # Remove anything else in the appGUI
-                        AppTool.release_plugin_panel(self)
+                        if not keep_panel:
+                            AppTool.release_plugin_panel(self)
 
                         # update the geo object options, so it is including the bounding box values
                         try:
@@ -3100,7 +3111,8 @@ class App(QtCore.QObject):
 
                         # restore GUI to the Selected TAB
                         # Remove anything else in the GUI
-                        AppTool.release_plugin_panel(self)
+                        if not keep_panel:
+                            AppTool.release_plugin_panel(self)
 
                         if not save_as_new:
                             # the source was updated before this continuation
@@ -3114,7 +3126,8 @@ class App(QtCore.QObject):
 
                         # restore GUI to the Selected TAB
                         # Remove anything else in the GUI
-                        AppTool.release_plugin_panel(self)
+                        if not keep_panel:
+                            AppTool.release_plugin_panel(self)
                         edited_obj.build_ui()
 
                         # close the open tab (once: after the close the indexes of the next tabs are shifted)
@@ -3187,7 +3200,7 @@ class App(QtCore.QObject):
                     if self.ui.notebook.widget(idx).objectName() == "plugin_tab":
                         found_idx = idx
                         break
-                if found_idx is not None:
+                if found_idx is not None and not AppTool.machine_needs_panel(self):
                     self.ui.notebook.setCurrentWidget(self.ui.properties_tab)
                     self.ui.notebook.removeTab(found_idx)
 

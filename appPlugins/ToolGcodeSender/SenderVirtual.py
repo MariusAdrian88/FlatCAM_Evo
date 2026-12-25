@@ -24,7 +24,8 @@ board. Sensor homing/probing, electrical timing, FIFO timing,
 HPGL and unknown commands are not simulated. E-Cut manual reference is available
 through reference_axes(), but is not evidence of physical switch homing.
 GRBL $H ends at the pull-off from ideal switches at the ends of the travel. Its settings
-are RAM values; the acceleration brakes a hold or a jog cancel, moves have no ramps.
+are RAM values; the acceleration brakes a hold or a jog cancel and stops a probe beyond its contact, moves have no
+ramps.
 grblHAL tool changes support the Tool/0x83/0xA3/~ confirmation flow or explicit
 confirm_tool_change(tool); before 0xA3 lines wait unread; after it, $J, $TLR, G43.1 and
 G49 work in Tool, other motion gives error:40, and $TPW needs $341=1 or 2.
@@ -194,6 +195,7 @@ class VirtualGrblPort(VirtualGrbl):
         self.last_probe = None
         self.probe_ok = False
         self._probe_state = None            # None (contact), 'miss' or 'initial'
+        self._probe_target = self._probe_stop = None  # the programmed end; where the braking after a contact ends
         self.paused = False
         self.sleeping = False
         self._locked = False                # a critical alarm: only a reset leaves it
@@ -349,10 +351,10 @@ class VirtualGrblPort(VirtualGrbl):
             self._cancel_jog = self._jogging = self._spindle_stopped = False
             self.active = None
             self._legs.clear()
-            # gnea protocol.c: the jog cancel empties the planner; the queued jogs had their ok already
-            while self.commands and self._stripped(self.commands[0]).startswith('$J='):
+            # The jog cancel empties the planner; the queued jogs had their ok already. gnea keeps the RX buffer,
+            # so the jogs that wait there move next. grblHAL cancel_read_buffer drops them without a reply.
+            while self.grblhal and self.commands and self._stripped(self.commands[0]).startswith('$J='):
                 self.commands.popleft()
-                self._acknowledge(0)
             self.paused = self.door
             return
         self.paused = self.door or not self._resume_on_hold
@@ -426,7 +428,12 @@ class VirtualGrblPort(VirtualGrbl):
             self._hold_complete()
 
     def _open_door(self):
-        if self.alarm or self.check_mode or self.sleeping or self._locked or self.door:
+        if self.alarm or self.check_mode or self.sleeping or self._locked:
+            return
+        if self.door:
+            if self._restore > 0 and not self.grblhal:
+                self._restore = 0.0  # gnea protocol.c SUSPEND_RESTART_RETRACT: back to the door state
+                self._emit('[MSG:Check Door]')
             return
         if self._homing:
             self._homing = False
@@ -505,7 +512,7 @@ class VirtualGrblPort(VirtualGrbl):
         if not alarm:
             self._emit('[MSG:Stop]')
 
-    def _soft_reset(self, alarm=0, clear_replies=False):
+    def _soft_reset(self, alarm=0):
         # gnea gcode.c writes G10, G28.1 and G30.1 to the EEPROM in the check mode too: a reset does not undo them.
         # grblHAL gc_init (COMPATIBILITY_LEVEL 0): the G92 and the tool offset survive a warm reset.
         offsets, g92, tlo = self.offsets, self.g92, self.tlo
@@ -514,10 +521,7 @@ class VirtualGrblPort(VirtualGrbl):
             self.homed.clear()  # the position is lost
         self.active = None
         self.commands.clear()
-        self._partial.clear()
-        if clear_replies:
-            self.replies.clear()
-            self._read_buffer.clear()
+        self._partial.clear()  # the replies stay: they are on the wire already
         self._reset_modes()
         self.offsets = offsets
         if self.grblhal:
@@ -600,6 +604,8 @@ class VirtualGrblPort(VirtualGrbl):
             return
         if state is None:
             self.last_probe = self.position
+            # gnea and grblHAL mc_probe_cycle: PRB is latched at the contact, then the move brakes
+            self.position = self._probe_stop or self.position
         elif self.motion in (38.2, 38.4):
             self.alarm = True
             self._alarm_code = 5
@@ -628,6 +634,7 @@ class VirtualGrblPort(VirtualGrbl):
             raise _SystemError(33)  # gnea gcode.c: "[Target same as current]"
         self._check_travel(end)
         self._probe_state = None
+        self._probe_target, self._probe_stop = end, None
         if checking:
             return end
         contact = self._contact_height()
@@ -660,9 +667,22 @@ class VirtualGrblPort(VirtualGrbl):
         if self.motion == 0:
             return sum(shortest)
         self._times = (seconds, sum(shortest))
-        if all(limit <= seconds / len(moves) for limit in shortest):
-            return seconds
-        return sum(max(seconds / len(moves), limit) for limit in shortest)
+        if not all(limit <= seconds / len(moves) for limit in shortest):
+            seconds = sum(max(seconds / len(moves), limit) for limit in shortest)
+        if self.probing and self._probe_state is None:
+            self._probe_stop = self._braked_probe(start, end, seconds)
+        return seconds
+
+    def _braked_probe(self, start, contact, seconds):
+        """v*v / (2*a) beyond the contact with the $120-$122 acceleration, never beyond the programmed target."""
+        length = math.dist(start, self._probe_target)
+        travel = math.dist(start, contact)
+        if not travel or not seconds:
+            return contact
+        parts = [(b - a) / length for a, b in zip(start, self._probe_target)]
+        rate = min(self.settings[120 + i] / abs(part) for i, part in enumerate(parts) if abs(part) > 1e-9)
+        distance = min((travel / seconds) ** 2 / (2 * rate), length - travel)
+        return tuple(c + part * distance for c, part in zip(contact, parts))
 
     def _override_ratio(self, old, new):
         """The change of the duration by an override; the feed of a move stays below its axis limits."""
@@ -763,7 +783,7 @@ class VirtualGrblPort(VirtualGrbl):
         if self.alarm:
             return 'Alarm'
         if self.pending_tool_change is not None:
-            return 'Tool'
+            return 'Jog' if self._jogging else 'Tool'
         if self.check_mode:
             return 'Check'
         if self.door and not self._cancel_jog:
@@ -880,7 +900,8 @@ class VirtualGrblPort(VirtualGrbl):
                 elif byte == ord('!') or (self.grblhal and byte == 0x82):
                     self.set_paused(True)
                 elif byte == ord('~') or (self.grblhal and byte == 0x81):
-                    if self.pending_tool_change is not None and self._tool_acknowledged:
+                    # grblHAL: a jog takes no cycle start
+                    if self.pending_tool_change is not None and self._tool_acknowledged and not self._jogging:
                         if self.settings[341] == 3 and self._tool_return is not None:
                             if self.active is None:
                                 self._probe_toolsetter()
@@ -904,7 +925,7 @@ class VirtualGrblPort(VirtualGrbl):
                     # mc_reset raises ALARM:3 only in motion (cycle, jog, Hold:1) and ALARM:6 in the homing
                     # cycle; a complete hold (Hold:0) or a dwell does not. A prior Alarm survives the reset.
                     interrupted = self.active is not None and not self._dwelling and not self.paused
-                    self._soft_reset(6 if self._homing else 3 if interrupted else 0, clear_replies=True)
+                    self._soft_reset(6 if self._homing else 3 if interrupted else 0)
                 elif byte == 0x19 and self.grblhal:
                     self._stop_now()
                 elif byte == 0x9f and self.grblhal:
@@ -1878,10 +1899,14 @@ class VirtualGrblPort(VirtualGrbl):
             end[linear] = height
             return end
 
-        def spindle(code):
-            def switch():
-                self.spindle = code
-            return switch
+        stopped = []  # G86: the state at the stop, after the M3 / M4 of the same block acted
+
+        def spindle_off():
+            stopped.append(self.spindle)
+            self.spindle = 5
+
+        def spindle_back():
+            self.spindle = stopped.pop()
         if place[linear] < retract:
             move(at(retract), True)
         level = place[linear]
@@ -1890,7 +1915,6 @@ class VirtualGrblPort(VirtualGrbl):
                for i, a in enumerate('XYZ')]
         end[linear] = level
         move(end, True)
-        running = self.spindle
         for n in range(repeats):
             if place[linear] > retract:
                 move(at(retract), True)
@@ -1906,9 +1930,9 @@ class VirtualGrblPort(VirtualGrbl):
                 up = depth + self.settings[28] if motion == 73 and depth != bottom else back
                 move(at(up), motion not in (85, 89))
                 if motion == 86:  # the spindle stops for the retract
-                    legs[-1] = legs[-1][:3] + (spindle(5),)
+                    legs[-1] = legs[-1][:3] + (spindle_off,)
                     here = tuple(place)
-                    legs.append(([here, here, 0.0, 0.0, None], True, False, spindle(running)))
+                    legs.append(([here, here, 0.0, 0.0, None], True, False, spindle_back))
             if n < repeats - 1 and not self.absolute:
                 move([a + (b if i != linear else 0) for i, (a, b) in enumerate(zip(place, canned['steps']))], True)
         self.probing = False

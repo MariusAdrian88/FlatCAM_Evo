@@ -215,7 +215,7 @@ class ReportUnitsTest(unittest.TestCase):
         tabs.addTab(plot, 'Plot 3D')
         tool.app.ui.plot_tab_area = tabs
         tool.app.area_3d_tab = plot
-        tool.on_show_3d = lambda: tabs.setCurrentWidget(plot)
+        tool.on_show_3d = lambda prepare=True: tabs.setCurrentWidget(plot)
         tool._lock_execution_view()
         self.assertIs(tabs.currentWidget(), plot)
         self.assertFalse(tabs.isTabEnabled(0))

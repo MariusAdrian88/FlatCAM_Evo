@@ -9,11 +9,18 @@
 from copy import deepcopy
 import math
 import gettext
+import builtins
 
 from PyQt6 import QtCore, QtWidgets
 from appGUI.GUIElements import FCLabel, FCButton, FCCheckBox, FCSpinner, FCDoubleSpinner, FCComboBox
+from appPlugins.ToolGcodeSender.SenderEcutIO import EcutDoubleSpinBox
 
-_ = gettext.gettext
+import appTranslation as fcTranslate
+
+fcTranslate.apply_language('strings')
+if '_' not in builtins.__dict__:
+    _ = gettext.gettext
+
 MAX_STEPS_PER_MM = 2147483647
 MOTOR_DEFAULTS = dict(steps_per_revolution=200, microsteps=1,
                       gear_ratio=1, travel_per_revolution_mm=1)
@@ -66,65 +73,42 @@ def calibrated_steps_per_mm(old_steps, commanded_mm, measured_mm):
     return result
 
 
-class EcutMotionDialog(QtWidgets.QDialog):
-    apply_requested = QtCore.pyqtSignal(object)
-    calibration_requested = QtCore.pyqtSignal(int, float, float, str)
-    output_requested = QtCore.pyqtSignal(int, bool)
-    stop_requested = QtCore.pyqtSignal()
-    reference_requested = QtCore.pyqtSignal(list)
-    sensor_home_requested = QtCore.pyqtSignal()
+class EcutSettingsPages(QtWidgets.QWidget):
+    """The settings pages of the E-Cut: no live part, no access to a board.
 
-    def __init__(self, settings, parent=None):
+    ``live``: the pages are part of the motion dialog, which adds its live pages and controls to them.
+    """
+    changed = QtCore.pyqtSignal()
+    output_requested = QtCore.pyqtSignal(int, bool)
+    error = QtCore.pyqtSignal(str)
+    note = QtCore.pyqtSignal(str)
+
+    def __init__(self, live=True, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(_('E-Cut machine settings'))
-        self.resize(760, 650)
-        self.setMinimumSize(650, 540)
+        self.live = live
         self._busy = False
-        self._machine_profile = None
-        self._calibration_running = False
         self._loading = True
-        self._snapshot = {}
-        self._baseline = {}
         self._motor_candidates = [None] * 4
-        self._calibration_candidate = None
         self.motion_fields = []
         self.motor_fields = []
         self.motor_calculate_buttons = []
         self.motor_use_buttons = []
         self.motor_result_labels = []
         self.hardware_tabs = None
-        self._homed_axes = set()
-        self.home_buttons = []
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        if not live:
+            layout.addWidget(FCLabel(_('Motion'), bold=True))
         self.tabs = QtWidgets.QTabWidget()
         layout.addWidget(self.tabs)
+        if live:
+            self.hardware_book = self.tabs
+        else:
+            layout.addWidget(FCLabel(_('Hardware'), bold=True))
+            self.hardware_book = QtWidgets.QTabWidget()
+            layout.addWidget(self.hardware_book)
         self._build_motion()
         self._build_motors()
-        self._build_calibration()
-        self.status_label = FCLabel('')
-        self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
-        buttons = QtWidgets.QHBoxLayout()
-        self.calibration_stop_button = FCButton(_('Stop test move'))
-        self.calibration_stop_button.setEnabled(False)
-        self.calibration_stop_button.clicked.connect(self._request_stop)
-        buttons.addWidget(self.calibration_stop_button)
-        buttons.addStretch()
-        self.calibration_stop_button.setToolTip(_('Stops the running test move.'))
-        self.cancel_button = FCButton(_('Cancel'))
-        self.cancel_button.setToolTip(_('Closes the dialog; pending edits are discarded.'))
-        self.apply_button = FCButton(_('Apply'))
-        self.apply_button.setToolTip(_('Saves the settings of all tabs in the E-Cut.'))
-        buttons.addWidget(self.cancel_button)
-        buttons.addWidget(self.apply_button)
-        layout.addLayout(buttons)
-        self.cancel_button.clicked.connect(self.reject)
-        self.apply_button.clicked.connect(self._request_apply)
-        # Enter in a number field must not start a move or apply settings.
-        for button in self.findChildren(QtWidgets.QPushButton):
-            button.setAutoDefault(False)
-            button.setDefault(False)
-        self.load_settings(settings)
 
     def _spin(self, integer=False, minimum=0.000000001, maximum=1e12):
         if integer:
@@ -166,6 +150,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
 
     def _build_motion(self):
         layout = self._page(_('Motion'))
+        self.motion_layout = layout
         self._note(_('X/Y/Z use mm; rotary A uses degrees, steps/degree and degrees/min. '
                      'Soft limits use machine coordinates, not the work zero.'), layout)
         labels = [('steps_per_mm', _('Steps/mm (whole number)')),
@@ -175,12 +160,13 @@ class EcutMotionDialog(QtWidgets.QDialog):
                   ('soft_limit_negative_mm', _('Minimum machine position (mm)')),
                   ('soft_limit_positive_mm', _('Maximum machine position (mm)')),
                   ('backlash_mm', _('Backlash (mm)'))]
+        saved = (_('Saved in the E-Cut when you click Apply.') if self.live else
+                 _('Stored in Preferences. A connected idle E-Cut gets it when you click Apply, '
+                   'else at the next connect.'))
         tips = {
-            'steps_per_mm': _('Driver pulses per mm of travel of this axis, a whole number. '
-                              'Saved in the E-Cut when you click Apply.'),
-            'max_velocity_mm_s': _('Highest feed speed the E-Cut plans for this axis, in mm/min. '
-                                   'Saved when you click Apply.'),
-            'acceleration_mm_s2': _('Rate at which this axis speeds up, in mm/s². Saved when you click Apply.'),
+            'steps_per_mm': _('Driver pulses per mm of travel of this axis, a whole number.') + ' ' + saved,
+            'max_velocity_mm_s': _('Highest feed speed the E-Cut plans for this axis, in mm/min.') + ' ' + saved,
+            'acceleration_mm_s2': _('Rate at which this axis speeds up, in mm/s².') + ' ' + saved,
             'deceleration_mm_s2': _('Rate at which this axis slows down, in mm/s². '
                                     'Not used while \"Use acceleration for deceleration\" is checked.'),
             'soft_limit_negative_mm': _('Lowest allowed machine position of this axis in mm '
@@ -216,7 +202,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
                         lambda checked, target=widget: target.setEnabled(not checked))
             checkbox = FCCheckBox(_('Enable soft limits'))
             checkbox.setToolTip(_('Moves outside the minimum and maximum machine positions of this axis '
-                                  'are refused. Saved when you click Apply.'))
+                                  'are refused.') + ' ' + saved)
             checkbox.toggled.connect(self._changed)
             fields['soft_limits_enabled'] = checkbox
             form.addRow(checkbox)
@@ -235,7 +221,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
         layout.addLayout(form)
         # Kept as the Qt spin box (also for bed_size): with FCDoubleSpinner a typed '-0.5' in a 3-decimal field
         # with minimum 0 silently became 0.5 (the Qt box gives -0.0 / keeps the old value).
-        self.soft_limit_tolerance = QtWidgets.QDoubleSpinBox()
+        self.soft_limit_tolerance = EcutDoubleSpinBox()
         self.soft_limit_tolerance.setDecimals(3)
         self.soft_limit_tolerance.setRange(0, 1)
         self.soft_limit_tolerance.setSingleStep(0.01)
@@ -249,7 +235,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
         group_form = QtWidgets.QFormLayout(group)
         self.bed_size = {}
         for key, text in (('x', _('X size (mm)')), ('y', _('Y size (mm)')), ('z', _('Z travel (mm)'))):
-            widget = QtWidgets.QDoubleSpinBox()
+            widget = EcutDoubleSpinBox()
             widget.setDecimals(3)
             widget.setRange(0, 1e6)
             widget.setKeyboardTracking(False)
@@ -264,6 +250,265 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.bed_size_button.clicked.connect(self._set_limits_from_bed)
         group_form.addRow(self.bed_size_button)
         layout.addWidget(group)
+        if not self.live:
+            # a bed size is only a helper for the soft limits: it is not a setting
+            for widget in self.bed_size.values():
+                for part in (widget, widget.lineEdit()):
+                    part.setProperty('no_edit_tracking', True)
+            self.junction_deviation = self._spin(minimum=0, maximum=10)
+            self.junction_deviation.setSingleStep(0.005)
+            self.junction_deviation.setToolTip(_(
+                'How far the path may leave a sharp corner to keep speed, in mm. A higher value gives faster corners.'))
+            form.addRow(_('Junction deviation (mm)'), self.junction_deviation)
+    def _set_limits_from_bed(self):
+        sizes = {key: widget.value() for key, widget in self.bed_size.items()}
+        ranges = {0: (0, sizes['x']), 1: (0, sizes['y']), 2: (-sizes['z'], 0)}
+        skipped = []
+        for axis, (low, high) in ranges.items():
+            if low >= high:
+                skipped.append('XYZ'[axis])
+                continue
+            fields = self.motion_fields[axis]
+            fields['soft_limit_negative_mm'].setValue(low)
+            fields['soft_limit_positive_mm'].setValue(high)
+            fields['soft_limits_enabled'].setChecked(True)
+        self.note.emit(
+            (_('Enter a size above 0 for: %s.') % ', '.join(skipped)) if skipped else
+            _('Soft limits are pending. Click Apply to save them.'))
+
+    def _build_motors(self):
+        layout = self._page(_('Motor setup'))
+        self.motor_note = self._note(
+            _('Microsteps are set manually on the driver DIP switches. Enter their actual setting here. '
+              'Default values (200 steps, 1 microstep, ratio 1, travel 1 axis unit: XYZ mm, A degrees) are assumptions, '
+              'not verified hardware settings. Applying saves this information; it does not change the driver.'), layout)
+        self.interpolation_label = self._note('', layout)
+        for axis, form in enumerate(self._axis_pages(layout)):
+            fields = {}
+            for key, label, tip in [
+                    ('steps_per_revolution', _('Full steps per motor revolution (often 200 or 400)'),
+                     _('Full steps of the motor for one revolution, without microstepping.')),
+                    ('microsteps', _('Microsteps (driver DIP setting)'),
+                     _('Microstep setting of the driver, as set on its DIP switches. It is not changed by this dialog.')),
+                    ('gear_ratio', _('Motor revolutions per output revolution'),
+                     _('Motor revolutions per screw or rotary output revolution (1 = direct drive).')),
+                    ('travel_per_revolution_mm', _('Travel per output revolution (mm; A: degrees)'),
+                     _('Screw lead in mm for XYZ; degrees per rotary output revolution for A (normally 360).'))]:
+                widget = self._spin(True, 1, MAX_STEPS_PER_MM) if key in (
+                    'steps_per_revolution', 'microsteps') else self._spin()
+                widget.setToolTip(tip)
+                widget.valueChanged.connect(lambda value, index=axis: self._invalidate_motor(index))
+                fields[key] = widget
+                form.addRow(label, widget)
+            formula = FCLabel(_('Steps/unit = full steps × microsteps × gear ratio ÷ travel; XYZ: mm, A: degrees'))
+            formula.setWordWrap(True)
+            form.addRow(formula)
+            calculate = FCButton(_('Calculate steps/unit'))
+            calculate.setToolTip(_('Calculates steps/mm for XYZ or steps/degree for A from the motor values above. '
+                                   'It does not move the machine and saves nothing.'))
+            calculate.clicked.connect(lambda checked=False, index=axis: self._calculate_motor(index))
+            form.addRow(calculate)
+            result = FCLabel('')
+            result.setWordWrap(True)
+            form.addRow(result)
+            use = FCButton(_('Use calculated value'))
+            use.setToolTip(_('Copies the calculated whole steps/unit into the Motion tab. '
+                             'Nothing is saved until you click Apply.'))
+            use.clicked.connect(lambda checked=False, index=axis: self._use_motor(index))
+            form.addRow(use)
+            self.motor_fields.append(fields)
+            self.motor_calculate_buttons.append(calculate)
+            self.motor_use_buttons.append(use)
+            self.motor_result_labels.append(result)
+
+    def _changed(self, *args):
+        if not self._loading:
+            self.changed.emit()
+
+    def _candidate_text(self, candidate):
+        return _('Calculated: %.12g steps/unit\nSupported whole value: %d steps/unit\nRounding error: %+.8g%%') % (
+            candidate['exact'], candidate['supported'], candidate['error_percent'])
+
+    def _invalidate_motor(self, axis):
+        self._motor_candidates[axis] = None
+        self.motor_use_buttons[axis].setEnabled(False)
+        self.motor_result_labels[axis].setText('')
+
+    def _calculate_motor(self, axis):
+        if self._busy:
+            return
+        try:
+            candidate = steps_candidate(motor_steps_per_mm(
+                **{key: widget.value() for key, widget in self.motor_fields[axis].items()}))
+        except ValueError as error:
+            self.error.emit(str(error))
+            return
+        self._motor_candidates[axis] = candidate
+        self.motor_result_labels[axis].setText(self._candidate_text(candidate))
+        self.motor_use_buttons[axis].setEnabled(True)
+
+    def _use_motor(self, axis):
+        candidate = self._motor_candidates[axis]
+        if candidate and not self._busy:
+            self.motion_fields[axis]['steps_per_mm'].setValue(candidate['supported'])
+            self.note.emit(_('Calculated value is pending. Click Apply to save it.'))
+
+    @staticmethod
+    def checked_snapshot(snapshot):
+        """:return: a copy with whole steps; raise ValueError before a field changes."""
+        snapshot = deepcopy(snapshot)
+        motors = snapshot.get('motors', [MOTOR_DEFAULTS.copy() for _ in range(4)])
+        if len(snapshot['axes']) != 4 or len(motors) != 4:
+            raise ValueError(_('Settings must contain four axes and four motors.'))
+        for settings, motor in zip(snapshot['axes'], motors):
+            settings['steps_per_mm'] = _whole(settings['steps_per_mm'], _('Steps/mm'))
+            for key, label in (('steps_per_revolution', _('Full steps per motor revolution')),
+                               ('microsteps', _('Microsteps'))):
+                motor[key] = _whole(motor.get(key, MOTOR_DEFAULTS[key]), label)
+        return snapshot
+
+    def show_settings(self, snapshot):
+        """Fill the fields from a snapshot that checked_snapshot() returned."""
+        motors = snapshot.get('motors', [MOTOR_DEFAULTS.copy() for _ in range(4)])
+        self._loading = True
+        try:
+            for axis, fields in enumerate(self.motion_fields):
+                settings = snapshot['axes'][axis]
+                for key, widget in fields.items():
+                    if key == 'follow_acceleration':
+                        widget.setChecked(settings['deceleration_mm_s2'] is None)
+                    elif key == 'soft_limits_enabled':
+                        widget.setChecked(settings[key])
+                    elif key == 'backlash_compensation_enabled':
+                        widget.setChecked(settings.get(key, False))
+                    elif key == 'backlash_mm':
+                        widget.setValue(settings.get(key, 0.0))
+                    else:
+                        value = settings[key]
+                        if key == 'max_velocity_mm_s':
+                            value *= 60
+                        elif value is None:
+                            value = settings['acceleration_mm_s2']
+                        widget.setValue(value)
+                fields['deceleration_mm_s2'].setEnabled(not fields['follow_acceleration'].isChecked())
+                for key, widget in self.motor_fields[axis].items():
+                    widget.setValue(motors[axis].get(key, MOTOR_DEFAULTS[key]))
+                self._invalidate_motor(axis)
+            factor = snapshot.get('interpolation_factor', 1)
+            self.interpolation_label.setText(
+                _('Board interpolation: %s (read only). It is not a driver microstep setting '
+                  'and is not used in the steps/mm calculation.') % factor)
+            self.soft_limit_tolerance.setValue(
+                snapshot.get('hardware', {}).get('soft_limit_tolerance_mm', 0.05))
+            if 'hardware' in snapshot:
+                if self.hardware_tabs is None:
+                    from .SenderEcutIO import EcutHardwareTabs
+                    options = {} if self.live else {'live': False}
+                    self.hardware_tabs = EcutHardwareTabs(snapshot['hardware'], self, **options)
+                    for title, page in self.hardware_tabs.pages:
+                        self.hardware_book.addTab(page, title)
+                        for button in page.findChildren(QtWidgets.QPushButton):
+                            button.setAutoDefault(False)
+                            button.setDefault(False)
+                    self.hardware_tabs.changed.connect(self._changed)
+                    self.hardware_tabs.output_requested.connect(self.output_requested.emit)
+                else:
+                    self.hardware_tabs.load_settings(snapshot['hardware'])
+            if not self.live:
+                self.junction_deviation.setValue(snapshot['hardware']['junction_deviation_mm'])
+        finally:
+            self._loading = False
+
+    def values(self):
+        """:return: ``axes``, ``motors`` and ``hardware`` as the fields show them."""
+        axes = []
+        motors = []
+        for axis, fields in enumerate(self.motion_fields):
+            values = {key: widget.value() for key, widget in fields.items()
+                      if key not in ('follow_acceleration', 'soft_limits_enabled', 'backlash_compensation_enabled')}
+            values['backlash_compensation_enabled'] = fields['backlash_compensation_enabled'].isChecked()
+            values['max_velocity_mm_s'] /= 60
+            if fields['follow_acceleration'].isChecked():
+                values['deceleration_mm_s2'] = None
+            values['soft_limits_enabled'] = fields['soft_limits_enabled'].isChecked()
+            if values['soft_limits_enabled'] and values['soft_limit_negative_mm'] >= values['soft_limit_positive_mm']:
+                raise ValueError(_('%s: minimum machine position must be below maximum.') % 'XYZA'[axis])
+            axes.append(values)
+            motors.append({key: widget.value() for key, widget in self.motor_fields[axis].items()})
+        payload = dict(axes=axes, motors=motors)
+        if self.hardware_tabs is not None:
+            payload['hardware'] = self.hardware_tabs.values()
+            payload['hardware']['soft_limit_tolerance_mm'] = self.soft_limit_tolerance.value()
+            if not self.live:
+                payload['hardware']['junction_deviation_mm'] = self.junction_deviation.value()
+        return payload
+
+
+class EcutMotionDialog(QtWidgets.QDialog):
+    apply_requested = QtCore.pyqtSignal(object)
+    calibration_requested = QtCore.pyqtSignal(int, float, float, str)
+    output_requested = QtCore.pyqtSignal(int, bool)
+    stop_requested = QtCore.pyqtSignal()
+    reference_requested = QtCore.pyqtSignal(list)
+    sensor_home_requested = QtCore.pyqtSignal()
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(_('E-Cut machine settings'))
+        self.resize(760, 650)
+        self.setMinimumSize(650, 540)
+        self._busy = False
+        self._machine_profile = None
+        self._calibration_running = False
+        self._loading = True
+        self._snapshot = {}
+        self._baseline = {}
+        self._calibration_candidate = None
+        self._homed_axes = set()
+        self.home_buttons = []
+        layout = QtWidgets.QVBoxLayout(self)
+        self.editor = EcutSettingsPages(live=True)
+        layout.addWidget(self.editor)
+        session_note = FCLabel(_('A change here lasts for this session. Preferences holds the permanent values.'))
+        session_note.setWordWrap(True)
+        layout.addWidget(session_note)
+        for name in ('tabs', 'motion_fields', 'motor_fields', 'motor_calculate_buttons', 'motor_use_buttons',
+                     'motor_result_labels', 'motor_note', 'interpolation_label', 'soft_limit_tolerance',
+                     'bed_size', 'bed_size_button'):
+            setattr(self, name, getattr(self.editor, name))
+        self._spin = self.editor._spin
+        self.editor.changed.connect(self._changed)
+        self.editor.output_requested.connect(self.output_requested.emit)
+        self.editor.error.connect(self.show_error)
+        self._build_live_motion(self.editor.motion_layout)
+        self._build_calibration()
+        self.status_label = FCLabel('')
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        self.editor.note.connect(self.status_label.setText)
+        buttons = QtWidgets.QHBoxLayout()
+        self.calibration_stop_button = FCButton(_('Stop test move'))
+        self.calibration_stop_button.setEnabled(False)
+        self.calibration_stop_button.clicked.connect(self._request_stop)
+        buttons.addWidget(self.calibration_stop_button)
+        buttons.addStretch()
+        self.calibration_stop_button.setToolTip(_('Stops the running test move.'))
+        self.cancel_button = FCButton(_('Cancel'))
+        self.cancel_button.setToolTip(_('Closes the dialog; pending edits are discarded.'))
+        self.apply_button = FCButton(_('Apply'))
+        self.apply_button.setToolTip(_('Saves the settings of all tabs in the E-Cut.'))
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.apply_button)
+        layout.addLayout(buttons)
+        self.cancel_button.clicked.connect(self.reject)
+        self.apply_button.clicked.connect(self._request_apply)
+        # Enter in a number field must not start a move or apply settings.
+        for button in self.findChildren(QtWidgets.QPushButton):
+            button.setAutoDefault(False)
+            button.setDefault(False)
+        self.load_settings(settings)
+
+    def _build_live_motion(self, layout):
         self.profile_button = FCButton(_('Apply machine profile values'))
         self.profile_button.setToolTip(_(
             'Shows the maximum speed, acceleration and soft limits that the active machine profile sets for X, Y and Z, '
@@ -341,22 +586,6 @@ class EcutMotionDialog(QtWidgets.QDialog):
                 fields['soft_limits_enabled'].setChecked(True)
         self.status_label.setText(_('Machine profile values are pending. Click Apply to save them.'))
 
-    def _set_limits_from_bed(self):
-        sizes = {key: widget.value() for key, widget in self.bed_size.items()}
-        ranges = {0: (0, sizes['x']), 1: (0, sizes['y']), 2: (-sizes['z'], 0)}
-        skipped = []
-        for axis, (low, high) in ranges.items():
-            if low >= high:
-                skipped.append('XYZ'[axis])
-                continue
-            fields = self.motion_fields[axis]
-            fields['soft_limit_negative_mm'].setValue(low)
-            fields['soft_limit_positive_mm'].setValue(high)
-            fields['soft_limits_enabled'].setChecked(True)
-        self.status_label.setText(
-            (_('Enter a size above 0 for: %s.') % ', '.join(skipped)) if skipped else
-            _('Soft limits are pending. Click Apply to save them.'))
-
     def _home_axes(self, axis):
         if axis < 4:
             return [axis]
@@ -394,54 +623,9 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.home_label.setText(_('Referenced axes (manual or sensor): ') + ' '.join(
             '%s %s' % (name, '✓' if index in self._homed_axes else '—') for index, name in enumerate('XYZA')))
 
-    def _build_motors(self):
-        layout = self._page(_('Motor setup'))
-        self.motor_note = self._note(
-            _('Microsteps are set manually on the driver DIP switches. Enter their actual setting here. '
-              'Default values (200 steps, 1 microstep, ratio 1, travel 1 axis unit: XYZ mm, A degrees) are assumptions, '
-              'not verified hardware settings. Applying saves this information; it does not change the driver.'), layout)
-        self.interpolation_label = self._note('', layout)
-        for axis, form in enumerate(self._axis_pages(layout)):
-            fields = {}
-            for key, label, tip in [
-                    ('steps_per_revolution', _('Full steps per motor revolution (often 200 or 400)'),
-                     _('Full steps of the motor for one revolution, without microstepping.')),
-                    ('microsteps', _('Microsteps (driver DIP setting)'),
-                     _('Microstep setting of the driver, as set on its DIP switches. It is not changed by this dialog.')),
-                    ('gear_ratio', _('Motor revolutions per output revolution'),
-                     _('Motor revolutions per screw or rotary output revolution (1 = direct drive).')),
-                    ('travel_per_revolution_mm', _('Travel per output revolution (mm; A: degrees)'),
-                     _('Screw lead in mm for XYZ; degrees per rotary output revolution for A (normally 360).'))]:
-                widget = self._spin(True, 1, MAX_STEPS_PER_MM) if key in (
-                    'steps_per_revolution', 'microsteps') else self._spin()
-                widget.setToolTip(tip)
-                widget.valueChanged.connect(lambda value, index=axis: self._invalidate_motor(index))
-                fields[key] = widget
-                form.addRow(label, widget)
-            formula = FCLabel(_('Steps/unit = full steps × microsteps × gear ratio ÷ travel; XYZ: mm, A: degrees'))
-            formula.setWordWrap(True)
-            form.addRow(formula)
-            calculate = FCButton(_('Calculate steps/unit'))
-            calculate.setToolTip(_('Calculates steps/mm for XYZ or steps/degree for A from the motor values above. '
-                                   'It does not move the machine and saves nothing.'))
-            calculate.clicked.connect(lambda checked=False, index=axis: self._calculate_motor(index))
-            form.addRow(calculate)
-            result = FCLabel('')
-            result.setWordWrap(True)
-            form.addRow(result)
-            use = FCButton(_('Use calculated value'))
-            use.setToolTip(_('Copies the calculated whole steps/unit into the Motion tab. '
-                             'Nothing is saved until you click Apply.'))
-            use.clicked.connect(lambda checked=False, index=axis: self._use_motor(index))
-            form.addRow(use)
-            self.motor_fields.append(fields)
-            self.motor_calculate_buttons.append(calculate)
-            self.motor_use_buttons.append(use)
-            self.motor_result_labels.append(result)
-
     def _build_calibration(self):
-        layout = self._page(_('Calibration'))
-        self._note(_('Measure a short test move, then calculate corrected steps/mm (XYZ) or steps/degree (A). '
+        layout = self.editor._page(_('Calibration'))
+        self.editor._note(_('Measure a short test move, then calculate corrected steps/mm (XYZ) or steps/degree (A). '
                      'A test move uses the applied settings. Apply pending edits before moving. '
                      'Calculating and using a value do not move or save anything.'), layout)
         form = QtWidgets.QFormLayout()
@@ -502,60 +686,16 @@ class EcutMotionDialog(QtWidgets.QDialog):
         form.addRow(self.calibration_use_button)
         layout.addStretch()
 
+    @property
+    def hardware_tabs(self):
+        return self.editor.hardware_tabs
+
     def load_settings(self, snapshot):
-        snapshot = deepcopy(snapshot)
-        motors = snapshot.get('motors', [MOTOR_DEFAULTS.copy() for _ in range(4)])
-        if len(snapshot['axes']) != 4 or len(motors) != 4:
-            raise ValueError(_('Settings must contain four axes and four motors.'))
-        for settings, motor in zip(snapshot['axes'], motors):
-            settings['steps_per_mm'] = _whole(settings['steps_per_mm'], _('Steps/mm'))
-            for key, label in (('steps_per_revolution', _('Full steps per motor revolution')),
-                               ('microsteps', _('Microsteps'))):
-                motor[key] = _whole(motor.get(key, MOTOR_DEFAULTS[key]), label)
+        snapshot = self.editor.checked_snapshot(snapshot)
         self._loading = True
         self._snapshot = snapshot
         try:
-            for axis, fields in enumerate(self.motion_fields):
-                settings = snapshot['axes'][axis]
-                for key, widget in fields.items():
-                    if key == 'follow_acceleration':
-                        widget.setChecked(settings['deceleration_mm_s2'] is None)
-                    elif key == 'soft_limits_enabled':
-                        widget.setChecked(settings[key])
-                    elif key == 'backlash_compensation_enabled':
-                        widget.setChecked(settings.get(key, False))
-                    elif key == 'backlash_mm':
-                        widget.setValue(settings.get(key, 0.0))
-                    else:
-                        value = settings[key]
-                        if key == 'max_velocity_mm_s':
-                            value *= 60
-                        elif value is None:
-                            value = settings['acceleration_mm_s2']
-                        widget.setValue(value)
-                fields['deceleration_mm_s2'].setEnabled(not fields['follow_acceleration'].isChecked())
-                for key, widget in self.motor_fields[axis].items():
-                    widget.setValue(motors[axis].get(key, MOTOR_DEFAULTS[key]))
-                self._invalidate_motor(axis)
-            factor = snapshot.get('interpolation_factor', 1)
-            self.interpolation_label.setText(
-                _('Board interpolation: %s (read only). It is not a driver microstep setting '
-                  'and is not used in the steps/mm calculation.') % factor)
-            self.soft_limit_tolerance.setValue(
-                snapshot.get('hardware', {}).get('soft_limit_tolerance_mm', 0.05))
-            if 'hardware' in snapshot:
-                if self.hardware_tabs is None:
-                    from .SenderEcutIO import EcutHardwareTabs
-                    self.hardware_tabs = EcutHardwareTabs(snapshot['hardware'], self)
-                    for title, page in self.hardware_tabs.pages:
-                        self.tabs.addTab(page, title)
-                        for button in page.findChildren(QtWidgets.QPushButton):
-                            button.setAutoDefault(False)
-                            button.setDefault(False)
-                    self.hardware_tabs.changed.connect(self._changed)
-                    self.hardware_tabs.output_requested.connect(self.output_requested.emit)
-                else:
-                    self.hardware_tabs.load_settings(snapshot['hardware'])
+            self.editor.show_settings(snapshot)
             self._baseline = self.values()
             self.status_label.setText(
                 _('Axis A is now off. Turn it on if the machine has an A axis.') if snapshot.get('migrated_a_off') else '')
@@ -572,25 +712,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
         self.set_busy(False)
 
     def values(self):
-        axes = []
-        motors = []
-        for axis, fields in enumerate(self.motion_fields):
-            values = {key: widget.value() for key, widget in fields.items()
-                      if key not in ('follow_acceleration', 'soft_limits_enabled', 'backlash_compensation_enabled')}
-            values['backlash_compensation_enabled'] = fields['backlash_compensation_enabled'].isChecked()
-            values['max_velocity_mm_s'] /= 60
-            if fields['follow_acceleration'].isChecked():
-                values['deceleration_mm_s2'] = None
-            values['soft_limits_enabled'] = fields['soft_limits_enabled'].isChecked()
-            if values['soft_limits_enabled'] and values['soft_limit_negative_mm'] >= values['soft_limit_positive_mm']:
-                raise ValueError(_('%s: minimum machine position must be below maximum.') % 'XYZA'[axis])
-            axes.append(values)
-            motors.append({key: widget.value() for key, widget in self.motor_fields[axis].items()})
-        payload = dict(revision=self._snapshot['revision'], axes=axes, motors=motors)
-        if self.hardware_tabs is not None:
-            payload['hardware'] = self.hardware_tabs.values()
-            payload['hardware']['soft_limit_tolerance_mm'] = self.soft_limit_tolerance.value()
-        return payload
+        return dict(revision=self._snapshot['revision'], **self.editor.values())
 
     def is_dirty(self):
         try:
@@ -604,34 +726,6 @@ class EcutMotionDialog(QtWidgets.QDialog):
         dirty = self.is_dirty()
         self.calibration_warning.setText(_('Apply pending changes before a test move.') if dirty else '')
         self.calibration_move_button.setEnabled(not dirty and not self._busy)
-
-    def _candidate_text(self, candidate):
-        return _('Calculated: %.12g steps/unit\nSupported whole value: %d steps/unit\nRounding error: %+.8g%%') % (
-            candidate['exact'], candidate['supported'], candidate['error_percent'])
-
-    def _invalidate_motor(self, axis):
-        self._motor_candidates[axis] = None
-        self.motor_use_buttons[axis].setEnabled(False)
-        self.motor_result_labels[axis].setText('')
-
-    def _calculate_motor(self, axis):
-        if self._busy:
-            return
-        try:
-            candidate = steps_candidate(motor_steps_per_mm(
-                **{key: widget.value() for key, widget in self.motor_fields[axis].items()}))
-        except ValueError as error:
-            self.show_error(str(error))
-            return
-        self._motor_candidates[axis] = candidate
-        self.motor_result_labels[axis].setText(self._candidate_text(candidate))
-        self.motor_use_buttons[axis].setEnabled(True)
-
-    def _use_motor(self, axis):
-        candidate = self._motor_candidates[axis]
-        if candidate and not self._busy:
-            self.motion_fields[axis]['steps_per_mm'].setValue(candidate['supported'])
-            self.status_label.setText(_('Calculated value is pending. Click Apply to save it.'))
 
     def _invalidate_calibration(self, *args):
         self._calibration_candidate = None
@@ -666,7 +760,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
             self.show_error(str(error))
             return
         self._calibration_candidate = (axis, candidate)
-        self.calibration_result.setText(self._candidate_text(candidate))
+        self.calibration_result.setText(self.editor._candidate_text(candidate))
         self.calibration_use_button.setEnabled(True)
 
     def _use_calibration(self):
@@ -716,7 +810,7 @@ class EcutMotionDialog(QtWidgets.QDialog):
                                         self._snapshot['revision'])
 
     def set_busy(self, busy):
-        self._busy = bool(busy)
+        self._busy = self.editor._busy = bool(busy)
         if not busy:
             self.set_calibration_running(False)
         self.tabs.setEnabled(not busy)
@@ -764,3 +858,75 @@ class EcutMotionDialog(QtWidgets.QDialog):
             event.ignore()
         else:
             super().closeEvent(event)
+
+
+class EcutMachineField(QtWidgets.QWidget):
+    """The Preferences field of the option ``tools_grbl_ecut_machine``. It never talks to a board.
+
+    An empty value ({}) means "never set": the factory values are shown and the value stays empty until an edit.
+    """
+    valueChanged = QtCore.pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._given = {}
+        self._good = {}
+        self._shown = None
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.status_label = FCLabel('')
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        self.editor = EcutSettingsPages(live=False)
+        layout.addWidget(self.editor)
+        self.editor.changed.connect(self._on_changed)
+        self.editor.error.connect(self._show_problem)
+        self.editor.note.connect(self._show_note)
+        self.set_value({})
+        # the Preferences page is narrower than the dialog: a long row puts its field below the label
+        # (after set_value(): it builds the hardware pages)
+        for form in self.editor.findChildren(QtWidgets.QFormLayout):
+            form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+
+    def set_value(self, value):
+        from appPlugins.Common.ecut.ecut_gcode_engine import machine_settings_snapshot
+
+        self._given = deepcopy(value) if value else {}
+        self._good = deepcopy(self._given)
+        self._show_note('')
+        try:
+            snapshot = self.editor.checked_snapshot(machine_settings_snapshot(self._given))
+        except (ValueError, TypeError) as error:
+            self._show_problem(_('The stored E-Cut values are not valid, the factory values are shown: %s') % error)
+            snapshot = self.editor.checked_snapshot(machine_settings_snapshot({}))
+        self.editor.show_settings(snapshot)
+        try:
+            self._shown = self.editor.values()
+        except ValueError as error:
+            self._shown = None
+            self._show_problem(str(error))
+
+    def get_value(self):
+        from appPlugins.Common.ecut.ecut_gcode_engine import merged_machine_values
+
+        try:
+            current = self.editor.values()
+            if current != self._shown:
+                self._good = merged_machine_values(current)
+            else:
+                self._good = self._given
+        except ValueError as error:
+            self._show_problem('%s %s' % (error, _('The previous value is kept.')))
+        return deepcopy(self._good)
+
+    def _on_changed(self):
+        self._show_note('')
+        self.valueChanged.emit()
+
+    def _show_note(self, text):
+        self.status_label.setStyleSheet('')
+        self.status_label.setText(text)
+
+    def _show_problem(self, text):
+        self.status_label.setStyleSheet('color: #c0392b;')
+        self.status_label.setText(text)

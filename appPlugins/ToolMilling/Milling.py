@@ -3820,7 +3820,7 @@ class ToolMilling(Geometry, AppTool):
         # the machine facts of the active Machine Profile win over the form and the options (a job-local copy)
         kind = 'photocarve' if geo_obj.obj_options.get('photocarve') else 'mill'
         profile = active_profile_of(self.app)
-        overrides = resolve_job_facts(kind, overrides, profile)
+        overrides = resolve_job_facts(kind, overrides, profile, self.units)
         machine_profile = job_provenance(kind, profile, self.app.options.get)
 
         return {

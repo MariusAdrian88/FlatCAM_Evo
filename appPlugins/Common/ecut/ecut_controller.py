@@ -40,7 +40,7 @@ from .ecut_protocol import (
     build_tx_packet, build_axis_config_packet, build_pin_config_packet, build_input_config_packet,
     build_motion_limits_packet, build_target_packet, build_soft_limits_packet, build_spindle_pwm_packet,
 )
-from .ecut_config import (
+from .ecut_config import (PLANNER_TUNING_FIELDS, check_planner_tuning, 
     EcutBoardConfig, AxisDirection, SignalPolarity, SpindleControl, InputSignal, ProbeMode,
 )
 
@@ -50,6 +50,15 @@ from .ecut_planner import (BacklashState, LinearMove, apply_backlash, backlash_a
 log = logging.getLogger(__name__)
 
 INT16_MAX = 32767
+
+
+class EcutRefused(EcutError):
+    """An operator control that is not allowed now. Nothing is changed and no fault follows."""
+    code = 20
+
+
+class EcutInterlocked(EcutError):
+    """The board is initialized and stopped, but an active limit or E-stop input holds it in alarm."""
 
 
 class State(Enum):
@@ -107,6 +116,7 @@ class _MoveAction:
     feed_mm_min: Optional[float]
     corner_deviation_mm: Optional[float] = None   # limit for the corner at the END of the move (LinearMove)
     angular_feed: Optional[float] = None   # F as written: the feed of a move without an X, Y, Z displacement
+    reduced_rapid: bool = False   # see LinearMove
 
 
 @dataclass(frozen=True)
@@ -131,12 +141,15 @@ class MotionLine(str):
 
     ``run_gcode`` takes plain text lines; the host G-code engine sends this subclass for the moves of a
     G61/G64 program so the path control mode reaches the planner. Plain strings keep the junction setting.
+    ``reduced_rapid``: the text is a G1 that stands for a rapid at a reduced rapid override.
     """
     corner_deviation_mm: Optional[float]
+    reduced_rapid: bool
 
-    def __new__(cls, text: str, corner_deviation_mm: Optional[float] = None):
+    def __new__(cls, text: str, corner_deviation_mm: Optional[float] = None, reduced_rapid: bool = False):
         line = super().__new__(cls, text)
         line.corner_deviation_mm = corner_deviation_mm
+        line.reduced_rapid = reduced_rapid or (isinstance(text, MotionLine) and text.reduced_rapid)
         return line
 
 
@@ -318,9 +331,9 @@ def compile_program(lines: list[str], modal: Optional[_Modal] = None, *, checkpo
         if checkpoint is not None:
             checkpoint()
         modal, acts = _compile_line(line, n, modal)
-        if isinstance(line, MotionLine) and line.corner_deviation_mm is not None:
-            acts = [replace(a, corner_deviation_mm=line.corner_deviation_mm) if type(a) is _MoveAction else a
-                    for a in acts]
+        if isinstance(line, MotionLine):
+            acts = [replace(a, corner_deviation_mm=line.corner_deviation_mm, reduced_rapid=line.reduced_rapid)
+                    if type(a) is _MoveAction else a for a in acts]
         actions.extend((n, a) for a in acts)
     return actions
 
@@ -433,6 +446,7 @@ class _HoldableRecords:
         self._s = 0  # position on the path, in records; int until the first hold
         self._emitted = [0] * 6
         self._speed = None  # actual mm/s while the time is scaled
+        self._windows = {}  # planned speed of the records around self._s
         self.stopped = False
 
     def _counts_at(self, index):
@@ -454,31 +468,74 @@ class _HoldableRecords:
     def _record(self):
         return tuple(b - a for a, b in zip(self._counts_at(self._index), self._counts_at(self._index + 1)))
 
-    def _nominal(self, limits):
-        """Planned speed (mm/s) at the current record and the limit along its direction (mm/s2).
+    def _window(self, index):
+        """Planned speed (mm/s) in the middle of record ``index`` and the axis distances (mm) that gave it.
 
         The speed is the path length over a window of the planned time line (1 ms per record) around the
         record, that grows until it holds enough counts: a single record is rounded to whole counts and says
         nothing at a slow feed. A window that is centered on the record gives the speed of a ramp at that record
         (a window that lies on one side gives the speed of its middle, which is off by half the window). At the
-        start or end of the path the window shrinks to stay centered.
+        start or end of the path the window shrinks to stay centered. With many counts in a record the window
+        is short: a long one rounds off the knee of a ramp, and that error would add to a hold ramp.
         """
-        width = 16
+        found = self._windows.get(index)
+        if found is not None:
+            return found
+        own = max(abs(b - a) for a, b in zip(self._counts_at(index), self._counts_at(index + 1)))
+        width = 1 if own >= 500 else 16
         while True:
             half = width // 2
-            edge = self._index - half < self._cum_base or self._index + 1 + half > self._count
+            edge = index - half < self._cum_base or index + 1 + half > self._count
             if edge:
-                half = max(0, min(self._index - self._cum_base, self._count - 1 - self._index))
-            first, last = self._index - half, min(self._count, self._index + 1 + half)
+                half = max(0, min(index - self._cum_base, self._count - 1 - index))
+            first, last = index - half, min(self._count, index + 1 + half)
             counts = tuple(b - a for a, b in zip(self._counts_at(first), self._counts_at(last)))
-            if edge or width >= 512 or max(abs(c) for c in counts) >= 64:
+            most = max(abs(c) for c in counts)
+            # with 1000 counts the rounding is below 0.1 %
+            if edge or width >= 512 or most >= 1000 or (width >= 16 and most >= 64):
                 break
             width *= 2
         distances = [count / scale for count, scale in zip(counts, self._scales)]
+        found = math.hypot(*distances) * 1000 / (last - first), distances
+        if len(self._windows) > 32:
+            self._windows.clear()
+        self._windows[index] = found
+        return found
+
+    def _planned(self, index):
+        return self._window(index)[0]
+
+    def _speed_at(self, s):
+        """Planned speed (mm/s) at path position ``s`` (records), linear between the middles of the records."""
+        x = min(max(s - 0.5, 0.0), self._count - 1.0)
+        index = int(x)
+        speed = self._planned(index)
+        if x > index:
+            speed += (self._planned(index + 1) - speed) * (x - index)
+        return speed
+
+    def _warp(self, index, fraction):
+        """Share of record ``index`` that is done at ``fraction`` of its time.
+
+        Inside a ramp the speed changes during the record too. A linear share would give the speed 1 step for
+        each record, and a hold or override would add that step to its own ramp. The point stays on the path.
+        """
+        if not 0 < fraction < 1:
+            return fraction
+        speed = self._planned(index)
+        if not speed:
+            return fraction
+        # past the ends of the path the speed goes through 0
+        before = self._planned(index - 1) if index else -speed
+        after = self._planned(index + 1) if index + 1 < self._count else -speed
+        change = max(-2.0, min(2.0, (after - before) / (2 * speed)))
+        return fraction + change * fraction * (fraction - 1) / 2
+
+    def _limit(self, limits, index):
+        """The axis limit along the direction of record ``index`` (mm/s2); 0 without counts there."""
+        distances = self._window(index)[1]
         length = math.hypot(*distances)
-        if length == 0:
-            return 0.0, 0.0
-        return length * 1000 / (last - first), min(limit * length / abs(d) for limit, d in zip(limits, distances) if d)
+        return min((limit * length / abs(d) for limit, d in zip(limits, distances) if d), default=0.0)
 
     @property
     def done(self) -> bool:
@@ -502,30 +559,39 @@ class _HoldableRecords:
                 self._s += 1
                 self._seek(self._s)
                 continue
-            nominal, decel = self._nominal(self._deceleration)
-            accel = self._nominal(self._acceleration)[1]
+            decel = self._limit(self._deceleration, self._index)
+            accel = self._limit(self._acceleration, self._index)
             if self._speed is None:
-                self._speed = nominal   # the speed of the records emitted before
-            goal = 0.0 if held else nominal * limit_rate
-            if self._speed > goal:
-                target = max(goal, self._speed - decel * 0.001)
-            else:
-                target = min(goal, self._speed + accel * 0.001)
+                # the speed of the record emitted before
+                self._speed = self._speed_at(self._s - 0.5) if self._s else 0.0
+            # The limits hold for the speed on the machine, not for the time scale: the planned speed has a ramp
+            # of its own. So find the rate whose part of the path has the target speed in its middle.
+            planned = self._speed_at(self._s)
+            rate = min(1.0, self._speed / planned) if planned else 0.0
+            for _ in range(4):
+                planned = self._speed_at(self._s + rate / 2)
+                goal = 0.0 if held else planned * limit_rate
+                if self._speed > goal:
+                    target = max(goal, self._speed - decel * 0.001)
+                else:
+                    target = min(goal, self._speed + accel * 0.001)
+                # a window without counts has no speed to ramp: the time line still advances by the override share
+                empty = not planned or not decel
+                rate = limit_rate if empty else max(0.0, min(1.0, target / planned))
             if held:
-                if nominal > 0 and target <= 0 or nominal == 0:
+                if target <= 0 or empty:
                     self._speed, self.stopped = 0.0, True
                     break
             else:
                 self.stopped = False
-            # a window without counts has no speed to ramp: the time line still advances by the override share
-            rate = limit_rate if nominal == 0 else min(1.0, target / nominal)
             s = min(float(self._count), self._s + rate)
+            speed = rate * self._speed_at(self._s + rate / 2)
             self._seek(s)
-            fraction = s - self._index
+            fraction = self._warp(self._index, s - self._index)
             position = [round(o + r * fraction) for o, r in zip(self._counts_at(self._index), self._record())]
             out.append(tuple(p - e for p, e in zip(position, self._emitted)))
             self._emitted, self._s = position, s
-            self._speed = rate * nominal
+            self._speed = speed
             if not held and limit_rate == 1.0 and rate == 1.0 and s == int(s):
                 self._s, self._speed = int(s), None  # back at the planned speed on a whole record
         return out
@@ -668,6 +734,12 @@ class EcutAPI:
         self._pause_started = None
         self._paused_seconds = 0.0
         self._stop_generation = 0
+        self._dwell_service = None   # True: a stop is queued that the caller of the dwell cannot serve
+        self._settle_pending = False   # the last path ended with a rapid: see rapid_settle_ms
+        self._spindle_action_active = False
+        self._hold_spindle = None   # (direction, rpm) at the hold, when a manual command changed the spindle
+        self._records = None        # the records of the present stream
+        self._spindle_action_callback = None  # a prepared program adjusts its spindle actions here
         self._input_values = {}
         self._input_pending = {}
         self._expansion_inputs = None
@@ -692,6 +764,7 @@ class EcutAPI:
         self._fault_alarm = 1
         self._last_rx: Optional[EcutRxFrame] = None
         self._running = False
+        self._hold_requested = False   # operator feed hold, see pause()
         self._feed_override = 1.0
         self._rate_limit = 1.0  # live share of the planned speed (0.1 to 1.0) for the streamed records
         self._modal = _Modal(units_mm=self._config.units_mm)
@@ -901,6 +974,7 @@ class EcutAPI:
         self._input_values.clear()
         self._input_pending.clear()
         self._expansion_inputs = None
+        self.forget_settle()
         # the counts are kept (checked below): a reference stays valid while its axis scale is the same
         # a reset during motion stops without deceleration: nothing is kept
         self._forget_reference_if_moving()
@@ -945,7 +1019,7 @@ class EcutAPI:
             self._set_state(State.IDLE)
             self._check_interlocks(frame)
             if self._state == State.ESTOP:
-                raise EcutError('Initialization refused: an input interlock is active')
+                raise EcutInterlocked('Initialization refused: an input interlock is active')
             self._initialized_config = self._config.to_dict()
             self._initialized = True
             self._homed_axes.update(kept)
@@ -1096,6 +1170,7 @@ class EcutAPI:
 
     def stop(self) -> None:
         self._require_connected()
+        self.forget_settle()
         self._forget_reference_if_moving()
         self._native_motion_active = False
         self._running = False
@@ -1221,12 +1296,23 @@ class EcutAPI:
         self.push_config()
 
     def pause(self) -> None:
+        """Feed hold. It stays latched until resume, stop or reset, also when nothing moves yet.
+
+        A continuous jog is not latched: a hold ends it and it is never resumed.
+        """
+        if self._state == State.RUNNING and self._native_motion_active:
+            self._fault_reason = 'Sensor cycle aborted by feed hold; start a fresh cycle after reset'
+            self._sensor_error()
+            return
+        jog = self._jog_active or self._takeup_held is not None
+        if not jog and self._state in (State.IDLE, State.RUNNING, State.PAUSED):
+            self._hold_requested = True
         if self._state == State.RUNNING:
-            if self._native_motion_active:
-                self._fault_reason = 'Sensor cycle aborted by feed hold; start a fresh cycle after reset'
-                self._sensor_error()
-            else:
-                self._set_state(State.PAUSED)
+            self._set_state(State.PAUSED)
+
+    @property
+    def hold_requested(self) -> bool:
+        return self._hold_requested
 
     @property
     def selected_tool(self) -> Optional[int]:
@@ -1246,9 +1332,13 @@ class EcutAPI:
 
     def _check_resume_inputs(self) -> None:
         if self._config.safety.feed_hold_on_door_open and self._input_values.get('DOOR', False):
-            raise EcutError('Cannot resume while the door input is active')
+            raise EcutRefused('Cannot resume while the door input is active')
         if self._input_values.get('FEED_HOLD', False):
-            raise EcutError('Cannot resume while the feed hold input is active')
+            raise EcutRefused('Cannot resume while the feed hold input is active')
+
+    def _input_hold(self) -> bool:
+        return bool(self._input_values.get('FEED_HOLD', False)
+                    or (self._config.safety.feed_hold_on_door_open and self._input_values.get('DOOR', False)))
 
     def _check_manual_continue(self) -> None:
         self._require_state(State.PAUSED)
@@ -1272,12 +1362,16 @@ class EcutAPI:
 
     def resume(self) -> None:
         if self._pause_reason == 'M6':
-            raise EcutError('Use confirm_tool_change() for the pending tool change')
-        self._check_resume_inputs()
-        if self._state != State.PAUSED or self._stop_requested:
+            raise EcutRefused('Use confirm_tool_change() for the pending tool change')
+        if self._stop_requested:
             return
+        if self._state != State.PAUSED:
+            self._hold_requested = False   # a hold that did not take effect yet
+            return
+        self._check_resume_inputs()
         if self._pause_reason == 'M0':
             self._check_manual_continue()
+            self._hold_requested = False
             restore = self._pause_restore
             self._pause_restore = None
             self._pause_reason = None
@@ -1291,10 +1385,19 @@ class EcutAPI:
                     if direction is not None:
                         self._apply_spindle(rpm, direction)
                     for name, active in coolant.items():
-                        if not self._running or self._state != State.RUNNING or generation != self._stop_generation:
+                        if not self._running or generation != self._stop_generation:
                             return
+                        if self._state != State.RUNNING:
+                            break
                         if active:
                             self.set_output(name, True)
+                    # a hold during the restore: the next resume restores what is still missing
+                    if (self._state == State.PAUSED and generation == self._stop_generation
+                            and any(coolant.values())):
+                        self._keep_manual_pause(restore)
+                except EcutRefused:
+                    self._keep_manual_pause(restore)
+                    raise
                 except Exception:
                     if self._state != State.ESTOP:
                         self._set_state(State.ERROR)
@@ -1302,7 +1405,58 @@ class EcutAPI:
                     self._shutdown(Cmd.STOP)
                     raise
         else:
+            self._hold_requested = False
+            self._restore_held_spindle()
+            if self._hold_requested:
+                return      # a hold during the spin-up: stay held
             self._set_state(State.RUNNING)
+
+    def _restore_held_spindle(self) -> None:
+        """A manual command stopped or reversed the program's spindle in a hold: restore it before the motion."""
+        if self._hold_spindle is None:
+            return
+        direction, rpm = self._hold_spindle
+        if direction is not None and not (self._spindle_direction == direction and self.spindle_spinning):
+            try:
+                self._apply_spindle(rpm, direction)     # returns after the spin-up dwell
+            except EcutRefused:
+                self._hold_requested = True
+                raise
+        self._hold_spindle = None
+
+    def _keep_manual_pause(self, restore) -> None:
+        self._pause_reason = 'M0'
+        self._pause_restore = restore
+        self._set_state(State.PAUSED)
+
+    def wait_for_hold_release(self, energizes: bool) -> None:
+        """Before outputs of the next work: a held machine does not switch them until resume, stop or reset.
+
+        energizes: an output is switched on; an active door or feed hold input holds that too.
+        """
+        if self._state != State.IDLE or not (self._hold_requested or (energizes and self._input_hold())):
+            return
+        generation = self._stop_generation
+        self._hold_requested = True
+        self._running = True
+        self._set_state(State.PAUSED)
+        try:
+            self._wait_while_paused()
+        finally:
+            self._running = False
+            if self._state in (State.RUNNING, State.PAUSED):
+                self._set_state(State.IDLE)
+        if self._state in (State.ESTOP, State.ERROR) or generation != self._stop_generation:
+            raise EcutError('Stopped during a feed hold')
+
+    def _apply_hold(self) -> None:
+        """Enter the latched feed hold before the next motion of the running work."""
+        if self._hold_requested and self._state == State.RUNNING:
+            self._set_state(State.PAUSED)
+
+    def _require_no_hold(self) -> None:
+        if self._hold_requested:
+            raise EcutError('Feed hold is active; resume or reset first')
 
     def _wait_while_paused(self) -> None:
         """Poll until explicit continue, stop or fault; manual waits require live status."""
@@ -1352,6 +1506,34 @@ class EcutAPI:
         self._set_state(State.PAUSED)
         self._wait_while_paused()
 
+    def set_planner_tuning(self, acceleration_profile, scurve_strength, rapid_acceleration_percent,
+                           rapid_settle_ms) -> None:
+        """The planner settings of the application. They act on the next planned path; the board has no copy."""
+        check_planner_tuning(acceleration_profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms)
+        values = dict(zip(PLANNER_TUNING_FIELDS,
+                          (acceleration_profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms)))
+        for name, value in values.items():
+            setattr(self._config, name, value)
+        if self._initialized_config is not None:
+            # no new initialization for values that the board does not get
+            self._initialized_config.update(values)
+
+    def forget_settle(self) -> None:
+        """The next feed move does not follow a rapid."""
+        self._settle_pending = False
+
+    def _settle_after_rapid(self) -> bool:
+        """The pause between a rapid that stopped and the feed move after it, as a G4 dwell.
+
+        False: a stop ended the run during the pause.
+        """
+        pending, self._settle_pending = self._settle_pending, False
+        seconds = self._config.rapid_settle_ms / 1000.0
+        if not (pending and seconds and self._running):
+            return True
+        self._dwell(seconds)
+        return self._running and not self._stop_requested
+
     def _dwell(self, seconds: float) -> None:
         deadline = time.monotonic() + seconds
         paused_before = self._paused_seconds
@@ -1382,6 +1564,30 @@ class EcutAPI:
     def home_axis(self, axis: int) -> None:
         self.home_axes([axis])
 
+    def _leave_limit_alarm(self, axes: list[int]) -> None:
+        """Initialize again for homing while the axis stands on a home switch that is also its limit.
+
+        Only the one active limit at the homing end is accepted. With any other limit the direction
+        off the switch is not known, or the cycle would drive further into it.
+        """
+        active = self.limits_triggered
+        axis = axes[0]
+        if len(axes) == 1 and 0 <= axis < 4:
+            homing = self._config.homing[axis]
+            end = 'XYZABC'[axis] + ('_LIMIT_PLUS' if int(homing.direction) > 0 else '_LIMIT_MINUS')
+            home = self._config.inputs['XYZABC'[axis] + '_HOME']
+            if (active == [end] and homing.enabled and not homing.hw_limit_when_homing
+                    and self._config.homing_mode in (2, 3) and home.enabled
+                    and self._config.inputs[end].pin == home.pin):
+                self._homing_axis = axis   # the interlock check accepts the limit on this home pin
+                try:
+                    self.push_config()
+                finally:
+                    self._homing_axis = None
+                return
+        raise EcutError('Homing refused: active limit %s. Home only that axis, if its home switch is this '
+                        'limit; else move the axis off the switch by hand and reset' % ', '.join(active))
+
     def home_axes(self, axes: list[int]) -> None:
         """Home X/Y/Z/A using input edges, bounded firmware moves and explicit backoff."""
         if not axes:
@@ -1389,6 +1595,8 @@ class EcutAPI:
         if any(not 0 <= axis < 6 for axis in axes):
             raise ValueError('Invalid homing axis')
         self._require_sensor_cycle_capture('homing')
+        if self._state == State.ESTOP and self.limits_triggered:
+            self._leave_limit_alarm(axes)
         self._require_state(State.IDLE)
         self._require_motion_allowed()
         for axis in axes:
@@ -1624,6 +1832,7 @@ class EcutAPI:
 
     def _native_move(self, opcode: int, targets: list[int], axis: int, speed: float, flags: int) -> None:
         self._require_motion_allowed()
+        self._apply_hold()
         self._wait_while_paused()
         if not self._running or self._state != State.RUNNING:
             raise EcutError('Sensor operation stopped before native move')
@@ -1743,7 +1952,9 @@ class EcutAPI:
         provide a live dead-man callback. USB access stays on this calling thread.
         """
         self._require_state(State.IDLE)
+        self._require_no_hold()
         self._require_motion_allowed()
+        self.forget_settle()   # no settle pause belongs to a jog
         if self._jog_active:
             raise EcutError('A continuous jog is already active')
         self._jog_cancel.clear()
@@ -1892,7 +2103,8 @@ class EcutAPI:
         target = [None] * 6
         target[axis] = (steps[axis] - before[1][axis]) / scale
         try:
-            segments = plan_path_segments(self._config, steps, [LinearMove(tuple(target), True, None, None, after.offsets)],
+            move = LinearMove(tuple(target), True, None, None, after.offsets, full_acceleration=True)
+            segments = plan_path_segments(self._config, steps, [move],
                                           feed_override=self._feed_override, checkpoint=self._planning_checkpoint,
                                           junction_deviation_mm=self._config.junction_deviation_mm,
                                           start_offsets=before[1])
@@ -1915,6 +2127,7 @@ class EcutAPI:
 
     def jog_step(self, axis: int, distance_mm: float) -> None:
         self._require_connected()
+        self._require_no_hold()
         if not (0 <= axis < 6):
             raise ValueError(f'Invalid axis {axis}')
         target: list[Optional[float]] = [None] * 6
@@ -1973,6 +2186,7 @@ class EcutAPI:
             for _lineno, action in actions:
                 if self._stop_requested:
                     self._finish_requested_stop()
+                self._apply_hold()
                 self._wait_while_paused()
                 if not self._running:
                     break
@@ -2121,9 +2335,11 @@ class EcutAPI:
         self._stop_generation += 1
         self._native_motion_active = False
         self._running = False
+        self._hold_requested = False   # stop, reset and every fault end the held work
         self._pending_tool_change = None
         self._pause_reason = None
         self._pause_restore = None
+        self._hold_spindle = None
         self._spindle_direction = None
         self._spindle_rpm = 0.0
         self._logical_outputs.clear()
@@ -2153,56 +2369,124 @@ class EcutAPI:
             raise failure
 
     def _check_spindle_interlocks(self) -> None:
-        if self._state in (State.ESTOP, State.ERROR, State.PAUSED):
-            raise EcutError('Spindle command interrupted; reset/resume first')
-        if (self._input_values.get('FEED_HOLD', False)
-                or (self._config.safety.feed_hold_on_door_open and self._input_values.get('DOOR', False))):
-            raise EcutError('Spindle activation refused by feed hold/door input')
+        if self._state in (State.ESTOP, State.ERROR):
+            raise EcutError('Spindle command interrupted; reset first')
 
-    def _spindle_dwell(self, seconds: float) -> None:
+    @property
+    def spindle_spinning(self) -> bool:
+        """The run output of the spindle is on."""
+        return bool(self._logical_outputs.get(self._spindle_direction, False))
+
+    def _held_still(self, frame: Optional[EcutRxFrame]) -> bool:
+        """A hold inside a stream has braked to 0 and the board ran all records that it got."""
+        return (self._state == State.PAUSED
+                and (self._work is None or (self._records is not None and self._records.stopped))
+                and self.is_stationary(frame))
+
+    def _spindle_held(self) -> bool:
+        return self._state == State.PAUSED or self._hold_requested or self._input_hold()
+
+    def _wait_spindle_release(self, generation: int) -> bool:
+        """A spindle word of a running program waits for the end of a hold. False: the program was stopped."""
+        while self._running and generation == self._stop_generation and self._spindle_held():
+            if self._state == State.RUNNING:
+                self.pause()
+            self._wait_while_paused()
+        self._check_spindle_interlocks()
+        return self._running and generation == self._stop_generation
+
+    def _spindle_off_outputs(self) -> None:
+        self._send_spindle_pwm(0)
+        for name in ('SPINDLE_CW', 'SPINDLE_CCW'):
+            if self._config.outputs[name].enabled:
+                self.set_output(name, False)
+        self._spindle_direction = None
+        self._spindle_rpm = 0.0
+
+    def _spindle_dwell(self, seconds: float, energized: bool = False) -> None:
+        """A feed hold does not end the dwell: the spindle turns and the work pauses after it."""
+        generation = self._stop_generation
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            if self._dwell_service is not None and self._dwell_service():
+                self._spindle_off_outputs()
+                raise EcutRefused('Spindle command cancelled by stop/reset')
             if self._wait_for_rx(timeout=0.5) is None:
                 raise EcutError('No status during spindle dwell')
             self._check_spindle_interlocks()
+            if generation != self._stop_generation:
+                raise EcutError('Spindle command cancelled by stop/reset')
+            # an operator command has no program action to pause: the input ends it
+            if energized and not self._spindle_action_active and self._input_hold():
+                self._spindle_off_outputs()
+                raise EcutRefused('Spindle stopped by the feed hold/door input')
             time.sleep(0.001)
 
     def _apply_spindle(self, rpm: float, direction: Optional[str]) -> None:
         self._validate_spindle(rpm, direction)
-        if self._state in (State.ESTOP, State.ERROR, State.PAUSED):
-            raise EcutError('Spindle activation refused until reset/resume')
+        if self._state in (State.ESTOP, State.ERROR):
+            raise EcutError('Spindle activation refused until reset')
+        activate = bool(rpm) and direction is not None
+        program = self._spindle_action_active   # only a program can wait here for the end of a hold
         generation = self._stop_generation
-
         def check_active_command():
             self._check_spindle_interlocks()
             if generation != self._stop_generation:
                 raise EcutError('Spindle command cancelled by stop/reset')
 
-        previous = self._spindle_direction
-        was_running = self._spindle_rpm > 0 and previous is not None
         try:
             frame = self._wait_for_rx(timeout=0.5)
-            if frame is None or self._state in (State.ESTOP, State.ERROR, State.PAUSED):
+            if frame is None or self._state in (State.ESTOP, State.ERROR):
                 raise EcutError('No safe status before spindle command')
             check_active_command()
-            if not rpm or direction is None or previous != direction:
-                self._send_spindle_pwm(0)
-                for name in ('SPINDLE_CW', 'SPINDLE_CCW'):
-                    if self._config.outputs[name].enabled:
-                        self.set_output(name, False)
-                if was_running:
+            previous = self._spindle_direction
+            was_running = self._spindle_rpm > 0 and previous is not None
+            # A manual command can arrive while the machine moves. A dwell then starves the motion FIFO and
+            # leaves the switches of a homing or probing move unwatched, and a stop leaves the tool in the work.
+            moving = (self._jog_active or self._native_motion_active
+                      or (self._submitting and not self._held_still(frame)))
+            if moving and activate and (self._spindle_rpm <= 0 or previous != direction):
+                raise EcutRefused('Spindle start or reversal refused while the machine moves')
+            if moving and not activate and not program and self.spindle_spinning:
+                raise EcutRefused('Spindle stop refused while the machine moves; hold the job first')
+            # an operator may start in a feed hold, but not against an input, a tool change or a stop
+            blocked = not program and activate and (self._input_hold() or self._pause_reason == 'M6'
+                                                    or self._stop_requested)
+            if blocked:
+                raise EcutRefused('Spindle start refused: door/feed hold input, tool change or stop is active')
+            if (not program and self._running and self._state == State.PAUSED
+                    and self._pause_reason is None and self._hold_spindle is None):
+                self._hold_spindle = (previous if was_running and self.spindle_spinning else None,
+                                      self._spindle_rpm)
+            if not activate or previous != direction:
+                self._spindle_off_outputs()
+                if was_running and not moving:
                     self._spindle_dwell(self._config.spindle.dwell_off_seconds)
-            if rpm and direction is not None:
+            if activate:
+                if program:
+                    if not self._wait_spindle_release(generation):
+                        return
+                elif self._input_hold():
+                    raise EcutRefused('Spindle start refused: door or feed hold input is active')
                 check_active_command()
                 duty = round(self._spindle_period_counts * rpm / self._config.spindle.speed_rpm_max)
                 self._send_spindle_pwm(duty)
                 self.set_output(direction, True)
                 check_active_command()
                 if not was_running or previous != direction:
-                    self._spindle_dwell(self._config.spindle.dwell_on_seconds)
+                    self._spindle_dwell(self._config.spindle.dwell_on_seconds, energized=True)
+                if program:
+                    self._spindle_direction, self._spindle_rpm = direction, rpm    # it turns during the hold
+                    if not self._wait_spindle_release(generation):
+                        return
+                elif self._input_hold():
+                    self._spindle_off_outputs()
+                    raise EcutRefused('Spindle stopped by the feed hold/door input')
             check_active_command()
             self._spindle_direction = direction
             self._spindle_rpm = rpm
+        except EcutRefused:
+            raise
         except Exception:
             self._initialized = False
             if self._state != State.ESTOP:
@@ -2450,6 +2734,8 @@ class EcutAPI:
                 self._update_inputs(frame)
                 self._check_interlocks(frame)
                 if frame.estop_active and self._state != State.ESTOP:
+                    self._fault_alarm = 10
+                    self._fault_reason = 'The board reports an active E-stop'
                     self.estop()
                 if self._on_rx:
                     self._on_rx(frame)
@@ -2505,9 +2791,10 @@ class EcutAPI:
             self._fault_alarm = 10 if emergency else 1
             self.estop()
             return
-        if safety.feed_hold_on_door_open and self._input_values.get('DOOR', False):
-            self.pause()
-        if self._input_values.get('FEED_HOLD', False):
+        # an input holds a running machine only; an idle one is not latched by a passing signal
+        if self._state == State.RUNNING and (
+                (safety.feed_hold_on_door_open and self._input_values.get('DOOR', False))
+                or self._input_values.get('FEED_HOLD', False)):
             self.pause()
 
     @property
@@ -2591,6 +2878,7 @@ class EcutAPI:
         self._work = None
         records = _HoldableRecords(segments, self._config, lambda: self._state == State.PAUSED,
                                     lambda: self._rate_limit)
+        self._records = records
         packet = 0
         sent = 0
         first_record_time = None
@@ -2607,7 +2895,9 @@ class EcutAPI:
                     return
                 if records.stopped and self._takeup_held is not None:
                     break   # the take-up braked to 0 by a hold or release: it is not resumed
-                if records.stopped:
+                # before the first record nothing moves: wait here, a braking ramp would start the motion
+                if records.stopped or (first_record_time is None and self._takeup_held is None
+                                       and self._state == State.PAUSED):
                     paused_from = time.monotonic()
                     self._wait_while_paused()
                     paused_seconds += time.monotonic() - paused_from
@@ -2709,7 +2999,7 @@ class EcutAPI:
         elif isinstance(action, _SpindleAction):
             self._spindle_action_active = True
             try:
-                callback = getattr(self, '_spindle_action_callback', None)
+                callback = self._spindle_action_callback
                 if callback is not None:
                     action = callback(action)
                 if action.command == 3:
@@ -2727,6 +3017,9 @@ class EcutAPI:
             if (tuple(self._acc.steps) != action.start_steps
                     or (tuple(self._backlash_dir), tuple(self._backlash_offset)) != action.backlash_start):
                 raise EcutError('Position changed since path preflight')
+            if (len(action.segments) and not action.segments.blocks[0].rapid
+                    and not self._settle_after_rapid()):
+                return
             self._feed_mm_min = action.feed_mm_min
             changed = set(action.backlash_changed) | {
                 i for i in range(6) if action.backlash_end[1][i] != action.backlash_start[1][i]}
@@ -2745,7 +3038,10 @@ class EcutAPI:
                     raise
                 if not self._stop_requested and (self._running or not was_running):
                     self._backlash_pending -= changed
+                    self._settle_pending = action.segments.blocks[-1].rapid
         elif isinstance(action, _ProbeAction):
+            if not self._settle_after_rapid():
+                return
             axis, value = next(iter(action.words.items()))
             distance = value - self.logical_position_mm()[axis] if action.absolute else value
             self._probe_sensor(axis, distance, action.feed_mm_min / 60.0)
@@ -2764,7 +3060,7 @@ class EcutAPI:
         virtual.steps = [start_steps[i] - offsets[i] for i in range(6)]
         moves = []
         feeds = []
-        for lineno, action in actions:
+        for index, (lineno, action) in enumerate(actions):
             if self._planning_checkpoint is not None:
                 self._planning_checkpoint()
             current = virtual.position_mm()
@@ -2779,7 +3075,8 @@ class EcutAPI:
             linear = any(total[:3])
             feed = action.feed_mm_min if linear or action.angular_feed is None else action.angular_feed
             feeds.append(feed)
-            moves.append(LinearMove(tuple(target), action.rapid, feed, action.corner_deviation_mm))
+            moves.append(LinearMove(tuple(target), action.rapid, feed, action.corner_deviation_mm,
+                                    reduced_rapid=action.reduced_rapid, source=index))
             virtual.advance(total)
         moves, end = apply_backlash(moves, BacklashState(tuple(start_steps), tuple(dirs), tuple(offsets)), self._config)
         segments = plan_path_segments(self._config, tuple(start_steps), moves, feed_override=self._feed_override,
@@ -2807,8 +3104,16 @@ class EcutAPI:
             nonlocal position, backlash
             if pending:
                 path = self._plan_linear_actions(pending, position, backlash)
-                planned.append((pending[0][0], path))
-                position, backlash = path.target_steps, path.backlash_end
+                cuts = self._settle_cuts(path)
+                if not cuts:
+                    planned.append((pending[0][0], path))
+                    position, backlash = path.target_steps, path.backlash_end
+                else:
+                    # each part is its own path, so the pause runs between them; the path stops there already
+                    for first, end in zip([0, *cuts], [*cuts, len(pending)]):
+                        path = self._plan_linear_actions(pending[first:end], position, backlash)
+                        planned.append((pending[first][0], path))
+                        position, backlash = path.target_steps, path.backlash_end
                 pending.clear()
 
         for lineno, action in actions:
@@ -2835,6 +3140,14 @@ class EcutAPI:
                     position_unknown = True
         flush()
         return planned
+
+    def _settle_cuts(self, path: _PlannedPathAction) -> list[int]:
+        """Indices of the source moves where a feed move follows a rapid that stops inside the path."""
+        if not self._config.rapid_settle_ms or not len(path.segments):
+            return []
+        blocks = path.segments.blocks
+        return [block.source for before, block in zip(blocks, blocks[1:])
+                if before.rapid and not block.rapid and before.exit_speed_mm_s == 0]
 
     def _move_linear(self, action: _MoveAction) -> None:
         path = self._plan_linear_actions([(0, action)], tuple(self._acc.steps))

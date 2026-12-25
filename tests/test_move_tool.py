@@ -117,8 +117,8 @@ def run_worker(tool):
     assert not worker.is_alive()
 
 
-def test_moved_cncjob_exports_the_moved_gcode_also_after_undo_redo(tool):
-    # 'Export G-Code' writes source_file: the move makes it again, inside the Undo snapshot of the CNCJob
+def make_cncjob(tool):
+    """A CNCJob on a path, with its source text and an Undo history; 'tool' is the app around it."""
     from appHandlers.appHistory import HistoryManager
     from appObjects.CNCJobObject import CNCJobObject
     from tests.helpers_objects import make_app_0b
@@ -131,12 +131,19 @@ def test_moved_cncjob_exports_the_moved_gcode_also_after_undo_redo(tool):
     job.tools = {1: {'gcode': 'G00 X10.0000 Y0.0000\nG01 X10.0000 Y5.0000\nG01 X14.0000 Y5.0000\n',
                      'gcode_parsed': job.gcode_parsed, 'solid_geometry': [LineString(path)],
                      'data': {'tools_mill_ppname_g': 'default'}}}
+    job.solid_geometry = [LineString(path)]
     job.plot, job.set_offset_values = Mock(), Mock()
     assert job.regenerate_source() is True
-    old = job.source_file
     tool.app.headless, tool.app.call_source = False, 'app'
     tool.app.projects = SimpleNamespace(is_busy=lambda: False)
     tool.app.history = HistoryManager(tool.app, collection=SimpleNamespace(get_list=lambda: [job]))
+    return job, path
+
+
+def test_moved_cncjob_exports_the_moved_gcode_also_after_undo_redo(tool):
+    # 'Export G-Code' writes source_file: the move makes it again, inside the Undo snapshot of the CNCJob
+    job, _path = make_cncjob(tool)
+    old = job.source_file
 
     tool.move_handler((3, -5), objects=[job])
     run_worker(tool)
@@ -148,6 +155,31 @@ def test_moved_cncjob_exports_the_moved_gcode_also_after_undo_redo(tool):
     assert any('[success]' in call.args[0] for call in tool.app.inform.emit.call_args_list)
     assert tool.app.history.undo() and job.source_file == old
     assert tool.app.history.redo() and job.source_file == moved
+
+
+@pytest.mark.parametrize('action', ['move', 'flip'])
+def test_cncjob_transform_with_failed_gcode_leaves_the_job_as_it_was(tool, action):
+    from appHandlers.appObjectOps import AppObjectOps
+
+    job, path = make_cncjob(tool)
+    old_text, old_gcode = job.source_file, job.tools[1]['gcode']
+    app = tool.app
+    app.collection = SimpleNamespace(get_selected=lambda: [job], get_list=lambda: [job])
+    job.export_gcode = Mock(return_value='fail')
+
+    if action == 'move':
+        tool.move_handler((3, -5), objects=[job])
+        run_worker(tool)
+        QtTest.QTest.qWait(20)
+    else:
+        with patch('appHandlers.appObjectOps.refuse_transform', return_value=False):
+            AppObjectOps(app).on_flipy()
+
+    assert job.source_file == old_text and job.tools[1]['gcode'] == old_gcode
+    assert job.gcode_parsed[0]['geom'].equals_exact(LineString(path), 1e-9)
+    messages = [call.args[0] for call in app.inform.emit.call_args_list]
+    assert any('[ERROR_NOTCL]' in m for m in messages)
+    assert not any('[success]' in m for m in messages)
 
 
 @pytest.mark.parametrize('offset', [(float('nan'), 2)])
@@ -218,6 +250,7 @@ def test_source_follows_the_move_after_done_and_a_flush(source_tool, kind):
 
     assert any('[success]' in call.args[0] for call in tool.app.inform.emit.call_args_list), (
         tool.app.inform.emit.call_args_list, tool.app.log.exception.call_args_list)
+    tool.app.app_obj.object_changed.emit.assert_called_once_with(obj)  # the Sender and previews reload it
     assert obj.source_file == old  # "Done" does not wait for the export
     flush(tool.app)
     assert obj.source_file != old

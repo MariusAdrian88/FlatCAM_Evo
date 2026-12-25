@@ -402,7 +402,7 @@ class TclCommandDrillcncjob(TclCommandSignaled):
             # the machine facts of the active Machine Profile win over the options; an argument of the command wins
             # over both
             profile = active_profile_of(self.app)
-            facts = resolve_job_facts('drill', {}, profile)
+            facts = resolve_job_facts('drill', {}, profile, self.app.app_units)
             machine_profile = job_provenance('drill', profile, self.app.options.get)
 
             def fact_option(key):

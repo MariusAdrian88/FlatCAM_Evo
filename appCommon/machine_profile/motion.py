@@ -192,6 +192,12 @@ class _Interpreter:
             for a in unk:
                 ax.pop(a, None)
 
+        if 4.0 in g:
+            # the X, S and F words of a dwell are its time, not a position, a spindle speed or a feed
+            ax.pop(0, None)
+            for letter in ('X', 'F') if {3, 4} & set(mcodes) else ('X', 'F', 'S'):
+                vals.pop(letter, None)
+
         if 'S' in vals:
             s.s_val = vals['S']
         if 'T' in vals:

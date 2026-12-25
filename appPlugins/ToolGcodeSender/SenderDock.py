@@ -193,15 +193,20 @@ class GrblConfiguration(QtWidgets.QWidget):
             self.identity = None if missing else identity
         else:
             self.identity = None  # do not retry an acknowledged write without an explicit refresh
+        words = {'ok': _('OK'), 'error': _('Error'), 'timeout': _('Timed out'), 'cancelled': _('Cancelled'),
+                 'port_error': _('Port error'), 'alarm': _('Alarm'), 'not read': _('Not read'),
+                 'controller not idle or externally owned': _('Controller not idle or externally owned'),
+                 'no settings reported': _('No settings reported')}
         blocker = QtCore.QSignalBlocker(self.table)
         self.table.setRowCount(len(self.values))
         for row, (number, value) in enumerate(sorted(self.values.items(), key=lambda item: int(item[0]))):
             edited = pending.get(number, value)
             status, reply = results.get(number, ('', ''))
-            outcome = 'ok' if status == 'ok' else (status + ': ' + reply if status else '')
+            outcome = words['ok'] if status == 'ok' else (
+                '%s: %s' % (words.get(status, _('Failed')), reply) if status else '')
             if number in missing:
                 outcome += ' · ' + _('Setting not reported by readback; previous value shown')
-            elif number in changes and outcome == 'ok' and read_status == 'ok':
+            elif number in changes and status == 'ok' and read_status == 'ok':
                 requested = changes[number]
                 same = requested == value
                 if not same:
@@ -218,7 +223,7 @@ class GrblConfiguration(QtWidgets.QWidget):
                 outcome += ' · ' + _('Readback failed; previous value shown')
             if status == 'ok' and re.search(r'reset|reboot', reply, re.IGNORECASE):
                 outcome += ' · ' + reply
-            description, units = setting_text(number)
+            description, units = setting_text(number, self.tool._grbl_grblhal)
             if description and units:
                 description += ' (' + units + ')'
             for column, text in enumerate(('$' + number, description or _('Firmware setting'),
@@ -230,7 +235,8 @@ class GrblConfiguration(QtWidgets.QWidget):
         del blocker
         self.status.setText(_('Readback incomplete. Refresh required.') if missing else
                             _('Readback complete. Values are cached until Refresh.') if read_status == 'ok'
-                            else _('Read failed. Values are unverified; Refresh before applying again.') + ' ' + read_status)
+                            else _('Read failed. Values are unverified; Refresh before applying again.') + ' '
+                            + words.get(read_status, read_status))
         self.update_controls()
 
 
@@ -418,6 +424,8 @@ class GrblConsole(QtWidgets.QWidget):
     _program_generation = 0  # a new set_program stops the running load chain
     _writing_program = False
     _edit_pending = False   # Edit was clicked while the program still loads: it starts after the last block
+    edit_target = None      # the object of the open edit
+    edit_base = ''          # its G-code at the start of the edit
 
     def __init__(self, tool, parent=None):
         super().__init__(parent)
@@ -427,7 +435,7 @@ class GrblConsole(QtWidgets.QWidget):
         self._progress_selections = []
         # Qt discards pending blocks when their console is destroyed.
         self._next_program_block.connect(self._load_next_block, QtCore.Qt.ConnectionType.QueuedConnection)
-        # the header, jog block and pages scroll together; the emergency-stop footer stays visible
+        # the header, jog block and pages scroll together
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.scroll_area = QtWidgets.QScrollArea()
@@ -436,13 +444,11 @@ class GrblConsole(QtWidgets.QWidget):
         self.scroll_area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll_area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         outer.addWidget(self.scroll_area, 1)
-        self._footer_widget = None
         self._content = QtWidgets.QWidget()
         self.scroll_area.setWidget(self._content)
         lay = QtWidgets.QVBoxLayout(self._content)
         lay.setContentsMargins(0, 0, 0, 0)
         self._pages = {}
-        self._header_widget = None
         self._header = QtWidgets.QWidget()
         self._header_lay = QtWidgets.QVBoxLayout(self._header)
         self._header_lay.setContentsMargins(0, 0, 0, 0)
@@ -579,22 +585,6 @@ class GrblConsole(QtWidgets.QWidget):
     def hideEvent(self, event):
         super().hideEvent(event)
         self.sync_event_filter()
-
-    def set_header(self, widget):
-        """Put the widget in the fixed header above the pages; a previous header widget is deleted."""
-        if widget is None or widget is self._header_widget:
-            return
-        self._discard(self._header_lay, self._header_widget)
-        self._header_widget = widget
-        self._header_lay.addWidget(widget)
-
-    def set_footer(self, widget):
-        """Mount the emergency-stop button below the scroll area, replacing an older UI's button."""
-        if widget is None or widget is self._footer_widget:
-            return
-        self._discard(self.layout(), self._footer_widget)
-        self._footer_widget = widget
-        self.layout().addWidget(widget)
 
     @staticmethod
     def _discard(layout, widget):
@@ -735,18 +725,11 @@ class GrblConsole(QtWidgets.QWidget):
             self.tabs.setTabEnabled(index, enabled)
             self._tab_strip.sync()
 
-    def set_console_enabled(self, enabled):
-        self.set_page_enabled('console', enabled)
-
     def clear_mounted(self):
         """The Sender UI that mounted the header, footer, jog block, command row and camera and overrides pages
         is gone: remove them, so no click reaches a widget of the deleted UI. The Program and Console pages belong
         to the dock and stay."""
         self._stop_continuous_jog()
-        self._discard(self.layout(), self._footer_widget)
-        self._footer_widget = None
-        self._discard(self._header_lay, self._header_widget)
-        self._header_widget = None
         if self._jog_widget is not None:
             self._jog_body_lay.removeWidget(self._jog_widget)
             self._jog_widget.setParent(None)
@@ -1007,11 +990,26 @@ class GrblConsole(QtWidgets.QWidget):
         """Edit is possible only when the machine rules allow it and no simulation runs; Apply works in edit mode."""
         simulation = self.tool.__dict__.get('_simulation')
         allowed = self.tool.action_allowed('edit') is None and not (simulation is not None and simulation.running)
-        if not allowed and self.edit_button.isChecked():
-            self.edit_button.setChecked(False)
+        if not allowed:
+            self.discard_edit()
         self.edit_button.setEnabled(allowed)
         self.apply_button.setEnabled(allowed and self.edit_button.isChecked() and not self._edit_pending)
         self.revert_button.setEnabled(self.tool.__dict__.get('_edited_program') is not None)
+
+    def unapplied_edit(self):
+        """:return: True if the program view holds a change that Apply did not store."""
+        return (self.edit_button.isChecked() and not self._edit_pending and
+                self.program_view.toPlainText() != self._edit_initial_display)
+
+    def discard_edit(self):
+        """Turn off Edit. A change that is not applied is lost: tell the user."""
+        if self.unapplied_edit():
+            self.tool.app.inform.emit('[WARNING_NOTCL] %s' % _("The program edit was not applied and is discarded."))
+        self.edit_button.setChecked(False)
+
+    def keep_program_under_edit(self, lines):
+        """The program that the view shows when this edit ends without Apply."""
+        self._edit_preview_source = lines
 
     def set_edited(self, edited):
         self.edit_status.setText(_("Edited program") if edited else '')
@@ -1034,6 +1032,8 @@ class GrblConsole(QtWidgets.QWidget):
         if checked:
             target = self.tool._target()
             self._edit_preview_source = self._program_source
+            self.edit_target = target
+            self.edit_base = getattr(target, 'source_file', '') or ''
             text = self.tool._job_text(target) if target is not None else ''
             self._edit_raw_text = text
             # Editing is always of the raw source, never the cleaned/corrected status display.

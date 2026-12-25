@@ -2,7 +2,6 @@
 
 import builtins
 import math
-import re
 import threading
 import time
 from collections import deque
@@ -11,7 +10,6 @@ import gettext
 from PyQt6 import QtCore, QtWidgets
 
 from appGUI.GUIElements import FCButton, FCLabel
-from appPlugins.Common.gcode_segment import _words
 
 import appTranslation as fcTranslate
 
@@ -36,7 +34,10 @@ class BlockError(ValueError):
 
 
 class VirtualGrbl:
-    """Execute queued blocks in virtual time; never owns a physical serial port."""
+    """
+    Execute queued blocks in virtual time; never owns a physical serial port.
+    The motion clock only: a subclass supplies _begin, _probe_end and readline (VirtualGrblPort).
+    """
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -86,31 +87,6 @@ class VirtualGrbl:
             else:
                 self.commands.extend(data.decode('utf-8').splitlines())
             return 'ok'
-
-    def _begin(self, line):
-        masked = re.sub(r'\([^)]*\)', '', line).split(';', 1)[0].strip().upper()
-        words = _words(masked)
-        values = dict(words)
-        codes = [value for letter, value in words if letter == 'G']
-        supported = (0, 1, 2, 3, 4, 17, 20, 21, 40, 49, 54, 80, 90, 91, 91.1, 94)
-        if self.probe_heights:
-            supported += (38.2,)
-        if (any(code not in supported for code in codes) or
-                any(not math.isfinite(value) for _, value in words) or masked.startswith('$')):
-            raise ValueError('Unsupported virtual controller command')
-        if 20 in codes:
-            self.scale = 25.4
-        if 21 in codes:
-            self.scale = 1.0
-        if 90 in codes:
-            self.absolute = True
-        if 91 in codes:
-            self.absolute = False
-        for code in codes:
-            if code in (0, 1, 2, 3, 38.2, 80):
-                self.motion = code
-        self._plan_motion(values, dwell=4 in codes)
-        return False  # The basic motion model replies on completion.
 
     def _plan_motion(self, values, *, dwell=False, checking=False):
         """Plan from parsed numeric words; never serialize a coordinate back to G-code."""
@@ -189,22 +165,6 @@ class VirtualGrbl:
         """The basic motion model has no axis limits."""
         return seconds
 
-    def _probe_end(self, start, end, checking):
-        """The end of a probe move: the injected contact height."""
-        if end == start or (not checking and end[2] == start[2]):
-            raise ValueError('Virtual contact height requires a move that crosses Z')
-        if checking:
-            return end
-        if not self.probe_heights:
-            raise ValueError('No virtual probe contact injected')
-        height = self.probe_heights[0]
-        fraction = (height - start[2]) / (end[2] - start[2])
-        if not 0 <= fraction <= 1:
-            raise ValueError('Invalid virtual probe contact')
-        self.probe_heights.popleft()
-        return (start[0] + (end[0] - start[0]) * fraction,
-                start[1] + (end[1] - start[1]) * fraction, height)
-
     def _acknowledge(self, code):
         """Answer one line: 0 is `ok`, another number is `error:n`, None is no answer."""
         if code is not None:
@@ -268,20 +228,6 @@ class VirtualGrbl:
 
     def _probe_reply(self):
         return ('[PRB:%.6f,%.6f,%.6f:1]\n' % self.position).encode()
-
-    def readline(self):
-        with self.lock:
-            if self.cancel.is_set():
-                return b''
-            self.advance()
-            if self.replies:
-                return self.replies.popleft()
-        self.cancel.wait(0.005)
-        with self.lock:
-            if self.cancel.is_set():
-                return b''
-            self.advance()
-            return self.replies.popleft() if self.replies else b''
 
 
 class SimulationController:

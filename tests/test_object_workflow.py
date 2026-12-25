@@ -807,7 +807,6 @@ def test_corner_and_center_modes_keep_group_offsets_and_explicit_inline_executio
     assert all(thread is QtCore.QThread.currentThread() for phase, thread in threads)
     app.plotcanvas.fit_view.assert_called_once_with()
     app.delete_selection_shape.assert_called_once_with()
-    app.app_obj.object_changed.emit.assert_not_called()
     assert app.should_we_save is True
 
 

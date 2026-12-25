@@ -43,6 +43,7 @@ from appEditors.grb_plugins.GrbVertices import (grip_geometry, grip_state, apply
 from appEditors.vertex_grips import VertexGrips
 from appEditors.cursor_text import show_cursor_text, hide_cursor_text
 from appEditors.removed_object import exit_editor_of_removed_object, leave_editor_of_removed_object
+from appTool import AppTool
 from appEditors.editor_corner import corner_point, next_bend_mode, bend_mode_message
 from appEditors.grb_plugins.GrbDrawingPlugin import RegionDrawingPanel, copper_pour
 from appEditors.grb_operations import place_flash
@@ -3049,7 +3050,8 @@ class SelectEditorGrb(QtCore.QObject, DrawTool):
 
         # make sure that the Tools tab is removed
         try:
-            self.draw_app.app.ui.notebook.removeTab(2)
+            if not AppTool.machine_needs_panel(self.draw_app.app):
+                self.draw_app.app.ui.notebook.removeTab(2)
         except Exception:
             pass
 

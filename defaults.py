@@ -791,6 +791,13 @@ class AppDefaults:
         "tools_grbl_toolchange_probe_feed": 50.0,
         "tools_grbl_toolchange_xy_tolerance": 1.0,
         "tools_grbl_toolchange_thickness": 1.0,
+        # E-Cut planner: 'trapezoid' or 'scurve', strength and rapid acceleration in percent, settle time in ms
+        "tools_grbl_ecut_accel_profile": 'trapezoid',
+        "tools_grbl_ecut_scurve_strength": 100.0,
+        "tools_grbl_ecut_rapid_accel": 100.0,
+        "tools_grbl_ecut_rapid_settle": 0.0,
+        # E-Cut machine values {'machine': board config, 'motor_setup': 4 motors}, metric; {} = never set
+        "tools_grbl_ecut_machine": {},
 
         # Camera calibration of the GRBL Sender (drill-referenced camera offset)
         "tools_camera_device": '',

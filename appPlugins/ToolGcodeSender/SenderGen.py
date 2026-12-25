@@ -235,12 +235,14 @@ def _feed_motion_before_f(lines, motion):
 
 
 def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwell=0.0, tool_change=False,
-                     initial=None, confirmed_tlo=None, live_z=None):
+                     initial=None, confirmed_tlo=None, live_z=None, live_frame=None):
     """Restore the state BEFORE a 1-based console line, without replaying skipped moves.
 
     `live_z` (mm, work coordinates) is the Z of the controller now. If it is above the clearance, the X/Y move
     is written first, at that height, and Z goes down to the clearance only over the target. Z never goes down
-    to the clearance at a place that nobody checked.
+    to the clearance at a place that nobody checked. `live_frame` is the frame of `live_z`: (active WCS number,
+    {WCS number: Z offset in mm}, TLO in mm or None). With it `live_z` is moved into the frame that the
+    preparation lines select; a frame that can not be computed refuses.
 
     Only deterministic GRBL modes are restored. Probes, tool changes, offset writes,
     expressions and controller commands in the skipped section require Beginning.
@@ -271,6 +273,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     tool = None
     offset, offset_z = None, 0.0
     seen = set()    # the mode groups that the skipped lines set
+    fixed = set()   # the axes that an absolute move of the program placed
+    plunge_feed, feeds = None, []
     if initial is not None:
         if initial.units in ('MM', 'IN'):
             state.units = 20 if initial.units == 'IN' else 21
@@ -303,7 +307,16 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         # G91.1 is GRBL's incremental arc-centre mode; it doesn't affect endpoint tracking.
         if any(k == 'G' and 54 <= v <= 59 and wcs != int(v) for k, v in words):
             state.lose()
-        state.advance(' '.join('%s%s' % (k, v) for k, v in words if (k, v) != ('G', 91.1)))
+        # '%.10f': a tiny value must not become an exponent, which reads as an unknown word
+        info = state.advance(' '.join('%s%.10f' % (k, v) for k, v in words if (k, v) != ('G', 91.1)))
+        fixed &= {k for k, v in state.pos.items() if v is not None} | ({'A'} if state.a is not None else set())
+        moved = set() if info is None else set(info['axes']) | ({'A'} & info['letters'])
+        if moved and not info['blocked'] and state.motion in (0, 1, 2, 3):
+            if state.dist == 90:
+                fixed |= moved
+            elif state.dist == 91 and not tool_change and not moved <= fixed:
+                raise ValueError(_("The program uses incremental moves (G91) from a position that it does not "
+                                   "set. Start from Beginning."))
         for k, value in words:
             if k == 'G':
                 group = {0: 'motion', 1: 'motion', 2: 'motion', 3: 'motion', 80: 'motion', 90: 'dist',
@@ -315,7 +328,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 elif 54 <= value <= 59:
                     wcs = int(value)
                 elif value == 49:
-                    offset = 'G49'
+                    offset, offset_z = 'G49', 0.0
                 elif value == 43.1:
                     z = dict(words).get('Z')
                     if z is None:
@@ -326,6 +339,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     offset_z = z * (25.4 if state.units == 20 else 1.0)
             elif k == 'F':
                 feed = None if state.units is None else value * (25.4 if state.units == 20 else 1.0)
+                if feed is not None and feed > 0:
+                    feeds.append(feed)
             elif k == 'S':
                 speed = value
                 seen.add('speed')
@@ -340,6 +355,12 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 elif value == 9:
                     coolant.clear()
                     seen.add('coolant')
+        # a Z-only feed move that goes down gives the plunge feed
+        if (info is not None and not info['blocked'] and state.motion == 1 and set(info['axes']) == {'Z'}
+                and 'A' not in info['letters'] and feed is not None and feed > 0):
+            before, after = info['start']['Z'], state.pos['Z']
+            if before is None or after is None or after < before:
+                plunge_feed = feed
         if state.units is None:
             state.lose()
     if initial is None:
@@ -376,6 +397,20 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         raise ValueError(_("The X, Y and Z position before the selected line is not known. Start from Beginning."))
     if state.a_seen and (state.a is None or not math.isfinite(state.a)):
         raise ValueError(_("The A position before the selected line is not known. Start from Beginning."))
+    if state.dist == 91 and not tool_change and not {'X', 'Y', 'Z'} <= fixed:
+        # the moves after the selected line start from this position
+        raise ValueError(_("The program uses incremental moves (G91) from a position that it does not set. "
+                           "Start from Beginning."))
+    if live_z is not None and live_frame is not None:
+        live_wcs, wcs_z, live_tlo = live_frame
+        if wcs != live_wcs:
+            if live_wcs not in wcs_z or wcs not in wcs_z:
+                raise ValueError(_("The %s at the job start is not known.") % _("work coordinate system"))
+            live_z += wcs_z[live_wcs] - wcs_z[wcs]
+        if offset is not None:
+            if live_tlo is None:
+                raise ValueError(_("The %s at the job start is not known.") % _("tool length offset"))
+            live_z += live_tlo - offset_z
     scale = 25.4 if state.units == 20 else 1.0
     travel = travel_z * (25.4 if units == 'IN' else 1.0) / scale
     x, y, z = (float(state.pos[k]) for k in 'XYZ')
@@ -413,7 +448,11 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         out.append('G4 P%g' % spindle_dwell)
     out.extend('M%d' % m for m in sorted(coolant))
     if feed is not None:
-        out.append('G1 Z%s F%s' % (_fmt(z, decimals), _fmt(feed / scale, decimals)))
+        # the plunge feed of the program, else its lowest feed: the last F word is often the XY feed
+        plunge = plunge_feed or min(feeds, default=feed)
+        out.append('G1 Z%s F%s' % (_fmt(z, decimals), _fmt(plunge / scale, decimals)))
+        if plunge != feed:
+            out.append('F%s' % _fmt(feed / scale, decimals))
     out.append('G%d' % state.dist)
     if state.motion in (2, 3):
         # GRBL rejects a bare G2/G3. Restore it on the first inherited motion instead.
@@ -896,7 +935,8 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
 
 
 def prepare_restart(lines, start_line, travel_z, units, decimals, profile_compute=None, spindle_dwell=0.0,
-                    limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), confirmed_tlo=None, initial=None):
+                    limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), confirmed_tlo=None, initial=None,
+                    live_z=None, live_frame=None):
     """
     The restart preamble of a start from a line and its profile computation (a worker).
 
@@ -904,11 +944,13 @@ def prepare_restart(lines, start_line, travel_z, units, decimals, profile_comput
     :param spindle_dwell: seconds to wait after the spindle start (G4 P), 0 for none
     :param initial: the JobStart that the controller reported at the Start: it gives the modes that the skipped
         lines do not set
+    :param live_z: and :param live_frame: the Z of the controller now and its frame (see restart_preamble)
     :return: _PreparedRestart
     """
     try:
         preamble, resumed = restart_preamble(lines, start_line, travel_z, units, decimals,
-                                             spindle_dwell, confirmed_tlo=confirmed_tlo, initial=initial)
+                                             spindle_dwell, confirmed_tlo=confirmed_tlo, initial=initial,
+                                             live_z=live_z, live_frame=live_frame)
         if validate_stream_lines(preamble + resumed, *limits) is not None:
             raise ValueError(_("The restart preparation exceeds the GRBL line length limit."))
     except ValueError as err:

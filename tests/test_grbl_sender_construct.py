@@ -8,6 +8,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -117,10 +118,8 @@ class TestGrblSenderConstruct(unittest.TestCase):
             tool._populate_tool_ui()
         self.assertTrue(tool.ui.fit_view_cb.isChecked())
         tool.ui.fit_view_cb.setChecked(False)
-        self.assertFalse(app.defaults['tools_gcode_fit_view'])
-        restarted_app = make_app()
-        restarted_app.options.update(app.defaults)
-        restarted = ToolGCodeSender(restarted_app)
+        self.assertTrue(app.defaults['tools_gcode_fit_view'])     # for this session only
+        restarted = ToolGCodeSender(app)
         restarted.build_ui()
         with patch('appPlugins.Common.levelling_core.ShapeCollection'):
             restarted._populate_tool_ui()
@@ -246,6 +245,106 @@ class TestSelectedExcellonAvoidance(unittest.TestCase):
                 self.assertIn('Excellon', str(tool.app.inform.emit.call_args))
 
 
+class TestSessionSettings(unittest.TestCase):
+    """A plugin widget changes a setting for this session only; Preferences hold the permanent value."""
+
+    def make_tool(self):
+        from appHandlers.appLifecycle import AppLifecycle
+        from defaults import AppOptions
+
+        app = make_app()
+        app.defaults = AppDefaults()
+        app.options = AppOptions(version='test', defaults=app.defaults)
+        tool = ToolGCodeSender(app)
+        app.grbl_sender_tool = tool
+        app.options.set_change_callback(AppLifecycle(app).on_options_value_changed)
+        with patch('appPlugins.Common.levelling_core.ShapeCollection'):
+            tool.set_tool_ui()
+        return tool
+
+    def apply_preference(self, tool, key, value):
+        """What Preferences Apply does with a changed key."""
+        tool.app.defaults[key] = value
+        tool.app.options.options.callback(key)
+
+    def test_a_camera_setting_stays_in_the_session_until_preferences_replace_it(self):
+        with patch.dict(os.environ, {'FLATCAM_SENDER_DEV': '1'}), \
+                patch('appPlugins.ToolGcodeSender.SenderCameraUI.QMediaDevices.videoInputs', return_value=[]):
+            tool = self.make_tool()
+            tool.ui.camera_widget.mirror_cb.set_value(True)
+            with patch('appPlugins.Common.levelling_core.ShapeCollection'):
+                tool.set_tool_ui()
+            self.assertTrue(tool.ui.camera_widget.mirror())
+            self.assertFalse(tool.app.defaults['tools_camera_mirror'])
+            self.apply_preference(tool, 'tools_camera_rotation', 180)
+            self.assertEqual(tool.ui.camera_widget.rotation(), 180)
+            self.assertTrue(tool.ui.camera_widget.mirror())     # not changed in Preferences
+
+    def test_closing_the_console_dock_keeps_the_preferences_value(self):
+        from appGUI.MainGUI import MainGUI
+
+        app = make_app()
+        app.defaults = AppDefaults()
+        app.grbl_sender_tool = None
+        MainGUI.on_grbl_console_closed(MagicMock(app=app))
+        self.assertTrue(app.defaults['tools_grbl_console_visible'])
+        tool = ToolGCodeSender(app)     # the plugin that is made later sees the closed dock
+        self.assertFalse(tool.session_option('tools_grbl_console_visible'))
+
+    def test_the_console_history_is_saved_and_loaded(self):
+        tool = self.make_tool()
+        tool._command_history.add('$$')
+        path = os.path.join(tempfile.mkdtemp(), 'defaults.json')
+        tool.app.defaults.write(path)
+        loaded = AppDefaults()
+        loaded.load(path, MagicMock())
+        self.assertEqual(loaded['tools_grbl_console_history'], ['$$'])
+
+    def test_widget_changes_stay_in_the_session_until_preferences_replace_them(self):
+        tool = self.make_tool()
+        ui = tool.ui
+        keys = ('tools_grbl_controller', 'tools_grbl_network_host', 'tools_grbl_jog_step',
+                'tools_grbl_spindle_rpm', 'tools_grbl_edge_distance')
+        permanent = {key: tool.app.defaults[key] for key in keys}
+
+        ui.controller_combo.setCurrentIndex(ui.controller_combo.findData('virtual_ecut'))
+        ui.network_host_entry.set_value('10.0.0.7')
+        ui.network_host_entry.editingFinished.emit()
+        ui.jog_step_entry.set_value(0.25)
+        ui.jog_step_entry.spinner.editingFinished.emit()
+        ui.spindle_rpm_entry.set_value(12000)
+        ui.edge_probe_distance_entry.set_value(7.5)
+        with patch('appPlugins.Common.levelling_core.ShapeCollection'):
+            tool.set_tool_ui()
+        ui = tool.ui
+        self.assertEqual({key: tool.app.defaults[key] for key in keys}, permanent)
+        self.assertEqual(ui.controller_combo.currentData(), 'virtual_ecut')
+        self.assertEqual(ui.jog_step_entry.get_value(), 0.25)
+        self.assertEqual(ui.spindle_rpm_entry.get_value(), 12000)
+        self.assertEqual(ui.edge_probe_distance_entry.get_value(), 7.5)
+
+        self.apply_preference(tool, 'tools_grbl_jog_step', 2.0)
+        self.apply_preference(tool, 'tools_grbl_spindle_rpm', 9000)
+        self.assertEqual(ui.jog_step_entry.get_value(), 2.0)
+        self.assertEqual(tool.session_option('tools_grbl_jog_step'), 2.0)
+        self.assertEqual(ui.spindle_rpm_entry.get_value(), 9000)
+        self.assertEqual(ui.edge_probe_distance_entry.get_value(), 7.5)     # not saved in Preferences: it stays
+
+    def test_a_connection_setting_of_preferences_shows_when_the_connection_ends(self):
+        tool = self.make_tool()
+        tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+        combo = tool.ui.controller_combo
+        combo.setCurrentIndex(combo.findData('virtual_grbl'))
+        tool.ui.com_connect_button.click()
+        self.assertTrue(tool.machine_connected())
+
+        self.apply_preference(tool, 'tools_grbl_controller', 'virtual_ecut')
+        self.assertEqual(combo.currentData(), 'virtual_grbl')      # the widgets show the open connection
+        tool.ui.com_connect_button.click()
+        self.assertFalse(tool.machine_connected())
+        self.assertEqual(combo.currentData(), 'virtual_ecut')
+
+
 class TestBaudratePersists(unittest.TestCase):
 
     def populate(self, app):
@@ -256,7 +355,7 @@ class TestBaudratePersists(unittest.TestCase):
             tool._populate_tool_ui()
         return tool
 
-    def test_baudrate_is_added_selected_and_saved(self):
+    def test_baudrate_is_added_selected_and_kept_for_the_session(self):
         with self.subTest('a custom rate is added and selected'):
             app = make_app()
             app.options["tools_grbl_baudrate"] = '256000'
@@ -264,14 +363,15 @@ class TestBaudratePersists(unittest.TestCase):
             combo = tool.ui.baudrates_list_combo
             self.assertEqual(combo.currentText(), '256000')
             self.assertEqual([combo.itemText(i) for i in range(combo.count())].count('256000'), 1)
-        with self.subTest('the selection and an added rate are saved'):
+        with self.subTest('the selection and an added rate are kept for the session'):
             app = make_app()
             tool = self.populate(app)
             tool.ui.baudrates_list_combo.setCurrentText('9600')
-            self.assertEqual(app.options["tools_grbl_baudrate"], '9600')
+            self.assertEqual(tool.session_option("tools_grbl_baudrate"), '9600')
             # 250000 is not in the default list, so the menu action adds it
             tool.on_grbl_add_baudrate(250000)
-            self.assertEqual(app.options["tools_grbl_baudrate"], '250000')
+            self.assertEqual(tool.session_option("tools_grbl_baudrate"), '250000')
+            self.assertEqual(app.options["tools_grbl_baudrate"], '115200')
 
 
 if __name__ == '__main__':

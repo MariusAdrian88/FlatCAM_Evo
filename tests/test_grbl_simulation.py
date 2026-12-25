@@ -1,9 +1,17 @@
+import time
 import unittest
 
-from appPlugins.ToolGcodeSender.SenderSimulation import VirtualGrbl, speed_multiplier
+from appPlugins.ToolGcodeSender.SenderSimulation import speed_multiplier
+from appPlugins.ToolGcodeSender.SenderVirtual import VirtualGrblPort
 
 
 class TestVirtualGrbl(unittest.TestCase):
+
+    def make_port(self, clock=lambda: 0.0):
+        port = VirtualGrblPort(clock=clock)
+        self.addCleanup(port.close)
+        port.reset_input_buffer()       # the banner
+        return port
 
     def test_speed_uses_integer_steps_then_a_linear_upper_range(self):
         self.assertEqual([speed_multiplier(n) for n in range(25, 35)], list(range(1, 11)))
@@ -13,7 +21,7 @@ class TestVirtualGrbl(unittest.TestCase):
 
     def test_motion_pause_speed_and_replies(self):
         now = [0.0]
-        controller = VirtualGrbl(clock=lambda: now[0])
+        controller = self.make_port(lambda: now[0])
         controller.write(b'G21 G90 G1 X60 F60\n')
         controller.advance()
         now[0] = 10
@@ -22,28 +30,35 @@ class TestVirtualGrbl(unittest.TestCase):
         controller.set_paused(True)
         now[0] = 20
         controller.advance()
-        self.assertAlmostEqual(controller.position[0], 10)
+        held = controller.position[0]
+        self.assertAlmostEqual(held, 10, delta=0.01)    # the braking distance
+        now[0] = 25
+        controller.advance()
+        self.assertEqual(controller.position[0], held)
         controller.set_speed(100)
         controller.set_paused(False)
-        now[0] = 20.5
+        now[0] = 25.5
         controller.advance()
         self.assertAlmostEqual(controller.position[0], 60)
         self.assertEqual(controller.readline(), b'ok\n')
         controller.write(b'?')
-        self.assertIn(b'<Idle|MPos:60.000000,0.000000,0.000000', controller.readline())
+        self.assertIn(b'<Idle|MPos:60.000,0.000,0.000', controller.readline())
 
     def test_stop_cancels_pending_motion(self):
-        controller = VirtualGrbl()
+        now = [0.0]
+        controller = self.make_port(lambda: now[0])
         controller.write(b'G1 X100 F1\n')
         controller.stop()
-        self.assertEqual(controller.write(b'?'), 'cancelled')
+        now[0] = 60
+        controller.advance()
+        self.assertEqual(controller.position, (0, 0, 0))
         self.assertEqual(controller.readline(), b'')
 
     def test_arc_interpolates_and_unsupported_motion_is_rejected(self):
         import math
         with self.subTest(case='arc_interpolation_and_unsupported_motion'):
             now = [0.0]
-            controller = VirtualGrbl(clock=lambda: now[0])
+            controller = self.make_port(lambda: now[0])
             controller.write(b'G2 X2 Y0 I1 J0 F60\n')
             controller.advance()
             now[0] = math.pi / 2
@@ -53,11 +68,11 @@ class TestVirtualGrbl(unittest.TestCase):
             now[0] = math.pi
             controller.advance()
             self.assertEqual(controller.readline(), b'ok\n')
-            controller.write(b'G38.2 Z-1 F10\n')
+            controller.write(b'G5 X1\n')
             self.assertEqual(controller.readline(), b'error:20\n')
         with self.subTest(case='units_relative_arc_and_dwell'):
             now = [0.0]
-            controller = VirtualGrbl(clock=lambda: now[0])
+            controller = self.make_port(lambda: now[0])
             for command, seconds in ((b'G20 G91 G1 X1 F60\n', 1),
                                      (b'G21 G90 G3 X0 Y25.4 I-25.4 J0 F60\n', 40),
                                      (b'G4 P2\n', 2)):
@@ -100,19 +115,19 @@ class TestVirtualGrbl(unittest.TestCase):
     def test_virtual_probe_reports_contact_in_mm_for_inch_commands(self):
         from collections import deque
         now = [0.0]
-        controller = VirtualGrbl(clock=lambda: now[0])
+        controller = self.make_port(lambda: now[0])
         controller.position = (0, 0, 1)
         controller.probe_heights = deque([0.25])
-        controller.write(b'G20 G90 G38.2 Z-0.1 F60\n')
+        controller.write(b'G20 G90 G38.2 Z-0.1 F6\n')
         controller.advance()
-        now[0] = 1
+        now[0] = 10
         controller.advance()
-        self.assertEqual(controller.position, (0, 0, 0.25))
-        self.assertEqual(controller.readline(), b'[PRB:0.000000,0.000000,0.250000:1]\n')
+        self.assertEqual(controller.last_probe, (0, 0, 0.25))
+        self.assertEqual(controller.readline(), b'[PRB:0.000,0.000,0.250:1]\n')
         self.assertEqual(controller.readline(), b'ok\n')
 
     def test_axis_words_after_g80_are_error_31(self):
-        controller = VirtualGrbl(clock=lambda: 0.0)
+        controller = self.make_port()
         controller.write(b'G80\n')
         controller.advance()
         controller.write(b'X10\n')
@@ -184,8 +199,9 @@ class TestVirtualBackends(unittest.TestCase):
         port.write(b'G38.2 X4 Y2 Z-4 F60\n')
         now[0] += 10
         replies = b''.join(port.readlines())
-        self.assertIn(b'[PRB:', replies)
-        self.assertEqual(port.position, (1, .5, -1))
+        self.assertIn(b'[PRB:1.000,0.500,-1.000:1]', replies)
+        for value, expected in zip(port.position, (1.002222, .501111, -1.002222)):  # it brakes past the contact
+            self.assertAlmostEqual(value, expected, places=5)
 
     def test_grblhal_settings_dump_matches_blackpill_excerpt(self):
         from appPlugins.ToolGcodeSender.SenderVirtual import VirtualGrblPort
@@ -358,7 +374,7 @@ $130=200.000'''.splitlines()
         port.write(b'G38.2 Z-1 F60\nZ-1\n')
         now[0] += 2
         self.assertEqual(b''.join(port.readlines()).count(b'[PRB:'), 2)
-        self.assertEqual(port.position[2], -.75)
+        self.assertAlmostEqual(port.position[2], -.755)    # 0.005 mm of braking past the contact
         for end in (b'M2', b'M30'):
             port.write(b'G20 G91 G55 G18 G93 M3 M8\n' + end + b'\n$G\n$#\n')
             replies = b''.join(port.readlines())
@@ -429,7 +445,7 @@ $130=200.000'''.splitlines()
                 port.write(b'G21 G91 G38.2 Z-2 F600\n')
                 now[0] += 1
                 port.advance()
-                self.assertEqual(port.position, (-1, -1, .25))
+                self.assertEqual(port.position, (-1, -1, -.25))    # 0.5 mm of braking past the contact
                 expected = (b'[PRB:-1.000,-1.000,0.250:1]\n' if backend == 'virtual_grbl' else
                             b'[PRB:-1.000000,-1.000000,0.250000:1]\n')
                 self.assertIn(expected, port.readlines())
@@ -561,6 +577,13 @@ $130=200.000'''.splitlines()
         self.assertIn(b'[TLO:1]\n', replies)
         port.write(b'?')
         self.assertIn(b'<Tool|MPos:1.000000,', port.readline())
+        port.write(b'$J=G91 X10 F600\n')
+        now[0] += 0.5
+        port.write(b'~?')                           # Cycle Start does not end a jog
+        self.assertIn(b'<Jog|', b''.join(port.readlines()))
+        now[0] += 2
+        port.write(b'?')
+        self.assertIn(b'<Tool|MPos:11.000000,', port.readline())
         port.write(b'~')
         now[0] += 5
         port.write(b'?')
@@ -767,7 +790,7 @@ class TestSimulationControls(unittest.TestCase):
 
                 tool._grbl_start_op('parameter', check)
                 self.assertEqual(checks, ['ok', 'idle'])
-                self.assertEqual(tool.app.options['tools_grbl_controller'], backend)
+                self.assertEqual(tool.session_option('tools_grbl_controller'), backend)
                 tool.on_grbl_search_ports()
                 tool._pendant_start()
                 tool._reconnect_start()
@@ -779,7 +802,7 @@ class TestSimulationControls(unittest.TestCase):
                 tool._restore_connection_settings()
                 self.assertEqual(tool.ui.controller_combo.currentData(), backend)
             tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('grblhal'))
-            self.assertEqual(tool.app.options['tools_grbl_controller'], 'grblhal')
+            self.assertEqual(tool.session_option('tools_grbl_controller'), 'grblhal')
             tool._restore_connection_settings()
             self.assertEqual(tool.ui.controller_combo.currentData(), 'virtual_grblhal')
             self.assertEqual({key: tool.app.options[key] for key in physical}, physical)
@@ -828,6 +851,111 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertFalse(dialog.controller.port.is_open)
                 self.assertEqual('Finished' in tool.ui.status_label.text(), succeeds, tool.ui.status_label.text())
                 self.assertIsNone(tool.grbl_ser_port)
+
+    TUNING = {'tools_grbl_ecut_accel_profile': 'scurve', 'tools_grbl_ecut_scurve_strength': 60.0,
+              'tools_grbl_ecut_rapid_accel': 40.0, 'tools_grbl_ecut_rapid_settle': 500.0}
+    APPLIED = {'acceleration_profile': 'scurve', 'scurve_strength': 60.0, 'rapid_acceleration_percent': 40.0,
+               'rapid_settle_ms': 500.0}
+
+    def connect_virtual_ecut(self, **options):
+        from PyQt6 import QtWidgets
+        tool = self.make_tool()
+        self.addCleanup(tool.deleteLater)
+        tool.app.options.update(options)
+        tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task['params'])
+        tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData('virtual_ecut'))
+        tool.on_grbl_connect()
+        self.addCleanup(tool._grbl_close_port)
+        # the controller discovery ends on timers of the GUI thread
+        deadline = time.monotonic() + 3
+        while (tool._grbl_identity_pending or tool._grbl_op is not None) and time.monotonic() < deadline:
+            QtWidgets.QApplication.processEvents()
+            time.sleep(.005)
+        return tool
+
+    def test_the_ecut_gets_the_planner_preferences_at_connect(self):
+        import tempfile
+        from unittest.mock import patch
+        from PyQt6 import QtCore
+        with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
+            tool = self.connect_virtual_ecut(**self.TUNING)
+            self.assertEqual(tool.grbl_ser_port.get_planner_tuning(), self.APPLIED)
+
+        given = []
+
+        def board_port(**kwargs):
+            given.append(kwargs.get('planner_tuning'))
+            raise OSError('no board in the test')
+
+        with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '1'}), \
+                patch('appPlugins.Common.ecut.ecut_protocol.find_boards', return_value=[object()]), \
+                patch('appPlugins.Common.ecut.ecut_sender_port.EcutSenderPort', board_port), \
+                tempfile.TemporaryDirectory() as app_data, \
+                patch.object(QtCore.QStandardPaths, 'writableLocation', return_value=app_data):
+            # not the real settings file of the user
+            tool._grbl_close_port()
+            tool.ui.controller_combo.addItem('E-Cut board', 'ecut')
+            tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.count() - 1)
+            tool._ecut_connect_start('USB', object())
+        self.assertEqual(given, [self.APPLIED])
+
+    def test_new_planner_preferences_of_a_busy_ecut_act_before_the_next_job(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
+            tool = self.connect_virtual_ecut()
+            port = tool.grbl_ser_port
+            before = port.get_planner_tuning()
+
+            def check_mode(on):
+                port.write(b'$C\n')
+                deadline = time.monotonic() + 3
+                while port._engine.check_mode is not on and time.monotonic() < deadline:
+                    time.sleep(.005)
+                port.reset_input_buffer()
+
+            check_mode(True)
+            tool.app.options.update(self.TUNING)
+            tool.ecut_planner_preferences_changed()
+            self.assertEqual(port.get_planner_tuning(), before)
+            check_mode(False)
+            tool._console = MagicMock()
+            tool._target = lambda: SimpleNamespace(
+                kind='cncjob', units='MM', coords_decimals=6, z_move=1.0, obj_options={'name': 'job'},
+                is_segmented_gcode=True, source_file='G21 G90\nG1 X0.01 F600\n')
+            tool._start_stream_thread = lambda task: None
+            tool.on_start()
+            self.assertEqual(port.get_planner_tuning(), self.APPLIED)
+
+    def test_ecut_time_estimate_grows_with_scurve_and_settle_and_grbl_does_not(self):
+        from unittest.mock import patch
+        from appPlugins.ToolGcodeSender.SenderEstimate import line_parts
+
+        def seconds(tool):
+            lines = ['G21 G90', 'G0 X50', 'G1 X40 F600', 'G0 X0']     # a reversal: the corner is a stop
+            parts = line_parts(lines, 3000.0, 'MM', motion=tool._estimate_motion())
+            return sum(sum(part) for part in parts)
+
+        def change(tool, **values):
+            tool.app.options.update(values)
+            tool.ecut_planner_preferences_changed()
+            return seconds(tool)
+
+        with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '0'}):
+            tool = self.connect_virtual_ecut()
+            base = seconds(tool)
+            scurve = change(tool, tools_grbl_ecut_accel_profile='scurve')
+            self.assertGreater(scurve, base)
+            soft = change(tool, tools_grbl_ecut_rapid_accel=40.0)
+            self.assertGreater(soft, scurve)
+            # 1 feed move follows a rapid: 1 pause
+            self.assertAlmostEqual(change(tool, tools_grbl_ecut_rapid_settle=500.0) - soft, 0.5, delta=0.05)
+
+        tool = self.make_tool()
+        self.addCleanup(tool.deleteLater)
+        tool._grbl_settings = {11: 0.01, 120: 100.0, 121: 100.0, 122: 100.0}
+        base = seconds(tool)
+        self.assertEqual(change(tool, **self.TUNING), base)
 
     def make_tool(self):
         from tests.test_grbl_sender_construct import make_app
@@ -1096,7 +1224,7 @@ class TestSimulationControls(unittest.TestCase):
         tool.on_simulation()
         dialog = tool._simulation
         self.addCleanup(dialog.close)
-        dialog.controller = VirtualGrbl()
+        dialog.controller = VirtualGrblPort()
         dialog.slider.setValue(100)
         self.assertEqual(dialog.controller.speed, 100)
         dialog.reset_speed_button.click()
@@ -1344,6 +1472,7 @@ class TestSimulationControls(unittest.TestCase):
                     self.assertEqual(self._talk(port, b'T255\n'), ['ok'])
                 port.write(b'G1 X50 F60\n')
                 time.sleep(.1)
+                port.reset_input_buffer()                # a reset does not delete the unread ok of the move
                 port.write(b'\x18')                      # reset in motion: ALARM:3, then the lock
                 self.assertEqual(port.readline().strip(), b'ALARM:3')
                 port.readlines()

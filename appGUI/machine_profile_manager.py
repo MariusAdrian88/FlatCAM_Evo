@@ -8,12 +8,15 @@
 
 import builtins
 import gettext
+import os
 from dataclasses import replace
+from types import SimpleNamespace
 
 from PyQt6 import QtCore, QtWidgets
 
 from appCommon.machine_profile.facts import active_profile_of, design_to_machine
-from appCommon.machine_profile.profile import AXIS_NAMES, CORNERS, MachineProfile, delete_profile, list_profiles, save_profile
+from appCommon.machine_profile.profile import AXIS_NAMES, CORNERS, MachineProfile, delete_profile, list_profiles, \
+    profile_path, save_profile
 from appCommon.machine_profile.records import ViolationKind
 from appGUI.GUIElements import FCButton, FCCheckBox, FCComboBox, FCDoubleSpinner, FCEntry, FCFileSaveDialog, FCFrame, \
     FCLabel, GLay
@@ -60,6 +63,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
         super().__init__(parent)
         self.app = app
         self.profile = None         # the profile of the form; None: a new one that is not saved yet
+        self.base = None            # the source of a duplicate: its fields that the form does not edit are kept
         self.setObjectName("machine_profiles_tab")
 
         root = QtWidgets.QHBoxLayout(self)
@@ -228,6 +232,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
             spin = _spin(0.0)
             spin.setValue(area.get('over_z') or 0.0)
             spin.setEnabled(combo.get_value() == 'over')
+            spin.setToolTip(_("Work height (mm above the Z zero of the job) at or above which a move may cross the area."))
             combo.currentTextChanged.connect(lambda text, a=area, s=spin: self.on_strategy_changed(a, s, text))
             spin.valueChanged.connect(lambda value, a=area: self.on_over_z_changed(a, value))
             self.excl_table.setCellWidget(row, 1, combo)
@@ -283,7 +288,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
 
     def on_area_drawn(self, points):
         offset = tuple(spin.value() for spin in self.work_offset)
-        self.add_area(design_to_machine(points, offset, self.app.app_units))
+        self.add_area(design_to_machine(points, offset, self.app.app_units, self.profile))
 
     def on_delete_area(self):
         row = self.excl_table.currentRow()
@@ -310,20 +315,30 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.cal_tooldia.setValue(1.0)
         self.cal_travel = _spin()
         self.cal_travel.setValue(2.0)
+        self.cal_spindle = _spin(0.0)
+        self.cal_spindle.setDecimals(0)
+        self.cal_spindle.setValue(10000)
         self.cal_pp = FCComboBox()
         self.cal_pp.addItems(sorted(self.app.__dict__.get('preprocessors') or {}))
         rows = ((_("Side L [mm]"), self.cal_side), (_("Cut depth [mm]"), self.cal_depth),
                 (_("Travel Z [mm]"), self.cal_travel), (_("Feed [mm/min]"), self.cal_feed),
-                (_("Tool diameter [mm]"), self.cal_tooldia), (_("Preprocessor"), self.cal_pp))
+                (_("Tool diameter [mm]"), self.cal_tooldia), (_("Spindle speed [rpm]"), self.cal_spindle),
+                (_("Preprocessor"), self.cal_pp))
         for row, (text, widget) in enumerate(rows):
             pattern.addWidget(FCLabel(text), row, 0)
             pattern.addWidget(widget, row, 1)
         make = FCButton(_("Make G-code"))
         make.clicked.connect(self.on_cal_make)
-        pattern.addWidget(make, len(rows), 0, 1, 2)
+        spindle_note = FCLabel(_("With a spindle speed above 0 the program starts the spindle (M3), waits 3 s "
+                                 "and stops it at the end (M5). With 0 start the spindle by hand before you run "
+                                 "the program."))
+        spindle_note.setWordWrap(True)
+        pattern.addWidget(spindle_note, len(rows), 0, 1, 2)
+        pattern.addWidget(make, len(rows) + 1, 0, 1, 2)
 
-        description = FCLabel(_("Measure the cut square. d1 is the diagonal from the zero corner "
-                                "to the opposite corner, d2 the other one."))
+        description = FCLabel(_("Measure the cut square between the centre lines of the cut (or: outer edges minus "
+                                "the tool diameter): the sides a and b and both diagonals. d1 is the diagonal "
+                                "from the zero corner to the opposite corner, d2 the other one."))
         description.setWordWrap(True)
         measure.addWidget(description, 0, 0, 1, 2)
         self.cal_measure = {}
@@ -346,6 +361,10 @@ class MachineProfilesTab(QtWidgets.QWidget):
         check = FCButton(_("4. Check cut"))
         check.clicked.connect(self.on_cal_check_cut)
         result.addWidget(apply_btn, 0, 1)
+        turn_off = FCButton(_("Turn off"))
+        turn_off.setToolTip(_("Do not correct the output of this profile with its calibration."))
+        turn_off.clicked.connect(self.on_cal_turn_off)
+        result.addWidget(turn_off, 0, 2)
         check_cut.addWidget(check, 0, 0)
 
     def _cal_inform(self, kind, text):
@@ -353,8 +372,16 @@ class MachineProfilesTab(QtWidgets.QWidget):
 
     def _cal_pattern(self):
         from appCommon.machine_profile.calibrate import pattern_gcode
+        # the dwell word of the preprocessor: P is seconds for some controls and milliseconds for others
+        dwell = 'G4 P3'
+        preprocessor = (self.app.__dict__.get('preprocessors') or {}).get(self.cal_pp.get_value())
+        dwell_code = getattr(preprocessor, 'dwell_code', None)
+        if dwell_code is not None:
+            own = dwell_code(SimpleNamespace(dwelltime=3, decimals=4))
+            if own and own.startswith('G'):
+                dwell = own
         text = pattern_gcode(self.cal_side.value(), self.cal_depth.value(), self.cal_travel.value(),
-                             self.cal_feed.value(), 4)
+                             self.cal_feed.value(), 4, int(self.cal_spindle.value()), dwell)
         return '(TOOL DIAMETER: %s mm)\n%s' % (self.cal_tooldia.value(), text)
 
     def _cal_save_text(self, caption, text):
@@ -414,6 +441,16 @@ class MachineProfilesTab(QtWidgets.QWidget):
         solution = self.cal_solution
         calibration = {'matrix': solution['matrix'], 'date': solution['date'], 'residual': solution['residual'],
                        'enabled': True}
+        self._cal_store(calibration, _("Calibration applied"))
+
+    def on_cal_turn_off(self):
+        """Keep the stored calibration, but do not apply it."""
+        if self.profile is None or not (self.profile.calibration or {}).get('enabled'):
+            self._cal_inform('WARNING_NOTCL', _("This profile has no active calibration."))
+            return
+        self._cal_store(dict(self.profile.calibration, enabled=False), _("Calibration turned off"))
+
+    def _cal_store(self, calibration, done):
         profile = replace(self.profile, calibration=calibration)
         try:
             save_profile(profile, profiles_folder(self.app))
@@ -424,7 +461,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
         active = active_profile_of(self.app)
         if active is not None and active.name == profile.name:
             apply_machine_profile_locks(self.app)
-        self._cal_inform('success', '%s: %s' % (_("Calibration applied"), profile.name))
+        self._cal_inform('success', '%s: %s' % (done, profile.name))
 
     def on_cal_check_cut(self):
         """The same square as a file output (corrected by the calibration) for a second cut."""
@@ -476,6 +513,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
             return
         for profile in list_profiles(profiles_folder(self.app)):
             if profile.name == item.text():
+                self.base = None
                 self.profile = profile
                 self.to_form(profile)
                 return
@@ -486,12 +524,13 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.list.setCurrentRow(-1)
         self.list.blockSignals(False)
         self.profile = None
+        self.base = None
         self.to_form(MachineProfile())
 
     def on_duplicate(self):
         if self.profile is None:
             return
-        self.profile = None
+        self.base, self.profile = self.profile, None
         self.name_entry.set_value(self.name_entry.get_value() + ' ' + _("copy"))
         self.list.blockSignals(True)
         self.list.setCurrentRow(-1)
@@ -515,19 +554,29 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self.on_new()
 
     def on_save(self):
+        old = self.profile.name if self.profile is not None else None
+        folder = profiles_folder(self.app)
         try:
             profile = self.from_form()
-            save_profile(profile, profiles_folder(self.app))
+            if profile.bed_x <= 0 or profile.bed_y <= 0:
+                raise ValueError(_("The bed size X and Y must be greater than zero."))
+            path = save_profile(profile, folder, replaces=old or '')
         except (ValueError, OSError) as error:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The machine profile is not saved"), error))
             return
         # a rename leaves the old file: the profile of the old name is removed
-        if self.profile is not None and self.profile.name != profile.name:
+        if old is not None and old != profile.name:
             try:
-                delete_profile(self.profile.name, profiles_folder(self.app))
-            except OSError:
-                pass
-        self.profile = profile
+                old_path = profile_path(old, folder)
+                # a case-only or punctuation-only rename keeps the same file, which holds the saved profile
+                if os.path.isfile(old_path) and not os.path.samefile(old_path, path):
+                    delete_profile(old, folder)
+            except OSError as error:
+                self.app.inform.emit('[WARNING_NOTCL] %s: %s' % (_("Could not delete the machine profile"), error))
+            if self.app.options.get('global_machine_profile') == old:
+                self.app.options['global_machine_profile'] = profile.name
+                self.app.defaults['global_machine_profile'] = profile.name
+        self.profile, self.base = profile, None
         self.refresh_list(select=profile.name)
         active = active_profile_of(self.app)
         if active is not None and active.name == profile.name:
@@ -571,7 +620,7 @@ class MachineProfilesTab(QtWidgets.QWidget):
 
     def from_form(self):
         """The profile of the form: the fields that the form does not edit keep the values of the loaded profile."""
-        base = self.profile if self.profile is not None else MachineProfile()
+        base = self.profile or self.base or MachineProfile()
         values = {
             'name': self.name_entry.get_value().strip(),
             'bed_x': self.bed_x.value(), 'bed_y': self.bed_y.value(),

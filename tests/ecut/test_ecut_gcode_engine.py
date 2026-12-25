@@ -1274,3 +1274,45 @@ def test_unverified_switches_are_writable():
     payload = engine.get_motion_settings()
     payload['hardware']['unverified']['homing'] = True
     assert engine.save_motion_settings(payload)['hardware']['unverified']['homing'] is True
+
+
+def test_an_arc_shorter_than_a_count_from_a_programmed_start_is_not_a_full_circle():
+    engine, api = engine_api()
+    step = .3 / abs(api._axis_scale(0))
+    engine.execute_line('G0 X0 Y0')
+    assert min(point[1] for point in _arc_points(engine, f'G2 X{step:.9f} Y0 I0 J-.1 F600')) > -.01
+    assert min(point[1] for point in _arc_points(engine, 'G2 X0 Y0 I0 J-.1 F600')) < -.19
+
+
+def test_an_exact_semicircle_in_r_format_is_accepted():
+    engine, api = engine_api()
+    engine.execute_line('G0 X6.01 Y0')
+    assert _arc_points(engine, 'G2 X16.01 Y0 R5 F600')[-1][:2] == pytest.approx((16.01, 0))
+
+
+def test_feed_override_slows_a_running_single_line_and_stays_for_the_next(monkeypatch):
+    engine, api = engine_api()
+    run = api.run_gcode
+
+    def run_with_override(lines):
+        engine.realtime(0x92)
+        assert '|Ov:90,' in engine.status_report()
+        assert api.rate_limit == pytest.approx(.9)
+        return run(lines)
+
+    monkeypatch.setattr(api, 'run_gcode', run_with_override)
+    engine.execute_line('G1 X.01 F60')
+    assert (api.feed_override, api.rate_limit) == pytest.approx((.9, 1))
+
+
+def test_a_prepared_program_reports_the_sent_line_that_runs(monkeypatch):
+    engine, api = engine_api()
+    run, seen = api.run_gcode, []
+
+    def run_and_note(lines):
+        seen.append((engine.program_line, engine.program_lines))
+        return run(lines)
+
+    monkeypatch.setattr(api, 'run_gcode', run_and_note)
+    engine.execute_program(engine.prepare_program(['G1 X.01 F60', 'G1 X.02', 'G0 X0']))
+    assert seen == [(1, 3), (3, 3)]

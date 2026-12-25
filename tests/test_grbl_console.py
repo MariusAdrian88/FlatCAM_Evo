@@ -649,6 +649,43 @@ class TestGrblConsole(unittest.TestCase):
         self.assertIn('G1 X2', sent)
         self.assertNotIn('G1 X5', sent)
 
+        # an edit that is not applied refuses the Start and stays in the view, also after an option change
+        console.edit_button.click()
+        console.program_view.setPlainText('G21\nG1 X7 F100\n')
+        tool._job_preview_options_changed()
+        tool.app.inform.emit.reset_mock()
+        self.assertEqual(streamed(), '')
+        self.assertIn('not applied', str(tool.app.inform.emit.call_args_list))
+        self.assertIn('G1 X7', console.program_view.toPlainText())
+        with patch('appPlugins.ToolGcodeSender.Sender.FCFileSaveDialog.get_saved_filename') as ask_file:
+            tool._write_levelled_gcode()
+        ask_file.assert_not_called()                                # no file of the text that is not shown
+        console.edit_button.click()
+
+        # the same for the G-code editor of the object
+        editor = MagicMock(gcode_obj=target)
+        editor.ui.gcode_editor_tab.code_editor.toPlainText.return_value = 'G21\nG1 X9 F100\n'
+        tool.app.call_source, tool.app.gcode_editor = 'gcode_editor', editor
+        tool.app.inform.emit.reset_mock()
+        self.assertEqual(streamed(), '')
+        self.assertIn('G-code editor', str(tool.app.inform.emit.call_args_list))
+        tool.app.call_source = 'app'
+
+        # an edit does not stay over a new G-code of the object: the view shows the new text
+        console.edit_button.click()
+        console.program_view.setPlainText('G21\nG1 X7 F100\n')
+        target.source_file = 'G21\nG1 X3 F100\n'
+        tool._on_object_source_changed(target)
+        self.assertFalse(console.edit_button.isChecked())
+        self.assertEqual(console.program_view.toPlainText().splitlines(), ['G21', 'G1 X3 F100'])
+
+        # during an operation a refused object change keeps the object of the program view
+        tool.job_target_name = 'stale'
+        op = tool._grbl_reserve('home', motion=True)
+        self.addCleanup(tool._grbl_release, op)
+        tool.on_object_changed()
+        tool.ui.object_combo.set_value.assert_called_with(target.obj_options['name'])
+
     def test_apply_without_edits_keeps_raw_source_not_the_preview(self):
         source = '(header)\nG21\n\n/ G1 X2 F100\n(MP:FIXED BEGIN toolchange)\nG0 X4 Y4\n(MP:FIXED END)\nM1\n'
         tool = make_stream_tool(CheckFake(), source=source)
@@ -864,7 +901,8 @@ class NativeJogFake:
             self.overlap |= time.monotonic() < self.busy_until
             self.busy_until = time.monotonic() + 0.2
             if not self.silent:
-                self.replies.put(b'ALARM:1\n' if self.alarm else b'ok\n')
+                reply = b'error:15\n' if getattr(self, 'refuse', False) else b'ok\n'
+                self.replies.put(b'ALARM:1\n' if self.alarm else reply)
         elif data == b'?':
             if not self.silent:
                 state = 'Jog' if time.monotonic() < self.busy_until else 'Idle'
@@ -951,10 +989,10 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(self.console().jog_block_visible())
         self.dock.hide()
         self.assertFalse(cb.isChecked())
-        self.assertFalse(self.app.options['tools_grbl_console_visible'])
+        self.assertFalse(self.tool.session_option('tools_grbl_console_visible'))
         self.dock.show()
         self.assertTrue(cb.isChecked())
-        self.assertTrue(self.app.options['tools_grbl_console_visible'])
+        self.assertTrue(self.tool.session_option('tools_grbl_console_visible'))
 
     def test_a_normal_build_offers_only_virtual_controllers_and_keeps_a_saved_physical_one(self):
         self.app.options['tools_grbl_controller'] = 'grblhal'
@@ -978,9 +1016,9 @@ class TestDockedJogPage(unittest.TestCase):
             self.assertFalse(ui.camera_widget.preview_controls.isEnabled())
             self.assertIn('FLATCAM_SENDER_DEV', ui.camera_widget.preview_controls.toolTip())
             self.tool._save_connection_settings()
-            self.assertEqual(self.app.options['tools_grbl_controller'], 'grblhal')     # a developer's choice stays
             combo.setCurrentIndex(combo.findData('virtual_ecut'))
-            self.assertEqual(self.app.options['tools_grbl_controller'], 'virtual_ecut')
+            self.assertEqual(self.tool.session_option('tools_grbl_controller'), 'virtual_ecut')
+            self.assertEqual(self.app.options['tools_grbl_controller'], 'grblhal')     # a developer's choice stays
         with patch('appPlugins.Common.levelling_core.ShapeCollection'):
             self.tool.set_tool_ui()
         self.assertTrue(self.tool.ui.virtual_only_label.isHidden())
@@ -1007,6 +1045,19 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertIs(self.tool.ui, ui)
         self.assertEqual(self.tool.job_lines, ['G1 X1 F100'])
         self.assertTrue(self.dock.isVisible())
+        # another panel took the tab: the job keeps its height map and pendant, and reopening keeps the UI
+        self.tool.al_heights_valid = True
+        pendant = self.tool._pendant = MagicMock()
+        self.app.ui.plugin_scroll_area.takeWidget()
+        self.tool.on_plugin_cleanup()
+        self.assertTrue(self.tool.al_heights_valid)
+        pendant.stop.assert_not_called()
+        self.tool._pendant = None
+        with patch('appPlugins.Common.levelling_core.ShapeCollection'):
+            self.tool.run(toggle=False)
+        self.assertIs(self.tool.ui, ui)
+        self.assertEqual(self.tool.job_lines, ['G1 X1 F100'])
+        self.assertIs(self.app.ui.plugin_scroll_area.widget(), self.tool)
         # no units conversion under a running job
         app.call_source = 'app'
         app.projects.is_busy.return_value = False
@@ -1085,6 +1136,28 @@ class TestDockedJogPage(unittest.TestCase):
             HistoryManager.rename(SimpleNamespace(app=SimpleNamespace(object_ops=ops), collection=collection),
                                   SimpleNamespace(kind='cncjob', obj_options={'name': 'job1'}), 'other')
 
+    def test_an_uploaded_ecut_program_shows_the_line_that_runs_and_plot_3d_stays_open(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        fake = FakeGrbl()
+        # all 4 lines get 'ok' at the upload; the controller still runs the 2nd one
+        fake.prepare_program = lambda lines: None
+        fake.get_queue_state = lambda: {
+            'idle': False, 'program': True, 'program_line': 2, 'program_lines': 4, 'lines_waiting': 0,
+            'blocks_waiting': 0, 'blocks_active': 1, 'records_unsent': 0, 'board_queued': True}
+        self.connect(fake)
+        self.app.area_3d_tab = QtWidgets.QWidget(self.window)
+        self.show_plot()
+        op = self.tool._grbl_reserve('stream', motion=True)
+        # the tab with Stop and E-Stop does not close during a job, also outside of the stream lock
+        self.assertFalse(self.app.area_3d_tab.confirm_close())
+        lines = ['G1 X1 F100', 'G1 X2', 'G1 X3', 'G1 X4']
+        self.tool._grbl_stream_run(op, lines, [1, 2, 3, 4], False, .01)
+        self.tool._flush_stream_ui(drain=True)
+        self.assertEqual(self.tool.ui.progress_bar.value(), 25)
+        self.tool._grbl_release(op)
+        self.assertTrue(self.app.area_3d_tab.confirm_close())
+
     def test_tab_shortcut_toggles_the_panel_without_changing_the_jog_section(self):
         from appPlugins.ToolGcodeSender import SenderKeys
 
@@ -1102,14 +1175,15 @@ class TestDockedJogPage(unittest.TestCase):
         options = self.app.options
         self.tool.hide_console()
         _qapp.processEvents()
-        self.assertTrue(options['tools_grbl_console_visible'])
+        self.assertTrue(self.tool.session_option('tools_grbl_console_visible'))
         options.update(tools_grbl_controller='virtual_grbl', tools_grbl_network_host='192.168.7.9',
                        tools_grbl_network_port=8023, tools_grbl_connection='network')
         self.tool._restore_connection_settings()
         self.tool.ui.controller_combo.setCurrentIndex(self.tool.ui.controller_combo.findData('grblhal'))
         self.tool._save_connection_settings()
-        self.assertEqual((options['tools_grbl_network_host'], options['tools_grbl_network_port'],
-                          options['tools_grbl_connection']), ('192.168.7.9', 8023, 'network'))
+        self.assertEqual(tuple(self.tool.session_option('tools_grbl_' + key)
+                               for key in ('network_host', 'network_port', 'connection')),
+                         ('192.168.7.9', 8023, 'network'))
 
     def test_simulation_shows_the_work_position_and_the_line_that_failed(self):
         tool = self.tool
@@ -1147,7 +1221,7 @@ class TestDockedJogPage(unittest.TestCase):
         finally:
             tool._simulation = None
 
-    def test_simulation_starts_at_the_chosen_line_and_asks_about_an_open_edit(self):
+    def test_simulation_starts_at_the_chosen_line_and_refuses_an_open_edit(self):
         tool = self.tool
         source = 'G21 G90 G94 G17\nG0 X0 Y0 Z2\nM3 S1000\nG0 X1 Y1\nG1 Z-0.1 F100\nG1 X5 F100\nG1 X6\nG0 Z2\n'
         target = SimpleNamespace(kind='cncjob', units='MM', coords_decimals=4, z_move=2.0, source_file=source,
@@ -1171,9 +1245,8 @@ class TestDockedJogPage(unittest.TestCase):
                 dialog.start_line_entry.set_value(6)
                 console = self.console()
                 console.edit_button.setChecked(True)
-                no = QtWidgets.QMessageBox.StandardButton.No
-                with patch.object(QtWidgets.QMessageBox, 'question', return_value=no):
-                    tool._start_simulation()
+                console.program_view.setPlainText('G21\n')
+                tool._start_simulation()
                 self.assertEqual(sent, [])
                 console.edit_button.setChecked(False)
                 tool._start_simulation()
@@ -1616,6 +1689,14 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._grbl_connect_attempt = object()
         self.tool.on_simulation()
         self.assertIsNone(self.tool._simulation)
+        # a job that waits at a tool change
+        self.tool._grbl_connect_attempt = None
+        self.tool._tool_pause = SimpleNamespace(tool=2)
+        self.app.inform.emit.reset_mock()
+        self.tool.on_simulation()
+        self.assertIsNone(self.tool._simulation)
+        self.assertIn('tool change', self.app.inform.emit.call_args.args[0])
+        self.tool._tool_pause = None
 
     def test_offline_estop_leaves_next_connection_out_of_recovery(self):
         self.tool.on_emergency_stop()
@@ -1848,11 +1929,14 @@ class TestDockedJogPage(unittest.TestCase):
         self.addCleanup(self.tool._pendant_stop)
         self.full_mode()
         self.assertIsNotNone(self.tool._pendant)
+        self.tool.ui.level.setChecked(False)    # Beginner: a running pendant can still be seen and switched off
+        self.tool.on_level_changed(False)
+        self.assertFalse(self.tool.ui.pendant_section.isHidden())
         self.assertTrue(self.tool.ui.pendant_cb.isChecked())
         self.assertTrue(options['tools_grbl_pendant_token'])
         self.tool.ui.pendant_cb.setChecked(False)
         self.assertIsNone(self.tool._pendant)
-        self.assertFalse(options['tools_grbl_pendant_enabled'])
+        self.assertFalse(self.tool.session_option('tools_grbl_pendant_enabled'))
 
     def test_abort_banner_stays_until_recovery_ends(self):
         self.connect(DockJogFake())
@@ -2001,6 +2085,56 @@ class TestDockedJogPage(unittest.TestCase):
         jogs = [cmd for cmd in port.commands() if cmd.startswith('$J')]
         self.assertEqual(jogs, ['$J=G91 G21 X1.0000 Y-1.0000 F1500.0', '$J=G91 G21 X-1.0000 Y1.0000 F1500.0'])
 
+    def test_origin_jog_sends_xy_only_with_z_at_travel_height(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.app.options['tools_grbl_travelz'] = 15
+        self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        # 5: a hardware feed hold cancelled the Z jog, the controller reports Idle below the travel height
+        for reached, xy_jogs in ((5, 0), (15, 1)):
+            with self.subTest(reached=reached):
+                port = FakeGrbl(replies={'?': ['<Idle|MPos:0.000,0.000,%d.000|WCO:0.000,0.000,0.000>' % reached]})
+                self.connect(port)
+                self.app.inform.emit.reset_mock()
+                self.tool.on_grbl_jog('origin')
+                self.assertEqual(sum('X0.0 Y0.0' in c for c in port.commands()), xy_jogs, port.commands())
+                self.assertEqual(any('travel height' in str(c) for c in self.app.inform.emit.call_args_list),
+                                 not xy_jogs)
+        for travelz in (0, -1, float('nan'), None):
+            with self.subTest(travelz=travelz):
+                self.app.options['tools_grbl_travelz'] = travelz
+                port = FakeGrbl()
+                self.connect(port)
+                self.app.inform.emit.reset_mock()
+                self.tool.on_grbl_jog('origin')
+                self.assertEqual(port.commands(), [])
+                self.assertIn('Travel Z', self.app.inform.emit.call_args.args[0])
+
+    def test_refused_continuous_jog_shows_the_reason_once(self):
+        class RefusingEcut(NativeJogFake):
+            def start_jog(self, axis, direction, feed):
+                self.replies.put(b'error:3\n[MSG:E-Cut: soft limit]\n')
+
+            def refresh_jog(self):
+                return False
+
+            def stop_jog(self):
+                pass
+
+        for port, reason in ((NativeJogFake(), 'error:15'), (RefusingEcut(), 'soft limit')):
+            with self.subTest(reason=reason):
+                port.refuse = True
+                self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+                self.native_ready(port)
+                if reason == 'soft limit':
+                    self.tool._native_jog_port = None
+                self.app.inform.emit.reset_mock()
+                self.tool._on_jog_pressed(self.tool.ui.jog_wdg.jog_right_button, 'xplus')
+                self.wait_native(lambda: self.tool._grbl_op is None)
+                shown = [c.args[0] for c in self.app.inform.emit.call_args_list if reason in c.args[0]]
+                self.assertEqual(len(shown), 1, self.app.inform.emit.call_args_list)
+                self.tool._stop_continuous_jog()
+
     def test_jog_defaults_in_inch(self):
         from appPlugins.ToolGcodeSender.Sender import AppDefaults
         from tests.test_levelling_tool import FakeGrbl
@@ -2012,7 +2146,7 @@ class TestDockedJogPage(unittest.TestCase):
         tool.ui.jog_step_entry.slider.set_precision(4)
         tool.ui.jog_step_entry.set_range(0.0001, 20)
         tool.app.options.update({'tools_grbl_jog_step': 5, 'tools_grbl_jog_fr': 600, 'tools_grbl_travelz': 15})
-        port = FakeGrbl()
+        port = FakeGrbl(replies={'?': ['<Idle|MPos:0.000,0.000,15.000|WCO:0.000,0.000,0.000>']})
         self.connect(port)
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
         tool._jog_defaults_to_form(AppDefaults.factory_defaults)
@@ -2021,11 +2155,11 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(any('Z0.5906' in c for c in port.commands()))
         # a rebuild without an edit keeps the stored value exactly
         tool._jog_defaults_to_form(AppDefaults.factory_defaults)
-        self.assertEqual(tool.app.options['tools_grbl_jog_step'], 5)
+        self.assertEqual(tool.session_option('tools_grbl_jog_step'), 5)
         tool.ui.jog_step_entry.set_value(0.5)
         tool.ui.jog_step_entry.spinner.editingFinished.emit()
-        self.assertEqual(tool.app.options['tools_grbl_jog_step'], 12.7)
-        self.assertEqual(tool.app.options['tools_grbl_jog_fr'], 600)
+        self.assertEqual(tool.session_option('tools_grbl_jog_step'), 12.7)
+        self.assertEqual(tool.session_option('tools_grbl_jog_fr'), 600)
         # the jog word has no exponent form and a step below the resolution is refused
         tool.ui.jog_step_entry.set_value(0.0001)
         tool.on_grbl_jog('xplus')
@@ -2143,10 +2277,11 @@ class TestDockedJogPage(unittest.TestCase):
                     worker.start()
                     self.wait_native(lambda: self.tool.__dict__.get('_spindle_on') is True)
                     self.assertTrue(self.tool.ui.spindle_button.isEnabled())
-                    self.tool.ui.spindle_button.click()
-                    self.wait_native(lambda: not self.tool._spindle_on)
-                    self.tool.ui.spindle_button.click()
-                    self.wait_native(lambda: self.tool._spindle_on)
+                    if backend != 'virtual_ecut':
+                        self.tool.ui.spindle_button.click()
+                        self.wait_native(lambda: not self.tool._spindle_on)
+                        self.tool.ui.spindle_button.click()
+                        self.wait_native(lambda: self.tool._spindle_on)
                     field = self.tool.ui.spindle_rpm_entry
                     count = len(commands.call_args_list)
                     field.setFocus()
@@ -2170,6 +2305,30 @@ class TestDockedJogPage(unittest.TestCase):
                     QtTest.QTest.keyClick(field.lineEdit(), QtCore.Qt.Key.Key_Return)
                     self.assertEqual(len(commands.call_args_list), count + 1)
                     self.assertEqual(commands.call_args_list[-1].args[0], 'S9000')
+                    if backend == 'virtual_ecut':
+                        # E-Cut: a manual stop is refused while the job moves, the spindle stays on
+                        replies = self.enterContext(patch.object(port, '_emit', wraps=port._emit))
+                        self.tool.ui.spindle_button.click()
+                        self.wait_native(lambda: any('refused' in str(call.args) for call in replies.call_args_list))
+                        QtTest.QTest.qWait(200)     # status reports after the refusal
+                        self.assertTrue(self.tool._spindle_on)
+                        self.assertTrue(self.tool.ui.spindle_button.isChecked())
+                        # in hold the button stops the spindle and starts it again
+                        self.tool._on_hold_button()
+                        self.wait_native(lambda: self.tool._machine_situation() == 'stream_hold'
+                                         and not self.tool._hold_decelerating())
+                        for running in (False, True, False):
+                            def switched():
+                                if self.tool._spindle_on is running:
+                                    return True
+                                if self.tool.ui.spindle_button.isChecked() is not running:
+                                    self.assertTrue(self.tool.ui.spindle_button.isEnabled())
+                                    self.tool.ui.spindle_button.click()     # refused while it still brakes
+                                    QtTest.QTest.qWait(100)
+                                return False
+
+                            self.wait_native(switched)
+                        self.tool._on_resume_button()
                     self.wait_native(lambda: not worker.is_alive())
                     worker.join()
                     _qapp.processEvents()
@@ -2191,6 +2350,21 @@ class TestDockedJogPage(unittest.TestCase):
                         worker.join(3)
                     self.tool._grbl_op = None
                     QtTest.QTest.qWait(20)
+
+    def test_applied_planner_preferences_reach_the_idle_ecut(self):
+        from appHandlers.appLifecycle import AppLifecycle
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+
+        port = create_virtual_port('virtual_ecut')
+        self.addCleanup(port.close)
+        self.connect(port)
+        self.assertNotEqual(port.get_planner_tuning()['rapid_settle_ms'], 25)
+        self.tool.app.options.update({
+            'tools_grbl_ecut_accel_profile': 'scurve', 'tools_grbl_ecut_scurve_strength': 50,
+            'tools_grbl_ecut_rapid_accel': 80, 'tools_grbl_ecut_rapid_settle': 25})
+        self.tool.app.grbl_sender_tool = self.tool
+        AppLifecycle.on_options_value_changed(SimpleNamespace(app=self.tool.app), 'tools_grbl_ecut_rapid_settle')
+        self.assertEqual(port.get_planner_tuning()['rapid_settle_ms'], 25)
 
     def native_hold(self, port=None):
         from PyQt6 import QtTest
@@ -2269,6 +2443,15 @@ class TestDockedJogPage(unittest.TestCase):
             self.app.options['tools_grbl_keyboard_jog'] = False
             self.send_key(self.dock, Key.Key_D)
             jog.assert_not_called()
+            # Continuous jog with a hidden jog pad: the next tick would cancel it, so the key does 1 step
+            self.app.options['tools_grbl_keyboard_jog'] = True
+            self.tool.ui.continuous_jog_cb.setChecked(True)
+            with patch.object(self.tool, '_continuous_jog_capable', return_value=True), \
+                    patch.object(self.tool, '_jog_pad_visible', return_value=False), \
+                    patch.object(self.tool, '_on_jog_pressed') as continuous:
+                self.send_key(self.dock, Key.Key_D)
+            jog.assert_called_once_with('xplus')
+            continuous.assert_not_called()
 
     def test_key_release_stops_continuous_jog(self):
         Key = QtCore.Qt.Key
@@ -2938,6 +3121,14 @@ class TestActionRules(unittest.TestCase):
         self.assertEqual(ask.call_args.args[3], 0.5)
         self.assertEqual([c for c in fake.commands() if c != '?'], ['$G', 'G10 L20 P2 X12.7'])
 
+    def test_get_report_keeps_home_possible_after_a_reset(self):
+        tool, fake = self.make()
+        tool._grbl_recovery = 'needs_home'
+        fake.replies['?'] = ['<Alarm|MPos:0.000,0.000,0.000|FS:0,0>']
+        tool.on_grbl_report()
+        tool.on_grbl_homing()
+        self.assertIn('$H', fake.commands())
+
     def test_edge_result_sets_zero(self):
         frame = ('G54', (0.0, 0.0, 0.0), False)
         base = {'units': 'MM', 'safety_generation': 0, 'frame': frame}
@@ -2954,6 +3145,21 @@ class TestActionRules(unittest.TestCase):
                 tool.ui.edge_tool_dia_entry.get_value.return_value = 2.0
                 tool.on_edge_set_zero()
                 self.assertEqual(self.zero_writes(fake), [expected])
+        with self.subTest(case='wpos_reports_with_the_offset_in_some_of_them'):
+            tool, fake = self.zero_tool(cases[0][0], mpos=(8.0, 0.0, 0.0))
+            tool.ui.edge_tool_dia_entry.get_value.return_value = 2.0
+            write, asked = fake.write, []
+
+            def wpos_only(data):
+                if data == b'?':
+                    asked.append(data)
+                    wco = '|WCO:1.000,0.000,0.000' if len(asked) % 3 == 0 else ''
+                    fake.replies['?'] = ['<Idle|WPos:7.000,0.000,0.000|FS:0,0%s>' % wco]
+                return write(data)
+
+            fake.write = wpos_only
+            tool.on_edge_set_zero()
+            self.assertEqual(self.zero_writes(fake), [cases[0][1]])
         with self.subTest(case='changed_wcs_uses_machine_position'):
             # probed at machine X20 in G54 (origin X0); G55 (origin X10) selected; at machine X25 the click makes
             # the machine X25 the zero of G55's X... the edge at machine X20 is X5 away
@@ -3100,6 +3306,38 @@ class TestActionRules(unittest.TestCase):
         self.assertEqual(call()['results'][receipt['id']]['status'], 'dispatched')
         self.assertIn(b'!', fake.written)
 
+    def test_pendant_refuses_late_or_other_unit_motion(self):
+        tool, fake = self.make()
+        call, posted = self.pendant_state(tool)
+        jog = {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM'}
+        for case in ('late', 'other_units'):
+            with self.subTest(case=case):
+                receipt = call('/cmd', dict(jog, units='IN') if case == 'other_units' else jog)
+                later = time.monotonic() + (10 if case == 'late' else 0)
+                with patch.object(tool, '_pendant_now', return_value=later):
+                    tool._on_pendant_request(*posted.pop())
+                self.assertEqual(call()['results'][receipt['id']]['status'], 'refused')
+                self.assertEqual(fake.written, [])
+
+    def test_ecut_dialog_output_is_refused_while_the_controller_needs_recovery(self):
+        tool, fake = self.make()
+        dialog = MagicMock()
+        tool._ecut_motion_dialog, tool._ecut_motion_port = dialog, tool.grbl_ser_port
+        tool._grbl_recovery = 'needs_home'
+        tool._ecut_motion_action(dialog, 'output', (0, True, 'r1'))
+        dialog.show_error.assert_called_once()
+        self.assertIsNone(tool._grbl_op)
+
+    def test_a_controller_message_of_a_status_query_reaches_the_console(self):
+        tool, fake = self.make()
+        tool.console_line_sig = MagicMock()
+        op = tool._grbl_reserve('report')
+        readings = iter([b'[MSG:command refused]\n<Idle|MPos:0.000,0.000,0.000>\n'])
+        with patch.object(tool, '_grbl_readline', side_effect=lambda *_args: next(readings, b'')):
+            self.assertIsNotNone(tool._grbl_query_status(op, timeout=0.5))
+        tool._grbl_release(op)
+        tool.console_line_sig.emit.assert_any_call('[MSG:command refused]')
+
     def test_pendant_monitor_only_blocks_even_queued_commands(self):
         tool, fake = self.make()
         call, posted = self.pendant_state(tool)
@@ -3166,6 +3404,71 @@ class TestActionRules(unittest.TestCase):
         self.situation(tool, 'stream_run')
         tool.run_macro(['G0 X1'])
         self.assertEqual(fake.written, [])
+        # a real-time byte in a button line: nothing is sent
+        tool, fake = self.make()
+        for bad in ('G0 X10 !', '~', 'G0 X1\x18', 'G0 X1 \u00c5'):
+            tool.run_macro(['G0 X1', bad])
+        self.assertEqual(fake.written, [])
+        # a macro M6 on a grblHAL with a manual tool change offers Resume, as a typed one does
+        tool, fake = self.make()
+        tool._grbl_caps = {'manual_tool_change': True}
+        offered = []
+        tool._grbl_transact = lambda *a, **k: (offered.append(tool.action_allowed('resume') is None), ('', 'ok'))[1]
+        tool.run_macro(['M6 T2'])
+        self.assertEqual(offered, [True])
+        self.assertIsNone(tool._console_tool_op)
+
+    def test_a_late_reply_follows_the_controller_state(self):
+        class Slow(FakeGrbl):
+            """The `ok` of the line comes after `after` s; each read takes 1 s; '?' reports `busy`."""
+            def __init__(self, line, busy, after):
+                super().__init__()
+                self.line, self.busy, self.after, self.now = line, busy, after, 0.0
+                self.replies[line] = []
+
+            def clock(self):
+                return self.now
+
+            def write(self, data):
+                if data == b'?' and self.after is not None:
+                    self.state = self.busy
+                return super().write(data)
+
+            def readline(self):
+                self.now += 1.0
+                if self.after is not None and self.now >= self.after and self.line in self.commands():
+                    self.after, self.state = None, 'Idle'
+                    self.rx.append(b'ok\r\n')
+                return super().readline()
+
+        # line, state while it runs, time of the `ok`, the machine is stopped
+        for line, busy, after, stopped in (('G1 X200 F100', 'Run', 100, False), ('M0', 'Hold:0', 2000, False),
+                                           ('G4 P45', 'Idle', 60, False), ('M5', 'Run', 5000, True)):
+            with self.subTest(line=line):
+                fake = Slow(line, busy, after)
+                tool = make_stream_tool(fake)
+                tool.reply_overdue_sig = MagicMock()
+                tool.io_result_sig = MagicMock()
+                clock = SimpleNamespace(monotonic=fake.clock, sleep=lambda _s: None)
+                seen = []
+                tool.app.proc_container.new.side_effect = None
+                publish = tool._grbl_publish_status
+
+                def watch(report, op):
+                    result = publish(report, op)
+                    tool._controller_state = result['state'].split(':')[0]     # the GUI slot
+                    seen.append(tool.action_allowed('resume') is None)
+                    return result
+
+                tool._grbl_publish_status = watch
+                fake.written.clear()
+                with patch('appPlugins.Common.grbl.grbl_client.time', clock):
+                    tool.run_macro([line])
+                self.assertEqual(tool.reply_overdue_sig.emit.called, stopped)
+                self.assertEqual(b'!' in fake.written, stopped)
+                self.assertEqual(tool._grbl_recovery, 'needs_reset' if stopped else None)
+                if line == 'M0':
+                    self.assertIn(True, seen)       # Resume is offered during the program pause
 
     def test_status_poll_does_not_block_actions(self):
         tool, fake = self.make()
@@ -3496,7 +3799,8 @@ class TestIOStatusMonitor(unittest.TestCase):
     def test_transact_without_monitor_sends_no_status_request(self):
         tool, fake = self.make(home_delay=0.3)
         tool._io_monitor_active = False
-        op = tool._grbl_reserve('home', motion=True, allow_in_recovery=True)
+        # an operation with no motion: a motion operation follows the machine state with its own requests
+        op = tool._grbl_reserve('home', allow_in_recovery=True)
         with patch.object(grbl_client_module, 'IO_STATUS_PERIOD', 0.05):
             self.assertEqual(tool._grbl_transact(op, '$H', timeout=5.0)[1], 'ok')
         self.assertEqual(fake.written, [b'$H\n'])
@@ -3992,6 +4296,33 @@ class TestIOTab(unittest.TestCase):
                 io.on_output_requested('Flood', False)
                 self.assertEqual(fake.written, [])
 
+    def test_spindle_click_is_refused_in_hold_and_as_a_reversal(self):
+        for state, click, wanted, sent in (('Hold:0', 'Spindle CW', True, []),
+                                           ('Idle', 'Spindle CCW', True, []),   # CW is on: no direct reversal
+                                           ('Idle', 'Spindle CW', False, ['M5'])):
+            with self.subTest(state=state, click=click, wanted=wanted):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100%s>' % ('|A:S' if state == 'Idle' else ''))
+                tool._controller_state = state
+                io.on_output_requested(click, wanted)
+                self.assertEqual(fake.commands(), sent)
+                self.assertEqual(bool(self.page.message.text()), not sent)
+
+    def test_ecut_spindle_relay_is_not_energized_while_the_other_direction_is_on(self):
+        tool, _fake, io = self.make()
+        io.kind, io.revision = 'ecut', 1
+        io.ecut_state = {'fresh': True, 'configured': True, 'inputs': 0, 'outputs': 1}      # CW is on
+        io.ecut_outputs = [{'names': ['SPINDLE_CW'], 'pin': 0, 'inverted': False},
+                           {'names': ['SPINDLE_CCW'], 'pin': 1, 'inverted': False}]
+        io.inputs_spec, io.outputs_spec = [], [('SPINDLE_CCW', 'O1', 'SPINDLE_CCW')]
+        io._build_page()
+        tasks = []
+        tool.app.worker_task.emit.side_effect = tasks.append
+        io.on_output_requested('SPINDLE_CCW', True)
+        self.assertEqual(tasks, [])
+        self.assertTrue(self.page.message.text())
+
 
 def test_pendant_rules():
     import json
@@ -4031,11 +4362,24 @@ def test_pendant_rules():
         assert call('/cmd', {'action': 'jog', 'direction': 'up', 'step': 1})[0] == 400
         assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 10 ** 400})[0] == 400
         assert call('/state')[0] == 200         # the server still answers
+        assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1})[0] == 400     # no units
         assert posted == []
-        assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1})[0] == 200
+        assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM'})[0] == 200
         assert call('/cmd', {'action': 'stop'})[0] == 200
         assert call('/cmd', {'action': 'feed_ov', 'value': '+50'})[0] == 400
-        assert posted == [('jog', {'direction': 'xplus', 'step': 1.0}), ('stop', {})]
+        assert posted == [('jog', {'direction': 'xplus', 'step': 1.0, 'units': 'MM'}), ('stop', {})]
+        assert call('/', token='')[0] == 200        # a reload has no token in the URL
+
+        # the port in use is refused, and a restart serves the same port again
+        second = PendantServer(lambda: {}, lambda action, args: None, 'tok', lambda: False, lambda: 10.0,
+                               port=server.port)
+        with unittest.TestCase().assertRaises(OSError):
+            second.start()
+        second.stop()
+        port = server.port
+        server.stop()
+        server.start()
+        assert server.port == port and call('/state')[0] == 200
     finally:
         server.stop()
 
@@ -4373,6 +4717,86 @@ class TestJogAndZeroInput(unittest.TestCase):
         tool._active_wcs = 'G54'
         tool.set_work_position({'A': 25.4, 'X': 0.0})
         self.assertIn('G10 L20 P1 A1 X0', fake.commands())
+
+
+# Only as much of a browser as the pendant page script touches while it shows a status.
+_PENDANT_BROWSER = """
+var elements = {}, buttons = BUTTONS.map(function (a) {
+  return { dataset: { a: a['data-a'], j: a['data-j'], z: a['data-z'] }, inside: a.inside,
+           id: a.id, disabled: false, style: {} };
+});
+var document = {
+  getElementById: function (id) {
+    var own = buttons.filter(function (b) { return b.id === id; })[0];
+    return own || (elements[id] = elements[id] || { style: {}, dataset: {} });
+  },
+  querySelectorAll: function (selector) {
+    if (selector === 'button') { return buttons; }
+    if (selector === '#controls button') { return buttons.filter(function (b) { return b.inside; }); }
+    return [];
+  },
+  addEventListener: function () {}
+};
+function URLSearchParams() { this.get = function () { return 'tok'; }; }
+var location = { search: '', pathname: '/' };
+var sessionStorage = { setItem: function () {}, getItem: function () { return 'tok'; } };
+var performance = { now: function () { return 0; } };
+function setInterval() {}
+function setTimeout() {}
+function clearTimeout() {}
+function AbortController() { this.abort = function () {}; }
+var never = {};      // a request that is never answered
+never.then = never['catch'] = never['finally'] = function () { return never; };
+function fetch() { return never; }
+var Promise = function () { return never; };
+Promise.race = fetch;
+function usable(a) {
+  var b = buttons.filter(function (x) { return x.dataset.a === a; })[0];
+  return !b.disabled && !(b.inside && elements.controls.disabled);
+}
+"""
+
+
+class TestPendantPage(unittest.TestCase):
+
+    def test_stop_and_estop_stay_usable_without_live_status(self):
+        import json
+        from html.parser import HTMLParser
+        from PyQt6.QtQml import QJSEngine
+        from appPlugins.ToolGcodeSender.SenderPendantPage import PAGE_HTML
+
+        class Buttons(HTMLParser):
+            """The buttons of the page and whether each one is inside a fieldset."""
+            fieldsets = 0
+
+            def __init__(self):
+                super().__init__()
+                self.buttons = []
+
+            def handle_starttag(self, tag, attrs):
+                self.fieldsets += tag == 'fieldset'
+                if tag == 'button':
+                    self.buttons.append(dict(attrs, inside=self.fieldsets > 0))
+
+            def handle_endtag(self, tag):
+                self.fieldsets -= tag == 'fieldset'
+
+        page = PAGE_HTML.decode('utf-8')
+        parser = Buttons()
+        parser.feed(page.split('<script>')[0])
+        script = page.split('<script>')[1].split('</script>')[0]
+        for after in ("show({connected: true, fresh: false, available: []})",
+                      "show({connected: true, fresh: true, available: ['hold']})",
+                      "markStatusUnavailable()"):
+            with self.subTest(after=after):
+                engine = QJSEngine()
+                for source in (_PENDANT_BROWSER.replace('BUTTONS', json.dumps(parser.buttons)), script, after):
+                    result = engine.evaluate(source)
+                    self.assertFalse(result.isError(), result.toString())
+                self.assertTrue(engine.evaluate("usable('stop') && usable('estop')").toBool())
+                # monitor only: no commands at all, also while the status is lost
+                engine.evaluate("show({connected: true, fresh: true, monitor_only: true}); markStatusUnavailable()")
+                self.assertFalse(engine.evaluate("usable('stop') || usable('estop')").toBool())
 
 
 if __name__ == '__main__':

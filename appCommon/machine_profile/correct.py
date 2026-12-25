@@ -25,7 +25,8 @@ from appCommon.machine_profile.records import Setup
 
 TWO_PI = 2.0 * math.pi
 ALLOWED_LETTERS = 'GMXYZIJFSTP'
-ALLOWED_G = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 17.0, 20.0, 21.0, 90.0, 91.1, 94.0))
+# G40 (cutter compensation off), G64 (path blending) and G80 (canned cycle off) move nothing
+ALLOWED_G = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 17.0, 20.0, 21.0, 40.0, 64.0, 80.0, 90.0, 91.1, 94.0))
 ALLOWED_M = frozenset((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30))
 UNITS_FACTOR = {'mm': 1.0, 'inch': 25.4}
 MARKER_RE = re.compile(r'^\s*\(\s*MP:FIXED\s+(?:BEGIN\s+([A-Za-z_]+)|(END))\s*\)\s*$', re.IGNORECASE)
@@ -127,7 +128,7 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         gs: List[Tuple[float, 're.Match']] = []
         for m in words:
             letter, value = m.group(1), float(m.group(2))
-            if letter not in ALLOWED_LETTERS:
+            if letter not in ALLOWED_LETTERS and letter != 'Q':
                 raise CorrectionRefused(number, _word_text(m), 'word outside the supported set')
             if letter == 'G':
                 value = round(value, 2)
@@ -146,6 +147,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 raise CorrectionRefused(number, _word_text(m), 'word repeated in one block')
             block.values[letter] = value
             block.words[letter] = m
+        if 'Q' in block.values and not any(value == 64.0 for value, _m in gs):
+            raise CorrectionRefused(number, _word_text(block.words['Q']), 'word outside the supported set')
         dwell = False
         for value, m in gs:
             if value in (20.0, 21.0):
@@ -161,6 +164,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 arc_mode = 'G91.1'
             elif value == 4.0:
                 dwell = True
+            elif value == 80.0:
+                mode = None
             elif value in (0.0, 1.0, 2.0, 3.0):
                 mode = 'G%d' % value
                 block.gword = m
@@ -168,7 +173,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         block.mode = mode
         axes = [a for a in 'XYIJ' if a in block.values]
         if dwell:
-            if any(a in block.values for a in 'XYZ'):
+            # G4 X is a time (FANUC), not a position
+            if any(a in block.values for a in 'YZ'):
                 raise CorrectionRefused(number, 'G4', 'dwell with axis words')
             continue
         arc = mode in ('G2', 'G3')

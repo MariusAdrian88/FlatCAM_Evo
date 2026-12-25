@@ -7395,3 +7395,6 @@ tests/test_tcl_commands.py::test_inform_routes_to_messages_not_tcl_shell  # move
 tests/test_tcl_commands.py::test_inform_no_echo_routes_to_messages_without_display  # moved to tests/test_system_terminal.py
 tests/test_tcl_commands.py::test_info_shell_and_app_logs_route_to_messages_not_tcl_shell  # moved to tests/test_system_terminal.py
 tests/test_automation.py::test_automation_copy_setup_text  # replaced by test_automation_connect_dialog
+
+# Sender audit: dead code removed.
+tests/test_camera_calibration.py::TestCameraSenderBehaviour::test_a_measurement_without_a_fresh_z_is_refused_by_the_sender  # camera_observe was dead code and is removed

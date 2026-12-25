@@ -146,7 +146,11 @@ class GcodeSenderUI:
     def _hardware_allowed(self):
         from .Sender import sender_enabled
         combo = getattr(self, 'controller_combo', None)
-        controller = combo.currentData() if combo is not None else self.app.options.get('tools_grbl_controller')
+        if combo is not None:
+            controller = combo.currentData()
+        else:   # the value of the session, as ToolGCodeSender.session_option()
+            controller = self.app.__dict__.get('sender_session', {}).get(
+                'tools_grbl_controller', self.app.options.get('tools_grbl_controller'))
         return sender_enabled() and controller in ('grbl', 'grblhal', 'ecut')
 
     def __init__(self, layout, app):
@@ -197,8 +201,7 @@ class GcodeSenderUI:
         self.console_cb.setIcon(QtGui.QIcon(self.app.resource_location + '/panel16.png'))
         self.console_cb.setAccessibleName(_("Machine panel"))
         self.console_cb.setToolTip(
-            _("Machine panel: show the panel of the machine at the right: state, job buttons, jog, program and "
-              "console."))
+            _("Machine panel: show the panel of the machine at the right: state, jog, program and console."))
         self.title_box.addWidget(self.console_cb)
 
         self.fit_view_cb = FCCheckBox(_("Fit View"))

@@ -17,8 +17,8 @@ import time
 
 import serial
 
-from .ecut_config import SpindleControl
-from .ecut_controller import EcutAPI, State
+from .ecut_config import PLANNER_TUNING_FIELDS, SpindleControl, check_planner_tuning
+from .ecut_controller import EcutAPI, EcutInterlocked, State
 from .ecut_protocol import Cmd, EcutError, EcutUsbError
 
 
@@ -74,7 +74,17 @@ class EcutSenderPort:
     REALTIME = frozenset((ord('?'), ord('!'), ord('~'), 0x18, 0x84, 0x85,
                           *range(0x90, 0x9f), 0xa0, 0xa1))
 
-    def __init__(self, api=None, settings_path=None, timeout=0.1, write_timeout=1.0, *, engine=None):
+    def __init__(self, api=None, settings_path=None, timeout=0.1, write_timeout=1.0, *, engine=None,
+                 planner_tuning=None, machine_values=None, on_machine_values=None):
+        """``planner_tuning``: the 4 values of set_planner_tuning() as a dict; they act also on the startup blocks.
+        ``machine_values``: see EcutGcodeEngine; the host stores these parts, not the settings file.
+        ``on_machine_values``: called on the worker thread with the new machine values after a change of them."""
+        if planner_tuning is not None:
+            check_planner_tuning(**planner_tuning)
+            planner_tuning = dict(planner_tuning)
+        self._planner_tuning = planner_tuning
+        self._machine_values = machine_values
+        self._on_machine_values = on_machine_values
         self.timeout = timeout
         self.write_timeout = write_timeout
         self.dtr = True
@@ -172,7 +182,7 @@ class EcutSenderPort:
                     or self._controls or self._pending_tool_change is not None or self._program_failed
                     or self._prepare_request is not None or self._prepared_job is not None
                     or self._jog_request is not None or self._motion_request is not None or self._engine.check_mode
-                    or self._api.state != State.IDLE):
+                    or self._api.hold_requested or self._api.state != State.IDLE):
                 raise serial.SerialException('E-Cut is busy or in check mode; cannot jog')
             self._jog_request = _JogRequest(self._epoch, axis, direction, feed_mm_min,
                                             time.monotonic() + self.JOG_LEASE_SECONDS)
@@ -192,10 +202,37 @@ class EcutSenderPort:
         if getter is not None:
             snapshot = getter()
             with self._condition:
-                self._motion_settings_snapshot = snapshot
+                previous, self._motion_settings_snapshot = self._motion_settings_snapshot, snapshot
+            # a refused request leaves the values as they were, so only a real change is reported
+            if self._on_machine_values is not None and previous is not None:
+                values = self._machine_parts(snapshot)
+                if values != self._machine_parts(previous):
+                    self._on_machine_values(copy.deepcopy(values))
+
+    @staticmethod
+    def _machine_parts(snapshot):
+        """The machine values of a motion settings snapshot, in the form of ``machine_values``."""
+        return {'machine': {key: value for key, value in snapshot['hardware'].items()
+                            if key not in PLANNER_TUNING_FIELDS},
+                'motor_setup': snapshot['motors']}
 
     def save_motion_settings(self, payload):
         return self._request_motion('save_motion_settings', copy.deepcopy(payload))
+
+    def set_planner_tuning(self, profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms):
+        """The planner settings of the application, for the next planned path. Not stored by the driver.
+
+        Raises ValueError for a value out of range and serial.SerialException while the E-Cut is not idle;
+        nothing changes then.
+        """
+        values = (profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms)
+        check_planner_tuning(*values)
+        self._request_motion('set_planner_tuning', *values)
+
+    def get_planner_tuning(self):
+        """The present values, with the keys of EcutBoardConfig (no USB; safe from the GUI thread)."""
+        hardware = self.get_motion_settings()['hardware']
+        return {name: hardware[name] for name in PLANNER_TUNING_FIELDS}
 
     def calibration_move(self, axis, distance, feed, revision):
         """XYZ: mm and mm/min; A: degrees and degrees/min."""
@@ -277,6 +314,7 @@ class EcutSenderPort:
                         or self._jog_request is not None or self._motion_request is not None
                         or self._api.state in (State.RUNNING, State.PAUSED))
             program = self._prepared_job is not None
+            line, total = (self._engine.program_line, self._engine.program_lines) if program else (0, 0)
             frame = self._status_frame
             fresh = (self._open and not self._closing and frame is not None and frame.configured
                      and time.monotonic() - self._status_frame_at <= self.HOLD_STATUS_MAX_AGE)
@@ -284,6 +322,7 @@ class EcutSenderPort:
             motion = self._api.queue_state()
         # an unknown board is not idle
         return {'idle': not busy and board is False, 'lines_waiting': lines, 'program': program,
+                'program_line': line, 'program_lines': total,
                 'blocks_waiting': motion['blocks_waiting'], 'blocks_active': motion['blocks_active'],
                 'records_unsent': motion['records_unsent'], 'board_queued': board}
 
@@ -296,7 +335,7 @@ class EcutSenderPort:
                     or self._controls or self._pending_tool_change is not None or self._program_failed
                     or self._prepare_request is not None or self._prepared_job is not None
                     or self._jog_request is not None or self._motion_request is not None
-                    or self._engine.check_mode or self._api.state != State.IDLE):
+                    or self._engine.check_mode or self._api.hold_requested or self._api.state != State.IDLE):
                 raise serial.SerialException('E-Cut is busy or in check mode; cannot tune motion or outputs')
             request = _MotionRequest(self._epoch, operation, arguments,
                                       time.monotonic() + self.MOTION_REQUEST_TIMEOUT)
@@ -319,7 +358,12 @@ class EcutSenderPort:
             raise ValueError('Fresh configured idle board status required for manual output')
         if not self._api._initialized or self._api.config.to_dict() != self._api._initialized_config:
             raise ValueError('Manual output requires initialization with the current configuration')
-        if active:
+        # The interlock is about what the output does: an inverted output starts its load at the low level.
+        energize = any(sig.enabled and sig.pin == pin and bool(active) != bool(sig.inverted)
+                       for sig in self._api.config.outputs.values())
+        if not any(sig.enabled and sig.pin == pin for sig in self._api.config.outputs.values()):
+            energize = bool(active)
+        if energize:
             self._api._check_resume_inputs()
         mask = frame.outputs | (1 << pin) if active else frame.outputs & ~(1 << pin)
         self._api._usb.cmd(Cmd.SET_OUTPUTS, struct.pack('>III', 0, 0xffff, mask & 0xffff))
@@ -330,15 +374,17 @@ class EcutSenderPort:
         # Keep a nonzero DAC speed guarded until an explicit M5 clears it.
         if any(sig.enabled and sig.pin == pin for name, sig in self._api.config.outputs.items()
                if name in ('SPINDLE_CW', 'SPINDLE_CCW', 'SPINDLE_PWM')):
-            self._api._spindle_direction = None
-            self._engine._parser.spindle = 5
+            direction = next((name for name in ('SPINDLE_CW', 'SPINDLE_CCW')
+                              if self._api._logical_outputs.get(name)), None)
+            self._api._spindle_direction = direction
+            self._engine._parser.spindle = {'SPINDLE_CW': 3, 'SPINDLE_CCW': 4}.get(direction, 5)
         self._engine._parser.coolant = {code for name, code in (('MIST', 7), ('FLOOD', 8))
                                        if self._api._logical_outputs.get(name, False)}
         self._api._drain_rx()
         end = time.monotonic() + 1.0
         while time.monotonic() < end:
             frame = self._api.poll()
-            if active and self._api.state in (State.ESTOP, State.ERROR, State.PAUSED):
+            if energize and self._api.state in (State.ESTOP, State.ERROR, State.PAUSED):
                 raise serial.SerialException('Manual output activation interrupted by interlock')
             if frame is not None and frame.outputs == mask & 0xffff:
                 return self.get_io_state()
@@ -413,9 +459,11 @@ class EcutSenderPort:
             self._emit(['error:3', '[MSG:%s]' % error])
         except EcutError as error:
             # refused before any motion (for example a disabled axis): the connection stays
-            if isinstance(error, EcutUsbError) or self._api.state != State.IDLE:
+            # ESTOP: a limit or E-stop input stopped the jog; the run loop reports the alarm
+            if isinstance(error, EcutUsbError) or self._api.state not in (State.IDLE, State.ESTOP):
                 raise
-            self._emit(['error:3', '[MSG:E-Cut: %s]' % error])
+            if self._api.state == State.IDLE:
+                self._emit(['error:3', '[MSG:E-Cut: %s]' % error])
         finally:
             with self._condition:
                 if self._jog_request is request:
@@ -512,6 +560,7 @@ class EcutSenderPort:
                     self._prepared_lines = request.lines
                     self._prepared_index = 0
                     self._prepared_ready = False
+                    self._engine.program_line = self._engine.program_lines = 0  # not the job before
         except _Interrupted:
             if request.error is None:
                 request.error = serial.SerialException('E-Cut program preparation interrupted')
@@ -754,7 +803,7 @@ class EcutSenderPort:
             pass  # a fault comes before a hold or a jog: the engine reports Alarm
         elif self.jogging:
             state = 'Jog'
-        elif self._held or self._api.state == State.PAUSED:
+        elif self._held or self._api.hold_requested or self._api.state == State.PAUSED:
             stationary = age <= self.HOLD_STATUS_MAX_AGE and self._api.is_stationary(frame)
             state = 'Hold:0' if stationary else 'Hold:1'
         elif busy or self._api.state == State.RUNNING:
@@ -810,7 +859,7 @@ class EcutSenderPort:
                         epoch, command = value
                         if epoch != self._epoch:
                             continue
-                        if (getattr(self._api, '_spindle_action_active', False) or
+                        if (self._api._spindle_action_active or
                                 ((self._prepare_request is not None or self._prepared_job is not None)
                                  and not self._engine._program_running)):
                             # Do not change the prepared start snapshot before execute_program validates it.
@@ -841,7 +890,10 @@ class EcutSenderPort:
                     elif self.jogging and (0x90 <= value <= 0x9e or value in (0xa0, 0xa1)):
                         self._emit(['[MSG:E-Cut real-time command refused (error 20)]'])
                     elif value == 0x18:
-                        self._engine.reset()
+                        try:
+                            self._engine.reset()
+                        except EcutInterlocked:
+                            self._alarm_announced = False   # the input is still active: report it again
                         self._held = False
                         self._stop_wait = False
                         # Stop/reset must not replay persisted motion or output commands.
@@ -871,9 +923,18 @@ class EcutSenderPort:
                             raise _Interrupted()
                 except Exception as error:
                     # Rejected controls are visible but must not discard a pending M6.
-                    if not hasattr(error, 'code'):
+                    if hasattr(error, 'code'):
+                        code = error.code
+                    elif (isinstance(error, EcutError) and not isinstance(error, EcutUsbError)
+                            and (kind, value) != ('realtime', 0x18)
+                            and self._api.state not in (State.ERROR, State.DISCONNECTED)):
+                        # refused, nothing changed; in ESTOP an input stopped the machine and the alarm stays
+                        code = 9 if self._api.state == State.ESTOP else 20
+                    else:
                         raise
-                    self._emit(['[MSG:E-Cut real-time command refused (error %d): %s]' % (error.code, error)])
+                    self._emit(['[MSG:E-Cut real-time command refused (error %d): %s]' % (code, error)])
+                    if kind == 'tool':
+                        self._announced_tool = None     # the tool change is still pending: ask again
                 self._snapshot()
         finally:
             with self._condition:
@@ -881,6 +942,29 @@ class EcutSenderPort:
                     if value[0] == self._epoch and not self._closing:
                         self._controls.appendleft((kind, value))
             self._servicing = False
+
+    def _service_urgent(self):
+        """A spindle dwell that a control started: the control loop is inside it and cannot serve its queue.
+
+        Hold and status act here. True: a reset, stop or close is queued; the dwell ends and the loop serves it.
+        """
+        if not self._servicing:
+            return False    # `_on_rx` serves the queue
+        with self._condition:
+            controls = list(self._controls)
+            holds = [i for i, item in enumerate(controls) if item in (('realtime', ord('!')), ('realtime', 0x84))]
+            keep = [item for i, item in enumerate(controls)
+                    if item != ('realtime', ord('?')) and i not in holds
+                    and not (holds and i < holds[-1] and item == ('realtime', ord('~')))]
+            self._controls.clear()
+            self._controls.extend(keep)
+            stop = self._closing or ('realtime', 0x18) in keep or ('realtime', 0x85) in keep
+        if holds:
+            self._api.pause()
+            self._held = True
+        if ('realtime', ord('?')) in controls:
+            self._status()
+        return stop
 
     def _initialize(self):
         if self._api is None:
@@ -894,12 +978,20 @@ class EcutSenderPort:
             self._api.configure_output('SPINDLE_CCW', enabled=False)
         if self._engine is None:
             from .ecut_gcode_engine import EcutGcodeEngine
-            self._engine = EcutGcodeEngine(self._api, settings_path=self._settings_path)
+            self._engine = EcutGcodeEngine(self._api, settings_path=self._settings_path,
+                                           machine_values=self._machine_values)
+        if self._planner_tuning is not None:
+            # after the engine loaded its file, before the board is initialized
+            self._api.set_planner_tuning(**self._planner_tuning)
         self._api.on_rx_frame(self._on_rx)
         self._api._planning_checkpoint = self._service_controls
+        self._api._dwell_service = self._service_urgent
         if not self._api.connect():
             raise serial.SerialException('Could not connect to E-Cut USB board')
-        self._api.push_config()
+        try:
+            self._api.push_config()
+        except EcutInterlocked:
+            pass  # connected in alarm: the run loop reports the input; reset after its release
         self._api.poll()
         self._cache_motion_settings()
         self._emit([self.BANNER])
@@ -985,7 +1077,9 @@ class EcutSenderPort:
                             self._engine.execute_program(job)
                         except Exception as error:
                             self._error_replies(error)  # raises for a USB failure or a program defect
-                            failure = ['[MSG:E-Cut program stopped: %s]' % error]
+                            failure = ['[MSG:E-Cut program stopped: %s]' % error,
+                                       '[MSG:E-Cut stopped in the block from sent line %d]'
+                                       % self._engine.program_line]
                         with self._condition:
                             if epoch == self._epoch:
                                 self._prepared_job = None

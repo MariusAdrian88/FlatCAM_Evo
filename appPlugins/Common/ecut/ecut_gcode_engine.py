@@ -19,8 +19,8 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .ecut_controller import EcutError, MotionLine, State, _strip_comments, compile_program, encode_config
-from .ecut_config import EcutBoardConfig, OutputSignal
+from .ecut_controller import EcutError, EcutInterlocked, EcutRefused, MotionLine,State, _strip_comments, compile_program, encode_config
+from .ecut_config import PLANNER_TUNING_FIELDS, EcutBoardConfig, OutputSignal
 from .ecut_planner import LinearMove, backlash_active, check_soft_limit_move, feed_path_length, plan_linear_path
 from .ecut_protocol import EcutUsbError
 
@@ -51,6 +51,8 @@ class _Parser:
     path_tolerance: float | None = None  # G64 P in mm; None = blend at the junction deviation setting
     g92: list = field(default_factory=lambda: [0.0] * 4)
     position: list = field(default_factory=lambda: [0.0] * 4)
+    # the last programmed target of each axis; an axis whose position differs from it was measured
+    programmed: list = field(default_factory=lambda: [None] * 4)
 
 
 _GROUPS = {
@@ -66,9 +68,17 @@ _GROUPS = {
     92: 'nonmodal', 92.1: 'nonmodal',
 }
 # Machine profile fields added after the first release; older PC profiles lack them.
-_ADDED_HARDWARE_FIELDS = ('soft_limit_tolerance_mm', 'input_labels', 'output_labels', 'unverified')
+_ADDED_HARDWARE_FIELDS = ('soft_limit_tolerance_mm', 'input_labels', 'output_labels', 'unverified',
+                          'acceleration_profile', 'scurve_strength', 'rapid_acceleration_percent', 'rapid_settle_ms')
+# the hardware fields that save_motion_settings accepts a change of; the other ones are read only
+_EDITABLE_HARDWARE_FIELDS = ('axes', 'inputs', 'outputs', 'homing', 'probe', 'spindle', 'safety', 'unverified',
+                             'config_version', 'junction_deviation_mm', *_ADDED_HARDWARE_FIELDS)
+_EDITABLE_AXIS_FIELDS = ('enabled', 'direction', 'step_pin', 'dir_pin', 'step_port', 'dir_port',
+                         'step_active_low', 'dir_active_low', 'backlash_mm', 'backlash_compensation_enabled')
 # $12 above this turns small circles into polygons
 ARC_TOLERANCE_MAX_MM = 0.1
+# the parts of the settings file that the host application can own
+_MACHINE_PARTS = ('machine', 'motor_setup')
 _WORD = re.compile(r'([A-Z])([-+]?(?:\d+(?:\.\d*)?|\.\d+))')
 
 
@@ -80,6 +90,7 @@ class _ProgramBatch:
     final: str
     ended: bool
     spindle_words: tuple = ()
+    source_index: int = 0  # the first sent line of the batch
 
 
 @dataclass(frozen=True)
@@ -88,10 +99,145 @@ class _PreparedProgram:
     batches: tuple
 
 
+def read_machine_values(path):
+    """The machine parts of a settings file, for the host application to take over.
+
+    The ``$`` values of the file are part of them: they act over ``machine`` when the driver loads the file.
+
+    :return: a dict with ``machine`` and/or ``motor_setup``; {} without a file or with a file that does not load
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        values = {name: data[name] for name in _MACHINE_PARTS if name in data}
+        if 'motor_setup' in values:
+            EcutGcodeEngine._validated_motors(values['motor_setup'])
+        if 'machine' in values:
+            machine = {key: value for key, value in values['machine'].items() if key not in PLANNER_TUNING_FIELDS}
+            loaded = EcutGcodeEngine._checked_config(machine, EcutBoardConfig())
+            tuned = copy.deepcopy(loaded)
+            for key, value in data.get('native', {}).items():
+                EcutGcodeEngine._candidate_setting(tuned, int(key), float(value))
+            encode_config(tuned)
+            if tuned != loaded:
+                machine = {key: value for key, value in tuned.to_dict().items() if key not in PLANNER_TUNING_FIELDS}
+            values['machine'] = machine
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, EcutError):
+        return {}
+    return values
+
+
+def _default_motor_setup():
+    return [dict(steps_per_revolution=200, microsteps=1, gear_ratio=1.0, travel_per_revolution_mm=1.0)
+            for _ in range(4)]
+
+
+def default_machine_values(path):
+    """The driver defaults in the form of host values, for a host that has no machine values of its own.
+
+    With them the settings file gets no machine parts, so a later start does not take them over as tuned values.
+
+    :return: None if the file ``path`` has machine parts or cannot be read (the driver then uses or refuses it)
+    """
+    try:
+        path = Path(path)
+        if path.exists():
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if any(name in data for name in _MACHINE_PARTS):
+                return None
+    except (OSError, ValueError, TypeError):
+        return None
+    return factory_machine_values()
+
+
+def _stored_machine(config):
+    return {key: value for key, value in config.to_dict().items() if key not in PLANNER_TUNING_FIELDS}
+
+
+def factory_machine_values():
+    """The factory machine values in the form of host values."""
+    return {'machine': _stored_machine(EcutBoardConfig()), 'motor_setup': _default_motor_setup()}
+
+
+def machine_settings_snapshot(values):
+    """Host values in the form of the motion settings of a board, for an editor without a board.
+
+    A part that ``values`` does not have is the factory one.
+
+    :raise ValueError: the driver does not accept the values
+    """
+    values = {**factory_machine_values(), **values}
+    try:
+        config = EcutGcodeEngine._checked_config(values['machine'], EcutBoardConfig())
+        motors = EcutGcodeEngine._validated_motors(values['motor_setup'])
+    except (ValueError, KeyError, TypeError, AttributeError, EcutError) as error:
+        raise ValueError(str(error)) from error
+    return {'interpolation_factor': config.interpolation_factor, 'axes': _motion_axes(config), 'motors': motors,
+            'hardware': config.to_dict()}
+
+
+def merged_machine_values(settings):
+    """The host values of edited motion settings (``hardware``, ``axes``, ``motors``), without a board.
+
+    :raise ValueError: the driver does not accept the values
+    """
+    try:
+        config = EcutGcodeEngine._checked_config(settings['hardware'], EcutBoardConfig())
+        for index, values in enumerate(settings['axes']):
+            _apply_axis(config, index, values)
+        encode_config(config)
+        motors = EcutGcodeEngine._validated_motors(settings['motors'])
+    except (ValueError, KeyError, TypeError, AttributeError, EcutError) as error:
+        raise ValueError(str(error)) from error
+    return {'machine': _stored_machine(config), 'motor_setup': motors}
+
+
+def preferences_motion_payload(values, board):
+    """The ``save_motion_settings`` payload that gives the host values ``values`` to a board.
+
+    ``board`` is its ``get_motion_settings()``. A part that ``values`` does not have, the read only fields and
+    the planner values stay as the board has them.
+
+    :raise ValueError: the driver does not accept the values
+    """
+    wanted = machine_settings_snapshot({'machine': board['hardware'], 'motor_setup': board['motors'], **values})
+    hardware = copy.deepcopy(board['hardware'])
+    for key in _EDITABLE_HARDWARE_FIELDS:
+        if key != 'axes' and key not in PLANNER_TUNING_FIELDS and key in wanted['hardware']:
+            hardware[key] = wanted['hardware'][key]
+    for axis, new in zip(hardware['axes'][:4], wanted['hardware']['axes']):
+        axis.update({key: new[key] for key in _EDITABLE_AXIS_FIELDS})
+    return {'revision': board['revision'], 'axes': wanted['axes'], 'motors': wanted['motors'], 'hardware': hardware}
+
+
+def _motion_axes(config):
+    keys = ('steps_per_mm', 'max_velocity_mm_s', 'acceleration_mm_s2', 'deceleration_mm_s2',
+            'soft_limits_enabled', 'soft_limit_negative_mm', 'soft_limit_positive_mm',
+            'backlash_mm', 'backlash_compensation_enabled')
+    return [{key: int(axis.steps_per_mm) if key == 'steps_per_mm' else getattr(axis, key) for key in keys}
+            for axis in config.axes[:4]]
+
+
+def _apply_axis(config, index, values):
+    """Put the motion settings of 1 axis into the board config. :return: {``$`` number: value}"""
+    native = {}
+    for base, name, factor in ((100, 'steps_per_mm', 1), (110, 'max_velocity_mm_s', 60),
+                               (120, 'acceleration_mm_s2', 1), (140, 'deceleration_mm_s2', 1),
+                               (150, 'soft_limit_negative_mm', 1), (160, 'soft_limit_positive_mm', 1),
+                               (170, 'soft_limits_enabled', 1)):
+        value = (values[name] or 0) * factor
+        EcutGcodeEngine._candidate_setting(config, base + index, float(value))
+        native[base + index] = value
+    config.axes[index].backlash_mm = values['backlash_mm']
+    config.axes[index].backlash_compensation_enabled = values['backlash_compensation_enabled']
+    return native
+
+
 class EcutGcodeEngine:
     """Persistent modal parser. A whole block is planned before any USB effect."""
 
-    def __init__(self, api, settings_path=None):
+    def __init__(self, api, settings_path=None, machine_values=None):
+        """``machine_values``: ``machine`` and/or ``motor_setup`` of the host application. They act instead of those
+        parts of the settings file, and the file keeps its own parts unchanged."""
         self.api = api
         self.settings_path = Path(settings_path) if settings_path else None
         self._host = {10: 1, 12: .002, 13: 0, 32: 0}
@@ -99,22 +245,57 @@ class EcutGcodeEngine:
         self._stored = [[0.0] * 4 for _ in range(2)]
         self._startup = ['', '']
         self._native = {}
-        self._motor_setup = [dict(steps_per_revolution=200, microsteps=1, gear_ratio=1.0,
-                                  travel_per_revolution_mm=1.0) for _ in range(4)]
+        self._motor_setup = _default_motor_setup()
         self._rapid_override = 100
         self._spindle_override = 100
         self.check_mode = False
         self._homing = False
         self._preparing = False
         self._program_feed_request = None   # the feed override set before a prepared job, restored after it
+        self._line_running = False
+        self._line_feed_request = None      # a feed override given while a single line runs
+        self._held_modal = None             # the spindle words at a hold, before a manual command changed them
+        self.program_line = self.program_lines = 0  # sent lines of the running prepared program
         self._check_snapshot = None
         self._parser = _Parser(position=self._measured_position())
         self._active_parser = None
         self._program_running = False
         self._program_epoch = 0
         self._program_owner = object()
+        self._host_parts = {}       # the parts that the host application stores
+        self._file_parts = {}       # what the file holds for them: written back as it was
+        given_config = self._check_host_values(machine_values) if machine_values else None
         if self.settings_path and self.settings_path.exists():
             self._load()
+        elif given_config is not None:
+            encode_config(given_config)
+            self.api._config = given_config
+            self.api._acc.config = given_config
+        if 'motor_setup' in self._host_parts:
+            self._motor_setup = copy.deepcopy(self._host_parts['motor_setup'])
+
+    def _check_host_values(self, values):
+        """Refuse bad values before any USB effect. :return: the board config of ``machine``, or None"""
+        try:
+            if not isinstance(values, dict) or set(values) - set(_MACHINE_PARTS):
+                raise ValueError('a mapping with machine and motor_setup is required')
+            config = None
+            if 'machine' in values:
+                config = self._checked_config(values['machine'], self.api.config)
+                encode_config(config)
+            if 'motor_setup' in values:
+                self._validated_motors(values['motor_setup'])
+        except (ValueError, KeyError, TypeError, AttributeError, EcutError) as error:
+            raise GcodeError(7, f'Invalid E-Cut machine settings in Preferences: {error}') from error
+        self._host_parts = copy.deepcopy(values)
+        return config
+
+    @staticmethod
+    def _checked_config(machine, template):
+        """The board config of a stored ``machine`` dict; the planner settings stay those of ``template``."""
+        if isinstance(machine, dict):
+            machine = {key: value for key, value in machine.items() if key not in PLANNER_TUNING_FIELDS}
+        return EcutBoardConfig.from_dict(EcutGcodeEngine._validated_hardware(machine, template.to_dict()))
 
     @property
     def settings(self):
@@ -147,6 +328,15 @@ class EcutGcodeEngine:
         # the logical position: the board counts without the backlash offset
         return self.api.logical_position_mm(frame)[:4]
 
+    def _sync_position(self, parser):
+        """Keep the position of an axis while the board stands on it (to half a count), else take the measured one.
+
+        So G91 rounding does not add up, and an arc knows its programmed start.
+        """
+        measured = self._measured_position()
+        parser.position = [kept if abs(kept - real) * abs(self.api._axis_scale(i)) <= .501 else real
+                           for i, (kept, real) in enumerate(zip(parser.position, measured))]
+
     def _axis_count(self):
         """Axes of the G-code position: X Y Z, and A (degrees) when it is enabled in the config."""
         return 4 if self.api.config.axes[3].enabled else 3
@@ -163,9 +353,17 @@ class EcutGcodeEngine:
 
     def _save(self):
         if self.settings_path and not self.check_mode:
+            # the planner settings belong to the application: the file does not keep them
+            machine = {key: value for key, value in self.api.config.to_dict().items()
+                       if key not in PLANNER_TUNING_FIELDS}
             data = {'settings': self._host, 'wcs': self._wcs,
                     'stored': self._stored, 'startup': self._startup, 'native': self._native,
-                    'motor_setup': self._motor_setup, 'machine': self.api.config.to_dict()}
+                    'motor_setup': self._motor_setup, 'machine': machine}
+            for name in self._host_parts:
+                if name in self._file_parts:
+                    data[name] = self._file_parts[name]
+                else:
+                    del data[name]
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.settings_path.with_suffix(self.settings_path.suffix + '.tmp')
             temporary.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')
@@ -198,15 +396,19 @@ class EcutGcodeEngine:
                 if any(letter == 'M' and value in (0, 6) for letter, value in self._words(line)):
                     raise ValueError('startup cannot wait for M0/M6 confirmation')
             native = {int(k): v for k, v in data.get('native', {}).items()}
-            if 'machine' in data:
-                data['machine'] = self._validated_hardware(data['machine'], self.api.config.to_dict())
-            candidate = (EcutBoardConfig.from_dict(data['machine']) if 'machine' in data
+            for name in self._host_parts:
+                if name in data:
+                    self._file_parts[name] = data[name]
+                data[name] = self._host_parts[name]
+            candidate = (self._checked_config(data['machine'], self.api.config) if 'machine' in data
                          else copy.deepcopy(self.api.config))
             motors = self._validated_motors(data.get('motor_setup', self._motor_setup))
             for key, value in native.items():
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                     raise ValueError('invalid native setting')
-                self._candidate_setting(candidate, key, float(value))
+                # the $ values of the file are its machine settings: they do not act over those of the host
+                if 'machine' not in self._host_parts:
+                    self._candidate_setting(candidate, key, float(value))
             encode_config(candidate)
             self.api._config = candidate
             self.api._acc.config = candidate
@@ -236,12 +438,8 @@ class EcutGcodeEngine:
         hardware = self.api.config.to_dict()
         revision = hashlib.sha256(json.dumps([hardware, self._native, self._motor_setup],
                                   sort_keys=True, allow_nan=False).encode('utf-8')).hexdigest()
-        keys = ('steps_per_mm', 'max_velocity_mm_s', 'acceleration_mm_s2', 'deceleration_mm_s2',
-                'soft_limits_enabled', 'soft_limit_negative_mm', 'soft_limit_positive_mm',
-                'backlash_mm', 'backlash_compensation_enabled')
         return {'revision': revision, 'interpolation_factor': self.api.config.interpolation_factor,
-                'axes': [{key: int(axis.steps_per_mm) if key == 'steps_per_mm' else getattr(axis, key)
-                          for key in keys} for axis in self.api.config.axes[:4]],
+                'axes': _motion_axes(self.api.config),
                 'motors': copy.deepcopy(self._motor_setup), 'hardware': hardware,
                 'migrated_a_off': self.api.config.migrated_a_off}
 
@@ -255,9 +453,9 @@ class EcutGcodeEngine:
         frame = self.api._wait_for_rx(.5)
         if frame is None or not frame.configured or frame.motion_busy or self.api.state != State.IDLE:
             raise GcodeError(8, 'Fresh configured idle board status required')
-        if (getattr(self.api, '_spindle_direction', None) is not None
-                or getattr(self.api, '_spindle_rpm', 0)
-                or any(getattr(self.api, '_logical_outputs', {}).values())
+        if (self.api._spindle_direction is not None
+                or self.api._spindle_rpm
+                or any(self.api._logical_outputs.values())
                 or frame.outputs & 0xffff != self.api._inactive_outputs() & 0xffff):
             raise GcodeError(8, 'Switch the spindle and all outputs off before tuning')
         return frame
@@ -333,14 +531,11 @@ class EcutGcodeEngine:
             raise GcodeError(3, 'Interpolation factor is read only')
         hardware = self._validated_hardware(payload.get('hardware', snapshot['hardware']), snapshot['hardware'])
         for key, value in hardware.items():
-            if key not in ('axes', 'inputs', 'outputs', 'homing', 'probe', 'spindle', 'safety', 'unverified',
-                           'config_version', *_ADDED_HARDWARE_FIELDS) and value != snapshot['hardware'][key]:
+            if key not in _EDITABLE_HARDWARE_FIELDS and value != snapshot['hardware'][key]:
                 raise GcodeError(3, f'Hardware field {key} is read only')
-        axis_fields = {'enabled', 'direction', 'step_pin', 'dir_pin', 'step_port', 'dir_port',
-                       'step_active_low', 'dir_active_low', 'backlash_mm', 'backlash_compensation_enabled'}
         for i, values in enumerate(hardware['axes']):
             for key, value in values.items():
-                if (i >= 4 or key not in axis_fields) and value != snapshot['hardware']['axes'][i][key]:
+                if (i >= 4 or key not in _EDITABLE_AXIS_FIELDS) and value != snapshot['hardware']['axes'][i][key]:
                     raise GcodeError(3, f'Hardware axis field {key} is read only; use the motion settings')
         for values in hardware['inputs'].values():
             if values['enabled'] and (values['port'] != 1 or type(values['pin']) is not int or not 0 <= values['pin'] < 16):
@@ -362,15 +557,7 @@ class EcutGcodeEngine:
                 elif (isinstance(value, bool) or not isinstance(value, (int, float))
                       or not math.isfinite(value)):
                     raise GcodeError(3, 'Axis settings must be finite numbers')
-            for base, name, factor in ((100, 'steps_per_mm', 1), (110, 'max_velocity_mm_s', 60),
-                                      (120, 'acceleration_mm_s2', 1), (140, 'deceleration_mm_s2', 1),
-                                      (150, 'soft_limit_negative_mm', 1), (160, 'soft_limit_positive_mm', 1),
-                                      (170, 'soft_limits_enabled', 1)):
-                value = (values[name] or 0) * factor
-                self._candidate_setting(candidate, base + i, float(value))
-                native[base + i] = value
-            candidate.axes[i].backlash_mm = values['backlash_mm']
-            candidate.axes[i].backlash_compensation_enabled = values['backlash_compensation_enabled']
+            native.update(_apply_axis(candidate, i, values))
         motors = self._validated_motors(payload.get('motors'))
         for key, value in ((11, candidate.junction_deviation_mm), (30, candidate.spindle.speed_rpm_max),
                            (31, candidate.spindle.speed_rpm_min)):
@@ -395,6 +582,13 @@ class EcutGcodeEngine:
         except OSError as error:
             raise GcodeError(7, f'Machine settings applied to RAM; PC storage failed: {error}') from error
         return self.get_motion_settings()
+
+    def set_planner_tuning(self, acceleration_profile, scurve_strength, rapid_acceleration_percent, rapid_settle_ms):
+        """The planner settings of the application; the settings file does not keep them."""
+        if self.check_mode or self.api.state != State.IDLE or self.pending_tool_change is not None:
+            raise GcodeError(8, 'Planner settings require idle with check mode disabled')
+        self.api.set_planner_tuning(acceleration_profile, scurve_strength, rapid_acceleration_percent,
+                                    rapid_settle_ms)
 
     def reference_axes(self, axes):
         """Manual machine home, without switches: the current position becomes each axis home position."""
@@ -454,16 +648,23 @@ class EcutGcodeEngine:
         record = []
         if not self.check_mode:
             self._active_parser = parser
+            self._line_running = True
             try:
                 self._execute(lines, coolant)
             finally:
                 self._active_parser = None
+                self._line_running = False
+                if self._line_feed_request is not None:
+                    self.api.feed_override, self._line_feed_request = self._line_feed_request, None
+                    self.api.rate_limit = 1
             if any(line.startswith('G21 G90 G38.2 ') for line in lines):
                 # the probe retracts after the contact: the machine is not at the programmed target
                 parser.position = self._measured_position()
                 record = [self._probe_report()]
         self._parser, self._wcs, self._stored = parser, wcs, stored
         if ended:
+            if parser.feed_mode == 93:
+                parser.feed = parser.angular_feed = 0  # an inverse-time F is not a feed in mm/min
             parser.motion, parser.plane, parser.distance, parser.feed_mode = 1, 17, 90, 94
             parser.wcs, parser.spindle, parser.coolant = 0, 5, set()
             if not self.check_mode:
@@ -510,8 +711,8 @@ class EcutGcodeEngine:
         virtual.api = copy.copy(self.api)
         virtual.api.feed_override = 1
         virtual._parser = copy.deepcopy(self._parser)
-        virtual._parser.position = (list(self._parser.position) if self.check_mode
-                                    else self._measured_position())
+        if not self.check_mode:
+            virtual._sync_position(virtual._parser)
         virtual._wcs, virtual._stored = copy.deepcopy((self._wcs, self._stored))
         virtual._host = copy.deepcopy(self._host)
         virtual._native = copy.deepcopy(self._native)
@@ -520,11 +721,13 @@ class EcutGcodeEngine:
         virtual._preparing = True
         batches, normalized, source_indices = [], [], []
         pending, pending_stage, pending_final, pending_signature = [], None, None, None
+        pending_index = 0
 
         def flush():
             nonlocal pending, pending_stage, pending_final, pending_signature
             if pending:
-                batches.append(_ProgramBatch(tuple(pending), (), pending_stage, pending_final, False))
+                batches.append(_ProgramBatch(tuple(pending), (), pending_stage, pending_final, False,
+                                             source_index=pending_index))
             pending, pending_stage, pending_final, pending_signature = [], None, None, None
 
         for index, line in enumerate(lines):
@@ -545,6 +748,7 @@ class EcutGcodeEngine:
                     for letter, value in words))
                 mode = json.loads(stage)
                 mode['parser'].pop('position')
+                mode['parser'].pop('programmed')
                 signature = json.dumps(mode, sort_keys=True)
                 normalized.extend(block)
                 source_indices.extend([index] * len(block))
@@ -552,14 +756,15 @@ class EcutGcodeEngine:
                     flush()
                     spindle_words = tuple((letter, value) for letter, value in words
                                           if letter == 'S' or (letter == 'M' and value in (3, 4, 5)))
-                    batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended, spindle_words))
+                    batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended, spindle_words,
+                                                 index))
                     if ended:
                         break
                 else:
                     if pending and signature != pending_signature:
                         flush()
                     if not pending:
-                        pending_stage, pending_signature = stage, signature
+                        pending_stage, pending_signature, pending_index = stage, signature, index
                     pending.extend(block)
                     pending_final = final
             except GcodeError as error:
@@ -594,7 +799,8 @@ class EcutGcodeEngine:
             self.api.rate_limit = self._program_rate(requested_feed)
         self._program_running = True
         self._live_spindle = (self._parser.spindle, self._parser.speed)
-        previous_spindle_callback = getattr(self.api, '_spindle_action_callback', None)
+        previous_spindle_callback = self.api._spindle_action_callback
+        self.program_lines = prepared.batches[-1].source_index + 1 if prepared.batches else 0
 
         def spindle_action(action):
             spindle, speed = self._live_spindle
@@ -612,6 +818,7 @@ class EcutGcodeEngine:
             for batch in prepared.batches:
                 if self._program_epoch != epoch:
                     raise GcodeError(8, 'Prepared program was interrupted')
+                self.program_line = batch.source_index + 1
                 self._restore_program_state(batch.stage)
                 spindle, speed = self._live_spindle
                 if self.check_mode:
@@ -648,18 +855,35 @@ class EcutGcodeEngine:
             self._program_running = False
             self.api.rate_limit = 1
             if not self.check_mode:
-                self._parser.position = self._measured_position()
+                self._sync_position(self._parser)
+
+    def _restore_held_modal(self):
+        """After a resume that started the program's spindle again: the modal state says so too."""
+        if self._held_modal is None or self.api.state == State.PAUSED:
+            return
+        (generation, (spindle, speed)), self._held_modal = self._held_modal, None
+        running = {'SPINDLE_CW': 3, 'SPINDLE_CCW': 4}.get(self.api._spindle_direction)
+        if (generation == self.api._stop_generation and self.api.spindle_spinning and running == spindle
+                and (self._live_spindle[0] != spindle or not self._live_spindle[1])):
+            self._live_spindle = (spindle, speed)
+            parser = self._active_parser or self._parser
+            parser.spindle, parser.speed = spindle, speed
 
     def manual_spindle(self, command):
         """Apply a spindle-only request on the board worker, not through the motion parser."""
         match = re.fullmatch(r'(?:M([345])(?: S(\d+))?|S(\d+))', command)
-        if match is None or self.check_mode or self.api.state not in (State.IDLE, State.RUNNING):
+        if match is None or self.check_mode or self.api.state not in (State.IDLE, State.RUNNING, State.PAUSED):
             raise GcodeError(8, 'Spindle request is not available now')
         parser = self._active_parser or self._parser
         spindle = (int(match[1]) if match[1] else
                    {'SPINDLE_CW': 3, 'SPINDLE_CCW': 4}.get(self.api._spindle_direction, 5))
         speed = float(match[2] or match[3]) if match[2] or match[3] else parser.speed
         effective = self._effective_speed(speed)
+        # also between two moves of a job: the next one would run with a stopped spindle
+        if ((match[1] == '5' or not effective) and self.api.spindle_spinning and self.api.state != State.PAUSED
+                and (self._program_running or self._line_running)):
+            raise EcutRefused('Spindle stop refused while the machine moves in a job; hold the job first')
+        held = (parser.spindle, parser.speed) if self.api.state == State.PAUSED and self.api.pause_reason != 'M6' else None
         if match[1] is None:
             self.api.spindle_speed(effective)    # an S word never starts or reverses a stopped spindle
         elif spindle == 3:
@@ -672,6 +896,9 @@ class EcutGcodeEngine:
             self.api.spindle_speed(effective)
         parser.spindle, parser.speed = spindle, speed
         self._live_spindle = (spindle, speed)
+        generation = self.api._stop_generation     # a stop or reset makes an older entry invalid
+        if held is not None and (self._held_modal is None or self._held_modal[0] != generation):
+            self._held_modal = (generation, held)
 
     def _words(self, text):
         text = text.split(';', 1)[0].upper()
@@ -701,7 +928,7 @@ class EcutGcodeEngine:
         parser = copy.deepcopy(self._parser)
         wcs, stored = copy.deepcopy(self._wcs), copy.deepcopy(self._stored)
         if not self.check_mode:
-            parser.position = self._measured_position()
+            self._sync_position(parser)
         origin = list(parser.position)
         if jog:
             parser.motion, parser.feed_mode = 1, 94
@@ -827,6 +1054,7 @@ class EcutGcodeEngine:
             leg_start = target if axes else parser.position
             lines.append(self._linear(0, destination, 0, leg_start, leg_start))
             parser.position = destination
+            parser.programmed = list(destination)
         if axes and non in (28.1, 30.1, 92.1):
             raise GcodeError(31, 'Unused axis words')
         arc = parser.motion in (2, 3) and not axis_non and 'tlo' not in groups and (
@@ -877,6 +1105,7 @@ class EcutGcodeEngine:
                 corner = end if n == len(points) else interior
                 lines.append(line if corner is None else MotionLine(line, corner))
             parser.position = target
+            parser.programmed = list(target)
         if any(k not in consumed and k not in 'XYZA' for k in values):
             raise GcodeError(36, 'Unused value words')
         # Validate all targets before a spindle/coolant action can run.
@@ -941,7 +1170,8 @@ class EcutGcodeEngine:
         return parser, wcs, stored, lines, coolant, ended
 
     def _linear(self, motion, target, feed, start=None, base=None):
-        if motion == 0 and self._rapid_override != 100:
+        reduced_rapid = motion == 0 and self._rapid_override != 100
+        if reduced_rapid:
             start = self._parser.position if start is None else start
             distance = [abs(target[i] - start[i]) for i in range(self._axis_count())]
             length = math.sqrt(sum(v*v for v in distance))
@@ -958,7 +1188,8 @@ class EcutGcodeEngine:
         coordinates = ' '.join(f'{name}{target[i]:.9f}' for i, name in enumerate('XYZA'[:self._axis_count()])
                                if abs(target[i] - base[i]) > 1e-9
                                or (i < 3 and self.api.config.axes[i].enabled))
-        return f'G21 G90 G{motion} {coordinates}' + (f' F{feed:.9f}' if motion else '')
+        line = f'G21 G90 G{motion} {coordinates}' + (f' F{feed:.9f}' if motion else '')
+        return MotionLine(line, reduced_rapid=True) if reduced_rapid else line
 
     def _arc(self, parser, target, values, scale):
         a, b, linear = {17: (0, 1, 2), 18: (2, 0, 1), 19: (1, 2, 0)}[parser.plane]
@@ -971,8 +1202,11 @@ class EcutGcodeEngine:
                 raise GcodeError(36, 'R and IJK cannot be combined')
             radius = abs(values['R'] * scale)
             chord = math.hypot(dx, dy)
-            if chord == 0 or radius == 0 or chord > 2 * radius:
+            # one motor count of slack: the rounding of an exact semicircle is not an error
+            slack = 1 / min(abs(self.api._axis_scale(i)) for i in (a, b))
+            if chord == 0 or radius == 0 or chord > 2 * radius + slack:
                 raise GcodeError(34, 'Invalid radius arc')
+            radius = max(radius, chord / 2)
             h = math.sqrt(max(0, radius * radius - chord * chord / 4))
             sign = -1 if clockwise else 1
             if values['R'] < 0:
@@ -991,10 +1225,12 @@ class EcutGcodeEngine:
                 raise GcodeError(33, 'Arc endpoint radius mismatch')
         begin = math.atan2(start[b] - center[1], start[a] - center[0])
         end = math.atan2(target[b] - center[1], target[a] - center[0])
-        # The live start is a measured count: it is at most half a count away from the programmed start. A full circle
-        # is an end on the start count; an end on another count, also the next one, is a short arc.
+        # A full circle is a programmed end on the programmed start. A measured start is at most half a count away
+        # from it: there an end on the start count is a full circle, an end on the next count is a short arc.
         counts = [abs(self.api._axis_scale(i)) for i in (a, b)]
-        if 'R' not in values and abs(dx) * counts[0] <= .501 and abs(dy) * counts[1] <= .501:
+        on_start = all(abs(delta) <= 1e-9 if start[i] == parser.programmed[i] else abs(delta) * count <= .501
+                       for i, delta, count in zip((a, b), (dx, dy), counts))
+        if 'R' not in values and on_start:
             sweep = -2 * math.pi if clockwise else 2 * math.pi
         else:
             sweep = (end - begin) % (2 * math.pi)
@@ -1063,6 +1299,7 @@ class EcutGcodeEngine:
         if lines or coolant:
             self.api._require_motion_allowed()
         for name, on in coolant:
+            self.api.wait_for_hold_release(on)
             self.api.set_output(name, on)
         if lines:
             self.api.run_gcode(lines)
@@ -1131,6 +1368,7 @@ class EcutGcodeEngine:
             if self.check_mode:
                 raise GcodeError(8, 'Jog unavailable in check mode')
             parser, _, _, lines, coolant, _ = self._validated_plan(text[3:], jog=True)
+            self.api.forget_settle()   # no settle pause belongs to a jog
             self._execute(lines, coolant)
             self._parser.position = parser.position
             return ['ok']
@@ -1308,7 +1546,7 @@ class EcutGcodeEngine:
         if kind == 'WPos':
             position = [p - o for p, o in zip(position, offset)]
         override = round(self._effective_feed_override() * 100)
-        speed = getattr(self.api, '_spindle_rpm', 0)
+        speed = self.api._spindle_rpm
         # the accessory field of the sender protocol: S = spindle CW, C = spindle CCW
         accessory = {'SPINDLE_CW': 'S', 'SPINDLE_CCW': 'C'}.get(self.api._spindle_direction or '', '')
         for name, letter in (('FLOOD', 'F'), ('MIST', 'M')):
@@ -1324,7 +1562,11 @@ class EcutGcodeEngine:
 
     def reset(self):
         self._program_epoch += 1
-        self.api.reset()
+        interlocked = None
+        try:
+            self.api.reset()
+        except EcutInterlocked as error:
+            interlocked = error   # the board is initialized: the host state is reset too
         if self._check_snapshot is not None:
             _, self._wcs, self._stored = self._check_snapshot
         self.check_mode = False
@@ -1333,12 +1575,16 @@ class EcutGcodeEngine:
         self.api.feed_override = 1
         self.api.rate_limit = 1
         self._program_feed_request = None   # a reset restores 100 %, also after a running program
+        self._line_feed_request = None
         self._parser = _Parser(position=self._measured_position())
+        if interlocked is not None:
+            raise interlocked
         # The G-code Sender detects the adapter by this banner (its banner check).
         return ["E-Cut host adapter 1.0 ['$' for help]"]
 
     def _effective_feed_override(self):
-        return self.api.feed_override * (self.api.rate_limit if self._program_running else 1)
+        running = self._program_running or self._line_running
+        return self.api.feed_override * (self.api.rate_limit if running else 1)
 
     def _program_rate(self, feed):
         safety = self.api.config.safety
@@ -1363,6 +1609,18 @@ class EcutGcodeEngine:
             if above:
                 return ['[MSG:E-Cut: feed override above 100 % is not available during a program]']
             return []
+        if self._line_running and 0x90 <= code <= 0x94 and not self.check_mode:
+            # The running line is planned: the override scales its stream, and never above the planned speed.
+            increments = {0x91: .1, 0x92: -.1, 0x93: .01, 0x94: -.01}
+            previous = (self.api.feed_override if self._line_feed_request is None
+                        else self._line_feed_request)
+            value = 1.0 if code == 0x90 else max(.1, min(2, previous + increments[code]))
+            self._line_feed_request = value
+            self.api.rate_limit = self._program_rate(value)
+            if value > self.api.feed_override + 1e-9:
+                return ['[MSG:E-Cut: the running move cannot go faster than planned; '
+                        'the feed override applies from the next move]']
+            return []
         if self._program_running and (0x90 <= code <= 0x9e or code in (0xa0, 0xa1)):
             raise GcodeError(20, 'Overrides are unavailable during a prepared program')
         if self.check_mode:
@@ -1373,6 +1631,7 @@ class EcutGcodeEngine:
             if self.pause_reason == 'M6':
                 raise GcodeError(20, 'Use confirm_tool_change() for the pending M6 tool')
             self.api.resume()
+            self._restore_held_modal()
         elif code == 0x85:
             self._program_epoch += 1
             self.api.request_stop()

@@ -1,4 +1,5 @@
 """GCode sender startup, preview workers and probe-before-stream workflow."""
+import math
 import os
 import sys
 import threading
@@ -331,6 +332,31 @@ class SenderPreviewWorkerTest(unittest.TestCase):
         plain_z = next(v for line in plain.job_lines if line.startswith('G01 Z') for k, v in _words(line) if k == 'Z')
         inch_z = next(v for line in tool.job_lines if line.startswith('G01 Z') for k, v in _words(line) if k == 'Z')
         self.assertAlmostEqual(inch_z * 25.4, plain_z, delta=0.002)
+
+    def test_inch_job_splits_moves_and_arcs_at_the_mm_lengths(self):
+        from appPlugins.Common.gcode_segment import _words
+        tool, target = make_levelled_stream_tool(FakeGrbl())
+        target.units = tool._al_data_units = tool.app.app_units = 'IN'
+        target.gcode_imported = True
+        target.obj_options['gcode_units'] = 'IN'
+        target.source_file = target.source_file.replace('G21', 'G20').replace(
+            'G01 X9.0000 Y6.0000\n', 'G01 X9.0000 Y6.0000\nG03 X9.0000 Y0.0000 I0.0000 J-3.0000\n')
+        self.assertTrue(tool.build_stream_job(), tool.app.inform.emit.call_args_list)
+        x = y = 0.0
+        cuts, arc_pieces = [], []
+        in_arc = False
+        for line in tool.job_lines:
+            words = dict(_words(line))
+            nx, ny = words.get('X', x), words.get('Y', y)
+            # the moves after the Z plunge: the straight cuts up to (9, 6), then the arc
+            if words.get('G') != 0 and (x, y) != (nx, ny):
+                (arc_pieces if in_arc else cuts).append(math.hypot(nx - x, ny - y))
+                in_arc = in_arc or (abs(nx - 9) < 1e-3 and abs(ny - 6) < 1e-3)
+            x, y = nx, ny
+        # the options are 1 mm (straight cuts) and 0.5 mm (arcs), also in an inch job
+        self.assertTrue(cuts and arc_pieces)
+        self.assertLess(max(cuts), 1.0 / 25.4 + 1e-3)
+        self.assertLess(max(arc_pieces), 0.5 / 25.4 + 1e-3)
 
     def test_closed_plugin_discards_queued_preview(self):
         tool = show_tool(SPLIT_ARC_JOB, 'send')
@@ -668,6 +694,47 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         self.assertEqual(ended_how(tool), 'finished')
         tool._confirm_profile_resume.assert_not_called()
 
+    def test_a_profile_that_cannot_be_loaded_refuses_macro_start_and_tool_change_resume(self):
+        import tempfile
+        from tests.test_grbl_job_control import ToolChangeFake
+        from tests.grbl_stream_helpers import make_stream_tool
+        with tempfile.TemporaryDirectory() as folder:
+            # the job starts with a good profile; the selection is unusable at the Resume
+            tool, fake = self.make_stream(folder, False, self.TOOL_CHANGE, ToolChangeFake)
+
+            def resume(t):
+                t.app.options['global_machine_profile'] = 'Missing'
+                return self.gui_thread(t._on_resume_button)
+            self.run_tool_change(tool, fake, 'G43.1 Z-2', resume)
+            self.assertNotIn(b'~', fake.written)
+            self.assertIn('cannot be loaded', str(tool.app.inform.emit.call_args_list))
+
+            idle = FakeGrbl()
+            tool = make_stream_tool(idle, source=self.TOOL_CHANGE)
+            tool.app.options.update(global_machine_profile='Missing', global_machine_profiles_folder=folder)
+            self.assertFalse(tool._macro_profile_gate(None, ['G0 X1']))
+            tool.on_start()
+            self.assertNotIn(b'G0 Z5\n', idle.written)
+
+    def test_camera_verify_is_accepted_after_the_status_reports_show_a_move(self):
+        from tests.test_camera_calibration import make_camera_tool, payload
+        tool = make_camera_tool()
+        tool._on_camera_capture(payload(tool, 'spindle'))
+        tool._on_camera_capture(payload(tool, 'camera', report={'state': 'Idle', 'mpos': (70.0, 90.0, -5.0)}))
+        verify = ((70.0, 90.0), -5.0, 'MM', 1, 'cam-A', 0, False)
+        self.assertEqual(tool.camera_calibration.verify(*verify)[1], 'not_moved')
+        self.assertIn('did not move', tool._camera_reason_text('not_moved'))
+
+        # only the status path of the controller reports the jog away
+        from tests.grbl_stream_helpers import make_stream_tool
+        stream = make_stream_tool(FakeGrbl())
+        stream.units = 'MM'
+        stream._grbl_report_inches = False
+        stream.camera_calibration = tool.camera_calibration
+        stream._camera_refresh_ui = MagicMock()
+        stream._on_status_report({'state': 'Idle', 'mpos': (20.0, 20.0, -5.0)})
+        self.assertNotEqual(stream.camera_calibration.verify(*verify)[1], 'not_moved')
+
     def test_no_profile_leaves_the_job_lines_unchanged(self):
         from tests.grbl_stream_helpers import make_stream_tool
         tool = make_stream_tool(FakeGrbl(), source=self.MARKED)
@@ -711,6 +778,19 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 self.assertFalse([cmd for cmd in fake.commands() if cmd.startswith('G0')])
                 self.assertTrue([m for m in tool.app.inform.emit.call_args_list if 'probe not started' in str(m)])
                 self.assertIsNone(tool._grbl_op)
+
+    def test_get_height_map_refuses_check_mode_and_a_home_cycle_allows_only_stop(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            tool, fake = self.make_tool(folder, False, levelled=True)
+            tool.ui.check_mode_cb.get_value.return_value = True
+            tool.on_grbl_autolevel()
+            self.assertEqual(fake.probe_count, 0)
+            # GRBL 1.1 sends no report while it homes: the state stays 'Alarm'
+            tool._controller_state = 'Alarm'
+            tool._grbl_reserve('home', motion=True)
+            self.assertFalse(tool._action_ok('unlock'))
+            self.assertTrue(tool._action_ok('stop'))
 
     def test_levelled_stream_refuses_a_map_of_another_calibration(self):
         import tempfile
@@ -1238,6 +1318,89 @@ class SenderSmallUiFixesTest(unittest.TestCase):
             self.assertTrue(entry.toolTip())
             entry.setText(good)
             self.assertEqual(entry.get_value(), good)
+        # a travel Z of 0 would move the tool along the material surface
+        prefs.jog_travelz_entry.set_value(0)
+        self.assertGreater(prefs.jog_travelz_entry.get_value(), 0)
+
+    def test_the_ecut_planner_preferences_reach_the_widgets_and_back(self):
+        from appGUI.preferences.PreferencesUIManager import PreferencesUIManager
+        from appGUI.preferences.tools.ToolsGrblSenderPrefGroupUI import ToolsGrblSenderPrefGroupUI
+        from defaults import AppDefaults
+
+        prefs = ToolsGrblSenderPrefGroupUI(SimpleNamespace(decimals=4, options={}))
+        self.addCleanup(prefs.deleteLater)
+        ui = MagicMock()
+        ui.plugin_eng_pref_form.tools_grbl_group = prefs
+        manager = PreferencesUIManager(AppDefaults(), '', ui, MagicMock(), MagicMock())
+        stored = {'tools_grbl_ecut_accel_profile': 'scurve', 'tools_grbl_ecut_scurve_strength': 60.0,
+                  'tools_grbl_ecut_rapid_accel': 40.0, 'tools_grbl_ecut_rapid_settle': 150.0}
+        changed = {'tools_grbl_ecut_accel_profile': 'trapezoid', 'tools_grbl_ecut_scurve_strength': 25.0,
+                   'tools_grbl_ecut_rapid_accel': 80.0, 'tools_grbl_ecut_rapid_settle': 0.0}
+        manager.defaults_form_fields = {key: manager.defaults_form_fields[key] for key in stored}
+        for key, value in stored.items():
+            manager.defaults_write_form_field(key, defaults_dict=stored)
+            self.assertEqual(manager.defaults_form_fields[key].get_value(), value)
+        for key, value in changed.items():
+            manager.defaults_form_fields[key].set_value(value)
+        manager.defaults_read_form()
+        self.assertEqual({key: manager.defaults[key] for key in changed}, changed)
+
+    def test_the_scurve_strength_is_enabled_only_with_the_scurve_profile(self):
+        from appGUI.preferences.tools.ToolsGrblSenderPrefGroupUI import ToolsGrblSenderPrefGroupUI
+
+        prefs = ToolsGrblSenderPrefGroupUI(SimpleNamespace(decimals=4, options={}))
+        self.addCleanup(prefs.deleteLater)
+        self.assertFalse(prefs.ecut_scurve_strength_entry.isEnabled())
+        for profile, enabled in (('scurve', True), ('trapezoid', False)):
+            prefs.ecut_accel_profile_combo.set_value(profile)
+            self.assertEqual(prefs.ecut_scurve_strength_entry.isEnabled(), enabled)
+
+    def test_the_sender_settings_of_the_plugin_reach_the_preferences_and_back(self):
+        import sys
+
+        from appGUI.preferences.PreferencesUIManager import PreferencesUIManager
+        from appGUI.preferences.tools.ToolsGrblSenderPrefGroupUI import ToolsGrblSenderPrefGroupUI
+        from defaults import AppDefaults
+
+        with patch.dict(sys.modules):
+            sys.modules.pop('PyQt6.QtMultimedia', None)
+            prefs = ToolsGrblSenderPrefGroupUI(SimpleNamespace(decimals=4, options={}))
+            self.addCleanup(prefs.deleteLater)
+            self.assertNotIn('PyQt6.QtMultimedia', sys.modules)     # issue #82
+        ui = MagicMock()
+        ui.plugin_eng_pref_form.tools_grbl_group = prefs
+        manager = PreferencesUIManager(AppDefaults(), '', ui, MagicMock(), MagicMock())
+        # key: (value shown, value typed)
+        values = {
+            'tools_grbl_spindle_rpm': (12000, 8000), 'tools_grbl_console_visible': (False, True),
+            'tools_gcode_fit_view': (False, True), 'tools_grbl_pendant_enabled': (True, False),
+            'tools_grbl_edge_distance': (6.0, 7.0), 'tools_grbl_edge_feed': (120.0, 90.0),
+            'tools_grbl_edge_pulloff': (1.5, 2.5), 'tools_grbl_edge_travelz': (3.0, 4.0),
+            'tools_camera_device': ('cam-1', 'cam-2'), 'tools_camera_rotation': (90, 270),
+            'tools_camera_mirror': (True, False), 'tools_camera_verify_tolerance': (0.2, 0.3),
+            'tools_camera_view_tolerance': (0.6, 0.7), 'tools_camera_alignment_tolerance': (0.4, 0.8)}
+        stored = {key: shown for key, (shown, typed) in values.items()}
+        manager.defaults_form_fields = {key: manager.defaults_form_fields[key] for key in values}
+        for key, (shown, typed) in values.items():
+            with self.subTest(key):
+                manager.defaults_write_form_field(key, defaults_dict=stored)
+                self.assertEqual(manager.defaults_form_fields[key].get_value(), shown)
+                manager.defaults_form_fields[key].set_value(typed)
+        manager.defaults_read_form()
+        self.assertEqual({key: manager.defaults[key] for key in values},
+                         {key: typed for key, (shown, typed) in values.items()})
+
+        # values that the plugin stored in inches: shown in mm, and Apply stores mm
+        manager.defaults['tools_grbl_edge_units'] = 'IN'
+        manager.defaults['tools_grbl_edge_distance'] = 0.2
+        manager.defaults['tools_grbl_edge_feed'] = 4.0
+        for key in ('tools_grbl_edge_distance', 'tools_grbl_edge_feed'):
+            manager.defaults_write_form_field(key)
+        self.assertAlmostEqual(manager.defaults_form_fields['tools_grbl_edge_feed'].get_value(), 101.6)
+        manager._shown_values = None
+        manager.defaults_read_form()
+        self.assertEqual(manager.defaults['tools_grbl_edge_units'], 'MM')
+        self.assertAlmostEqual(manager.defaults['tools_grbl_edge_distance'], 5.08)
 
     def test_restart_refuses_a_tool_offset_set_before_the_units(self):
         from appPlugins.ToolGcodeSender import SenderGen
@@ -1258,6 +1421,21 @@ class SenderSmallUiFixesTest(unittest.TestCase):
             page.run(0)
         asked.assert_called_once()
         self.assertEqual(ran, [])
+
+    def test_a_disabled_user_button_still_opens_its_menu(self):
+        from PyQt6 import QtCore, QtGui
+        from appPlugins.ToolGcodeSender.SenderMacros import MacroPage
+
+        options = {'tools_grbl_user_buttons': [{'name': n, 'tip': '', 'lines': []} for n in ('A', 'B')]}
+        page = MacroPage(SimpleNamespace(app=SimpleNamespace(options=options)))
+        self.addCleanup(page.deleteLater)
+        page.set_run_enabled(False)     # not connected
+        widget = page.grid.itemAtPosition(0, 1).widget()
+        pos = widget.rect().center()
+        with patch.object(page, '_menu') as menu:
+            QtWidgets.QApplication.sendEvent(widget, QtGui.QContextMenuEvent(
+                QtGui.QContextMenuEvent.Reason.Mouse, pos, widget.mapToGlobal(pos)))
+        self.assertEqual([c.args[0] for c in menu.call_args_list], [1])
 
     def test_the_pendant_with_an_empty_host_binds_the_loopback(self):
         from appPlugins.ToolGcodeSender.SenderPendant import PendantServer

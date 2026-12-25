@@ -12,12 +12,18 @@ it. The options and the application defaults are never changed. The `cncjob_bed_
 No Qt, no app import.
 """
 
+import builtins
+import gettext
 from typing import Callable, Optional
 
 from shapely.geometry import Polygon
 
+from appCommon.machine_profile.output import map_point, unmap_point
 from appCommon.machine_profile.profile import MachineProfile, RESERVED_NAME, active_profile, content_hash, \
-    resolve_profiles_folder
+    load_active, resolve_profiles_folder
+
+if '_' not in builtins.__dict__:
+    _ = gettext.gettext
 
 PROVENANCE_KEY = 'machine_profile'
 
@@ -43,21 +49,28 @@ def _to_work(station, work_offset) -> tuple:
     return tuple(float(m) - float(o) for m, o in zip(station, work_offset))
 
 
-def profile_facts(kind: str, profile: Optional[MachineProfile]) -> dict:
-    """The option keys that the profile sets for this kind of job, with the values in the format of each key."""
+def profile_facts(kind: str, profile: Optional[MachineProfile], units: str) -> dict:
+    """
+    The option keys that the profile sets for this kind of job, with the values in the format of each key and the
+    lengths in the units of the job (`units`: 'MM' or 'IN'; the profile stores mm).
+    """
     if profile is None:
         return {}
     if kind not in _KEYS:
         raise ValueError('Unknown job kind: %s' % kind)
     tc_xy, tc_z, end_xy, end_z, pp_key, pp_field = _KEYS[kind]
     facts = {}
-    # the stations are machine positions (M); the program gets them in the work frame: W = M - work offset
+
+    def in_job_frame(station):
+        # the stations are machine positions (M); the program gets them in the work frame: W = M - work offset
+        return tuple(round(mm_to_app_units(v, units), 6) for v in _to_work(station, profile.work_offset))
+
     if profile.toolchange is not None:
-        station = _to_work(profile.toolchange, profile.work_offset)
+        station = in_job_frame(profile.toolchange)
         facts[tc_xy] = _xy(station)
         facts[tc_z] = station[2]
     if profile.end is not None and end_xy is not None:
-        station = _to_work(profile.end, profile.work_offset)
+        station = in_job_frame(profile.end)
         facts[end_xy] = _xy(station)
         facts[end_z] = station[2]
     if getattr(profile, pp_field) is not None:
@@ -65,12 +78,12 @@ def profile_facts(kind: str, profile: Optional[MachineProfile]) -> dict:
     return facts
 
 
-def locked_values(profile: Optional[MachineProfile]) -> dict:
+def locked_values(profile: Optional[MachineProfile], units: str) -> dict:
     """The option keys that an active profile overrides (all job kinds), with the profile value of each."""
     values = {}
     if profile is not None:
         for kind in _KEYS:
-            values.update(profile_facts(kind, profile))
+            values.update(profile_facts(kind, profile, units))
     return values
 
 
@@ -79,13 +92,13 @@ def locked_keys(profile: Optional[MachineProfile]) -> dict:
     if profile is None:
         return {}
     note = 'Set by machine profile "%s"' % profile.name
-    return {key: note for key in locked_values(profile)}
+    return {key: note for key in locked_values(profile, 'MM')}     # the keys do not depend on the units
 
 
-def resolve_job_facts(kind: str, options: dict, profile: Optional[MachineProfile]) -> dict:
+def resolve_job_facts(kind: str, options: dict, profile: Optional[MachineProfile], units: str) -> dict:
     """A new dict: the options with the machine facts of the profile over them. Profile None: a plain copy."""
     snapshot = dict(options)
-    snapshot.update(profile_facts(kind, profile))
+    snapshot.update(profile_facts(kind, profile, units))
     return snapshot
 
 
@@ -101,7 +114,8 @@ def job_provenance(kind: str, profile: Optional[MachineProfile], options: Callab
         return None
     # from stage 3 the job does not apply the cncjob_bed_* keys (CNCjob.apply_machine_profile zeroes them): the
     # calibration replaces them, so the record says bed_legacy false whatever the options hold
-    return provenance(profile, profile_facts(kind, profile), {key: 0 for key in _BED_KEYS})
+    # the record is in mm, like the profile
+    return provenance(profile, profile_facts(kind, profile, 'MM'), {key: 0 for key in _BED_KEYS})
 
 
 def is_stale(obj_options: dict, profile: Optional[MachineProfile]) -> Optional[bool]:
@@ -123,8 +137,8 @@ def permanent_areas(profile: Optional[MachineProfile], units: str) -> list:
     """
     The permanent exclusion areas of the profile as area records of the travel router, in the job frame and units.
 
-    Stage 2 has no correction, so the job frame is W = M - work offset: each polygon is moved by -work_offset XY and
-    the lengths (polygon, Over Z) go from mm to the units of the job. A record: {obj_type, shape, strategy, overz,
+    Each polygon goes to the design frame D = C^-1(M - work offset XY), C the calibration (identity when it is off),
+    and the lengths (polygon, Over Z) go from mm to the units of the job. Over Z is a work height. A record: {obj_type, shape, strategy, overz,
     name} with the strategy 'forbid', 'around' or 'over'. An 'over' area without an Over Z can not be crossed, so it
     is a 'forbid' area. Profile None or no areas: [].
     """
@@ -136,8 +150,8 @@ def permanent_areas(profile: Optional[MachineProfile], units: str) -> list:
         points = entry.get('polygon', [])
         if len(points) < 3:
             continue
-        shape = Polygon([(mm_to_app_units(float(x) - dx, units), mm_to_app_units(float(y) - dy, units))
-                         for x, y in points])
+        design = [unmap_point(profile, float(x) - dx, float(y) - dy) for x, y in points]
+        shape = Polygon([(mm_to_app_units(x, units), mm_to_app_units(y, units)) for x, y in design])
         strategy = entry.get('strategy', 'forbid')
         over_z = entry.get('over_z')
         if strategy not in ('forbid', 'around', 'over') or (strategy == 'over' and over_z is None):
@@ -148,16 +162,41 @@ def permanent_areas(profile: Optional[MachineProfile], units: str) -> list:
     return records
 
 
-def design_to_machine(points, work_offset, units: str) -> list:
-    """Points in the design frame (app units) to the machine frame M in mm: M = design + work offset XY."""
+def design_to_machine(points, work_offset, units: str, profile: Optional[MachineProfile] = None) -> list:
+    """
+    Points in the design frame (app units) to the machine frame M in mm: M = C(design) + work offset XY, C the
+    calibration of `profile` (identity without one).
+    """
     scale = mm_to_app_units(1.0, units)
-    return [(x / scale + float(work_offset[0]), y / scale + float(work_offset[1])) for x, y in points]
+    work = [map_point(profile, x / scale, y / scale) for x, y in points]
+    return [(x + float(work_offset[0]), y + float(work_offset[1])) for x, y in work]
 
 
 def machine_to_design(points, work_offset, units: str) -> list:
     """Points in M (mm) to the design frame in app units: design = M - work offset XY."""
     scale = mm_to_app_units(1.0, units)
     return [((x - float(work_offset[0])) * scale, (y - float(work_offset[1])) * scale) for x, y in points]
+
+
+def _selection(app) -> tuple:
+    """(name, folder) of the selected profile, by the app keys that the file writers read."""
+    folder = app.options.get('global_machine_profiles_folder') or ''
+    return (app.options.get('global_machine_profile'),
+            resolve_profiles_folder(folder, '' if folder else app.data_path))
+
+
+def active_profile_problem(app) -> Optional[str]:
+    """
+    The message for a profile that is selected but cannot be loaded; None when it loads or none is selected.
+    A caller that gets a message must refuse the action: `active_profile_of` returns None also in this case.
+    """
+    name = app.options.get('global_machine_profile')
+    if not name or name == RESERVED_NAME:
+        return None
+    reason = load_active(*_selection(app))[1]
+    if reason is None:
+        return None
+    return _('Machine profile "%s" is selected but cannot be loaded: %s. Repair it or select "None".') % (name, reason)
 
 
 def active_profile_of(app) -> Optional[MachineProfile]:
@@ -168,8 +207,7 @@ def active_profile_of(app) -> Optional[MachineProfile]:
     name = app.options.get('global_machine_profile')
     if not name or name == RESERVED_NAME:
         return None
-    folder = app.options.get('global_machine_profiles_folder') or ''
-    return active_profile(name, resolve_profiles_folder(folder, '' if folder else app.data_path))
+    return active_profile(*_selection(app))
 
 
 def project_field(profile: Optional[MachineProfile]) -> Optional[dict]:

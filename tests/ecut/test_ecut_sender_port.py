@@ -1,13 +1,16 @@
 """Serial contract and worker ownership, without a physical E-Cut board."""
 
+import dataclasses
 import importlib
+import json
 import threading
 import time
 
 import pytest
 import serial
 
-from appPlugins.Common.ecut import EcutError, State
+from appPlugins.Common.ecut import EcutError, SignalPolarity, State
+from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
 from appPlugins.Common.ecut.ecut_protocol import EcutUsbError
 
 
@@ -19,17 +22,22 @@ class FakeAPI:
     def __init__(self):
         self.connected = False
         self.state = State.IDLE
+        self.hold_requested = False
         self.feed_override = 1.0    # the port reads it before a prepared job, as on the real EcutAPI
         self.calls = []
         self.callback = None
         self.fail_poll = False
         self.stop_pending = False
         self.stop_completed = False
+        self._spindle_action_active = False
         self.fault_alarm = 1
         self.fault_reason = None
 
     def is_stationary(self, frame):
         return False
+
+    def queue_state(self):
+        return {'blocks_waiting': 0, 'blocks_active': 0, 'records_unsent': 0}
 
     def record(self, name):
         self.calls.append((name, threading.get_ident()))
@@ -64,6 +72,8 @@ class FakeAPI:
 
 
 class FakeEngine:
+    program_line = program_lines = 0
+
     def __init__(self, api):
         self.api = api
         self.lines = []
@@ -133,7 +143,7 @@ class FakeEngine:
             if self.pending_tool_change is not None:
                 raise FakeGcodeError('Tool confirmation required')
         elif code == 0xa0:
-            raise EcutError('USB failed during control')
+            raise EcutUsbError('USB failed during control')
             self.api.state = State.RUNNING
         elif code == 0x85:
             self.release.set()
@@ -660,6 +670,15 @@ def test_fault_during_program_gives_one_alarm_line(connection):
     lines.extend(port.readlines())
     alarms = [x for x in lines if x.startswith(b'ALARM')]
     assert alarms == [b'ALARM:10\r\n']
+
+
+def test_a_new_prepared_job_does_not_report_the_progress_of_the_job_before(connection):
+    port, api, engine = connection
+    wait_for(lambda: not port._startup_pending and not port._active)
+    engine.program_line = engine.program_lines = 9      # as the job before left them
+    port.prepare_program(['G21'])
+    state = port.get_queue_state()
+    assert (state['program'], state['program_line'], state['program_lines']) == (True, 0, 0)
 
 
 def test_prepared_upload_acks_acceptance_before_single_execution(connection):
@@ -1663,3 +1682,396 @@ def test_feed_override_reaches_the_engine_while_a_prepared_program_runs(connecti
     lines = []
     wait_for(lambda: lines.extend(port.readlines()) or any(x.startswith(b'[MSG:E-Cut real-time command refused') for x in lines))
     assert 0x95 not in engine.controls
+
+
+@pytest.mark.parametrize('motion', ['jog', 'line', 'connect'])
+def test_a_tripped_limit_keeps_the_adapter_connected_in_alarm_until_release_and_reset(motion):
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    poll, pressed = api._usb.poll, [motion == 'connect']
+
+    def switch():
+        frame = poll()
+        return dataclasses.replace(frame, inputs_0_15=frame.inputs_0_15 | 4) if pressed[0] else frame
+
+    api._usb.poll = switch
+    port = EcutSenderPort(api=api, timeout=0.2)
+    lines = []
+
+    def received(prefix):
+        lines.extend(port.readlines())
+        return any(line.startswith(prefix) for line in lines)
+
+    try:
+        if motion != 'connect':
+            wait_for(lambda: not port._startup_pending and not port._active)
+            if motion == 'jog':
+                port.start_jog(0, 0, 600)
+                for _ in range(10):
+                    port.refresh_jog()
+                    time.sleep(0.02)
+            else:
+                port.write(b'G21 G91 G1 X20 F600\n')
+                time.sleep(0.2)
+            pressed[0] = True
+        wait_for(lambda: received(b'ALARM:1'))
+        wait_for(lambda: not port._active)
+        lines.clear()
+        port.write(b'\x18')                    # the switch is still pressed
+        wait_for(lambda: received(b'ALARM:1'))
+        stopped_at = list(api.position_steps)
+        port.write(b'G21 G91 G1 X-1 F600\n')
+        wait_for(lambda: received(b'error:9'))
+        assert port.is_open and list(api.position_steps) == stopped_at
+        pressed[0] = False
+        lines.clear()
+        port.write(b'\x18')
+        wait_for(lambda: received(b'E-Cut host adapter'))
+        port.write(b'?')
+        wait_for(lambda: received(b'<Idle'))
+    finally:
+        port.close()
+
+
+def test_planner_tuning_acts_on_the_next_move_and_the_driver_file_does_not_override_it(tmp_path):
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    keys = ('acceleration_profile', 'scurve_strength', 'rapid_acceleration_percent', 'rapid_settle_ms')
+    path = tmp_path / 'ecut.json'
+
+    def connect(**kwargs):
+        api = make_board_api()
+        records = []
+        send = api._usb.send_motion
+        api._usb.send_motion = lambda batch: (records.extend(batch), send(batch))[1]
+        port = EcutSenderPort(api=api, settings_path=path, timeout=0.5, **kwargs)
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        return api, port, records
+
+    def move(port, records, text):
+        del records[:]
+        port.write(text)
+        assert port.readline() == b'ok\r\n'
+        return len(records)
+
+    api, port, records = connect()
+    try:
+        trapezoid = move(port, records, b'G91G0X5\n')
+        port.set_planner_tuning('scurve', 100, 100, 0)
+        assert move(port, records, b'G91G0X5\n') > trapezoid
+        for bad in (('round', 100, 100, 0), ('scurve', 101, 100, 0), ('scurve', 100, 0, 0), ('scurve', 100, 100, True)):
+            with pytest.raises(ValueError):
+                port.set_planner_tuning(*bad)
+        port.write(b'G4P0.3\n')
+        wait_for(lambda: api.state == State.RUNNING)
+        with pytest.raises(serial.SerialException, match='busy'):
+            port.set_planner_tuning('trapezoid', 0, 50, 10)
+        assert port.readline() == b'ok\r\n'
+        wait_for(lambda: not port._active)
+        assert port.get_planner_tuning() == dict(zip(keys, ('scurve', 100, 100, 0)))
+    finally:
+        port.close()
+    data = json.loads(path.read_text(encoding='utf-8'))
+    assert not set(keys) & set(data['machine'])
+    data['machine'].update(dict(zip(keys, ('trapezoid', 10.0, 20.0, 30.0))))   # a file that holds the 4 keys
+    path.write_text(json.dumps(data), encoding='utf-8')
+    api, port, records = connect(planner_tuning=dict(zip(keys, ('scurve', 80, 70, 5))))
+    try:
+        assert port.get_planner_tuning() == dict(zip(keys, ('scurve', 80, 70, 5)))
+    finally:
+        port.close()
+
+
+def test_settle_pause_only_between_a_stopped_rapid_and_the_next_feed_move():
+    from appPlugins.Common.ecut.ecut_controller import MotionLine
+
+    def run(settle, *programs):
+        api = make_board_api()
+        records, pauses = [], []
+        send = api._usb.send_motion
+        api._usb.send_motion = lambda batch: (records.extend(batch), send(batch))[1]
+        dwell = api._dwell
+        api._dwell = lambda seconds: (pauses.append((seconds, *(round(v, 2) for v in api.position_mm[:3]))),
+                                      dwell(seconds))[1]
+        assert api.connect()
+        try:
+            api.push_config()
+            api.config.rapid_settle_ms = api._initialized_config['rapid_settle_ms'] = settle
+            start = api.position_mm[:3]
+            for program in programs:
+                api.run_gcode(program)
+            # relative to the start: the fake board does not stand at 0
+            pauses[:] = [(seconds, *(round(value - origin, 2) for value, origin in zip(at, start)))
+                         for seconds, *at in pauses]
+            return (pauses, [record[4:] for record in records],
+                    [value - origin for value, origin in zip(api.position_mm[:3], start)])
+        finally:
+            api.disconnect()
+
+    # XY -> Z is a blended corner: no pause
+    pauses, _, end = run(100, ['G91', 'G0Z2', 'G0X1', 'G1Z-3F300', 'G0Z3', 'G0X1'])
+    assert pauses == [] and end == pytest.approx([2, 0, 2])
+    # a reversal stops the path: the pause is at the end of the rapid; between 2 rapids and after the last none
+    pauses, _, end = run(100, ['G91', 'G0Z2', 'G1Z-3F300', 'G0Z3', 'G0X2'])
+    assert pauses == [(0.1, 0, 0, 2)] and end == pytest.approx([2, 0, 2])
+    exact = ['G91', MotionLine('G0X1', 0.0), MotionLine('G1Z-1F300', 0.0)]   # G61
+    assert run(100, exact)[0] == [(0.1, 1, 0, 0)]
+    assert run(100, ['G91', 'G0X1'], ['G91', 'G1X1F300'])[0] == [(0.1, 1, 0, 0)]   # 2 lines of a streamed program
+    assert run(100, ['G91', 'G0X1'], ['G91', 'G0X1'])[0] == []
+    assert run(0, exact)[:2] == ([], run(100, exact)[1])              # the pause adds no record
+
+
+@pytest.mark.parametrize('control', [b'\x18', b'\x85'])
+def test_reset_or_stop_ends_the_settle_pause_at_once(control):
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    api = make_board_api()
+    pausing = threading.Event()
+    dwell = api._dwell
+    api._dwell = lambda seconds: (pausing.set(), dwell(seconds))[1]
+    port = EcutSenderPort(api=api, timeout=0.5)
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.set_planner_tuning('trapezoid', 100, 100, 2000)
+        port.write(b'G91G0X1\n')
+        assert port.readline() == b'ok\r\n'
+        before = list(api._usb.positions)
+        port.write(b'G91G1X1F600\n')
+        assert pausing.wait(2)
+        started = time.monotonic()
+        port.write(control)
+        wait_for(lambda: api.state == State.IDLE and not port._active)
+        assert time.monotonic() - started < 1
+        assert api._usb.positions == before
+    finally:
+        port.close()
+
+
+def connect_with_preferences(monkeypatch, folder, options, session=None, tool=None):
+    """The Sender's E-Cut connect with a RAM board; ``folder`` stands for the AppData folder, ``session`` for the
+    plugin's session store, ``tool`` for a Sender of the caller. -> (port, error)"""
+    from types import MethodType, SimpleNamespace
+    from unittest.mock import MagicMock
+    from PyQt6 import QtCore
+    from appPlugins.Common.ecut import ecut_protocol, ecut_sender_port
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+
+    real_port = EcutSenderPort      # the class of the module import: a second call meets the patch
+    monkeypatch.setattr(QtCore.QStandardPaths, 'writableLocation', lambda *args: str(folder))
+    monkeypatch.setattr(ecut_protocol, 'find_boards', lambda *args: [object()])
+    monkeypatch.setattr(ecut_sender_port, 'EcutSenderPort',
+                        lambda **kwargs: real_port(api=make_board_api(), **kwargs))
+    results = []
+    run_at_once = SimpleNamespace(emit=lambda task: task['fcn']())
+    if tool is None:
+        tool = SimpleNamespace(app=SimpleNamespace(log=MagicMock()), _ecut_prefs_serial=0, _ecut_board_serial=0)
+        for name in ('session_option', 'set_session_option', '_ecut_machine_values', '_ecut_keep_machine_values'):
+            setattr(tool, name, MethodType(getattr(ToolGCodeSender, name), tool))
+    tool.app.options, tool.app.worker_task = options, run_at_once
+    tool._physical_connection_allowed = lambda: True
+    tool._ecut_planner_tuning = lambda: {'acceleration_profile': 'trapezoid', 'scurve_strength': 100.0,
+                                         'rapid_acceleration_percent': 100.0, 'rapid_settle_ms': 0.0}
+    tool.ecut_connect_result_sig = SimpleNamespace(emit=results.append)
+    tool._session = {} if session is None else session
+    ToolGCodeSender._ecut_connect_start(tool, 'USB', object())
+    port, error = results[0][2:]
+    if port is not None:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+    return port, error
+
+
+def tuned_settings_file(folder):
+    """A settings file of the driver with 640 steps/mm on X."""
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    path = folder / 'ecut' / 'grbl_settings.json'
+    api = make_board_api()
+    api.connect()
+    try:
+        EcutGcodeEngine(api, settings_path=path).execute_line('$100=640')
+    finally:
+        api.disconnect()
+    return path
+
+
+def test_a_tuned_settings_file_is_taken_over_into_empty_preferences(monkeypatch, tmp_path):
+    path = tuned_settings_file(tmp_path)
+    before = path.read_bytes()
+    options = {'tools_grbl_ecut_machine': {}}
+    port, error = connect_with_preferences(monkeypatch, tmp_path, options)
+    assert error is None
+    try:
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 640
+    finally:
+        port.close()
+    assert options['tools_grbl_ecut_machine']['machine']['axes'][0]['steps_per_mm'] == 640
+    assert path.read_bytes() == before
+
+
+def test_the_preferences_machine_values_act_and_the_settings_file_keeps_its_own(monkeypatch, tmp_path):
+    path = tuned_settings_file(tmp_path)
+    stored = json.loads(path.read_text(encoding='utf-8'))
+    machine = json.loads(json.dumps(stored['machine']))
+    machine['axes'][0]['steps_per_mm'] = 400
+    port, error = connect_with_preferences(monkeypatch, tmp_path, {'tools_grbl_ecut_machine': {'machine': machine}})
+    assert error is None
+    try:
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 400   # also over the file's $100
+        port.write(b'$100=500\n')
+        assert port.readline() == b'ok\r\n'
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 500
+    finally:
+        port.close()
+    assert json.loads(path.read_text(encoding='utf-8'))['machine'] == stored['machine']
+
+
+def test_no_settings_file_gives_driver_defaults_and_bad_preferences_refuse_the_connect(monkeypatch, tmp_path):
+    options = {'tools_grbl_ecut_machine': {}}
+    port, error = connect_with_preferences(monkeypatch, tmp_path, options)
+    assert error is None
+    try:
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 800
+    finally:
+        port.close()
+    assert options == {'tools_grbl_ecut_machine': {}}
+    port, error = connect_with_preferences(monkeypatch, tmp_path, {'tools_grbl_ecut_machine': {'machine': {}}})
+    assert port is None and 'Preferences' in str(error)
+    # a new install: a change is for the session, the settings file does not hand it to the next application start
+    port = connect_with_preferences(monkeypatch, tmp_path, options)[0]
+    try:
+        port.write(b'$100=400\n')
+        assert port.readline() == b'ok\r\n'
+    finally:
+        port.close()
+    port = connect_with_preferences(monkeypatch, tmp_path, options)[0]
+    try:
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 800
+    finally:
+        port.close()
+    assert options == {'tools_grbl_ecut_machine': {}}
+
+
+def test_a_change_of_the_machine_values_lasts_for_the_session(monkeypatch, tmp_path):
+    tuned_settings_file(tmp_path)
+    options, session = {'tools_grbl_ecut_machine': {}}, {}
+    port = connect_with_preferences(monkeypatch, tmp_path, options, session)[0]
+    stored = json.dumps(options)
+    try:
+        port.write(b'$100=-1\n')                                            # a refused write
+        assert port.readline().startswith(b'[MSG:') and port.readline().startswith(b'error:')
+        with pytest.raises(Exception):                                      # a refused Apply
+            port.save_motion_settings(dict(port.get_motion_settings(), revision='old'))
+        assert session == {}
+        port.write(b'$100=500\n')
+        assert port.readline() == b'ok\r\n'
+        assert session['tools_grbl_ecut_machine']['machine']['axes'][0]['steps_per_mm'] == 500
+        settings = port.get_motion_settings()
+        settings['axes'][1]['steps_per_mm'] = 320
+        port.save_motion_settings(settings)                                 # the Apply of the dialog
+    finally:
+        port.close()
+    for values, expected in ((session, [500, 320]), ({}, [640, 800])):      # same session, new application start
+        port = connect_with_preferences(monkeypatch, tmp_path, options, values)[0]
+        try:
+            assert [axis['steps_per_mm'] for axis in port.get_motion_settings()['axes'][:2]] == expected
+        finally:
+            port.close()
+    assert json.dumps(options) == stored
+
+
+def test_the_preferences_field_keeps_an_empty_option_and_returns_edited_machine_values(monkeypatch, tmp_path):
+    from PyQt6 import QtWidgets
+    from appPlugins.Common.ecut.ecut_gcode_engine import factory_machine_values
+    from appPlugins.ToolGcodeSender.SenderMotion import EcutMachineField
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    field = EcutMachineField()
+    edits = []
+    field.valueChanged.connect(lambda: edits.append(True))
+    try:
+        x = field.editor.motion_fields[0]
+        assert x['steps_per_mm'].value() == 800 and field.get_value() == {}
+        pages = field.editor.hardware_book
+        assert 'Live I/O' not in [pages.tabText(i) for i in range(pages.count())]
+        tuned = factory_machine_values()
+        tuned['machine']['axes'][0]['steps_per_mm'] = 400
+        tuned['machine']['homing'][0]['retract_mm'] = 3.5              # a value with no widget
+        field.set_value(tuned)
+        assert field.get_value() == tuned and not edits
+        x['acceleration_mm_s2'].setValue(123)
+        value = field.get_value()
+        assert edits and value['machine']['axes'][0]['acceleration_mm_s2'] == 123
+        assert value['machine']['homing'][0]['retract_mm'] == 3.5
+        x['soft_limits_enabled'].setChecked(True)                       # minimum above maximum: not taken
+        x['soft_limit_negative_mm'].setValue(500)
+        assert field.get_value() == value and field.status_label.text()
+        field.set_value({})
+        assert field.get_value() == {} and x['steps_per_mm'].value() == 800
+    finally:
+        field.deleteLater()
+        app.processEvents()
+    port, error = connect_with_preferences(monkeypatch, tmp_path, {'tools_grbl_ecut_machine': value})
+    assert error is None
+    try:
+        axis = port.get_motion_settings()['axes'][0]
+        assert (axis['steps_per_mm'], axis['acceleration_mm_s2']) == (400, 123)
+    finally:
+        port.close()
+
+
+def test_preferences_apply_reaches_an_idle_ecut_and_else_acts_at_the_next_connect(monkeypatch, tmp_path):
+    from appCommon.Common import LoudDict
+    from appPlugins.Common.ecut.ecut_gcode_engine import factory_machine_values
+    from tests.test_levelling_tool import make_audit_tool
+
+    key, session = 'tools_grbl_ecut_machine', {}
+    tool = make_audit_tool()
+    tuned_settings_file(tmp_path)
+    options = LoudDict({key: {}})
+    options.set_change_callback(lambda name: tool.ecut_machine_preferences_changed())   # as the application
+    port = connect_with_preferences(monkeypatch, tmp_path, options, session, tool)[0]
+    port.write(b'$101=320\n')                               # the import into Preferences is no missed change
+    wait_for(lambda: port.readline() == b'ok\r\n')
+    assert session.pop(key)['machine']['axes'][1]['steps_per_mm'] == 320
+    tool.app.options = dict(options)
+    tool.grbl_ser_port = tool._ecut_machine_port = port
+    tool._grbl_connected = True
+    tool.ecut_motion_result_sig.emit.side_effect = tool._on_ecut_motion_result
+    tool._grbl_read_after_connect = lambda op: 'ok'               # the discovery after a save
+
+    def apply_preferences(steps, deviation=0.01):
+        values = factory_machine_values()
+        values['machine']['axes'][0]['steps_per_mm'] = steps
+        values['machine']['junction_deviation_mm'] = deviation
+        tool.app.options[key] = values
+        session.pop(key, None)                  # as preferences_option_changed does
+        tool.app.inform.emit.reset_mock()
+        tool.ecut_machine_preferences_changed()
+        return ' '.join(call.args[0] for call in tool.app.inform.emit.call_args_list)
+
+    def command(line):
+        port.write(line + b'\n')
+        wait_for(lambda: port.readline() == b'ok\r\n')      # $C also sends the banner again
+
+    def on_board():
+        settings = port.get_motion_settings()
+        return settings['axes'][0]['steps_per_mm'], settings['hardware']['junction_deviation_mm']
+
+    try:
+        assert 'has the new machine settings' in apply_preferences(400, 0.03)
+        assert on_board() == (400, 0.03)
+        port.save_motion_settings(port.get_motion_settings())         # the dialog sends the value unchanged
+        command(b'$C')                                                # check mode: the driver refuses the push
+        message = apply_preferences(500)
+        assert 'check mode' in message and 'next connect' in message, message
+        assert on_board() == (400, 0.03)
+        command(b'$C')
+        command(b'$100=320')                                          # must not hide the Preferences value
+    finally:
+        port.close()
+    options = tool.app.options
+    port = connect_with_preferences(monkeypatch, tmp_path, options, session)[0]
+    try:
+        assert port.get_motion_settings()['axes'][0]['steps_per_mm'] == 500
+    finally:
+        port.close()

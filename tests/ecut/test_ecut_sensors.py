@@ -671,3 +671,25 @@ def test_probe_that_stays_active_at_the_start_bound_fails_with_alarm_5():
     assert api._fault_alarm == 5
     assert api.last_probe_result is None
     assert max(api._usb.reached) <= 0   # no move behind the start
+
+
+@pytest.mark.parametrize('home_pin', [5, 6])
+def test_homing_from_a_limit_alarm_moves_only_off_a_shared_home_switch(home_pin):
+    api = sensor_api()
+    api.config.inputs['PROBE'].enabled = False
+    api.config.inputs['Z_LIMIT_MINUS'].enabled = True
+    api.config.inputs['Z_HOME'].pin = home_pin
+    api.push_config()
+    api._usb.positions[2], api._usb.active = -128, True      # the axis stands on the limit switch
+    api.poll()
+    assert api.state == State.ESTOP
+    sent = len(api._usb.commands)
+    if home_pin == 5:
+        api.home_axis(2)
+        assert api.state == State.IDLE and api.homed_axes == (2,)
+        assert not api.read_inputs()['Z_LIMIT_MINUS']
+    else:
+        with pytest.raises(EcutError, match='limit'):
+            api.home_axis(2)
+        assert api.state == State.ESTOP
+        assert not {0xa6, 0xb4} & {op for op, _ in api._usb.commands[sent:]}

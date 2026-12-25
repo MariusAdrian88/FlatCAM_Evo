@@ -12,6 +12,7 @@ from camlib import app_option, factory_fallback
 from appEditors.text_editor.code_edit import CodeEdit
 from appEditors.text_editor.find_bar import FindBar
 from appEditors.text_editor.lexers import get_lexer, detect_language
+from appCommon.machine_profile.output import corrected_header
 from appCommon.machine_profile.writer import FileGate, gate_file_text
 from appGUI.machine_profile_ui import correction_on, report_gate
 from appEditors.text_editor.minimap import Minimap
@@ -509,7 +510,9 @@ class AppTextEditor(QtWidgets.QWidget):
                 if owner is None and self.language == 'gcode' and filename.rpartition('.')[2].lower() != 'pdf':
                     folder = self.app.options.get('global_machine_profiles_folder') or ''
                     # the text of the editor has no provenance: with the correction on, the user says what it is
-                    uncorrected = self._ask_uncorrected_source() if correction_on(self.app) else None
+                    uncorrected = None
+                    if correction_on(self.app) and corrected_header(my_gcode) is None:
+                        uncorrected = self._ask_uncorrected_source()
                     gate = gate_file_text(self.app.options.get('global_machine_profile'), folder,
                                           '' if folder else self.app.data_path, my_gcode, None, self.app.app_units,
                                           correct=True, uncorrected_source=uncorrected)

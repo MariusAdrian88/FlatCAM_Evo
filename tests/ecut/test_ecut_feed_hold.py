@@ -8,10 +8,13 @@ import types
 
 import pytest
 
-from appPlugins.Common.ecut import Cmd, State, decode_rx_report
+from appPlugins.Common.ecut import Cmd, SpindleControl, State, decode_rx_report
 from appPlugins.Common.ecut import ecut_controller
 from appPlugins.Common.ecut.ecut_config import EcutBoardConfig
 from appPlugins.Common.ecut.ecut_controller import _HoldableRecords
+from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+from test_ecut_sender_port import make_board_api, wait_for
+from test_ecut_spindle import reporting_outputs
 from test_ecut_verified import Board, report
 from appPlugins.Common.ecut.ecut_planner import LinearMove, iter_path_segments, plan_linear_path
 
@@ -88,6 +91,33 @@ def test_hold_or_override_during_acceleration_continues_the_speed(event, how):
     # the speed (mm/s) changes in 5 ms by no more than the deceleration allows, plus the rounding of the counts
     allowed = config.axes[0].effective_deceleration_mm_s2 * 0.005 + 0.2
     assert max(abs(window(k + 5) - window(k)) for k in range(event - 5, event + 30)) <= allowed
+
+
+@pytest.mark.parametrize('profile', ['trapezoid', 'scurve'])
+def test_hold_and_resume_inside_a_ramp_stay_inside_the_axis_limit(profile):
+    config = EcutBoardConfig(interpolation_index=0)
+    config.acceleration_profile = profile
+    for axis in config.axes:
+        axis.steps_per_mm = 500000   # fine counts: the rounding of 1 record hides no step of the speed
+        axis.max_velocity_mm_s = 25
+        axis.acceleration_mm_s2 = 500.0
+    scale = config.axes[0].steps_per_mm * config.interpolation_factor
+    path = make_path(config, target=(20.0, 0.0), feed=1500.0)
+    planned = list(make_path(config, target=(20.0, 0.0), feed=1500.0))
+    # (records before the hold, records before the resume; None = when the machine stands)
+    for hold_at, resume_at in ((25, None), (25, 33), (len(planned) - 50, None), (len(planned) - 25, None)):
+        state = {'held': False}
+        records = _HoldableRecords(path, config, lambda: state['held'])
+        out = []
+        while not records.done:
+            if len(out) == hold_at:
+                state['held'] = True
+            if len(out) == resume_at or records.stopped:
+                state['held'], hold_at = False, None
+            out.extend(records.take(1))
+        v = [0.0] + speeds(out, config) + [0.0]
+        assert max(abs(b - a) for a, b in zip(v, v[1:])) * 1000 <= 500.0 * 1.05, (hold_at, resume_at)
+        assert sum(r[0] for r in out) == 20 * scale
 
 
 def test_hold_at_a_stopped_point_stops_at_once():
@@ -273,6 +303,108 @@ def test_stop_requested_near_the_drain_end_does_not_raise_the_timeout(monkeypatc
     assert State.ERROR not in run.states
     assert run.stop_at - run.requested < 5.0  # the board went idle: the normal end of the stop
     assert run.homed == (0, 1)
+
+
+@pytest.mark.parametrize('window', ['planning', 'tail'])
+def test_hold_between_the_batches_of_a_program_stops_it_until_resume(window):
+    """'!' while the next batch is planned (controller idle) or while the last records of a batch drain."""
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    api.configure_output('FLOOD', enabled=True, pin=2)
+    board = api._usb
+    port = EcutSenderPort(api=api, timeout=0.2)
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.reset_input_buffer()
+        armed, calls = [False], []
+        if window == 'planning':
+            original = api._plan_program_actions
+
+            def planning(actions):
+                if armed[0]:
+                    calls.append(1)
+                    if len(calls) == 2:
+                        port.write(b'!')
+                        api._planning_checkpoint()
+                return original(actions)
+            api._plan_program_actions = planning
+        else:
+            command = board.cmd
+
+            def cmd(opcode, params=b''):
+                result = command(opcode, params)
+                if armed[0] and opcode == Cmd.END_STREAM and not calls:
+                    calls.append(1)
+                    port.write(b'!')
+                return result
+            board.cmd = cmd
+        start = api.position_mm[0]
+        lines = ['G21 G91', 'G1 X1 F600', 'M8 G1 X1 F300']
+        port.prepare_program(lines)
+        armed[0] = True
+        for line in lines:
+            port.write((line + '\n').encode())
+
+        def status():
+            port.reset_input_buffer()
+            port.write(b'?')
+            reply = port.readline()
+            while reply and not reply.startswith(b'<'):
+                reply = port.readline()
+            return reply
+
+        wait_for(lambda: b'<Hold:0' in status())
+        time.sleep(0.3)
+        assert api.position_mm[0] == pytest.approx(start + 1, abs=0.01)
+        # 'planning': M8 of the second batch ran before the hold; 'tail': it waits for resume
+        assert bits[0] == (1 << 2 if window == 'planning' else 0)
+        port.write(b'~')
+        wait_for(lambda: b'<Idle' in status())
+        assert api.position_mm[0] == pytest.approx(start + 2, abs=0.01)
+        assert bits[0] == 1 << 2
+    finally:
+        port.close()
+
+
+def test_a_refused_operator_control_changes_nothing():
+    """'~' or a spindle start while the feed hold input is active: a message, the adapter stays usable."""
+    api = make_board_api()
+    reporting_outputs(api)
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    replies = bytearray()
+
+    def said(text):
+        replies.extend(port.read(port.in_waiting))
+        return text in replies
+
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        api._input_values['FEED_HOLD'] = True   # the input is not enabled: polls keep this value
+        port.write(b'~')                        # nothing is paused
+        port.request_spindle('M3 S1000')
+        wait_for(lambda: said(b'refused'))
+        assert (port.is_open, api.state, api._initialized) == (True, State.IDLE, True)
+        api._input_values['FEED_HOLD'] = False
+        port.write(b'G4 P0.5\n')
+        wait_for(lambda: api.state == State.RUNNING)
+        port.write(b'!')
+        wait_for(lambda: api.state == State.PAUSED)
+        api._input_values['FEED_HOLD'] = True
+        replies.clear()
+        port.write(b'~')
+        wait_for(lambda: said(b'refused'))
+        assert (port.is_open, api.state, api._initialized) == (True, State.PAUSED, True)
+        api._input_values['FEED_HOLD'] = False
+        port.write(b'~')
+        wait_for(lambda: said(b'ok'), timeout=2)
+        assert (api.state, api._initialized) == (State.IDLE, True)
+    finally:
+        port.close()
 
 
 def test_feed_override_scales_the_time_of_a_sparse_pulse_feed():

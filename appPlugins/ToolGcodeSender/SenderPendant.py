@@ -11,6 +11,7 @@ import json
 import math
 import secrets
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,15 @@ class _BadRequest(Exception):
 
 class _LimitedServer(ThreadingHTTPServer):
     """A connection over the limit is closed at once, with no handler thread."""
+
+    # On Windows SO_REUSEADDR lets a second socket bind a port that is in use. On Linux and macOS it only
+    # lets a restart bind a port with old connections, so it stays on there.
+    allow_reuse_address = sys.platform != 'win32'
+
+    def server_bind(self):
+        if sys.platform == 'win32':
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, handler, limit):
         if ':' in address[0]:
@@ -224,7 +234,9 @@ class PendantServer:
             cap = 360.0 if data['direction'] in ('aplus', 'aminus') else self.max_jog_step()    # degrees, not mm/in
             if not math.isfinite(step) or step <= 0 or step > cap:
                 raise _BadRequest('bad step')
-            return action, {'direction': data['direction'], 'step': step}
+            if data.get('units') not in ('MM', 'IN'):
+                raise _BadRequest('bad units')     # a step has no meaning without the units that the page shows
+            return action, {'direction': data['direction'], 'step': step, 'units': data['units']}
         if action == 'zero':
             if data.get('axis') not in AXES:
                 raise _BadRequest('bad axis')
@@ -258,10 +270,11 @@ class PendantServer:
                 token = server.token
                 if bool(token) and hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8')):
                     return True     # the right token is never delayed or locked out: Stop/hold must stay immediate
-                if server.locked_out(client):
-                    return False    # a locked address gets no delay either: no thread sleeps for it
-                server.note_failure(client)
-                time.sleep(FAILURE_DELAY_S)     # a guess costs time; only this client thread waits
+                if not server.locked_out(client):
+                    server.note_failure(client)
+                # also for a locked address, else the lockout makes guessing faster; the connection limits
+                # bound the sleeping threads
+                time.sleep(FAILURE_DELAY_S)
                 return False
 
             def _origin_ok(self):
@@ -271,10 +284,11 @@ class PendantServer:
                 parts = urlsplit(self.path)
                 if not self._origin_ok():
                     return self._json(403, {'error': 'forbidden'})
+                if parts.path == '/':
+                    # No token: the page holds no secret and a reload has no token in its URL.
+                    return self._send(200, PAGE_HTML, 'text/html; charset=utf-8')
                 if not self._authorized(parse_qs(parts.query)):
                     return self._json(403, {'error': 'forbidden'})
-                if parts.path == '/':
-                    return self._send(200, PAGE_HTML, 'text/html; charset=utf-8')
                 if parts.path == '/state':
                     return self._json(200, server.snapshot())
                 self._json(404, {'error': 'not found'})

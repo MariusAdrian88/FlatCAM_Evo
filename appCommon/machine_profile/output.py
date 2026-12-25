@@ -140,6 +140,16 @@ def check_probe_moves(profile: MachineProfile, setup: Setup, points, travel_z: f
     return result
 
 
+CORRECTED_HEADER_RE = re.compile(
+    r'^[ \t]*\(Machine profile: ([^()\r\n]*), ([0-9a-f]{12}), XY corrected\)[ \t\r]*$', re.MULTILINE)
+
+
+def corrected_header(text: str) -> Optional[Tuple[str, str]]:
+    """The (profile name, hash) of the header that the correction writes; None: the text has none."""
+    match = CORRECTED_HEADER_RE.search(text)
+    return None if match is None else (match.group(1), match.group(2))
+
+
 def _with_header(text: str, profile: MachineProfile) -> str:
     """One comment line near the top: the profile, its hash and the correction."""
     name = re.sub(r'[()\r\n;]', ' ', profile.name)

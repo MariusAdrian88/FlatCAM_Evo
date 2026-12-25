@@ -789,6 +789,28 @@ class TestInvalidationEvents(unittest.TestCase):
             tool.on_grbl_connect()                                           # a retry is accepted
         self.assertEqual(make_port.call_count, 2)
 
+    def test_a_board_that_boots_slowly_still_connects(self):
+        class BootingFake(CheckFake):
+            requests = 0
+
+            def write(self, data):
+                self.requests += data == b'?'
+                # the boot loader takes all bytes until the second status request
+                return super().write(data) if self.requests > 1 else len(data)
+
+        tool = self.make()[0]
+        tool.grbl_ser_port = None
+        tool._grbl_unclosed_ports = []
+        tool._grbl_connected = False
+        tool._grbl_set_ui_connected = MagicMock()
+        tool.ui.com_list_combo.currentText.return_value = 'COM9'
+        tool.ui.baudrates_list_combo.currentText.return_value = '115200'
+        tool.connect_result_sig = MagicMock()
+        tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        with patch.object(sender_module.serial, 'serial_for_url', return_value=BootingFake()):
+            tool.on_grbl_connect()
+        self.assertIn(b'<', tool.connect_result_sig.emit.call_args.args[0][3])
+
     def test_no_connect_while_an_ecut_port_closes(self):
         tool = self.make()[0]
         ecut_port = MagicMock()                         # prepare_program: an E-Cut port

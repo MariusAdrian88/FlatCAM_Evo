@@ -7,6 +7,7 @@ from PyQt6 import QtWidgets
 from PyQt6.QtCore import QObject, QSignalBlocker
 
 from appCommon.Common import ExclusionAreas
+from appCommon.machine_profile.facts import active_profile_of
 from appCommon.units_registry import convert_options, normalize_units, unit_factor
 from appHandlers.appHistory import HistoryManager, history_of
 from appTool import AppTool
@@ -68,7 +69,18 @@ def refresh_unit_views(app) -> None:
                 entry.setText(snap_entry_text(app.options[key], app.options['units']))
     preferences = getattr(app, 'preferencesUiManager', None)
     if preferences is not None:
-        if preferences.has_pending_edits():
+        pending = preferences.has_pending_edits()
+        # the fields that the active machine profile locks show its values in the units of the app
+        if active_profile_of(app) is not None:
+            from appGUI.machine_profile_ui import apply_machine_profile_locks
+            shown = dict(preferences.locked_values)
+            apply_machine_profile_locks(app)
+            if pending:
+                # the Preferences form stays in the old units as a whole
+                for key, value in shown.items():
+                    if key in preferences.defaults_form_fields:
+                        preferences.defaults_form_fields[key].set_value(value)
+        if pending:
             _ = getattr(builtins, '_', gettext.gettext)
             app.inform.emit(_("Preferences show values in %s") % preferences._shown_units)
         else:

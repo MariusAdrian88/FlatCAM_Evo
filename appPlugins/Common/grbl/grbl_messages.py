@@ -237,15 +237,27 @@ SETTING_TEXTS = {
 }
 
 
-def setting_text(number):
+# grblHAL settings.c: these are masks or modes there, not the booleans of GRBL
+GRBLHAL_SETTING_TEXTS = {
+    5: (N_("Invert limit pins"), N_("mask")),
+    6: (N_("Invert probe pin"), N_("mask")),
+    21: (N_("Hard limits enable"), N_("mask")),
+    22: (N_("Homing cycle enable"), N_("mask")),
+    32: (N_("Mode of operation"), N_("0 normal, 1 laser, 2 lathe")),
+}
+
+
+def setting_text(number, grblhal=False):
     """
     Description and units of a setting, translated.
 
     :param number: the setting number, int or str.
+    :param grblhal: True for a grblHAL controller.
     :return: (description, units); ('', '') if the number is not known.
     """
     try:
-        description, units = SETTING_TEXTS[int(number)]
+        key = int(number)
+        description, units = (GRBLHAL_SETTING_TEXTS.get(key) if grblhal else None) or SETTING_TEXTS[key]
     except (KeyError, ValueError):
         return '', ''
     translate = builtins.__dict__.get('_', gettext.gettext)

@@ -25,6 +25,16 @@ from typing import Optional
 from .ecut_config import EcutBoardConfig
 from .ecut_protocol import EcutError
 
+# Peak slope of the S-curve speed law 6u^5 - 15u^4 + 10u^3. An 'scurve' plan uses the axis limits divided by
+# this as the mean ramp acceleration, so the peak stays at the limit and all distance formulas stay valid.
+SCURVE_PEAK = 1.875
+
+
+def _scurve_distance(entry, peak, ramp_time, t):
+    """Distance (mm) after ``t`` seconds of an S-curve ramp of ``ramp_time`` from speed ``entry`` to ``peak``."""
+    u = min(1.0, t / ramp_time)
+    return entry * t + (peak - entry) * ramp_time * u * u * u * u * (u * (u - 3.0) + 2.5)
+
 
 @dataclass(frozen=True)
 class LinearMove:
@@ -37,6 +47,12 @@ class LinearMove:
     corner_deviation_mm: Optional[float] = None
     # Backlash offsets (counts per axis, board minus logical) that hold after this move; see apply_backlash.
     offset_counts: Optional[tuple[int, ...]] = None
+    # A rapid move that keeps the full axis acceleration: the backlash move of a feed move.
+    full_acceleration: bool = False
+    # A rapid that the rapid override turned into a feed move: it keeps the rapid acceleration and settle pause.
+    reduced_rapid: bool = False
+    # Index of the source action; a backlash move has the index of the move that it belongs to.
+    source: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -80,7 +96,8 @@ def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig):
     ``moves`` are logical (the tool position). Each returned move carries the offsets that hold after it
     (``offset_counts``), so ``plan_linear_path(..., start_offsets=state.offsets)`` gives board targets
     (logical plus offset) and checks the soft limits on the logical position. The compensation is a
-    rapid move of ``backlash_mm`` on the reversing axes only (limited by the axis velocity).
+    rapid move of ``backlash_mm`` on the reversing axes only (limited by the axis velocity). It takes the
+    rapid acceleration scale only when the move after it is a rapid.
     Returns the new moves and the state after them. The first move of an axis only sets its direction.
     """
     if not backlash_active(config):
@@ -112,7 +129,8 @@ def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig):
             target = [None] * 6
             for i, before in reversed_axes.items():
                 target[i] = before / scales[i]
-            out.append(LinearMove(tuple(target), True, None, None, offsets))
+            out.append(LinearMove(tuple(target), True, None, None, offsets,
+                                  full_acceleration=not (move.rapid or move.reduced_rapid), source=move.source))
         out.append(replace(move, offset_counts=offsets))
     return out, BacklashState(tuple(logical[i] + now.offsets[i] for i in range(6)), now.dirs, now.offsets)
 
@@ -128,6 +146,8 @@ class _Profile:
     t_acc: float
     t_cruise: float
     duration: float
+    # S-curve share of each ramp, 0..1. Above 0, acceleration and deceleration are the mean values of the ramps.
+    scurve: float = 0.0
 
     def fraction(self, t: float) -> float:
         if t <= 0:
@@ -136,12 +156,21 @@ class _Profile:
             return 1.0
         if t < self.t_acc:
             distance = self.entry * t + 0.5 * self.acceleration * t * t
+            if self.scurve:
+                distance += self.scurve * (_scurve_distance(self.entry, self.peak, self.t_acc, t) - distance)
         elif t < self.t_acc + self.t_cruise:
             distance = ((self.entry + self.peak) * self.t_acc * 0.5
                         + self.peak * (t - self.t_acc))
         else:
             remaining = self.duration - t
-            distance = self.length - self.exit * remaining - 0.5 * self.deceleration * remaining * remaining
+            if self.scurve:
+                # the braking ramp is the acceleration ramp from the exit speed, run backwards in time
+                ramp_time = self.duration - (self.t_acc + self.t_cruise)
+                straight = self.exit * remaining + 0.5 * self.deceleration * remaining * remaining
+                smooth = _scurve_distance(self.exit, self.peak, ramp_time, remaining)
+                distance = self.length - (straight + self.scurve * (smooth - straight))
+            else:
+                distance = self.length - self.exit * remaining - 0.5 * self.deceleration * remaining * remaining
         return min(1.0, max(0.0, distance / self.length))
 
 
@@ -196,6 +225,9 @@ class PlannedBlock:
     corner_deviation_mm: Optional[float] = None
     # Backlash offset counts (board minus logical) that this block ends with; () when it is not planned with them.
     offsets: tuple[int, ...] = ()
+    # Part of a rapid (not the backlash move of a feed move), and the LinearMove.source of the move.
+    rapid: bool = False
+    source: Optional[int] = None
 
     def iter_segments(self) -> Iterator[tuple[int, ...]]:
         return iter(self.segments)
@@ -222,7 +254,7 @@ def _record_count(duration, max_step_rate):
     return count
 
 
-def _profile(length, entry, exit, nominal, acceleration, deceleration=None):
+def _profile(length, entry, exit, nominal, acceleration, deceleration=None, scurve=0.0):
     deceleration = acceleration if deceleration is None else deceleration
     if acceleration == deceleration:
         peak = min(nominal, math.hypot(math.sqrt(acceleration) * math.sqrt(length), entry * math.sqrt(0.5), exit * math.sqrt(0.5)))
@@ -239,7 +271,7 @@ def _profile(length, entry, exit, nominal, acceleration, deceleration=None):
     duration = t_acc + t_cruise + t_dec
     if not all(math.isfinite(value) for value in (peak, t_acc, t_dec, t_cruise, duration)) or duration <= 0:
         raise EcutError('Motion profile is outside the finite host planning range')
-    return _Profile(length, entry, exit, peak, acceleration, deceleration, t_acc, t_cruise, duration)
+    return _Profile(length, entry, exit, peak, acceleration, deceleration, t_acc, t_cruise, duration, scurve)
 
 
 def soft_limit_violation(axis, position, tolerance):
@@ -333,6 +365,8 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
     if not isinstance(start_steps, Sequence) or len(start_steps) != 6 or any(type(value) is not int or not -0x80000000 <= value <= 0x7fffffff for value in start_steps):
         raise EcutError('Start position requires six signed 32-bit counts')
     offsets = _offsets(start_offsets)
+    scurve = config.scurve_strength / 100.0 if config.acceleration_profile == 'scurve' else 0.0
+    ramp_peak = 1.0 + (SCURVE_PEAK - 1.0) * scurve   # peak slope of the blended speed law
     scales = tuple(axis.steps_per_mm * config.interpolation_factor * int(axis.direction) for axis in config.axes)
     current = tuple(start_steps)
     geometry = []
@@ -376,6 +410,14 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
         velocity = min(config.axes[i].max_velocity_mm_s / abs(unit[i]) for i in range(6) if unit[i])
         acceleration = min(config.axes[i].acceleration_mm_s2 / abs(unit[i]) for i in range(6) if unit[i])
         deceleration = min(config.axes[i].effective_deceleration_mm_s2 / abs(unit[i]) for i in range(6) if unit[i])
+        # tangential ramps only: the corner speed rules keep the axis limits
+        if scurve:
+            acceleration /= ramp_peak
+            deceleration /= ramp_peak
+        soft = (move.rapid or move.reduced_rapid) and not move.full_acceleration
+        if soft:
+            acceleration *= config.rapid_acceleration_percent / 100.0
+            deceleration *= config.rapid_acceleration_percent / 100.0
         if not move.rapid:
             # G94: F is the speed along the XYZ path when X, Y or Z moves (A is coordinated to end with it);
             # a move of the rotary axes alone takes F as degrees/min along its own path.
@@ -391,7 +433,8 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
         geometry.append((current, target, delta, length, unit, velocity, acceleration, deceleration,
                          None if corner is None else min(corner, junction_deviation_mm), tuple(offsets),
                          ratio, rate, bool(any(delta[3:])),
-                         tuple(distance / linear for distance in distances[:3]) if linear else None))
+                         tuple(distance / linear for distance in distances[:3]) if linear else None,
+                         soft, move.source))
         current = target
     if not geometry:
         return []
@@ -435,11 +478,12 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
     blocks = []
     for i, (start, target, delta, length, unit, nominal, acceleration, deceleration, corner, block_offsets, ratio, *_) in _with_checkpoint(enumerate(geometry), checkpoint):
         entry, leave = speeds[i] * ratio, speeds[i + 1] * ratio
-        profile = _profile(length, entry, leave, nominal, acceleration, deceleration)
+        profile = _profile(length, entry, leave, nominal, acceleration, deceleration, scurve)
         max_step_rate = (max(abs(value) for value in delta) / length) * profile.peak
         count = _record_count(profile.duration, max_step_rate)
         blocks.append(PlannedBlock(start, target, entry, leave, nominal, acceleration,
-                                   count * period_s, _Segments(delta, profile, count, scales), corner, block_offsets))
+                                   count * period_s, _Segments(delta, profile, count, scales), corner, block_offsets,
+                                   geometry[i][14], geometry[i][15]))
     return blocks
 
 

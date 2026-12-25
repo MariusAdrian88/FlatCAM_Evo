@@ -19,7 +19,7 @@ from appCommon.SafeEval import safe_eval
 from appPlugins.Common.editor_state import refuse_transform
 
 from camlib import (affine_mirror_matrix, affine_rotate_matrix, affine_skew_matrix, affine_translate_matrix, app_option)
-from appHandlers.appHistory import supports_matrix, transform_metadata
+from appHandlers.appHistory import object_state, restore_object_state, supports_matrix, transform_metadata
 
 import builtins
 from appHandlers.appSourceRegen import schedule as schedule_source, waiting as source_waiting
@@ -41,6 +41,28 @@ def history_guard(history, label, obj):
     return history.snapshot(label, [obj])
 
 
+def change_object(obj, change):
+    """
+    change(obj) moves or transforms the object. For a CNCJob the G-code text (source_file) is made again in the same
+    step. If that fails, the job and its text are put back as they were: the Sender must not get an old text for a
+    moved job.
+
+    :return: False if the object was not changed
+    """
+    if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+        return change(obj) != 'fail'
+    checkpoint, source = object_state(obj), obj.source_file
+    try:
+        done = change(obj) != 'fail' and obj.regenerate_source() is not False
+    except Exception:
+        obj.app.log.exception('change_object()')
+        done = False
+    if not done:
+        restore_object_state(obj, checkpoint)
+        obj.source_file = source
+    return done
+
+
 def _finish_origin_move(app, result, retry):
     """GUI completion shared by lower-left and custom-origin group moves."""
     if not result['refreshed']:
@@ -51,6 +73,7 @@ def _finish_origin_move(app, result, retry):
                 obj.set_offset_values(bounds=bounds)
             except AttributeError:
                 pass
+            app.app_obj.object_changed.emit(obj)
         # Refresh the overlay once, using bounds already computed by the worker.
         app.delete_selection_shape()
         result['refreshed'] = True
@@ -81,13 +104,9 @@ class AppObjectOps(QtCore.QObject):
         self.ui = app.ui
         self.move_origin_finished.connect(self._on_move_origin_finished)
 
-    def _regenerate_cnc_source(self, obj):
-        """
-        After a flip, rotate or skew of a CNCJob: its G-code was transformed, but 'Save CNC Code' writes source_file.
-        Make it again, as Set Origin does. Called inside the history guard, so Undo / Redo keep the matching text.
-        """
-        if str(getattr(obj, 'kind', '')).lower() == 'cncjob' and obj.regenerate_source() is False:
-            self.inform.emit('[ERROR_NOTCL] %s %s...' % (_('Failed.'), _('CNC Machine Code could not be updated')))
+    def _report_not_changed(self, objects):
+        names = ', '.join(str(obj.obj_options.get('name', '')) for obj in objects)
+        self.inform.emit('[ERROR_NOTCL] %s: %s.' % (_("Action was not executed"), names))
 
     def on_flipy(self):
         """
@@ -128,18 +147,25 @@ class AppObjectOps(QtCore.QObject):
 
                 # execute mirroring
                 label = _("Flip on Y axis")
+                failed = []
                 with history_of(self.app).group(label):
                     for obj in obj_list:
                         with history_guard(history_of(self.app), label, obj) as before:
-                            obj.mirror('X', [px, py])
-                            self._regenerate_cnc_source(obj)
+                            done = change_object(obj, lambda item: item.mirror('X', [px, py]))
+                        if not done:
+                            failed.append(obj)
+                            continue
                         history_of(self.app).record_matrix(
                             label, [(obj, affine_mirror_matrix('X', (px, py)), before)])
-                        # the exported text (source_file) must follow the geometry
-                        obj.regenerate_source()
+                        # the exported text (source_file) must follow the geometry; a CNCJob has it already
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
                         obj.plot()
                         self.app.app_obj.object_changed.emit(obj)
-                self.inform.emit('[success] %s.' % _("Flip on Y axis done"))
+                if failed:
+                    self._report_not_changed(failed)
+                else:
+                    self.inform.emit('[success] %s.' % _("Flip on Y axis done"))
 
             except Exception as e:
                 self.inform.emit('[ERROR_NOTCL] %s: %s.' % (_("Action was not executed"), str(e)))
@@ -184,17 +210,25 @@ class AppObjectOps(QtCore.QObject):
 
                 # execute mirroring
                 label = _("Flip on X axis")
+                failed = []
                 with history_of(self.app).group(label):
                     for obj in obj_list:
                         with history_guard(history_of(self.app), label, obj) as before:
-                            obj.mirror('Y', [px, py])
-                            self._regenerate_cnc_source(obj)
+                            done = change_object(obj, lambda item: item.mirror('Y', [px, py]))
+                        if not done:
+                            failed.append(obj)
+                            continue
                         history_of(self.app).record_matrix(
                             label, [(obj, affine_mirror_matrix('Y', (px, py)), before)])
-                        obj.regenerate_source()
+                        # the exported text (source_file) must follow the geometry; a CNCJob has it already
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
                         obj.plot()
                         self.app.app_obj.object_changed.emit(obj)
-                self.inform.emit('[success] %s.' % _("Flip on X axis done"))
+                if failed:
+                    self._report_not_changed(failed)
+                else:
+                    self.inform.emit('[success] %s.' % _("Flip on X axis done"))
 
             except Exception as e:
                 self.inform.emit('[ERROR_NOTCL] %s: %s.' % (_("Action was not executed"), str(e)))
@@ -253,16 +287,24 @@ class AppObjectOps(QtCore.QObject):
 
                     label = _("Rotate")
                     matrix = affine_rotate_matrix(-float(num), (px, py))
+                    failed = []
                     with history_of(self.app).group(label):
                         for sel_obj in obj_list:
                             with history_guard(history_of(self.app), label, sel_obj) as before:
-                                sel_obj.rotate(-float(num), point=(px, py))
-                                self._regenerate_cnc_source(sel_obj)
+                                done = change_object(sel_obj, lambda item: item.rotate(-float(num), point=(px, py)))
+                            if not done:
+                                failed.append(sel_obj)
+                                continue
                             history_of(self.app).record_matrix(label, [(sel_obj, matrix, before)])
-                            sel_obj.regenerate_source()
+                            # the exported text (source_file) must follow the geometry; a CNCJob has it already
+                            if str(getattr(sel_obj, 'kind', '')).lower() != 'cncjob':
+                                sel_obj.regenerate_source()
                             sel_obj.plot()
                             self.app.app_obj.object_changed.emit(sel_obj)
-                    self.inform.emit('[success] %s' % _("Rotation done."))
+                    if failed:
+                        self._report_not_changed(failed)
+                    else:
+                        self.inform.emit('[success] %s' % _("Rotation done."))
                 except Exception as e:
                     self.inform.emit('[ERROR_NOTCL] %s: %s' % (_("Rotation movement was not executed."), str(e)))
                     return
@@ -304,13 +346,18 @@ class AppObjectOps(QtCore.QObject):
 
                 label = _("Skew on X axis")
                 matrix = affine_skew_matrix(num, 0, (xminimal, yminimal))
+                failed = []
                 with history_of(self.app).group(label):
                     for obj in obj_list:
                         with history_guard(history_of(self.app), label, obj) as before:
-                            obj.skew(num, 0, point=(xminimal, yminimal))
-                            self._regenerate_cnc_source(obj)
+                            done = change_object(obj, lambda item: item.skew(num, 0, point=(xminimal, yminimal)))
+                        if not done:
+                            failed.append(obj)
+                            continue
                         history_of(self.app).record_matrix(label, [(obj, matrix, before)])
-                        obj.regenerate_source()
+                        # the exported text (source_file) must follow the geometry; a CNCJob has it already
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
 
                         # make sure to update the Offset field in Properties Tab
                         try:
@@ -320,7 +367,10 @@ class AppObjectOps(QtCore.QObject):
 
                         obj.plot()
                         self.app.app_obj.object_changed.emit(obj)
-                self.inform.emit('[success] %s' % _("Skew on X axis done."))
+                if failed:
+                    self._report_not_changed(failed)
+                else:
+                    self.inform.emit('[success] %s' % _("Skew on X axis done."))
 
     def on_skewy(self):
         """
@@ -359,13 +409,18 @@ class AppObjectOps(QtCore.QObject):
 
                 label = _("Skew on Y axis")
                 matrix = affine_skew_matrix(0, num, (xminimal, yminimal))
+                failed = []
                 with history_of(self.app).group(label):
                     for obj in obj_list:
                         with history_guard(history_of(self.app), label, obj) as before:
-                            obj.skew(0, num, point=(xminimal, yminimal))
-                            self._regenerate_cnc_source(obj)
+                            done = change_object(obj, lambda item: item.skew(0, num, point=(xminimal, yminimal)))
+                        if not done:
+                            failed.append(obj)
+                            continue
                         history_of(self.app).record_matrix(label, [(obj, matrix, before)])
-                        obj.regenerate_source()
+                        # the exported text (source_file) must follow the geometry; a CNCJob has it already
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
 
                         # make sure to update the Offset field in Properties Tab
                         try:
@@ -375,7 +430,10 @@ class AppObjectOps(QtCore.QObject):
 
                         obj.plot()
                         self.app.app_obj.object_changed.emit(obj)
-                self.inform.emit('[success] %s' % _("Skew on Y axis done."))
+                if failed:
+                    self._report_not_changed(failed)
+                else:
+                    self.inform.emit('[success] %s' % _("Skew on Y axis done."))
 
     def on_set_origin(self):
         """
@@ -477,10 +535,14 @@ class AppObjectOps(QtCore.QObject):
                 obj_list = app_obj.collection.get_list()
 
                 label = _("Set Origin")
+                failed = []
                 with history_of(app_obj).group(label):
                     for obj in obj_list:
                         with history_guard(history_of(app_obj), label, obj) as before:
-                            obj.offset((x, y))
+                            done = change_object(obj, lambda item: item.offset((x, y)))
+                        if not done:
+                            failed.append(obj)
+                            continue
                         history_of(app_obj).record_matrix(label, [(obj, affine_translate_matrix(x, y), before)])
                         app_obj.app_obj.object_changed.emit(obj)
 
@@ -497,11 +559,15 @@ class AppObjectOps(QtCore.QObject):
                         except AttributeError:
                             pass
 
-                app_obj.inform.emit('[success] %s...' % _('Origin set'))
+                if failed:
+                    self._report_not_changed(failed)
+                else:
+                    app_obj.inform.emit('[success] %s...' % _('Origin set'))
 
-                # update the source_file container with the new offset code
+                # update the source_file container with the new offset code; a CNCJob has it already
                 for obj in obj_list:
-                    obj.regenerate_source()
+                    if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                        obj.regenerate_source()
 
                 if noplot_sig is False:
                     app_obj.replot_signal.emit([])
@@ -576,19 +642,26 @@ class AppObjectOps(QtCore.QObject):
                     x = min(bound[0] for bound in bounds)
                     y = min(bound[1] for bound in bounds)
                     label = _("Move to Origin")
+                    not_moved = []
                     with history_of(self.app).group(label):
                         for obj in obj_list:
                             with history_guard(history_of(self.app), label, obj) as before:
-                                failed = obj.offset((-x, -y)) == 'fail'
-                            if failed:
-                                raise ValueError('Object movement failed')
+                                done = change_object(obj, lambda item: item.offset((-x, -y)))
+                            if not done:
+                                if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                                    raise ValueError('Object movement failed')
+                                not_moved.append(str(obj.obj_options.get('name', '')))
+                                continue
                             history_of(self.app).record_matrix(
                                 label, [(obj, affine_translate_matrix(-x, -y), before)])
                             result['updates'].append((obj, obj.bounds()))
                     for obj in obj_list:
                         obj.plot()
                     for obj in obj_list:
-                        obj.regenerate_source()
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
+                    if not_moved:
+                        result['error'] = '%s: %s' % (_("Action was not executed"), ', '.join(not_moved))
             except Exception as error:
                 self.log.exception('Move2Origin failed')
                 result['error'] = str(error)

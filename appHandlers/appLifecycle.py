@@ -72,6 +72,20 @@ class AppLifecycle(QtCore.QObject):
             sender = getattr(self.app, 'grbl_sender_tool', None)
             if sender is not None:
                 sender._toolchange_settings_changed()
+        if key_changed.startswith('tools_grbl_ecut_'):
+            sender = getattr(self.app, 'grbl_sender_tool', None)
+            if sender is not None:
+                if key_changed == 'tools_grbl_ecut_machine':
+                    sender.ecut_machine_preferences_changed()
+                else:
+                    sender.ecut_planner_preferences_changed()
+        # a saved Sender setting replaces the value that a plugin widget set for this session
+        if key_changed.startswith(('tools_grbl_', 'tools_camera_')) or key_changed == 'tools_gcode_fit_view':
+            sender = getattr(self.app, 'grbl_sender_tool', None)
+            if sender is not None:
+                sender.preferences_option_changed(key_changed)
+            else:
+                self.app.__dict__.get('sender_session', {}).pop(key_changed, None)
         if key_changed == 'cncjob_atc':
             self.update_atc_fields()
         # when changing those properties the associated keys change, so we get an updated Properties default Tab

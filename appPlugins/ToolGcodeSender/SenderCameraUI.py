@@ -170,6 +170,11 @@ class CameraView(QtWidgets.QWidget):
             return
         self.video_item.setSize(QtCore.QSizeF(max(1, self.width()), max(1, self.height())))
         self.video_item.setTransformOriginPoint(self.video_item.boundingRect().center())
+        self._fit_video_item()
+
+    def _fit_video_item(self):
+        # an unset scene rect never shrinks: fitInView() would then leave the image centre off the crosshair
+        self.scene.setSceneRect(self.video_item.sceneBoundingRect())
         self.view.fitInView(self.video_item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def resizeEvent(self, event):
@@ -185,7 +190,7 @@ class CameraView(QtWidgets.QWidget):
         self.video_item.setRotation(float(rotation))
         self.video_item.setTransform(QtGui.QTransform().scale(-1 if mirror else 1, 1))
         self.video_item.setTransformOriginPoint(self.video_item.boundingRect().center())
-        self.view.fitInView(self.video_item, Qt.AspectRatioMode.KeepAspectRatio)
+        self._fit_video_item()
         self.overlay.raise_()
 
 
@@ -555,12 +560,15 @@ class SenderCameraUI(QtWidgets.QWidget):
 
     def remember_settings(self):
         self._sync_units()
-        self.app.options['tools_camera_device'] = self.current_camera_id()
-        self.app.options['tools_camera_rotation'] = self.rotation()
-        self.app.options['tools_camera_mirror'] = self.mirror()
-        self.app.options['tools_camera_verify_tolerance'] = self.verify_tolerance()
-        self.app.options['tools_camera_view_tolerance'] = self.view_tolerance()
-        self.app.options['tools_camera_tolerance_units'] = self.units
+        # for this session only (Preferences keep their values); lengths in mm, as Preferences store them
+        to_mm = 25.4 if self.units == 'IN' else 1.0
+        self.app.__dict__.setdefault('sender_session', {}).update({
+            'tools_camera_device': self.current_camera_id(),
+            'tools_camera_rotation': self.rotation(),
+            'tools_camera_mirror': self.mirror(),
+            'tools_camera_verify_tolerance': self.verify_tolerance() * to_mm,
+            'tools_camera_view_tolerance': self.view_tolerance() * to_mm,
+            'tools_camera_tolerance_units': 'MM'})
 
     def preview_usable(self):
         """Enumeration is not evidence of images: require a recent delivered frame."""

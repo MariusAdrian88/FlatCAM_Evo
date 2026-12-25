@@ -229,6 +229,24 @@ class TestToolChangeSender(unittest.TestCase):
             tool.on_toolchange_apply()
             self.assertFalse(any(c.startswith('G10') for c in fake.commands()), state)
 
+    def test_measure_and_apply_restore_the_modes_of_the_console(self):
+        fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
+        typed = ['[GC:G0 G54 G17 G21 G91 G93 M5]', 'ok']
+        fake.replies['$G'] = typed
+
+        def follow(cmd):
+            if cmd == 'G90':
+                fake.replies.pop('$G', None)
+            elif cmd == 'G91':
+                fake.replies['$G'] = typed
+        fake.command_hook = follow
+        tool = make_tool(fake, options(PLATE_REMOVABLE))
+        tool.on_toolchange_measure()
+        self.assertEqual(fake.commands()[-2:], ['G91', 'G93'])
+        tool.on_toolchange_apply()
+        self.assertTrue(any(c.startswith('G10') for c in fake.commands()))
+        self.assertEqual(fake.commands()[-2:], ['G91', 'G93'])
+
     def test_changed_frame_after_contact_never_retracts(self):
         fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
         tool = make_tool(fake, options(PLATE_REMOVABLE))
@@ -323,8 +341,28 @@ class TestToolChangeSender(unittest.TestCase):
         count = fake.probe_count
         fake.x = 10.0
         fake.start_z = 0.0
+        generation = tool._grbl_safety_generation
         tool.on_toolchange_measure()
         self.assertEqual(fake.probe_count, count)
+        # refused before any motion: no hold, no recovery, and the reference stays
+        self.assertNotIn('!', fake.commands())
+        self.assertIsNone(tool._grbl_recovery)
+        self.assertEqual(tool._grbl_safety_generation, generation)
+        fake.x = 0.0
+        tool.on_toolchange_measure()
+        self.assertEqual(tool.toolchange.state(), STATE_MEASURED)
+
+    def test_probe_overshoot_past_the_contact_is_accepted_and_prb_is_the_length(self):
+        from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
+        port = create_virtual_port('virtual_grbl')
+        self.addCleanup(port.close)
+        port.reset_input_buffer()       # the start banner
+        port.settings[122] = 10.0
+        port.probe_heights.append(-0.5)
+        tool = make_tool(port, options(tools_grbl_toolchange_probe_feed=100.0))
+        tool.on_toolchange_calibrate()
+        self.assertIsNone(tool._grbl_recovery)
+        self.assertAlmostEqual(tool.toolchange.reference['contact_machine_z'], -0.5, places=3)
 
     def test_apply_readback_failures_retire_measurement_and_cached_coordinates(self):
         for fault in ('malformed', 'moved', 'stale_wco', 'unacknowledged'):
@@ -1059,6 +1097,32 @@ class TestHostToolChangePolicy(unittest.TestCase):
         tool._profile_present.assert_called_once()
         self.assertIsNotNone(tool._tool_pause)
         self.assertIsNone(tool._grbl_op)
+
+    def test_resume_of_a_machine_that_is_not_idle_sends_nothing_and_keeps_the_pause(self):
+        for case in ('motion that ends after the position read', 'motion that starts before the stream worker'):
+            with self.subTest(case=case):
+                tool, fake = self.start('pause')
+                prepare, verify = tool._prepare_tool_resume, tool._verify_live_setup
+                if case.startswith('motion that ends'):
+                    def prepare_in_motion(*args):
+                        fake.state = 'Jog'
+                        try:
+                            return prepare(*args)
+                        finally:
+                            fake.state = 'Idle'
+                    tool._prepare_tool_resume = prepare_in_motion
+                else:
+                    def verify_then_move(context, then):
+                        fake.state = 'Jog'
+                        verify(context, then)
+                    tool._verify_live_setup = verify_then_move
+                written = self.resume(tool, fake)
+                self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
+                self.assertIsNotNone(tool._tool_pause)
+                self.assertIsNone(tool._grbl_op)
+                tool._prepare_tool_resume, tool._verify_live_setup = prepare, verify
+                fake.state = 'Idle'
+                self.assertIn('X30', self.resume(tool, fake))
 
     def test_resume_refused_by_the_final_setup_read_keeps_the_pause(self):
         tool, fake = self.start('pause')

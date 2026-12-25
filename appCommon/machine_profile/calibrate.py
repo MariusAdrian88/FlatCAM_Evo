@@ -74,19 +74,25 @@ def pattern_square(L):
     return [(0, 0), (L, 0), (L, L), (0, L)]
 
 
-def pattern_gcode(L, z_cut, z_move, feed, decimals=4):
+def pattern_gcode(L, z_cut, z_move, feed, decimals=4, spindle=0, dwell='G4 P3'):
     """
     The G-code (mm, absolute) of the calibration square outline: it starts at the zero corner, cuts the 4 sides at
     `z_cut` with the feed and returns to the zero corner. The text is design G-code: the caller decides about the
-    correction (the calibration cut itself is never corrected).
+    correction (the calibration cut itself is never corrected). With a `spindle` speed above 0 the program starts
+    the spindle, waits with the `dwell` block and stops it at the end.
     """
     def num(value):
         return '%.*f' % (decimals, value)
 
     corners = pattern_square(L)
-    lines = ['(Calibration square, side %s mm)' % num(L), 'G21', 'G90', 'G00 Z%s' % num(z_move),
-             'G00 X%s Y%s' % (num(0), num(0)), 'G01 Z%s F%s' % (num(z_cut), num(feed))]
+    lines = ['(Calibration square, side %s mm)' % num(L), 'G21', 'G90', 'G00 Z%s' % num(z_move)]
+    if spindle:
+        lines += ['M3 S%d' % spindle, dwell]
+    lines += ['G00 X%s Y%s' % (num(0), num(0)), 'G01 Z%s F%s' % (num(z_cut), num(feed))]
     for x, y in corners[1:] + corners[:1]:
         lines.append('G01 X%s Y%s F%s' % (num(x), num(y), num(feed)))
-    lines += ['G00 Z%s' % num(z_move), 'M02']
+    lines.append('G00 Z%s' % num(z_move))
+    if spindle:
+        lines.append('M5')
+    lines.append('M02')
     return '\n'.join(lines) + '\n'

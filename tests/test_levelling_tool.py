@@ -152,6 +152,9 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.probe_finished_sig = MagicMock()
     if isinstance(tool, ToolGCodeSender):
         tool.probe_finished_sig.emit.side_effect = tool._on_probe_finished
+    tool.probe_checked_sig = MagicMock()
+    if isinstance(tool, ToolGCodeSender):
+        tool.probe_checked_sig.emit.side_effect = lambda resume: tool._on_probe_checked(resume)
     tool.stream_progress_sig = MagicMock()
     tool._console_pending = collections.deque(maxlen=5000)
     tool._progress_latest = None
@@ -865,7 +868,9 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
                 tool.probing_gcode_text = text
                 output = mock_open()
                 with patch('appPlugins.ToolLevelling.FCFileSaveDialog.get_saved_filename',
-                           return_value=('C:/tmp/probe.nc', '')), patch('builtins.open', output):
+                           return_value=('C:/tmp/probe.nc', '')), \
+                        patch('appPlugins.ToolLevelling.Levelling.open', output, create=True):
+                    # only the writer of the plugin is mocked: the profile gate reads the real profile file
                     tool.app.get_last_save_folder.return_value = 'C:/tmp'
                     self.assertNotEqual(tool.on_save_probing_gcode(), 'fail')
                 written = ''.join(call.args[0] for call in output().write.call_args_list)
@@ -2748,10 +2753,37 @@ class TestGrblProbeRun(unittest.TestCase):
 
 
     def test_unconfirmed_modes_send_no_motion(self):
-        fake = FakeGrbl(replies={'$G': ['[GC:G0 G54 G17 G21 G91 G94]', 'ok']})
+        for gc, message in (('G91 G94 M5', ''), ('G90 G94 M3', 'Stop the spindle'),
+                            ('G90 G94', 'Stop the spindle')):    # on, and not reported
+            with self.subTest(gc=gc):
+                fake = FakeGrbl(replies={'$G': ['[GC:G0 G54 G17 G21 %s]' % gc, 'ok']})
+                tool, target = self._tool(fake)
+                self._run(tool)
+                self._assert_no_motion(fake)
+                self.assertTrue(any(message in t for t in emitted(tool)))
+
+    def test_grblhal_retracts_after_a_refused_probe(self):
+        class BlockOnError(FakeGrbl):     # grblHAL: after an error each G-code line until an empty or $ line fails
+            blocked = False
+            refused = []
+
+            def _answer(self, cmd):
+                if cmd == '' or cmd.startswith('$'):
+                    self.blocked = False
+                    if cmd == '':
+                        return self._send('ok')
+                elif cmd != '?' and (self.blocked or cmd.startswith('G38.2')):
+                    self.blocked = True
+                    self.refused.append(cmd)
+                    return self._send('error:9')
+                super()._answer(cmd)
+
+        fake = BlockOnError()
         tool, target = self._tool(fake)
+        tool._grbl_grblhal = True
         self._run(tool)
-        self._assert_no_motion(fake)
+        self.assertEqual(len(fake.refused), 1)
+        self.assertIsNone(tool._grbl_recovery)
 
     def test_invalid_inputs_schedule_nothing(self):
         for field, value in (('pdepth_entry', float('nan')), ('feedrate_probe_entry', 'abc'),

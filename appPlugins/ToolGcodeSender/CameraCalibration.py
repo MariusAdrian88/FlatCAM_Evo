@@ -30,6 +30,8 @@ CAMERA_Z_MISMATCH = 'z_mismatch'
 # the user selects the limits and they are persisted with their units
 VERIFY_TOLERANCE_MM = 0.05
 VIEW_Z_TOLERANCE_MM = 0.5
+# the machine must leave the capture position this far before a verification can prove anything
+MOVE_BEFORE_VERIFY_MM = 1.0
 
 ORIENTATIONS = (0, 90, 180, 270)
 
@@ -136,6 +138,8 @@ class CameraCalibration:
         self.rotation = 0
         self.mirror = False
         self._pending = None
+        # XY of the camera capture while the machine did not leave it
+        self._unmoved = None
         self.verified = False
         self._verified_session = None
         self._verified_tolerance = None
@@ -266,6 +270,10 @@ class CameraCalibration:
             self._pending = None
             return False, 'capture_sequence_changed'
 
+        if not self._left((pending['x'], pending['y']), machine_xyz, units):
+            # the camera can not sit where the drill sits: the machine did not jog
+            return False, 'not_moved'
+
         self.offset = offset_from_references((pending['x'], pending['y']), machine_xyz)
         self.reference = (pending['x'], pending['y'])
         self.view_z = float(machine_xyz[2])
@@ -276,7 +284,20 @@ class CameraCalibration:
         self.has_calibration = True
         self._clear_verification()
         self._pending = None
+        self._unmoved = (float(machine_xyz[0]), float(machine_xyz[1]))
         return True, 'ok'
+
+    @staticmethod
+    def _left(origin, machine_xy, units):
+        """:return: True if `machine_xy` is farther from `origin` than the move needed before a check."""
+        limit = MOVE_BEFORE_VERIFY_MM / 25.4 if units == 'IN' else MOVE_BEFORE_VERIFY_MM
+        return math.hypot(machine_xy[0] - origin[0], machine_xy[1] - origin[1]) >= limit
+
+    def note_position(self, machine_xy, units):
+        """A reported machine position: remember that the machine left the camera capture position."""
+        if (self._unmoved is not None and _units(units) == self.units and
+                _finite(machine_xy[0], machine_xy[1]) and self._left(self._unmoved, machine_xy, self.units)):
+            self._unmoved = None
 
     def state(self, session_id, units, camera_id, rotation, mirror, machine_z=None, view_tolerance=None,
               tolerance=None):
@@ -319,11 +340,14 @@ class CameraCalibration:
             return False, 'no_fresh_z' if not _finite(machine_z) else 'invalid_position', None
         if tolerance is not None and _positive(tolerance) is None:
             return False, 'invalid_tolerance', None
+        self.note_position(machine_xy, units)
         state, reason = self.state(
             session_id, units, camera_id, rotation, mirror, machine_z=machine_z,
             view_tolerance=view_tolerance, tolerance=tolerance)
         if state not in (CAMERA_STORED, CAMERA_VERIFIED):
             return False, reason, None
+        if self._unmoved is not None:
+            return False, 'not_moved', None
         predicted = camera_to_spindle(machine_xy, self.offset)
         distance = math.hypot(predicted[0] - self.reference[0], predicted[1] - self.reference[1])
         limit = verify_tolerance(units, tolerance)

@@ -6,7 +6,7 @@ from appObjects.ObjectCollection import GeometryObject, GerberObject, ExcellonOb
 from appGUI.GUIElements import DialogBoxChoice
 from appCommon.SafeEval import safe_eval
 from appHandlers.appJoinConvert import JOIN_KINDS, join_sources
-from appHandlers.appObjectOps import _finish_origin_move, history_guard
+from appHandlers.appObjectOps import _finish_origin_move, change_object, history_guard
 from appPlugins.Common.editor_state import refuse_transform
 from camlib import affine_translate_matrix, app_option, deepcopy_keep_geometry, merge_zones
 
@@ -714,19 +714,26 @@ class appEditor(QtCore.QObject):
                         location = (cx, cy)
 
                     label = _("Custom Origin")
+                    not_moved = []
                     with history_of(self.app).group(label):
                         for obj in obj_list:
                             with history_guard(history_of(self.app), label, obj) as before:
-                                failed = obj.offset((-location[0], -location[1])) == 'fail'
-                            if failed:
-                                raise ValueError('Object movement failed')
+                                done = change_object(obj, lambda item: item.offset((-location[0], -location[1])))
+                            if not done:
+                                if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                                    raise ValueError('Object movement failed')
+                                not_moved.append(str(obj.obj_options.get('name', '')))
+                                continue
                             history_of(self.app).record_matrix(
                                 label, [(obj, affine_translate_matrix(-location[0], -location[1]), before)])
                             result['updates'].append((obj, obj.bounds()))
                     for obj in obj_list:
                         obj.plot()
                     for obj in obj_list:
-                        obj.regenerate_source()
+                        if str(getattr(obj, 'kind', '')).lower() != 'cncjob':
+                            obj.regenerate_source()
+                    if not_moved:
+                        result['error'] = '%s: %s' % (_("Action was not executed"), ', '.join(not_moved))
             except Exception as error:
                 self.log.exception('Custom Origin failed')
                 result['error'] = str(error)

@@ -13,6 +13,7 @@ import builtins
 import gettext
 
 import appTranslation as fcTranslate
+from appTool import AppTool
 
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
@@ -68,7 +69,7 @@ def leave_editor_of_removed_object(app):
 
     # a tool of the editor and the G-code editor have tabs of their own
     index = app.ui.notebook.indexOf(app.ui.plugin_tab)
-    if index >= 0:
+    if index >= 0 and not AppTool.machine_needs_panel(app):
         app.ui.notebook.setCurrentWidget(app.ui.properties_tab)
         app.ui.notebook.removeTab(index)
     for index in range(app.ui.plot_tab_area.count()):
