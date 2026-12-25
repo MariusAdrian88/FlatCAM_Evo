@@ -25,6 +25,7 @@ from shapely.ops import unary_union
 
 from appPlugins.ToolLevelling import ToolLevelling
 from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+from appPlugins.Common.grbl.grbl_client import GrblClient
 from appPlugins.Common.levelling_interp import parse_height_map_line
 from copy import deepcopy
 import math
@@ -65,7 +66,7 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.app.app_units = units
     tool.app.options = {}
     if isinstance(tool, ToolGCodeSender):
-        tool._grbl_init_state()
+        tool.grbl = GrblClient(tool)
     tool._al_init_state()
     tool.app.inform_shell = MagicMock()
     # the dock keeps the console that _console() sets: no new parentless console per call
@@ -452,7 +453,7 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     tool.app.app_units = units
     tool.app.options = {}       # no active machine profile
     if isinstance(tool, ToolGCodeSender):
-        tool._grbl_init_state()
+        tool.grbl = GrblClient(tool)
     tool._al_init_state()
     tool.ui = MagicMock()
     tool.ui.plot_probing_pts_cb.get_value.return_value = False

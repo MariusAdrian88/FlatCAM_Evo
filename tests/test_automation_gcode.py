@@ -100,9 +100,10 @@ def machine_client():
     job = SimpleNamespace(kind='cncjob', obj_options=dict(name='checked'), source_file='G21\nG1 X1 F100')
     calls = []
     sender = SimpleNamespace(
-        _grbl_connected=True, grbl_ser_port=object(), _grbl_connect_attempt=object(), _grbl_op=None, _start_seq=1,
-        _grbl_safety_generation=1, _controller_state='Idle', _controller_state_time=time.monotonic(),
-        _grbl_close_pending=False,
+        grbl=SimpleNamespace(
+            _grbl_connected=True, grbl_ser_port=object(), _grbl_connect_attempt=object(), _grbl_op=None, _start_seq=1,
+            _grbl_safety_generation=1, _controller_state='Idle', _controller_state_time=time.monotonic(),
+            _grbl_close_pending=False),
         units='MM', _target=lambda: job, _job_text=lambda target: target.source_file,
         action_allowed=lambda action: None, _machine_situation=lambda: 'idle',
         _start_inputs=lambda op: SimpleNamespace(
@@ -112,7 +113,6 @@ def machine_client():
             com_list_combo=field('COM9'), baudrates_list_combo=field(115200),
             network_host_entry=field('localhost'), network_port_entry=field(23),
             jog_fr_entry=field(100), spindle_rpm_entry=field(1000)))
-    sender.grbl = sender
     for method in ('on_grbl_connect', 'on_start', '_on_hold_button', 'on_stream_stop',
                    '_on_resume_button', 'on_grbl_jog', 'on_spindle_button'):
         setattr(sender, method, lambda *args, _method=method, **kwargs: calls.append((_method, args, kwargs)))

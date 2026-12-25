@@ -1096,14 +1096,14 @@ class _FakeController:
     """Stands in for the Sender: GRBL / E-Cut text answers of the controller."""
 
     def __init__(self, answers, status='<Idle|MPos:10.000,20.000,5.000|FS:0,0>', connected=True, inches=False):
-        self.grbl = self
+        from types import SimpleNamespace
         self.answers = answers
         self.status = status
         self.asked = []
-        self._grbl_connected = connected
-        self._grbl_report_inches = inches
-        self._grbl_caps = None
-        self.grbl_ser_port = object() if connected else None
+        self.grbl = SimpleNamespace(
+            _grbl_connected=connected, _grbl_report_inches=inches, _grbl_caps=None,
+            grbl_ser_port=object() if connected else None,
+            _grbl_transact=self.transact, _grbl_query_status=lambda op, timeout=2.0: self.status)
         self._live_cache = None
         self.live_setup_key = None
 
@@ -1111,14 +1111,11 @@ class _FakeController:
         from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
         return ToolGCodeSender.live_setup(self, op, profile, dialect, refresh)
 
-    def _grbl_transact(self, op, command, timeout=10.0, echo=True, guard=None):
+    def transact(self, op, command, timeout=10.0, echo=True, guard=None):
         self.asked.append(command)
         if command not in self.answers:
             return '', 'timeout'
         return self.answers[command], 'ok'
-
-    def _grbl_query_status(self, op, timeout=2.0):
-        return self.status
 
 
 _GRBL_ANSWERS = {
@@ -1144,7 +1141,7 @@ def test_sender_live_setup_reads_each_item_of_the_grbl_controller_separately():
     setup = _live(fake, refresh=True)
     assert setup.units == 'inch' and setup.start == (10.0, 20.0, 5.0)
     assert setup.wcs_offsets['G54'] == (-100.0, -50.0, -20.0) and setup.tlo == 0.5
-    fake._grbl_report_inches = True
+    fake.grbl._grbl_report_inches = True
     setup = _live(fake, refresh=True)
     assert setup.start == pytest.approx((254.0, 508.0, 127.0))
     assert setup.wcs_offsets['G54'] == pytest.approx((-2540.0, -1270.0, -508.0))

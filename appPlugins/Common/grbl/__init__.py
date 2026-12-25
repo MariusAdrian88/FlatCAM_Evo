@@ -8,12 +8,12 @@
 GRBL 1.1 serial motion controller for FlatCAM.
 
 grbl_protocol holds the pure parsers for the GRBL replies (standard library only).
-grbl_client holds GrblClientMixin, the serial client of the GRBL Sender Plugin.
+grbl_client holds GrblClient, the serial client of the GRBL Sender Plugin.
 grbl_client is not imported here because it needs pyserial and the app translations.
 
 Usage:
     from appPlugins.Common.grbl import parse_grbl_status_report
-    from appPlugins.Common.grbl.grbl_client import GrblClientMixin
+    from appPlugins.Common.grbl.grbl_client import GrblClient
 """
 
 from .grbl_protocol import (

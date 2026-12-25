@@ -2332,8 +2332,7 @@ class TestJobEstimate(unittest.TestCase):
         port = SimpleNamespace(get_motion_settings=lambda: {
             'axes': [{'acceleration_mm_s2': 50.0, 'deceleration_mm_s2': 10.0}] * 4,
             'hardware': {'junction_deviation_mm': 0.01}})
-        tool = SimpleNamespace(grbl_ser_port=port, _ecut_settings_capable=lambda port: True)
-        tool.grbl = tool
+        tool = SimpleNamespace(grbl=SimpleNamespace(grbl_ser_port=port), _ecut_settings_capable=lambda port: True)
         self.assertEqual(ToolGCodeSender._estimate_motion(tool), motion)
 
         def seconds(lines, units='MM'):

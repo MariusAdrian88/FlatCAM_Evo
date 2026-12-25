@@ -8,18 +8,15 @@
 The GRBL serial client of the GRBL Sender Plugin: 1 operation owns the port at
 a time, every reply is classified, and an uncertain motion latches recovery.
 
-The class that uses GrblClientMixin must have self.app and must call
-self._grbl_init_state() in __init__. The client reaches the plugin through self.host, which must have:
-- units, the units of the plugin;
-- the signals grbl_port_closed_sig, op_changed_sig, console_line_sig, spindle_state_sig, reply_overdue_sig,
-  al_result_ready_sig and edge_probe_result_sig;
-- emit_sender_status(report, op), service_stream_spindle(op) and simulation_open().
+GrblClient is an object of its own. The plugin makes it with GrblClient(self) and keeps it as self.grbl. The client
+reaches the plugin only through self.host; GrblHost lists what the plugin must have.
 """
 
 import math
 import re
 import time
 import threading
+from typing import Protocol
 
 import serial
 import serial.tools.list_ports
@@ -749,13 +746,32 @@ def list_serial_ports():
     return [port_info.device for port_info in serial.tools.list_ports.comports()]
 
 
-class GrblClientMixin:
-    # temporary, until the client is an object of its own: the plugin that owns the client is this object
-    @property
-    def host(self):
-        return self
+class GrblHost(Protocol):
+    """
+    What GrblClient needs from the plugin that owns it. The client reads each member at the time of the use.
+    The signals belong to the plugin, because only a QObject can have them; a worker thread can emit them.
+    """
+    app: object
+    units: str
+    grbl_port_closed_sig: object
+    op_changed_sig: object
+    console_line_sig: object
+    spindle_state_sig: object
+    reply_overdue_sig: object
+    al_result_ready_sig: object
+    edge_probe_result_sig: object
 
-    def _grbl_init_state(self):
+    def emit_sender_status(self, report, op): ...
+
+    def service_stream_spindle(self, op) -> bool: ...
+
+    def simulation_open(self) -> bool: ...
+
+
+class GrblClient:
+    def __init__(self, host: GrblHost):
+        self.host = host
+        self.app = host.app
         # True while the IO tab monitors the controller (set by the Sender, set_io_monitor)
         self._io_monitor_active = False
         # Counts the events that make a pending levelled Start request old (A8.3). It changes only

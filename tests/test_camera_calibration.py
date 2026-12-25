@@ -170,6 +170,7 @@ class TestCameraCalibrationValidity(unittest.TestCase):
 
 def make_camera_tool():
     """ToolGCodeSender with only the state the camera handlers touch."""
+    from appPlugins.Common.grbl.grbl_client import GrblClient
     from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
     tool = ToolGCodeSender.__new__(ToolGCodeSender)
@@ -180,7 +181,7 @@ def make_camera_tool():
     tool.app.app_units = 'MM'
     tool.app.options = dict(AppDefaults.factory_defaults)
     tool.app.defaults = tool.app.options
-    tool._grbl_init_state()
+    tool.grbl = GrblClient(tool)
     tool._al_init_state()
     tool.units = 'MM'
     tool.decimals = 4

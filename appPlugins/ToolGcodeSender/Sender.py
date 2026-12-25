@@ -44,7 +44,7 @@ from appPlugins.Common.gcode_segment import split_long_moves, parse_toolpath, _w
 from appPlugins.Common.levelling_interp import build_bilinear_grid
 from appPlugins.ToolGcodeSender import SenderGen, SenderKeys, SenderEstimate, SenderMacros, SenderPendant
 from appPlugins.Common.grbl.grbl_client import (
-    GrblClientMixin, STATUS_POLL, IO_STATUS, IO_STATUS_PERIOD, MONITOR_OPS, is_controller_banner, is_grblhal_banner,
+    GrblClient, STATUS_POLL, IO_STATUS, IO_STATUS_PERIOD, MONITOR_OPS, is_controller_banner, is_grblhal_banner,
     is_native_jog_banner, list_serial_ports,
     stream_lines, StepGate, validate_stream_lines, _GrblProbeAbort, GRBL_RX_BUFFER, GRBL_MAX_LINE, HOMING_LINE_RE)
 from appPlugins.Common.grbl.grbl_protocol import parse_grbl_identity, grbl_capabilities, single_axis_homing_axes
@@ -228,7 +228,7 @@ class EcutBoardError(Exception):
     """The E-Cut board check failed (no board, no hidapi): the text is shown to the user as it is."""
 
 
-class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
+class ToolGCodeSender(LevellingCoreMixin, CNCjob, AppTool):
     CONTINUOUS_JOG_LEASE_S = 0.15   # the native jog ends when the GUI does not renew it within this time
     grbl_port_closed_sig = QtCore.pyqtSignal()
     # the hash of the correction that the height map was probed under (None: no correction)
@@ -497,17 +497,15 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
         except RuntimeError:
             pass  # the application already deleted the dock
 
-    # temporary, until the mixins become objects of their own: the client and the levelling part are this object
-    @property
-    def grbl(self):
-        return self
-
+    # temporary, until the mixin becomes an object of its own: the levelling part is this object
     @property
     def levelling(self):
         return self
 
     def __init__(self, app):
         self.app = app
+        # before AppTool.__init__: Qt can call event() while it builds the widget
+        self.grbl = GrblClient(self)
         self.decimals = self.app.decimals
 
         AppTool.__init__(self, app)
@@ -517,7 +515,6 @@ class ToolGCodeSender(LevellingCoreMixin, GrblClientMixin, CNCjob, AppTool):
             app=app
         )
         self._al_init_state()
-        self._grbl_init_state()
         # what the replaced plugin of the last project knew of the machine (see uninstall())
         self.grbl._grbl_recovery, self.grbl._grbl_stream_dirty = self.app.__dict__.pop(
             'sender_machine_recovery', (None, False))
