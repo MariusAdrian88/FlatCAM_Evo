@@ -1096,11 +1096,13 @@ class _FakeController:
     """Stands in for the Sender: GRBL / E-Cut text answers of the controller."""
 
     def __init__(self, answers, status='<Idle|MPos:10.000,20.000,5.000|FS:0,0>', connected=True, inches=False):
+        self.grbl = self
         self.answers = answers
         self.status = status
         self.asked = []
         self._grbl_connected = connected
         self._grbl_report_inches = inches
+        self._grbl_caps = None
         self.grbl_ser_port = object() if connected else None
         self._live_cache = None
         self.live_setup_key = None

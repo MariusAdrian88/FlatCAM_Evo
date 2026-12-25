@@ -83,7 +83,7 @@ def actions():
 def sender_estop(ui, key=None):
     """E-Stop of the G-code Sender: nothing if the tool does not exist or has no ready port."""
     sender = ui.app.grbl_sender_tool
-    if sender is not None and sender._grbl_port_ready():
+    if sender is not None and sender.grbl._grbl_port_ready():
         sender.on_emergency_stop()
 
 

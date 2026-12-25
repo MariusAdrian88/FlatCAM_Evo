@@ -106,18 +106,18 @@ def _eligible(sender, action, args):
         raise ValueError(str(reason))
     cache = vars(sender)
     if action in ('connect', 'disconnect'):
-        if (cache.get('_grbl_op') is not None or cache.get('_grbl_close_pending')
-                or (cache.get('_grbl_connect_attempt') is not None and not cache.get('_grbl_connected'))
+        if (sender.grbl._grbl_op is not None or sender.grbl._grbl_close_pending
+                or (sender.grbl._grbl_connect_attempt is not None and not sender.grbl._grbl_connected)
                 or cache.get('_continuous_jog') is not None
                 or cache.get('_connect_dialog_open')
                 or (cache.get('_reconnect_timer') is not None and cache['_reconnect_timer'].isActive())):
             raise ValueError('Wait for the sender connection or operation to finish.')
-        connected = sender.grbl_ser_port is not None
+        connected = sender.grbl.grbl_ser_port is not None
         if connected != (action == 'disconnect'):
             raise ValueError('Connection state does not match the requested action.')
     if action not in ('connect', 'disconnect', 'hold', 'stop'):
-        stamp = cache.get('_controller_state_time')
-        if (not cache.get('_grbl_connected') or not _number(stamp)
+        stamp = sender.grbl._controller_state_time
+        if (not sender.grbl._grbl_connected or not _number(stamp)
                 or not 0 <= time.monotonic() - stamp <= 3):
             raise ValueError('A fresh connected controller state is required.')
     if action == 'jog':
@@ -135,14 +135,14 @@ def _eligible(sender, action, args):
 def _snapshot(client, sender, action, args):
     cache = vars(sender)
     # Keep identities separately: deepcopy must not replace ports, operations or jobs.
-    identities = (sender, sender.grbl_ser_port, cache.get('_grbl_op'), cache.get('_tool_pause'),
-                  cache.get('_grbl_connect_attempt'))
+    identities = (sender, sender.grbl.grbl_ser_port, sender.grbl._grbl_op, cache.get('_tool_pause'),
+                  sender.grbl._grbl_connect_attempt)
     values = dict(connection=_connection(sender), situation=sender._machine_situation(),
-                  state=cache.get('_controller_state'), substate=cache.get('_hold_substate'),
-                  seq=cache.get('_start_seq'), safety=cache.get('_grbl_safety_generation'),
-                  connected=cache.get('_grbl_connected'), units=sender.units,
+                  state=sender.grbl._controller_state, substate=cache.get('_hold_substate'),
+                  seq=sender.grbl._start_seq, safety=sender.grbl._grbl_safety_generation,
+                  connected=sender.grbl._grbl_connected, units=sender.units,
                   job_name=cache.get('job_target_name'), spindle=cache.get('_spindle_on'))
-    port = sender.grbl_ser_port
+    port = sender.grbl.grbl_ser_port
     values['connected_target'] = getattr(port, 'port', None)
     if action == 'jog':
         values['feed'] = sender.ui.jog_fr_entry.get_value()

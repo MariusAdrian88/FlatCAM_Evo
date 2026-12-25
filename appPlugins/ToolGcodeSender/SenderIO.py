@@ -137,7 +137,8 @@ class SenderIOController:
             return
         if self.kind is None:
             page.set_signals([], [])
-            page.set_message(_("Not connected") if not self.tool._grbl_port_ready() else _("Reading the controller"))
+            page.set_message(
+                _("Not connected") if not self.tool.grbl._grbl_port_ready() else _("Reading the controller"))
         else:
             page.set_signals(self.inputs_spec, self.outputs_spec)
             page.set_message('')
@@ -151,7 +152,7 @@ class SenderIOController:
         Builds the signal list of the controller.
         """
         tool = self.tool
-        if port is None or port is not tool.grbl_ser_port or not tool._grbl_port_ready():
+        if port is None or port is not tool.grbl.grbl_ser_port or not tool.grbl._grbl_port_ready():
             return
         self.generation += 1
         self.port = port
@@ -167,8 +168,8 @@ class SenderIOController:
     def _discover_grbl(self):
         tool = self.tool
         self.kind = 'grbl'
-        caps = tool.__dict__.get('_grbl_caps') or grbl_capabilities(None)
-        grblhal = tool.__dict__.get('_grbl_grblhal', False)
+        caps = tool.grbl._grbl_caps or grbl_capabilities(None)
+        grblhal = tool.grbl._grbl_grblhal
         self.input_names = grbl_io_signals(caps)
         self.inputs_spec = []
         for name in self.input_names:
@@ -241,7 +242,7 @@ class SenderIOController:
     def evaluate(self):
         """io_active = the IO tab is current, the dock is visible and a controller is connected."""
         tool = self.tool
-        active = bool(self._page_shown() and tool._grbl_port_ready() and self.kind is not None)
+        active = bool(self._page_shown() and tool.grbl._grbl_port_ready() and self.kind is not None)
         if active == self.active:
             self.refresh()
             return
@@ -278,21 +279,21 @@ class SenderIOController:
     def request_full_report(self):
         """grblHAL: the real-time 0x87 asks for a full report (accessories included)."""
         tool = self.tool
-        if tool.__dict__.get('_grbl_grblhal', False):
-            with tool._grbl_op_lock:
-                tool._grbl_write_realtime_locked(b'\x87')
+        if tool.grbl._grbl_grblhal:
+            with tool.grbl._grbl_op_lock:
+                tool.grbl._grbl_write_realtime_locked(b'\x87')
 
     # --------------------------------------------------------------------------------------- reports
 
     def on_status_report(self, report):
         """A status report of the current port (GUI thread)."""
         tool = self.tool
-        if self.kind != 'grbl' or self.port is not tool.grbl_ser_port:
+        if self.kind != 'grbl' or self.port is not tool.grbl.grbl_ser_port:
             self.refresh()
             return
         self.report_time = self.clock()
         self.input_states, self.input_reason = decode_grbl_pins(report, self.input_names, self.pin_report)
-        grblhal = tool.__dict__.get('_grbl_grblhal', False)
+        grblhal = tool.grbl._grbl_grblhal
         if 'accessory' in report or (not grblhal and 'ov' in report):
             self.acc_states = decode_grbl_accessory(report, grblhal, self.acc_states)
             self.unconfirmed.clear()
@@ -301,8 +302,8 @@ class SenderIOController:
             pending = self.pending
             if pending is not None and pending['accepted'] and self.acc_states[pending['name']] == pending['wanted']:
                 self._clear_pending()       # an opposite readback keeps it: the "not confirmed" timeout still fires
-        if report['state'].split(':')[0] == 'Alarm' or tool.__dict__.get('_grbl_mpg_owned') \
-                or tool.__dict__.get('_grbl_sd_owned'):
+        if report['state'].split(':')[0] == 'Alarm' or tool.grbl._grbl_mpg_owned \
+                or tool.grbl._grbl_sd_owned:
             self.clear_commanded()
         self.refresh()
 
@@ -321,19 +322,19 @@ class SenderIOController:
     def block_reason(self, for_write=False):
         """:return: why the outputs are disabled (str), or None if a request is allowed (Part F)."""
         tool = self.tool
-        if not tool._grbl_port_ready():
+        if not tool.grbl._grbl_port_ready():
             return _("Not connected")
-        if self.kind is None or self.port is not tool.grbl_ser_port:
+        if self.kind is None or self.port is not tool.grbl.grbl_ser_port:
             return _("The controller discovery is not finished")
-        op = tool._grbl_op
+        op = tool.grbl._grbl_op
         if (op is not None and op.name == 'stream') or tool.__dict__.get('_program_paused') \
                 or tool.__dict__.get('_simulation') is not None:
             return _("A job is running")
-        if tool._controller_state.split(':')[0] == 'Alarm':
+        if tool.grbl._controller_state.split(':')[0] == 'Alarm':
             return _("The controller is in Alarm")
-        if tool._grbl_recovery is not None or tool._grbl_reset_pending:
+        if tool.grbl._grbl_recovery is not None or tool.grbl._grbl_reset_pending:
             return _("The controller needs recovery")
-        if tool.__dict__.get('_grbl_mpg_owned') or tool.__dict__.get('_grbl_sd_owned'):
+        if tool.grbl._grbl_mpg_owned or tool.grbl._grbl_sd_owned:
             return _("An external source controls the controller")
         if self.kind == 'ecut':
             if self.ecut_state.get('busy'):
@@ -349,7 +350,7 @@ class SenderIOController:
         # A G-code line gets no 'ok' in Hold or Door and stays queued in the controller.
         # Flood and Mist are real-time toggles on GRBL, and the E-Cut writes no line.
         if self.kind != 'ecut' and name not in COOLANT_BYTE \
-                and self.tool._controller_state.split(':')[0] in ('Hold', 'Door'):
+                and self.tool.grbl._controller_state.split(':')[0] in ('Hold', 'Door'):
             return _("The controller is in Hold or Door")
         if not wanted:
             return None
@@ -419,7 +420,7 @@ class SenderIOController:
     def tick(self):
         """The 200 ms timer while the IO tab is active: freshness, deadlines and the e-Cut read."""
         now = self.clock()
-        if self.kind == 'ecut' and self.port is self.tool.grbl_ser_port:
+        if self.kind == 'ecut' and self.port is self.tool.grbl.grbl_ser_port:
             try:
                 self.ecut_state = self.port.get_io_state()
             except (OSError, ValueError, RuntimeError):
@@ -452,12 +453,12 @@ class SenderIOController:
         self.pending = None
 
     def _new_pending(self, name, wanted, kind):
-        self.pending = {'name': name, 'wanted': wanted, 'kind': kind, 'port': self.tool.grbl_ser_port,
+        self.pending = {'name': name, 'wanted': wanted, 'kind': kind, 'port': self.tool.grbl.grbl_ser_port,
                         'generation': self.generation, 'accepted': False, 'deadline': None}
         return self.pending
 
     def _current(self, pending):
-        return (pending is self.pending and pending['port'] is self.tool.grbl_ser_port
+        return (pending is self.pending and pending['port'] is self.tool.grbl.grbl_ser_port
                 and pending['generation'] == self.generation)
 
     def on_output_requested(self, name, wanted):
@@ -502,11 +503,11 @@ class SenderIOController:
             return self.block_reason(for_write=True) or self._output_refusal(name, wanted)
 
         def task(op):
-            text, status = tool._grbl_transact(op, command, timeout=10.0, guard=guard)
+            text, status = tool.grbl._grbl_transact(op, command, timeout=10.0, guard=guard)
             tool.io_result_sig.emit((pending, status, text))
             return False        # a command that does not move: no wait for Idle
 
-        if not tool._grbl_start_op('IO output', task, motion=True):
+        if not tool.grbl._grbl_start_op('IO output', task, motion=True):
             self._clear_pending()
 
     def _coolant_write(self, name, wanted):
@@ -518,14 +519,14 @@ class SenderIOController:
             return
         pending = self._new_pending(name, wanted, 'coolant')
         sent = False
-        with tool._grbl_op_lock:
+        with tool.grbl._grbl_op_lock:
             reason = self.block_reason(for_write=True)
-            if reason is None and tool._controller_state.split(':')[0] not in ('Idle', 'Run', 'Hold'):
+            if reason is None and tool.grbl._controller_state.split(':')[0] not in ('Idle', 'Run', 'Hold'):
                 reason = _("The controller is not ready")
             if reason is None:
-                sent = tool._grbl_write_realtime_locked(COOLANT_BYTE[name])
-                if sent and tool.__dict__.get('_grbl_grblhal', False):
-                    tool._grbl_write_realtime_locked(b'\x87')
+                sent = tool.grbl._grbl_write_realtime_locked(COOLANT_BYTE[name])
+                if sent and tool.grbl._grbl_grblhal:
+                    tool.grbl._grbl_write_realtime_locked(b'\x87')
         if not sent:
             self._clear_pending()
             self._message(reason or _("The command was not sent"))
@@ -599,7 +600,7 @@ class SenderIOController:
         if entry is None:
             return
         pending = self._new_pending(name, wanted, 'ecut')
-        op = tool._grbl_reserve('E-Cut settings')
+        op = tool.grbl._grbl_reserve('E-Cut settings')
         if op is None:
             self._clear_pending()
             return

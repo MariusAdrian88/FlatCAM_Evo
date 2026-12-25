@@ -1260,7 +1260,7 @@ def _status(client, accept=None):
     if editing:
         result['editing'] = editing
     sender = app.grbl_sender_tool
-    if sender is not None and vars(sender).get('_grbl_connected'):
+    if sender is not None and sender.grbl._grbl_connected:
         situation = sender._machine_situation()
         if situation.startswith('stream') or situation in ('tool_pause', 'held'):
             result['machine_job'] = dict(state=situation, job=vars(sender).get('job_target_name'))

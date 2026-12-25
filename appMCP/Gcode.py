@@ -441,11 +441,12 @@ def dispatch(client, name, args):
         args = deepcopy(args)
         if name == 'flatcam_machine_status':
             sender = client.app.grbl_sender_tool
-            cache = vars(sender) if sender is not None else {}
-            stamp = cache.get('_controller_state_time', float('-inf'))
+            if sender is None:
+                return dict(status='ok', cached=True, connected=None, state=None, age_seconds=None)
+            stamp = sender.grbl._controller_state_time
             age = time.monotonic() - stamp if isfinite(stamp) else None
-            return dict(status='ok', cached=True, connected=cache.get('_grbl_connected'),
-                        state=cache.get('_controller_state') if age is not None else None, age_seconds=age)
+            return dict(status='ok', cached=True, connected=sender.grbl._grbl_connected,
+                        state=sender.grbl._controller_state if age is not None else None, age_seconds=age)
         objects = client.targets(args)
         if len(objects) != 1:
             return _error('invalid_target', 'Select exactly one object.')

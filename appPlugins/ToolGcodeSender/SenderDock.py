@@ -115,8 +115,8 @@ class GrblConfiguration(QtWidgets.QWidget):
 
     def update_controls(self):
         supported = self.tool._configuration_supported()
-        busy = self.tool.__dict__.get('_grbl_op') is not None
-        recovery = self.tool.__dict__.get('_grbl_recovery') is not None
+        busy = self.tool.grbl._grbl_op is not None
+        recovery = self.tool.grbl._grbl_recovery is not None
         self.refresh_button.setEnabled(supported and not busy)
         self.apply_button.setEnabled(supported and not busy and not recovery and self.identity is not None)
         self.save_button.setEnabled(bool(self.values))
@@ -223,7 +223,7 @@ class GrblConfiguration(QtWidgets.QWidget):
                 outcome += ' · ' + _('Readback failed; previous value shown')
             if status == 'ok' and re.search(r'reset|reboot', reply, re.IGNORECASE):
                 outcome += ' · ' + reply
-            description, units = setting_text(number, self.tool._grbl_grblhal)
+            description, units = setting_text(number, self.tool.grbl._grbl_grblhal)
             if description and units:
                 description += ' (' + units + ')'
             for column, text in enumerate(('$' + number, description or _('Firmware setting'),
