@@ -744,6 +744,7 @@ class EcutAPI:
         self._spindle_waiting = False           # a program spindle word waits for the end of a hold
         self._operator_stopped_spindle = False  # M5 in that wait: the program word starts it again
         self._limit_off = None                  # the limit input that a jog leaves now
+        self._limit_jog = False                 # a limit jog runs, also after its input is released
         self._hold_spindle = None   # (direction, rpm) at the hold, when a manual command changed the spindle
         self._records = None        # the records of the present stream
         self._spindle_action_callback = None  # a prepared program adjusts its spindle actions here
@@ -1957,11 +1958,13 @@ class EcutAPI:
         return self._jog_active
 
     def jog_start(self, axis: int, direction: int = 0, feed_mm_min: Optional[float] = None,
-                  *, should_continue: Optional[Callable[[], bool]] = None) -> None:
+                  *, should_continue: Optional[Callable[[], bool]] = None,
+                  max_travel_mm: Optional[float] = None) -> None:
         """Stream on the owning worker; release requests a planned braking tail.
 
         Direction 0 is positive, 1 negative. The caller must service release or
         provide a live dead-man callback. USB access stays on this calling thread.
+        ``max_travel_mm`` caps the table travel; a backlash take-up is not part of it.
         """
         self._require_state(State.IDLE)
         self._require_no_hold()
@@ -1971,7 +1974,8 @@ class EcutAPI:
             raise EcutError('A continuous jog is already active')
         self._jog_cancel.clear()
         # the arguments and the feed are checked before the take-up moves the axis
-        next(iter_jog_segments(self._config, tuple(self._acc.steps), axis, direction, feed_mm_min, lambda: False), None)
+        next(iter_jog_segments(self._config, tuple(self._acc.steps), axis, direction, feed_mm_min, lambda: False,
+                               max_travel_mm=max_travel_mm), None)
 
         def held():
             keep = should_continue is None or should_continue()
@@ -2000,7 +2004,8 @@ class EcutAPI:
             return
         # the soft bound of the jog runs on the logical position
         start = tuple(steps - offset for steps, offset in zip(self._acc.steps, self._backlash_offset))
-        segments = iter_jog_segments(self._config, start, axis, direction, feed_mm_min, held)
+        segments = iter_jog_segments(self._config, start, axis, direction, feed_mm_min, held,
+                                     max_travel_mm=max_travel_mm, start_offsets=tuple(self._backlash_offset))
         # Validation and first release check happen before changing state or USB.
         self._set_state(State.RUNNING)
         try:
@@ -2115,7 +2120,8 @@ class EcutAPI:
         target = [None] * 6
         target[axis] = (steps[axis] - before[1][axis]) / scale
         try:
-            move = LinearMove(tuple(target), True, None, None, after.offsets, full_acceleration=True)
+            feed = self._limit_takeup_feed()
+            move = LinearMove(tuple(target), feed is None, feed, None, after.offsets, full_acceleration=True)
             segments = plan_path_segments(self._config, steps, [move],
                                           feed_override=self._feed_override, checkpoint=self._planning_checkpoint,
                                           junction_deviation_mm=self._config.junction_deviation_mm,
@@ -2156,11 +2162,13 @@ class EcutAPI:
                             'permitted, and only with one active limit input; else move the axis by hand'
                             % (', '.join(active) or 'none, reset first'))
         self._limit_off = away
+        self._limit_jog = True
         try:
             self.push_config()
             yield
         finally:
             self._limit_off = None
+            self._limit_jog = False
             if self._state == State.IDLE:   # the operator resets after the move
                 self._fault_alarm = 1
                 self._fault_reason = ('Limit input %s is still active: check its side and wiring, then jog again'
@@ -2168,26 +2176,28 @@ class EcutAPI:
                                       'Off the limit input %s: reset to continue' % away)
                 self.estop()
 
+    def _limit_takeup_feed(self) -> Optional[float]:
+        """Feed of a backlash take-up in a limit jog; None: the take-up is a rapid."""
+        if not self._limit_jog:
+            return None
+        # the planner multiplies the feed by the override: the cap is for the speed after it
+        return self.LIMIT_OFF_FEED_MM_MIN / max(1.0, self._feed_override)
+
     def jog_off_limit(self, axis: int, direction: int, feed_mm_min: float,
                       *, should_continue: Optional[Callable[[], bool]] = None) -> None:
         """Continuous jog away from the active limit input, at a low speed."""
         with self._leaving_limit(axis, direction):
-            start = self._acc.steps[axis]
-            scale = abs(self._axis_scale(axis))
-
-            def keep():
-                if should_continue is not None and not should_continue():
-                    return False
-                return self._limit_off is None or abs(self._acc.steps[axis] - start) / scale < self.LIMIT_OFF_MAX_MM
-
-            self.jog_start(axis, direction, min(feed_mm_min, self.LIMIT_OFF_FEED_MM_MIN), should_continue=keep)
+            self.jog_start(axis, direction, min(feed_mm_min, self.LIMIT_OFF_FEED_MM_MIN),
+                           should_continue=should_continue, max_travel_mm=self.LIMIT_OFF_MAX_MM)
 
     def step_off_limit(self, axis: int, distance_mm: float, feed_mm_min: float) -> None:
         """One jog step away from the active limit input, at a low speed."""
         if not 0 < abs(distance_mm) <= self.LIMIT_OFF_MAX_MM:
             raise EcutError('Jog off a limit: the step must be at most %g mm' % self.LIMIT_OFF_MAX_MM)
         with self._leaving_limit(axis, 0 if distance_mm > 0 else 1):
-            self.jog_step(axis, distance_mm, min(feed_mm_min, self.LIMIT_OFF_FEED_MM_MIN))
+            # the planner multiplies the feed by the override: the cap is for the speed after it
+            cap = self.LIMIT_OFF_FEED_MM_MIN / max(1.0, self._feed_override)
+            self.jog_step(axis, distance_mm, min(feed_mm_min, cap))
 
     def jog_step(self, axis: int, distance_mm: float, feed_mm_min: Optional[float] = None) -> None:
         self._require_connected()
@@ -3172,7 +3182,8 @@ class EcutAPI:
             moves.append(LinearMove(tuple(target), action.rapid, feed, action.corner_deviation_mm,
                                     reduced_rapid=action.reduced_rapid, source=index))
             virtual.advance(total)
-        moves, end = apply_backlash(moves, BacklashState(tuple(start_steps), tuple(dirs), tuple(offsets)), self._config)
+        moves, end = apply_backlash(moves, BacklashState(tuple(start_steps), tuple(dirs), tuple(offsets)), self._config,
+                                    takeup_feed_mm_min=self._limit_takeup_feed())
         segments = plan_path_segments(self._config, tuple(start_steps), moves, feed_override=self._feed_override,
                                       junction_deviation_mm=self._config.junction_deviation_mm,
                                       checkpoint=self._planning_checkpoint, start_offsets=tuple(offsets))

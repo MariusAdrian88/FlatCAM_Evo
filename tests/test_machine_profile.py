@@ -1605,3 +1605,36 @@ def test_a_selected_profile_that_cannot_be_loaded_refuses_the_file(tmp_path, con
     options['global_machine_profile'] = 'None'
     assert active_profile_problem(app) is None
     assert gate_file_text('None', str(tmp_path), '', 'G00 X10 Y10\n', 'default', 'MM').ok
+
+
+def test_the_axis_words_of_a_dwell_move_the_machine_and_are_checked():
+    from appCommon.machine_profile.correct import CorrectionRefused
+    profile = _bed_profile()
+    # GRBL: only P is the time. Also without spaces, in lower case and with a modal move of an earlier line.
+    for line, setup in (('g4p1x150', {'dialect': 'GRBL_11'}), ('G4 X150', {'source': 'controller'}),
+                        ('G4 P1 G0 X150', {}), ('G4 P1 X150', {})):
+        kinds = _kinds(line + '\n', profile, **setup)[1]
+        assert (ViolationKind.OUT_OF_BED, 1, 'reject') in kinds, line
+        with pytest.raises(CorrectionRefused, match='dwell with axis words'):
+            _correct(line + '\n', **setup)
+    # a plain dwell of another dialect stays a time, and a correct dwell keeps its text
+    result, kinds = _kinds('G4 X150\nG04 F150\nG4 S150\n', profile)
+    assert not kinds and _correct('G4 X150\nG4 P1\n') == 'G4 X150\nG4 P1\n'
+    # GRBL keeps the F of a dwell line as the feed of the next move
+    kinds = _kinds('G4 P1 F900\nG1 X10\n', _bed_profile(feed_xy_max=500.0), dialect='GRBL_11')[1]
+    assert [(k, line) for k, line, _s in kinds] == [(ViolationKind.FEED, 2)]
+
+
+def test_a_feed_mode_that_is_not_mm_per_minute_never_passes_the_feed_limit():
+    profile = _bed_profile(feed_xy_max=500.0)
+    program = 'G1 X50 F20\nG1 X60 F20\n'
+    for mode in ('G93', 'G95', None):
+        kinds = _kinds(program, profile, feed_mode=mode)[1]
+        assert [(k, line) for k, line, _s in kinds] == [(ViolationKind.UNVERIFIED, 1), (ViolationKind.UNVERIFIED, 2)]
+        assert not _kinds('G94\n' + program, profile, feed_mode=mode)[1]
+    # G95 stays on until G94, also after G93
+    assert len(_kinds('G93\nG95\n' + program, profile)[1]) == 2
+    # without a feed limit an unknown mode hides nothing
+    assert not _kinds(program, _bed_profile(), feed_mode=None)[1]
+    # the F word of the inverse time mode is no feed after G94
+    assert [k for k, _l, _s in _kinds('G93\nG1 X50 F20\nG94\nG1 X60\n', profile)[1]] == [ViolationKind.UNVERIFIED] * 2

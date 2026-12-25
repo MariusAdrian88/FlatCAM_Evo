@@ -2137,9 +2137,19 @@ def test_a_limit_alarm_permits_only_a_jog_away_from_the_switch(motion):
             jog(axis, sign)
             wait_for(lambda: received(b'error:9'))
             assert list(api.position_steps) == start
+        records, send_motion = [], api._usb.send_motion
+        api._usb.send_motion = lambda values: (records.extend(values), send_motion(values))[1]
+        if motion == 'step':
+            lines.clear()
+            port.write(b'$J=G20 G21 G91 X-0.1 F2\n')     # 2 unit words
+            wait_for(lambda: received(b'error:21'))
+            assert list(api.position_steps) == start
+            api.feed_override = 2.0
         jog(0, -1)
         wait_for(lambda: received(b'still active'))
         assert api.position_steps[0] < start[0] and api.position_steps[1:] == start[1:]
+        if motion == 'step':                             # 1 record = 1 ms: the override does not pass the cap
+            assert len(records) * 0.001 >= 0.5 / (api.LIMIT_OFF_FEED_MM_MIN / 60)
         pressed[0] = False
         port.write(b'?')
         wait_for(lambda: received(b'<Alarm'))    # only a reset ends the alarm
@@ -2147,6 +2157,108 @@ def test_a_limit_alarm_permits_only_a_jog_away_from_the_switch(motion):
         wait_for(lambda: received(b'E-Cut host adapter'))
         port.write(b'?')
         wait_for(lambda: received(b'<Idle'))
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('motion', ['continuous', 'step'])
+def test_the_backlash_take_up_of_a_limit_jog_stays_within_the_cap(motion):
+    import struct
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    api.config.axes[0].backlash_mm = 0.5
+    api.config.axes[0].backlash_compensation_enabled = True
+    api.config.unverified.backlash = True
+    poll, pressed = api._usb.poll, [False]
+
+    def switch():
+        frame = poll()
+        return dataclasses.replace(frame, inputs_0_15=frame.inputs_0_15 | 4) if pressed[0] else frame
+
+    api._usb.poll = switch
+    port = EcutSenderPort(api=api, timeout=0.2)
+    lines, records, send_motion = [], [], api._usb.send_motion
+    api._usb.send_motion = lambda values: (records.extend(values), send_motion(values))[1]
+    scale = api.config.axes[0].steps_per_mm * api.config.interpolation_factor
+    cap = api.LIMIT_OFF_FEED_MM_MIN / 60 * scale / 1000             # counts per 1 ms record
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    def counts():
+        return [abs(struct.unpack_from('>6h', record, 4)[0]) for record in records]
+
+    def step(distance):
+        lines.clear()
+        records.clear()
+        port.write(b'$J=G91 G21 X%.1f F600\n' % distance)
+        wait_for(lambda: received(b'ok'))
+        wait_for(lambda: not port._active and api.state == State.IDLE)
+
+    try:
+        wait_for(lambda: received(b'E-Cut host adapter'))
+        step(1)
+        step(-.5)                                                   # a reversal away from any switch
+        assert max(counts()) > 2 * cap                              # keeps the rapid take-up
+        step(.5)
+        pressed[0] = True                                           # the next jog off it reverses again
+        wait_for(lambda: received(b'ALARM:1'))
+        api.feed_override = 2.0
+        records.clear()
+        start = api.logical_position_mm()[0]
+        if motion == 'step':
+            port.write(b'$J=G91 G21 X-0.5 F600\n')
+        else:
+            port.start_jog(0, 1, 600)
+            for _ in range(40):
+                port.refresh_jog()
+                time.sleep(0.02)
+            port.stop_jog()
+        wait_for(lambda: received(b'still active'))
+        moved = counts()
+        # the board travels the take-up of 0.5 mm on top of the tool travel
+        assert sum(moved) / scale - (start - api.logical_position_mm()[0]) == pytest.approx(0.5, abs=1e-3)
+        assert max(sum(moved[i:i + 50]) for i in range(len(moved) - 49)) <= 50 * cap + 2
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('ramp', [200, 1, .1])
+def test_a_jog_off_a_stuck_limit_switch_stays_within_the_cap(monkeypatch, ramp):
+    from types import SimpleNamespace
+    from appPlugins.Common.ecut import ecut_controller
+
+    clock = [0.0]       # the controller paces the jog on this clock: no real waits
+    monkeypatch.setattr(ecut_controller, 'time', SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    axis = api.config.axes[0]
+    axis.acceleration_mm_s2 = axis.deceleration_mm_s2 = ramp
+    scale = axis.steps_per_mm * api.config.interpolation_factor
+    poll = api._usb.poll
+
+    def stuck():
+        frame = poll()
+        return dataclasses.replace(frame, inputs_0_15=frame.inputs_0_15 | 4)
+
+    api._usb.poll = stuck
+    port = EcutSenderPort(api=api, timeout=0.2)
+    port.JOG_LEASE_SECONDS = 60
+    lines = []
+
+    def received(text):
+        lines.extend(port.readlines())
+        return any(text in line for line in lines)
+
+    try:
+        wait_for(lambda: received(b'ALARM:1'))
+        start = api.position_steps[0]
+        wait_for(lambda: not port._active and port._jog_request is None)
+        port.start_jog(0, 1, 100)
+        wait_for(lambda: received(b'still active'), timeout=20)
+        assert 4.99 <= abs(api.position_steps[0] - start) / scale <= 5
     finally:
         port.close()
 

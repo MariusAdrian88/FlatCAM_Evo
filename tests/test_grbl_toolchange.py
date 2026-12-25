@@ -1415,7 +1415,7 @@ class TestRefusedToolResume(unittest.TestCase):
                 patch.object(sender_module, 'parse_grbl_status_report', return_value={'state': 'Idle'}), \
                 patch.object(sender_module, 'parse_grbl_modal', return_value={
                     'units': 'mm', 'wcs': 'G54', 'distance_mode': 'G90', 'motion_mode': 'G0', 'plane': 'G17',
-                    'arc_mode': 'G91.1'}), \
+                    'arc_mode': 'G91.1', 'feed_mode': 'G94'}), \
                 patch.object(sender_module, 'parse_grbl_offsets', return_value={}), \
                 patch.object(sender_module, 'setup_from_controller', return_value=SimpleNamespace()), \
                 patch.object(sender_module.dataclasses, 'replace', return_value=SimpleNamespace()), \

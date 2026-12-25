@@ -31,6 +31,7 @@ def has_reject(result: Optional[CheckResult]) -> bool:
 def _setup_assumptions(setup: Setup) -> list:
     items = (('start position', setup.start), ('units', setup.units), ('distance mode', setup.distance_mode),
              ('arc mode', setup.arc_mode), ('plane', setup.plane), ('motion mode', setup.motion_mode),
+             ('feed mode', setup.feed_mode),
              ('work offsets', setup.wcs_offsets), ('active WCS', setup.active_wcs), ('G92', setup.g92),
              ('TLO', setup.tlo))
     lines = ['%s: %s' % (name, 'unknown' if value is None else 'declared %s' % (value,)) for name, value in items]
@@ -40,7 +41,8 @@ def _setup_assumptions(setup: Setup) -> list:
 
 
 def setup_from_controller(profile: MachineProfile, dialect: Optional[str], units: Optional[str], machine_pos,
-                          wcs_offsets, active_wcs: Optional[str], g92, tlo) -> Setup:
+                          wcs_offsets, active_wcs: Optional[str], g92, tlo,
+                          feed_mode: Optional[str] = None) -> Setup:
     """
     The setup of a check from the live state of the controller. `machine_pos` is the machine position (M) that the
     controller reports; the start of the check is that position. Every argument may be None (= unknown).
@@ -48,7 +50,8 @@ def setup_from_controller(profile: MachineProfile, dialect: Optional[str], units
     return Setup(profile_hash=content_hash(profile), dialect=dialect,
                  wcs_offsets=None if wcs_offsets is None else {k: tuple(v) for k, v in wcs_offsets.items()},
                  active_wcs=active_wcs, g92=None if g92 is None else tuple(g92), tlo=tlo,
-                 start=None if machine_pos is None else tuple(machine_pos), units=units, source='controller')
+                 start=None if machine_pos is None else tuple(machine_pos), units=units, source='controller',
+                 feed_mode=feed_mode)
 
 
 def setup_from_profile(profile: MachineProfile, dialect: Optional[str], units: str) -> Setup:
@@ -60,7 +63,8 @@ def setup_from_profile(profile: MachineProfile, dialect: Optional[str], units: s
         start = tuple(float(m) for m in profile.end)
     return Setup(profile_hash=content_hash(profile), dialect=dialect, wcs_offsets={'G54': offset},
                  active_wcs='G54', g92=(0.0, 0.0, 0.0), tlo=0.0, start=start, units=units, distance_mode='G90',
-                 arc_mode='G91.1', plane='G17', motion_mode='G0')
+                 arc_mode='G91.1', plane='G17', motion_mode='G0',
+                 feed_mode='G94')
 
 
 def correction_matrix(profile: Optional[MachineProfile]):
@@ -119,6 +123,24 @@ def parse_probe_header(text: str) -> Optional[dict]:
     if found is None:
         return None
     return {'hash': found.group(1), 'units': found.group(2), 'frame': found.group(3)}
+
+
+# a saved height map holds design points, so it must not look like a probe log, which is mapped back on import
+HEIGHTMAP_HEADER = re.compile(r'\(MP:HEIGHTMAP\s+hash=(\S+)\s+units=([^\s)]+)\)')
+
+
+def heightmap_header(digest: Optional[str], units: str) -> str:
+    """The first line of a saved height map made under the calibration `digest` (hash 'none' without a correction)."""
+    return '(MP:HEIGHTMAP hash=%s units=%s)\n' % (digest or 'none',
+                                                  'inch' if str(units).upper() in ('IN', 'INCH') else 'mm')
+
+
+def parse_heightmap_header(text: str) -> Optional[dict]:
+    """The `(MP:HEIGHTMAP ...)` data of a saved height map: {hash, units}, or None without it."""
+    found = HEIGHTMAP_HEADER.search(text)
+    if found is None:
+        return None
+    return {'hash': found.group(1), 'units': found.group(2)}
 
 
 def check_probe_moves(profile: MachineProfile, setup: Setup, points, travel_z: float, depth: float,

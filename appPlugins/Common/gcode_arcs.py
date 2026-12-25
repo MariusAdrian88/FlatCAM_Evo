@@ -15,21 +15,25 @@ def _code_words(line):
 def arcs_need_live_modes(lines):
     """
     :return: True if the program has an arc and it does not set the units, the distance mode, the plane or the feed
-        mode itself up to its first arc (or possible arc: an I, J or R word). The state of the controller then
-        decides how the arc runs.
+        mode itself up to its first arc (or possible arc: an I, J or R word), or an axis moves before the units and
+        the distance mode are set. The state of the controller then decides how the arc runs.
     """
-    missing = [{20.0, 21.0}, {90.0, 91.0}, {17.0, 18.0, 19.0}, {93.0, 94.0, 95.0}]
+    units, distance = {20.0, 21.0}, {90.0, 91.0}
+    missing = [units, distance, {17.0, 18.0, 19.0}, {93.0, 94.0, 95.0}]
     motion = None
+    moved_unknown = False       # the position of a move before these modes depends on the controller
     for line in lines:
         words = _code_words(line)
         codes = {value for letter, value in words if letter == 'G'}
         missing = [group for group in missing if not group & codes]
+        if (units in missing or distance in missing) and any(letter in 'XYZA' for letter, _value in words):
+            moved_unknown = True
         for code in (0.0, 1.0, 2.0, 3.0, 80.0, 81.0, 82.0, 83.0):
             if code in codes:
                 motion = code
         center = any(letter in 'IJKR' for letter, _value in words)
         if codes & {2.0, 3.0} or (center and motion is None):
-            return bool(missing)
+            return moved_unknown or bool(missing)
     return False
 
 

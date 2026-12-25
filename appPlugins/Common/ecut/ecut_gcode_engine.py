@@ -909,6 +909,9 @@ class EcutGcodeEngine:
         if (91 not in modes or modes - {20, 21, 91} or len(axes) != 1 or len(feeds) != 1 or feeds[0] <= 0
                 or len(words) != sum(letter == 'G' for letter, _ in words) + 2):
             raise GcodeError(9, 'In a limit alarm only an incremental jog of one axis is permitted')
+        groups = [_GROUPS[value] for letter, value in words if letter == 'G']
+        if len(groups) != len(set(groups)):
+            raise GcodeError(21, 'More than one command in a modal group')
         letter, distance = axes[0]
         units = 25.4 if 20 in modes and letter != 'A' else 1
         self.api.step_off_limit('XYZA'.index(letter), distance * units, feeds[0] * units)

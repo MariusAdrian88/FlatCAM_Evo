@@ -680,9 +680,21 @@ class TestHeightmapSave(unittest.TestCase):
         }
         _, _, output_file = self._save(storage)
         written = ''.join(call.args[0] for call in output_file().write.call_args_list)
-        self.assertEqual(written, '1.0,2.0,-0.1\n3.5,4.25,0.2\n')
+        self.assertEqual(written, '(MP:HEIGHTMAP hash=none units=mm)\n1.0,2.0,-0.1\n3.5,4.25,0.2\n')
         self.assertNotIn('[PRB:', written)
         self.assertNotIn('ok', written)
+
+        # an inch project refuses this mm map; a mm project reads it
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'map.txt')
+            with open(path, 'w') as f:
+                f.write(written)
+            for units, accepted in (('IN', False), ('MM', True)):
+                tool = make_tool(storage={}, heights_valid=False)
+                tool.app.app_units = units
+                tool.levelling.import_height_map(path)
+                self.assertEqual(tool.levelling.al_heights_valid, accepted, units)
+                self.assertIsNone(tool.levelling.al_map_calibration)
 
 
 class TestImportHeightMap(unittest.TestCase):
@@ -728,6 +740,21 @@ class TestImportHeightMap(unittest.TestCase):
             if '[ERROR_NOTCL]' in c.args[0]
         ]
         self.assertTrue(error_calls)
+
+    def test_a_file_that_contradicts_itself_is_refused_and_equal_rows_are_merged(self):
+        two_headers = ('(MP:HEIGHTMAP hash=none units=mm)\n0,0,0\n'
+                       '(MP:HEIGHTMAP hash=none units=inch)\n10,0,0.2\n')
+        for text, named, count in (('0,0,0\n10,0,0\n10.004,0,-5\n', 'Lines 2 and 3', 0),
+                                   (two_headers, 'headers', 0),
+                                   ('0,0,0\n0.1,0,1\n0,0,0.000\n', None, 2)):
+            with self.subTest(text=text):
+                tool = make_tool(storage={}, heights_valid=False)
+                tool.levelling.import_height_map(self._write('rows.txt', text))
+
+                self.assertEqual(len(tool.levelling.al_voronoi_geo_storage), count)
+                if named:
+                    errors = [c.args[0] for c in tool.app.inform.emit.call_args_list if 'ERROR' in c.args[0]]
+                    self.assertTrue([e for e in errors if named in e], errors)
 
 
 SHEAR = ((1.0, 0.01), (0.0, 1.0))
@@ -824,6 +851,26 @@ class TestProbeRoundTripThroughTheCorrection(unittest.TestCase):
         rows = [(x, y, plane(x, y)) for x, y in self.grid]
         tool.levelling.import_height_map(self._log(rows, header=''))
         self.assertTrue(tool.levelling.al_heights_valid, self._errors(tool))
+
+    def test_a_saved_height_map_is_imported_again_under_the_same_calibration_only(self):
+        tool = self._tool()
+        tool.levelling.import_height_map(self._log(self._mapped_rows()))
+        saved = os.path.join(self.tmpdir.name, 'map.txt')
+        with patch('appPlugins.Common.levelling_core.FCFileSaveDialog.get_saved_filename',
+                   return_value=(saved, '')):
+            tool.levelling.on_grbl_heightmap_save()
+
+        changed = os.path.join(self.tmpdir.name, 'changed')
+        os.mkdir(changed)
+        for options, accepted in ((self.options, True),
+                                  (calibrated_options(changed, matrix=((1.0, 0.02), (0.0, 1.0))), False)):
+            with self.subTest(accepted=accepted):
+                other = self._tool(options=options)
+                other.levelling.import_height_map(saved)
+                self.assertEqual(other.levelling.al_heights_valid, accepted, self._errors(other))
+                if accepted:
+                    for value in other.levelling.al_voronoi_geo_storage.values():
+                        self.assertAlmostEqual(value['height'], plane(value['point'].x, value['point'].y), places=4)
 
     def test_an_ambiguous_row_is_refused(self):
         from appPlugins.Common.levelling_interp import match_probe_rows
@@ -2305,6 +2352,9 @@ def grbl_env(env):
     tool = env.tool
     tool.grbl.grbl_ser_port = fake
     tool.grbl._grbl_connected = True
+    # the plane over these large boards leaves the default -1 to 2 probe range
+    tool.ui.pdepth_entry.get_value.return_value = -100.0
+    tool.ui.ptravelz_entry.get_value.return_value = 100.0
     return fake
 
 
@@ -2821,6 +2871,14 @@ class TestGrblProbeRun(unittest.TestCase):
         self._run(tool)
         self._assert_stopped_at_probe(tool, fake, probes=2)
 
+    def test_a_contact_outside_the_probe_range_is_not_published(self):
+        for z in (-99.0, 2.5):     # depth -1, travel Z 2
+            with self.subTest(z=z):
+                fake = FakeGrbl(replies={'G38.2': ['[PRB:0.000,0.000,%.3f:1]' % z, 'ok']})
+                tool, target = self._tool(fake)
+                self._run(tool)
+                self._assert_stopped_at_probe(tool, fake)
+
     def test_timeout_holds_and_needs_recovery(self):
         fake = FakeGrbl(replies={'G38.2': []})
         tool, target = self._tool(fake)
@@ -3235,7 +3293,10 @@ class PrecisionGrbl(FakeGrbl):
         self.fine = fine
 
     def _answer(self, cmd):
-        if cmd == '$#':
+        if cmd == '?':     # the tool stands at work Z 0
+            self._send('<%s|MPos:%.4f,%.4f,%.4f|FS:0,0>' % (
+                (self.state,) + tuple(self._report(v) for v in self.offset)))
+        elif cmd == '$#':
             self._send('[G54:%.4f,%.4f,%.4f]' % tuple(self._report(v) for v in self.offset),
                        '[G92:0,0,0]', '[TLO:0]', 'ok')
         elif cmd.startswith('G38.2') and self.fail_probe_at != self.probe_count + 1:
@@ -3727,6 +3788,7 @@ def test_duplicate_probe_records_require_recovery():
 @pytest.mark.parametrize('report,reason', [
     ('<Idle|MPos:0.000,0.000,5.000|WCO:0.000,0.000,0.000|Pn:P>', 'already_triggered'),
     ('<Idle|MPos:0.000,0.000,-1.500|WCO:0.000,0.000,0.000>', 'below_depth'),
+    ('<Idle|MPos:0.000,0.000,-3.000>', 'below_depth'),     # no WCO: the position comes from $#
 ])
 def test_probe_refused_when_pin_is_active(report, reason):
     fake = SafetyGrbl(replies={'?': [report]})
@@ -3752,6 +3814,7 @@ def test_captured_units_drive_probe_scaling():
 
 def test_nonzero_wcs_g92_tlo_offsets():
     fake = SafetyGrbl(replies={
+        '?': ['<Idle|MPos:5.000,7.000,16.000>'],     # work Z 0
         '$#': ['[G54:1,2,3]', '[G92:4,5,6]', '[TLO:7]', 'ok'],
         'G38.2': ['[PRB:5,7,16.25:1]', 'ok'],
     })

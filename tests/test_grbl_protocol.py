@@ -725,6 +725,12 @@ class TestStream(unittest.TestCase):
         self.assertEqual(progress, [(i, len(lines)) for i in range(1, len(lines) + 1)])
         self.assertEqual(port.written, [b'G1 X1 F100\n', b'G1 X2 F100\n', b'M3 S9000\n', b'S12000\n', b'M5\n'])
 
+        # a refused spindle command is named: it is no line of the program
+        port = FakeStreamPort(errors={0: 'error:9'})
+        pending = ['M3 S9000']
+        result = run(port, lines, spindle_command=lambda: pending.pop(0) if pending else None)
+        self.assertEqual((result['status'], result['command'], result['errors']), ('error', 'M3 S9000', []))
+
     def test_check_host_m6_validates_remaining_words_but_native_m6_is_unchanged(self):
         for host in (True, False):
             with self.subTest(host=host):
@@ -1047,6 +1053,22 @@ class TestStream(unittest.TestCase):
                   stall_timeout=30.0)
         self.assertEqual(res['status'], 'finished')
 
+    def test_a_status_report_with_a_bad_field_still_gives_the_state(self):
+        def job(report, check_mode=True):
+            clock = FakeClock()
+            # 1 line fits the receive buffer: the 2nd line waits for the 1st `ok`
+            port = TimedPort(clock, ack_at=5.0, report=report, step=1.0, limit=100.0, rx_size=8)
+            res = run(port, ['G1 X1', 'G1 X2'], rx_size=8, check_mode=check_mode, poll_status=True,
+                      poll_interval=0.2, clock=clock, stall_timeout=30.0)
+            return res['status'], len(port.written)
+
+        self.assertEqual(job(lambda now: '<Idle|MPos:nan,0,0>'), ('error', 1))
+        for check_mode in (True, False):
+            self.assertEqual(job(lambda now: '<Alarm|MPos:nan,0,0>', check_mode), ('alarm', 1))
+        # no readable state in check mode: nothing more is written until a Check report comes
+        self.assertEqual(job(lambda now: '<?|MPos:nan,0,0>'), ('timeout', 1))
+        self.assertEqual(job(lambda now: '<?|MPos:nan,0,0>' if now < 10 else '<Check|MPos:0,0,0>'), ('finished', 2))
+
     def test_single_block_waits_for_the_dwell_sync(self):
         # the controller reports Idle and acknowledges the block before the motion ends; only the
         # `ok` of the sync line (G4 P0, held by the controller until the motion ends) completes the block.
@@ -1215,6 +1237,38 @@ class TestStream(unittest.TestCase):
         self.assertEqual(res['status'], 'finished')
         self.assertEqual([e[0] for e in res['errors']], [2, 7])
 
+    def test_check_mode_error_on_a_long_line_marks_only_that_line(self):
+        bad = 'G1 X' + '1' * 122        # 127 bytes with the line end
+
+        class LatchPort(FakeStreamPort):
+            """grblHAL: after an error each line is refused until an empty line comes."""
+            latched = False
+            lines = []
+
+            def write(self, data):
+                for line in data.splitlines(keepends=True):
+                    self.lines.append(line)
+                    super().write(line)
+                return 'ok'
+
+            def readline(self):
+                if not self.pending:
+                    return b''
+                self.pending.pop(0)
+                line = self.lines.pop(0)
+                if line == b'\n':
+                    self.latched = False
+                elif line.startswith(bad.encode()):
+                    self.latched = True
+                return b'error:20\r\n' if self.latched else b'ok\r\n'
+
+        for rx_size in (127, 128):
+            with self.subTest(rx_size=rx_size):
+                port = LatchPort(rx_size=rx_size)       # asserts that the bytes in flight fit
+                res = run(port, [bad, 'G90'], rx_size=rx_size, max_line=127, check_mode=True, error_reset=True)
+                self.assertEqual((res['status'], res['done']), ('finished', 2))
+                self.assertEqual([e[0] for e in res['errors']], [0])
+
     def test_stop_request_and_stale_at_the_first_write(self):
         with self.subTest(case='stop_request'):
             port = FakeStreamPort()
@@ -1301,8 +1355,21 @@ class TestStream(unittest.TestCase):
             self.assertEqual(seen.count('ok'), 2)
             self.assertEqual(len(seen), 4)
 
+    def test_a_report_with_a_bad_position_still_claims_the_controller(self):
+        class Port(FakeStreamPort):
+            def write(self, data):
+                if data == b'?' and not self.status_sent:
+                    self.status_sent = True
+                    self.replies.append(b'<Run|MPos:nan,0,0|MPG:1>\r\n')
+                return super().write(data)
+
+        port = Port(rx_size=10)
+        res = run(port, ['G1 X%d' % i for i in range(1, 7)], rx_size=10, poll_status=True)
+        self.assertEqual(res['status'], 'error')
+        self.assertLess(len(port.written), 6)
+
     def test_long_line_rejected(self):
-        lines = ['G1 X%d' % i for i in range(10)]
+        lines =['G1 X%d' % i for i in range(10)]
         lines[5] = 'G1 X1 ' + 'Y' * 80
         port = FakeStreamPort()
         res = run(port, lines)

@@ -43,6 +43,8 @@ class Setup:
     arc_mode: Optional[str] = None          # 'G90.1' or 'G91.1'
     plane: Optional[str] = None             # 'G17', 'G18' or 'G19'
     motion_mode: Optional[str] = None       # 'G0', 'G1', 'G2', 'G3'
+    # 'G93', 'G94' or 'G95'; None = unknown, the feed is not checked until the program sets a mode
+    feed_mode: Optional[str] = 'G94'
     source: Optional[str] = None            # 'controller' = the live state of the controller
     axes: Optional[str] = None              # the axis letters of the controller, 'XYZ' or 'XYZA'; None = 'XYZ'
 

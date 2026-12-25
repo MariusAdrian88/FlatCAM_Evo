@@ -43,12 +43,27 @@ PROBES = frozenset((38.2, 38.3, 38.4, 38.5))
 HEIDENHAIN_ENVELOPE_RE = re.compile(r'^\s*%[^*]*?\bG7([01])\s*\*\s*$', re.IGNORECASE)
 # the motion mode of the record of a program that sets spindle speeds but has no move
 SPINDLE_ONLY = 'spindle only'
+FEED_MODE_REASONS = {'G93': 'G93 inverse time feed is not verified',
+                     'G95': 'G95 feed per revolution is not verified'}
 SUPPORTED = frozenset((0.0, 1.0, 2.0, 3.0, 4.0, 10.0, 17.0, 18.0, 19.0, 20.0, 21.0, 28.0, 30.0, 43.1, 49.0, 53.0,
                        90.0, 91.0, 90.1, 91.1, 92.0, 92.1, 94.0)) | PROBES | frozenset(WCS_IDS)
 
 
 def _label(value: float) -> str:
     return 'G%d' % value if value == int(value) else 'G%g' % value
+
+
+def dwell_x_is_time(setup: Setup, code: str, g) -> bool:
+    """
+    Whether the X of a G4 block is the dwell time. GRBL (the live controller, a GRBL preprocessor) reads only P as
+    the time, X is a position. Other dialects read X as the time when the block has no P word and no motion word.
+
+    :param code: the block in upper case, without comments
+    :param g: the G values of the block
+    """
+    if setup.source == 'controller' or 'grbl' in (setup.dialect or '').lower():
+        return False
+    return 'P' not in code and not any(x in (0.0, 1.0, 2.0, 3.0) or x in CANNED or x in PROBES for x in g)
 
 
 def heidenhain_units(text: str) -> Optional[str]:
@@ -96,6 +111,10 @@ class _State:
         self.pending: List[str] = []
         self.sticky: Dict[str, str] = {}
         self.heidenhain = False
+        # a feed mode other than G94 stays until the program changes it
+        self.feed_mode = setup.feed_mode
+        if self.feed_mode in FEED_MODE_REASONS:
+            self.sticky[self.feed_mode] = FEED_MODE_REASONS[self.feed_mode]
         # the Sinumerik ISO dialect (G291); `started`: a block with code was read
         self.iso = False
         self.started = False
@@ -154,6 +173,7 @@ def _unknown_text(p, what: str, state: _State) -> str:
 
 class _Interpreter:
     def __init__(self, setup: Setup):
+        self.setup = setup
         self.s = _State(setup)
         self.axes = setup.axes or 'XYZ'
         self.records: List[MotionRecord] = []
@@ -238,8 +258,9 @@ class _Interpreter:
             for a in unk:
                 ax.pop(a, None)
 
-        if 4.0 in g:
-            # the X, S and F words of a dwell are its time, not a position, a spindle speed or a feed
+        x_is_time = 4.0 in g and dwell_x_is_time(self.setup, code, g)
+        if x_is_time:
+            # the X, S and F words of this dwell can be its time, not a position, a spindle speed or a feed
             ax.pop(0, None)
             for letter in ('X', 'F') if {3, 4} & set(mcodes) else ('X', 'F', 'S'):
                 vals.pop(letter, None)
@@ -252,7 +273,7 @@ class _Interpreter:
         elif s.iso and any('.' not in value and float(value) != 0.0
                            for letter, value in WORD_RE.findall(code)
                            # the X of a dwell is a time
-                           if letter in ('YZIJKR' if 4.0 in g else 'XYZIJKR')):
+                           if letter in ('YZIJKR' if x_is_time else 'XYZIJKR')):
             # the control may read such a value as a count of its smallest increment
             s.sticky['ISO'] = 'a length without a decimal point is not verified in the ISO dialect'
 
@@ -293,10 +314,15 @@ class _Interpreter:
                 s.dist = _label(x)
             elif x in (90.1, 91.1):
                 s.arc_mode = _label(x)
-            elif x == 94.0:
-                s.sticky.pop('G93', None)
-            elif x == 93.0:
-                s.sticky['G93'] = 'G93 inverse time feed is not verified'
+            elif x in (93.0, 94.0, 95.0):
+                if x == 94.0 and s.feed_mode in FEED_MODE_REASONS:
+                    # the F word of the other mode is not a feed per minute
+                    s.feed = None
+                s.feed_mode = _label(x)
+                for mode in FEED_MODE_REASONS:
+                    s.sticky.pop(mode, None)
+                if s.feed_mode in FEED_MODE_REASONS:
+                    s.sticky[s.feed_mode] = FEED_MODE_REASONS[s.feed_mode]
             elif x in (4.0, 61.0, 64.0):
                 # a dwell or a path mode: no coordinate changes
                 pass
@@ -575,7 +601,8 @@ class _Interpreter:
             center, direction, extent = arc
         else:
             center = direction = extent = None
-        feed = None if 'G93' in s.sticky else s.feed
+        # an unknown (None) or other feed mode: the F value can not be compared with a limit in mm/min
+        feed = s.feed if s.feed_mode == 'G94' else None
         self.records.append(MotionRecord(
             line=number, block=raw.strip(), start_w=tuple(start_w), end_w=tuple(end_w), frame=s.frame(),
             start_m=sm, end_m=em, motion_mode=mode, arc_center=center, arc_direction=direction,

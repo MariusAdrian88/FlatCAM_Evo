@@ -36,6 +36,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_setting,
     parse_grbl_status_state,
     parse_grbl_status_report,
+    parse_grbl_ownership_claim,
     parse_grbl_modal,
     work_position,
     grbl_modes_confirmed,
@@ -306,12 +307,15 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         until an empty line. 1 empty line follows each job line, so each line gets its own result.
     :return: dict: 'status' ('finished', 'tool_change', 'error', 'alarm', 'timeout', 'port_error',
         'cancelled', 'stale', 'line_too_long' or 'unexpected_reset'), 'done' (acknowledged lines),
-        'errors' (list of (line index, reply text)), 'last_text' (the last reply line),
+        'errors' (list of (line index, reply text)), 'last_text' (the last reply line), 'command' (the text of a
+        refused or too long spindle command: it is no line of the job),
         'in_flight' (lines written but not acknowledged) and, for 'line_too_long',
         'line_index'. 'unexpected_reset' means a Grbl banner was seen mid-stream (controller reset).
     """
     total = len(lines)
-    in_flight = []          # (line index, byte count) of the lines written but not acknowledged
+    # (line index, byte count, command text) of the lines written but not acknowledged. Index -1 is no line of
+    # the job: a spindle command (its text) or an empty line (None)
+    in_flight = []
     used = 0
     sent = 0
     done = 0
@@ -341,7 +345,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     manual_command = None
     manual_deadline = None
     pending_spindle = None
+    reset_pending = False   # grblHAL check mode: the empty line that did not fit with its job line
     control = write if write_control is None else write_control
+    state_unreadable = False    # check mode: no job line until a report shows Check again
 
     def result(status, **extra):
         res = {'status': status, 'done': done, 'errors': errors, 'last_text': last_text,
@@ -368,7 +374,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
             pending_spindle = spindle_command()
         if pending_spindle is not None:
             if validate_stream_lines([pending_spindle], rx_size, max_line) is not None:
-                return result('error', last_text='Spindle command is too long.')
+                return result('error', command=pending_spindle, last_text='Spindle command is too long.')
             data = (pending_spindle + '\n').encode('utf-8')
             if used + len(data) <= rx_size:
                 try:
@@ -377,17 +383,33 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     return result('port_error')
                 if status != 'ok':
                     return result(status)
-                in_flight.append((-1, len(data)))
+                in_flight.append((-1, len(data), pending_spindle))
                 used += len(data)
                 if on_line is not None:
                     on_line(pending_spindle)
                 pending_spindle = None
         if (done == total and not in_flight and tool_index is None and not tool_wait
-                and manual_command is None and pending_spindle is None):
+                and manual_command is None and pending_spindle is None and not reset_pending):
             break
         # write while the next line fits; the Tool state of a manual M6 takes no motion
-        while (not tool_wait and tool_index is None and manual_command is None and sent < total
-               and pending_spindle is None):
+        while (not tool_wait and tool_index is None and manual_command is None
+               and (sent < total or reset_pending) and pending_spindle is None):
+            if reset_pending:
+                # before the next job line: grblHAL refuses it if the line before had an error
+                if used + 1 > rx_size:
+                    break
+                try:
+                    status = write(b'\n')
+                except (serial.SerialException, OSError):
+                    return result('port_error')
+                if status != 'ok':
+                    return result(status)
+                in_flight.append((-1, 1, None))
+                used += 1
+                reset_pending = False
+                continue
+            if state_unreadable:
+                break
             if sync_inflight:
                 break   # the `ok` of G4 P0 comes first: no line before it (also when single block is switched off)
             if sync_needed:
@@ -428,9 +450,12 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 line = ' '.join(M6_WORD_RE.sub(' ', line).split()) or 'G4 P0'
             data = (line + '\n').encode('utf-8')
             # the empty line has its own `ok`: it takes 1 byte and 1 reply, and it is no line of the job
-            reset = b'\n' if check_mode and error_reset and len(data) < rx_size else b''
-            if used + len(data) + len(reset) > rx_size:
+            reset = b'\n' if check_mode and error_reset else b''
+            if used + len(data) > rx_size:
                 break
+            defer_reset = used + len(data) + len(reset) > rx_size
+            if defer_reset:
+                reset = b''
             # in Check mode the controller does not move and reports Check, never Idle: no gate
             enabled, revision = step_gate.mode if step_gate is not None else (False, 0)
             stepping = enabled and poll_status and not check_mode
@@ -453,11 +478,12 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 return result(status)
             if stepping:
                 step_gate.consume()
-            in_flight.append((sent, len(data)))
+            in_flight.append((sent, len(data), None))
             used += len(data)
             if reset:
-                in_flight.append((-1, len(reset)))
+                in_flight.append((-1, len(reset), None))
                 used += len(reset)
+            reset_pending = defer_reset
             if on_line is not None:
                 on_line(lines[sent])
             sent += 1
@@ -477,7 +503,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
             manual_command = tool_command()
             if manual_command is not None:
                 if validate_stream_lines([manual_command], rx_size, max_line) is not None:
-                    return result('error', last_text='Tool change command is too long.')
+                    return result('error', tool_command=manual_command, last_text='Tool change command is too long.')
                 try:
                     status = write((manual_command + '\n').encode('utf-8'))
                 except (serial.SerialException, OSError):
@@ -528,7 +554,18 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     on_status(text)
                 report = parse_grbl_status_report(text)
                 if report is None:
-                    continue
+                    # a bad field: only the state word and an ownership claim still count
+                    state = parse_grbl_status_state(text)
+                    claim = parse_grbl_ownership_claim(text)
+                    if state is None:
+                        if claim:
+                            return result('error', last_text='External SD/MPG execution owns the controller.')
+                        state_unreadable = state_unreadable or (check_mode and poll_status)
+                        continue
+                    if state != 'Alarm' and not check_mode and not claim:
+                        continue
+                    report = {'state': state, 'substate': text.split('|')[0].partition(':')[2].rstrip('> '), **claim}
+                state_unreadable = False
                 position = report.get('mpos', report.get('wpos'))
                 state = report['state']
                 if state == 'Alarm':
@@ -640,12 +677,12 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                         errors.append((done, text))
                         return result('error')
                     continue
-                index, size = in_flight.pop(0)
+                index, size, command = in_flight.pop(0)
                 used -= size
                 if index == -1:
                     last_progress = clock()
                     if lowered.startswith('error:'):
-                        return result('error')
+                        return result('error') if command is None else result('error', command=command)
                     continue
                 done += 1
                 idle_since_ack = False
@@ -1436,7 +1473,17 @@ class GrblClient:
         if report is not None:
             self._grbl_update_ownership(report)
             self.host.emit_sender_status(report, op)
+        else:
+            self._grbl_claim_ownership(line)
         return report
+
+    def _grbl_claim_ownership(self, line):
+        """A report that cannot be parsed can set an external owner, it never releases one."""
+        claim = parse_grbl_ownership_claim(line)
+        if 'mpg' in claim:
+            self._grbl_mpg_owned = True
+        if 'sd' in claim:
+            self._grbl_sd_owned = True
 
     def _grbl_transact(self, op, command, timeout=10.0, echo=True, guard=None):
         """
@@ -1646,16 +1693,15 @@ class GrblClient:
                         self.host.console_line_sig.emit(line)
                     if line.startswith('<'):
                         report = self._grbl_publish_status(line, op)
+                        if op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned):
+                            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                                "External SD/MPG execution owns the controller. Release it at its source first."))
+                            return None
                         if report is None and op.motion:
                             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                                 "Invalid controller position report. Only finite XYZ reports are supported; "
                                 "check the controller axis configuration."))
                             return None
-                        if report is not None:
-                            if op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned):
-                                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
-                                    "External SD/MPG execution owns the controller. Release it at its source first."))
-                                return None
                         state = parse_grbl_status_state(line)
                         if state is None:
                             self._grbl_failure_locked(op, 'probe_invalid')
@@ -1933,10 +1979,8 @@ class GrblClient:
                 raise _GrblProbeAbort('?', '', 'already_triggered')
 
             report_setting = parse_grbl_setting(step('$$'), 13)
-            if report_setting is None:
+            if report_setting not in (0.0, 1.0):
                 raise _GrblProbeAbort('$$', '', 'unknown_units')
-            if precision and report_setting not in (0.0, 1.0):
-                raise _GrblProbeAbort('$$', _('GRBL $13 must report 0 or 1 before precision probing.'), 'error')
             scale = grbl_report_scale(context.units, report_setting == 1.0)
             start = work_position(status)
             if start is not None and start[2] * scale <= depth:
@@ -1960,7 +2004,16 @@ class GrblClient:
             offset = parse_grbl_work_offset(step('$#'), active_wcs)
             self.grbl_work_offset = offset
 
+            if start is None:
+                # no WCO in that report: get the work position from the $# offset, before any motion
+                if 'mpos' not in status:
+                    raise _GrblProbeAbort('?', '', 'no_position')
+                if (status['mpos'][2] - offset[2]) * scale <= depth:
+                    raise _GrblProbeAbort('?', '', 'below_depth')
+
             probe_cmd = 'G38.2 Z{0:.4f} F{1:.4f}'.format(depth, probe_fr)
+            # a contact can not be outside the probe move; 0.02 mm is the report rounding
+            slack = 0.02 / 25.4 if str(context.units).upper() == 'IN' else 0.02
             work_points = points if commanded is None else commanded
             for key, (x, y) in work_points.items():
                 step('G0 Z{0:.4f}'.format(travel_z))
@@ -1970,6 +2023,8 @@ class GrblClient:
                 step('G4 P0', timeout=120.0)
                 text = step(probe_cmd, timeout=probe_timeout)
                 height = self._al_check_probe_reply(probe_cmd, text, key, work_points, tol, offset, scale)
+                if not depth - slack <= height <= travel_z + slack:
+                    raise _GrblProbeAbort(probe_cmd, text, 'probe_invalid')
                 if precision:
                     fine_feed, retract = precision
                     retract_z = round(height + retract, 4)
@@ -2108,7 +2163,7 @@ class GrblClient:
                 raise _GrblProbeAbort('?', state or _("no answer"), 'not_idle')
 
             report_setting = parse_grbl_setting(step('$$'), 13)
-            if report_setting is None:
+            if report_setting not in (0.0, 1.0):
                 raise _GrblProbeAbort('$$', '', 'unknown_units')
             scale = grbl_report_scale(units, report_setting == 1.0)
 
@@ -2372,8 +2427,8 @@ class GrblClient:
 
         try:
             report_setting = parse_grbl_setting(step('$$'), 13)
-            self._grbl_report_inches = None if report_setting is None else report_setting == 1.0
-            if report_setting is None:
+            self._grbl_report_inches = report_setting == 1.0 if report_setting in (0.0, 1.0) else None
+            if report_setting not in (0.0, 1.0):
                 return {'error': _("GRBL did not report the setting $13. The levelled job was not started.")}
             gc_text = step('$G')
             if not grbl_modes_confirmed(gc_text, units_cmd):
@@ -2498,6 +2553,11 @@ class GrblClient:
         if status == 'below_depth':
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "The tool is at or below the probe depth. Raise it and try again."))
+            return
+
+        if status == 'no_position':
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "GRBL did not report a position. Probing was not started."))
             return
 
         if status in ('timeout', 'probe_invalid', 'port_error'):

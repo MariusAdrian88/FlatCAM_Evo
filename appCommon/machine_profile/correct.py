@@ -20,7 +20,8 @@ from typing import Dict, List, Optional, Tuple
 
 from appParsers.ParseGCode import COMMENT_RE, WORD_RE
 from appCommon.machine_profile.calibrate import apply_matrix
-from appCommon.machine_profile.motion import arc_end_off_circle, heidenhain_code, heidenhain_units, interpret
+from appCommon.machine_profile.motion import (
+    arc_end_off_circle, dwell_x_is_time, heidenhain_code, heidenhain_units, interpret)
 from appCommon.machine_profile.records import Setup
 
 TWO_PI = 2.0 * math.pi
@@ -102,6 +103,7 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
     mode = setup.motion_mode if setup.motion_mode in ('G0', 'G1', 'G2', 'G3') else None
     f = UNITS_FACTOR.get(heidenhain or setup.units)
     dist, arc_mode, plane = setup.distance_mode, setup.arc_mode, setup.plane
+    inverse_time = setup.feed_mode == 'G93'
     blocks: List[_Block] = []
     fixed = False
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
@@ -143,10 +145,9 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                                                         'first block')
             iso = True
             continue
-        # the X of a dwell is a time
-        lengths = 'XYZIJR'
-        if any(m.group(1) == 'G' and float(m.group(2)) == 4.0 for m in words):
-            lengths = 'YZIJR'
+        g_values = [round(float(m.group(2)), 2) for m in words if m.group(1) == 'G']
+        x_is_time = 4.0 in g_values and dwell_x_is_time(setup, code.upper(), g_values)
+        lengths = 'YZIJR' if x_is_time else 'XYZIJR'
         gs: List[Tuple[float, 're.Match']] = []
         for m in words:
             letter, value = m.group(1), float(m.group(2))
@@ -189,6 +190,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 plane = 'G17'
             elif value == 90.0:
                 dist = 'G90'
+            elif value == 94.0:
+                inverse_time = False
             elif value == 91.1:
                 arc_mode = 'G91.1'
             elif value == 4.0:
@@ -202,11 +205,13 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         block.mode = mode
         axes = [a for a in 'XYIJ' if a in block.values]
         if dwell:
-            # G4 X is a time (FANUC), not a position
-            if any(a in block.values for a in 'YZ'):
+            if any(a in block.values for a in ('YZ' if x_is_time else 'XYZ')):
                 raise CorrectionRefused(number, 'G4', 'dwell with axis words')
             continue
         arc = mode in ('G2', 'G3')
+        if arc and axes and inverse_time:
+            # each chord would take the whole time of the arc, and a G93 move needs its own F
+            raise CorrectionRefused(number, mode, 'arc in inverse time feed is not rewritten')
         if arc and ('Z' in block.values and not axes):
             raise CorrectionRefused(number, 'Z', 'a Z move in an arc mode is not rewritten')
         if not axes:

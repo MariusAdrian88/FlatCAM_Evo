@@ -602,6 +602,28 @@ class TestStreamAbort(unittest.TestCase):
         self.assertEqual((count, unsplit), (1, []))
         self.assertTrue(all(25.39 <= x <= 27.41 for x in xs), xs)
 
+    def test_a_move_before_the_units_and_distance_mode_needs_the_live_modes(self):
+        from appPlugins.Common.gcode_arcs import arcs_need_live_modes
+        arc = ['G90', 'G3 X20 Y0 I5 J0 F100']
+        self.assertTrue(arcs_need_live_modes(['G21 G17 G94', 'G0 X10 Y0 Z1'] + arc))
+        self.assertFalse(arcs_need_live_modes(['G17 G94', 'G21 G90 G0 X10 Y0 Z1'] + arc))
+        self.assertFalse(arcs_need_live_modes(['G0 X10 Y0 Z1', 'G1 X0']))
+
+    def test_finished_lines_use_the_steps_per_mm_of_the_controller(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        from appPlugins.ToolGcodeSender.Sender import ESTIMATE_SETTINGS
+        from appPlugins.Common.grbl.grbl_client import parse_grbl_setting
+        report = '$100=20.000\n$101=20.000\n$102=20.000\nok\n'
+        settings = {number: parse_grbl_setting(report, number) for number in ESTIMATE_SETTINGS}
+        lines = ['G21 G90', 'G1 X0 F10'] + ['G1 X%.3f' % (i * .03) for i in range(1, 101)]
+        # line 68 is the first one whose motion can still be in the planner or the segment buffer
+        finished = SenderGen.FinishedLines(lines, 15, 6, settings).count(len(lines), 0)
+        self.assertTrue(0 < finished < 68, finished)
+        # no live start and no G90/G91: the controller can be in G91, no line counts as a move
+        self.assertEqual(SenderGen.FinishedLines(['G21'] + lines[1:], 15, 6, settings).count(len(lines) - 1, 0), 0)
+        # an unknown resolution gives no move: no line is marked
+        self.assertEqual(SenderGen.FinishedLines(lines, 15, 6, {}).count(len(lines), 0), 0)
+
     def test_an_option_changed_in_the_start_dialog_sends_no_job(self):
         fake = FakeGrbl()
         tool = make_stream_tool(fake, source='G21\n' + gcode(3))
@@ -2042,15 +2064,19 @@ class TestStopResetsAfterHold(unittest.TestCase):
         tool.brake_ended_sig = MagicMock()      # the task runs in a real thread
         self.pressed_at = self.clock.now
         started, release = threading.Event(), threading.Event()
-        real_query = tool.grbl._grbl_query_status
+        real_read = tool.grbl._grbl_readline
+        worker = []
 
-        def blocked_query(op, **kwargs):
-            started.set()
-            release.wait(30)
-            return real_query(op, **kwargs)
-        tool.grbl._grbl_query_status = blocked_query
+        def blocked_read(op, port):
+            # the '?' is sent and the task is between two reads when the watchdog writes its reset
+            if threading.current_thread() in worker and not started.is_set():
+                started.set()
+                release.wait(30)
+            return real_read(op, port)
+        tool.grbl._grbl_readline = blocked_read
         tool.on_stream_stop()
         thread = threading.Thread(target=self.queue.pop(0)[1])
+        worker.append(thread)
         thread.start()
         try:
             self.assertTrue(started.wait(30))
@@ -2063,6 +2089,9 @@ class TestStopResetsAfterHold(unittest.TestCase):
             release.set()
             thread.join(30)
         self.assertFalse(thread.is_alive())
+        self.pump()
+        # the task did not take the banner of that reset for an unexpected one: no 2nd Reset is needed
+        self.assertIn(tool.grbl._grbl_recovery, (None, 'needs_home'))
         self.assertEqual(fake.written.count(b'\x18'), 1)
 
     def test_old_brake_result_writes_nothing_after_reconnect_or_a_newer_reset(self):
@@ -2301,6 +2330,9 @@ class TestAAxisRule(unittest.TestCase):
         self.assertEqual(tool._setting_lines_done(op, lines, changed, 'ok'), 'ok')
         tool.grbl._grbl_release(op)
         self.assertEqual((tool._a_axis_rule().rotary_fix, tool._a_axis_rule().revert), (False, False))
+        # the rates and the accelerations of the time estimate are read back too
+        for line in ('$11=0.02', '$110=900', '$122=50'):
+            self.assertTrue(tool._setting_lines_begin([line]), line)
 
     def test_start_of_a_job_with_a_has_an_estimate(self):
         from appPlugins.ToolGcodeSender.SenderEstimate import line_parts, cumulative

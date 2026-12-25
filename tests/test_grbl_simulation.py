@@ -861,6 +861,38 @@ class TestSimulationControls(unittest.TestCase):
                 self.assertEqual('Finished' in tool.ui.status_label.text(), succeeds, tool.ui.status_label.text())
                 self.assertIsNone(tool.grbl.grbl_ser_port)
 
+    def test_return_from_virtual_shows_the_preferences_changed_meanwhile(self):
+        from unittest.mock import patch
+        with patch.dict('os.environ', {'FLATCAM_SENDER_DEV': '1'}), \
+                patch('serial.serial_for_url', side_effect=AssertionError('physical port')), \
+                patch('appPlugins.ToolGcodeSender.Sender.list_serial_ports', return_value=['COM3', 'COM7']), \
+                patch('appPlugins.ToolGcodeSender.SenderCameraUI.QMediaDevices.videoInputs', return_value=[]):
+            tool = self.make_tool()
+            self.addCleanup(tool.deleteLater)
+
+            def pick(controller):
+                tool.ui.controller_combo.setCurrentIndex(tool.ui.controller_combo.findData(controller))
+
+            def save_preference(key, value):
+                tool.app.options[key] = value
+                tool.preferences_option_changed(key)
+
+            save_preference('tools_grbl_serial_port', 'COM3')
+            pick('virtual_grbl')
+            pick('grbl')
+            self.assertEqual(tool.ui.com_list_combo.currentText(), 'COM3')
+            # back to physical by a pick in the plugin, then by a change in Preferences
+            for port, back in (('COM7', lambda: pick('grbl')),
+                               ('COM3', lambda: save_preference('tools_grbl_controller', 'grblhal'))):
+                pick('virtual_grbl')
+                mirror = not tool.ui.camera_widget.mirror()
+                save_preference('tools_grbl_serial_port', port)
+                save_preference('tools_camera_mirror', mirror)
+                back()
+                self.assertEqual(tool.ui.com_list_combo.currentText(), port)
+                self.assertEqual(tool.session_option('tools_grbl_serial_port'), port)
+                self.assertEqual(tool.ui.camera_widget.mirror(), mirror)
+
     TUNING = {'tools_grbl_ecut_accel_profile': 'scurve', 'tools_grbl_ecut_scurve_strength': 60.0,
               'tools_grbl_ecut_rapid_accel': 40.0, 'tools_grbl_ecut_rapid_settle': 500.0}
     APPLIED = {'acceleration_profile': 'scurve', 'scurve_strength': 60.0, 'rapid_acceleration_percent': 40.0,

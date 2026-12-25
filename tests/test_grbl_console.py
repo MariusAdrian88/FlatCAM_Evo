@@ -1635,6 +1635,33 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.jog_wdg))
         self.assertTrue(console.isAncestorOf(self.tool.ui.camera_page))
 
+    def test_preferences_changed_for_a_kept_sender_show_after_the_next_run(self):
+        self.full_mode()
+        self.connect(DockJogFake())
+        self.tool.detach_for_reset()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        _qapp.processEvents()
+        values = {'tools_grbl_jog_step': 3.0, 'tools_grbl_jog_fr': 321.0, 'tools_grbl_controller': 'grbl',
+                  'tools_grbl_baudrate': '57600', 'tools_camera_mirror': True,
+                  'tools_camera_alignment_tolerance': 0.3, 'tools_grbl_pendant_enabled': True}
+        with patch('appPlugins.ToolGcodeSender.SenderPendant.PendantServer') as server:
+            for key, value in values.items():
+                self.app.options[key] = value
+                self.tool.preferences_option_changed(key)
+            server.return_value.start.assert_called_once_with()
+            self.app.options['tools_grbl_pendant_enabled'] = False
+            self.tool.preferences_option_changed('tools_grbl_pendant_enabled')
+            server.return_value.stop.assert_called_once_with()
+        self.tool._toolchange_settings_changed()
+        self.tool.ecut_planner_preferences_changed()
+        self.tool.ecut_machine_preferences_changed()
+        self.tool._kept_across_reset = False    # run() ends the kept state first
+        self.full_mode()
+        self.assertEqual(self.tool.ui.jog_step_entry.get_value(), 3.0)
+        self.assertEqual(self.tool.ui.jog_fr_entry.get_value(), 321.0)
+        self.assertEqual(self.tool.ui.baudrates_list_combo.currentText(), '57600')
+        self.assertTrue(self.tool.ui.camera_widget.mirror())
+
     def test_the_send_button_runs_the_typed_command_and_clears_the_entry(self):
         self.full_mode()
         ui = self.tool.ui
@@ -1951,6 +1978,11 @@ class TestDockedJogPage(unittest.TestCase):
         self.tool._on_stream_ended('error')
         self.assertFalse(strip.recovery_frame.isHidden())
         self.assertIn('Unsupported', strip.recovery_label.text())
+        with patch.object(self.tool.app.inform, 'emit') as inform:
+            self.tool._stream_result = {'last_text': 'error:9', 'line': 5, 'command': 'M3 S9000'}
+            self.tool._on_stream_ended('error')
+        self.assertIn('M3 S9000', inform.call_args.args[0])
+        self.assertNotIn('line 5', inform.call_args.args[0])
         for state in ('Hold', 'Hold', 'Hold', 'Idle', 'Idle', 'Idle'):
             self.tool._on_status_report({'state': state})
             self.assertFalse(strip.recovery_frame.isHidden())
@@ -2197,11 +2229,12 @@ class TestDockedJogPage(unittest.TestCase):
         port.write = write
         button = self.tool.ui.jog_wdg.jog_right_button
         QtTest.QTest.mousePress(button, QtCore.Qt.MouseButton.LeftButton)
-        QtTest.QTest.qWait(500)
-        self.assertIsNotNone(self.tool._last_work, (writes, self.tool._native_jog_port,
-                                                  self.tool.app.inform.emit.call_args_list))
-        self.assertGreater(self.tool._last_work[0], 0)
-        QtTest.QTest.mouseRelease(button, QtCore.Qt.MouseButton.LeftButton)
+        try:
+            # Hold through the lease refresh, then allow queued position reports to arrive under load.
+            QtTest.QTest.qWait(500)
+            self.wait_native(lambda: self.tool._last_work is not None and self.tool._last_work[0] > 0)
+        finally:
+            QtTest.QTest.mouseRelease(button, QtCore.Qt.MouseButton.LeftButton)
         count = sum(data.startswith(b'$J') for data in writes)
         self.wait_native(lambda: self.tool.grbl._grbl_op is None)
         QtTest.QTest.qWait(200)
@@ -2267,7 +2300,8 @@ class TestDockedJogPage(unittest.TestCase):
                     self.tool.ui.spindle_rpm_entry.set_value(6000)
                     # a grblHAL accepts 100 blocks and 1024 bytes ahead: an edit acts about 210 lines later
                     count, step = (1100, .01) if backend == 'virtual_grblhal' else (120, .03)
-                    lines = ['M3 S6000', 'G1 X0 F60'] + ['G1 X%.3f' % (step * i) for i in range(1, count + 1)]
+                    # Keep the queues full, but traverse at 3 mm/s. The shortest tail still runs for a second.
+                    lines = ['M3 S6000', 'G1 X0 F180'] + ['G1 X%.3f' % (step * i) for i in range(1, count + 1)]
                     lines += ['S12000'] + ['G1 X%.3f' % (step * (count + 10 + i)) for i in range(min(count, 300))]
                     lines += ['M5']
                     op = self.tool.grbl._grbl_reserve('stream', motion=True)

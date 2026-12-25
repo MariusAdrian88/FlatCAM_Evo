@@ -85,8 +85,8 @@ log = logging.getLogger('base')
 
 # The Sender is not finished or verified: it can move a machine in an unsafe way. Physical connections and the
 # camera work only when the environment variable FLATCAM_SENDER_DEV is 1. The test suite sets the variable.
-# the `$$` values that the Sender keeps: homing, the junction deviation, the rates and the accelerations
-ESTIMATE_SETTINGS = (11, 22, 110, 111, 113, 120, 121, 122)
+# the `$$` values that the Sender keeps: homing, the junction deviation, steps/mm, the rates and the accelerations
+ESTIMATE_SETTINGS = (11, 22, 100, 101, 102, 110, 111, 113, 120, 121, 122)
 SENDER_DEV_ENV = 'FLATCAM_SENDER_DEV'
 
 
@@ -549,6 +549,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         self._kept_across_reset = True
         # no status poll and no status delivery to the deleted dock widgets until run() builds the UI again
         self._plugin_active = False
+        self._camera_invalidate_requests()      # a late camera result is old, also after the new UI is built
         self._detach_overlay_controls()
         self._clear_dock()
         scroll = self.app.ui.plugin_scroll_area
@@ -1451,15 +1452,56 @@ class ToolGCodeSender(CNCjob, AppTool):
         """A physical controller was selected: show the port, the rate and the camera settings."""
         if not self._physical_connection_allowed():
             return
-        if not self.ui.com_list_combo.count():
+        # the session still holds the previous controller: _save_connection_settings() runs after this slot
+        from_virtual = self.session_option('tools_grbl_controller') in VIRTUAL_BACKENDS
+        if from_virtual or not self.ui.com_list_combo.count():
+            # Preferences may have changed meanwhile: the save must not write the old widget values back
+            if from_virtual:
+                self._show_endpoint_settings()
+            self._show_camera_settings()
             self.on_grbl_search_ports(muted=True)
-            self.ui.camera_widget.restore(self._session_values(CAMERA_OPTION_KEYS))
         self._restore_baudrate()
+
+    def _show_endpoint_settings(self):
+        """Show the connection type and the network endpoint of the session or of Preferences."""
+        for key, field in (('connection', self.ui.connection_combo),
+                           ('network_host', self.ui.network_host_entry),
+                           ('network_port', self.ui.network_port_entry)):
+            blocked = field.blockSignals(True)
+            if key == 'connection':
+                field.setCurrentIndex(max(0, field.findData(self.session_option('tools_grbl_' + key))))
+            else:
+                field.set_value(self.session_option('tools_grbl_' + key))
+            field.blockSignals(blocked)
+
+    def _show_camera_settings(self):
+        """Show the camera settings of the session or of Preferences; a changed camera needs a new verification."""
+        before = self._camera_settings()
+        self.ui.camera_widget.restore(self._session_values(CAMERA_OPTION_KEYS))
+        if self._camera_settings() != before:
+            self._camera_settings_changed()
+        self.camera_calibration.tolerances_changed(*self._camera_tolerances())
+        self._camera_refresh_ui()
 
     def preferences_option_changed(self, key):
         """Preferences saved a new value: it replaces the session value, and the widget of the key shows it."""
         self._session.pop(key, None)
         if self.ui is None:
+            return
+        if self._kept_across_reset:
+            # New Project deleted widgets: run() builds a UI with the new values. Do only what needs no widget.
+            if key in CONNECTION_OPTION_KEYS:
+                self._connection_refresh_pending = True
+            elif key == 'tools_grbl_pendant_enabled':
+                if self.session_option(key):
+                    self._pendant_start()
+                else:
+                    self._pendant_stop()
+            elif key in ('tools_camera_device', 'tools_camera_rotation', 'tools_camera_mirror'):
+                # a changed camera needs a new verification
+                self._camera_invalidate_requests()
+                self.camera_calibration.settings_changed(
+                    *(self.session_option('tools_camera_' + name) for name in ('device', 'rotation', 'mirror')))
             return
         if key in CONNECTION_OPTION_KEYS:
             self._connection_refresh_pending = True
@@ -1696,7 +1738,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         if (self._connection_refresh_pending and self.grbl.grbl_ser_port is None and
                 self.grbl._grbl_connect_attempt is None and not self._reconnect_active()):
             self._connection_refresh_pending = False
+            from_virtual = self.ui.controller_combo.currentData() in VIRTUAL_BACKENDS
             self._restore_connection_settings()     # calls this method again
+            if from_virtual and self._physical_connection_allowed():
+                self._show_camera_settings()
             self.on_grbl_search_ports(muted=True)
             self._restore_baudrate()
             return
@@ -1756,15 +1801,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         field.blockSignals(blocked)
         if controller in VIRTUAL_BACKENDS:
             # the endpoint of the physical controller stays: a change of the controller must not save an empty one
-            for key, field in (('connection', self.ui.connection_combo),
-                               ('network_host', self.ui.network_host_entry),
-                               ('network_port', self.ui.network_port_entry)):
-                blocked = field.blockSignals(True)
-                if key == 'connection':
-                    field.setCurrentIndex(max(0, field.findData(self.session_option('tools_grbl_' + key))))
-                else:
-                    field.set_value(self.session_option('tools_grbl_' + key))
-                field.blockSignals(blocked)
+            self._show_endpoint_settings()
             self._connection_controls()
             return
         # a legacy E-Cut save stored the USB adapter as the serial port; the port alone fails the
@@ -2047,6 +2084,11 @@ class ToolGCodeSender(CNCjob, AppTool):
                         # a board that resets when the port opens loses the first request while it boots
                         asked_again = True
                         deadline += 1.5
+                        # a cancelled attempt writes nothing more
+                        with self.grbl._grbl_op_lock:
+                            if self.grbl._grbl_connect_attempt is not attempt:
+                                port.close()
+                                return
                         port.write(b'?')
                     with self.grbl._grbl_op_lock:
                         if self.grbl._grbl_connect_attempt is not attempt:
@@ -2289,8 +2331,13 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.grbl._grbl_tool_change_pending = False
                 self.grbl._grbl_mpg_owned = False
                 self.grbl._grbl_sd_owned = False
-                for report in reports:
-                    self.grbl._grbl_update_ownership(report)
+                # in the order of the lines: a later good report can release what a bad one claimed
+                for text in lines:
+                    report = parse_grbl_status_report(text)
+                    if report is None:
+                        self.grbl._grbl_claim_ownership(text)
+                    else:
+                        self.grbl._grbl_update_ownership(report)
                 self.grbl._last_wco = None
                 connected = True
 
@@ -3140,8 +3187,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         GUI thread, before the lines of a console command or a macro are sent: a $13 or $RST line makes the
         report units and the Configuration table unknown.
 
-        :return: True if the lines change a setting that the Sender reads back ($13, $RST, $10, or $113, $376,
-            $701 of the rule of the time estimate for a move with A).
+        :return: True if the lines change a setting that the Sender reads back ($13, $RST, $10, or a setting of the
+            time estimate: see _setting_lines_change_rule()).
         """
         changes_units = any(re.match(r'\$13\s*=|\$RST', line, re.IGNORECASE) for line in lines)
         if changes_units:
@@ -3150,14 +3197,19 @@ class ToolGCodeSender(CNCjob, AppTool):
         changes_rule = self._setting_lines_change_rule(lines)
         if changes_rule and self._grbl_settings is not None:
             # unknown until the read-back: the units and the Configuration table are not touched
-            self._grbl_settings = {**self._grbl_settings, 113: None, 376: None, 701: None}
+            self._grbl_settings = {**self._grbl_settings,
+                                   **dict.fromkeys((11, 100, 101, 102, 110, 111, 113, 120, 121, 122, 376, 701))}
         # $10 sets the pin reporting of grblHAL: the IO tab reads it again
         return changes_units or changes_rule or any(re.match(r'\$10\s*=', line) for line in lines)
 
     @staticmethod
     def _setting_lines_change_rule(lines):
-        """:return: True if a line writes $113, $376 or $701 (the A rule of the time estimate), or is $RST."""
-        return any(re.match(r'\$(113|376|701)\s*=|\$RST', line, re.IGNORECASE) for line in lines)
+        """
+        :return: True if a line writes a setting of the time estimate ($11, $100 to $102, $110, $111, $113, $120
+            to $122, and $376, $701 of its rule for a move with A), or is $RST.
+        """
+        return any(re.match(r'\$(11|100|101|102|110|111|113|120|121|122|376|701)\s*=|\$RST', line, re.IGNORECASE)
+                   for line in lines)
 
     def _setting_lines_done(self, op, lines, changes_units, status):
         """
@@ -3613,7 +3665,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                         if self.grbl._grbl_active_locked(op):
                             self.grbl._grbl_report_inches = None
                 rates = {int(number): None for number in changes
-                         if number in ('11', '110', '111', '113', '120', '121', '122', '376', '701')}
+                         if number in ('11', '100', '101', '102', '110', '111', '113', '120', '121', '122', '376',
+                                       '701')}
                 if rates:
                     # unknown until the readback: a failed readback must not leave the old rate in the estimate
                     with self.grbl._grbl_op_lock:
@@ -4225,7 +4278,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         was_verified = calibration.verified
         calibration.start_session(self._camera_session_id)
         self._camera_refresh_ui()
-        if self.ui is None:
+        if self.ui is None or self._kept_across_reset:
             return
         camera_ui = self.ui.camera_widget
         if had_pending:
@@ -4493,8 +4546,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         return result
 
     def _on_camera_capture(self, payload):
-        if not payload:
-            return
+        if not payload or self._kept_across_reset or self.ui is None:
+            return      # a new project deleted the widgets
         camera_ui = self.ui.camera_widget
         role = payload.get('role')
         if str(self.app.app_units).upper() != str(self.units).upper():
@@ -6389,6 +6442,9 @@ class ToolGCodeSender(CNCjob, AppTool):
                     or self._grbl_brake_request != request or self.grbl.grbl_ser_port is not port):
                 return
             self._grbl_stop_phase = None
+            op = self.grbl._grbl_op
+            if op is not None:
+                op.cancel.set()     # its reader must not take the banner of this reset for an unexpected one
             written, receive_cleared = self._grbl_send_reset_locked(port)
         self._grbl_reset_written(written, receive_cleared, keep_position)
 
@@ -8095,6 +8151,12 @@ class ToolGCodeSender(CNCjob, AppTool):
                         "machine profile check. Press Resume again.") if c.resume is not None else _(
                         "The offsets, the WCS, G92 or the tool length offset of the controller changed after the "
                         "machine profile check. Press Start again."))
+                elif self._live_cache is not None and self._live_cache[0] is c.op.port:
+                    # this $G was just read: the progress estimate may count from these modes
+                    modal = parse_grbl_modal(self._live_cache[1])
+                    c.op.stream_modes = SenderGen.JobStart(
+                        units={'inch': 'IN', 'mm': 'MM'}.get(modal['units']),
+                        dist={'G90': 90, 'G91': 91}.get(modal['distance_mode']))
             except Exception as err:
                 self.app.log.exception("ToolGcodeSender._verify_live_setup() -> %s" % str(err))
                 prepared.error = _("Could not read the state of the controller.")
@@ -8735,7 +8797,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             hal = self.grbl._grbl_grblhal
             finished_lines = SenderGen.FinishedLines(
                 program, self._grbl_planner_blocks or (100 if hal else 15), 10 if hal else 6,
-                self._grbl_settings, op.__dict__.get('live_start'))
+                self._grbl_settings, op.__dict__.get('live_start') or op.__dict__.get('stream_modes'))
 
         def finished_done():
             # until the first move of this job ended, the line before its start stays the last finished one
@@ -8784,6 +8846,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                             self._grbl_tool_fence_op = op
                     elif report['state'] in ('Run', 'Idle'):
                         self.grbl._grbl_tool_change_pending = False
+                else:
+                    self.grbl._grbl_claim_ownership(line)
             self.emit_sender_status(report, op)
 
         def on_tool_change(m6_index=None):
@@ -8893,6 +8957,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         }
         if finished_lines is not None:
             self._stream_result['acknowledged'] = program_done(res['done'])
+        command = res.get('command') or res.get('tool_command')
+        if command is not None:
+            self._stream_result['command'] = command     # an operator command stopped the job, no program line
 
         def all_finished():
             # the machine stands and the planner is empty: each acknowledged line was cut
@@ -9777,7 +9844,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         setup = setup_from_controller(
             profile, state['setup'].dialect, units, tuple(v * factor for v in mpos[:3]), offsets or None,
             modal['wcs'], None if g92 is None else tuple(v * factor for v in g92[:3]),
-            None if tlo is None else (tlo[2] if isinstance(tlo, tuple) else tlo) * factor)
+            None if tlo is None else (tlo[2] if isinstance(tlo, tuple) else tlo) * factor,
+            feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
                                     plane=modal['plane'], arc_mode=modal['arc_mode'], axes=state['setup'].axes)
         _out, result = prepare_output(state['text'], Purpose.STREAM, setup, profile, correct=False)
@@ -9881,15 +9949,16 @@ class ToolGCodeSender(CNCjob, AppTool):
             elif 'wpos' in report and 'wco' in report:
                 machine_pos = scaled(tuple(w + c for w, c in zip(report['wpos'], report['wco'])))
 
-        setup = setup_from_controller(profile, dialect, units, machine_pos, wcs_offsets, active_wcs, g92, tlo)
         modal = parse_grbl_modal(gc_text)
+        setup = setup_from_controller(profile, dialect, units, machine_pos, wcs_offsets, active_wcs, g92, tlo,
+                                      feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
                                     plane=modal['plane'], arc_mode=modal['arc_mode'],
                                     axes=(self.grbl._grbl_caps or {}).get('axes'))
         self.live_setup_key = (setup.profile_hash,
                                None if wcs_offsets is None else tuple(sorted(setup.wcs_offsets.items())),
                                active_wcs, setup.g92, setup.tlo, setup.start, setup.units,
-                               setup.distance_mode, setup.arc_mode, setup.plane, setup.motion_mode)
+                               setup.distance_mode, setup.arc_mode, setup.plane, setup.motion_mode, setup.feed_mode)
         return setup
 
     def live_setup_changed(self, old_key, op, profile, dialect=None):
@@ -11069,9 +11138,14 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._console().append('\n'.join(summary))
         recovery = (' ' + self.grbl._grbl_recovery_text()) if self.grbl._grbl_recovery is not None else ''
         if 'acknowledged' in result and how not in ('finished', 'tool_change', 'rejected'):
-            recovery += ' ' + _(
-                "Program line %d is the last line that is certainly finished. This is an estimate: the tool can be "
-                "some lines farther. Check the workpiece before you start from a line.") % result.get('done', 0)
+            done = result.get('done', 0)
+            if done:
+                recovery += ' ' + _(
+                    "Program line %d is the last line that is certainly finished. This is an estimate: the tool can be "
+                    "some lines farther. Check the workpiece before you start from a line.") % done
+            else:
+                recovery += ' ' + _(
+                    "No program line is certainly finished. Check the workpiece before you start from a line.")
         last_text = result.get('last_text', '')
         if last_text.strip().upper() == 'ALARM:1' and \
                 callable(getattr(self.grbl.grbl_ser_port, 'prepare_program', None)):
@@ -11131,7 +11205,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         elif how in ('error', 'alarm'):
             if how == 'alarm' and widgets:
                 self.ui.status_strip.set_alarm(last_text or 'ALARM')
-            if 'line' in result:
+            if 'command' in result:
+                self.app.inform.emit('[ERROR_NOTCL] %s %s: %s.%s' % (
+                    _("GRBL stopped the job at the command"), result['command'], last_text or _("no reply"), recovery))
+            elif 'line' in result:
                 self.app.inform.emit('[ERROR_NOTCL] %s %d: %s.%s' % (
                     _("GRBL stopped the job at line"), result['line'], last_text or _("no reply"), recovery))
             else:

@@ -167,6 +167,24 @@ def test_soft_limit_failure_refuses_entire_path(planner):
         planner.plan_linear_path(cfg, (0,) * 6, [move(planner, x=1), move(planner, x=3)])
 
 
+@pytest.mark.parametrize('start, target, allowed', [
+    (-10, 109, False), (110, -9, False),    # out on the other side, even when nearer
+    (-10, -9, True), (110, 109, True),      # nearer on the same side
+    (-10, 50, True), (110, 50, True),       # into the window
+])
+def test_an_axis_outside_the_soft_limits_may_only_come_back(planner, start, target, allowed):
+    cfg = config()
+    cfg.axes[0].soft_limits_enabled = True
+    cfg.axes[0].soft_limit_negative_mm = 0
+    cfg.axes[0].soft_limit_positive_mm = 100
+    steps = (start * 100 * cfg.interpolation_factor,) + (0,) * 5
+    if allowed:
+        assert planner.plan_linear_path(cfg, steps, [move(planner, x=target)])
+    else:
+        with pytest.raises(EcutError, match='soft limit'):
+            planner.plan_linear_path(cfg, steps, [move(planner, x=target)])
+
+
 @pytest.mark.parametrize('start', [(0,) * 5])
 def test_start_position_requires_six_int32_counts(planner, start):
     with pytest.raises(EcutError):

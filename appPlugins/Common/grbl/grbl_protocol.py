@@ -404,6 +404,27 @@ def parse_grbl_status_report(line):
     return report
 
 
+def parse_grbl_ownership_claim(line):
+    """
+    The external owner that a status report claims, also for a report that parse_grbl_status_report() refuses
+    (bad position, cut line). Only a positive claim is returned: such a report never releases an owner.
+
+    :param line: 1 line of text.
+    :return: dict with 'mpg' (True) and/or 'sd' (str); empty if no owner is claimed.
+    """
+    text = (line or '').strip()
+    claim = {}
+    if not text.startswith('<'):
+        return claim
+    for field in text.rstrip('>').split('|')[1:]:
+        key, _sep, value = field.partition(':')
+        if key == 'MPG' and value.strip() == '1':
+            claim['mpg'] = True
+        elif key == 'SD' and (value == 'Pending' or ',' in value):
+            claim['sd'] = value
+    return claim
+
+
 def scale_position(position, scale, a_linear=False):
     """
     Change a reported position into the job units: X, Y and Z are scaled, the rotary A (degrees) never.

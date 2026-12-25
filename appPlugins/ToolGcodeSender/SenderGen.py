@@ -199,6 +199,7 @@ class FinishedLines:
     segments run. The count goes back over so many moves from the last acknowledged line.
 
     Only a line that surely fills a block counts as a move, so the answer can be too early, never too late.
+    With an unknown distance mode (no `start`), no line counts until the program sets G90 or G91.
     """
     # words that change the frame, or that move by a path which the words do not give: the position is not known then
     _FRAME_CODES = frozenset((10, 20, 21, 28, 28.1, 30, 30.1, 43.1, 49, 53, 54, 55, 56, 57, 58, 59, 59.1, 59.2, 59.3,
@@ -213,9 +214,10 @@ class FinishedLines:
         """
         self.lines, self.planner, self.segments = lines, planner, segments
         settings = settings or {}
-        # a move of 1 step is a block; without the settings: 40 steps/mm
-        self._step = {axis: 1.01 / float(settings.get(100 + i) or 40) for i, axis in enumerate('XYZ')}
-        self._relative = start is not None and start.dist == 91
+        # a move of 1 step is a block; an axis with an unknown resolution gives no move
+        resolution = {axis: float(settings.get(100 + i) or 0) for i, axis in enumerate('XYZ')}
+        self._step = {axis: 1.01 / value if value > 0 else math.inf for axis, value in resolution.items()}
+        self._relative = None if start is None or start.dist is None else start.dist == 91     # None: unknown
         self._factor = 25.4 if start is not None and start.units == 'IN' else 1.0
         self._motion = 0
         self._pos, self._ref = {}, {}
@@ -250,7 +252,8 @@ class FinishedLines:
                 self._relative = code == 91
             elif code in (20, 21):
                 self._factor = 25.4 if code == 20 else 1.0
-        if (self._motion not in (0, 1, 2, 3) or any(code in self._FRAME_CODES for code in codes) or
+        if (self._relative is None or self._motion not in (0, 1, 2, 3) or
+                any(code in self._FRAME_CODES for code in codes) or
                 any(letter == 'M' and value == 6 for letter, value in words)):
             self._pos, self._ref = {}, {}
             return 0

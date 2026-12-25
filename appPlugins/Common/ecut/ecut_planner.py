@@ -90,7 +90,8 @@ def backlash_reversal(config: EcutBoardConfig, state: BacklashState, axis: int, 
     return BacklashState(state.steps, tuple(dirs), tuple(offsets))
 
 
-def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig):
+def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig, *,
+                   takeup_feed_mm_min: Optional[float] = None):
     """Add a short compensation move before each move that reverses an axis.
 
     ``moves`` are logical (the tool position). Each returned move carries the offsets that hold after it
@@ -98,6 +99,7 @@ def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig):
     (logical plus offset) and checks the soft limits on the logical position. The compensation is a
     rapid move of ``backlash_mm`` on the reversing axes only (limited by the axis velocity). It takes the
     rapid acceleration scale only when the move after it is a rapid.
+    With ``takeup_feed_mm_min`` the compensation is a move at that feed, not a rapid.
     Returns the new moves and the state after them. The first move of an axis only sets its direction.
     """
     if not backlash_active(config):
@@ -129,7 +131,7 @@ def apply_backlash(moves, state: BacklashState, config: EcutBoardConfig):
             target = [None] * 6
             for i, before in reversed_axes.items():
                 target[i] = before / scales[i]
-            out.append(LinearMove(tuple(target), True, None, None, offsets,
+            out.append(LinearMove(tuple(target), takeup_feed_mm_min is None, takeup_feed_mm_min, None, offsets,
                                   full_acceleration=not (move.rapid or move.reduced_rapid), source=move.source))
         out.append(replace(move, offset_counts=offsets))
     return out, BacklashState(tuple(logical[i] + now.offsets[i] for i in range(6)), now.dirs, now.offsets)
@@ -282,13 +284,16 @@ def soft_limit_violation(axis, position, tolerance):
 
 
 def check_soft_limit_move(axis, start, target, tolerance, name='axis'):
-    """A move may end outside the window only when it ends closer to the window than it starts.
+    """A move may end outside the window only on the side where it starts, and not farther out.
 
     So an axis left outside (a stop, a changed limit) can always move back in.
     """
     after = soft_limit_violation(axis, target, tolerance)
-    if after > 0 and after > soft_limit_violation(axis, start, tolerance) + 1e-9:
-        raise EcutError(f'Target exceeds the {name} soft limit')
+    if after > 0:
+        before = soft_limit_violation(axis, start, tolerance)
+        crosses = before > 0 and (start > axis.soft_limit_positive_mm) != (target > axis.soft_limit_positive_mm)
+        if crosses or after > before + 1e-9:
+            raise EcutError(f'Target exceeds the {name} soft limit')
 
 
 def feed_path_length(distances):
@@ -697,8 +702,13 @@ class _StoppedPathSegments(Sequence):
             yield from run
 
 
-def iter_jog_segments(config, start_steps, axis, direction, feed_mm_min, should_continue):
-    """Single-axis 1 ms jog, with a stopped endpoint and a releasable braking tail."""
+def iter_jog_segments(config, start_steps, axis, direction, feed_mm_min, should_continue, *, max_travel_mm=None,
+                      start_offsets=None):
+    """Single-axis 1 ms jog, with a stopped endpoint and a releasable braking tail.
+
+    With ``max_travel_mm`` the jog brakes to a stop at most that far from the start.
+    ``start_steps`` are logical; ``start_offsets`` (backlash, board minus logical) keep the board count in int32.
+    """
     if type(axis) is not int or not 0 <= axis < 6:
         raise ValueError('Jog axis must be in 0..5')
     if type(direction) is not int or direction not in (0, 1):
@@ -713,16 +723,23 @@ def iter_jog_segments(config, start_steps, axis, direction, feed_mm_min, should_
     sign = 1 if direction == 0 else -1
     raw_sign = sign * (1 if scale > 0 else -1)
     # Choose an inward-rounded machine bound; work offsets never move this fence.
-    bound = 0x7fffffff if raw_sign > 0 else -0x80000000
+    offsets = _offsets(start_offsets)
+    bound = (0x7fffffff if raw_sign > 0 else -0x80000000) - offsets[axis]     # the board count is int32
     if ax.soft_limits_enabled:
         edge = ax.soft_limit_positive_mm if sign > 0 else ax.soft_limit_negative_mm
         bound = min(bound, math.floor(edge * scale)) if raw_sign > 0 else max(bound, math.ceil(edge * scale))
+    if max_travel_mm is not None:
+        cap = start_steps[axis] + raw_sign * math.floor(max_travel_mm * abs(scale))
+        bound = min(bound, cap) if raw_sign > 0 else max(bound, cap)
     if (bound - start_steps[axis]) * raw_sign <= 0:
         return  # already at or beyond the limit in this direction: the jog does not move
     target = [None] * 6
     target[axis] = bound / scale
+    while abs(target[axis] * scale) > abs(bound):   # the rounding of the division must not leave the range
+        target[axis] = math.nextafter(target[axis], 0)
     # Reuse the ordinary planner's start/count/configuration validation.
-    blocks = plan_linear_path(config, start_steps, [LinearMove(tuple(target), True)])
+    blocks = plan_linear_path(config, tuple(s + o for s, o in zip(start_steps, offsets)),
+                              [LinearMove(tuple(target), True)], start_offsets=offsets)
     if not blocks:
         return
     length = abs((bound - start_steps[axis]) / scale)

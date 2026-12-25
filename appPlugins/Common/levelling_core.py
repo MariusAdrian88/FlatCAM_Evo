@@ -43,7 +43,9 @@ from appGUI.GUIElements import FCFileSaveDialog
 from camlib import app_option
 
 from appCommon.machine_profile.facts import active_profile_of
-from appCommon.machine_profile.output import calibration_hash, correction_matrix, parse_probe_header, unmap_point
+from appCommon.machine_profile.output import (HEIGHTMAP_HEADER, PROBE_HEADER, calibration_hash, correction_matrix,
+                                              heightmap_header, parse_heightmap_header, parse_probe_header,
+                                              unmap_point)
 from appPlugins.Common.levelling_interp import (
     match_probe_rows,
     build_bilinear_grid,
@@ -71,6 +73,36 @@ if '_' not in builtins.__dict__:
 
 # maximum number of steps per direction when moving a probe point away from an Excellon hole
 MAX_AVOID_TRIES = 10000
+
+# rows of a height map file that are nearer than this are for the same place (mm)
+SAME_PLACE_MM = 0.01
+# heights that differ by no more than this are the same: it is below the last digit that a controller writes
+SAME_HEIGHT = 1e-6
+
+
+def _merge_repeated_rows(rows, labels, tol):
+    """
+    Drop the rows of a height map file that repeat the place and the height of an earlier row.
+
+    :param rows:   list of (x, y, z).
+    :param labels: the line number of each row.
+    :param tol:    rows that are not farther apart than this are for the same place.
+    :return:       (rows without the repeats, None), or (None, (line, line)) for 2 rows of one place with
+                   different heights.
+    """
+    cells = {}      # cells of the size `tol`: a row of the same place is in the own cell or in a neighbour
+    kept = []
+    for (x, y, z), label in zip(rows, labels):
+        cx, cy = x // tol, y // tol
+        near = [other for i in (-1, 0, 1) for j in (-1, 0, 1) for other in cells.get((cx + i, cy + j), ())
+                if math.hypot(other[0] - x, other[1] - y) <= tol]
+        for other in near:
+            if abs(other[2] - z) > SAME_HEIGHT:
+                return None, (other[3], label)
+        if not near:
+            cells.setdefault((cx, cy), []).append((x, y, z, label))
+            kept.append((x, y, z))
+    return kept, None
 
 
 def _iter_polygons(geometry):
@@ -146,6 +178,8 @@ class LevellingEngine:
         # or a successful height-map import; False whenever probe points are
         # (re)created or cleared, since their 'height' is then just a placeholder.
         self.al_heights_valid = False
+        # calibration hash of the machine profile correction under which the height map was made; None without one
+        self.al_map_calibration = None
 
         # working state used by autolevell_gcode() / autolevell_gcode_line()
         # while levelling a CNCJob's G-code: the (x, y, height) points used
@@ -1574,6 +1608,7 @@ class LevellingCore(LevellingEngine):
                     storage[key]['height'] = z
 
             self.al_heights_valid = True
+            self.al_map_calibration = result.get('calibration')
         self.host.build_al_table_sig.emit()
         self.host.show_probing_geo_sig.emit(True, True)
         # probe and both import kinds reach this point only with a complete, valid height map
@@ -1749,11 +1784,30 @@ class LevellingCore(LevellingEngine):
             self.host.al_result_ready_sig.emit(failed)
             return
 
-        # a log of probing under the correction of a machine profile holds the work points C(p): map them back
+        # a log of probing under the correction of a machine profile holds the work points C(p): map them back.
+        # A saved height map holds the design points already
         profile = active_profile_of(self.app)
-        header = parse_probe_header(''.join(stream))
+        text = ''.join(stream)
+        header = parse_probe_header(text)
+        map_header = parse_heightmap_header(text)
+        # the 2 functions above read only the first header: a second one must say the same
+        if any(len({found.groups() for found in pattern.finditer(text)}) > 1
+               for pattern in (PROBE_HEADER, HEIGHTMAP_HEADER)):
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "The headers of the file do not agree: they give different calibrations, units or frames."))
+            self.host.al_result_ready_sig.emit(failed)
+            return
         extra = {}
-        if header is not None or correction_matrix(profile) is not None:
+        if map_header is not None:
+            problem = self._height_map_problem(profile, map_header, context.units) if header is None else \
+                _("The file has both the header of a probe log and the header of a height map.")
+            if problem is not None:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % problem)
+                self.host.al_result_ready_sig.emit(failed)
+                return
+            if map_header['hash'] != 'none':
+                extra = {'calibration': map_header['hash']}
+        elif header is not None or correction_matrix(profile) is not None:
             problem = self._probe_log_problem(profile, header, context.units)
             if problem is not None:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % problem)
@@ -1762,7 +1816,14 @@ class LevellingCore(LevellingEngine):
             rows = [unmap_point(profile, x, y) + (z,) for x, y, z in rows]
             extra = {'calibration': header['hash']}
 
+        repeated = _("Lines %s and %s of the height map file give different heights for the same point.")
         if not points:
+            tol = SAME_PLACE_MM / 25.4 if str(context.units).upper() == 'IN' else SAME_PLACE_MM
+            rows, clash = _merge_repeated_rows(rows, labels, tol)
+            if clash:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % (repeated % clash))
+                self.host.al_result_ready_sig.emit(failed)
+                return
             self.host.al_result_ready_sig.emit(
                 dict({'kind': 'import_points', 'context': context, 'points': rows}, **extra))
             return
@@ -1773,7 +1834,9 @@ class LevellingCore(LevellingEngine):
             if not errors and set(heights) != set(points):
                 errors = [_("Some probe points have no matching row in the height map file.")]
             if errors:
-                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (_("The probe log was not imported"), '; '.join(errors)))
+                refused = _("The probe log was not imported") if map_header is None else \
+                    _("The height map was not imported")
+                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (refused, '; '.join(errors)))
                 self.host.al_result_ready_sig.emit(failed)
                 return
             self.host.al_result_ready_sig.emit(
@@ -1781,13 +1844,19 @@ class LevellingCore(LevellingEngine):
             return
 
         heights = {}
+        owners = {}
         unmatched_rows = 0
-        for x, y, z in rows:
+        for label, (x, y, z) in zip(labels, rows):
             key = match_nearest_point(points, x, y, tol)
             if key is None:
                 unmatched_rows += 1
                 continue
-            heights[key] = z
+            if key in heights and abs(heights[key] - z) > SAME_HEIGHT:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % (repeated % (owners[key], label)))
+                self.host.al_result_ready_sig.emit(failed)
+                return
+            owners.setdefault(key, label)
+            heights.setdefault(key, z)
 
         if unmatched_rows:
             self.app.inform.emit(
@@ -1812,14 +1881,25 @@ class LevellingCore(LevellingEngine):
         `(MP:PROBE ...)` data of the log (None: the log has none).
         """
         if header is None:
-            return _("The probe log has no (MP:PROBE ...) header, and the correction of machine profile %s is on. "
-                     "It can not be mapped back to the design points. Probe again with the Save Probing GCode "
+            return _("The file has no (MP:PROBE ...) or (MP:HEIGHTMAP ...) header, and the correction of machine "
+                     "profile %s is on. The frame of its points is not known: it can be a probe log without its "
+                     "header or a height map saved without the calibration. Probe again with the Save Probing GCode "
                      "program of this profile.") % profile.name
         if header['hash'] != calibration_hash(profile):
             return _("The probe log was made under another calibration than the active machine profile has. "
                      "Probe again.")
         if header['units'] != ('inch' if str(units).upper() == 'IN' else 'mm'):
             return _("The units of the probe log (%s) are not the units of the project.") % header['units']
+        return None
+
+    @staticmethod
+    def _height_map_problem(profile, header, units):
+        """Why a saved height map with the `(MP:HEIGHTMAP ...)` data `header` can not be used, or None when it can."""
+        if header['hash'] != (calibration_hash(profile) or 'none'):
+            return _("The height map was made under another calibration than the active machine profile has. "
+                     "Probe again.")
+        if header['units'] != ('inch' if str(units).upper() == 'IN' else 'mm'):
+            return _("The units of the height map (%s) are not the units of the project.") % header['units']
         return None
 
     def on_grbl_heightmap_save(self):
@@ -1849,6 +1929,8 @@ class LevellingCore(LevellingEngine):
                 force_windows_line_endings = app_option(self.app, 'cncjob_line_ending')
                 open_kwargs = {'newline': '\r\n'} if force_windows_line_endings and sys.platform != 'win32' else {}
                 with open(filename, 'w', **open_kwargs) as f:
+                    # the calibration of the map, which can differ from the one that is active now
+                    f.write(heightmap_header(self.al_map_calibration, self._al_data_units))
                     for value in self.al_voronoi_geo_storage.values():
                         f.write('%s,%s,%s\n' % (value['point'].x, value['point'].y, value['height']))
             except FileNotFoundError:

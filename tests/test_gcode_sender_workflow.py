@@ -481,6 +481,21 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             outcome = tool._profile_compute('G0 X10 Y10\n', tool._target(), active_profile_of(tool.app), op)
             self.assertIsNot(outcome.result.status, CheckStatus.CHECKED)
             tool.grbl._grbl_release(op)
+        # the feed mode is inherited too: in G93 the F word is not mm/min
+        with tempfile.TemporaryDirectory() as folder:
+            feed = 'G21\nG90\nG0 X10 Y10\nG1 X20 F20\n'
+            tool, fake = self.make_stream(folder, False, feed)
+            profile = active_profile_of(tool.app)
+            op = tool.grbl._grbl_reserve('stream', motion=True)
+            outcome = tool._profile_compute(feed, tool._target(), profile, op)
+            self.assertIs(outcome.result.status, CheckStatus.CHECKED)
+            fake.replies['$G'] = ['[GC:G0 G54 G17 G21 G90 G93 M5 M9 T0 F0 S0]', 'ok']
+            # a changed feed mode refuses the Start
+            self.assertTrue(tool.live_setup_changed(outcome.setup_key, op, profile, tool._target().pp_geometry_name))
+            outcome = tool._profile_compute(feed, tool._target(), profile, op)
+            self.assertIsNot(outcome.result.status, CheckStatus.CHECKED)
+            tool.grbl._grbl_release(op)
+            tool.grbl._grbl_release(op)
 
     def test_restart_keeps_the_prepared_program_and_is_not_corrected_again(self):
         import tempfile
@@ -744,8 +759,14 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         self.assertEqual(tool.job_lines, ['G21', 'G90', 'G0 X10 Y10', 'G0 X0 Y0', 'M6', 'G1 X20 Y10 F100'])
         tool._confirm_profile_stream.assert_not_called()
 
-    # the controller of make_tool has the work Z zero at machine Z -20: PRB reports the machine Z
-    Z_OFFSET = 20.0
+    class MachineZGrbl(FakeGrbl):
+        """PRB reports the machine Z: the work Z zero of make_tool is at machine Z -20."""
+
+        def _send(self, *lines):
+            if lines[0].startswith('[PRB:'):
+                x, y, z = lines[0][5:].split(':')[0].split(',')
+                lines = ('[PRB:%s,%s,%.4f:1]' % (x, y, float(z) - 20.0),) + lines[1:]
+            super()._send(*lines)
 
     def test_probe_commands_the_mapped_points_and_stores_the_heights_under_the_grid_points(self):
         import tempfile
@@ -755,7 +776,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             with self.subTest(correction=correction), tempfile.TemporaryDirectory() as folder:
                 shift = 0.05 if correction else 0.0
                 heights = {(round(5.0 + shift, 3), 5.0): 0.3, (round(10.0 + 2 * shift, 3), 10.0): 0.4}
-                tool, fake = self.make_tool(folder, correction, levelled=True, heights=heights)
+                tool, fake = self.make_tool(folder, correction, levelled=True, heights=heights,
+                                            fake_cls=self.MachineZGrbl)
                 tool.on_grbl_autolevel()
                 self.assertEqual(fake.probe_count, 9)
                 moves = [cmd for cmd in fake.commands() if cmd.startswith('G0 X')]
@@ -763,8 +785,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                 self.assertEqual('G0 X5.0000 Y5.0000' in moves, not correction)
                 by_xy = {(v['point'].x, v['point'].y): v['height']
                      for v in tool.levelling.al_voronoi_geo_storage.values()}
-                self.assertAlmostEqual(by_xy[(5.0, 5.0)], 0.3 + self.Z_OFFSET)       # under the grid point
-                self.assertAlmostEqual(by_xy[(10.0, 10.0)], 0.4 + self.Z_OFFSET)
+                self.assertAlmostEqual(by_xy[(5.0, 5.0)], 0.3)       # under the grid point
+                self.assertAlmostEqual(by_xy[(10.0, 10.0)], 0.4)
                 self.assertTrue(tool.levelling.al_heights_valid)
                 self.assertEqual(tool._al_map_calibration, calibration_hash(active_profile_of(tool.app)))
                 self.assertEqual(tool._al_map_calibration is not None, correction)

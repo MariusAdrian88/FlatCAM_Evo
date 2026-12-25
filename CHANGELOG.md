@@ -71,6 +71,8 @@ GCode Sender, E-Cut:
 - added: pages Homing, Probe, Safety and MPG in the motion dialog and in Preferences -> Plugins -> GCode Sender -> E-Cut -> Hardware. Values that the controller software does not let the host change are shown read-only
 - fixed: after Preferences sent new machine settings to the board, an open motion dialog shows the new values. A dialog with an edit that is not applied keeps the edit and shows a message
 - fixed: Apply in Preferences while the connect of the E-Cut is in work shows the message that the settings act at the next connect
+- fixed: the jog away from an active limit switch stops at most 5 mm from its start, braking included. Before, the braking distance came after the 5 mm, up to 5 mm more with a low deceleration. The 5 mm now apply to the full jog, also after the switch is released
+- fixed: an axis that is outside its soft limits can only move back. Before, a move across the full travel to a point outside the opposite soft limit was accepted when that point was nearer to its limit
 
 GCode Sender, mouse wheel:
 - fixed: the speed slider of the simulation, the camera selection and the tab bars of the Sender no longer change with the mouse wheel when the pointer is only over them. The value fields of the dialogs for the work position, the custom baud rate and the start line ignore the wheel. The other value fields of the Sender already needed a click first
@@ -80,6 +82,32 @@ GCode Sender, other:
 - fixed: web pendant: when all connection slots are busy, a new connection drops the oldest one that gave no token, so idle connections of another device can no longer block the pendant
 - fixed: the camera buttons say that the controller is busy when it is connected but busy. Before, the message asked to connect first
 - changed: internal structure: the GRBL client and the levelling part of the GCode Sender and of the Levelling plugin are now separate objects (tool.grbl, tool.levelling), not mixin classes. A new class LevellingEngine does the levelling computation, so the simulation and the preview use a private copy and do not wait for the live height map. The plugins read their own state directly. No setting and no file format changed
+- fixed: after a switch from a virtual controller to a physical controller, the plugin shows and uses the serial port, the network address and the camera settings that Preferences got in the meantime. Before, it took the old serial port again
+- fixed: grblHAL: in Check, an error in a line that fills the full receive buffer no longer marks the correct lines after it as errors
+- fixed: a height map that was saved while the XY correction of a machine profile was on can be imported again under the same correction. The file has a new first line with the correction and the units. A height map that was saved under a correction before this version has no such line and is refused
+- fixed: arc splitting before a job (GRBL, grblHAL, E-Cut): for a program that moves an axis before it sets the units and the distance mode, the arcs are split with the modes of the controller. Before, an arc could be split at a wrong position or height, for example with the controller in G91
+- fixed: a status report with a damaged position field no longer hides the state of the controller during a job. An alarm stops the job, and in Check no further line is sent to a controller that left Check or whose state cannot be read. Before, the next line could be sent and move the machine
+- fixed: E-Cut: the jog step away from an active limit switch stays at 100 mm/min or less with a feed override above 100 %. Before, the override made it faster, for example 200 mm/min at 200 %
+- fixed: E-Cut: with backlash compensation, the backlash take-up of a jog away from an active limit switch stays at 100 mm/min or less. Before, it ran at rapid speed
+- fixed: E-Cut: the jog step in a limit alarm refuses a command with two words of one group, for example G20 and G21 together, with error 21 and no motion. Before, it moved, in inch
+- fixed: the finished line of a running job uses the steps/mm of the controller ($100 to $102). Before, 40 steps/mm were assumed, so on a machine with fewer steps/mm lines were marked as finished that could still run
+- fixed: a setting of the time estimate or of the finished line that is written in the console or by a macro ($11, $100 to $102, $110, $111, $120 to $122) is read back from the controller. Before, the old value was used
+- fixed: autolevel probing refuses a contact outside the range from the probe depth to the travel height, and publishes no height map. Before, an impossible height went into the map
+- fixed: autolevel probing checks that the tool is above the probe depth also when the status report has no work offset, and does not start when the controller reports no position. Before, the check was skipped and the machine could move first
+- fixed: a saved height map always has the first line with its units, also without the correction of a machine profile. A map in other units than the project is refused. Before, an inch map was imported into a mm project with the same numbers
+- fixed: after New Project with a kept connection, a change in Preferences -> Plugins -> GCode Sender no longer raises an error, and the plugin shows the new value when it is opened again
+- fixed: after a Stop, a reset that is sent while the plugin still reads the position is no longer taken as an unexpected reset. Before, the operator had to reset a second time
+- fixed: a spindle command or a tool change command that the controller refuses is named in the message. Before, the message said that the job stopped at a program line
+- fixed: the check of a machine profile treats X, Y and Z of a G4 line as a move on GRBL, where only P is the dwell time. The correction refuses such a line. Before, the move was not checked
+- fixed: with the controller in G93 or G95, the check of a machine profile no longer reads F as mm/min: the feed of a program without its own G94 is reported as not checked. G95 stays on until G94. A change of the feed mode between the check and Start refuses the Start
+- fixed: the finished line of a running job no longer counts moves while the distance mode (G90 / G91) is not known. Before, with the controller in G91 lines could be marked as finished that did not run
+- fixed: a height map file with 2 rows for one place and different heights, or with headers that do not agree, is refused with a message. Before, one of them was taken silently
+- fixed: a status report with a damaged position still says that the MPG pendant or the SD card owns the controller, and the job stops
+- fixed: a value of $13 other than 0 or 1 stops the probing and the levelled Start before any motion. Before, it was read as mm
+- fixed: E-Cut: a jog with backlash compensation at the end of the step counter range stops at the limit of the board. Before, it stopped with an internal error
+- fixed: a camera answer that arrives after New Project no longer raises an error
+- fixed: a cancelled connect writes nothing more to the port
+- fixed: when no program line is certainly finished after a stop, the message says that. Before, it named program line 0
 
 Machine profile:
 - fixed: the check and the correction of a machine profile accept the G-code of the Sinumerik preprocessor (G291) and of the Heidenhain ISO preprocessor. For Heidenhain ISO, arcs, a units change and lines that are not blocks are refused with the reason
