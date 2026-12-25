@@ -184,6 +184,7 @@ def make_camera_tool():
     tool.app.defaults = tool.app.options
     tool.grbl = GrblClient(tool)
     tool.levelling = SenderLevelling(tool)
+    tool._session = {}
     tool.units = 'MM'
     tool.decimals = 4
     tool.grbl._grbl_report_inches = False

@@ -70,6 +70,8 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     if isinstance(tool, ToolGCodeSender):
         tool.grbl = GrblClient(tool)
         tool.levelling = SenderLevelling(tool)
+        tool._session = {}
+        tool._key_holds = {}
     else:
         tool.levelling = PluginLevelling(tool)
     tool.app.inform_shell = MagicMock()
@@ -459,6 +461,7 @@ def make_tool(units='MM', storage=None, heights_valid=True, cls=None):
     if isinstance(tool, ToolGCodeSender):
         tool.grbl = GrblClient(tool)
         tool.levelling = SenderLevelling(tool)
+        tool._session = {}
     else:
         tool.levelling = PluginLevelling(tool)
     tool.ui = MagicMock()

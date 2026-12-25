@@ -92,6 +92,7 @@ def test_whole_job_preparation_is_only_for_ecut_and_preserves_completion(ecut,ch
                            _grbl_realtime_byte=lambda data:data)
     tool = SimpleNamespace(grbl=grbl,_line_limits=lambda:(127,80),
                            _step_gate=None,_on_step_wait=lambda index:None,_m6_policy='native',
+                           _stream_setup=None,
                            _grbl_read_report_units=lambda op:'ok',
                            _grbl_enter_check_mode=lambda op:None,
                            _grbl_stream_io=lambda op,req:(lambda data:'ok',lambda:b''),
