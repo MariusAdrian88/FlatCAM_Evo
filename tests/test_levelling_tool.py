@@ -105,6 +105,9 @@ def make_audit_tool(units='MM', storage=None, heights_valid=False, cls=None):
     tool.connect_result_sig = MagicMock()
     tool.capabilities_applied_sig = MagicMock()
     tool.homing_failure_sig = MagicMock()
+    tool.machine_reference_sig = MagicMock()
+    if isinstance(tool, ToolGCodeSender):
+        tool.machine_reference_sig.emit.side_effect = tool._machine_reference_changed
     if isinstance(tool, ToolGCodeSender):
         tool.connect_result_sig.emit.side_effect = tool._on_connect_result
     # publish results at once (in tests the worker runs inline, in the main thread)
@@ -547,7 +550,7 @@ class TestHeightMapCoverage(unittest.TestCase):
     def test_bilinear_warns_once_across_tools_without_changing_clamped_values(self):
         tool = make_tool(storage=make_storage_grid([0, 10], [0, 10]))
         target = make_tool_target({1: 'G21 G90\nG0 X10 Y0 Z2\nG1 X20 Y0 Z-1\n',
-                                   2: 'G1 X30 Y0\nG1 X40 Y0\n'})
+                                   2: 'G1 X30 Y0\nG1 X40 Y0\n'}, level_segment=100.0)
         result = tool.levelling.autolevell_gcode(target, 'b')
         self.assertIn('Z-0.8000', result[1])
         self.assertEqual(result[2], 'G1 X30 Y0 Z-0.8000\nG1 X40 Y0 Z-0.8000\n')
@@ -619,7 +622,8 @@ class TestAutolevellGcodeBilinear(unittest.TestCase):
     def setUp(self):
         self.storage = make_storage_grid([0, 10, 20], [0, 5, 10])
         self.tool = make_tool(storage=self.storage)
-        self.target = make_tool_target({1: GCODE_SAMPLE})
+        # level_segment: the moves of this job count as split; these tests check the Z of each line
+        self.target = make_tool_target({1: GCODE_SAMPLE}, level_segment=100.0)
 
     def test_g1_lines_get_height_compensated(self):
         result = self.tool.levelling.autolevell_gcode(self.target, 'b')
@@ -1591,6 +1595,8 @@ class LevellingJourneyTestCase(unittest.TestCase):
 
     def assert_journey(self, tool, target, tooluid, al_method, offset_fn, expect_warning=None, tol=None):
         original = target.tools[tooluid]['gcode']
+        # level_segment: the moves of this job count as split; these tests check the Z of each line
+        target.level_segment = 1000.0
         result = tool.levelling.autolevell_gcode(target, al_method)
         self.assertIsNotNone(result, "autolevell_gcode() returned None")
 
@@ -1949,6 +1955,183 @@ def test_controller_change_drops_old_controller_code(new):
         assert 'G31' in text
 
 
+def test_probing_gcode_travel_guard_and_positive_acceptance():
+    for controller, command in [('MACH3', 'G31'), ('MACH4', 'G31'), ('LinuxCNC', 'G38.2')]:
+        tool = gcode_tool(controller)
+        text = tool.probing_gcode(storage=storage())
+        assert command in text and 'G0 Z2.0' in text, controller
+        for travel in (0.0, -1.0, float('inf'), float('nan'), 0.00004):
+            tool = gcode_tool(controller)
+            tool.ui.ptravelz_entry.get_value.return_value = travel
+            assert not tool.probing_gcode(storage=storage()), (controller, travel)
+
+
+def _save_probing(tool, during_dialog=None):
+    tool.app.data_path = ''
+    tool.app.get_last_save_folder.return_value = 'C:/tmp'
+    output = mock_open()
+    dialog = MagicMock(return_value=('C:/tmp/probe.nc', ''))
+    if during_dialog:
+        def choose_file(**kwargs):
+            during_dialog()
+            return dialog.return_value
+        dialog.side_effect = choose_file
+    with patch('appPlugins.ToolLevelling.FCFileSaveDialog.get_saved_filename', dialog), \
+            patch('appPlugins.ToolLevelling.Levelling.open', output, create=True):
+        result = tool.on_save_probing_gcode()
+    written = ''.join(call.args[0] for call in output().write.call_args_list)
+    return result, written, dialog
+
+
+def test_save_regenerates_stale_probing_text():
+    for change in (lambda: setattr(tool.ui.ptravelz_entry.get_value, 'return_value', 4.0),
+                   lambda: setattr(tool.levelling, 'probing_gcode_text', 'G90\nG0 Z0')):
+        tool = gcode_tool('MACH3')
+        tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+        result, written, dialog = _save_probing(tool, during_dialog=change)
+        assert dialog.called and result == 'fail' and not written
+
+    for controller, command in [('MACH3', 'G31'), ('MACH4', 'G31'), ('LinuxCNC', 'G38.2')]:
+        # generated text, then the travel field changed
+        tool = gcode_tool(controller)
+        tool.ui.object_combo.get_value.return_value = 'job'
+        tool.levelling.al_voronoi_geo_storage = storage()
+        tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+        tool.ui.ptravelz_entry.get_value.return_value = 4.0
+        result, written, _dialog = _save_probing(tool)
+        assert result != 'fail', controller
+        assert 'G0 Z4.0' in written and 'G0 Z2.0' not in written and command in written, controller
+
+        # legacy cached text with no generated snapshot, only the depth field changed;
+        # its provenance cannot be confirmed, so it is always regenerated
+        tool = gcode_tool(controller)
+        tool.ui.object_combo.get_value.return_value = 'job'
+        tool.levelling.al_voronoi_geo_storage = storage()
+        tool.levelling.probing_gcode_text = \
+            'G21\nG90\nG0 Z2.0\nG0 X1.0Y2.0\n%s Z-1.0 F50.0\nG0 Z2.0\nM2\n' % command
+        tool.ui.pdepth_entry.get_value.return_value = -9.0
+        result, written, _dialog = _save_probing(tool)
+        assert result != 'fail', controller
+        assert 'Z-9.0' in written and 'Z-1.0' not in written and 'G0 Z2.0' in written, controller
+
+        # legacy cached zero-clearance text, travel field now 4 mm
+        tool = gcode_tool(controller)
+        tool.ui.object_combo.get_value.return_value = 'job'
+        tool.levelling.al_voronoi_geo_storage = storage()
+        tool.levelling.probing_gcode_text = \
+            'G21\nG90\nG0 Z0.0\nG0 X1.0Y2.0\n%s Z-1.0 F50.0\nG0 Z0.0\nM2\n' % command
+        tool.ui.ptravelz_entry.get_value.return_value = 4.0
+        result, written, _dialog = _save_probing(tool)
+        assert result != 'fail', controller
+        assert 'G0 Z4.0' in written and 'Z0.0' not in written, controller
+
+
+def _manual_tool(edited):
+    tool = gcode_tool('MACH3')
+    tool.ui.object_combo.get_value.return_value = 'job'
+    tool.levelling.al_voronoi_geo_storage = storage()
+    tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+    tool.gcode_viewer_tab = SimpleNamespace(
+        code_editor=SimpleNamespace(toPlainText=lambda: edited(tool.levelling.probing_gcode_text)))
+    tool.on_update_probing_gcode()
+    return tool
+
+
+def test_save_preserves_manual_probing_edit_and_refuses_after_parameter_change():
+    for controller in ('MACH3', 'LinuxCNC'):
+        tool = gcode_tool(controller)
+        tool.ui.object_combo.get_value.return_value = 'job'
+        tool.levelling.al_voronoi_geo_storage = storage()
+        manual = tool.probing_gcode(storage=storage()).replace('(Name: job)', '(Name: job-edited)')
+        tool.gcode_viewer_tab = SimpleNamespace(
+            code_editor=SimpleNamespace(toPlainText=lambda: manual))
+        tool.on_update_probing_gcode()
+        assert tool.levelling.probing_gcode_text == manual, controller
+
+        # unchanged parameters: the manual edit is exported as edited
+        result, written, _dialog = _save_probing(tool)
+        assert result != 'fail' and written == manual, controller
+
+        tool.ui.ptravelz_entry.get_value.return_value = 4.0
+        result, written, dialog = _save_probing(tool)
+        assert result == 'fail', controller
+        assert written == '' and not dialog.called
+        assert tool.levelling.probing_gcode_text == manual, controller
+
+    # changing the travel field before updating the editor must not adopt the new
+    # setting for text generated with the old one
+    tool = gcode_tool('MACH3')
+    tool.ui.object_combo.get_value.return_value = 'job'
+    tool.levelling.al_voronoi_geo_storage = storage()
+    tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+    tool.ui.ptravelz_entry.get_value.return_value = 4.0
+    manual = tool.levelling.probing_gcode_text.replace('(Name: job)', '(Name: job-edited)')
+    tool.gcode_viewer_tab = SimpleNamespace(
+        code_editor=SimpleNamespace(toPlainText=lambda: manual))
+    tool.on_update_probing_gcode()
+    result, written, dialog = _save_probing(tool)
+    assert result == 'fail'
+    assert written == '' and not dialog.called
+    assert tool.levelling.probing_gcode_text == manual
+
+
+def test_old_probe_viewer_cannot_submit_after_export_regenerates():
+    tool = gcode_tool('MACH3')
+    tool.levelling.al_voronoi_geo_storage = storage()
+    original = tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+    with patch('appPlugins.ToolLevelling.Levelling.AppTextEditor') as editor:
+        tool.on_edit_probing_gcode()
+    viewer = editor.return_value
+    tool.ui.ptravelz_entry.get_value.return_value = 4.0
+    assert 'G0 Z4.0' in _save_probing(tool)[1]
+    manual = original + '(edited)\n'
+    viewer.code_editor.toPlainText.return_value = manual
+    viewer.button_update_code.clicked.connect.call_args.args[0]()
+    result, written, dialog = _save_probing(tool)
+    assert result == 'fail' and not written and not dialog.called
+    assert tool.levelling.probing_gcode_text == manual
+
+
+def test_manual_probing_clearance_parsing():
+    for motion in ('G0 X10\nG0 Z4', 'G0 Z4\nG31 Z-1 F10\nG0 X10\nG0 Z4',
+                   'G0 Z4\nG31 Z-1 F10\nG0 X10 Z4', 'G0 Z4\nG31 Z-1 F10',
+                   'G0 Z4\nG0 X' + '9' * 400, 'G0 Z4\nG31 Z-1 F' + '9' * 400 + '\nG0 Z4'):
+        tool = _manual_tool(lambda text: 'G90\n' + motion)
+        result, written, dialog = _save_probing(tool)
+        assert result == 'fail' and not written and not dialog.called, motion
+
+    # legitimate edits: compact travel words, and a comment mentioning an old unsafe Z
+    for edited in (lambda text: text.replace('G0 Z2.0', 'G0Z4.0'),
+                   lambda text: text.replace('\nM2', '\n(G0 Z0 removed) ; M98 P100\nN20 M30')):
+        tool = _manual_tool(edited)
+        manual = tool.levelling.probing_gcode_text
+        result, written, _dialog = _save_probing(tool)
+        assert result != 'fail' and written == manual, manual
+
+    # unsafe compact or comment-separated travel moves are rejected even though the
+    # generated G0 Z2.0 lines are also present
+    for line in ('G0Z0', 'G00X1Z-1', 'G0 (comment) Z0', 'N10G0Z0\nG0 Z4',
+                 'G0\nZ0\nG0 Z4', 'G0 Z#1', 'G91 G0 Z4', 'M98 P100\nG0 X10',
+                 'N10M99', 'M6', 'O100', 'G0 A90', 'M2\nG0 X10'):
+        tool = _manual_tool(lambda text, line=line: text.replace('\nM2', '\n%s\nM2' % line))
+        manual = tool.levelling.probing_gcode_text
+        result, written, dialog = _save_probing(tool)
+        assert result == 'fail' and written == '' and not dialog.called, line
+        assert tool.levelling.probing_gcode_text == manual, line
+
+
+def test_save_refuses_zero_travel_instead_of_exporting_stale_generated_text():
+    tool = gcode_tool('MACH3')
+    tool.ui.object_combo.get_value.return_value = 'job'
+    tool.levelling.al_voronoi_geo_storage = storage()
+    tool.levelling.probing_gcode_text = tool.probing_gcode(storage=storage())
+    tool.ui.ptravelz_entry.get_value.return_value = 0.0
+    result, written, dialog = _save_probing(tool)
+    assert result == 'fail'
+    assert written == '' and not dialog.called
+    assert 'G0 Z2.0' in tool.levelling.probing_gcode_text
+
+
 # ---------------------------------------------------------------- defect 3
 def grid_tool(step):
     tool = make_audit_tool()
@@ -2071,6 +2254,8 @@ def make_source_job(gerber_path, name):
     job.exc_tools = {}
     job.used_tools = [1]
     job.gcode = gcode
+    # level_segment: the moves of this job count as split; these tests check the Z of each line
+    job.level_segment = 1000.0
     parsed = job.gcode_parse(tool_data={})
     job.tools = {1: {'gcode': gcode, 'gcode_parsed': parsed, 'data': {}, 'tooldia': 1.0}}
     job.gcode_parsed = parsed
@@ -2527,7 +2712,11 @@ def test_save_probing_gcode_writes_with_the_correction_on_or_off(env, tmp_path, 
                                 calibration={'matrix': [[1.0, 0.01], [0.0, 1.0]], 'enabled': correction}),
                  str(tmp_path))
     env.tool.app.options.update({'global_machine_profile': 'Cal', 'global_machine_profiles_folder': str(tmp_path)})
-    env.tool.levelling.probing_gcode_text = 'G21\nG90\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG38.2 Z-1.0000 F50\n'
+    # hand-written probing code reaches the tool as a manual edit through the code viewer
+    handwritten = 'G21\nG90\nG00 Z2.0000\nG00 X1.0000 Y1.0000\nG38.2 Z-1.0000 F50\nG00 Z2.0000\n'
+    env.tool.gcode_viewer_tab = SimpleNamespace(
+        code_editor=SimpleNamespace(toPlainText=lambda: handwritten))
+    env.tool.on_update_probing_gcode()
     env.tool.on_save_probing_gcode()
     assert env.save_path.exists()
     assert not any('corrects XY' in m for m in env.messages())
@@ -2892,6 +3081,22 @@ class TestGrblProbeRun(unittest.TestCase):
         self.assertTrue(any('error:9' in t for t in emitted(tool)))
         self.assertIsNone(tool.grbl._grbl_recovery)
         tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_recovery_after_an_error_never_lowers_z(self):
+        fake = FakeGrbl(replies={'G0 X10': ['error:9']})
+        original = fake._answer
+
+        def answer(cmd):
+            original(cmd)
+            if cmd.startswith('G0 X10'):
+                fake.z = 3.0        # above the clearance of 2
+
+        fake._answer = answer
+        tool, target = self._tool(fake)
+        self._run(tool)
+        after = fake.commands()[fake.commands().index('G0 X10.0000 Y0.0000') + 1:]
+        self.assertFalse(any(c.startswith('G0 ') for c in after))
+        self.assertIsNotNone(tool.grbl._grbl_recovery)
 
     def test_failed_retract_is_reported_and_needs_recovery(self):
         fake = FakeGrbl(replies={'G0 Z2': ['error:9']})
@@ -3424,8 +3629,7 @@ class TestPrecisionProbing(unittest.TestCase):
                 (10.0022, ['$100=250'], 10.004, True),
                 (10.0018, [], 10.000, False),
                 (10.0018, ['$100=250', '$100=500'], 10.000, False),
-                (10.0018, ['$100=250'], 10.008, False),
-                (10.0018, ['$100=0.01'], 4.000, False)):
+                (10.0018, ['$100=250'], 10.008, False)):
             with self.subTest(x=x, setting=setting, actual=actual):
                 fake = FakeGrbl(replies={'$$': ['$13=0', *setting, 'ok']})
                 original = fake._answer
@@ -3448,6 +3652,92 @@ class TestPrecisionProbing(unittest.TestCase):
                 else:
                     self.assertEqual(fake.probe_count, 0)
                     self.assertIn('!', fake.commands())
+
+    def test_changed_motor_steps_stop_the_run(self):
+        tool, target, fake = self.tool()
+        fake.replies['$$'] = ['$13=0', '$100=250', 'ok']
+        original = fake._answer
+
+        def answer(cmd):
+            original(cmd)
+            if cmd.startswith('G38.2'):
+                fake.replies['$$'] = ['$13=0', '$100=100', 'ok']
+
+        fake._answer = answer
+        self.run_probe(tool)
+        self.assertEqual(fake.probe_count, 1)
+        self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
+        tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_precision_retract_must_lift(self):
+        for case, retract, settings, z_after_contact in (
+                ('the tool is already above the retract height', 0.5, [], 1.0),
+                ('the retract did not move the tool up', 0.04, ['$102=10'], None)):
+            with self.subTest(case):
+                tool, target, fake = self.tool()
+                tool.ui.precision_retract_entry.get_value.return_value = retract
+                fake.replies['$$'] = ['$13=0', *settings, 'ok']
+                original = fake._answer
+
+                def answer(cmd):
+                    before = fake.z
+                    original(cmd)
+                    if cmd.startswith('G38.2') and z_after_contact is not None:
+                        fake.z = z_after_contact
+                    elif cmd == 'G0 Z-0.0600':
+                        fake.z = before
+
+                fake._answer = answer
+                self.run_probe(tool)
+                self.assertEqual(fake.probe_count, 1)
+                if z_after_contact is not None:
+                    self.assertNotIn('G0 Z0.4000', fake.commands())
+                else:
+                    self.assertIn('G0 Z-0.0600', fake.commands())
+                tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_active_probe_pin_blocks_the_move_and_the_map(self):
+        for case in ('before the XY move', 'after the last retract'):
+            with self.subTest(case):
+                tool, target, fake = self.tool()
+                tool.ui.precision_probe_cb.get_value.return_value = False
+                original, send = fake._answer, fake._send
+                pin = []
+
+                def answer(cmd):
+                    original(cmd)
+                    lifts = fake.commands().count('G0 Z2.0000')
+                    if case == 'before the XY move' and cmd == '$G' and lifts == 1:
+                        pin.append(True)
+                    elif case == 'after the last retract' and cmd == 'G0 Z2.0000' and fake.probe_count == 2:
+                        pin.append(True)
+
+                def report(*lines):
+                    if pin and lines[0].startswith('<'):
+                        lines = (lines[0][:-1] + '|Pn:P>',)
+                    send(*lines)
+
+                fake._answer, fake._send = answer, report
+                self.run_probe(tool)
+                if case == 'before the XY move':
+                    self.assertFalse(any(c.startswith('G0 X') for c in fake.commands()))
+                else:
+                    self.assertEqual(fake.probe_count, 2)
+                tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_two_modal_reports_refuse_probing(self):
+        fake = PrecisionGrbl(replies={'$G': ['[GC:G0 G54 G17 G21 G90 G94 M5]', '[GC:G91]', 'ok']})
+        tool, target, fake = self.tool(fake)
+        self.run_probe(tool)
+        self.assertEqual(fake.probe_count, 0)
+        self.assertFalse(any(c.startswith('G0 ') for c in fake.commands()))
+
+    def test_report_offset_that_contradicts_the_stored_one_moves_nothing(self):
+        fake = PrecisionGrbl(replies={'?': ['<Idle|MPos:0,0,2|WCO:0,0,1>']})
+        tool, target, fake = self.tool(fake)
+        self.run_probe(tool)
+        self.assertIn('$#', fake.commands())
+        self.assertFalse(any(c.startswith(('G0 ', 'G38')) for c in fake.commands()))
 
     def test_independently_rounded_probe_offsets(self):
         # Each of G54, G92 and TLO rounds to zero; their sum does not.
@@ -3492,7 +3782,7 @@ class TestPrecisionProbing(unittest.TestCase):
             with self.subTest(move=move, contacts=contacts, report=report):
                 tool, target, fake = self.tool()
                 tool.ui.precision_probe_cb.get_value.return_value = move == 'G0 Z0.4000'
-                fake.replies['$$'] = ['$13=0', '$102=0.1', 'ok']
+                fake.replies['$$'] = ['$13=0', '$102=5', 'ok']       # the coarsest motor steps that probing accepts
                 original = fake._answer
 
                 def answer(cmd):
@@ -3509,8 +3799,17 @@ class TestPrecisionProbing(unittest.TestCase):
                 tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_ordinary_probe_requires_clearance_before_next_point(self):
-        for contact in (2.0, 2.01):
+        # the last case: a contact at the clearance, and the machine stops 1 report step below it
+        for contact, stopped in ((2.0, 2.0), (2.01, 2.01), (2.0, 1.999)):
             fake = PrecisionGrbl(coarse=contact)
+            original = fake._answer
+
+            def answer(cmd):
+                original(cmd)
+                if cmd.startswith('G38.2'):
+                    fake.z = stopped
+
+            fake._answer = answer
             tool, target = TestGrblProbeRun()._tool(fake)
             self.run_probe(tool)
             self.assertEqual(fake.probe_count, 1)
@@ -4255,7 +4554,7 @@ def test_outside_samples_need_a_confirmation(answer):
     assert file_dialog.called is answer
     if answer:
         assert ended_how(tool) == 'finished'
-        assert [c for c in fake.commands() if c.startswith('G01 X')]
+        assert [c for c in fake.commands() if c.startswith(('G01 X', 'G1 X'))]
     else:
         assert [c for c in fake.commands() if c.startswith('G0')] == []
         assert tool.grbl._grbl_op is None

@@ -19,13 +19,17 @@ _WORD_RE = re.compile(r'([A-Z])\s*([+\-]?(?:\d+\.?\d*|\.\d+))')
 _COMMENT_RE = re.compile(r'\([^)]*\)')
 
 # G words of a block that can be split (G1 is the split move itself)
-_SPLIT_G_KEYS = ('1.0', '17.0', '90.0', '94.0')
+_SPLIT_G_KEYS = ('1.0', '17.0', '18.0', '19.0', '20.0', '21.0', '90.0', '91.0', '94.0')
+# spindle and coolant M words: they act before the motion, so they go with the first piece (1 per group)
+_SPLIT_M_GROUPS = ((3, 4, 5), (7, 8, 9))
+# the program stops act after the motion: they go on a line of their own after the last piece
+_STOP_WORD_RE = re.compile(r'M\s*0*(?:30|[012])(?![\d.])')
 # no effect on the position, the distance mode or the units
 _NO_EFFECT_G_KEYS = ('4.0', '17.0', '18.0', '19.0', '40.0', '61.0', '64.0', '98.0', '99.0')
 _MOTION_G_KEYS = ('0.0', '1.0', '2.0', '3.0')
 # X, Y, Z are unknown after them (the one-shot and frame codes of level_gcode_line)
 _LOSE_G_KEYS = ('10.0', '28.0', '30.0', '53.0', '54.0', '55.0', '56.0', '57.0', '58.0', '59.0',
-                '59.1', '59.2', '59.3', '92.0', '92.1')
+                '59.1', '59.2', '59.3', '92.1')
 
 
 def _words(line):
@@ -108,6 +112,8 @@ class _ModalState:
         axes = {k: v for k, v in words if k in 'XYZ'}
         keys = [_g_key(g) for g in g_words]
         start = dict(pos)
+        # a probe or a G92 with only a Z word leaves X and Y where they are
+        probed = ['Z'] if set(axes) == {'Z'} else None
         # `blocked`: the block makes a position unknown
         blocked = False
         for key in keys:
@@ -137,8 +143,11 @@ class _ModalState:
                 self.lose(['Z'])
             elif key in ('38.2', '38.3', '38.4', '38.5'):
                 blocked = True
-                self.lose()
+                self.lose(probed)
                 self.motion = None
+            elif key == '92.0':
+                blocked = True
+                self.lose(probed)
             elif key in _LOSE_G_KEYS:
                 blocked = True
                 self.lose()
@@ -210,40 +219,62 @@ _MODAL_GROUPS = ((4, 10, 28, 28.1, 30, 30.1, 53, 92, 92.1, 92.2, 92.3),
                  (90, 91), (90.1, 91.1), (93, 94, 95), (98, 99))
 
 
-def split_long_moves(lines, max_len, decimals=4):
+def _exact(value):
+    """The shortest text of a number read from a word, without an exponent."""
+    return format(Decimal(str(value)).normalize(), 'f')
+
+
+def _relative_pieces(value, pieces, decimals):
+    """`value` as `pieces` rounded words that add up exactly to it (no drift over many moves)."""
+    total = Decimal(str(value))
+    places = max(decimals, -total.as_tuple().exponent)
+    step = Decimal(1).scaleb(-places)
+    sums = [(total * n / pieces).quantize(step) for n in range(pieces + 1)]
+    return [_fmt(b - a, places) for a, b in zip(sums, sums[1:])]
+
+
+def split_long_moves(lines, max_len, decimals=4, state=None):
     """
-    Split each absolute G1 move with X or Y that is longer than `max_len`
+    Split each G1 move with X or Y that is longer than `max_len`
     into equal G1 moves, so a height map can level the cut between its ends.
 
     The modal state is tracked with the rules of level_gcode_line(): the
     motion mode, G90/G91, G93/G94, the units and X/Y/Z. A line is left
     unchanged if it is not a G1 move, if the distance mode after its G words
-    is not a confirmed G90, if the start or the end point is not known, if
-    its G words are not in {G1, G17, G90, G94} (a line with no G word is
-    split when the modal motion is G1), or if it has other words than G, X,
-    Y, Z, F, N. A line that makes a position unknown (probe, G53, G92,
-    G10, G28, G30, a work coordinate system or tool length change, a units
-    change, an unknown G code, M2, M30, a "$" line) makes it unknown: only a
-    later absolute G0..G3 move makes an axis known again, axis by axis. The
-    first piece starts with the non-motion G words of the block, the other
-    pieces start with G1. The feed word stays on the first piece only (it is
-    modal).
+    is not known, if the start or the end point is not known, if it has a G
+    word not in {G1, G17, G18, G19, G20, G21, G90, G91, G94} (a line with no
+    G word is split when the modal motion is G1), an M word not in {M0..M5,
+    M7, M8, M9, M30} or other words than G, X, Y, Z, F, S, M, N. A line
+    that makes a position unknown (probe, G53, G92, G10, G28, G30, a work
+    coordinate system or tool length change, a units change, an unknown G
+    code, a "$" line) makes it unknown: only a later absolute G0..G3 move
+    makes an axis known again, axis by axis. The first piece starts with the
+    non-motion G words of the block and carries F, S and M3..M9 (they act
+    before the motion), the other pieces start with G1. M0, M1, M2 and M30
+    act after the motion: they go on a line after the last piece. The pieces
+    of a G91 move are relative and add up exactly to the words of the move.
 
     :param lines:    list of str (clean lines, see SenderGen.clean_lines()).
     :param max_len:  the longest XY length of 1 piece (> 0).
     :param decimals: decimals of the new X/Y/Z words.
+    :param state:    the _ModalState that goes on from the lines before these, or None for the start of a program.
     :return: (new_lines, count of split moves)
     """
     if not max_len > 0:
         raise ValueError("max_len must be > 0")
-    state = _ModalState()
+    if state is None:
+        state = _ModalState()
     pos = state.pos
     out = []
     split_count = 0
 
     for line in lines:
-        info = state.advance(line)
+        masked = _COMMENT_RE.sub(' ', line).split(';', 1)[0]
+        stops = [v for k, v in _words(masked) if k == 'M' and v in (0, 1, 2, 30)]
+        info = state.advance(_STOP_WORD_RE.sub(' ', masked) if stops else line)
         if info is None:
+            if stops:
+                state.advance(line)
             out.append(line)
             continue
         words = info['words']
@@ -252,40 +283,57 @@ def split_long_moves(lines, max_len, decimals=4):
         keys = info['keys']
         start = info['start']
         blocked = info['blocked']
+        end = dict(pos)
+        relative = state.dist == 91
+        m_words = [v for k, v in words if k == 'M']
+        groups = [next((g for g in _SPLIT_M_GROUPS if v in g), v) for v in m_words]
         nonmotion_keys = [key for key in keys if key != '1.0']
 
         can_split = (
             not blocked and
-            state.motion == 1 and state.dist == 90 and state.inverse is False and
+            state.motion == 1 and (relative or state.dist == 90) and state.inverse is False and
             ('X' in axes or 'Y' in axes) and
-            letters <= set('GXYZFN') and all(k in _SPLIT_G_KEYS for k in keys) and
+            letters <= set('GXYZFSMN') and all(k in _SPLIT_G_KEYS for k in keys) and
+            len(stops) <= 1 and len(set(groups)) == len(groups) and
+            all(isinstance(g, tuple) for g in groups) and
             not ambiguous_block(words) and
             None not in (start['X'], start['Y'], start['Z']) and
-            None not in (pos['X'], pos['Y'], pos['Z'])
+            None not in (end['X'], end['Y'], end['Z'])
         )
+        if stops:
+            # after the motion, as the controller does it
+            state.advance('M%d' % stops[0])
         if not can_split:
             out.append(line)
             continue
-        length = math.hypot(pos['X'] - start['X'], pos['Y'] - start['Y'])
+        delta = [axes.get(a, 0.0) if relative else end[a] - start[a] for a in 'XYZ']
+        length = math.hypot(delta[0], delta[1])
         pieces = int(math.ceil(length / max_len - 1e-9))
-        if pieces <= 1:
+        # 2 rounded coordinates per end can lengthen a chord that was made at max_len: it keeps its text
+        if pieces <= 1 or length <= max_len + math.sqrt(2) * 10 ** -decimals:
             out.append(line)
             continue
         feed = [v for k, v in words if k == 'F']
         prefix = ''.join('G%d ' % int(float(key)) for key in nonmotion_keys)
+        modal = ''.join(' S%s' % _exact(v) for k, v in words if k == 'S') + ''.join(' M%d' % v for v in m_words)
+        if relative:
+            x_parts, y_parts, z_parts = (_relative_pieces(axes.get(a, 0.0), pieces, decimals) for a in 'XYZ')
         for n in range(1, pieces + 1):
-            t = n / pieces
-            x = start['X'] + (pos['X'] - start['X']) * t
-            y = start['Y'] + (pos['Y'] - start['Y']) * t
-            z = start['Z'] + (pos['Z'] - start['Z']) * t
-            piece = 'G1 X%s Y%s Z%s' % (_fmt(x, decimals), _fmt(y, decimals), _fmt(z, decimals))
+            if relative:
+                xyz = x_parts[n - 1], y_parts[n - 1], z_parts[n - 1]
+            else:
+                xyz = (_fmt(start[a] + d * n / pieces, decimals) for a, d in zip('XYZ', delta))
+            piece = 'G1 X%s Y%s Z%s' % tuple(xyz)
             if n == 1:
                 piece = prefix + piece
                 if feed:
                     # Preserve small feeds without introducing exponent notation.
                     places = max(2, -Decimal(str(feed[0])).as_tuple().exponent)
                     piece += ' F%s' % _fmt(feed[0], places)
+                piece += modal
             out.append(piece)
+        if stops:
+            out.append('M%d' % stops[0])
         split_count += 1
     return out, split_count
 

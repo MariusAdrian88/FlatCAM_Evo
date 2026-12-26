@@ -202,9 +202,10 @@ def gcode_motion(lines, units='MM', arc_res=0.1, laser=False, check_abort=None):
     lines = lines.splitlines() if isinstance(lines, str) else list(lines)
     clean, validation, motion = [], [], None
     for raw in lines:
-        line = raw.split(';', 1)[0].upper()
+        line = raw.upper()
         while _COMMENT_RE.search(line):
             line = _COMMENT_RE.sub('', line)
+        line = line.split(';', 1)[0]        # after '( )': a ';' inside a comment does not cut the line
         if not line.strip() or line.strip() == '%':
             continue
         words = _WORD_RE.findall(line)
@@ -249,10 +250,10 @@ def interpret_gcode(text, units='MM', laser=False, check_abort=None):
     for line_number, raw in enumerate(text.splitlines(), 1):
         if check_abort is not None and line_number % 1000 == 0:
             check_abort()
-        line = raw.split(';', 1)[0]
+        line = raw
         while _COMMENT_RE.search(line):
             line = _COMMENT_RE.sub('', line)
-        line = line.strip().upper()
+        line = line.split(';', 1)[0].strip().upper()
         if not line or line == '%':
             continue
         words = _WORD_RE.findall(line)

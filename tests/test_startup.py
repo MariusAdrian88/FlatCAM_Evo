@@ -316,7 +316,9 @@ def test_mixed_board_drop_waits_for_each_real_import_dialog(qapp, tmp_path, monk
         assert [job.args[0]['params'] for job in app.worker_task.emit.call_args_list] == [[root.as_posix()]]
         io_handler._pcb_dialog[1].reject()
         assert pending  # The second source has not been rejected as busy or lost.
-        pending.pop(0)()
+        # The dialog can queue another timer before the retry. Run one event-loop turn.
+        for callback in pending.copy():
+            callback()
         assert [job.args[0]['params'] for job in app.worker_task.emit.call_args_list] == [
             [path.as_posix()] for path in paths]
         app.projects.inform_busy.assert_not_called()

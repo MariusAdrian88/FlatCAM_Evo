@@ -150,7 +150,7 @@ def build_probe_points_ui(ui, app, parent_box, connect_preferences=True):
     ui.ptravelz_entry = FCDoubleSpinner()
     ui.ptravelz_entry.setToolTip(ui.ptravelz_label.toolTip())
     ui.ptravelz_entry.set_precision(ui.decimals)
-    ui.ptravelz_entry.set_range(0.0000, 10000.0000)
+    ui.ptravelz_entry.set_range(0.0001, 10000.0000)
 
     param_grid.addWidget(ui.ptravelz_label, 2, 0)
     param_grid.addWidget(ui.ptravelz_entry, 2, 1)

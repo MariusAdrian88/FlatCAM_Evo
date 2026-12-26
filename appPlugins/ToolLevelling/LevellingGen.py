@@ -5,6 +5,8 @@
 # ##########################################################
 """Probing G-code generation from explicit data, without application or UI state."""
 
+import math
+
 from appParsers.ParseGCode import safe_comment_text
 
 
@@ -40,10 +42,23 @@ def generate_probing_gcode(coords, units, controller, travel, depth, feedrate,
     p_gcode += 'G90\n'
     p_gcode += openfile_command + '\n'
 
+    try:
+        travel_value = float(travel)
+        depth_value = float(depth)
+        feedrate_value = float(feedrate)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if not (math.isfinite(travel_value) and math.isfinite(depth_value) and math.isfinite(feedrate_value)):
+        return
+
     # Match App.dec_format's float conversion, including trailing .0 and signed zero.
-    travel_text = str(float('%.*f' % (coords_decimals, float(travel))))
-    depth_text = str(float('%.*f' % (coords_decimals, float(depth))))
-    feedrate_text = str(float('%.*f' % (fr_decimals, float(feedrate))))
+    travel_text = str(float('%.*f' % (coords_decimals, travel_value)))
+    if float(travel_text) <= 0:
+        # zero/nonpositive clearance would move sideways at the work surface, and a
+        # value that rounds to zero at the job decimals would do the same
+        return
+    depth_text = str(float('%.*f' % (coords_decimals, depth_value)))
+    feedrate_text = str(float('%.*f' % (fr_decimals, feedrate_value)))
     p_gcode += 'G0 Z%s\n' % travel_text
     for x, y in coords:
         p_gcode += "G0 X%sY%s\n" % (

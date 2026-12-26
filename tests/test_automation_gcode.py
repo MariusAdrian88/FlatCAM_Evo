@@ -120,7 +120,7 @@ def machine_client():
     app = SimpleNamespace(
         grbl_sender_tool=sender, automation=runner, call_source='app', app_units='MM', decimals=4,
         collection=SimpleNamespace(get_by_name=lambda name: job if name == 'checked' else None),
-        automation_tool=SimpleNamespace(_confirm_dialog=lambda text: True))
+        automation_tool=SimpleNamespace(_confirm_dialog=lambda text: True), ui=None)
     sender.app = app
     client = SimpleNamespace(app=app, runner=runner, closed=False, workflow=None, session=None)
 
@@ -197,8 +197,8 @@ def test_machine_approved_native_actions(monkeypatch, subtests):
             sender._machine_situation = lambda: situation
             client.app.automation_tool._confirm_dialog = lambda text: pytest.fail('This question blocks Stop')
             asked, answer = [], False
-            monkeypatch.setattr(Machine, '_confirm_beside_stop',
-                                lambda app, text: asked.append(text) or answer, raising=False)
+            monkeypatch.setattr(Machine, 'ask_beside_stop',
+                                lambda parent, title, text: asked.append(text) or answer)
             result = Machine.dispatch(client, 'flatcam_machine_spindle', dict(enabled=False))
             if situation in ('idle', 'alarm', 'needs_reset'):
                 assert result['status'] == 'ok' and len(calls) == 1 and not asked
@@ -240,6 +240,37 @@ def test_machine_approval_rejects_changed_context(monkeypatch):
         result = Machine.dispatch(client, 'flatcam_machine_start', dict(job='checked'))
         assert result['status'] == 'error', (change, result)
         assert not calls
+
+
+def test_machine_approval_jog_start_recheck_session_and_permission(monkeypatch, subtests):
+    from appMCP import Machine
+
+    monkeypatch.setattr(Machine, '_checked_job', lambda job, text: ('checked', text))
+
+    for action, args, method in (('jog', dict(direction='xplus', step_mm=2), 'on_grbl_jog'),
+                                  ('start', dict(job='checked'), 'on_start')):
+        for change, code in (('current', None), ('connection_session', 'stale_approval'),
+                             ('session', 'permission_denied'), ('permission', 'permission_denied')):
+            with subtests.test(action + ': ' + change):
+                client, sender, job, calls = machine_client()
+
+                def confirm(text):
+                    if change == 'connection_session':
+                        sender.grbl._start_seq += 1
+                    elif change == 'session':
+                        client.runner.session = object()
+                    elif change == 'permission':
+                        client.runner.permissions['machine'] = False
+                    return True
+
+                client.app.automation_tool._confirm_dialog = confirm
+                result = Machine.dispatch(client, 'flatcam_machine_' + action, args)
+                if code is None:
+                    assert result['status'] == 'ok', result
+                    assert [call[0] for call in calls] == [method]
+                else:
+                    assert result.get('code') == code, (change, result)
+                    assert not calls
 
 
 def test_machine_rejects_unsafe_requests():
@@ -332,6 +363,7 @@ def test_machine_jog_inch_rounding_stays_bounded():
 
 def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
     """Exercise Client.call and native workers; deny every external transport."""
+    from appPlugins.ToolAutomation import Tool as AutomationTool
     import dataclasses
     import socket
     import serial
@@ -375,6 +407,8 @@ def test_machine_real_app_virtual_controller(monkeypatch, tmp_path):
         return answer
 
     monkeypatch.setattr(QtWidgets.QMessageBox, 'question', question)
+    monkeypatch.setattr(AutomationTool, 'ask_beside_stop', lambda parent, title, text: question(
+        parent, title, text, None, QtWidgets.QMessageBox.StandardButton.No) == QtWidgets.QMessageBox.StandardButton.Yes)
     def unexpected_dialog(dialog):
         pytest.fail('Unexpected native dialog: ' + dialog.windowTitle())
 

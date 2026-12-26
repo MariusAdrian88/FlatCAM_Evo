@@ -14,6 +14,7 @@ from pathlib import Path
 from PyQt6 import QtWidgets, QtGui
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import QSettings
+from appCommon import MachineSafety
 from appCommon.Logging import flush_logging
 
 import gettext
@@ -325,6 +326,9 @@ def _restart_steps(app):
     if not app.preferencesUiManager.save_defaults_before_exit(restart=True):
         return
 
+    # os.execl() emits no aboutToQuit and ends the worker threads: stop the machine and close its port now
+    MachineSafety.stop_all()
+
     # the new process must find the socket free
     try:
         if app.new_launch is not None:
@@ -343,16 +347,20 @@ def _restart_steps(app):
         msgbox = FCMessageBox(parent=app.ui)
         title = _("The setting will be applied at the next application start.")
         txt = _("The user does not have admin rights or UAC issues.")
-        msgbox.setWindowTitle('%s ...' % _("Quit"))  # taskbar still shows it
+        msgbox.setWindowTitle('%s ...' % _("Restart"))  # taskbar still shows it
         msgbox.setWindowIcon(QtGui.QIcon(resource_loc + '/app128.png'))
         msgbox.setText('<b>%s</b>' % title)
         msgbox.setInformativeText(txt)
         msgbox.setIcon(QtWidgets.QMessageBox.Icon.Critical)
 
-        bt_yes = msgbox.addButton(_("Quit"), QtWidgets.QMessageBox.ButtonRole.YesRole)
+        bt_ok = msgbox.addButton(_("OK"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
 
-        msgbox.setDefaultButton(bt_yes)
+        msgbox.setDefaultButton(bt_ok)
         msgbox.exec()
+
+        # the application stays open: take the files of a second launch again
+        if app.new_launch is not None:
+            app.new_launch.start()
 
 
 # TODO Due of some circular imports issues which I currently can't fix I re-add this class here

@@ -163,6 +163,10 @@ def _approved(client, name, args):
         client.require_idle(name)
         if app.projects.active is not context or app.projects.is_busy():
             raise ValueError('The active project changed or is busy. Try again.')
+        sender = getattr(app, 'grbl_sender_tool', None)
+        if printing and sender is not None and sender.machine_connected():
+            # the print dialog of the system is modal: it would block the Stop
+            raise ValueError('Disconnect the machine before printing.')
         if writing or printing:
             targets = client.targets(args)
             if len(targets) != 1:

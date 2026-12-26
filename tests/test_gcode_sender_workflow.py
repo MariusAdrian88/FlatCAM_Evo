@@ -205,6 +205,7 @@ class SenderStartWorkflowTest(unittest.TestCase):
         from appPlugins.Common.gcode_segment import _words
         tool, target, fake = self.make_tool()
         text = 'G21\nG90\nG0 X0 Y5 Z2\nG1 Z-0.1 F100\nG1 X10 Y5'
+        tool.app.options['tools_grbl_seg_len'] = 1.0
         tool._edited_program = dict(target=target, base=target.source_file, text=text)
         tool.on_start()
         tool.app.plotcanvas3d = fake_canvas()

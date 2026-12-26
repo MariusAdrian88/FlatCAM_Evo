@@ -5,6 +5,8 @@
 # License:  MIT Licence                                    #
 # ##########################################################
 
+import logging
+
 from PyQt6 import QtCore
 
 from appGUI import shortcuts
@@ -16,6 +18,8 @@ import builtins
 fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
+
+log = logging.getLogger(__name__)
 
 CONTEXT = 'gcode_sender'
 
@@ -112,7 +116,12 @@ def dispatch(tool, event):
         action = down.pop(key, None)
         if action is None:
             return False
-        action.run(tool, False)
+        try:
+            action.run(tool, False)
+        except (OSError, RuntimeError):
+            # the key is already forgotten: a failing release must still end the held action (the jog);
+            # a state error of the action itself is not masked
+            log.exception('SenderKeys.dispatch() -> a held key did not release')
         return True
     combination = shortcuts.combination_text(event.key(), event.modifiers(), True)
     if combination is None:
@@ -127,6 +136,20 @@ def dispatch(tool, event):
 
 def release_all(tool):
     """The window lost the focus: every held key ends (no key release will come)."""
-    down = tool._sender_keys_down
-    for key in list(down):
-        down.pop(key).run(tool, False)
+    down = getattr(tool, '_sender_keys_down', None)
+    if not down:
+        return
+    while down:
+        keys = list(down)       # a snapshot: a release can touch the dict, and a fake tool may iterate empty
+        if not keys:
+            break
+        for key in keys:
+            action = down.pop(key, None)
+            if action is None:
+                continue
+            try:
+                action.run(tool, False)
+            except (OSError, RuntimeError):
+                # every other held key still ends: one failing release must not leave a jog running;
+                # a state error of the action itself is not masked
+                log.exception('SenderKeys.release_all() -> a held key did not release')

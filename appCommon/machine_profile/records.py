@@ -52,6 +52,7 @@ class Setup:
     spindle: Optional[int] = None           # M3, M4 or M5
     speed: Optional[float] = None           # modal S, even while stopped
     tlo_xy: Tuple[float, float] = (0.0, 0.0)   # XY components of a vector tool offset, in mm
+    grbl_digits: Optional[int] = None       # classic GRBL: 8, grblHAL: 9, unidentified controller: None
 
 
 @dataclass(frozen=True)

@@ -1397,6 +1397,15 @@ def test_failure_discards_queued_lines_but_keeps_realtime_controls(connection):
     assert engine.lines == ['REFUSE', 'G21']
 
 
+def test_a_line_that_is_not_utf8_discards_the_lines_behind_it(connection):
+    port, _api, engine = connection
+    port.write(b'G1 \xc3(\nG21\n')
+    assert port.readline() == b'error:1\r\n'
+    assert b'were discarded' in port.readline()
+    assert port.readline() == b'error:1\r\n'
+    assert engine.lines == []               # G21 must not run behind a line that was not read
+
+
 def test_partial_line_started_before_a_failure_is_discarded(connection):
     port, api, engine = connection
     port.write(b'REFUSE\nG2')               # G21 only partly written when REFUSE fails
@@ -2570,5 +2579,75 @@ def test_the_estop_bit_of_the_board_keeps_the_adapter_connected_in_alarm(when):
         wait_for(lambda: received(b'E-Cut host adapter'))
         port.write(b'?')
         wait_for(lambda: received(b'<Idle'))
+    finally:
+        port.close()
+
+def read_until(port, lines, predicate):
+    wait_for(lambda: lines.extend(port.readlines()) or predicate())
+
+
+def errors_and_oks(lines):
+    return [line.strip() for line in lines if line.startswith((b'ok', b'error:'))]
+
+
+@pytest.mark.parametrize('queued', [False, True], ids=['nothing-queued', 'move-queued'])
+def test_alarm_ends_a_feed_hold_and_unlock_gets_its_reply(queued):
+    import struct
+    from appPlugins.Common.ecut import decode_rx_report, ecut_crc60
+    from test_ecut_verified import report
+    api = make_board_api()
+    api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
+    port = EcutSenderPort(api=api, timeout=0.05)
+    try:
+        port.readline()
+        before = list(api.position_mm)
+        port.write(b'!')
+        wait_for(lambda: port._held)
+        if queued:
+            port.write(b'G91G1X1F60\n')
+        data = bytearray(report(tuple(api.position_steps)))
+        struct.pack_into('>H', data, 31, 4)
+        struct.pack_into('>I', data, 61, ecut_crc60(data[1:61]))
+        api._usb.poll = lambda: decode_rx_report(data)
+        wait_for(lambda: api.state == State.ESTOP)
+        port.write(b'$X\n')
+        replies = []
+        count = 2 if queued else 1
+        read_until(port, replies, lambda: len(errors_and_oks(replies)) >= count)
+        assert errors_and_oks(replies) == [b'error:9'] * count
+        port.write(b'~')
+        time.sleep(0.05)
+        assert list(api.position_mm) == before
+    finally:
+        port.close()
+
+
+@pytest.mark.parametrize('queued', [False, True], ids=['nothing-queued', 'line-queued'])
+def test_jog_line_during_a_feed_hold_is_refused_and_never_runs(queued):
+    api = make_board_api()
+    port = EcutSenderPort(api=api, timeout=0.05)
+    try:
+        port.readline()
+        wait_for(lambda: not port._active and not port._startup_pending)
+        before = list(api.position_mm)
+        port.write(b'!')
+        if queued:
+            port.write(b'G21\n')
+        port.write(b'$J=G91 X1 F100\n')
+        replies = []
+        if not queued:      # nothing waits before it: the reply comes during the hold
+            read_until(port, replies, lambda: errors_and_oks(replies))
+            assert errors_and_oks(replies) == [b'error:8']
+        port.write(b'~')
+        expected = [b'ok', b'error:8'] if queued else [b'error:8']
+        read_until(port, replies, lambda: len(errors_and_oks(replies)) >= len(expected))
+        assert errors_and_oks(replies) == expected
+        assert list(api.position_mm) == before
+        # after Resume a jog is taken
+        port.write(b'$J=G91 X1 F600\n')
+        replies = []
+        read_until(port, replies, lambda: errors_and_oks(replies))
+        assert errors_and_oks(replies) == [b'ok']
+        assert api.position_mm[0] > before[0]
     finally:
         port.close()

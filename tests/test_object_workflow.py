@@ -472,6 +472,37 @@ class SenderKeptOnResetTests(unittest.TestCase):
         self.assertEqual(len([a for _m, a in self.app.plugin_menu_actions
                               if a.text().startswith(old.pluginName)]), 1)
 
+    def test_kept_sender_stops_a_held_jog_without_stopping_the_machine(self):
+        old = self.app.grbl_sender_tool
+
+        class HeldAction:
+            def __init__(self, fails):
+                self.fails = fails
+
+            def run(self, tool, pressed):
+                self.pressed = pressed
+                if self.fails and not pressed:
+                    raise RuntimeError('release failed')
+
+        held = HeldAction(False)
+        broken = HeldAction(True)
+        broken.run(old, True)
+        held.run(old, True)
+        self.fake.stop_jog = Mock()
+        old._sender_keys_down = {1: broken, 2: held}
+        old._continuous_jog = (self.fake, SimpleNamespace())
+        old._native_jog = None
+        self.assertEqual(self.app.decide_machine_on_reset(), 'keep')
+        self._reset()
+        self.assertFalse(broken.pressed)
+        self.assertFalse(held.pressed)
+        self.assertIsNone(old._continuous_jog)
+        self.fake.stop_jog.assert_called_once_with()
+        # ...but the kept machine stays connected: no shutdown, no soft reset
+        self.assertIs(self.app.grbl_sender_tool, old)
+        self.assertTrue(old.machine_connected())
+        self.assertNotIn(b'', self.fake.written)
+
     def test_kept_sender_survives_a_second_reset_with_the_panel_closed(self):
         """#110: the first reset deletes the open Plugin tab; the next one must not use the deleted widgets."""
         ui, old = self.app.ui, self.app.grbl_sender_tool

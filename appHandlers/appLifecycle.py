@@ -14,6 +14,7 @@ if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
 from PyQt6 import QtCore, sip
+from appCommon import MachineSafety
 from camlib import app_option
 from appGUI.GUIElements import FCMessageBox
 from appGUI.VisPyVisuals import stop_deferred_updates
@@ -23,8 +24,8 @@ from appCommon.Logging import stop_pool_logging
 
 def confirm_job_exit(app, question):
     """
-    An exit or a restart stops a running machine (MachineSafety.stop_all() at aboutToQuit). Ask first; the default
-    answer is No. Headless runs and a closed Sender panel never ask.
+    An exit or a restart stops a running machine: a restart calls MachineSafety.stop_all() directly, a quit calls it
+    at aboutToQuit. Ask first; the default answer is No. Headless runs and a closed Sender panel never ask.
 
     :return: True if there is no job or the operator answered Yes
     """
@@ -606,6 +607,8 @@ class AppLifecycle(QtCore.QObject):
     @staticmethod
     def kill_app():
         from PyQt6.QtCore import QCoreApplication
+        # sys.exit() in a slot ends the process before aboutToQuit can run
+        MachineSafety.stop_all()
         QCoreApplication.instance().quit()
         # When the main event loop is not started yet in which case the qApp.quit() will do nothing
         # we use the following command

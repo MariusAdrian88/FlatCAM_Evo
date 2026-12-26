@@ -179,10 +179,10 @@ def _f32(value):
     return c_float(value).value
 
 
-def _grbl_number(word):
-    """GRBL read_float keeps eight digits, including leading zeroes, then scales in float32."""
+def _grbl_number(word, limit):
+    """GRBL read_float counts leading zeroes against the firmware limit, then scales in float32."""
     whole, _, fraction = word.lstrip('+-').partition('.')
-    digits = (whole + fraction)[:8]
+    digits = (whole + fraction)[:limit]
     value = _f32(int(digits))
     exponent = len(whole) - len(digits)
     while exponent <= -2:
@@ -204,6 +204,8 @@ class _Interpreter:
         self.records: List[MotionRecord] = []
         dialect = (setup.dialect or '').lower()
         self.grbl_arcs = 'grbl' in dialect or (setup.source == 'controller' and dialect not in ('ecut', 'e-cut'))
+        self.grbl_digits = setup.grbl_digits or (9 if 'grblhal' in dialect and setup.source != 'controller' else 8)
+        self.truncated = False
         self.grbl_xy = None
 
     # ------------------------------------------------------------ lexer
@@ -234,7 +236,17 @@ class _Interpreter:
             tokens = WORD_RE.findall(code)
             if self.grbl_arcs:
                 self.grbl_words = {k: v for k, v in tokens if k in 'XYIJ'}
-            words = [(letter, float(value)) for letter, value in tokens]
+                # Only overlong words need GRBL's digit limit. Keep ordinary decimal
+                # values exact at profile boundaries instead of rounding them to float32.
+                words = []
+                for letter, value in tokens:
+                    if len(value.lstrip('+-').replace('.', '')) > self.grbl_digits:
+                        self.truncated = True
+                        words.append((letter, _grbl_number(value, self.grbl_digits)))
+                    else:
+                        words.append((letter, float(value)))
+            else:
+                words = [(letter, float(value)) for letter, value in tokens]
             leftover = WORD_RE.sub(' ', code).strip()
             if not words and not leftover:
                 continue
@@ -416,7 +428,7 @@ class _Interpreter:
         has_arc_words = any(k in vals for k in 'IJKR')
         if consumer is not None:
             self._consume(number, raw, consumer, vals, ax, unk)
-        elif ax or unk or (has_arc_words and s.mode in ('G2', 'G3')):
+        elif ax or unk or any(k == 'A' for k, _ in words) or (has_arc_words and s.mode in ('G2', 'G3')):
             self._motion(number, raw, s.mode, vals, ax, unk, g53=g53)
         elif has_arc_words or (g53 and not ax):
             s.pending.append('arc word without an arc move')
@@ -560,7 +572,7 @@ class _Interpreter:
                     if a in unk or xy[a] is None:
                         xy[a] = end_m[a]
                     continue
-                v = _f32(_grbl_number(self.grbl_words[letter]) * _f32(f))
+                v = _f32(_grbl_number(self.grbl_words[letter], self.grbl_digits) * _f32(f))
                 if g53:
                     base = 0.0
                 elif s.dist == 'G91':
@@ -657,19 +669,20 @@ class _Interpreter:
         if coincident:
             extent = TWO_PI
         elif extent < math.pi and self.grbl_arcs:
-            # GRBL 1.1h mc_arc adds a turn at or below the directed angular epsilon.
-            # Bound both nominal and single-precision travel: even distinct endpoints
-            # can round to the same position, especially far from machine zero.
+            # GRBL 1.1h mc_arc adds a turn when the single-precision directed travel is at or
+            # below the epsilon (even distinct endpoints can round to the same position, far from
+            # machine zero). atan2 gives -pi or +pi for a half circle: GRBL then makes a half turn.
             rx, ry = _f32(sx - cx), _f32(sy - cy)
             if 'R' not in vals and s.arc_mode == 'G91.1':
-                rx, ry = (-_f32(_grbl_number(self.grbl_words.get(k, '0')) * _f32(f)) for k in 'IJ')
+                rx, ry = (-_f32(_grbl_number(self.grbl_words.get(k, '0'), self.grbl_digits) * _f32(f))
+                          for k in 'IJ')
             px, py = self.grbl_start
             tx = _f32(self.grbl_xy[0] - _f32(_f32(px) - rx))
             ty = _f32(self.grbl_xy[1] - _f32(_f32(py) - ry))
             cross = _f32(_f32(rx * ty) - _f32(ry * tx))
             dot = _f32(_f32(rx * tx) + _f32(ry * ty))
             angle = _f32(math.atan2(-cross if cw else cross, dot))
-            if min(_f32(extent), angle) <= GRBL_ARC_EPSILON:
+            if -math.pi / 2 < angle <= GRBL_ARC_EPSILON:
                 extent += TWO_PI
         # P = the number of turns: each turn after the first adds a full circle
         extent += (int(turns) - 1) * TWO_PI
@@ -717,3 +730,11 @@ def arc_end_off_circle(r0: float, r1: float) -> bool:
 def interpret(text: str, setup: Setup) -> List[MotionRecord]:
     """Walk the G-code text from the state of `setup` and return one MotionRecord for each motion block."""
     return _Interpreter(setup).run(text)
+
+
+def interpretations_for_check(text: str, setup: Setup):
+    """An unidentified controller may be grblHAL in compatibility mode. Check both complete paths."""
+    interpreter = _Interpreter(setup)
+    yield interpreter.run(text)
+    if interpreter.truncated and setup.source == 'controller' and setup.grbl_digits is None:
+        yield interpret(text, replace(setup, grbl_digits=9))

@@ -19,7 +19,7 @@ from typing import List, Optional, Tuple
 from appCommon.machine_profile.calibrate import apply_matrix
 from appCommon.machine_profile.check import check_motion
 from appCommon.machine_profile.correct import correct_program
-from appCommon.machine_profile.motion import heidenhain_units, interpret
+from appCommon.machine_profile.motion import heidenhain_units, interpretations_for_check
 from appCommon.machine_profile.profile import MachineProfile, content_hash
 from appCommon.machine_profile.records import CheckResult, Purpose, Setup
 
@@ -225,7 +225,12 @@ def prepare_output(text: str, purpose: Purpose, setup: Setup, profile: Optional[
             at = next(i for i, row in enumerate(text.splitlines()) if CORRECTED_HEADER_RE.match(row))
             mapped.insert(at, 1)
             line_map.extend(mapped)
-    result = check_motion(interpret(text, setup), profile)
+    paths = interpretations_for_check(text, setup)
+    result = check_motion(next(paths), profile)
+    for path in paths:
+        other = check_motion(path, profile)
+        seen = set(result.violations)
+        result.violations.extend(v for v in other.violations if v not in seen)
     result.assumptions = _setup_assumptions(setup) + result.assumptions
     if setup.start is not None and profile.end is not None:
         result.assumptions.append('start: the last job ended at the profile end station')

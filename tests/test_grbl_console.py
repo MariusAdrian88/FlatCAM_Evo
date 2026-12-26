@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PyQt6 import QtCore, QtGui, QtWidgets, QtTest
 
@@ -2009,7 +2009,12 @@ class TestDockedJogPage(unittest.TestCase):
         tool.units = tool.app.app_units = 'IN'
         tool._grbl_settings = {}
         tool.on_grbl_jog('aplus')
+        # a grblHAL banner with no identity: the A type is unknown too
+        identity, tool.grbl._grbl_identity = tool.grbl._grbl_identity, None
+        tool.grbl._grbl_caps = {'axes': 'XYZA', 'grblhal': True}
+        tool.on_grbl_jog('aplus')
         self.assertFalse(any(cmd.startswith('$J') for cmd in port.commands()))
+        tool.grbl._grbl_identity, tool.grbl._grbl_caps = identity, {'axes': 'XYZA'}
         tool._grbl_settings = {376: 2}
         tool._grbl_apply_capabilities()
         self.assertTrue(tool.ui.jog_a_step_entry.isHidden())
@@ -2021,6 +2026,37 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertEqual([cmd.split() for cmd in port.commands() if cmd.startswith('$J')],
                          [['$J=G91', 'G20', 'A-%.*f' % (tool.app.decimals, 0.125),
                            'F%s' % tool.ui.jog_fr_entry.get_value()]])
+
+    def test_spindle_stays_on_until_the_reset_is_confirmed(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        port = FakeGrbl(replies={'\x18': []})       # no start banner: the reset is not confirmed
+        self.connect(port)
+        self.tool._on_status_report({'state': 'Idle', 'accessory': 'S', 'spindle': 12000})
+        self.tool.on_grbl_reset()
+        self.assertIn(b'\x18', port.written)
+        self.assertEqual(self.tool.ui.spindle_button.text(), 'Spindle ON')
+        self.assertTrue(self.tool.ui.spindle_button.isChecked())
+
+    def test_cancelled_connect_asks_no_second_time(self):
+        tool = self.tool
+        attempt = tool.grbl._grbl_connect_attempt = object()
+        tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        clock = [0.0]
+
+        def read(size):
+            # the operator cancels while the first answer is awaited, and the first second ends
+            tool.grbl._grbl_connect_attempt = None
+            clock[0] += 2.0
+            return b''
+
+        port = MagicMock(in_waiting=0)
+        port.read.side_effect = read
+        with patch.object(tool, '_physical_connection_allowed', return_value=True), \
+                patch('appPlugins.ToolGcodeSender.Sender.time.monotonic', lambda: clock[0]):
+            tool._connect_worker_start('COM3', attempt, lambda: port)
+        self.assertEqual([c.args[0] for c in port.write.call_args_list], [b'?', b'\x80'])
+        port.close.assert_called()
 
     def test_a_axis_controls(self):
         from tests.test_levelling_tool import FakeGrbl
@@ -2046,7 +2082,7 @@ class TestDockedJogPage(unittest.TestCase):
             self.tool.on_grbl_jog('aplus')
         self.tool.on_grbl_jog('aminus')
         jogs = [cmd for cmd in port.commands() if cmd.startswith('$J')]
-        self.assertEqual(jogs, ['$J=G91 G21 A5.000 F1000', '$J=G91 G20 A5.000 F1000', '$J=G91 G20 A-5.000 F1000'])
+        self.assertEqual(jogs, ['$J=G91 G21 A5.000 F1000', '$J=G91 G21 A5.000 F1000', '$J=G91 G21 A-5.000 F1000'])
         self.tool._grbl_set_ui_connected(False)
         self.assertTrue(all(widget.isHidden() for widget in a_widgets))
 
@@ -2749,7 +2785,9 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(self.send_key(self.tool.ui.grbl_command_entry, Key.Key_Right, Release)[0])
         self.wait_native(lambda: self.tool.grbl._grbl_op is None)
         self.assertIn(b'\x85', port.written)
-        self.wait_native(lambda: self.tool.ui.jog_fr_entry.isEnabled())
+        # the reports of the jog thread are queued signals: 'Idle' must arrive, else the next press is refused as busy
+        self.wait_native(lambda: self.tool.ui.jog_fr_entry.isEnabled()
+                         and self.tool.grbl._controller_state == 'Idle')
         # the window loses the focus while the key is down: no release will come
         port.written.clear()
         self.send_key(self.dock, Key.Key_Right)
@@ -3097,6 +3135,176 @@ class TestDockedJogPage(unittest.TestCase):
         _qapp.processEvents()
         self.assertEqual(port.stopped, 6)
         self.assertIn(b'!', port.written)
+
+    def test_release_all_releases_every_key_even_when_one_action_fails(self):
+        from appPlugins.ToolGcodeSender import SenderKeys
+
+        class HeldAction:
+            def __init__(self, fails):
+                self.fails = fails
+
+            def run(self, tool, pressed):
+                self.pressed = pressed
+                if self.fails and not pressed:
+                    raise RuntimeError('release failed')
+
+        held = HeldAction(False)
+        broken = HeldAction(True)
+        tool = SimpleNamespace(_sender_keys_down={1: broken, 2: held})
+        broken.run(tool, True)
+        held.run(tool, True)
+        SenderKeys.release_all(tool)      # focus loss: no key release will come later
+        self.assertFalse(broken.pressed)
+        self.assertFalse(held.pressed)
+        SenderKeys.release_all(SimpleNamespace())     # a tool without held keys is fine too
+
+    def test_dispatch_key_release_ends_the_action_even_when_it_fails(self):
+        from appPlugins.ToolGcodeSender import SenderKeys
+
+        class HeldAction:
+            def run(self, tool, pressed):
+                tool.jogging = pressed
+                if not pressed:
+                    raise RuntimeError('release failed')
+
+        tool = SimpleNamespace(jogging=False, _sender_keys_down={})
+        key = QtCore.Qt.Key.Key_Right
+        press = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key, QtCore.Qt.KeyboardModifier.NoModifier)
+        release = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyRelease, key, QtCore.Qt.KeyboardModifier.NoModifier)
+        with patch.object(SenderKeys.shortcuts, 'registry') as registry:
+            registry.return_value.match.return_value = [HeldAction()]
+            for attempt in range(2):
+                with self.subTest(attempt=attempt):
+                    self.assertTrue(SenderKeys.dispatch(tool, press))
+                    self.assertTrue(tool.jogging)
+                    self.assertTrue(SenderKeys.dispatch(tool, release))
+                    self.assertFalse(tool.jogging)
+                    self.assertFalse(SenderKeys.dispatch(tool, release))
+
+    def _press_continuous_jog(self, port):
+        from PyQt6 import QtTest
+
+        # the guard timer (50 ms) may fire inside processEvents; the OS focus must not decide
+        for focus in (patch.object(QtWidgets.QApplication, 'applicationState',
+                                   return_value=QtCore.Qt.ApplicationState.ApplicationActive),
+                      patch.object(QtWidgets.QWidget, 'isActiveWindow', return_value=True)):
+            focus.start()
+            self.addCleanup(focus.stop)
+        self.connect(port)
+        self.tool.ui.jog_fr_entry.set_value(150)
+        self.tool.ui.continuous_jog_cb.setChecked(True)
+        self.show_jog_page()
+        button = self.tool.ui.jog_wdg.jog_right_button
+        QtTest.QTest.mousePress(button, QtCore.Qt.MouseButton.LeftButton)
+        _qapp.processEvents()
+        self.assertEqual(port.started, [(0, 0, 150.0)])
+        self.addCleanup(self._release_jog_op)
+        return button
+
+    def _release_jog_op(self):
+        # the queued wait_for_stop is not run here; free the port after the test
+        if self.tool.grbl._grbl_op is not None:
+            self.tool.grbl._grbl_release(self.tool.grbl._grbl_op)
+
+    def test_continuous_jog_refresh_failure_stops_the_jog(self):
+        port = DockJogFake()
+        self._press_continuous_jog(port)
+        port.refresh_jog = Mock(side_effect=OSError('port gone'))
+        self.tool._refresh_continuous_jog()       # an unreadable port state stops the jog
+        self.assertIsNone(self.tool._continuous_jog)
+        self.assertFalse(self.tool._continuous_jog_timer.isActive())
+        self.assertEqual(port.stopped, 1)
+
+    def test_stop_continuous_jog_failure_latches_recovery_on_the_same_port(self):
+        port = DockJogFake()
+        self._press_continuous_jog(port)
+        op = self.tool.grbl._grbl_op
+        port.stop_jog = Mock(side_effect=OSError('port gone'))
+        self.tool._continuous_jog_timer.stop()
+        with patch.object(self.tool, '_continuous_jog_timer') as timer:
+            timer.stop.side_effect = RuntimeError('timer destroyed')
+            self.tool._stop_continuous_jog()
+        port.stop_jog.assert_called_once_with()
+        self.assertIsNone(self.tool._continuous_jog)
+        self.assertFalse(self.tool._continuous_jog_timer.isActive())
+        # the stop is unconfirmed: no new motion on this port until Reset/Home clears the recovery
+        self.assertEqual(self.tool.grbl._grbl_recovery, 'needs_reset')
+        self.assertTrue(op.failed)
+
+    def test_stop_continuous_jog_failure_on_a_stale_port_latches_nothing(self):
+        stale, current = DockJogFake(), DockJogFake()
+        stale.stop_jog = Mock(side_effect=OSError('port gone'))
+        op = SimpleNamespace(port=current)
+        grbl = SimpleNamespace(_grbl_op_lock=threading.Lock(), grbl_ser_port=current,
+                               _grbl_op=op, _grbl_recovery=None, _grbl_failure_locked=Mock())
+        tool = SimpleNamespace(_jog_hold_pending=None, _jog_hold_ready=None,
+                               _continuous_jog=(stale, object()), _continuous_jog_timer=Mock(),
+                               _native_jog=None, grbl=grbl)
+        tool._continuous_jog_timer.stop.side_effect = RuntimeError('timer destroyed')
+        ToolGCodeSender._stop_continuous_jog(tool)
+        stale.stop_jog.assert_called_once_with()
+        self.assertIsNone(tool._continuous_jog)
+        self.assertIsNone(grbl._grbl_recovery)    # the replacement port's machine is unaffected
+        grbl._grbl_failure_locked.assert_not_called()
+
+        # an internal state error is not masked by the adapter-failure handling
+        stale.stop_jog = Mock(side_effect=KeyError('jog state'))
+        tool._continuous_jog = (stale, object())
+        with self.assertRaises(KeyError):
+            ToolGCodeSender._stop_continuous_jog(tool)
+
+    def test_release_held_jog_stops_the_button_when_a_key_release_fails(self):
+        port = DockJogFake()
+
+        class BrokenAction:
+            def run(self, _tool, _pressed):
+                raise KeyError('jog state')
+
+        tool = SimpleNamespace(_jog_hold_pending=None, _jog_hold_ready=None,
+                               _sender_keys_down={1: BrokenAction()},
+                               _continuous_jog=(port, object()), _continuous_jog_timer=Mock(),
+                               _native_jog=None,
+                               grbl=SimpleNamespace(grbl_ser_port=port))
+        tool._stop_continuous_jog = lambda: ToolGCodeSender._stop_continuous_jog(tool)
+        tool.release_held_jog = lambda: ToolGCodeSender.release_held_jog(tool)
+        tool._reconnect_stop = Mock()
+        tool._ecut_motion_dialog = None
+        tool.grbl._grbl_shutdown = Mock()
+        with self.assertRaises(KeyError):
+            ToolGCodeSender.stop_machine(tool)
+        tool.grbl._grbl_shutdown.assert_called_once_with()
+        self.assertEqual(port.stopped, 1)       # ...but the held button was released anyway
+
+        tool._continuous_jog = (port, object())
+        tool._reconnect_stop.side_effect = RuntimeError('reconnect timer destroyed')
+        tool._ecut_motion_dialog = dialog = Mock()
+        with self.assertRaises(RuntimeError):
+            ToolGCodeSender.stop_machine(tool)
+        self.assertEqual(port.stopped, 2)
+        dialog.close.assert_called_once_with()
+        self.assertEqual(tool.grbl._grbl_shutdown.call_count, 2)
+
+    def test_native_continuous_jog_stop_survives_failing_write_and_a_destroyed_entry(self):
+        port = DockJogFake()
+        entries = [Mock(), Mock()]
+        entries[0].setEnabled.side_effect = RuntimeError('entry destroyed')
+        native = {'op': object(), 'stopped': False, 'entries': entries}
+        grbl = SimpleNamespace(_grbl_op_lock=threading.Lock(), grbl_ser_port=port,
+                               _grbl_write_realtime_locked=Mock(side_effect=OSError('dead')),
+                               _grbl_failure_locked=Mock())
+        tool = SimpleNamespace(_jog_hold_pending=object(), _jog_hold_ready=object(),
+                               _continuous_jog=(port, object()), _continuous_jog_timer=Mock(),
+                               _native_jog=native, grbl=grbl)
+        tool._continuous_jog_timer.stop.side_effect = RuntimeError('timer destroyed')
+        ToolGCodeSender._stop_continuous_jog(tool)
+        grbl._grbl_write_realtime_locked.assert_called_once_with(b'\x85')
+        self.assertIsNone(tool._continuous_jog)
+        self.assertIsNone(tool._native_jog)
+        self.assertTrue(native['stopped'])
+        # the write failed: the operation is marked failed instead of vanishing silently
+        grbl._grbl_failure_locked.assert_called_once_with(native['op'], 'port_error')
+        entries[0].setEnabled.assert_called_once_with(True)
+        entries[1].setEnabled.assert_called_once_with(True)
 
 
 class TestDockTabWrap(unittest.TestCase):
@@ -3532,7 +3740,7 @@ class TestActionRules(unittest.TestCase):
             result = {'units': 'MM', 'safety_generation': 0, 'frame': ('G54', (0.0, 0.0, 0.0), False),
                       'kind': 'edge', 'contacts': {'xplus': (20.0, 0.0, 0.0)}, 'contact': (20.0, 0.0, 0.0)}
             tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0))
-            tool.grbl._grbl_safety_generation += 1       # a Stop, reset or re-home after the probe
+            tool.grbl._grbl_safety_generation += 1       # a Stop or reset after the probe
             tool.on_edge_set_zero()
             self.assertEqual(self.zero_writes(fake), [])
             tool, fake = self.zero_tool(dict(result), mpos=(25.0, 0.0, 0.0),
@@ -3671,7 +3879,7 @@ class TestActionRules(unittest.TestCase):
         jog = {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM'}
         for case in ('late', 'other_units'):
             with self.subTest(case=case):
-                receipt = call('/cmd', dict(jog, units='IN') if case == 'other_units' else jog)
+                receipt = call('/cmd', dict(jog, seq=call()['seq'], **({'units': 'IN'} if case == 'other_units' else {})))
                 later = time.monotonic() + (10 if case == 'late' else 0)
                 with patch.object(tool, '_pendant_now', return_value=later):
                     tool._on_pendant_request(*posted.pop())
@@ -3894,7 +4102,7 @@ class TestActionRules(unittest.TestCase):
         tool._pendant_data = {'a_linear': True}
         server = PendantServer(lambda: tool._pendant_data, None, 'tok', lambda: True, lambda: 20.0)
         tool._pendant = server
-        request = dict(action='jog', direction='aplus', step=21, units='IN', a_linear=True)
+        request = dict(action='jog', direction='aplus', step=21, units='IN', a_linear=True, seq=server.state_number())
         with self.assertRaises(_BadRequest):
             server.checked_command(json.dumps(request).encode())
         request['step'] = 0.125
@@ -4240,7 +4448,7 @@ class TestIOStatusMonitor(unittest.TestCase):
 
     def test_buffered_external_owner_stops_next_macro_move(self):
         for field in ('MPG:1', 'SD:Pending', 'MPG:1|MPG:0', 'SD:Pending|SD:Mounted',
-                      'MPG:1><Idle|MPG:0', 'SD:Pending><Idle|SD:Mounted'):
+                      'MPG:1><Idle|MPG:0', 'SD:Pending><Idle|SD:Mounted', 'MPG:1>\r<Idle|MPG:0'):
             with self.subTest(field=field):
                 tool, fake = self.make()
                 op = tool.grbl._grbl_reserve('macro', motion=True)
@@ -4877,7 +5085,8 @@ def test_pendant_rules():
         assert call('/state')[0] == 200         # the server still answers
         assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1})[0] == 400     # no units
         assert posted == []
-        assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM'})[0] == 200
+        seq = json.loads(call('/state')[2])['seq']
+        assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM', 'seq': seq})[0] == 200
         assert call('/cmd', {'action': 'stop'})[0] == 200
         assert call('/cmd', {'action': 'feed_ov', 'value': '+50'})[0] == 400
         assert posted == [('jog', {'direction': 'xplus', 'step': 1.0, 'units': 'MM'}), ('stop', {})]
@@ -5237,12 +5446,13 @@ class TestDeletedQtObjects(unittest.TestCase):
 
         owner = Owner()
         stop = owner.stop
-        MachineSafety.register(stop)
-        self.addCleanup(MachineSafety.unregister, stop)
-        sip.delete(owner)
-        MachineSafety.stop_all()  # the port of a deleted plugin can be open: its stop still runs
-        self.assertEqual(Owner.stops, 1)
-        self.assertNotIn(stop, MachineSafety._stoppers)
+        # only this stop: the Sender tools that earlier tests left registered have deleted widgets
+        with patch.object(MachineSafety, '_stoppers', []):
+            MachineSafety.register(stop)
+            sip.delete(owner)
+            MachineSafety.stop_all()  # the port of a deleted plugin can be open: its stop still runs
+            self.assertEqual(Owner.stops, 1)
+            self.assertNotIn(stop, MachineSafety._stoppers)
 
 
 class TestJogAndZeroInput(unittest.TestCase):

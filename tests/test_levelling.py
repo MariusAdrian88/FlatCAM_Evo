@@ -8,7 +8,10 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import itertools
 import unittest
+
+import pytest
 
 from appPlugins.Common.levelling_interp import (
     build_bilinear_grid,
@@ -29,6 +32,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
 )
 from unittest.mock import MagicMock
 from appPlugins.Common.levelling_interp import level_gcode_line, new_levelling_state
+from appPlugins.Common.gcode_segment import split_long_moves
 
 
 def plane(x, y):
@@ -405,15 +409,20 @@ class TestToolPassesTheUnits(unittest.TestCase):
 
 
     def test_strict_import_refuses_unsplit_cuts_and_ambiguous_blocks(self):
-        for move in ('G91 G1 X10', 'G1 X10 S9000', 'G1 X10 Z-0.1 Z-4 F100',
+        def level(move):
+            # the preamble must be accepted alone: else the refusals below prove nothing
+            tool, target = self.tool_and_target('G90\nG0 Z5\nG0 X0 Y0\nG1 Z0 F100\n' + move + '\n')
+            target.gcode_imported = True
+            tool.levelling._al_offset_fn = lambda x, y: 0.6 if x == 5 else 0
+            return tool.levelling.autolevell_gcode(target, 'v', strict=True)
+
+        self.assertIsNotNone(level('G1 X10 F100'))
+        # 'G1 X10 T2' can not be split; the last case is a long G1.01 behind a move that makes the job split
+        for move in ('G1 X10 T2', 'G1 X10 Z-0.1 Z-4 F100', 'G1 X0.5 F100 F200',
                      'G1 X10 F100 F200', 'G0 G1 X10', 'G91 G90 G1 X10',
-                     'G1 G1.01 X10', 'G1.01 X10', 'G1.01'):
+                     'G1 G1.01 X10', 'G1.01 X10', 'G1.01', 'G1 X5\nG1.01 X10'):
             with self.subTest(move=move):
-                tool, target = self.tool_and_target('G90\nG0 X0 Y0 Z0\n' + move + '\n')
-                target.gcode_imported = True
-                target.seg_x = target.seg_y = 1
-                tool.levelling._al_offset_fn = lambda x, y: 0.6 if x == 5 else 0
-                self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
+                self.assertIsNone(level(move))
 
     def test_probe_zero_outside_triangle_loses_map_reference(self):
         tool, target = self.tool_and_target(
@@ -473,7 +482,9 @@ class TestToolPassesTheUnits(unittest.TestCase):
     def test_impossible_and_over_budget_arcs_remain_unsplit_and_fail_strict(self):
         from appPlugins.Common.gcode_arcs import split_arcs
 
-        for arc, segment in (('G2 X200.05 Y0 R100 F50', 1.0), ('G2 X0 Y0 I100 J0 F50', 0.01)):
+        for arc, segment in (('G2 X200.05 Y0 R100 F50', 1.0), ('G2 X0 Y0 I100 J0 F50', 0.01),
+                             ('G3 X.000001 J10 F240', 0.1), ('G2 X-.000001 J10 Z4 F240', 0.1),
+                             ('G4 P2 G3 X10 Y10 J10 F240', 0.1), ('M6 G3 X10 Y10 J10 F240', 0.1)):
             with self.subTest(arc=arc):
                 lines = ['G21 G54', 'G0 X0 Y0 Z5', arc]
                 out, count, _, unsplit = split_arcs(lines, 'MM', segment)
@@ -483,6 +494,16 @@ class TestToolPassesTheUnits(unittest.TestCase):
                 tool.app.options['tools_grbl_arc_segment'] = segment
                 self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
         self.assertEqual(split_arcs(['G0 X0 Y0 Z5', 'G2 X200 Y0 R100 F50'], 'MM', 1.0)[1], 1)
+        for delta, valid in (('.00000000000000001', False), ('0', True)):
+            with self.subTest(delta=delta):
+                lines = ['G21 G54', 'G0 X1 Y0 Z5', 'G91 G3 X%s J.1 F240' % delta]
+                out, count, _, unsplit = split_arcs(lines, 'MM', 0.1)
+                self.assertEqual((count, unsplit), (1, []) if valid else (0, [2]))
+                if not valid:
+                    self.assertEqual(out, lines)
+                tool, target = self.tool_and_target('\n'.join(lines))
+                result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
+                self.assertEqual(result is not None, valid)
         for end, valid in (('100.2', True), ('100.200001', False)):
             with self.subTest(end=end):
                 lines = ['G0 X100 Y0 Z0', 'G2 X%s Y0 R0.1 F50' % end]
@@ -529,9 +550,11 @@ class TestToolPassesTheUnits(unittest.TestCase):
         self.assertIsNone(self.level_over_ridge('G28 X10 Z0'))
 
     def test_strict_cycle_requires_positive_clearance_after_rounding(self):
-        for r in ('-0.1', '0', '0.00001'):
-            with self.subTest(r=r):
-                self.assertIsNone(self.level_over_ridge('G99 G81 X0 Y1 Z-1 R%s F50\nX10\nG80' % r))
+        # G98 retracts to the safe start Z: only the check of the R plane can refuse it
+        for plane, r in itertools.product(('G98', 'G99'), ('-0.1', '0', '0.00001')):
+            with self.subTest(plane=plane, r=r):
+                self.assertIsNone(self.level_over_ridge('%s G81 X0 Y1 Z-1 R%s F50\nX10\nG80' % (plane, r)))
+        self.assertIsNotNone(self.level_over_ridge('G98 G81 X0 Y1 Z-1 R1 F50\nX10\nG80'))
 
     def test_strict_rejects_a_cycle_without_a_provable_traverse_clearance(self):
         from tests.test_levelling_tool import emitted
@@ -795,6 +818,40 @@ class TestZZero(unittest.TestCase):
         # the probe touched the surface at (5, 0): -0.1 + h(x, y) - h(5, 0)
         self.assertEqual(out[1:], ['G01 Z0.3000', 'G01 X0 Y0 Z-0.2000'])
         self.assertEqual((state['frame'], state['shifted']), (0, False))
+
+
+FLAT = 0.3
+
+
+def probed(offset_fn, ceiling, zero, *lines):
+    """A state after a probe at X5 Y5 and the zero `zero`, and the output of `lines`."""
+    state = new_levelling_state(units='MM', map_bounds=(0, 0, 20, 20))
+    state['map_ceiling'] = ceiling
+    run_on(offset_fn, state, 'G21 G54', 'G0 X0 Y0 Z25', 'G0 X5 Y5', 'G38.2 Z-10 F50', zero)
+    return state, run_on(offset_fn, state, *lines)
+
+
+@pytest.mark.parametrize('zero', ['G92 Z0', 'G92 Z1.6', 'G92 Z19', 'G92 Z-0.5', 'G10 L20 P1 Z1.6',
+                                  'G10 L20 P0 Z19'])
+def test_flat_map_changes_no_cut(zero):
+    state, out = probed(lambda x, y: FLAT, FLAT, zero,
+                        'G0 Z25', 'G0 X10 Y10', 'G1 Z-0.1 F50', 'G1 X12', 'G0 Z25', 'G99 G81 X14 Y10 Z-1 R20 F50')
+    assert out[2:4] == ['G1 Z-0.1000 F50', 'G1 X12 Z-0.1000']
+    assert 'G1 Z-1.0000 F50' in out[-1].splitlines()
+    assert not state['shifted'] and not state.get('unsafe_rapid') and not state.get('unsafe_motion')
+
+
+@pytest.mark.parametrize('zero', ['G92 Z0', 'G92 Z19', 'G10 L20 P1 Z-0.5'])
+def test_sloped_map_uses_the_probe_point(zero):
+    _state, out = probed(slope, 1.0, zero, 'G0 Z25', 'G0 X10 Y10', 'G1 Z-0.1 F50')
+    assert out[-1] == 'G1 Z%.4f F50' % (-0.1 + slope(10, 10) - slope(5, 5))
+
+
+@pytest.mark.parametrize('zero, z, refused', [('G92 Z-0.5', -0.2, True), ('G92 Z19', 18.9, True),
+                                              ('G92 Z19', 19.1, False), ('G92 Z0', 0.1, False)])
+def test_rapid_stays_above_the_zero_value(zero, z, refused):
+    state, _out = probed(lambda x, y: FLAT, FLAT, zero, 'G0 Z25', 'G0 X10 Y10', 'G0 Z%s' % z)
+    assert bool(state.get('unsafe_rapid')) is refused
 
 
 class TestExtraWcs(unittest.TestCase):
@@ -1062,3 +1119,11 @@ class TestG53Regressions(unittest.TestCase):
         )
 
 
+@pytest.mark.parametrize('zero, split', [
+    ('G38.2 Z-5', True), ('G92 Z0', True),
+    ('G38.2 X10 Z-5', False), ('G92 X0 Z0', False), ('G92.1', False), ('G10 L20 P1 Z0', False), ('G28 Z0', False)])
+def test_a_z_only_probe_or_zero_keeps_x_and_y_for_the_split(zero, split):
+    program = ['G21', 'G90', 'G0 X10 Y10', zero, 'G0 Z5', 'G1 Z-0.1 F50', 'G1 X60 Y10 F200']
+    lines, count = split_long_moves(program, 1.0)
+    assert bool(count) is split
+    assert (lines != program) is split

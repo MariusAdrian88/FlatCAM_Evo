@@ -677,9 +677,7 @@ class TestStreamAbort(unittest.TestCase):
         # the measurement was discarded: the plate is still there, so the user is asked
         state[0] = 'off'
         tool._plate_on_board = True
-        buttons = QtWidgets.QMessageBox.StandardButton
-        with patch('appPlugins.ToolGcodeSender.Sender.QtWidgets.QMessageBox.question',
-                   side_effect=[buttons.No, buttons.Yes]):
+        with patch('appPlugins.ToolGcodeSender.Sender.ask_beside_stop', side_effect=[False, True]):
             tool.on_start()
             self.assertEqual(fake.written, [])
             tool.on_start()

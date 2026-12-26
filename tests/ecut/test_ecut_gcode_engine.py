@@ -917,6 +917,52 @@ def test_arc_point_checkpoint_propagates_baseexception_without_live_effects():
 
 
 
+@pytest.mark.parametrize('block', ['T1 M6 G2 I.1 F240', 'T1 M6 I.1', 'G4 P2 G3 X.1 Y.1 J.1 F240'])
+def test_arc_block_conflicts_before_motion(block):
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    engine, api = engine_api()
+    with pytest.raises(GcodeError):
+        engine.prepare_program(['G2 I.1 F240', block])
+    assert api._usb.events == []
+    assert engine.execute_line('G2 I.1 F240') == ['ok']
+    events = list(api._usb.events)
+    with pytest.raises(GcodeError):
+        engine.execute_line(block)
+    assert api._usb.events == events
+
+
+def test_overflow_preserves_coordinates_and_modes(subtests):
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    prefixes = ['G10 L2 P1 X', 'G10 L20 P1 X', 'G92 Y', 'G43.1 Z', 'F', 'G64 P']
+    cases = [([], 'G20 ' + prefix + '9' * 307) for prefix in prefixes]
+    large = '1' + '0' * 308
+    for mode, command in [('G92 Z0', 'G92.1'), ('G55', 'G54'), ('G55', 'M30')]:
+        cases.append((['G10 L2 P1 Z' + large, mode, 'G43.1 Z' + large], command))
+    for setup, command in cases:
+        with subtests.test(command=command):
+            engine, api = engine_api()
+            for line in setup:
+                assert engine.execute_line(line) == ['ok']
+            before = engine.execute_line('$#'), engine.execute_line('$G')
+            with pytest.raises(GcodeError):
+                engine.execute_line(command)
+            assert (engine.execute_line('$#'), engine.execute_line('$G')) == before
+            assert api._usb.events == []
+
+
+def test_tiny_distinct_arc_endpoint_is_not_a_full_turn(subtests):
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    engine, _api = engine_api()
+    short = _arc_points(engine, 'G91 G3 X.0000000001 J.1 F240')
+    assert all(y < .01 for x, y, z in short)
+    assert max(y for x, y, z in _arc_points(engine, 'G91 G3 X0 J.1 F240')) > .19
+    with subtests.test(start=1):
+        assert engine.execute_line('G0 X1') == ['ok']
+        with pytest.raises(GcodeError):
+            _arc_points(engine, 'G91 G3 X.00000000000000001 J.1 F240')
+        assert max(y for x, y, z in _arc_points(engine, 'G91 G3 J.1 F240')) > .19
+
+
 def _arc_points(engine, line):
     """XYZ end points of the host's 1 ms-path arc segments for one G-code line."""
     batches = engine.prepare_program([line]).batches
@@ -1448,3 +1494,135 @@ def test_a_prepared_program_reports_the_sent_line_that_runs(monkeypatch):
     monkeypatch.setattr(api, 'run_gcode', run_and_note)
     engine.execute_program(engine.prepare_program(['G1 X.01 F60', 'G1 X.02', 'G0 X0']))
     assert seen == [(1, 3), (3, 3)]
+
+
+@pytest.mark.parametrize('command', ['$J=G91 {} A90.000 F360', '$J=G91 {} A-1.000 F60'])
+def test_rotary_jog_in_g21_moves_as_in_g20(command):
+    """The Sender writes G21 in a jog of a rotary A also for an inch job: same distance, feed and modes."""
+    engine, api = a_engine()
+    engine.execute_line('G20')
+    plans = [[str(line) for line in engine._plan(command.format(units)[3:], True)[3]] for units in ('G20', 'G21')]
+    assert plans[0] == plans[1]
+    assert engine.execute_line(command.format('G21')) == ['ok']
+    assert ' G20 ' in engine.execute_line('$G')[0]
+
+
+@pytest.mark.parametrize('radius, error, accepted', [
+    (600, 0.55, False), (600, 0.4, True),     # above 0.5 mm: refused at each radius
+    (100, 0.11, False), (100, 0.09, True),    # above 0.1 % of the radius
+    (2, 0.006, False), (2, 0.004, True),      # 0.005 mm is always accepted
+])
+def test_arc_end_radius(radius, error, accepted):
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    engine, _api = engine_api()
+    lines = [f'G17 G2 X{radius} Y{radius + error} I{radius} J0 F600']
+    if accepted:
+        assert any('G1 ' in line for batch in engine.prepare_program(lines).batches for line in batch.lines)
+    else:
+        with pytest.raises(GcodeError) as refused:
+            engine.prepare_program(lines)
+        assert refused.value.code == 33
+
+
+def _homing_engine(order, with_a=False, a_switch=True):
+    """E-Cut with home switches on X, Y, Z (and A); order: the configured Order of X, Y, Z, A."""
+    from appPlugins.Common.ecut import AxisDirection, SignalPolarity
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    from test_ecut_sensors import home_switch_api
+    api = home_switch_api()
+    if with_a:
+        if a_switch:
+            api.configure_input('A_HOME', pin=5, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=0)
+        api.config.axes[3].enabled = True
+        home = api.config.homing[3]
+        home.enabled = a_switch
+        home.direction = AxisDirection.REVERSE
+        home.max_travel_mm = home.retract_mm = .005
+    for axis, sequence in enumerate(order):
+        api.config.homing[axis].sequence = sequence
+    api.push_config()
+    api._usb.commands.clear()
+    return EcutGcodeEngine(api), api
+
+
+def _homed_order(api):
+    """The axes in the order of their search moves on the board."""
+    from appPlugins.Common.ecut.ecut_protocol import Cmd
+    return [2 if int(opcode) == 0xae else int.from_bytes(params[32:34], 'big')
+            for opcode, params in api._usb.commands if int(opcode) == int(Cmd.HOME)]
+
+
+@pytest.mark.parametrize('order, moved', [
+    ((1, 2, 0, 0), [2, 0, 1]),    # Z, X, Y
+    ((0, 1, 2, 0), [0, 1, 2]),    # X, Y, Z
+    ((0, 0, 0, 0), [2, 0, 1]),    # no order set: Z goes first
+])
+def test_home_obeys_the_order(order, moved):
+    engine, api = _homing_engine(order)
+    assert engine.execute_line('$H') == ['ok']
+    assert _homed_order(api) == moved
+
+
+def test_home_with_axis_a():
+    engine, api = _homing_engine((1, 2, 0, 0), with_a=True)   # A is First, as Z: Z goes before A
+    assert engine.execute_line('$H') == ['ok']
+    assert _homed_order(api) == [2, 3, 0, 1]
+    assert api.homed_axes == (0, 1, 2, 3)
+    # A without a home switch: X, Y and Z home, and the reply says that A did not
+    engine, api = _homing_engine((0, 0, 0, 0), with_a=True, a_switch=False)
+    reply = engine.execute_line('$H')
+    assert reply[-1] == 'ok' and any('A axis was not homed' in line for line in reply[:-1])
+    assert api.homed_axes == (0, 1, 2)
+    # a home switch on an input that home_axes does not accept: the same
+    engine, api = _homing_engine((0, 0, 0, 0), with_a=True)
+    api.config.inputs['A_HOME'].port = 0
+    api.push_config()
+    reply = engine.execute_line('$H')
+    assert reply[-1] == 'ok' and any('A axis was not homed' in line for line in reply[:-1])
+    assert api.homed_axes == (0, 1, 2)
+
+
+def test_home_from_the_limit_alarm_of_a_shared_switch_homes_that_axis_first():
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    from appPlugins.Common.ecut.ecut_controller import EcutError
+    from test_ecut_sensors import sensor_api
+    api = sensor_api()
+    api.config.inputs['PROBE'].enabled = False
+    api.config.inputs['Z_LIMIT_MINUS'].enabled = True
+    api.config.homing[0].enabled = api.config.axes[0].enabled = True
+    api.configure_input('X_HOME', pin=7, polarity=api.config.inputs['Z_HOME'].polarity, debounce_ms=0)
+    api.config.homing[0].max_travel_mm = api.config.homing[0].retract_mm = .005
+    api.push_config()
+    api._usb.positions[2], api._usb.active = -128, True      # Z stands on its home / limit switch
+    api.poll()
+    engine = EcutGcodeEngine(api)
+    # X has no switch on the fake board: its search fails, after Z left its switch and was homed
+    with pytest.raises(EcutError, match='(?i)contact|switch|home'):
+        engine.execute_line('$H')
+    assert api.homed_axes == (2,)
+
+
+def test_a_failed_home_moves_no_later_axis():
+    from appPlugins.Common.ecut.ecut_controller import EcutError
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    from test_ecut_sensors import home_switch_api
+    api = home_switch_api(contact=False)    # Z goes first and its switch never closes
+    api._usb.commands.clear()
+    with pytest.raises(EcutError):
+        EcutGcodeEngine(api).execute_line('$H')
+    assert _homed_order(api) == [2] and api.homed_axes == ()
+
+
+@pytest.mark.parametrize('line', ['G0 X1 (a;b)', '(a;b) G0 X1', 'G0 X1 ; (tool', 'G0 X1 (ok) ; x (y;'])
+def test_a_semicolon_inside_a_comment_does_not_cut_the_line(line):
+    engine, api = engine_api()
+    assert engine.execute_line(line) == ['ok']
+    assert api.position_mm[0] == pytest.approx(1, abs=.01)
+
+
+def test_an_unclosed_comment_stays_refused():
+    from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
+    engine, api = engine_api()
+    with pytest.raises(GcodeError):
+        engine.execute_line('G0 X1 (a;b')
+    assert api.position_mm[0] == 0

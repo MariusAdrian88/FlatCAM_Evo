@@ -9,6 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets    # noqa
 
 from appCommon.DataPath import default_data_path
 from appGUI.GUIElements import FCButton, VerticalScrollArea
+from appGUI.MachineQuestion import ask_beside_stop
 from appHandlers.appHistory import history_of
 from appMCP import Approvals
 from appTool import AppTool
@@ -469,18 +470,23 @@ class ToolAutomation(AppTool):
         if not self._permissions_unreviewed:
             return True
         runner = self.runner
-        labels = []
-        for key, widget in PERMISSION_WIDGETS:
-            if runner is not None and runner.permissions.get(key):
-                labels.append(getattr(self.ui, widget).text().replace('<', r'\x3c'))
+        labels = self._permission_labels()
         if not labels:
             return True
         text = _("External permissions were restored from the previous session:\n%s\n\n"
                  "Start MCP with these permissions?") % '\n'.join('- ' + label for label in labels)
         if not self._confirm_dialog(text):
             return False
+        # the permissions can change while the question is open: ask again at the next start
+        if self.runner is not runner or self._permission_labels() != labels:
+            return False
         self._permissions_unreviewed = False
         return True
+
+    def _permission_labels(self):
+        runner = self.runner
+        return [getattr(self.ui, widget).text().replace('<', r'\x3c') for key, widget in PERMISSION_WIDGETS
+                if runner is not None and runner.permissions.get(key)]
 
     def _client_changed(self, name):
         self._mcp_client_name = str(name) if name else ""
@@ -692,6 +698,9 @@ class ToolAutomation(AppTool):
                 return
             if self.runner is not runner or runner.session != session:
                 return
+            # the operator resumed the workflow while the question was open: discard nothing
+            if paused_by_us and getattr(runner, 'running', False) and not getattr(runner, 'paused', False):
+                return
             runner.rollback(session)
             self.activity.append(_("Rolled back"))
             self.ui.activity_list.addItem(_("Rolled back"))
@@ -803,11 +812,8 @@ class ToolAutomation(AppTool):
                 self.ui.object_combo.setCurrentIndex(found)
 
     def _confirm_dialog(self, text):
-        answer = QtWidgets.QMessageBox.question(
-            self, _("Automation"), text,
-            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-            QtWidgets.QMessageBox.StandardButton.No)
-        return answer == QtWidgets.QMessageBox.StandardButton.Yes
+        # not modal: the Sender stays usable; each caller checks again after a Yes
+        return ask_beside_stop(self, _("Automation"), text) is True
 
     def _editing_blocked(self, what):
         # Mirror AppObjectOps.on_delete: project objects change only outside the editors,

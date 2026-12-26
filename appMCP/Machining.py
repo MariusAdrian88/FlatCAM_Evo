@@ -223,10 +223,10 @@ def _level(client, args):
     grid = build_bilinear_grid(snapshot[0], snapshot[2])
     if grid is None or args['method'] == 'bicubic' and not bicubic_supported(grid):
         raise ValueError('Unsupported grid for requested interpolation.')
-    diagnostics = []
+    stats = {}
     method = 'b' if args['method'] == 'bilinear' else 'c'
-    corrected = core.autolevell_gcode(job, method, snapshot=snapshot, diagnostics=diagnostics, strict=True)
-    if not corrected or diagnostics or not any(corrected.values()):
+    corrected = core.autolevell_gcode(job, method, snapshot=snapshot, strict=True, stats=stats)
+    if not corrected or stats['outside'] > 0 or not any(corrected.values()):
         raise ValueError('Cannot compensate the complete program with this measurement grid.')
 
     def initialize(obj, app_obj):

@@ -159,8 +159,7 @@ def _numeric_program(text):
     for line in text.splitlines():
         if any(ord(ch) < 32 and ch != '\t' for ch in line):
             raise ValueError('Control characters are not supported.')
-        code = line.split(';', 1)[0]
-        code = re.sub(r'\([^()]*\)', ' ', code).strip().upper()
+        code = re.sub(r'\([^()]*\)', ' ', line).split(';', 1)[0].strip().upper()
         if code == '%':
             continue
         words = re.findall(r'([NGMXYZIJKRFPST])\s*([-+]?(?:\d+\.?\d*|\.\d+))', code)
@@ -178,7 +177,7 @@ def _unchanged_uncertainty(gate, baseline, candidate, original):
     def evidence(text, violations):
         codes, indexes = [], {}
         for line, text_line in enumerate(text.splitlines(), 1):
-            code = re.sub(r'\([^()]*\)', ' ', text_line.split(';', 1)[0])
+            code = re.sub(r'\([^()]*\)', ' ', text_line).split(';', 1)[0]
             code = re.sub(r'\s+', '', code).upper()
             if code:
                 codes.append(code)

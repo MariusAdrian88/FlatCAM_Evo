@@ -433,14 +433,6 @@ class TestCleanLines(unittest.TestCase):
             self.assertEqual(SenderGen.clean_lines_numbered('(a)\nG0 X1\n\n; c\nG1 X2\n'), [(2, 'G0 X1'), (5, 'G1 X2')])
 
 
-class TestNeedsSegmentation(unittest.TestCase):
-    def test_needs_segmentation(self):
-        with self.subTest(case='flag_true'):
-            self.assertFalse(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=True)))
-        with self.subTest(case='flag_false'):
-            self.assertTrue(SenderGen.needs_segmentation(SimpleNamespace(is_segmented_gcode=False)))
-
-
 class TestSplitArcs(unittest.TestCase):
     def test_arc_split_keeps_z(self):
         lines = ['G90', 'G21', 'G0 X0 Y0 Z-0.1', 'G2 X10 Y0 I5 J0']
@@ -545,17 +537,14 @@ class TestSplitStateRules(unittest.TestCase):
     def test_split_long_moves_leaves_these_unchanged(self):
         for name, lines in (('short_g1', ['G0 X0 Y0 Z-0.1', 'G1 X1 Y0']),
                             ('g0', ['G0 X0 Y0 Z1', 'G0 X100']),
-                            ('g91', ['G90', 'G1 X0 Y0 Z0', 'G91', 'G1 X50']),
                             ('unknown_start', ['G1 X50 Y0']),
-                            ('other_words', ['G0 X0 Y0 Z0', 'G1 X50 S1000']),
+                            ('other_words', ['G0 X0 Y0 Z0', 'G1 X50 T1']),
                             ('tlo_g43_1', ['G0 X0 Y0 Z0', 'G43.1 Z1', 'G1 X10 Y0 F100']),
                             ('tlo_g49', ['G0 X0 Y0 Z0', 'G49', 'G1 X10 Y0 F100']),
                             ('g53', ['G0 X0 Y0 Z0', 'G53 G0 Z0', 'G1 X10 Y0 F100']),
                             ('g55', ['G0 X0 Y0 Z0', 'G55', 'G1 X10 Y0 F100']),
                             ('g59_1', ['G0 X0 Y0 Z0', 'G59.1', 'G1 X10 Y0 F100']),
                             ('unknown_g', ['G0 X0 Y0 Z0', 'G12 I5', 'G1 X10 Y0 F100']),
-                            ('inherited_g91', ['G0 X0 Y0 Z0', 'G91', 'G1 X10 F100']),
-                            ('other_g_words_g18', ['G0 X0 Y0 Z0', 'G18 G1 X10 Y0 F100']),
                             ('other_g_words_g61', ['G0 X0 Y0 Z0', 'G61 G1 X10 Y0 F100']),
                             ('program_end_m30', ['G0 X0 Y0 Z0', 'M30', 'G1 X10 Y0 F100']),
                             ('program_end_dollar', ['G0 X0 Y0 Z0', '$H', 'G1 X10 Y0 F100']),
@@ -1143,7 +1132,7 @@ class TestStream(unittest.TestCase):
         self.assertLessEqual(res['errors'][-1][0], 2)
 
     def test_external_owner_cannot_be_cancelled_in_same_report(self):
-        for fields in (b'MPG:1|MPG:0', b'SD:Pending|SD:Mounted'):
+        for fields in (b'MPG:1|MPG:0', b'MPG:0|MPG:0', b'MPG:1x|MPG:0', b'SD:Pending|SD:Mounted'):
             with self.subTest(fields=fields):
                 writes = []
                 replies = [b'ok\n<Run|MPos:0,0,0|' + fields + b'>\n', b'ok\n']
@@ -1151,6 +1140,20 @@ class TestStream(unittest.TestCase):
                                       lambda: replies.pop(0), rx_size=6)
                 self.assertEqual(result['status'], 'error')
                 self.assertEqual(writes, [b'G0 X1\n'])
+
+    def test_only_explicit_mpg_zero_allows_the_next_move(self):
+        for value in (b'0', b'1', b'1x', b'1\x00', b'', b'0x'):
+            for position in (b'0', b'nan'):
+                with self.subTest(value=value, position=position):
+                    writes = []
+                    replies = [b'ok\n<Run|MPos:' + position + b',0,0|MPG:', value + b'>\n', b'ok\n']
+                    result = stream_lines(['G0 X1', 'G0 X2'], lambda data: writes.append(data) or 'ok',
+                                          lambda: replies.pop(0), rx_size=6)
+                    if value == b'0':
+                        self.assertEqual(writes, [b'G0 X1\n', b'G0 X2\n'])
+                    else:
+                        self.assertEqual(result['status'], 'error')
+                        self.assertEqual(writes, [b'G0 X1\n'])
 
     def test_host_m6_waits_for_latest_status_to_be_idle(self):
         idle = b'<Idle|MPos:0,0,0>\n'
@@ -1385,17 +1388,20 @@ class TestStream(unittest.TestCase):
             self.assertEqual(len(seen), 4)
 
     def test_a_report_with_a_bad_position_still_claims_the_controller(self):
-        class Port(FakeStreamPort):
-            def write(self, data):
-                if data == b'?' and not self.status_sent:
-                    self.status_sent = True
-                    self.replies.append(b'<Run|MPos:nan,0,0|MPG:1>\r\n')
-                return super().write(data)
+        # a bad field, and 2 reports merged by a lost line end
+        for line in (b'<Run|MPos:nan,0,0|MPG:1>\r\n', b'<Run|MPos:0,0,0|MPG:1<Idle|MPos:0,0,0>\r\n'):
+            class Port(FakeStreamPort):
+                def write(self, data):
+                    if data == b'?' and not self.status_sent:
+                        self.status_sent = True
+                        self.replies.append(line)
+                    return super().write(data)
 
-        port = Port(rx_size=10)
-        res = run(port, ['G1 X%d' % i for i in range(1, 7)], rx_size=10, poll_status=True)
-        self.assertEqual(res['status'], 'error')
-        self.assertLess(len(port.written), 6)
+            with self.subTest(line=line):
+                port = Port(rx_size=10)
+                res = run(port, ['G1 X%d' % i for i in range(1, 7)], rx_size=10, poll_status=True)
+                self.assertEqual(res['status'], 'error')
+                self.assertLess(len(port.written), 6)
 
     def test_long_line_rejected(self):
         lines =['G1 X%d' % i for i in range(10)]

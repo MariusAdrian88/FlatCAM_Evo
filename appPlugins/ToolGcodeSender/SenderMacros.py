@@ -102,11 +102,20 @@ class MacroPage(QtWidgets.QWidget):
         """:return: the list of the buttons in the options (the one list; edited in place)."""
         return self.tool.app.options.setdefault(OPTION, [])
 
+    def _button_enabled(self, button):
+        if self._run_enabled:
+            return True
+        stream = SenderGen.clean_lines('\n'.join(button['lines']))
+        return (bool(stream) and all(self.tool._setup_maintenance(line) for line in stream)
+                and self.tool.action_allowed('maintenance_macro') is None)
+
     def set_run_enabled(self, enabled):
-        """The buttons follow action_allowed('macro')."""
+        """A tool setup blocks cutting buttons, but not a maintenance-only button."""
         self._run_enabled = bool(enabled)
-        for widget in self.grid_widget.findChildren(QtWidgets.QPushButton):
-            widget.setEnabled(self._run_enabled)
+        for index, button in enumerate(self.buttons()):
+            item = self.grid.itemAt(index)
+            if item is not None:
+                item.widget().setEnabled(self._button_enabled(button))
 
     def rebuild(self):
         while self.grid.count():
@@ -116,7 +125,7 @@ class MacroPage(QtWidgets.QWidget):
         for index, button in enumerate(self.buttons()):
             widget = QtWidgets.QPushButton(button['name'])
             widget.setToolTip(button['tip'])
-            widget.setEnabled(self._run_enabled)
+            widget.setEnabled(self._button_enabled(button))
             widget.installEventFilter(self)
             widget.clicked.connect(lambda _checked=False, i=index: self.run(i))
             self.grid.addWidget(widget, index // COLUMNS, index % COLUMNS)

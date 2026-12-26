@@ -170,8 +170,8 @@ def _reversal_events(segments, start_offsets) -> dict:
 
 
 def _strip_comments(line: str) -> str:
-    line = line.split(';', 1)[0]
-    return re.sub(r'\([^)]*\)', ' ', line).strip()
+    # the GRBL comment rule: `( )` goes first, then a `;` outside of it ends the line
+    return re.sub(r'\([^)]*\)|;[\s\S]*', ' ', line).strip()
 
 
 def _tokenize(line: str, lineno: int) -> list[tuple[str, str, float]]:
@@ -1659,6 +1659,15 @@ class EcutAPI:
         raise EcutError('Homing refused: active limit %s. Home only that axis, if its home switch is this '
                         'limit; else move the axis off the switch by hand and reset' % ', '.join(active))
 
+    def home_order(self, axes: list[int]) -> list[int]:
+        """The configured Order; axes with the same Order go Z, X, Y, A: Z lifts the tool first."""
+        return sorted(set(axes), key=lambda i: (int(self._config.homing[i].sequence), (2, 0, 1, 3).index(i)))
+
+    def home_input_ready(self, axis: int) -> bool:
+        """False if the homing mode needs a physical home input and `axis` does not have a usable one."""
+        sig = self._config.inputs['XYZABC'[axis] + '_HOME']
+        return self._config.homing_mode == 0 or (sig.enabled and sig.port == 1)
+
     def home_axes(self, axes: list[int]) -> None:
         """Home X/Y/Z/A using input edges, bounded firmware moves and explicit backoff."""
         if not axes:
@@ -1677,10 +1686,9 @@ class EcutAPI:
             if axis >= 4:
                 raise EcutError('B/C homing completion is not verified in this plugin')
             h = self._config.homing[axis]
-            sig = self._config.inputs['XYZABC'[axis] + '_HOME']
             if not h.enabled or not self._config.axes[axis].enabled:
                 raise EcutError('Homing requires an enabled axis and homing configuration')
-            if self._config.homing_mode != 0 and (not sig.enabled or sig.port != 1):
+            if not self.home_input_ready(axis):
                 raise EcutError('Homing requires a configured physical home input')
             if h.use_index_pulse or self._config.homing_mode == 4:
                 raise EcutError('Index homing completion is not verified')
@@ -1692,7 +1700,7 @@ class EcutAPI:
         self._running = True
         self._set_state(State.RUNNING)
         try:
-            for axis in sorted(set(axes), key=lambda i: int(self._config.homing[i].sequence)):
+            for axis in self.home_order(axes):
                 self._homing_axis = axis
                 self._homed_axes.discard(axis)
                 self._clear_backlash([axis])   # the board counts are set new

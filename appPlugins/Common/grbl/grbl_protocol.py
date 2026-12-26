@@ -161,6 +161,9 @@ def parse_grbl_offsets(text):
         # truncated. A malformed optional G92/TLO is not an absent zero offset.
         m = _OFFSET_RE.fullmatch(line.strip())
         if not m:
+            # a G92 or TLO record that lost its '[' is damaged, not an absent zero offset
+            if not line.lstrip().startswith('[') and ('G92:' in line or 'TLO:' in line):
+                raise ValueError("Damaged offset record in $# output")
             continue
 
         key, val = m.group(1), m.group(2)
@@ -310,8 +313,12 @@ def parse_grbl_setting(text, number):
     :param text: the reply of the GRBL '$$' command.
     :param number: the setting number (int), for example 13.
     :return: the setting value as float, or None if it is not in the text.
+             $13 is also None in a damaged list: a lost part joins '$13=' to the value of a later line.
     """
     if not text:
+        return None
+    # Such a loss removes the label of the next line, $20. Only a full list of a firmware has $0 (and then $20).
+    if int(number) == 13 and re.search(r'^\$0=', text, re.M) and not re.search(r'^\$20=', text, re.M):
         return None
     value = None
     for line in text.splitlines():
@@ -437,9 +444,9 @@ def parse_grbl_status_report(line):
             elif key == 'Pn':
                 report['pins'] = value
             elif key == 'MPG':
-                if 'mpg' in report:
+                if 'mpg' in report or value not in ('0', '1'):
                     return None
-                report['mpg'] = value.strip() == '1'
+                report['mpg'] = value == '1'
             elif key == 'WCS':
                 report['wcs'] = value.strip()
             elif key == 'SD':
@@ -467,10 +474,14 @@ def parse_grbl_ownership_claim(line):
     claim = {}
     if not text.startswith('<'):
         return claim
+    mpg_seen = False
     for field in re.split(r'[|<>\r\n]', text)[1:]:
         key, _sep, value = field.partition(':')
-        if key == 'MPG' and value.strip() == '1':
-            claim['mpg'] = True
+        if key == 'MPG':
+            # A damaged or repeated flag cannot establish that the pendant is off.
+            if mpg_seen or value != '0':
+                claim['mpg'] = True
+            mpg_seen = True
         elif key == 'SD' and (value == 'Pending' or ',' in value):
             claim['sd'] = value
     return claim

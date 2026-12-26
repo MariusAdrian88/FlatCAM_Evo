@@ -742,8 +742,14 @@ class EcutSenderPort:
                     self._controls.append(('realtime', value))
                 elif value in (10, 13):
                     if self._partial:
-                        self._lines.append((self._epoch, bytes(self._partial),
-                                            self._partial_discard_code))
+                        code = self._partial_discard_code
+                        if code is None and self._partial.strip()[:3].upper() == b'$J=' and self._hold_active():
+                            code = 8    # as GRBL: no jog in a hold, and none after Resume
+                        if code == 8 and not (self._lines or self._active):
+                            self._queued_bytes -= len(self._partial)    # nothing waits before it: reply now
+                            self._emit(['error:8'])
+                        else:
+                            self._lines.append((self._epoch, bytes(self._partial), code))
                         self._partial.clear()
                         self._partial_discard_code = None
                         self._wake_banner = False
@@ -760,6 +766,16 @@ class EcutSenderPort:
             self._utf8_remaining = utf8_remaining
             self._condition.notify_all()
         return size
+
+    def _hold_active(self):
+        """A feed hold holds the lines, also one that still waits for the worker. The caller holds the condition."""
+        held = self._held or self._api.hold_requested or self._api.state == State.PAUSED
+        for item in self._controls:
+            if item in (('realtime', ord('!')), ('realtime', 0x84)):
+                held = True
+            elif item == ('realtime', ord('~')):
+                held = False
+        return held
 
     def read(self, size=1):
         return self._read(size, False)
@@ -861,9 +877,14 @@ class EcutSenderPort:
         a soft limit, homing or probe fault reports ALARM:1 because the controller does not track that cause."""
         if self._api.state not in (State.ESTOP, State.ERROR):
             self._alarm_announced = False
-        elif not self._alarm_announced:
-            with self._condition:
+            return
+        with self._condition:
+            if not self._alarm_announced:
                 self._emit(self._alarm_lines())
+            if self._held:
+                # the controller ended its hold with the fault; the lines that wait for Resume never run
+                self._held = False
+                self._emit(self._discard_queued_lines(9))
 
     def _alarm_lines(self, *extra):
         """The ALARM line of a fault, once per fault: after it, _announce_alarm stays quiet."""

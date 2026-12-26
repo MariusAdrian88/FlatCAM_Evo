@@ -51,8 +51,7 @@ def test_manual_tool_dialog_confirms_matching_request_or_cancels_job(accept):
                            confirm_tool_change=MagicMock())
     tool = SimpleNamespace(grbl=SimpleNamespace(grbl_ser_port=port),app=SimpleNamespace(ui=None),
                            _reset_now=MagicMock())
-    result = QtWidgets.QMessageBox.StandardButton.Yes if accept else QtWidgets.QMessageBox.StandardButton.Cancel
-    with patch('appPlugins.ToolGcodeSender.Sender.QtWidgets.QMessageBox.question',return_value=result):
+    with patch('appPlugins.ToolGcodeSender.Sender.ask_beside_stop', return_value=accept):
         ToolGCodeSender._on_ecut_tool_change(tool, port, 2, token)
     if accept:
         port.confirm_tool_change.assert_called_once_with(2,token=token)
@@ -71,9 +70,9 @@ def test_stale_tool_confirmation_cannot_confirm_replacement_connection():
 
     def replace_connection(*args):
         tool.grbl.grbl_ser_port = replacement
-        return QtWidgets.QMessageBox.StandardButton.Yes
+        return True
 
-    with patch('appPlugins.ToolGcodeSender.Sender.QtWidgets.QMessageBox.question',side_effect=replace_connection):
+    with patch('appPlugins.ToolGcodeSender.Sender.ask_beside_stop', side_effect=replace_connection):
         ToolGCodeSender._on_ecut_tool_change(tool, old, 2, token)
     old.confirm_tool_change.assert_not_called()
 import threading

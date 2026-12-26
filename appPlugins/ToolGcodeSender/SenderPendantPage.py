@@ -105,16 +105,20 @@ function api(path, body, signal) {
     return r.json();
   });
 }
-var latest = 0, pending = null, units = null, aLinear = null;
+var latest = 0, pending = null, units = null, aLinear = null, stateSeq = null;
 function feedback(text) { $('refusal').textContent = text; $('refusal').style.display = 'block'; }
 function send(body) {
   var attempt = ++latest;
   pending = null;
   feedback(body.action + ': sending');
+  body.seq = stateSeq;
+  // A late Stop or Hold must still arrive: only the other requests are aborted.
+  var controller = ['stop', 'estop', 'hold'].indexOf(body.action) < 0 ? new AbortController() : null;
   setTimeout(function () {
+    if (controller) { controller.abort(); }
     if (attempt === latest && $('refusal').textContent === body.action + ': sending') { lost(body); }
   }, statusTimeout);
-  api('/cmd', body).then(function (receipt) {
+  api('/cmd', body, controller && controller.signal).then(function (receipt) {
     if (attempt !== latest) { return; }
     pending = {id:receipt.id, action:body.action, since:performance.now()};
     feedback(body.action + ': queued');
@@ -207,6 +211,7 @@ function poll() {
   });
   Promise.race([api('/state', null, controller.signal), deadline]).then(function (s) {
     show(s);
+    stateSeq = s.seq;
     lastStatus = performance.now();
   }).catch(function (err) {
     $('offline').textContent = err.message === 'Refused: forbidden' ?

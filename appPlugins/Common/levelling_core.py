@@ -411,30 +411,45 @@ class LevellingEngine:
                             _("Repeated words or conflicting modes in the G-code"), line))
                         return None
             state['strict'] = True
-            state['max_cut'] = getattr(target_obj, 'level_segment', None)
+        # The height map levels only the ends of a move, so no G1 move may be longer than a map cell, whatever
+        # segmentation the job was made with (Segment X/Y can be set for 1 axis only, or to a large value).
+        cell = min(state['arc_segment'], 0.04 if str(text_units).upper() == 'IN' else 1.0)
+        # the Segment length of the Sender; an imported file is never left coarser than a map cell
+        state['max_cut'] = getattr(target_obj, 'level_segment', None) or cell
         if target_obj.gcode_imported is True:
-            if strict and state['max_cut'] is None:
-                state['max_cut'] = state['arc_segment']
-            # the moves of an imported file are not segmented: split the long G1 moves so that the height map
-            # levels the cut between their ends too
-            sources = self._al_split_imported(sources, state['arc_segment'], self._al_decimals)
-        result = {}
-        for tooluid, tool_gcode in sources.items():
-            source_lines = tool_gcode.splitlines()
-            trailing_newline = tool_gcode.endswith('\n')
+            state['max_cut'] = min(state['max_cut'], cell)
 
-            new_lines = [self.autolevell_gcode_line(line, state) for line in source_lines]
+        # Level first and split only if a move is too long: most jobs have short moves and pay nothing.
+        fresh_state = dict(state)
+        for is_split in (False, True):
+            result = {}
+            for tooluid, tool_gcode in sources.items():
+                new_lines = []
+                for line in tool_gcode.splitlines():
+                    new_lines.append(self.autolevell_gcode_line(line, state))
+                    if 'long_cut' in state:
+                        break
+                if 'long_cut' in state:
+                    break
+                result[tooluid] = '\n'.join(new_lines) + ('\n' if tool_gcode.endswith('\n') else '')
+            if 'long_cut' not in state or is_split:
+                break
+            sources = self._al_split_long(sources, state['max_cut'], self._al_decimals, diagnostics)
+            # the same dict: the coverage callbacks hold it
+            state.clear()
+            state.update(fresh_state, known=set())
 
-            text = '\n'.join(new_lines)
-            if trailing_newline:
-                text += '\n'
-            result[tooluid] = text
+        if state.get('long_cut'):
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                _("A long G1 move could not be split for height compensation"), state['long_cut']))
+            return None
+        zero_note = ''
+        if state['z_zero'] > 0:
+            zero_note = '. %s: Z%g' % (
+                _("The travel Z must be above the Z zero value that the program sets after the probe"),
+                state['z_zero'])
 
         if strict:
-            if state.get('long_cut'):
-                self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                    _("A long G1 move could not be split for height compensation"), state['long_cut']))
-                return None
             counts = [(_("arcs"), state['arcs']), (_("relative moves"), state['relative']),
                       (_("unparsed lines"), state['unparsed']), (_("unknown position or mode"), state['unknown']),
                       (_("other frame or work origin"), state['frame']),
@@ -442,16 +457,17 @@ class LevellingEngine:
             if any(count > 0 for _name, count in counts):
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
                     _("The G-code has moves that can not be height-compensated"),
-                    ', '.join('%s %d' % (name, count) for name, count in counts if count > 0)))
+                    ', '.join('%s %d' % (name, count) for name, count in counts if count > 0))
+                    + (zero_note if state['cycles'] else ''))
                 return None
 
         if state.get('unsafe_rapid'):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                _("A rapid does not clear the height map"), state['unsafe_rapid']))
+                _("A rapid does not clear the height map"), state['unsafe_rapid']) + zero_note)
             return None
         if state.get('unsafe_motion'):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                _("The path of this move can not be height-compensated"), state['unsafe_motion']))
+                _("The path of this move can not be height-compensated"), state['unsafe_motion']) + zero_note)
             return None
 
         if state['arcs'] > 0:
@@ -519,31 +535,35 @@ class LevellingEngine:
 
         return result
 
-    def _al_split_imported(self, sources, max_len, decimals):
+    def _al_split_long(self, sources, max_len, decimals, diagnostics=None):
         """
-        Split the long G1 moves of the tool blocks of an imported job. The blocks are slices of 1 program: they are
-        split together (the modal state goes on from a block to the next) and partitioned again by tool.
+        Split the long G1 moves of the tool blocks of a job. The blocks are slices of 1 program: the modal state
+        goes on from a block to the next.
 
         :param sources:  {tooluid: G-code text of the block}, in the order of the program
         :param max_len:  the longest XY length of 1 piece, in the units of the text
         :param decimals: decimals of the new X/Y/Z words
-        :return:         {tooluid: G-code text}; the sources unchanged if nothing is split
+        :param diagnostics: optional list that gets the message, for a worker; else it is emitted
+        :return:         {tooluid: G-code text}; a block with nothing to split keeps its text
         """
-        from appParsers.ParseGCode import split_tool_blocks
-        from appPlugins.Common.gcode_segment import split_long_moves
+        from appPlugins.Common.gcode_segment import _ModalState, split_long_moves
 
-        text = ''.join(sources.values())
-        new_lines, count = split_long_moves(text.splitlines(), max_len, decimals)
-        if count == 0:
-            return sources
-        new_line = '\r\n' if '\r\n' in text else '\n'
-        new_text = new_line.join(new_lines) + (new_line if text.endswith('\n') else '')
-        blocks = split_tool_blocks(new_text)
-        if len(blocks) != len(sources):
-            # a split line can not change the tool words; keep the program as it is if the blocks do not match
-            return sources
-        self.app.inform.emit("%s: %d" % (_("Long moves split into shorter line moves"), count))
-        return {tooluid: block['gcode'] for tooluid, block in zip(sources.keys(), blocks)}
+        state = _ModalState()
+        result, total = {}, 0
+        for tooluid, text in sources.items():
+            new_lines, count = split_long_moves(text.splitlines(), max_len, decimals, state=state)
+            if count:
+                new_line = '\r\n' if '\r\n' in text else '\n'
+                text = new_line.join(new_lines) + (new_line if text.endswith('\n') else '')
+                total += count
+            result[tooluid] = text
+        if total:
+            message = "%s: %d" % (_("Long moves split into shorter line moves"), total)
+            if diagnostics is None:
+                self.app.inform.emit(message)
+            else:
+                diagnostics.append(message)
+        return result
 
     @staticmethod
     def _al_text_scale(target_obj):

@@ -3465,12 +3465,11 @@ class MainGUI(QtWidgets.QMainWindow):
             # the keys of the 'global' context of the shortcuts (the View toggles): caught before the canvas, the
             # editor or the plugin handlers can consume them
             action = shortcuts.registry().global_action(event.key(), event.modifiers())
-            # a detached tab is a parentless window: only the E-Stop key works there
-            in_window = obj is self or self.isAncestorOf(obj) or (
-                action is not None and action.id == 'global.sender_estop'
-                and isinstance(obj.window(), FCDetachableTab.FCDetachedTab))
-            if in_window and action is not None and (
-                    action.id == 'global.sender_estop' or not self.app_focus_in_text()):
+            # the E-Stop key works on each widget of the application (floating docks, dialogs, detached tabs);
+            # the other keys work only in the main window
+            estop = action is not None and action.id == 'global.sender_estop'
+            if action is not None and (estop or ((obj is self or self.isAncestorOf(obj))
+                                                 and not self.app_focus_in_text())):
                 if not event.isAutoRepeat():
                     action.run(self, event.key())
                 event.accept()
@@ -3511,6 +3510,10 @@ class MainGUI(QtWidgets.QMainWindow):
         self.app.open_files_request(paths)
 
     def closeEvent(self, event):
+        # Even a blocked or deferred close ends a held jog, without disconnecting the machine.
+        sender = getattr(self.app, 'grbl_sender_tool', None)
+        if sender is not None:
+            sender.release_held_jog()
         updater_active = getattr(self.app, "_check_in_progress", False)
         updater_active = updater_active or getattr(self.app, "_check_queued", False)
         is_operation_active = getattr(self.app, "_update_operation_active", None)

@@ -241,6 +241,7 @@ class TestToolChangeSender(unittest.TestCase):
             if apply:
                 tool.on_toolchange_measure()
             fake.replies['$G'] = ['[GC:G0 G54 G17 G20 G91 G94 M5 F0]', 'ok']
+            fake.replies['G91'] = ['error:20']
             before = len(fake.commands())
             (tool.on_toolchange_apply if apply else tool.on_toolchange_measure)()
             self.assertIn('G90', fake.commands()[before:])
@@ -329,11 +330,16 @@ class TestToolChangeSender(unittest.TestCase):
         self.assertIsNone(tool.toolchange.measurement)
 
     def test_changed_frame_after_contact_never_retracts(self):
+        for word in ('G91', 'M3'):
+            with self.subTest(word):
+                self._check_changed_frame_after_contact(word)
+
+    def _check_changed_frame_after_contact(self, word):
         fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
         tool = make_tool(fake, options(PLATE_REMOVABLE))
         def change(cmd):
             if cmd.startswith('G38.2'):
-                fake.modal_extra = 'G91'
+                fake.modal_extra = word
         fake.command_hook = change
         tool.on_toolchange_measure()
         self.assertFalse(any(c.startswith('G0 Z') for c in fake.commands()))
@@ -1001,13 +1007,14 @@ class TestHostToolChangePreamble(unittest.TestCase):
             # name, lines, m6 index, next index, JobStart changes, tail of the preamble, tail
             ('a mixed block', absolute + ['T2 M6 G0 X0', 'M0', 'X30'], 4, 6, {},
              ['G1 Z-1 F300', 'G90', 'G1', 'G0 X0'], ['X30']),
-            ('b G91 prefix', ['G91', 'G1 X5 F300', 'T2 M6', 'X5'], 2, 3, dict(pos=(5.0, 5.0, 10.0)),
+            ('b G91 prefix', ['G0 Z10', 'G91', 'G1 X5 F300', 'T2 M6', 'X5'], 3, 4, dict(pos=(5.0, 5.0, 10.0)),
              ['G0 Z10', 'G0 X10 Y5', 'M5 S0', 'G1 Z10 F300', 'G91', 'G1'], ['X5']),
-            ('i G91 at the job start', ['G1 X10 F300', 'T2 M6', 'X5'], 1, 2, dict(pos=(100.0, 0.0, 5.0), dist=91),
-             ['G0 X110 Y0', 'M5 S0', 'G1 Z5 F300', 'G91', 'G1'], ['X5']),
+            ('i G91 at the job start', ['G1 X10 F300', 'T2 M6', 'G90 G0 Z5', 'G91', 'X5'], 1, 2,
+             dict(pos=(100.0, 0.0, 5.0), dist=91),
+             ['G0 X110 Y0', 'M5 S0', 'F300', 'G91', 'G1'], ['G90 G0 Z5', 'G91', 'X5']),
             ('h M6 first block', ['T2 M6', 'G1 Z-1 F300', 'G1 X20'], 0, 1, dict(pos=(5.0, 5.0, 10.0)),
              ['G0 Z10', 'G0 X5 Y5', 'M5 S0', 'G90', 'G0'], ['G1 Z-1 F300', 'G1 X20']),
-            ('j G1 inherited, F word first', ['X1', 'T2 M6', 'F300 X2'], 1, 2, dict(motion=1), ['G90', 'G1'],
+            ('j G1 inherited, F word first', ['G1 Z5', 'X1', 'T2 M6', 'F300 X2'], 2, 3, dict(motion=1), ['G90', 'G1'],
              ['F300 X2']),
             ('g G2 in the M6 block', ['G17', 'G0 X10 Y0 Z5', 'G1 F300', 'G2 X0 Y10 I-10 J0',
                                       'T2 M6 X0 Y0 I-5 J0', 'M0', 'G1 X1'], 4, 6, {},
@@ -1047,10 +1054,11 @@ class TestHostToolChangePreamble(unittest.TestCase):
     def test_replacement_speed_across_rapid_positioning(self):
         head = ['G21 G90 G54 G17 G94', 'G0 X0 Y0 Z5', 'M3 S12000', 'T2 M6']
         cut = ['G1 Z-1 F80']
-        for setup, dwell in ((['M5', 'G0 X1', 'M3'], 1.0), (['X1', 'M4'], 0.0),
-                             (['G0 X1', 'M3 S0'], 0.0)):
-            with self.subTest(setup), self.assertRaisesRegex(ValueError, 'speed'):
-                self.resume(head + setup + cut + ['S9000'], 3, dwell=dwell)
+        with self.assertRaisesRegex(ValueError, 'speed'):
+            self.resume(head + ['G0 X1', 'M3 S0'] + cut + ['S9000'], 3, dwell=0.0)
+        # S is modal: a bare M3/M4 takes the speed that the program set before the M6
+        _preamble, rest = self.resume(head + ['X1', 'M4'] + cut, 3, dwell=0.0)
+        self.assertEqual(rest[:2], ['X1', 'M4 S12000.0000'])
         for setup in (['S9000', 'G0 X1', 'M3'], ['M3', 'X1', 'S9000'], ['G0 X1', 'M5']):
             with self.subTest(setup):
                 preamble, rest = self.resume(head + setup + cut, 3, dwell=0.0)
@@ -1115,7 +1123,7 @@ class TestHostToolChangePreamble(unittest.TestCase):
                 self.assertEqual(rest, [first, 'G43.1 Z1', last + ' G4 P3', 'G1 Z-1 F80'])
         head = ['G0 Z5', 'M3 S20000 F100', 'T2 M6 M5']
         with self.subTest('no replacement speed'), self.assertRaisesRegex(ValueError, 'speed'):
-            self.resume(head + ['M3', 'G1 Z-1 F80'], 2, dwell=3.0)
+            self.resume(['G0 Z5', 'F100', 'T2 M6 M5', 'M3', 'G1 Z-1 F80'], 2, dwell=3.0)
         with self.subTest('speed before stop'):
             preamble, _rest = self.resume(head[:2] + ['T2 M6', 'S2000', 'M5'], 2, dwell=3.0)
             self.assertFalse(any(line.startswith(('M3', 'M4')) for line in preamble))
@@ -1153,7 +1161,7 @@ class TestHostToolChangePreamble(unittest.TestCase):
     def test_unknown_modes_refuse_with_the_mode_name(self):
         with self.subTest(case='unknown_feed_before_inherited_feed_move'):
             with self.assertRaisesRegex(ValueError, 'A positive feed rate is needed'):
-                self.resume(['X1', 'T2 M6', 'X2'], 1, 2, motion=1)
+                self.resume(['G1 Z5', 'X1', 'T2 M6', 'X2'], 2, 3, motion=1)
         lines = ['G21 X1', 'T2 M6']    # G21 sets no group of these modes
         for field, value, word in (('feed_mode', None, 'feed mode'), ('feed_mode', 93, 'G93'),
                                    ('dist', None, 'distance mode'), ('motion', None, 'motion mode'),
@@ -1258,7 +1266,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         fake.mpos = (100.0, 100.0, 0.0)
         written = self.resume(tool, fake)
         at = written.index('X30')
-        self.assertEqual(written[:3], ['$#', '$G', '$$'])
+        self.assertEqual(written[:3], ['$#', '$$', '$G'])
         steps = ['G21', 'G90', 'G0 Z5.0000', 'G0 X20.0000 Y10.0000', 'G1 Z-1.0000 F300.0000']
         positions = [written.index(step) for step in steps]
         self.assertEqual(positions, sorted(positions))
@@ -1335,7 +1343,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         tool._profile_compute = MagicMock(return_value=SenderGen._ProfileOutcome(out='', refused=SimpleNamespace()))
         tool._profile_present = MagicMock(return_value=False)
         written = self.resume(tool, fake)
-        self.assertEqual(written, ['$#', '$G'])
+        self.assertEqual(written, ['$#', '$$', '$G'])
         self.assertIs(tool._profile_compute.call_args.kwargs['correct'], False)
         tool._profile_present.assert_called_once()
         self.assertIsNotNone(tool._tool_pause)
@@ -1588,7 +1596,7 @@ class TestHostToolChangePolicy(unittest.TestCase):
         fake.gc = '[GC:G0 G54 G17 G20 G90 G94 M5 M9 T0 F0 S0]'
         from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
         with patch.object(ToolGCodeSender, '_confirm_units', return_value=True) as confirm:
-            tool, fake = self.start('pause', 'G90\nG1 X1 F10\nT2 M6\nX2\n', fake)
+            tool, fake = self.start('pause', 'G90\nG0 Z1\nG1 X1 F10\nT2 M6\nX2\n', fake)
         # the user is asked with the units and the size of the program
         prepared = confirm.call_args.args[0]
         self.assertEqual((prepared.no_units, prepared.live_start.units), (True, 'IN'))
@@ -1609,13 +1617,13 @@ class TestHostToolChangePolicy(unittest.TestCase):
         self.assertTrue(any('00:01:00' in str(c) for c in tool.app.inform.emit.call_args_list))
 
     def test_live_f0_needs_a_feed_only_where_the_re_entry_has_a_feed_move(self):
-        program = 'G21 G90\nT2 M6\nG0 X10 Y10\nG1 Z-1 F300\nX20\n'
-        for name, mpos, starts in (('travel z', (0.0, 0.0, 5.0), True), ('plunge needed', (0.0, 0.0, 0.0), False)):
+        program = 'G21 G90\nG0 Z%s\nT2 M6\nG0 X10 Y10\nG1 Z-1 F300\nX20\n'
+        for name, z, starts in (('travel z', 5, True), ('plunge needed', 0, False)):
             with self.subTest(name):
                 fake = ToolPauseFake()
                 fake.gc = '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]'
-                fake.mpos = mpos
-                tool, fake = self.start('pause', program, fake)
+                fake.mpos = (0.0, 0.0, float(z))
+                tool, fake = self.start('pause', program % z, fake)
                 if starts:
                     self.assertIsNotNone(tool._tool_pause, [str(c) for c in tool.app.inform.emit.call_args_list])
                     written = self.resume(tool, fake)
@@ -1655,6 +1663,61 @@ class TestHostToolChangePolicy(unittest.TestCase):
 
 
 class TestRefusedToolResume(unittest.TestCase):
+    def test_resume_needs_consistent_modes_and_current_tool_commands(self):
+        from appPlugins.ToolGcodeSender import Sender as sender_module
+        fake = FakeGrbl()
+        tool = make_stream_tool(fake)
+        op = SimpleNamespace(name='stream', cancel=MagicMock(), failed=False)
+        op.cancel.is_set.return_value = False
+        tool.grbl._grbl_op = op
+        tool.grbl._grbl_tool_change_pending = True
+        tool.grbl._grbl_recovery = None
+        tool.grbl._grbl_report_inches = False
+        tool._tool_resume = {'version': 0, 'text': '', 'numbers': [], 'setup': SimpleNamespace(dialect=None, axes=None)}
+        tool._action_ok = MagicMock(return_value=True)
+        tool._hold_decelerating = MagicMock(return_value=False)
+        tool._machine_situation = MagicMock(return_value='tool')
+        result = SimpleNamespace(status=sender_module.CheckStatus.PARTIAL, violations=[])
+
+        def resume(modes):
+            c = SimpleNamespace(op=op, generation=tool.grbl._grbl_safety_generation,
+                                version=tool._tool_resume['version'],
+                                tool_reports=('[GC:G0 G54 G21 %s]' % modes, '[G54:0,0,0]', '<Tool|MPos:0,0,0>'))
+            tool._tool_resume['version'] += 2  # $G and $#
+            tool._on_tool_reports_read(c)
+
+        def accept_after_tool_command(note):
+            tool._tool_resume['version'] += 1
+            return True
+
+        def approve(note):
+            profile.return_value = None if bed is None else SimpleNamespace(name='p', bed_x=bed)
+            error.return_value = problem
+            return True
+
+        with patch.object(sender_module, 'active_profile_of') as profile, \
+                patch.object(sender_module, 'active_profile_problem', return_value=None) as error, \
+                patch.object(sender_module, 'setup_from_controller'), \
+                patch.object(sender_module.dataclasses, 'replace'), \
+                patch.object(sender_module, 'prepare_output', return_value=('', result)), \
+                patch.object(sender_module, 'report_gate'):
+            profile.return_value = SimpleNamespace(name='p', bed_x=200)
+            tool._confirm_profile_resume = MagicMock(return_value=True)
+            resume('G90 G91')
+            self.assertNotIn(b'~', fake.written)
+            tool._confirm_profile_resume.assert_not_called()
+            tool._confirm_profile_resume.side_effect = accept_after_tool_command
+            resume('G90')
+            self.assertNotIn(b'~', fake.written)
+            tool._confirm_profile_resume.side_effect = approve
+            for bed, problem in ((100, None), (None, None), (200, 'broken'), (200, None)):
+                with self.subTest(bed=bed, problem=problem):
+                    profile.return_value = SimpleNamespace(name='p', bed_x=200)
+                    error.return_value = None
+                    starts = fake.written.count(b'~')
+                    resume('G90')
+                    self.assertEqual(fake.written.count(b'~') - starts, int(bed == 200 and not problem))
+
     def test_a_refused_resume_stays_refused_after_a_status_report(self):
         from appPlugins.ToolGcodeSender import Sender as sender_module
         tool = make_stream_tool(FakeGrbl())

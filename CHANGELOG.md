@@ -8,6 +8,16 @@ CHANGELOG for FlatCAM Evo
 
 26.12.2026
 
+GCode Sender, machine profiles and levelling:
+- fixed: after a tool measurement, cutting from the console, macros and spindle controls waits for the tool setup to finish. A change of machine or reference cancels a pending confirmation
+- fixed: changing the machine profile while confirming a macro or resuming after a tool change cancels that approval
+- fixed: the machine profile accounts for the GRBL digit limit and reports unchecked rotary moves on separate lines. Conflicting controller modes and damaged MPG reports block motion
+- fixed: E-Cut refuses arc motion in a tool-change block, conflicting dwell and arc parameters, and coordinate offsets that overflow
+- fixed: a very short arc no longer turns into a full circle during splitting, levelling or E-Cut execution
+- fixed: probing exports check the rounded travel height and regenerate outdated generated code. Manual edits are kept when export is refused
+- fixed: a held jog stops on key release, project replacement or a close request, even when an update or save delays closing the window
+- fixed: a late disconnect during restart clears the machine reference even if Qt has already closed the position display
+
 SVG export (issue #111):
 - added: in General Preferences > SVG Export, set the number of decimals separately for the physical size and the geometry of the file. The defaults are 2 and 4 decimals in millimeters, 4 and 5 in inches
 - added: Export SVG in millimeters converts the size, viewBox, coordinates and stroke widths of an inch object together. By default the file keeps the units of the object

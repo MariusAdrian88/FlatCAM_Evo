@@ -129,6 +129,11 @@ def test_offline_levelled_copy(real_app, monkeypatch):
     assert job.source_file == original and job.tools[1]['gcode'] == program
     with pytest.raises(ValueError):
         dispatch(client, 'flatcam_level_cncjob', dict(args, outname='original'))
+    # the cut to X1 Y1 leaves this measured grid
+    with pytest.raises(ValueError):
+        dispatch(client, 'flatcam_level_cncjob', dict(args, outname='partial', measurements=[
+            [0, 0, 0], [.5, 0, .1], [0, .5, 0], [.5, .5, .1]]))
+    assert app.collection.get_by_name('partial') is None
 
 
 def test_inspection(real_app):

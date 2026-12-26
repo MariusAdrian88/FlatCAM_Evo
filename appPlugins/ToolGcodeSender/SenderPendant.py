@@ -28,6 +28,7 @@ FAILURE_LIMIT = 5           # wrong tokens of one address within FAILURE_WINDOW_
 FAILURE_WINDOW_S = 60.0
 LOCKOUT_S = 30.0
 REPORT_FRESH_S = 3.0       # a report older than this is stale (the stale look of the position readout)
+STATE_MAX_AGE_S = 2.0      # a jog that names an older /state does not run: it was late on the network
 
 JOG_DIRECTIONS = ('xplus', 'xminus', 'yplus', 'yminus', 'zplus', 'zminus', 'aplus', 'aminus',
                   'xminus_yplus', 'xplus_yplus', 'xminus_yminus', 'xplus_yminus')
@@ -164,6 +165,11 @@ class PendantServer:
         if self._httpd is not None:
             self._httpd.trust_current()
 
+    @staticmethod
+    def state_number():
+        """The sequence number of a /state reply (ms of the monotonic clock), which a jog must send back."""
+        return int(time.monotonic() * 1000)
+
     def locked_out(self, client):
         """True while a client address is locked after too many wrong tokens."""
         with self._fail_lock:
@@ -269,6 +275,12 @@ class PendantServer:
                 raise _BadRequest('bad step')
             if data.get('units') not in ('MM', 'IN'):
                 raise _BadRequest('bad units')     # a step has no meaning without the units that the page shows
+            # only jogs: Stop and Hold are taken whatever their number or age
+            seq = data.get('seq')
+            if isinstance(seq, bool) or not isinstance(seq, int):
+                raise PermissionError('The jog was not sent: reload the page.')
+            if not 0 <= self.state_number() - seq <= STATE_MAX_AGE_S * 1000:
+                raise PermissionError('The jog was not sent: the status of the page is too old.')
             return action, args
         if action == 'zero':
             if data.get('axis') not in AXES:
@@ -324,7 +336,7 @@ class PendantServer:
                 if not self._authorized(parse_qs(parts.query)):
                     return self._json(403, {'error': 'forbidden'})
                 if parts.path == '/state':
-                    return self._json(200, server.snapshot())
+                    return self._json(200, dict(server.snapshot(), seq=server.state_number()))
                 self._json(404, {'error': 'not found'})
 
             def do_POST(self):

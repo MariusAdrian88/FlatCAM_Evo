@@ -583,8 +583,9 @@ def new_levelling_state(arc_segment=1.0, units=None, map_bounds=None, home_wcs=N
     # map_ceiling: a provable upper bound of the height map over the whole map, or None;
     #   it lets an expanded cycle clear every point of an XY segment, not just its ends
     # feed: the modal F value, None when it is not known or not positive
-    # z_ref: the map height of the point where a Z zero change set the Z reference
-    #   (minus the new Z value), subtracted from every offset; 0.0 at the start
+    # z_ref: the map height of the point where a Z zero change set the Z reference,
+    #   subtracted from every offset; 0.0 at the start
+    # z_zero: the new Z value of that change; only the rapid checks use it (see _map_top())
     # probe_xy: the X/Y of the last contact probe move, until the next line that moves
     # map_bounds: (xmin, ymin, xmax, ymax) of the probe points, or None
     state = {'X': None, 'Y': None, 'Z': None, 'G': 0, 'arcs': 0, 'abs': True, 'relative': 0,
@@ -596,7 +597,7 @@ def new_levelling_state(arc_segment=1.0, units=None, map_bounds=None, home_wcs=N
             'cycle': False, 'cycle_code': None, 'cycle_return': 98.0, 'cycle_r': None,
             'cycle_z': None, 'cycle_q': None, 'cycle_p': None, 'cycle_initial_z': None,
             'cycle_initial_phys': None,
-            'cycles': 0, 'feed': None, 'z_ref': 0.0, 'probe_xy': None,
+            'cycles': 0, 'feed': None, 'z_ref': 0.0, 'z_zero': 0.0, 'probe_xy': None,
             'map_bounds': tuple(map_bounds) if map_bounds is not None else None,
             'map_ceiling': None}
     if home_wcs is not None:
@@ -799,6 +800,14 @@ def _referenced(offset_fn, z_ref):
     return referenced
 
 
+def _map_top(state):
+    """
+    :return: the highest programmed Z that the mapped surface can have; a rapid
+        must be above it. `state['map_ceiling']` must not be None.
+    """
+    return state['map_ceiling'] - state['z_ref'] + max(state['z_zero'], 0.0)
+
+
 def _note_z_zero(state, z_value, offset_fn):
     """
     Apply a Z zero change: the Z position now in effect becomes `z_value`
@@ -806,10 +815,14 @@ def _note_z_zero(state, z_value, offset_fn):
 
     If the change comes right after a contact probe move (G38.2, G31) at a
     known X/Y inside the map, the probe touched the work surface at that point,
-    whose map height is offset_fn(point). From now on a point of the surface is
-    at offset_fn(x, y) - offset_fn(point) + z_value, so `state['z_ref']` gets
-    offset_fn(point) - z_value. Else the Z reference of the map is lost and the
-    rest of the program is out of the frame of the map.
+    whose map height is offset_fn(point). From now on the compensation is
+    relative to that point, so `state['z_ref']` gets offset_fn(point): the
+    Z words of the program are already in the new frame, z_value must not
+    move a cut. z_value can be a touch plate thickness (the surface is at Z0)
+    or the Z of the probed surface itself; the G-code does not say which, so
+    the rapid checks take the higher of the 2 (`state['z_zero']`, see
+    _map_top()). Else the Z reference of the map is lost and the rest of the
+    program is out of the frame of the map.
 
     :param state: modal state dict; mutated in place.
     :param z_value: the new Z value, or None if it can not be read.
@@ -820,7 +833,8 @@ def _note_z_zero(state, z_value, offset_fn):
     # sets 2 inch, and G92 on another WCS gives an unknown Z offset to the map WCS
     if (z_value is not None and point is not None and _in_map(state, point)
             and _in_frame(state)):
-        state['z_ref'] = offset_fn(point[0], point[1]) - z_value
+        state['z_ref'] = offset_fn(point[0], point[1])
+        state['z_zero'] = z_value
     else:
         state['shifted'] = True
 
@@ -891,10 +905,8 @@ def _arc_sweep(start, end, centre, clockwise, decimals):
     :param decimals: number of decimals of the output.
     :return: (radius, sweep) with sweep < 0 for G2, or None if the start
         radius is about 0 or differs from the end radius by more than
-        max(0.1 %, 5 * 10**-decimals). An arc whose sweep is below
-        _ARC_FULL_CIRCLE_EPS (equal start and end angles) is a full circle,
-        as in GRBL; the output resolution never decides this, because ends
-        1 output unit apart are a short arc.
+        max(0.1 %, 5 * 10**-decimals), or if GRBL's full-circle threshold
+        makes a short arc with distinct XY endpoints ambiguous.
     """
     r_start = math.hypot(start[0] - centre[0], start[1] - centre[1])
     r_end = math.hypot(end[0] - centre[0], end[1] - centre[1])
@@ -910,6 +922,8 @@ def _arc_sweep(start, end, centre, clockwise, decimals):
     else:
         sweep = (a_end - a_start) % full
     if sweep < _ARC_FULL_CIRCLE_EPS:
+        if start[:2] != end[:2]:
+            return None
         sweep = full
     return r_start, -sweep if clockwise else sweep
 
@@ -1027,7 +1041,9 @@ def _level_arc(line, info, state, offset_fn, decimals, start, was_known, absolut
         clockwise = state['G'] == 2
         centre = _arc_centre(start, end, info['words'], clockwise, state['arc_abs'], decimals)
         geometry = None if centre is None else _arc_sweep(start, end, centre, clockwise, decimals)
-        if geometry is not None:
+        # Adding a tiny G91 delta to a nonzero coordinate can round it away.
+        lost_travel = not absolute and start[:2] == end[:2] and any(info['words'].get(axis) for axis in 'XY')
+        if geometry is not None and not lost_travel:
             points = _arc_points(start, end, centre, geometry[0], geometry[1], state['arc_segment'])
 
     if points is None:
@@ -1142,10 +1158,10 @@ def level_gcode_line(line, state, offset_fn, decimals=4):
     known_before = set(state['known'])
     applied_before = state['applied']
     g_unknown_before = state['g_unknown']
-    z_ref_before = state['z_ref']
+    z_ref_before = state['z_ref'], state['z_zero']
     probe_xy_before = state['probe_xy']
     out = _level_line(line, state, offset_fn, decimals)
-    if state['z_ref'] != z_ref_before:
+    if (state['z_ref'], state['z_zero']) != z_ref_before:
         # a skipped Z zero change: the Z reference of the map is not known
         state['shifted'] = True
     if state['probe_xy'] != probe_xy_before:
@@ -1367,7 +1383,7 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
     if (x, y) != start[:2]:
         if ceiling is None or not math.isfinite(ceiling):
             return reject()
-        travel_phys = max(actual_start, ceiling - (state.get('z_ref') or 0.0) + r_abs)
+        travel_phys = max(actual_start, _map_top(state) + r_abs)
     else:
         travel_phys = actual_start
 
@@ -1439,9 +1455,10 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
     rapid_xy(x, y)
     # Check the emitted positions: rounding can erase a positive clearance.
     if (cur_x, cur_y) != start[:2]:
-        if ceiling is None or not actual_z > ceiling - state['z_ref'] + 1e-12:
+        if ceiling is None or not actual_z > _map_top(state) + 1e-12:
             return unsafe_cycle()
     surface = hole_offset if (cur_x, cur_y) == (x, y) else offset_fn(cur_x, cur_y)
+    surface += max(state['z_zero'], 0.0)
     rapid_z(r_phys)
     if not actual_z > surface + 1e-12:
         return unsafe_cycle()
@@ -1746,6 +1763,9 @@ def _level_line(line, state, offset_fn, decimals):
 
     if 4.0 in g_words and has_xyz:
         # A controller can execute these axes under the inherited motion mode.
+        motion = next((g for g in reversed(g_words) if g in _MOTION_G_CODES), state['G'])
+        if motion in (2, 3):
+            state['arcs'] += 1
         state['unsafe_motion'] = line
         _lose_axes(state, ['X', 'Y', 'Z'])
         return line
@@ -1775,7 +1795,7 @@ def _level_line(line, state, offset_fn, decimals):
                 ceiling = state.get('map_ceiling')
                 if ('Z' in moved or ceiling is None or not _in_frame(state)
                         or state['Z'] is None or state['applied'] is None
-                        or not state['Z'] + state['applied'] > ceiling - state['z_ref'] + 1e-12):
+                        or not state['Z'] + state['applied'] > _map_top(state) + 1e-12):
                     state['unsafe_motion' if machine_feed else 'unsafe_rapid'] = line
             # Neither machine nor stored positions establish work coordinates.
             _lose_axes(state, moved)
@@ -1912,7 +1932,7 @@ def _level_line(line, state, offset_fn, decimals):
             z_to = z_from + z_val
         if xy_word and (not xy_known or start[:2] != (state['X'], state['Y'])):
             if (z_from is None and absolute and z_match is not None and ceiling is not None
-                    and _in_frame(state) and math.isfinite(z_to) and z_to > ceiling - state['z_ref']
+                    and _in_frame(state) and math.isfinite(z_to) and z_to > _map_top(state)
                     and not _BLOCK_DELETE_RE.match(line) and info['letters'] <= set('NGXYZF')
                     and all(g in (0, 17, 18, 19, 20, 21, 40, 90, 94) + _WCS_G_CODES for g in g_words)
                     and all(masked.count(axis) <= 1 for axis in 'XYZ')):
@@ -1924,7 +1944,7 @@ def _level_line(line, state, offset_fn, decimals):
                 line = lift + '\n' + line
                 z_from = z_to
             if (ceiling is None or not _in_frame(state) or z_to is None or z_from is None
-                    or not min(z_to, z_from) > ceiling - state['z_ref']):
+                    or not min(z_to, z_from) > _map_top(state)):
                 state['unsafe_rapid'] = line
         elif z_val is not None:
             # A vertical retract may start in the cut. Only a descent needs
@@ -1933,11 +1953,11 @@ def _level_line(line, state, offset_fn, decimals):
             if absolute is None or not _in_frame(state):
                 state['unsafe_rapid'] = line
             elif not retract:
-                surface = ceiling - state['z_ref'] if ceiling is not None else None
+                surface = _map_top(state) if ceiling is not None else None
                 # With cutter compensation the tool centre can be off the programmed XY.
                 if (xy_known and state['cutter_comp'] is False
                         and (surface is None or z_to is None or z_to <= surface + 1e-12)):
-                    surface = offset_fn(*start[:2])
+                    surface = offset_fn(*start[:2]) + max(state['z_zero'], 0.0)
                 if z_to is None or surface is None or not z_to > surface + 1e-12:
                     state['unsafe_rapid'] = line
 

@@ -14,6 +14,7 @@ import sys
 import tkinter as tk
 
 from PyQt6 import QtCore
+from appCommon import MachineSafety
 from appCommon.Logging import stop_pool_logging
 
 
@@ -249,6 +250,8 @@ class HeadlessRunner:
             qapp.processEvents()
 
     def _shutdown(self):
+        # the run ends with os._exit(): aboutToQuit does not stop the machine
+        MachineSafety.stop_all()
         try:
             self.app.pool.terminate()
             self.app.pool.join()

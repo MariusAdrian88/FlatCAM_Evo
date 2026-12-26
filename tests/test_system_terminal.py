@@ -657,15 +657,13 @@ def test_terminal_keys_bypass_only_terminal_and_tcl_display_paths(shell_dock, mo
     assert gui.eventFilter(child, key_event()) is False    # terminal keys are never app shortcuts (E-Stop aside)
     assert action.run.call_count == 0
 
-    shell_dock.window.activateWindow()
-    terminal.setFocus()
-    shell_dock.qapp.processEvents()
+    # the focus widget is given here: an offscreen or background window gets no real keyboard focus
+    plain = QtWidgets.QWidget(shell_dock.window)
+    focused = [terminal]
+    monkeypatch.setattr(QtWidgets.QApplication, 'focusWidget', lambda: focused[0])
     assert MainGUI.app_focus_in_text() is True
 
-    plain = QtWidgets.QWidget(shell_dock.window)
-    plain.show()
-    plain.setFocus()
-    shell_dock.qapp.processEvents()
+    focused[0] = plain
     assert gui.eventFilter(gui, key_event()) is True       # outside the terminal the global shortcut still runs
     assert action.run.call_count == 1
 

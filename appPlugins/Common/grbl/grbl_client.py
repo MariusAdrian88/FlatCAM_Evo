@@ -105,7 +105,7 @@ def spindle_state_of_line(line):
     :return: True if it starts the spindle (M3, M4), False if it stops it (M5, M2, M30),
         None if it does not change the spindle.
     """
-    text = _GCODE_COMMENT_RE.sub('', (line or '').split(';', 1)[0])
+    text = _code_of(line or '')
     if text.lstrip().startswith('$'):
         return None
     state = None
@@ -128,7 +128,7 @@ def is_tool_change_line(line):
     :param line: 1 line of G-Code.
     :return: True for M6, including a block that also contains motion.
     """
-    text = _GCODE_COMMENT_RE.sub('', (line or '').split(';', 1)[0])
+    text = _code_of(line or '')
     if text.lstrip().startswith('$'):
         return False
     return M6_WORD_RE.search(text) is not None
@@ -242,7 +242,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                  status_request=b'?', write_control=None, tool_change_ack=False,
                  on_tool_change=None, tool_command=None, on_tool_command_done=None, reply_timeout=5.0,
                  step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None,
-                 spindle_command=None, error_reset=False, cancelled=None):
+                 spindle_command=None, error_reset=False, cancelled=None, ordered=0):
     """
     Send `lines` to GRBL with the character-counting protocol: a new line
     is written only while the bytes of the lines in flight (each line + '\\n')
@@ -254,6 +254,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     time out. The sender always passes poll_status=True.
 
     :param cancelled:    callable() -> True on Stop, even while the reply fence prevents polling.
+    :param ordered:      the number of leading lines (a preparation) that are not character-counted: each must
+        have its `ok` before the next line, also the first one behind them, is written.
     :param lines:        list of str, no line ends, no empty lines.
     :param write:        callable(data: bytes) -> 'ok', 'cancelled', 'port_error' or 'stale'.
         The streamer calls it for each job line and for each status request. On any status
@@ -429,6 +431,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 sync_needed = False
                 sync_inflight = True
                 last_progress = clock()
+                break
+            if 0 < sent <= ordered and in_flight:
                 break
             if host_tool_change and not check_mode and _has_m6_word(lines[sent]):
                 if in_flight or not idle_since_ack:
@@ -893,6 +897,8 @@ class GrblClient:
         # True while an MPG pendant has taken the input stream (grblHAL |MPG:1)
         self._grbl_mpg_owned = False
         self._grbl_sd_owned = False
+        # True after an external owner released: it can have written $13, so the Sender reads it again
+        self._grbl_units_stale = False
 
         self.grbl_ser_port = None
         # ports whose close() raised: they can still hold the device, so no new connection starts until they close
@@ -901,12 +907,13 @@ class GrblClient:
         # E-Cut ports that a worker closes now: no new connection starts until the close ended (_grbl_op_lock)
         self._grbl_closing_ports = []
 
-    def _grbl_close_port(self, port=None, attempt=None, closed_text=None):
+    def _grbl_close_port(self, port=None, attempt=None, closed_text=None, wait=False):
         """
         Close the serial port now. Safe in a worker thread (the UI changes through a signal).
 
         :param closed_text: the status text after a good close (an E-Cut port closes in a worker: the text
             comes from there); a failed close shows its error instead.
+        :param wait: close in this thread, also an E-Cut port: the process ends before a worker task runs.
         """
         with self._grbl_op_lock:
             if ((attempt is not None and self._grbl_connect_attempt is not attempt) or
@@ -949,7 +956,7 @@ class GrblClient:
                         if port in self._grbl_closing_ports:
                             self._grbl_closing_ports.remove(port)
 
-            if ecut_port and threading.current_thread() is threading.main_thread():
+            if ecut_port and not wait and threading.current_thread() is threading.main_thread():
                 # the E-Cut close joins the port worker and can block the GUI
                 with self._grbl_op_lock:
                     self._grbl_closing_ports.append(port)
@@ -1001,7 +1008,21 @@ class GrblClient:
                 if op.motion:
                     self._grbl_write_realtime_locked(b'!')
                     self._grbl_recovery = 'needs_reset'
-        self._grbl_close_port()
+        self._grbl_close_port(wait=True)
+        # an E-Cut close that still waits for its worker task (Disconnect just before): the process can end first
+        with self._grbl_op_lock:
+            closing = list(self._grbl_closing_ports)
+        for port in closing:
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    port.close()    # raises while the other close still joins the port worker
+                    break
+                except Exception as err:
+                    if time.monotonic() > deadline:
+                        self.app.log.error("GrblClient._grbl_force_close() -> %s" % str(err))
+                        break
+                    time.sleep(0.05)
 
     def _grbl_shutdown(self):
         """
@@ -1169,11 +1190,13 @@ class GrblClient:
         Ask the controller for its state now and wait for the answer (GUI thread, 0.7 s maximum; no operation holds
         the port and the lock is free). The query runs in its own thread: a report that is read on this thread would
         run the GUI slots under the lock. Without a valid answer the state of the last report stays.
+
+        :return: the parsed status report of the answer (it has the substate), or None without a valid answer.
         """
         answer = []
 
         def task(op):
-            answer.append(parse_grbl_status_state(self._grbl_query_status(op, timeout=0.5, observe=True)))
+            answer.append(self._grbl_query_status(op, timeout=0.5, observe=True))
 
         def wait_monitor():
             deadline = time.monotonic() + 0.7
@@ -1185,10 +1208,12 @@ class GrblClient:
         if self._grbl_op is not None or not self._grbl_start_op(STATUS_POLL, task, own_thread=True, read_only=True):
             return
         wait_monitor()
-        if answer and answer[0] is not None and generation == self._grbl_safety_generation:
-            self._controller_state = answer[0].split(':')[0]
+        state = parse_grbl_status_state(answer[0]) if answer else None
+        if state is not None and generation == self._grbl_safety_generation:
+            self._controller_state = state
             self._controller_state_time = time.monotonic()
             self._controller_state_generation = generation
+            return parse_grbl_status_report(answer[0])
 
     def _grbl_release(self, op):
         """Free the serial port after the operation `op` ended; close it if a disconnect waits."""
@@ -1454,7 +1479,8 @@ class GrblClient:
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op):
                     return False
-                if state == 'Idle':
+                # a typed command or a macro can turn the check mode on ($C): nothing moves there
+                if state == 'Idle' or (state == 'Check' and op.name in ('command', 'macro')):
                     return True
                 # Tool (grblHAL M6) waits for the operator's cycle start, as Hold and Door do; Stop ends any wait
                 if state not in ('Run', 'Jog', 'Hold', 'Door', 'Home', 'Tool'):
@@ -1684,10 +1710,14 @@ class GrblClient:
 
     def _grbl_update_ownership(self, report):
         """Regular status reports identify an external input owner, not just its transport."""
+        owned = self._grbl_mpg_owned or self._grbl_sd_owned
         if 'mpg' in report:
             self._grbl_mpg_owned = report['mpg']
         sd = report.get('sd', '')
         self._grbl_sd_owned = sd == 'Pending' or ',' in sd
+        if owned and not (self._grbl_mpg_owned or self._grbl_sd_owned):
+            self._grbl_report_inches = None
+            self._grbl_units_stale = True
 
     def _grbl_query_status(self, op, timeout=2.0, observe=False):
         """
@@ -2023,13 +2053,15 @@ class GrblClient:
             return parse_grbl_status_report(text)
 
         def motor_rounding(settings):
-            # $100–102 are steps/mm regardless of $13. Never widen the check
-            # for missing settings or a half-step beyond the probe depth slack.
+            # $100–102 are steps/mm regardless of $13. A position is a whole number of motor steps: allow the
+            # half step, at most 0.1 mm. A missing or unusable setting widens nothing.
             limits = []
             for number in (100, 101, 102):
                 steps = parse_grbl_setting(settings, number)
-                half_step = 0.5 * mm_scale / steps if steps and steps > 0 else 0.0
-                limits.append(half_step if half_step <= slack else 0.0)
+                if steps and 0 < steps < 5:
+                    raise _GrblProbeAbort('$$', _(
+                        "The motor steps in $100 to $102 are below 5 steps/mm. Probing was not started."), 'error')
+                limits.append(0.5 * mm_scale / steps if steps and steps > 0 else 0.0)
             return limits
 
         def check_position(report, expected=(None, None, None)):
@@ -2466,6 +2498,9 @@ class GrblClient:
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s -> %s' % (
                     _("GRBL refused a command"), abort.command, grbl_reply_error(abort.text) or abort.text))
                 try:
+                    if (abort.status == 'error' and abort.command.startswith('G38.2')
+                            and self._grbl_error_block(op, abort.text)):
+                        step('', timeout=5.0)
                     step('G0 Z%.4f' % travel_z, timeout=30.0)
                     step('G4 P0', timeout=120.0)
                 except _GrblProbeAbort as recovery_abort:
@@ -2536,9 +2571,9 @@ class GrblClient:
         travelled = (primary - primary_start) * sign
         if travelled <= tolerance or abs(primary - primary_start) > distance + tolerance:
             raise _GrblProbeAbort(command, text, 'probe_invalid')
-        # Status and PRB are rounded independently, to three mm or four inch decimals.
+        # Status and PRB are rounded independently, to three mm or four inch decimals: 1 report step apart.
         resolution = (0.0001 if report_inches else 0.001) * scale
-        if abs(other - other_start) > tolerance or abs(z - start[2]) > resolution + 1e-9:
+        if abs(other - other_start) > resolution + 1e-9 or abs(z - start[2]) > resolution + 1e-9:
             raise _GrblProbeAbort(command, text, 'probe_invalid')
         return x, y, z
 
@@ -2661,6 +2696,16 @@ class GrblClient:
                     grbl_reply_error(text) or status, self._grbl_recovery_text()))
             return False
         return True
+
+    def _grbl_error_block(self, op, text):
+        """
+        :param text: the reply of the refused line.
+        :return: True if an empty line is due: grblHAL can refuse each G-code line after an 'error:N'
+            until an empty line. Never for an alarm or outside Idle.
+        """
+        if not self._grbl_grblhal or not (grbl_reply_error(text) or '').lower().startswith('error:'):
+            return False
+        return parse_grbl_status_state(self._grbl_query_status(op)) == 'Idle'
 
     def _grbl_retract(self, op, travel_z):
         """

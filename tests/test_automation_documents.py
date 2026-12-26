@@ -148,7 +148,8 @@ def test_script_approval_and_save(call, real_app, tmp_path, monkeypatch):
     assert len(messages) == 1 and str(tmp_path) in messages[0]
 
 
-def test_print_declined(call, monkeypatch):
+def test_print_declined(call, real_app, monkeypatch):
+    from types import SimpleNamespace
     from appMCP import Documents, Files
 
     name = call('document_create', name='printable', text='sample')['name']
@@ -156,4 +157,10 @@ def test_print_declined(call, monkeypatch):
     monkeypatch.setattr(Files, '_confirm', lambda app, message: pytest.fail('a second question'))
     monkeypatch.setattr(Documents, '_print_dialog', lambda app: None)
     with pytest.raises(PermissionError):
+        call('document_print', names=[name])
+    # a modal dialog of the system would block the Stop of a connected machine
+    monkeypatch.setattr(real_app, 'grbl_sender_tool', SimpleNamespace(machine_connected=lambda: True),
+                        raising=False)
+    monkeypatch.setattr(Documents, '_print_dialog', lambda app: pytest.fail('the print dialog opened'))
+    with pytest.raises(ValueError, match='Disconnect the machine'):
         call('document_print', names=[name])

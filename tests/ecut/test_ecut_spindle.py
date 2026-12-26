@@ -628,12 +628,14 @@ def test_a_spindle_stop_in_the_held_spin_up_of_a_program_is_accepted_and_resume_
 
 
 def test_prepared_tool_change_waits_for_stop_and_keeps_m5():
+    """The pause owns the outputs: no output of the board stays on (spindle and coolant)."""
     from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
     api = pwm_api()
     api.config.spindle.dwell_off_seconds = .08
+    api.configure_output('FLOOD', enabled=True, pin=3)
     api.push_config()
     engine = EcutGcodeEngine(api)
-    job = engine.prepare_program(['M3 S12000', 'T2 M6', 'G4 P.01'])
+    job = engine.prepare_program(['M8', 'M3 S12000', 'T2 M6', 'G4 P.01'])
     poll = api._usb.poll
     stopped, prompted = [], []
 
@@ -647,7 +649,7 @@ def test_prepared_tool_change_waits_for_stop_and_keeps_m5():
 
     api._usb.poll = confirm
     engine.execute_program(job)
-    assert ' M5 ' in engine.execute_line('$G')[0]
+    assert ' M5 M9 ' in engine.execute_line('$G')[0]
     assert prompted[0] - stopped[0] >= .08
 
 

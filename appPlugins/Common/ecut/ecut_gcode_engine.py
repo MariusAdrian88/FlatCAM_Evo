@@ -937,9 +937,7 @@ class EcutGcodeEngine:
         return ['[MSG:E-Cut: %s]' % self.api.fault_reason, 'ok']
 
     def _words(self, text):
-        text = text.split(';', 1)[0].upper()
-        text = re.sub(r'\([^)]*\)', '', text)
-        text = ''.join(text.split())
+        text = ''.join(_strip_comments(text).upper().split())
         words, pos = [], 0
         while pos < len(text):
             match = _WORD.match(text, pos)
@@ -1022,6 +1020,14 @@ class EcutGcodeEngine:
             elif group == 'path':
                 parser.path_mode, parser.path_tolerance = int(g), None
         scale = 25.4 if parser.units == 20 else 1
+        if parser.units == 20:
+            lengths = 'XYZIJKR'
+            if parser.feed_mode == 94:
+                lengths += 'F'
+            if 64 in gs:
+                lengths += 'P'
+            if any(not math.isfinite(values[k] * scale) for k in lengths if k in values):
+                raise GcodeError(15, 'Inch conversion overflow')
         if 'F' in values:
             parser.feed = values['F'] * (scale if parser.feed_mode == 94 else 1)
             parser.angular_feed = values['F']
@@ -1098,6 +1104,15 @@ class EcutGcodeEngine:
             raise GcodeError(31, 'Unused axis words')
         arc = parser.motion in (2, 3) and not axis_non and 'tlo' not in groups and (
             axes or explicit_motion or any(k in values for k in 'IJKR'))
+        if arc and 6 in ms:
+            raise GcodeError(20, 'M6 cannot include arc motion')
+        if arc and non == 4:
+            raise GcodeError(24, 'G4 P conflicts with arc P')
+        if non in (10, 92, 92.1) or 'tlo' in groups or 'wcs' in groups:
+            if not all(math.isfinite(v) for v in self._offset(parser, wcs)):
+                raise GcodeError(15, 'Coordinate offset overflow')
+            if non == 10 and not all(math.isfinite(v) for v in wcs[index]):
+                raise GcodeError(15, 'Coordinate system overflow')
         if 64 in gs and 'P' in values:
             # G64 P<tolerance>: the P word is the tolerance, so it cannot also be a dwell, G10 or arc P.
             if arc or non in (4, 10):
@@ -1213,6 +1228,11 @@ class EcutGcodeEngine:
             lines.append('M0')
         ended = any(m in ms for m in (2, 30))
         if ended:
+            # Program end restores G54 while retaining G92 and the tool offset.
+            reset = copy.copy(parser)
+            reset.wcs = 0
+            if not all(math.isfinite(v) for v in self._offset(reset, wcs)):
+                raise GcodeError(15, 'Coordinate offset overflow')
             lines.append('M30')
         lines = before + lines
         compile_program(lines, checkpoint=self.api._planning_checkpoint)
@@ -1255,6 +1275,10 @@ class EcutGcodeEngine:
         start = parser.position
         clockwise = parser.motion == 2
         dx, dy = target[a] - start[a], target[b] - start[b]
+        if parser.distance == 91:
+            for axis in (a, b):
+                if values.get('XYZ'[axis], 0) and target[axis] == start[axis]:
+                    raise GcodeError(33, 'Relative arc increment lost at current position')
         has_offsets = any(k in values for k in 'IJK')
         if 'R' in values:
             if has_offsets:
@@ -1280,12 +1304,14 @@ class EcutGcodeEngine:
                       start[b] + values.get(names[b], 0) * scale)
             radius = math.hypot(start[a] - center[0], start[b] - center[1])
             end_radius = math.hypot(target[a] - center[0], target[b] - center[1])
-            if radius <= 0 or abs(radius - end_radius) > max(.005, radius * .001):
+            # the GRBL rule: more than 0.5 mm, or more than 0.005 mm and 0.1 % of the radius
+            mismatch = abs(radius - end_radius)
+            if radius <= 0 or (mismatch > .005 and (mismatch > .5 or mismatch > radius * .001)):
                 raise GcodeError(33, 'Arc endpoint radius mismatch')
         begin = math.atan2(start[b] - center[1], start[a] - center[0])
         end = math.atan2(target[b] - center[1], target[a] - center[0])
         # Decide direction before rounding to motor counts, even from a measured start.
-        on_start = abs(dx) <= 1e-9 and abs(dy) <= 1e-9
+        on_start = dx == 0 and dy == 0
         if 'R' not in values and on_start:
             sweep = -2 * math.pi if clockwise else 2 * math.pi
         else:
@@ -1513,7 +1539,7 @@ class EcutGcodeEngine:
         return ''.join(axes)
 
     def _home_cycle(self, letter):
-        """Run a single-axis sensor cycle, or the existing configured Z/X/Y sequence."""
+        """Run a single-axis sensor cycle, or the cycle of all axes in the configured Order."""
         if not self.api.config.unverified.homing:
             raise GcodeError(20, 'Homing refused: physical input cycle capture is not verified. '
                                  'Without home switches, open E-Cut settings and click Reference all')
@@ -1523,16 +1549,22 @@ class EcutGcodeEngine:
         if letter:
             axes = ['XYZA'.index(letter)]
         else:
-            axes = [axis for axis in (2, 0, 1) if config.homing[axis].enabled and config.axes[axis].enabled]
+            axes = [axis for axis in range(4) if config.homing[axis].enabled and config.axes[axis].enabled]
+            # a rotary A without a home switch must not stop the homing of X, Y and Z
+            if 3 in axes and not self.api.home_input_ready(3):
+                axes.remove(3)
         if not axes:
             self.api.home_axes([])
         self._homing = True
         try:
-            for axis in axes:
+            # 1 call for each axis: an axis that stands on its shared limit switch leaves it only by itself
+            for axis in self.api.home_order(axes):
                 self.api.home_axes([axis])
         finally:
             self._homing = False
             self._parser.position = self._measured_position()
+        if not letter and config.axes[3].enabled and 3 not in self.api.homed_axes:
+            return ['[MSG:A axis was not homed: it has no home switch or its homing is off]', 'ok']
         return ['ok']
 
     def _set_setting(self, key, value):

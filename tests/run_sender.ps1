@@ -5,11 +5,15 @@ param([int]$Workers = 8)
 $serialTests = @(
     'tests/test_automation_menu.py'
     'tests/test_grbl_console.py'
+    'tests/test_sender_rules.py'
+    'tests/test_shutdown_routing.py'
 )
 
 $tests = @(
     'tests/ecut'
+    'tests/test_automation_documents.py'
     'tests/test_automation_gcode.py'
+    'tests/test_automation_inspection.py'
     'tests/test_camera_calibration.py'
     'tests/test_editor_save_modes.py'
     'tests/test_gcode_sender_workflow.py'

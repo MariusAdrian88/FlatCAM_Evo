@@ -100,7 +100,7 @@ class TestStrictMode(unittest.TestCase):
 
 
 class TestNoNewKeywords(unittest.TestCase):
-    # computed once with the code at commit 7be1b53c (before the new keywords)
+    # computed once with the code at commit 7be1b53c (before the new keywords); the cuts are split at 1 mm
     EXPECTED = (
         "(FlatCAM Gcode Generator)\n"
         "G21\n"
@@ -111,10 +111,17 @@ class TestNoNewKeywords(unittest.TestCase):
         "G00 Z2.0000 (start)\n"
         "G00 X1.0000 Y1.0000\n"
         "G01 Z-0.0680 F300.0000\n"
-        "G01 X3.0000 Y1.0000 Z-0.0440\n"
-        "G01 X5.0000 Y2.0000 Z0.0100\n"
-        "G01 X7.0000 Y4.0000 Z0.0740\n"
-        "G01 X9.0000 Y6.0000 Z0.1180\n"
+        "G1 X2.0000 Y1.0000 Z-0.0560\n"
+        "G1 X3.0000 Y1.0000 Z-0.0440\n"
+        "G1 X3.6667 Y1.3333 Z-0.0269\n"
+        "G1 X4.3333 Y1.6667 Z-0.0089\n"
+        "G1 X5.0000 Y2.0000 Z0.0100\n"
+        "G1 X5.6667 Y2.6667 Z0.0331\n"
+        "G1 X6.3333 Y3.3333 Z0.0544\n"
+        "G1 X7.0000 Y4.0000 Z0.0740\n"
+        "G1 X7.6667 Y4.6667 Z0.0918\n"
+        "G1 X8.3333 Y5.3333 Z0.1056\n"
+        "G1 X9.0000 Y6.0000 Z0.1180\n"
         "G00 Z2.0000\n"
         "G00 X0.0000 Y0.0000\n"
         "M05\n"

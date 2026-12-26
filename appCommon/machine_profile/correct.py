@@ -100,6 +100,8 @@ def _word_text(m) -> str:
 def _scan(text: str, setup: Setup) -> List[_Block]:
     heidenhain = heidenhain_units(text)
     iso = started = False
+    # a length or a feed was read: the units of the program are fixed
+    measured = False
     mode = setup.motion_mode if setup.motion_mode in ('G0', 'G1', 'G2', 'G3') else None
     f = UNITS_FACTOR.get(heidenhain or setup.units)
     dist, arc_mode, plane = setup.distance_mode, setup.arc_mode, setup.plane
@@ -189,7 +191,7 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         for value, m in gs:
             if value in (20.0, 21.0):
                 new_f = 1.0 if value == 21.0 else 25.4
-                if f is not None and new_f != f:
+                if f is not None and new_f != f and measured:
                     raise CorrectionRefused(number, _label(value), 'units change inside the program')
                 f = new_f
             elif value == 17.0:
@@ -207,6 +209,7 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
             elif value in (0.0, 1.0, 2.0, 3.0):
                 mode = 'G%d' % value
                 block.gword = m
+        measured = measured or any(letter in block.values for letter in lengths + 'KF')
         block.f = f
         block.mode = mode
         axes = [a for a in 'XYIJ' if a in block.values]

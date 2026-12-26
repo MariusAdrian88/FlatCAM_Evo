@@ -15,6 +15,8 @@ from appGUI.GUIElements import (
 )
 
 import logging
+import math
+import re
 from copy import deepcopy
 import sys
 
@@ -397,8 +399,195 @@ class ToolLevelling(CNCjob, AppTool):
                             # it may fail for form fields found in the tools tables if there are no rows
                             pass
 
+    def _probing_params(self):
+        """The probe parameters, as a comparable dict."""
+        target_obj = self.app.collection.get_by_name(self.ui.object_combo.get_value())
+        return {'controller': self.ui.al_controller_combo.get_value(), 'units': self.units,
+                'travel': self.ui.ptravelz_entry.get_value(), 'depth': self.ui.pdepth_entry.get_value(),
+                'feedrate': self.ui.feedrate_probe_entry.get_value(),
+                'method': self.ui.al_method_radio.get_value(),
+                'target_name': target_obj.obj_options.get('name') if target_obj is not None else None,
+                'coords_decimals': getattr(target_obj, 'coords_decimals', None),
+                'fr_decimals': getattr(target_obj, 'fr_decimals', None)}
+
+    @staticmethod
+    def _probing_code_lines(text):
+        # G-code without parenthesised or semicolon comments, in upper case
+        return [re.sub(r'\([^)]*\)', '', line).split(';', 1)[0].upper()
+                for line in (text or '').splitlines()]
+
+    @classmethod
+    def _probing_travel_values(cls, text):
+        values = []
+        absolute = False
+        clear = False
+        motion = None
+        ended = False
+        word = re.compile(r'([GXYZFP])([-+]?(?:\d+\.?\d*|\.\d+))')
+        for line in cls._probing_code_lines(text):
+            block = ''.join(line.split())
+            if not block:
+                continue
+            if ended:
+                return []
+            block = re.sub(r'^N[0-9]+', '', block)
+            # Only standalone Mach probe logging and program endings are known
+            # not to introduce untracked motion or transfer control elsewhere.
+            if re.fullmatch(r'M0*(40|41)', block):
+                continue
+            if re.fullmatch(r'M0*(2|30)', block):
+                ended = True
+                continue
+            if word.sub('', block):
+                return []
+            words = [(letter, float(number)) for letter, number in word.findall(block)]
+            if any(not math.isfinite(number) for letter, number in words):
+                return []
+            codes = [number for letter, number in words if letter == 'G']
+            if 'P' in block and codes != [4]:
+                return []
+            if any(code not in (0, 1, 4, 17, 20, 21, 31, 38.2, 90, 94) for code in codes):
+                return []
+            absolute = absolute or 90 in codes
+            moves = [code for code in codes if code in (0, 1, 31, 38.2)]
+            if len(moves) > 1:
+                return []
+            if moves:
+                motion = moves[0]
+            probing = motion in (31, 38.2)
+            # A simultaneous Z lift cannot protect the start of an XY move.
+            if any(letter in 'XY' for letter, number in words) and (not clear or probing):
+                return []
+            z = [number for letter, number in words if letter == 'Z']
+            if not z:
+                if moves and probing:
+                    return []
+                continue
+            if not absolute or motion is None or len(z) != 1 or 4 in codes:
+                return []
+            if probing:
+                if not clear:
+                    return []
+                clear = False
+            else:
+                clear = z[0] > 0
+                values.extend(z)
+        return values if clear else []
+
+    @classmethod
+    def _probing_clearance_ok(cls, text):
+        values = cls._probing_travel_values(text)
+        return bool(values) and all(math.isfinite(value) and value > 0 for value in values)
+
+    @staticmethod
+    def _probing_rounded(value, decimals):
+        try:
+            value = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(value):
+            return None
+        if isinstance(decimals, int) and not isinstance(decimals, bool) and decimals >= 0:
+            return float('%.*f' % (decimals, value))
+        return value
+
+    def _probing_is_manual(self):
+        snapshot = getattr(self.levelling, '_probing_gcode_snapshot', None)
+        return bool(getattr(self.levelling, '_probing_gcode_manual_edit', False)) or \
+            (snapshot is not None and self.levelling.probing_gcode_text != snapshot)
+
+    def _probing_text_matches_current(self, text, current):
+        """Whether text of unknown origin still matches the current travel, depth and feedrate."""
+        if not self._probing_clearance_ok(text):
+            return False
+        travel = self._probing_rounded(current['travel'], current['coords_decimals'])
+        if travel is None or any(not abs(value - travel) <= 1e-9
+                                  for value in self._probing_travel_values(text)):
+            return False
+        command = None
+        words = {}
+        for line in self._probing_code_lines(text):
+            match = re.search(r'(?<![A-Z0-9])G(31|38\.2)(?![0-9])', line)
+            if match:
+                command = match.group(1)
+                words = {letter: float(token) for letter, token in re.findall(
+                    r'([ZF])\s*([-+]?(?:INF|NAN)|[-+]?(?:\d+\.?\d*|\.\d+)(?:E[-+]?\d+)?)', line)}
+                break
+        depth = self._probing_rounded(current['depth'], current['coords_decimals'])
+        feed = self._probing_rounded(current['feedrate'], current['fr_decimals'])
+        if command is None or depth is None or feed is None or \
+                not abs(words.get('Z', math.nan) - depth) <= 1e-9 or \
+                not abs(words.get('F', math.nan) - feed) <= 1e-9:
+            return False
+        if current['controller'] in ('MACH3', 'MACH4') and command == '38.2':
+            return False
+        return not (current['controller'] == 'LinuxCNC' and command == '31')
+
+    def _prepare_probing_export(self):
+        """Refuse (or regenerate) cached probing G-code that no longer matches the parameters.
+
+        Generated text is regenerated when the parameters changed; a manual edit is
+        never overwritten: it is exported only while the parameters are unchanged and
+        its travel clearance is positive, otherwise the export is refused.
+        """
+        text = getattr(self.levelling, 'probing_gcode_text', '')
+        if not text:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("There is no probing G-code to export."))
+            return False
+
+        snapshot = getattr(self.levelling, '_probing_gcode_snapshot', None)
+        generated_params = getattr(self.levelling, '_probing_gcode_fingerprint', None)
+        current = self._probing_params()
+
+        manual = self._probing_is_manual()
+        if manual:
+            # a manual edit keeps the parameters its text was generated with (never the
+            # fields as they happen to stand when the editor is closed); text without a
+            # generated snapshot must instead still match the fields as written
+            stale = current != generated_params if generated_params is not None \
+                else not self._probing_text_matches_current(text, current)
+            if stale:
+                self.app.inform.emit(
+                    '[ERROR_NOTCL] %s' % _(
+                        "The probing G-code was edited manually and the probe parameters changed. "
+                        "Export refused; the edited code is kept. Regenerate the probe points to rebuild it."))
+                return False
+
+        if manual or (snapshot is not None and text == snapshot and current == generated_params):
+            if not self._probing_clearance_ok(text):
+                self.app.inform.emit(
+                    '[ERROR_NOTCL] %s' % _(
+                        "The probing G-code has no positive probe Z travel clearance. Export refused."))
+                return False
+            return True
+
+        # stale generated text, and legacy text whose provenance cannot be confirmed:
+        # rebuild it from the current parameters rather than trusting any part of it
+        if self.app.collection.get_by_name(self.ui.object_combo.get_value()) is None:
+            regenerated = None
+        else:
+            storage = (self.levelling.al_voronoi_geo_storage if current['method'] == 'v'
+                       else self.levelling.al_bilinear_geo_storage)
+            regenerated = self.probing_gcode(storage=storage)
+        if regenerated and self._probing_clearance_ok(regenerated):
+            self.levelling.probing_gcode_text = regenerated
+            return True
+        self.app.inform.emit(
+            '[ERROR_NOTCL] %s' % _(
+                "The probing G-code does not match the current probe parameters "
+                "(positive Probe Z travel is required). Export refused."))
+        return False
+
     def on_controller_change(self):
         self.on_controller_change_alter_ui()
+
+        # a manual edit is not silently overwritten by a controller change: keep it and
+        # let the export refuse it while the parameters differ, until it is regenerated
+        if self.levelling.probing_gcode_text and self._probing_is_manual():
+            self.app.inform.emit(
+                '[WARNING_NOTCL] %s' % _(
+                    "The manually edited probing G-code is kept; it will not be regenerated."))
+            return
 
         # the cached Probing GCode belongs to the previous controller: drop it and build it again for the new one
         # (GRBL gets it's Probing GCode differently, so for GRBL it stays empty)
@@ -465,11 +654,31 @@ class ToolLevelling(CNCjob, AppTool):
             coords_decimals=target_obj.coords_decimals, fr_decimals=target_obj.fr_decimals,
             name=target_obj.obj_options['name'], version=self.app.version,
             version_date=self.app.version_date, time_str=time_str)
+        if not text:
+            self.app.log.debug("ToolLevelling.probing_gcode() -> invalid probe parameters")
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s' % _(
+                    "Probing G-code not generated: Probe Z travel must be a finite positive "
+                    "value at the job decimals."))
+            return
         # the header names the correction, so that the import of the probe log can map the points back
-        return probe_header(profile, self.units) + text
+        full_text = probe_header(profile, self.units) + text
+        # remember the exact generated text and its parameters: a later export can tell a
+        # stale generated program (regenerated) from a manual edit (kept, then refused)
+        self.levelling._probing_gcode_snapshot = full_text
+        self.levelling._probing_gcode_fingerprint = {
+            'controller': controller, 'units': self.units, 'travel': pr_travel,
+            'depth': pr_depth, 'feedrate': probe_fr, 'method': al_method,
+            'target_name': target_obj.obj_options.get('name'),
+            'coords_decimals': target_obj.coords_decimals, 'fr_decimals': target_obj.fr_decimals}
+        self.levelling._probing_gcode_manual_edit = False
+        return full_text
 
     def on_save_probing_gcode(self):
-        lines = StringIO(self.levelling.probing_gcode_text)
+        if not self._prepare_probing_export():
+            return 'fail'
+        text = self.levelling.probing_gcode_text
+        params = self._probing_params()
         _filter_ = app_option(self.app, 'cncjob_save_filters')
         name = "probing_gcode"
         # Resolve the public dialog too: callers can replace the legacy export.
@@ -489,10 +698,14 @@ class ToolLevelling(CNCjob, AppTool):
         if filename == '':
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Export cancelled ..."))
             return
+        elif text != self.levelling.probing_gcode_text or params != self._probing_params():
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Probing code or parameters changed. Export cancelled."))
+            return 'fail'
         else:
+            lines = StringIO(text)
             profile_folder = self.app.options.get('global_machine_profiles_folder') or ''
             gate = gate_file_text(self.app.options.get('global_machine_profile'), profile_folder,
-                                  '' if profile_folder else self.app.data_path, self.levelling.probing_gcode_text, None,
+                                  '' if profile_folder else self.app.data_path, text, None,
                                   self.app.app_units)
             report_gate(self.app, gate)
             if not gate.ok:
@@ -566,12 +779,24 @@ class ToolLevelling(CNCjob, AppTool):
 
         # self.gcode_viewer_tab.code_editor.setReadOnly(True)
 
-        self.gcode_viewer_tab.button_update_code.clicked.connect(self.on_update_probing_gcode)
+        viewer = self.gcode_viewer_tab
+        viewer.probing_origin = (getattr(self.levelling, '_probing_gcode_snapshot', None),
+                                 getattr(self.levelling, '_probing_gcode_fingerprint', None))
+        viewer.button_update_code.clicked.connect(lambda checked=False: self.on_update_probing_gcode(viewer))
 
         self.app.inform.emit('[success] %s...' % _('Loaded Machine Code into Code Viewer'))
 
-    def on_update_probing_gcode(self):
-        self.levelling.probing_gcode_text = self.gcode_viewer_tab.code_editor.toPlainText()
+    def on_update_probing_gcode(self, viewer=None):
+        if viewer is None:
+            viewer = self.gcode_viewer_tab
+        text = viewer.code_editor.toPlainText()
+        if hasattr(viewer, 'probing_origin'):
+            self.levelling._probing_gcode_snapshot, self.levelling._probing_gcode_fingerprint = viewer.probing_origin
+        self.levelling.probing_gcode_text = text
+        # mark a manual edit, but keep the fingerprint of the text it was edited from:
+        # the fields may already have moved on, and must not be adopted for this text
+        self.levelling._probing_gcode_manual_edit = \
+            text != getattr(self.levelling, '_probing_gcode_snapshot', None)
 
     def apply_autolevel(self, target_obj=None):
         """

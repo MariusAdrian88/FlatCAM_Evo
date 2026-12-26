@@ -43,6 +43,11 @@ _OFF_INSTRUCTIONS = _(
     "Set 'Tool-change touchplate' to Fixed or Removable in Preferences to use it.")
 
 
+def apply_button_text(mode):
+    """The name of the button that applies a measurement. The messages of the Sender use it, too."""
+    return _("Apply Z zero") if mode == PLATE_REMOVABLE else _("Apply Z correction")
+
+
 class SenderToolChangeUI(QtWidgets.QWidget):
     calibrate_sig = QtCore.pyqtSignal()
     measure_sig = QtCore.pyqtSignal()
@@ -90,7 +95,7 @@ class SenderToolChangeUI(QtWidgets.QWidget):
             _("Probe the plate with the installed tool. The spindle must be above the plate."))
         self.measure_button.clicked.connect(self.measure_sig)
 
-        self.apply_button = FCButton(_("Apply Z correction"))
+        self.apply_button = FCButton(apply_button_text(PLATE_FIXED))
         self.apply_button.setToolTip(
             _("Set the active work offset Z from the verified measurement. X and Y are kept."))
         self.apply_button.clicked.connect(self.apply_sig)
@@ -137,11 +142,11 @@ class SenderToolChangeUI(QtWidgets.QWidget):
         if mode == PLATE_FIXED:
             self.instructions_label.setText(_FIXED_INSTRUCTIONS)
             self.measure_button.setText(_("Measure replacement"))
-            self.apply_button.setText(_("Apply Z correction"))
+            self.apply_button.setText(apply_button_text(mode))
         elif mode == PLATE_REMOVABLE:
             self.instructions_label.setText(_REMOVABLE_INSTRUCTIONS)
             self.measure_button.setText(_("Measure with plate"))
-            self.apply_button.setText(_("Apply Z zero"))
+            self.apply_button.setText(apply_button_text(mode))
         else:
             self.instructions_label.setText(_OFF_INSTRUCTIONS)
         self._update_buttons()

@@ -7406,3 +7406,4 @@ tests/ecut/test_ecut_spindle.py::test_feed_hold_arriving_during_startup_clears_s
 tests/test_grbl_console.py::TestDockedJogPage::test_simulation_starts_at_the_chosen_line_and_asks_about_an_open_edit  # renamed to ..._and_refuses_an_open_edit
 tests/test_grbl_sender_construct.py::TestBaudratePersists::test_baudrate_is_added_selected_and_saved  # renamed to ..._kept_for_the_session (plugin settings last for the session)
 tests/test_machine_profile.py::test_over_area_passes_above_over_z_and_fails_below  # now parametrized by offset_z
+tests/test_grbl_protocol.py::TestNeedsSegmentation::test_needs_segmentation  # needs_segmentation is gone: each levelled job is split

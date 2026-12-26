@@ -7,10 +7,9 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PyQt6 import QtCore, QtWidgets
-
 from appCommon.Common import GracefulException
 from appCommon.JobCause import JobCause
+from appGUI.MachineQuestion import ask_beside_stop
 from appMCP import Approvals
 from appWorkerStack import StopRequest
 
@@ -69,30 +68,8 @@ for action, permission, item in [('import', 'read_file', SOURCE), ('export', 'sa
 
 
 def _confirm(app, message):
-    box = QtWidgets.QMessageBox(app.ui)
-    box.setWindowTitle('FlatCAM Automation')
-    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    box.setText(message)
-    buttons = QtWidgets.QMessageBox.StandardButton
-    box.setStandardButtons(buttons.Yes | buttons.No)
-    box.setDefaultButton(buttons.No)
-    expired = False
-    timer = QtCore.QTimer(box)
-    timer.setSingleShot(True)
-
-    def expire():
-        nonlocal expired
-        expired = True
-        box.reject()
-
-    timer.timeout.connect(expire)
-    timer.start(APPROVAL_TIMEOUT_MS)
-    try:
-        approved = box.exec() == buttons.Yes
-    finally:
-        timer.stop()
-        box.deleteLater()
-    if expired:
+    approved = ask_beside_stop(app.ui, 'FlatCAM Automation', message, APPROVAL_TIMEOUT_MS)
+    if approved is None:
         raise ApprovalTimeout('File approval timed out.')
     return approved
 

@@ -33,6 +33,7 @@ from appGUI.GUIElements import (
     VerticalScrollArea, FCFileSaveDialog, FCMessageBox, RadioSet, FCSpinner)
 from appEditors.text_editor.code_edit import CodeEdit
 from appGUI.machine_profile_ui import report_gate
+from appGUI.MachineQuestion import ask_beside_stop
 from camlib import CNCjob, flatten_shapely_geometry
 
 from appPlugins.Common.levelling_core import LevellingEngine
@@ -42,7 +43,7 @@ from appPlugins.Common.grbl.grbl_protocol import (
     parse_grbl_status_state, parse_grbl_setting, parse_grbl_active_wcs, grbl_reply_error, probe_timeout_s,
     parse_grbl_status_report, work_position, scale_position, grbl_report_scale, grbl_modes_confirmed,
     parse_grbl_probe_output, parse_grbl_offsets, check_wcs_not_rotated, grbl_wcs_p_number, parse_grbl_modal, parse_grbl_work_offset)
-from appPlugins.Common.gcode_segment import split_long_moves, parse_toolpath, _words, _g_key
+from appPlugins.Common.gcode_segment import parse_toolpath, _words, _g_key
 from appPlugins.Common.levelling_interp import build_bilinear_grid
 from appPlugins.ToolGcodeSender import SenderGen, SenderKeys, SenderEstimate, SenderMacros, SenderPendant
 from appPlugins.Common.grbl.grbl_client import (
@@ -69,6 +70,7 @@ from appPlugins.ToolGcodeSender.SenderView3d import SenderView3d, TOOL_COLOR, dr
 from appPlugins.ToolGcodeSender.SenderWidgets import NoWheelValue
 from appPlugins.ToolGcodeSender.CameraCalibration import (
     CameraCalibration, CAMERA_NONE, CAMERA_STORED, CAMERA_STALE, CAMERA_Z_MISMATCH)
+from appPlugins.ToolGcodeSender.SenderToolChangeUI import apply_button_text
 from appPlugins.ToolGcodeSender.ToolChange import (
     plate_mode, ToolChangeSettings, ToolChangeMeasurement, probe_target, check_contact,
     PLATE_NONE, PLATE_FIXED, PLATE_REMOVABLE,
@@ -161,6 +163,42 @@ WIDGET_ACTIONS = {
 }
 
 
+class _ModalConflict(ValueError):
+    """The controller reported incompatible modes for one operation."""
+
+
+def _live_modal(text):
+    """Missing groups stay unknown, but contradictory controller state cannot be approved."""
+    text = (text or '').upper()
+    reports = re.findall(r'\[GC:([^\[\]]*)\]', text)
+    if len(reports) > 1 or text.count('[GC:') != len(reports):
+        raise _ModalConflict(_("Expected one modal report."))
+    if reports:
+        words = reports[0].upper().split()
+        # Compare and parse the same numeric codes without rounding fractional HAL modes.
+        for index, word in enumerate(words):
+            if word[0] not in 'GM':
+                continue
+            match = re.fullmatch(r'([GM])([0-9]+)(?:\.([0-9]+))?', word)
+            if not match:
+                raise _ModalConflict(_("Malformed modal word in the controller report."))
+            letter, integer, fraction = match.groups()
+            fraction = (fraction or '').rstrip('0')
+            words[index] = letter + (integer.lstrip('0') or '0') + ('.' + fraction if fraction else '')
+        for group in (r'G2[01]', r'G9[01]', r'G9[01]\.1', r'G1[789]', r'G9[345]',
+                      r'G[0-3]|G38\.[2345]|G80', r'G5[4-9]|G59\.[123]', r'M[345]',
+                      r'M[79]', r'M[89]', r'F.+', r'S.+'):
+            if sum(bool(re.fullmatch(group, word)) for word in words) > 1:
+                raise _ModalConflict(_("Conflicting modal words in the controller report."))
+        text = '[GC:%s]' % ' '.join(words)
+    return parse_grbl_modal(text)
+
+
+def _controller_arc_mode(port, modal):
+    """GRBL and grblHAL have only incremental arc centers and `$G` does not report it; the E-Cut adapter does not."""
+    return modal['arc_mode'] or (None if isinstance(port, EcutSenderPort) else 'G91.1')
+
+
 class _StreamEnd(str):
     """How a stream ended, with the operation and the result of that job: a late end must not touch a newer job."""
     def __new__(cls, how, op, result):
@@ -248,6 +286,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     # shown (display units) for the typed work position
     _active_wcs = None
     _last_work = None
+    _position_generation = 0
     _edge_result = None     # the last complete edge or centre probe result, for "Set zero from result"
     _gc_inches = False      # the controller's modal units were G20 at the last $G
     _homed_this_session = False     # a home cycle finished since the connect
@@ -304,6 +343,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     _continuous_jog = None
     _jog_hold_pending = None
     _jog_hold_ready = None
+    _cancelled_jog = None     # the jog operation that Hold cancelled
     _native_jog = None
     _native_jog_port = None
     # the job and the simulation
@@ -403,6 +443,8 @@ class ToolGCodeSender(CNCjob, AppTool):
     io_result_sig = QtCore.pyqtSignal(object)
     # (port, generation, request) of a Stop whose hold wait ended without a reset byte, from a worker
     brake_ended_sig = QtCore.pyqtSignal(object)
+    # a worker sends a home command: see _machine_reference_changed()
+    machine_reference_sig = QtCore.pyqtSignal(str)
 
     # Stop phase: 'braking' (feed hold sent, waiting for it to complete), 'reset_sent' (waiting for the banner)
     # or None. The request counter is raised by each on_grbl_reset() call: a brake task owns the stop only
@@ -530,15 +572,24 @@ class ToolGCodeSender(CNCjob, AppTool):
         The plugin closes: no reconnect and no E-Cut motion dialog stay, then the client stops the machine and
         closes the port. MachineSafety holds this method: it must be a method of the plugin (a Qt object).
         """
-        self._reconnect_stop()      # no automatic reconnect after the close
-        dialog = self._ecut_motion_dialog
-        if dialog is not None:
-            self._ecut_motion_dialog = None
+        # the shutdown runs in the finally: a failing step before it must not leave the port open,
+        # and its error is not masked (MachineSafety logs a failing stopper and goes on)
+        try:
             try:
-                dialog.close()
-            except RuntimeError:
-                pass  # the dialog was already deleted
-        self.grbl._grbl_shutdown()
+                try:
+                    self._reconnect_stop()
+                finally:
+                    self.release_held_jog()     # before the shutdown stop bytes
+            finally:
+                dialog = self._ecut_motion_dialog
+                if dialog is not None:
+                    self._ecut_motion_dialog = None
+                    try:
+                        dialog.close()
+                    except RuntimeError:
+                        pass  # the dialog was already deleted
+        finally:
+            self.grbl._grbl_shutdown()
 
     def simulation_open(self):
         """:return: True while a simulation dialog is open: the client sends nothing to the port."""
@@ -549,6 +600,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         A new project keeps this plugin and its connection. Take the panel out of the Plugin tab before the tab is
         deleted (it would delete this widget, and its hide would stop the machine); run() shows it again.
         """
+        # a held jog ends with the old panel (no release will reach it), but the kept machine stays connected
+        self.release_held_jog()
         self._kept_across_reset = True
         # no status poll and no status delivery to the deleted dock widgets until run() builds the UI again
         self._plugin_active = False
@@ -809,6 +862,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not self._al_core_signals_connected:
             self._al_core_signals_connected = True
             self.grbl_port_closed_sig.connect(self._on_grbl_port_closed)
+            self.machine_reference_sig.connect(self._machine_reference_changed)
             self.ecut_tool_change_sig.connect(self._on_ecut_tool_change)
             self.ecut_motion_result_sig.connect(self._on_ecut_motion_result)
             self.ecut_connect_result_sig.connect(self._on_ecut_connect_result)
@@ -1132,7 +1186,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             'border-radius: 6px; text-align: center; padding: 0px 16px; margin: 0px;}')
         self.ui.estop_button.setToolTip(_(
             'SOFTWARE emergency-stop request: abort motion, then reset to stop spindle and outputs.\n'
-            'Not a replacement for a physical E-stop circuit. Communication failure can prevent hardware response.'))
+            'Not a replacement for a physical E-stop circuit. Communication failure can prevent hardware response.\n'
+            'The E-Stop key does not work while a file dialog of the operating system is open.'))
         # the $$ table fills the free height of the Configuration page
         self.ui.configuration = GrblConfiguration(self)
         self.ui.config_tab_layout.addWidget(self.ui.configuration, 1)
@@ -2388,8 +2443,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _("E-Cut: no E-stop or limit input is enabled."))
             if self.grbl._grbl_recovery is not None:
                 self.app.inform.emit('[WARNING_NOTCL] %s' % self.grbl._grbl_recovery_text())
-            self._camera_new_session('connect')
-            self._toolchange_new_session('connect')
+            self._machine_reference_changed('connect')
             # after this slot ended: the read is a new operation, so the port must be free for the caller
             QtCore.QTimer.singleShot(0, self._grbl_read_units_after_connect)
             return
@@ -2569,6 +2623,20 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _(
                 "The controller reports that it has no probe input. Probing and levelling will not work."))
 
+    def _grbl_read_units_after_release(self, state):
+        """
+        Read $13 again after an external owner (MPG, SD) released the controller (GUI thread, 1 try). Until the
+        controller and the port are free, a later status report asks again.
+        """
+        if self.grbl._grbl_report_inches is None:
+            op = self.grbl._grbl_op
+            if (state not in ('Idle', 'Alarm') or (op is not None and op.name not in MONITOR_OPS) or
+                    not self.grbl._grbl_port_ready() or self.grbl._grbl_identity_pending or
+                    self.grbl._grbl_stream_dirty or self.grbl._grbl_reset_pending or self.simulation_open()):
+                return
+            self.grbl._grbl_start_op('units', lambda op: self._grbl_read_report_units(op, full=True))
+        self.grbl._grbl_units_stale = False
+
     def _grbl_read_units_after_connect(self):
         """
         Read $I+ and $13 after the connect, in a non-motion operation (GUI thread). The connect finish holds no
@@ -2658,10 +2726,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         self._pendant_set(connected=False, state='', alarm='', wpos=None, mpos=None, done=None, total=None,
                           elapsed=None, remaining=None, report_time=None, recovery=None, recovery_text='')
         self._on_spindle_state(False)
-        self._camera_new_session('disconnect')
-        self._toolchange_new_session('disconnect')
+        self._machine_reference_changed('disconnect')
         self._clear_tool_pause()
-        self._edge_result = None    # _grbl_set_ui_connected() below disables "Set zero from result"
         self.sender_io.on_disconnect()
         lost, self.grbl._grbl_lost_close = self.grbl._grbl_lost_close, None
         if lost is not None and self.app.options.get("tools_grbl_auto_reconnect", False):
@@ -3052,13 +3118,21 @@ class ToolGCodeSender(CNCjob, AppTool):
             dialog.set_busy(False)
         self._refresh_ecut_motion_io()
 
-    def _machine_reference_changed(self):
-        """The machine zero is a new one (E-Cut reference here): nothing that was measured before it is valid."""
+    def _machine_reference_changed(self, reason='reset'):
+        """
+        The machine zero is a new one, or can be (Home, Reset, E-Cut reference, a new or a lost connection):
+        nothing that was measured before it is valid. It sends nothing to the controller.
+
+        :param reason: see _toolchange_new_session(), it decides whether the height map stays.
+        """
         self._invalidate_coordinates()
         self.grbl._last_wco = None
-        self._camera_new_session('reference')
-        # 'reset' retires also the height map and its frame
-        self._toolchange_new_session('reset')
+        self._edge_result = None
+        self._edge_probe_op = None      # a result that still waits in the event queue is old too
+        if self.ui is not None and not self._kept_across_reset and not _qt_deleted(self.ui.edge_set_zero_button):
+            self.ui.edge_set_zero_button.setDisabled(True)
+        self._camera_new_session(reason)
+        self._toolchange_new_session(reason)
 
     def _stop_ecut_calibration(self):
         with self.grbl._grbl_op_lock:
@@ -3113,16 +3187,14 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         if not current():
             return
-        answer = QtWidgets.QMessageBox.question(
+        answer = ask_beside_stop(
             self.app.ui, _("Manual tool change"),
             (_("Confirm virtual tool %d in memory. No physical tool is verified.") if
              getattr(port, 'virtual_backend_id', None) in VIRTUAL_BACKENDS else
-             _("Install tool %d, then confirm to continue. The spindle remains off until a spindle command.")) % tool,
-            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.Cancel,
-            QtWidgets.QMessageBox.StandardButton.Cancel)
+             _("Install tool %d, then confirm to continue. The spindle remains off until a spindle command.")) % tool)
         if not current():
             return
-        if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+        if answer:
             port.confirm_tool_change(tool, token=token)
         else:
             self._reset_now()
@@ -3197,9 +3269,13 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "The line has a real-time command or a character that is not permitted"))
             return
-        # Only whole, read-only commands and spindle stop bypass the plate check.
-        if cmd.upper() not in ('?', '$', '$$', '$#', '$G', '$I', '$N', 'M5', 'M05') and not self._plate_removed_ok():
-            return
+        if not self._setup_maintenance(cmd):
+            reason = self._tool_setup_block('console_cut')
+            if reason:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % reason)
+                return
+            if not self._plate_removed_ok():
+                return
         # the dock entry cleared itself after a send: the one entry does it now
         self.ui.grbl_command_entry.clear()
         self._command_history.add(cmd)
@@ -3220,7 +3296,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self._console_tool_op = op
                 self.op_changed_sig.emit()
             try:
-                status = self.grbl._grbl_transact(op, cmd, timeout=self._reply_limits([cmd])[0])[1]
+                status = self._typed_transact(op, cmd, self._reply_limits([cmd])[0])[1]
                 result = self._setting_lines_done(op, [cmd], changes_units, status) == 'ok'
                 if waits_for_tool and result:
                     # the controller idles only after the tool change: keep the Resume offer until then
@@ -3231,8 +3307,40 @@ class ToolGCodeSender(CNCjob, AppTool):
                     self._console_tool_op = None
 
         # a typed command can move the machine, so it needs a machine that is not in recovery
-        if not self.grbl._grbl_start_op('command', task, motion=True) and changes_units:
-            self.grbl._grbl_report_inches, self._grbl_settings = report_inches, settings
+        if not self.grbl._grbl_start_op('command', task, motion=True):
+            if changes_units:
+                self.grbl._grbl_report_inches, self._grbl_settings = report_inches, settings
+        elif self._is_home_line(cmd):
+            self._machine_reference_changed('home')
+
+    def _typed_transact(self, op, line, timeout):
+        """
+        _grbl_transact() for a typed or macro line. A `$C` that leaves the check mode makes a soft reset in the
+        controller: the reset is expected, and what was known from before it is dropped, as after any reset.
+
+        :return: (reply text, status)
+        """
+        command = self._system_command(line).upper()
+        if command != '$C' or parse_grbl_status_state(self.grbl._grbl_query_status(op)) != 'Check':
+            return self.grbl._grbl_transact(op, line, timeout=timeout)
+        state = self.grbl._grbl_exit_check_mode(op)
+        if state == 'failed':
+            return '', 'timeout'
+        self.machine_reference_sig.emit('reset')
+        self.spindle_state_sig.emit(False)
+        self.io_result_sig.emit((None, 'ok', ''))
+        return ('ok', 'ok') if state == 'idle' else ('', 'alarm')
+
+    @staticmethod
+    def _system_command(line):
+        """A '$' line as the controller reads it: without comments, spaces and '/'."""
+        return ''.join(SenderGen._strip_comments(line).split()).replace('/', '').rstrip('(')
+
+    @staticmethod
+    def _is_home_line(line):
+        """True for a '$H' home command."""
+        command = ToolGCodeSender._system_command(line)
+        return re.fullmatch(r'\$H[XYZABCUVW]?', command, re.IGNORECASE) is not None
 
     @staticmethod
     def _setting_ids(lines):
@@ -3241,7 +3349,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         for line in lines:
             if '$' not in line:
                 continue
-            command = ''.join(SenderGen._strip_comments(line).split())
+            # stock GRBL ignores every '/' of a line, so '/$13=1' and '$/13=1' write $13
+            command = ''.join(SenderGen._strip_comments(line).split()).replace('/', '')
             if command.upper().startswith('$RST'):
                 settings.add('RST')
             elif command.startswith('$') and '=' in command:
@@ -3349,7 +3458,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not pending.answer or self._macro_wait_over(op, generation):
             return False
         setup = self._profile_setup(op, profile, refresh=True, live_modes=True)[0]
-        if setup != outcome.setup or self.grbl._grbl_safety_generation != generation:
+        if self._profile_unusable():
+            return False
+        if (setup != outcome.setup or active_profile_of(self.app) != profile or
+                self.grbl._grbl_safety_generation != generation):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("The machine state changed after the check. "
                                                          "Run the button again."))
             return False
@@ -3374,12 +3486,19 @@ class ToolGCodeSender(CNCjob, AppTool):
             pending.answer = answer
             pending.event.set()
 
+    def _setup_maintenance(self, line):
+        return (line.upper() in ('?', '$', '$$', '$#', '$G', '$I', '$N', 'M5', 'M05', '!', '$X', '$C')
+                or self._is_home_line(line))
+
     def run_macro(self, lines):
         """Send the lines of a user button to the controller, in one operation; stop at the first error."""
-        if not self._action_ok('macro') or not self._plate_removed_ok():
-            return False
         stream = SenderGen.clean_lines('\n'.join(str(line) for line in lines))
         if not stream:
+            return False
+        maintenance = all(self._setup_maintenance(line) for line in stream)
+        if not self._action_ok('maintenance_macro' if maintenance else 'macro'):
+            return False
+        if not maintenance and not self._plate_removed_ok():
             return False
         too_long = validate_stream_lines(stream, *self._line_limits())
         if too_long is not None:
@@ -3399,20 +3518,27 @@ class ToolGCodeSender(CNCjob, AppTool):
         manual_tool = bool((self.grbl._grbl_caps or {}).get('manual_tool_change'))
 
         def task(op):
-            if not self._macro_profile_gate(op, stream):
+            try:
+                allowed = self._macro_profile_gate(op, stream)
+            except _ModalConflict as err:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % err)
+                allowed = False
+            if not allowed:
                 with self.grbl._grbl_op_lock:
                     # nothing was sent: the units and settings of this connection are still valid
                     if changes_units and self.grbl._grbl_active_locked(op):
                         self.grbl._grbl_report_inches, self._grbl_settings = report_inches, settings
                 return False
             for number, line in enumerate(stream):
+                if self._is_home_line(line):
+                    self.machine_reference_sig.emit('home')
                 waits_for_tool = manual_tool and SenderGen._has_m6(line)
                 if waits_for_tool:
                     # the operator needs Resume while the controller waits in the Tool state
                     self._console_tool_op = op
                     self.op_changed_sig.emit()
                 try:
-                    text, status = self.grbl._grbl_transact(op, line, timeout=limits[number])
+                    text, status = self._typed_transact(op, line, limits[number])
                     # the next line waits until the tool change ended
                     if waits_for_tool and status == 'ok' and not self.grbl._grbl_wait_idle(op):
                         return False
@@ -3770,7 +3896,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                         read_status = 'no settings reported'
                     with self.grbl._grbl_op_lock:
                         if self.grbl._grbl_active_locked(op):
-                            self.grbl._grbl_report_inches = {'0': False, '1': True}.get(values.get('13'))
+                            report = parse_grbl_setting(text, 13)
+                            self.grbl._grbl_report_inches = report == 1.0 if report in (0.0, 1.0) else None
                             # the estimate reads the rates from these settings: keep $376 and $701
                             old = self._grbl_settings or {}
                             listed = {number: parse_grbl_setting(text, number) for number in ESTIMATE_SETTINGS}
@@ -3904,7 +4031,11 @@ class ToolGCodeSender(CNCjob, AppTool):
         fr_entry.setEnabled(False)
         step_entry.setEnabled(False)
         self._continuous_jog_timer.start()
-        distance = feed * 0.2 / 60.0 * (-1 if direction.endswith('minus') else 1)
+        segment_s = 0.2
+        distance = feed * segment_s / 60.0 * (-1 if direction.endswith('minus') else 1)
+        # 'Idle' before half of the segment time: the controller ended the jog itself (a hardware feed hold, then a
+        # cancel). A very short segment can be less than 1 motor step, so its time tells nothing.
+        early_s = segment_s / 2 if abs(distance) >= (0.5 if self._jog_is_rotary(direction) else 0.05) else 0.0
         command = '$J=G91 G21 %s%.9f F%.9f' % (direction[0].upper(), distance, feed)
 
         def guard():
@@ -3923,6 +4054,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 while True:
                     with self.grbl._grbl_op_lock:
                         guard()
+                    sent = time.monotonic()
                     text, status = self.grbl._grbl_transact(op, command, timeout=0.5, echo=False, guard=guard)
                     if status != 'ok':
                         if status == 'error':
@@ -3938,6 +4070,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                         if parsed is not None:
                             self.emit_sender_status(parsed, op)
                         if status == 'Idle':
+                            if time.monotonic() - sent < early_s:
+                                return      # no further segment; the finally block sends the jog cancel
                             break
                         if status != 'Jog' or time.monotonic() >= deadline:
                             with self.grbl._grbl_op_lock:
@@ -3985,6 +4119,14 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         threading.Thread(target=worker, name='GrblSender-continuous-jog', daemon=True).start()
 
+    def release_held_jog(self):
+        """End a jog held by a key and by a button, independently: a failing key release still stops the
+        button jog (and its error then propagates). The one release used by close, detach and shutdown."""
+        try:
+            SenderKeys.release_all(self)
+        finally:
+            self._stop_continuous_jog()
+
     def _stop_continuous_jog(self):
         self._jog_hold_pending = None
         self._jog_hold_ready = None
@@ -3992,44 +4134,76 @@ class ToolGCodeSender(CNCjob, AppTool):
         if active is None:
             return
         self._continuous_jog = None
-        self._continuous_jog_timer.stop()
+        try:
+            self._continuous_jog_timer.stop()
+        except RuntimeError:
+            # The panel may have destroyed the timer, but the controller still needs its cancel.
+            log.exception('ToolGCodeSender._stop_continuous_jog() -> the jog timer was destroyed')
         native = self._native_jog
         if native is not None:
             with self.grbl._grbl_op_lock:
                 if not native['stopped']:
                     native['stopped'] = True
-                    if self.grbl.grbl_ser_port is active[0] and not self.grbl._grbl_write_realtime_locked(b'\x85'):
+                    try:
+                        failed = (self.grbl.grbl_ser_port is active[0]
+                                  and not self.grbl._grbl_write_realtime_locked(b'\x85'))
+                    except (OSError, RuntimeError):
+                        log.exception('ToolGCodeSender._stop_continuous_jog() -> the jog cancel was not sent')
+                        failed = self.grbl.grbl_ser_port is active[0]
+                    if failed:
                         self.grbl._grbl_failure_locked(native['op'], 'port_error')
-            for entry in native['entries']:
-                entry.setEnabled(True)
-            self._native_jog = None
+            try:
+                for entry in native['entries']:
+                    try:
+                        entry.setEnabled(True)
+                    except RuntimeError:
+                        # the entry widget was destroyed with its panel: the cancel already went out
+                        log.exception('ToolGCodeSender._stop_continuous_jog() -> a jog entry was destroyed')
+            finally:
+                self._native_jog = None
             return
-        active[0].stop_jog()
+        try:
+            active[0].stop_jog()
+        except (OSError, RuntimeError):
+            # an unconfirmed stop on the still-current port: latch needs_reset (the existing recovery
+            # gate refuses new motion until Reset/Home) instead of forgetting the jog silently.
+            # A stale port latches nothing: its failure must not reach the replacement controller.
+            log.exception('ToolGCodeSender._stop_continuous_jog() -> the jog stop was not confirmed')
+            if self.grbl.grbl_ser_port is active[0]:
+                with self.grbl._grbl_op_lock:
+                    op = self.grbl._grbl_op
+                    if op is not None and op.port is active[0]:
+                        self.grbl._grbl_failure_locked(op, 'port_error')
 
     def _refresh_continuous_jog(self):
         active = self._continuous_jog
         if active is None:
             return
-        port, button = active
-        jog_visible = self._jog_pad_visible()     # the pad is on Plot 3D: the dock may be hidden
-        native = self._native_jog
-        if (self.grbl.grbl_ser_port is not port or not self.grbl._grbl_connected or not button.isDown()
-                or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationState.ApplicationActive
-                or not button.window().isActiveWindow() or not jog_visible
-                or self.ui.continuous_jog_cb.isChecked() != self._continuous_jog_mode
-                or self.units != self._continuous_jog_units
-                or self.app.app_units != self._continuous_jog_units
-                or (native is not None and (
-                    self.grbl._grbl_op is not native['op'] or native['stopped']
-                    or time.monotonic() > native['until']
-                    or self.units != native['units']
-                    or native['entries'][0].get_value() != native['feed']
-                    or native['entries'][1].get_value() != native['step']))
-                or (native is None and not port.refresh_jog())):
+        # a dead port / deleted widget (OSError, RuntimeError) is a stop; a state error itself propagates
+        try:
+            port, button = active
+            jog_visible = self._jog_pad_visible()     # the pad is on Plot 3D: the dock may be hidden
+            native = self._native_jog
+            if (self.grbl.grbl_ser_port is not port or not self.grbl._grbl_connected or not button.isDown()
+                    or QtWidgets.QApplication.applicationState() != QtCore.Qt.ApplicationState.ApplicationActive
+                    or not button.window().isActiveWindow() or not jog_visible
+                    or self.ui.continuous_jog_cb.isChecked() != self._continuous_jog_mode
+                    or self.units != self._continuous_jog_units
+                    or self.app.app_units != self._continuous_jog_units
+                    or (native is not None and (
+                        self.grbl._grbl_op is not native['op'] or native['stopped']
+                        or time.monotonic() > native['until']
+                        or self.units != native['units']
+                        or native['entries'][0].get_value() != native['feed']
+                        or native['entries'][1].get_value() != native['step']))
+                    or (native is None and not port.refresh_jog())):
+                self._stop_continuous_jog()
+            elif native is not None:
+                with self.grbl._grbl_op_lock:
+                    native['until'] = time.monotonic() + self.CONTINUOUS_JOG_LEASE_S
+        except (OSError, RuntimeError):
+            log.exception('ToolGCodeSender._refresh_continuous_jog() -> the jog state was not readable')
             self._stop_continuous_jog()
-        elif native is not None:
-            with self.grbl._grbl_op_lock:
-                native['until'] = time.monotonic() + self.CONTINUOUS_JOG_LEASE_S
 
     def _on_console_dock_visibility(self, visible):
         # only the user closes the dock for good: not the plugin, not a window that is minimized or a tab that covers it
@@ -4053,8 +4227,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not pressed:
             hold = holds.pop(direction, None)
             if hold is not None:
-                hold.release()
-                self._stop_continuous_jog()
+                try:
+                    hold.release()
+                finally:
+                    self._stop_continuous_jog()     # the jog ends also when the hold object fails
             return
         if direction in holds:
             return
@@ -4130,7 +4306,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             if not (math.isfinite(travelz) and float('%.*f' % (decimals, travelz)) > 0):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Move to Origin needs a Travel Z above 0."))
                 return
-        units_cmd = {'IN': 'G20', 'MM': 'G21'}[units]
+        # a rotary A is in degrees: G20 would multiply its feed by 25.4 (grblHAL)
+        units_cmd = 'G21' if rotary or units == 'MM' else 'G20'
 
         step_text = '%.*f' % (decimals, step)
         axis_words = {
@@ -4171,7 +4348,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 if (self.units != units or self.app.app_units != units
                         or self.grbl.grbl_ser_port is not port or op.port is not port
                         or self.grbl._start_seq != session
-                        or op.safety_generation != self.grbl._grbl_safety_generation):
+                        or op.safety_generation != self.grbl._grbl_safety_generation
+                        or self._cancelled_jog is op):
                     raise InterruptedError('Jog context changed')
                 if pendant_guard is not None:
                     return pendant_guard()
@@ -5351,6 +5529,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         Send the units of the measurement, G90 and G94.
 
         :param changed: a list; it gets the modal words that these commands replace, to restore them later
+        :return: False if the feed is not among them: a probe then leaves its own feed as the modal F
         """
         gc = step('$G')
         units_cmd = 'G20' if units == 'IN' else 'G21'
@@ -5370,15 +5549,38 @@ class ToolGCodeSender(CNCjob, AppTool):
             raise _GrblProbeAbort('$G', gc, 'invalid_frame')
         # A nonzero $G feed cannot safely be replayed verbatim across different
         # report and program units (controller variants differ in their scaling).
+        replay = True
         if float(feeds[0][1:]) != 0.0:
             report_setting = parse_grbl_setting(step('$$'), 13)
-            if report_setting not in (0.0, 1.0) or bool(report_setting) != ('G20' in words):
+            if report_setting not in (0.0, 1.0):
                 raise _GrblProbeAbort('$$', '', 'unknown_units')
+            replay = bool(report_setting) == ('G20' in words)
         changed.extend(word for word in words if word in ('G20', 'G21') and word != units_cmd)
         changed.extend(word for word in ('G91', 'G93') if word in words)
-        changed.append('G1 ' + feeds[0] if motion[0] in ('G1', 'G01') else feeds[0])
+        restore = (['G1'] if motion[0] in ('G1', 'G01') else []) + ([feeds[0]] if replay else [])
+        if restore:
+            changed.append(' '.join(restore))
         for command in (units_cmd, 'G90', 'G94'):
             step(command)
+        return replay
+
+    def _toolchange_restore_refused(self, op, step, status, text, changed):
+        """
+        A refusal before the first motion: put the saved modes back. `changed` is emptied when GRBL confirmed
+        each word. Nothing is written after a Stop, an alarm, a port error or a time limit, or when the
+        controller is not Idle.
+        """
+        if (status in ('cancelled', 'timeout', 'port_error', 'not_idle') or 'alarm' in (text or '').lower() or
+                op.failed or self.grbl._grbl_recovery is not None):
+            return
+        try:
+            if status == 'error' and self.grbl._grbl_error_block(op, text):
+                step('')
+            for word in changed:
+                step(word)
+        except _GrblProbeAbort:
+            return
+        changed.clear()
 
     @staticmethod
     def _toolchange_modes_forced(changed):
@@ -5405,7 +5607,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 raise _GrblProbeAbort('?', state or _("no answer"), 'not_idle')
             if 'P' in initial.get('pins', ''):
                 raise _GrblProbeAbort('?', '', 'already_triggered')
-            self._toolchange_force_modes(step, context['units'], changed_modes)
+            feed_restored = self._toolchange_force_modes(step, context['units'], changed_modes)
             step('G4 P0', timeout=10.0)
             frame = self._toolchange_frame(op, context, probe_clear=True)
             machine, offset = frame['machine'], frame['offset']
@@ -5464,6 +5666,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                                    position=(machine[0], machine[1], retract_z + offset[2]))
             for word in changed_modes:
                 step(word)
+            if not feed_restored:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % _("The feed was not restored."))
             return dict(evidence, ok=True, reason='ok',
                         contact_machine=contact_machine, contact_machine_z=contact_machine[2],
                         contact_xy=(contact_work[0], contact_work[1]),
@@ -5471,6 +5675,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                         wcs=frame['wcs'], report_inches=frame['report_inches'])
         except _GrblProbeAbort as abort:
             # Recovery never retracts: failure means the frame/physical position may be unknown.
+            if not motion_started:
+                self._toolchange_restore_refused(op, step, abort.status, abort.text, changed_modes)
             refused = self._toolchange_refused(op, abort.status, motion_started or
                                                self._toolchange_modes_forced(changed_modes))
             if not refused and (abort.status in ('cancelled', 'timeout', 'probe_invalid', 'port_error',
@@ -5485,6 +5691,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             return dict(evidence, reason=abort.status, refused=refused, map_may_be_stale=bool(motion_started))
         except (ValueError, TypeError, KeyError, OSError, serial.SerialException) as error:
             status = 'port_error' if isinstance(error, OSError) else 'invalid_frame'
+            if not motion_started:
+                self._toolchange_restore_refused(op, step, status, '', changed_modes)
             refused = self._toolchange_refused(op, status, motion_started or
                                                self._toolchange_modes_forced(changed_modes))
             if refused:
@@ -5582,6 +5790,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             return {'ok': True, 'reason': 'ok', 'new_offset_z': after['offset'][2], 'wcs': wcs,
                     'old_offset_z': float(snapshot['offset_z'])}
         except _GrblProbeAbort as abort:
+            if not write_attempted:
+                self._toolchange_restore_refused(op, step, abort.status, abort.text, changed_modes)
             if write_attempted or self._toolchange_modes_forced(changed_modes):
                 self._toolchange_recovery(op)
             self._toolchange_modes_warning(changed_modes)
@@ -5607,6 +5817,54 @@ class ToolGCodeSender(CNCjob, AppTool):
         measurement = self.toolchange
         return measurement is not None and measurement.state() == STATE_NEEDS_REMOVAL
 
+    def _tool_setup_block(self, action):
+        """
+        No cut while a tool setup is open. A measurement that was not applied leaves the work Z of the old tool.
+        A job that owns the port may need Stop before a new measurement. A hold without a job
+        (a console or macro line, a door, a console M6) refuses no Resume: Apply works after it.
+
+        :return: the reason that refuses `action`, or None.
+        """
+        if action == 'resume' and self._hold_at_tool_pause():
+            return None     # this Resume cuts nothing: it only ends the door state or the hold
+        if action not in ('start', 'resume', 'macro', 'spindle', 'console_cut'):
+            return None
+        if self._plate_removal_pending():
+            return self._plate_text()
+        measurement = self.toolchange
+        if measurement is None or measurement.state() != STATE_MEASURED:
+            return None
+        if action == 'resume':
+            situation = self._machine_situation()
+            if situation in ('program_pause', 'held', 'console_tool'):
+                return None
+        if measurement.mode == PLATE_FIXED:
+            return _('A tool measurement is not applied. In the Tool change tab press "%s" or "%s".') % (
+                apply_button_text(measurement.mode), _("Forget reference"))
+        return _('A tool measurement is not applied. In the Tool change tab press "%s".') % apply_button_text(
+            measurement.mode)
+
+    def _approval_state(self):
+        """A nonmodal question must not approve a different machine, operation or tool setup."""
+        op = self.grbl._grbl_op
+        if op is not None and op.name in MONITOR_OPS:
+            op = None
+        return (self.grbl.grbl_ser_port, self.grbl._grbl_safety_generation, self._grbl_brake_request,
+                self._toolchange_session_id, self._toolchange_request_id, self._position_generation,
+                self._last_work, self.grbl._last_wco, self.grbl._grbl_motion_blocked,
+                self.grbl._grbl_identity_pending, self.grbl._grbl_close_pending,
+                self._machine_situation(), self.grbl._controller_state, op, self._tool_pause,
+                self._hold_requested, self._hold_substate, self._plate_on_board,
+                self.toolchange.state() if self.toolchange is not None else None)
+
+    def _machine_question(self, title, text):
+        state = self._approval_state()
+        if not ask_beside_stop(self.app.ui, title, text):
+            return False
+        op = self.grbl._grbl_op
+        return (self.grbl.grbl_ser_port is state[0] and self._approval_state() == state
+                and (op is None or not op.cancel.is_set()))
+
     def _plate_removed_ok(self):
         """
         The gate of everything that can cut (GUI thread): a probe plate that was measured must be off the board.
@@ -5619,11 +5877,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             return False
         if not self._plate_on_board:
             return True
-        answer = QtWidgets.QMessageBox.question(
-            self, _("Tool change"), _("A tool was measured on the removable plate. Is the plate off the board?"),
-            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-            QtWidgets.QMessageBox.StandardButton.No)
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+        if not self._machine_question(
+                _("Tool change"), _("A tool was measured on the removable plate. Is the plate off the board?")):
             return False
         self._plate_on_board = False
         return True
@@ -5637,6 +5892,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._hold_now()
         self._toolchange_new_session()
         self._toolchange_refresh_ui(_("The tool-change reference was discarded."))
+        self._apply_machine_state()     # Start and Resume wait for no measurement now
 
     def _toolchange_discard(self, payload, session):
         """
@@ -5998,9 +6254,7 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         # A pending-reset home reservation only reads confirmation before permitting $H.
         if self.grbl._grbl_start_op('home', task, motion=True, allow_in_recovery=True):
-            self._invalidate_coordinates()
-            self._camera_new_session('home')
-            self._toolchange_new_session('home')
+            self._machine_reference_changed('home')
             self.app.inform.emit("%s" % _("The controller is doing a home cycle."))
 
     def _action_ok(self, action):
@@ -6085,6 +6339,9 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def action_allowed(self, action):
         """:return: None if the action is allowed in the present machine situation, else the reason text."""
+        maintenance = action == 'maintenance_macro'
+        if maintenance:
+            action = 'macro'
         if (action in ('spindle', 'spindle_off') and self.grbl._grbl_op is not None
                 and self.grbl._grbl_op.name == 'stream'
                 and self.grbl._grbl_op.__dict__.get('spindle_enabled') is False):
@@ -6104,11 +6361,14 @@ class ToolGCodeSender(CNCjob, AppTool):
             allowed += (action,)
         if situation in ('alarm', 'needs_home') and self._limit_jog():
             allowed += ('jog',)     # off the switch: the driver accepts 1 direction and refuses the rest
+        if self._jog_op() is not None:
+            allowed += ('hold',)     # Hold cancels a jog
         if action in allowed:
             if action == 'resume' and self._hold_decelerating():
                 return _("Wait for the feed hold to complete before resuming.")
-            if action in ('start', 'resume', 'macro', 'spindle') and self._plate_removal_pending():
-                return self._plate_text()
+            setup_reason = None if maintenance else self._tool_setup_block(action)
+            if setup_reason is not None:
+                return setup_reason
             if action in MOTION_ACTIONS and self.grbl._grbl_motion_blocked:
                 return str(self.grbl._grbl_motion_blocked)
             if action in MOTION_ACTIONS and action != 'home' and self.grbl._grbl_identity_pending is True:
@@ -6169,6 +6429,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         ui.hold_button.setChecked(paused and not decelerating)
         ui.hold_button.setText(_("Holding...") if decelerating else _("Resume") if paused else _("Hold"))
         ui.hold_button.setEnabled(not decelerating and ((sim or allowed['resume']) if paused else (sim or allowed['hold'])))
+        # a disabled Resume tells why in its tooltip, as Start does
+        hold_text = _("Feed hold. Resume continues the job.")
+        resume_reason = self.action_allowed('resume') if paused and not sim else None
+        ui.hold_button.setToolTip(hold_text if resume_reason is None else '%s\n%s' % (hold_text, resume_reason))
 
     def _on_start_stop_button(self):
         pending, active = self._job_button_state()
@@ -6389,8 +6653,13 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._action_ok('stop'):
             self._hold_now()
 
-    def _hold_now(self):
-        """Stop the running operation at once: feed hold, and the machine needs recovery."""
+    def _hold_now(self, keep_braking=True):
+        """
+        Stop the running operation at once: feed hold, and the machine needs recovery.
+
+        :param keep_braking: a Stop that still waits to write its reset byte keeps that request. False if the
+            caller starts its own reset.
+        """
         self._stop_continuous_jog()
         self._toolchange_new_session('stop')
         self._clear_tool_pause()
@@ -6406,7 +6675,15 @@ class ToolGCodeSender(CNCjob, AppTool):
                 op.cancel.set()
             written = self.grbl._grbl_write_realtime_locked(b'!')
             self.grbl._grbl_recovery = 'needs_reset'
+            # the new generation retired the waiting reset of an earlier Stop: it is requested again
+            port = self.grbl.grbl_ser_port
+            brake = None
+            if keep_braking and self._grbl_stop_phase == 'braking' and port is not None:
+                self._grbl_brake_request += 1
+                brake = (self.grbl._grbl_safety_generation, False, self._grbl_brake_request, port)
 
+        if brake is not None:
+            self._grbl_arm_brake(*brake)
         self._invalidate_coordinates()
         self._unlock_execution_view()
         if not written:
@@ -6433,13 +6710,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._simulation is not None:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Close the simulation first."))
             return
-        self._invalidate_coordinates()
         self._unlock_execution_view()
         self._invalidate_configuration()
         self._stop_continuous_jog()
-        self.grbl._last_wco = None
-        self._camera_new_session('reset')
-        self._toolchange_new_session('reset')
+        self._machine_reference_changed('reset')
         self._clear_tool_pause()
         self.sender_io.clear_commanded()
         with self.grbl._grbl_op_lock:
@@ -6465,12 +6739,16 @@ class ToolGCodeSender(CNCjob, AppTool):
                 written, receive_cleared = self._grbl_send_reset_locked(port)
 
         if wait_hold and port is not None:
-            self._grbl_brake_then_reset_later(generation, keep_position, request, port)
-            for delay, final in ((2000, False), (7000, True)):
-                QtCore.QTimer.singleShot(delay, lambda final=final: self._grbl_brake_watchdog(
-                    generation, keep_position, request, port, final))
+            self._grbl_arm_brake(generation, keep_position, request, port)
             return
         self._grbl_reset_written(written, receive_cleared, keep_position)
+
+    def _grbl_arm_brake(self, generation, keep_position, request, port):
+        """Start the hold wait of a Stop and the deadlines of its reset byte."""
+        self._grbl_brake_then_reset_later(generation, keep_position, request, port)
+        for delay, final in ((2000, False), (7000, True)):
+            QtCore.QTimer.singleShot(delay, lambda final=final: self._grbl_brake_watchdog(
+                generation, keep_position, request, port, final))
 
     def _grbl_send_reset_locked(self, port):
         """
@@ -6676,7 +6954,11 @@ class ToolGCodeSender(CNCjob, AppTool):
         This is the one handler that resumes the stream (the Resume button):
         after a tool change it rechecks the rest of the program with the new TLO under an active machine profile.
         """
-        if self._hold_decelerating() or not self._action_ok('resume') or not self._plate_removed_ok():
+        if self._hold_decelerating() or not self._action_ok('resume'):
+            return False
+        if self._hold_at_tool_pause():
+            return self._end_hold_at_tool_pause()
+        if not self._plate_removed_ok():
             return False
         if self._tool_pause is not None and self.grbl._grbl_op is None:
             return self._resume_tool_pause()
@@ -6718,7 +7000,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 c.generation != self.grbl._grbl_safety_generation):
             return      # Stop, Reset or a disconnect told the user
         state = self._tool_recheck_state()
-        # the version counts the accepted tool commands: `$G` and `$#` of the read are 2 of them
+        # the version counts the accepted tool commands: `$G` and `$#` of the read are 2 of them (`$$` is not counted)
         if state is None or (None not in c.tool_reports and state['version'] != c.version + 2):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                 "The machine state changed during the check of the tool change. Press Resume again."))
@@ -6726,9 +7008,33 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._hold_decelerating() or not self._action_ok('resume'):
             return
         if self._tool_change_recheck(c.tool_reports):
-            self._send_cycle_start()
+            self._send_cycle_start(tool_check=c)
 
-    def _send_cycle_start(self):
+    def _hold_at_tool_pause(self):
+        """:return: True if the job waits at its host tool pause and the controller is in a door state or a hold."""
+        op = self.grbl._grbl_op
+        return (self._tool_pause is not None and (op is None or op.name in MONITOR_OPS)
+                and self.grbl._controller_state in ('Hold', 'Door'))
+
+    def _end_hold_at_tool_pause(self):
+        """
+        The Resume of _hold_at_tool_pause() (GUI thread): only the cycle start. No job line starts, so the
+        measurement stays and Apply works in Idle; the next Resume goes on with the job.
+
+        :return: True if the cycle start was written.
+        """
+        # a report gives the substate of the door, but it can be older than the close of the door
+        report = self.grbl._grbl_refresh_state()
+        substate = self._hold_substate if report is None else str(
+            report.get('substate', report['state'].partition(':')[2]))
+        if self.grbl._controller_state == 'Door' and substate in ('1', '2', '3'):
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                "The safety door is not ready. Close the door, wait, then press Resume."))
+            return False
+        return self._send_cycle_start(_(
+            "The door state or the hold ended. The job did not start: press Resume again."))
+
+    def _send_cycle_start(self, done_text=None, tool_check=None):
         """Write the cycle start of a Resume, after the last checks (GUI thread)."""
         with self.grbl._grbl_op_lock:
             if self._hold_decelerating():
@@ -6757,6 +7063,15 @@ class ToolGCodeSender(CNCjob, AppTool):
                     self.grbl._grbl_op is None or self.grbl._grbl_op.cancel.is_set() or self.grbl._grbl_op.failed):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The previous job was abandoned. Press Reset, then Home."))
                 return False
+            # A tool command can finish while the operator considers the profile warning.
+            if tool_check is not None and (
+                    tool_check.op is not self.grbl._grbl_op or tool_check.op.cancel.is_set() or tool_check.op.failed or
+                    tool_check.generation != self.grbl._grbl_safety_generation or
+                    not self.grbl._grbl_tool_change_pending or self._tool_resume is None or
+                    self._tool_resume['version'] != tool_check.version + 2):
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                    "The machine state changed during the check of the tool change. Press Resume again."))
+                return False
             if self._machine_situation() == 'console_tool':
                 # a console M6: nothing acknowledged the tool change yet (a job does it in its stream reader)
                 if not self.grbl._grbl_write_realtime_locked(b'\xa3'):
@@ -6766,7 +7081,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         if not written:
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Not connected to a controller."))
             return False
-        self.app.inform.emit("%s" % _("Controller resumed."))
+        self.app.inform.emit("%s" % (done_text or _("Controller resumed.")))
         return True
 
     def _select_available_excellon(self, *args):
@@ -6911,6 +7226,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 setup = self.live_setup(op, profile, None, refresh=True)
                 self.probe_checked_sig.emit(lambda: resume(setup))
                 handed_over = True
+            except _ModalConflict as err:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % err)
             finally:
                 if not handed_over:
                     self.grbl._grbl_release(op)
@@ -7361,8 +7678,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         level = SenderGen._LevelInput(
             method=self.ui.al_method_radio.get_value(), snapshot=snapshot,
             seg_len=self._seg_len(target), home_wcs=home_wcs,
-            keep_markers=True, generation=self.levelling._al_generation, request=request,
-            split_moves=inputs.source != target.source_file or SenderGen.needs_segmentation(target))
+            keep_markers=True, generation=self.levelling._al_generation, request=request)
         return dataclasses.replace(inputs, level=level)
 
     def _profile_setup(self, op, profile, target=None, units=None, refresh=False, live_modes=False):
@@ -7399,17 +7715,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         return self._ask_profile_question(note, _("Resume anyway?"))
 
     def _ask_profile_question(self, note, question):
-        msgbox = FCMessageBox(parent=self.app.ui)
-        title = _("Machine profile")
-        msgbox.setWindowTitle(title)
-        msgbox.setText('<b>%s</b>' % title)
-        msgbox.setInformativeText('%s\n%s' % (note, question))
-        msgbox.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-        bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.ButtonRole.YesRole)
-        bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.ButtonRole.NoRole)
-        msgbox.setDefaultButton(bt_no)
-        msgbox.exec()
-        return msgbox.clickedButton() == bt_yes
+        return self._machine_question(_("Machine profile"), '%s\n%s' % (note, question))
 
     def _accept_check(self, profile, result):
         """
@@ -7548,8 +7854,24 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def on_start(self):
         # the edit check is first: a later state refresh can discard the edit of the view
-        if not self._program_edit_applied() or not self._action_ok('start') or not self._plate_removed_ok():
-            return
+        if not self._program_edit_applied() or not self._action_ok('start'):
+            return False
+        if self._plate_on_board:
+            # Start may already have been approved by automation for this particular job.
+            inputs = self._start_inputs(None)
+            if inputs is None:
+                return False
+            name = inputs.target.obj_options['name']
+            map_generation = self.levelling._al_generation
+            if not self._plate_removed_ok():
+                return False
+            if (self._target() is not inputs.target or inputs.target.obj_options['name'] != name or
+                    self._job_text(inputs.target) != inputs.source or not self._start_options_current(inputs) or
+                    self.grbl._start_seq != inputs.seq or self.levelling._al_generation != map_generation or
+                    not self._program_edit_applied() or not self._action_ok('start')):
+                self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                    "The program or machine state changed while the dialog was open. Press Start again."))
+                return False
         self._clear_tool_pause()
         self._sync_ecut_planner_tuning()    # for the time estimate and a probe run before the job
         # the WCO of an earlier session or job is not trusted
@@ -7654,9 +7976,8 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         :return: the Z and its frame, or None if the machine is not Idle or the position is not known
         """
-        if self.grbl._grbl_report_inches is None and self._grbl_read_report_units(op) != 'ok':
-            return None
-        if self.grbl._grbl_report_inches is None:
+        # read $13 each time: a stale value gives a wrong Z, and the restart moves in the wrong order
+        if self._grbl_read_report_units(op) != 'ok' or self.grbl._grbl_report_inches is None:
             return None
         modal_text, status = self.grbl._grbl_transact(op, '$G', timeout=5.0, echo=False)
         report = parse_grbl_status_report(self.grbl._grbl_query_status(op))
@@ -7730,7 +8051,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._grbl_read_report_units(op) != 'ok' or self.grbl._grbl_report_inches is None:
             return None, None, refused
         modal_text, status = self.grbl._grbl_transact(op, '$G', timeout=5.0, echo=False)
-        modal = parse_grbl_modal(modal_text if status == 'ok' else '')
+        try:
+            modal = _live_modal(modal_text if status == 'ok' else '')
+        except _ModalConflict as err:
+            return None, None, str(err)
         g92_active, offsets_text = self._read_g92_active(op)
         report = parse_grbl_status_report(self.grbl._grbl_query_status(op))
         if status != 'ok' or g92_active is None or report is None or op.cancel.is_set():
@@ -8799,7 +9123,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 return True
             # Firmware settings and unrestricted motion aren't part of native touch-off.
             if ('\n' in command or '\r' in command or validate_stream_lines([command], *self._line_limits()) is not None or
-                    not re.fullmatch(r'(?:\$(?:TPW|TLR|G|#)|\$J=[A-Z0-9+ .\-]+|'
+                    not re.fullmatch(r'(?:\$(?:TPW|TLR|G|#|\$)|\$J=[A-Z0-9+ .\-]+|'
                                      r'G43\.1\s+Z[+\-]?(?:\d+(?:\.\d*)?|\.\d+)|G49)',
                                      command, re.IGNORECASE)):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
@@ -8814,6 +9138,26 @@ class ToolGCodeSender(CNCjob, AppTool):
             if probe is not None and command == probe.get('command', '$#'):
                 probe['queued'] = True
             return True
+
+    def _drop_waiting_tool_commands(self):
+        """
+        The Tool state ended: a queued command that was not sent must not run at the next tool change. A command
+        on the wire is not in the queue; it stays busy until its reply. Call with _grbl_op_lock held.
+
+        :return: True if a command was dropped.
+        """
+        if not self.grbl._grbl_tool_commands:
+            return False
+        probe = self._tool_tlo_probe
+        if probe is not None and any(command == probe.get('command', '$#')
+                                     for command, _guard in self.grbl._grbl_tool_commands):
+            probe['done'].set()     # with no 'ok': the reader of the report gets None
+        self.grbl._grbl_tool_commands = []
+        self.grbl._grbl_tool_command_busy = False
+        return True
+
+    def _tell_tool_command_dropped(self):
+        self.app.inform.emit('[WARNING_NOTCL] %s' % _("The tool change ended. The waiting command was not sent."))
 
     def _grbl_stream_run(self, op, lines, numbers, check_mode, poll_interval, req=None, restart=None):
         """
@@ -9005,6 +9349,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 if done > executed[0]:
                     executed[0] = done
                     show_progress()
+            dropped = False
             with self.grbl._grbl_op_lock:
                 if self.grbl._grbl_op is not op or op.cancel.is_set() or op.failed or \
                         self.grbl.grbl_ser_port is not port:
@@ -9026,8 +9371,11 @@ class ToolGCodeSender(CNCjob, AppTool):
                             self._grbl_tool_fence_op = op
                     elif report['state'] in ('Run', 'Idle'):
                         self.grbl._grbl_tool_change_pending = False
+                        dropped = self._drop_waiting_tool_commands()
                 else:
                     self.grbl._grbl_claim_ownership(line)
+            if dropped:
+                self._tell_tool_command_dropped()
             self.emit_sender_status(report, op)
 
         def on_tool_change(m6_index=None):
@@ -9070,7 +9418,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 if probe is not None and last_command[0] == probe.get('command', '$#'):
                     probe['ok'] = text.lower() == 'ok'
                     probe['done'].set()
-                if text.lower() == 'ok' and self._tool_resume is not None:
+                # `$$` only reads: it is no command that the version of the tool change counts
+                if text.lower() == 'ok' and self._tool_resume is not None and last_command[0] != '$$':
                     command = last_command[0] or ''
                     new_tlo = re.fullmatch(r'G43\.1\s+Z([+\-]?(?:\d+(?:\.\d*)?|\.\d+))', command, re.IGNORECASE)
                     if new_tlo is not None:
@@ -9085,9 +9434,10 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % text)
 
         def on_stream_line(text):
-            # the reply lines of the `$#` that the recheck before Resume asked for
+            # the reply lines of the `$G`, `$#` or `$$` that the recheck before Resume asked for
             probe = self._tool_tlo_probe
-            if probe is not None and text.startswith('['):
+            if probe is not None and (re.match(r'\$\d+=', text) if probe.get('command') == '$$'
+                                      else text.startswith('[')):
                 probe['lines'].append(text)
             self._console_pending.append(text)
 
@@ -9107,6 +9457,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             on_line=on_stream_line,
             poll_status=True, poll_interval=poll_interval,
             on_status=on_status,
+            ordered=prefix_count,
             status_request=self.grbl._grbl_realtime_byte(b'?'),
             write_control=lambda data: self._grbl_stream_control(op, data),
             # the E-Cut adapter has its own M6 protocol: prepare_program() gives it the whole job
@@ -9269,10 +9620,26 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.grbl._grbl_abort_stream_locked(op, status if status in ('timeout', 'port_error') else 'error', text)
         return how
 
+    def _coolant_at_tool_pause(self, lines):
+        """
+        :param lines: the program lines before the M6 block.
+        :return: True if the coolant can be on there. An unknown state counts as on: M9 is safe.
+        """
+        coolant = None if self._job_start is None else set(self._job_start.coolant)
+        for line in lines:
+            for letter, value in SenderGen._code_words(line):
+                if letter == 'M' and value == 9:
+                    coolant = set()
+                elif letter == 'M' and value in (7, 8):
+                    coolant = (coolant or set()) | {value}
+        # the operator can switch it on beside the program (I/O tab): the last status reports tell that
+        states = self.sender_io.acc_states
+        return coolant is None or bool(coolant) or states.get('Flood') is True or states.get('Mist') is True
+
     def _grbl_tool_change_stop(self, op, res, lines, prefix_count, start_index):
         """
         The stream stopped before an M6 of a controller with no tool change (the worker): stop the spindle and
-        leave the stream epoch clean, as a normal end does. No abort, no recovery latch.
+        the coolant, and leave the stream epoch clean, as a normal end does. No abort, no recovery latch.
 
         :return: 'tool_change', or the 'how' of a failure.
         """
@@ -9280,7 +9647,12 @@ class ToolGCodeSender(CNCjob, AppTool):
         m6_index = next_index - 1
         if not SenderGen._has_m6(lines[m6_index]):
             m6_index -= 1       # an M0 line followed the M6 line
-        text, status = self.grbl._grbl_transact(op, 'M5')
+        # the pause owns the outputs: spindle, then coolant. Resume restores both from the program.
+        outputs = ['M5'] + (['M9'] if self._coolant_at_tool_pause(lines[:m6_index]) else [])
+        for command in outputs:
+            text, status = self.grbl._grbl_transact(op, command)
+            if status != 'ok':       # also a stop: nothing more is written
+                break
         with self.grbl._grbl_op_lock:
             if op.cancel.is_set() or status == 'cancelled':
                 return 'stopped'
@@ -9381,7 +9753,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                     and self.grbl._grbl_recovery is None and self._reported_stationary())
             homing = ((op is not None and (op.name == 'home' or op.homing))
                       or self.grbl._controller_state == 'Home')
-        self._hold_now()
+        self._hold_now(keep_braking=False)
         if not self.grbl._grbl_port_ready():
             return
         # A moving machine brakes in the feed hold; the reset byte waits until the hold is complete.
@@ -9542,8 +9914,29 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.app.inform.emit('[ERROR_NOTCL] %s' % _("Not connected to a controller."))
         return written
 
+    def _jog_op(self):
+        """The running jog that Hold cancels (a step jog or a held jog), else None."""
+        op = self.grbl._grbl_op
+        if op is None or op.name not in ('jog', 'continuous jog') or not self.grbl._grbl_port_ready():
+            return None
+        if op.name == 'jog' and isinstance(self.grbl.grbl_ser_port, EcutSenderPort):
+            return None     # that port gives no reply for a cancelled $J: its transaction would fail
+        return op
+
+    def _cancel_jog(self, op):
+        """Hold during a jog: the jog cancel byte, no further $J and no recovery."""
+        self._stop_continuous_jog()     # a held jog
+        if op.name == 'jog':
+            with self.grbl._grbl_op_lock:
+                self._cancelled_jog = op     # read by the write guard of this jog
+            self._grbl_realtime(b'\x85')
+
     def _on_hold_button(self):
         if self._action_ok('hold'):
+            op = self._jog_op()
+            if op is not None:
+                self._cancel_jog(op)
+                return
             dialog = self._simulation
             if dialog is not None and not self.grbl._grbl_port_ready():
                 # no controller: the button pauses the simulation
@@ -9987,6 +10380,10 @@ class ToolGCodeSender(CNCjob, AppTool):
 
     def _read_tool_reports(self):
         """:return: the replies of `$G`, `$#` and `?` (a worker thread; each is None if it was not read)."""
+        if self.grbl._grbl_report_inches is None:
+            # an external owner released during the tool change: the stream holds the port, its reader reads $13
+            value = parse_grbl_setting(self._read_tool_report('$$'), 13)
+            self.grbl._grbl_report_inches = value == 1.0 if value in (0.0, 1.0) else None
         return self._read_tool_report('$G'), self._read_tool_report('$#'), self._read_tool_report('?')
 
     def _tool_change_recheck(self, reports=None):
@@ -10006,7 +10403,11 @@ class ToolGCodeSender(CNCjob, AppTool):
         profile = active_profile_of(self.app)
         gc_text, offsets_text, status_text = self._read_tool_reports() if reports is None else reports
         report = parse_grbl_status_report(status_text)
-        modal = parse_grbl_modal(gc_text)
+        try:
+            modal = _live_modal(gc_text)
+        except _ModalConflict as err:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % str(err))
+            return False
         units = modal['units']
         if (gc_text is None or offsets_text is None or report is None or units is None or
                 self.grbl._grbl_report_inches is None):
@@ -10038,7 +10439,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             None if tlo is None else (tlo[2] if isinstance(tlo, tuple) else tlo) * factor,
             feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
-                                    plane=modal['plane'], arc_mode=modal['arc_mode'], axes=state['setup'].axes,
+                                    plane=modal['plane'], arc_mode=_controller_arc_mode(self.grbl.grbl_ser_port, modal),
+                                    axes=state['setup'].axes, grbl_digits=getattr(state['setup'], 'grbl_digits', None),
                                     tlo_xy=tlo_xy, spindle=modal.get('spindle'), speed=modal.get('speed'),
                                     feed=None if modal.get('feed') is None else modal['feed'] * factor)
         _out, result = prepare_output(state['text'], Purpose.STREAM, setup, profile, correct=False)
@@ -10066,10 +10468,15 @@ class ToolGCodeSender(CNCjob, AppTool):
         elif result.status is CheckStatus.PARTIAL:
             note = _('Machine profile: the rest of the program is partially checked after the tool change')
         report_gate(self.app, FileGate(note=note, result=result))
-        if note is None or self._confirm_profile_resume(note):
-            return True
-        self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
-        return False
+        if note is not None and not self._confirm_profile_resume(note):
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Cancelled."))
+            return False
+        if self._profile_unusable():
+            return False
+        if active_profile_of(self.app) != profile:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("The machine profile changed. Stop and start the job again."))
+            return False
+        return True
 
     def live_setup(self, op, profile, dialect=None, refresh=False):
         """
@@ -10093,17 +10500,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             cache = self._live_cache = (port, texts[0], texts[1])
         gc_text, offsets_text = cache[1], cache[2]
 
-        units = None
-        if gc_text:
-            for word, name in (('G20', 'inch'), ('G21', 'mm')):
-                if re.search(r'(?<![A-Z0-9.])%s(?![0-9.])' % word, gc_text):
-                    units = name
-        active_wcs = None
-        if gc_text:
-            try:
-                active_wcs = parse_grbl_active_wcs(gc_text)
-            except ValueError:
-                active_wcs = None
+        modal = _live_modal(gc_text)
+        units, active_wcs = modal['units'], modal['wcs']
 
         # Setup geometry is in millimetres, independently of the modal units of G-code words.
         inches = self.grbl._grbl_report_inches
@@ -10143,21 +10541,32 @@ class ToolGCodeSender(CNCjob, AppTool):
             elif 'wpos' in report and 'wco' in report:
                 machine_pos = scaled(tuple(w + c for w, c in zip(report['wpos'], report['wco'])))
 
-        modal = parse_grbl_modal(gc_text)
+        # A job's preprocessor is not evidence of the connected firmware.
+        digits = None
         if isinstance(port, EcutSenderPort):
             dialect = 'ECUT'
+        else:
+            if (dialect or '').lower() in ('ecut', 'e-cut'):
+                dialect = None
+            identity = getattr(self.grbl, '_grbl_identity', None) or {}
+            firmware = (identity.get('firmware') or '').lower()
+            if (firmware == 'grblhal' or getattr(self.grbl, '_grbl_grblhal', False)
+                    or (self.grbl._grbl_caps or {}).get('grblhal')):
+                digits = 9
+            elif firmware == 'grbl':
+                digits = 8
         setup = setup_from_controller(profile, dialect, units, machine_pos, wcs_offsets, active_wcs, g92, tlo,
                                       feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
-                                    plane=modal['plane'], arc_mode=modal['arc_mode'],
-                                    axes=(self.grbl._grbl_caps or {}).get('axes'),
+                                    plane=modal['plane'], arc_mode=_controller_arc_mode(port, modal),
+                                    axes=(self.grbl._grbl_caps or {}).get('axes'), grbl_digits=digits,
                                     tlo_xy=tlo_xy, spindle=modal['spindle'], speed=modal['speed'],
                                     feed=None if modal['feed'] is None or factor is None else modal['feed'] * factor)
         self.live_setup_key = (setup.profile_hash,
                                None if wcs_offsets is None else tuple(sorted(setup.wcs_offsets.items())),
                                active_wcs, setup.g92, setup.tlo, setup.start, setup.units,
                                setup.distance_mode, setup.arc_mode, setup.plane, setup.motion_mode, setup.feed_mode,
-                               setup.feed, setup.spindle, setup.speed, setup.tlo_xy)
+                               setup.feed, setup.spindle, setup.speed, setup.tlo_xy, setup.grbl_digits)
         return setup
 
     def live_setup_changed(self, old_key, op, profile, dialect=None):
@@ -10332,16 +10741,10 @@ class ToolGCodeSender(CNCjob, AppTool):
             if any(not math.isfinite(value) for point in points for value in point):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The height map contains invalid values."))
                 return
-            segment = None
-            if self._job_text(target) != target.source_file or SenderGen.needs_segmentation(target):
-                segment = self._seg_len(target)
-                lines, _count = split_long_moves(
-                    lines, segment,
-                    decimals=target.coords_decimals)
             # a private engine: the simulated heights stay out of the interpolation state of the real map
             leveler = LevellingEngine(self.app, arc_segment=self.levelling._al_arc_segment(target))
             job = SenderGen.job_proxy(target, lines)
-            job.level_segment = segment
+            job.level_segment = self._seg_len(target)
             result = leveler.autolevell_gcode(
                 job, self.ui.al_method_radio.get_value(),
                 snapshot=(points, target.units.upper(), self.levelling._al_grid_tolerance()), strict=True)
@@ -10820,6 +11223,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         # A queued reader report may predate the ownership already seen at the port.
         if '_sender_port' not in report:
             self.grbl._grbl_update_ownership(report)
+        if self.grbl._grbl_units_stale:
+            self._grbl_read_units_after_release(report['state'].split(':')[0])
         camera_scale = self._camera_report_scale()
         machine = self._report_machine_position(report, self.grbl._last_wco)
         if machine is not None and camera_scale is not None:
@@ -10947,8 +11352,11 @@ class ToolGCodeSender(CNCjob, AppTool):
                                         _sender_generation=op.safety_generation, _sender_time=time.monotonic()))
 
     def _invalidate_coordinates(self):
+        self._position_generation += 1
+        self._last_work = None
         self.grbl._last_wco = None
-        if self.ui is not None and not self._kept_across_reset:
+        # The Plot 3D overlay can be destroyed before the port-closed signal arrives.
+        if self.ui is not None and not self._kept_across_reset and not _qt_deleted(self.ui.status_strip):
             self.ui.status_strip.set_position(None, None)
         if self.view3d is not None:
             try:

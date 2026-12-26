@@ -956,6 +956,35 @@ class TestCameraRegistrationWorkflow(unittest.TestCase):
             ask.assert_called_once()
         self.assertEqual(requested, [True])
 
+    def test_apply_applies_with_the_current_reference_and_is_invalidated_by_a_changed_one(self):
+        box = 'appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question'
+        apply_path = 'appPlugins.ToolGcodeSender.SenderRegistrationUI.apply_registration'
+        yes = QtWidgets.QMessageBox.StandardButton.Yes
+
+        for changes, applied in (({}, True), ({'wco': (11.0, 20.0)}, False)):
+            with self.subTest(applied=applied):
+                _app, ui, _obj = self.make_ui()
+                self.add_two_pairs(ui)
+                ui.on_preview()
+                self.assertIsNotNone(ui.fit)
+                fit = ui.fit
+                requested = []
+                ui.validate_sig.connect(lambda: requested.append(True))
+                with patch(box, return_value=yes), patch(apply_path) as apply_mock:
+                    ui.on_apply()
+                    self.assertEqual(requested, [True])
+                    ui.on_camera_reference(self.observation(3.0, 4.0, **changes))
+                if applied:
+                    apply_mock.assert_called_once()
+                    self.assertIs(apply_mock.call_args.args[2], fit)
+                else:
+                    apply_mock.assert_not_called()
+                self.assertIsNone(ui.fit)
+                self.assertEqual(ui.registration.design, [])
+                self.assertEqual(ui.registration.measured, [])
+                self.assertTrue(ui.result_label.text())
+                self.assertTrue(ui.use_selected_button.isEnabled())
+
     def test_registration_apply_refuses_an_impossible_board_and_asks_for_a_turned_one(self):
         box = 'appPlugins.ToolGcodeSender.SenderRegistrationUI.QtWidgets.QMessageBox.question'
         no = QtWidgets.QMessageBox.StandardButton.No

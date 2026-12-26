@@ -125,6 +125,8 @@ def make_levelled_stream_tool(fake, text=JOB, frame=FRAME, imported=False, check
     :return: (tool, target)
     """
     tool = make_stream_tool(fake, source=text, check_mode=check_mode)
+    # the moves of JOB (2..3 mm) stay as they are: these tests follow the lines of the job
+    tool.app.options['tools_grbl_seg_len'] = 10.0
     target = make_job_target(text)
     tool.app.collection.get_by_name.return_value = target
     tool.app.worker_task.emit.side_effect = lambda task: task['fcn'](*task.get('params', []))

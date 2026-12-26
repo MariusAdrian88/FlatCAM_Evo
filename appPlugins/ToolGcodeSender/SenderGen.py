@@ -19,7 +19,7 @@ from appPlugins.Common.grbl.grbl_client import validate_stream_lines, GRBL_RX_BU
 from appPlugins.ToolGcodeSender import SenderEstimate
 from appPlugins.Common.gcode_arcs import arcs_need_live_modes, split_arcs
 from appPlugins.Common.gcode_segment import (
-    _ModalState, _WORD_RE, _words, _fmt, ambiguous_block, parse_toolpath, split_long_moves)
+    _ModalState, _WORD_RE, _words, _fmt, ambiguous_block, parse_toolpath)
 
 _COMMENT_PAREN_RE = re.compile(r'\([^)]*\)')
 # a word starts at its letter, also after a number (N10M1, G1X2M01), as in _words()
@@ -381,6 +381,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     seen = set()    # the mode groups that the skipped lines set
     fixed = set()   # the axes that an absolute move of the program placed
     plunge_feed, feeds = None, []
+    program_speed = None    # the S of the program, not the one of the controller
     if initial is not None:
         if initial.units in ('MM', 'IN'):
             state.units = 20 if initial.units == 'IN' else 21
@@ -449,7 +450,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 if feed is not None and feed > 0:
                     feeds.append(feed)
             elif k == 'S':
-                speed = value
+                speed = program_speed = value
                 seen.add('speed')
             elif k == 'T':
                 tool = value
@@ -504,6 +505,9 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         raise ValueError(_("The X, Y and Z position before the selected line is not known. Start from Beginning."))
     if state.a_seen and (state.a is None or not math.isfinite(state.a)):
         raise ValueError(_("The A position before the selected line is not known. Start from Beginning."))
+    # before the loop below adds the axes of the resumed lines: did an absolute move of the program set Z?
+    # A program that names no work Z at all (a laser) has the Z of the job start as its intended depth.
+    z_set = 'Z' in fixed or not any(_has_work_z(_code_words(line)) for line in lines)
     if not tool_change and not {'X', 'Y', 'Z', 'A'} <= fixed:
         # A spindle start or other non-motion block can precede the first incremental move.
         distance = state.dist
@@ -541,17 +545,19 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     clearance = max(travel, z)
     resumed = list(lines[start_line - 1:])
     replacement, replacement_speed = None, None
-    startup_speed = None
+    startup_speed, start_index = None, None
     if tool_change:
         # S and M may arrive in either order. Never seed a new start with the previous tool's RPM.
         motion = state.motion
-        for line in resumed:
+        for index, line in enumerate(resumed):
             words = _code_words(line)
             if ('M', 6) in words:
                 break
             for k, value in words:
                 if k == 'M' and value in (3, 4, 5):
                     replacement = value
+                    if start_index is None and value != 5:
+                        start_index = index
                 elif k == 'S':
                     if startup_speed is None:
                         startup_speed = value
@@ -565,6 +571,11 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 break
             if motion != 0 and any(k in 'XYZAIJKR' for k, v in words):
                 break
+        if replacement in (3, 4) and replacement_speed is None and program_speed is not None and program_speed > 0:
+            # S is modal in GRBL: a bare M3/M4 takes the S that the program set before the tool change
+            resumed[start_index] = '%s S%s' % (_strip_comments(resumed[start_index]).rstrip(),
+                                               _fmt(program_speed, decimals))
+            replacement_speed = program_speed
         if replacement is not None:
             spindle, speed = 5, 0
         elif replacement_speed is not None:
@@ -572,10 +583,14 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
             speed = startup_speed if spindle in (3, 4) else 0
             if spindle in (3, 4) and (replacement_speed <= 0 or not math.isfinite(replacement_speed)):
                 raise ValueError(_("A positive spindle speed is needed for the replacement tool."))
+    # without a Z of the program there is no plunge: the tool stays at the clearance until the next Z word
+    if not z_set and _cut_before_z(resumed, state.dist, state.motion):
+        raise ValueError(_("The program does not set Z before this point, and a cut comes before its next Z value. "
+                           "The depth is not known."))
     # a feed is needed only where the re-entry has a feed move: the plunge, or a feed motion before any F word
     feed_known = feed is not None and feed > 0
     # (an unknown feed is treated like a feed of 0: GRBL would use a leftover F, for example of a probe)
-    if not feed_known and (z < clearance or _feed_motion_before_f(resumed, state.motion)):
+    if not feed_known and ((z_set and z < clearance) or _feed_motion_before_f(resumed, state.motion)):
         raise ValueError(_("A positive feed rate is needed before the selected line."))
     if not feed_known:
         feed = None
@@ -603,7 +618,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         out.extend([move_z, move_xy])
     out.append('M%d' % spindle + ('' if speed is None else ' S%s' % _fmt(speed, decimals)))
     startup_dwell = None
-    if tool_change and spindle in (3, 4) and z < clearance:
+    if tool_change and spindle in (3, 4) and z_set and z < clearance:
         startup_dwell = _take_startup_dwell(resumed)
     if startup_dwell is not None:
         out.append(startup_dwell)
@@ -611,7 +626,9 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         # G4 P is in seconds; '%g' gives 3 and 1.5, never an exponent for 0..60
         out.append('G4 P%g' % spindle_dwell)
     out.extend('M%d' % m for m in sorted(coolant))
-    if feed is not None:
+    if feed is not None and not z_set:
+        out.append('F%s' % _fmt(feed / scale, decimals))
+    elif feed is not None:
         # the plunge feed of the program, else its lowest feed: the last F word is often the XY feed
         plunge = plunge_feed or min(feeds, default=feed)
         out.append('G1 Z%s F%s' % (_fmt(z, decimals), _fmt(plunge / scale, decimals)))
@@ -632,8 +649,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     else:
         out.append('G%d' % state.motion if state.motion is not None else 'G80')
     if spindle not in (3, 4):
-        if z < 0 and ((initial is not None and initial.spindle in (3, 4)) or
-                      any(_starts_spindle(line) for line in lines)):
+        if z_set and z < 0 and ((initial is not None and initial.spindle in (3, 4)) or
+                                any(_starts_spindle(line) for line in lines)):
             # the re-entry would put the tool into the material before the M3 of the job
             raise ValueError(_("The tool is below Z0 with the spindle off at this line. Start from another line."))
         if spindle_dwell > 0:
@@ -646,6 +663,42 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
 
 def _code_words(line):
     return _words(''.join(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].split()))
+
+
+def _has_work_z(words):
+    """
+    A Z of the program in work coordinates, which a move or G92/G10 uses. G53 and G28/G30 name a machine
+    position, G43.1 a tool length.
+    """
+    return (any(k == 'Z' for k, _v in words) and
+            not any(k == 'G' and v in (28, 30, 43.1, 53) for k, v in words))
+
+
+def _cut_before_z(lines, dist, motion):
+    """
+    For a restart where the program did not set Z: True if a feed move, or a Z value that depends on the
+    present Z (G91, G92, G10), comes before the first absolute work Z of `lines`.
+    """
+    for line in lines:
+        words = _code_words(line)
+        codes = {v for k, v in words if k == 'G'}
+        if codes & {90, 91}:
+            dist = 91 if 91 in codes else 90
+        for k, value in words:
+            if k == 'G' and (value in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 73, 76, 80) or 81 <= value <= 89):
+                motion = value
+        if codes & {28, 30}:
+            continue
+        has_z = _has_work_z(words)
+        if codes & {10, 92}:
+            if has_z:
+                return True
+            continue
+        if has_z:
+            return dist == 91
+        if motion not in (None, 0, 80) and any(k in 'XYAIJKR' for k, _v in words):
+            return True
+    return False
 
 
 def _take_startup_dwell(lines):
@@ -721,7 +774,9 @@ def _dwell_after_spindle_start(lines, seconds, motion):
                 k == 'M' and v in (0, 1, 2, 5, 30) for k, v in words):
             free = index
     if free is not None:
-        lines[free] = '%s G4 P%g' % (lines[free].split(';', 1)[0].rstrip(), seconds)
+        # a ';' inside '( )' is comment text: only a ';' comment goes, the G4 must not follow it
+        code = ''.join(part for part in _split_comments(lines[free]) if not part.startswith(';'))
+        lines[free] = '%s G4 P%g' % (code.rstrip(), seconds)
 
 
 def tool_change_resume(lines, m6_index, next_index, travel_z, units, decimals, spindle_dwell, initial, live_z=None,
@@ -756,11 +811,6 @@ def check_tool_change_job(lines, numbers, travel_z, units, decimals, spindle_dwe
         except ValueError as err:
             return _("Line %d: %s") % (numbers[index], err)
     return None
-
-
-def needs_segmentation(target_obj):
-    """:return: True if the G-code of the CNCJob was not made with segmented lines."""
-    return target_obj.is_segmented_gcode is not True
 
 
 def job_proxy(target_obj, lines):
@@ -885,7 +935,6 @@ class _LevelInput:
     keep_markers: bool = False  # the marker lines of the fixed sequences stay (an active profile)
     generation: int = None      # the generation of the height map
     request: object = None      # the _StartRequest of the Start, or None
-    split_moves: bool = True
     live_modes: tuple = None    # (plane, motion) that the controller reported at the Start ('G17', 'G0'), or None
 
 
@@ -1177,16 +1226,11 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
     if job.stream_units is None and not sets_units(lines):
         prepared.error = _("Set G20 or G21 before the first move of a levelled job.")
         return prepared
-    if level.split_moves:
-        from appPlugins.Common.levelling_core import LevellingEngine
+    from appPlugins.Common.levelling_core import LevellingEngine
 
-        # The GUI measured seg_len in the original file units.
-        segment = level.seg_len * LevellingEngine._al_text_scale(target)[1] / LevellingEngine._al_text_scale(job)[1]
-        lines, count = split_long_moves(lines, segment, decimals=target.coords_decimals)
-        if count:
-            prepared.diagnostics.append('%s: %d' % (_("Long G1 moves split for the levelling"), count))
-            job.tools['job']['gcode'] = '\n'.join(lines) + '\n'
-        job.level_segment = segment
+    # The levelling splits each longer move. The GUI measured seg_len in the original file units.
+    job.level_segment = (level.seg_len * LevellingEngine._al_text_scale(target)[1]
+                         / LevellingEngine._al_text_scale(job)[1])
     stats = {}
     result = autolevell(job, level.method, snapshot=level.snapshot,
                         diagnostics=prepared.diagnostics, home_wcs=level.home_wcs, strict=True, stats=stats)

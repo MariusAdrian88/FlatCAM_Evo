@@ -8,8 +8,7 @@ from copy import deepcopy
 from math import isfinite
 import time
 
-from PyQt6 import QtCore, QtWidgets
-
+from appGUI.MachineQuestion import ask_beside_stop
 from appMCP import Approvals
 
 
@@ -57,25 +56,6 @@ def _checked_job(job, text):
     if not gate.ok or gate.ask_source or gate.result is None:
         raise ValueError(gate.error or gate.source_note or 'A checked machine profile is required for Start.')
     return deepcopy(gate)
-
-
-def _confirm_beside_stop(app, text):
-    """A question that is not modal: the Stop and Hold buttons of the sender stay usable while it is open."""
-    box = QtWidgets.QMessageBox(app.ui)
-    box.setWindowTitle('FlatCAM Automation')
-    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    box.setText(text)
-    buttons = QtWidgets.QMessageBox.StandardButton
-    box.setStandardButtons(buttons.Yes | buttons.No)
-    box.setDefaultButton(buttons.No)
-    box.setWindowModality(QtCore.Qt.WindowModality.NonModal)
-    loop = QtCore.QEventLoop()
-    box.finished.connect(loop.quit)
-    box.show()
-    loop.exec()
-    approved = box.clickedButton() == box.button(buttons.Yes)
-    box.deleteLater()
-    return approved
 
 
 def _permission(client, action):
@@ -207,7 +187,7 @@ def dispatch(client, name, args):
                 prompt += 'Configured RPM: %s\n' % details['rpm']
             prompt += 'Approve this action only? Native safety checks still apply.'
             prompt = prompt.replace('<', r'\x3c')
-            if not (_confirm_beside_stop(client.app, prompt) if stops_spindle
+            if not (ask_beside_stop(client.app.ui, 'FlatCAM Automation', prompt) if stops_spindle
                     else client.app.automation_tool._confirm_dialog(prompt)):
                 return _error('cancelled', 'Machine action declined.')
             _permission(client, action)

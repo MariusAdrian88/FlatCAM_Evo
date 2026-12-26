@@ -169,6 +169,80 @@ def test_close_during_a_save_does_not_wait_for_the_next_task_of_the_worker(shutd
         assert worker.wait(5000)
 
 
+def test_close_during_a_save_ends_a_held_jog_and_a_failed_save_keeps_the_machine(shutdown, tmp_path):
+    from appHandlers.appIO import appIO
+
+    class HeldSender:
+        """A connected Sender with a jog held by a key and by its button."""
+
+        def __init__(self):
+            self.connected = True
+            self.press_jog()
+
+        def _release(self, _tool, pressed):
+            self.key_held = pressed
+
+        def press_jog(self):
+            # a fresh press of the jog button/key, as the operator does after a cancelled close
+            if self.connected:
+                self.jogging = True
+                self.key_held = True
+                self._sender_keys_down = {7: SimpleNamespace(run=self._release)}
+
+        def _stop_continuous_jog(self):
+            self.jogging = False
+
+        def release_held_jog(self):
+            from appPlugins.ToolGcodeSender import SenderKeys
+            try:
+                SenderKeys.release_all(self)
+            finally:
+                self._stop_continuous_jog()
+
+        def stop_machine(self):
+            self.connected = False
+
+    s = shutdown
+    sender = HeldSender()
+    s.app.grbl_sender_tool = sender
+    s.app.should_we_save = False
+    s.app._check_in_progress = True
+    s.action.trigger()
+    assert s.window.isVisible()
+    assert not sender.key_held and not sender.jogging
+    assert sender.connected
+
+    s.app._check_in_progress = False
+    sender.press_jog()
+    s.app.save_in_progress = True
+    s.action.trigger()            # the user closes the window while the save runs
+
+    # the close is deferred to the end of the save, but the held jog ends at the close request
+    assert s.window.isVisible()
+    assert s.app.close_after_save is True
+    assert sender.jogging is False
+    assert sender.key_held is False
+    assert sender.connected is True
+
+    # the save fails: the close is cancelled, the app stays open and the machine stays connected,
+    # so the operator can jog again with a fresh press
+    appIO(s.app)._on_project_save_done(str(tmp_path / 'Board.FlatPrj'), False, False, True)
+    assert s.app.close_after_save is False
+    assert s.window.isVisible()
+    assert sender.connected is True
+    sender.press_jog()
+    assert sender.jogging is True
+
+    # a later successful save of a new close request quits through the deferred path
+    s.app.should_we_save = False      # the new save covers the changes the failed one left dirty
+    s.app.save_in_progress = True
+    s.action.trigger()
+    assert s.app.close_after_save is True
+    end_save(s, tmp_path)
+    s.lifecycle.quit_application.assert_called_once_with()
+    assert sender.connected is True       # the fixture quit is a mock: no stop routing ran here
+
+
 def test_close_during_a_failed_save_keeps_the_app_open(shutdown, tmp_path):
     from appHandlers.appIO import appIO
     s = shutdown

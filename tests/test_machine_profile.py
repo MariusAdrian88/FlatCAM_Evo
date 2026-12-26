@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import random
 
 import pytest
 
@@ -247,16 +248,17 @@ def test_unverified_record_alone_gives_partial():
     assert result.violations[0].message and not has_reject(result)
 
 
-def test_a_axis_is_a_warning_with_a_4_axis_controller():
+def test_a_axis_is_a_warning_with_a_4_axis_controller(subtests):
     import dataclasses
     from appCommon.machine_profile.check import check_motion
-    text = 'G00 X1\nG01 X2 A90 F100\n'
-    for axes, reason in (('XYZA', 'A is not checked'), ('XYZ', 'outside the supported set')):
-        records = interpret(text, dataclasses.replace(_known_setup(), axes=axes))
-        assert records[0].verified and not records[1].verified
-        assert reason in records[1].unverified_reason
-        result = check_motion(records, _bed_profile())
-        assert result.status is CheckStatus.PARTIAL and not has_reject(result)
+    for text in ('G00 X1\nG01 X2 A90 F100\n', 'G0 X10\nG0 A90\n'):
+        for axes, reason in (('XYZA', 'A is not checked'), ('XYZ', 'outside the supported set')):
+            with subtests.test(text=text, axes=axes):
+                records = interpret(text, dataclasses.replace(_known_setup(), axes=axes))
+                assert records[0].verified and not records[1].verified
+                assert reason in records[1].unverified_reason
+                result = check_motion(records, _bed_profile())
+                assert result.status is CheckStatus.PARTIAL and not has_reject(result)
 
 
 def test_unknown_start_keeps_the_known_destination_out_of_the_bed():
@@ -1501,7 +1503,7 @@ def test_violation_popup_drawing_preserves_unrelated_shapes(violation_popup):
 _GC_G90 = 'G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0'
 
 
-def _macro_tool(gc_answers, mpos='10.000,20.000,-5.000', threaded=False):
+def _macro_tool(gc_answers, mpos='10.000,20.000,-5.000', threaded=False, source=None, offset_x=0):
     """A Sender on a fake controller (the answers of $G in order, the last one repeats), with a 200 mm bed."""
     import threading
     from unittest.mock import MagicMock, patch
@@ -1514,13 +1516,15 @@ def _macro_tool(gc_answers, mpos='10.000,20.000,-5.000', threaded=False):
             if cmd == '$G':
                 text = gc_answers.pop(0) if len(gc_answers) > 1 else gc_answers[0]
                 self._send('[GC:%s]' % text, 'ok')
+            elif cmd == '$#' and offset_x:
+                self._send('[G54:%s,0,0]' % offset_x, '[G92:0,0,0]', '[TLO:0]', 'ok')
             elif cmd == '?':
                 self._send('<Idle|MPos:%s|FS:0,0>' % mpos)
             else:
                 super()._answer(cmd)
 
     fake = Modal()
-    tool = make_stream_tool(fake)
+    tool = make_stream_tool(fake, source=source)
     tool._plugin_active = True
     tool.grbl._grbl_report_inches = False
     tool.op_changed_sig.emit.side_effect = tool._apply_machine_state
@@ -1553,6 +1557,83 @@ def test_macro_outside_the_bed_is_refused(line, gc, mpos, written):
         tool.run_macro([line])
     assert bool(_macro_written(fake, line)) is written
     assert (tool._stream_setup, tool._stream_setup_key) == ('job setup', 'job key')
+
+
+def test_macro_approval_requires_the_checked_profile(subtests):
+    from unittest.mock import patch
+    from appPlugins.ToolGcodeSender import Sender as sender_module
+
+    lines = ['G0 X150', 'G0 A90']
+    for bed, problem in ((100, None), (None, None), (200, 'broken'), (200, None)):
+        with subtests.test(bed=bed, problem=problem):
+            tool, fake, _, patches = _macro_tool([_GC_G90])
+
+            def approve(note):
+                profile.return_value = None if bed is None else _bed_profile(bed_x=bed)
+                error.return_value = problem
+                return True
+
+            tool._confirm_profile_stream.side_effect = approve
+            with patches[0] as profile, patches[1], \
+                    patch.object(sender_module, 'active_profile_problem', return_value=None) as error:
+                tool.run_macro(lines)
+            assert [c for c in fake.commands() if c in lines] == (lines if bed == 200 and not problem else [])
+
+
+def test_conflicting_controller_modes_never_send_motion(subtests):
+    line = 'G0 X50'
+    for start in (False, True):
+        for refresh in (False, True):
+            for modes in ('G21', 'G20 G21', 'G21 G20', 'G21 G91', 'G21 G18', 'G21 G93', 'G21 G1',
+                          'M7 M8', 'M8 M9', 'M9 M7', 'G020 G21', 'G20.0 G21', 'G21 G91.0',
+                          'M008.0 M9', 'G20x G21', 'M9 M8.1.0', 'G21]\n[gc:G20', 'G021.0 G43.1 G91.1 M50'):
+                with subtests.test(start=start, refresh=refresh, modes=modes):
+                    allowed = modes in ('G21', 'M7 M8', 'G021.0 G43.1 G91.1 M50')
+                    report = _GC_G90.replace('M9' if modes.startswith('M') else 'G21', modes)
+                    answers = [report if allowed else _GC_G90] if refresh else []
+                    answers.append(report)
+                    tool, fake, _, patches = _macro_tool(answers, source=line + '\n')
+                    tool._confirm_units = lambda prepared: True
+                    tool.job_prepared_sig.emit.side_effect = tool._on_job_prepared
+                    with patches[0], patches[1]:
+                        if start:
+                            tool.on_start()
+                        else:
+                            tool.run_macro([line])
+                    assert bool(_macro_written(fake, line)) == allowed, (modes, fake.commands())
+                    if not allowed:
+                        assert tool.grbl._grbl_op is None
+
+
+def test_grbl_leading_zeroes_count_towards_the_digit_limit(subtests):
+    from appPlugins.Common.grbl.grbl_protocol import grbl_capabilities, parse_grbl_identity
+
+    for firmware in ('Grbl', 'grblHAL', None):
+        for start in (False, True):
+            for offset, allowed in [(-5, firmware == 'grblHAL'), (195, firmware == 'Grbl')]:
+                with subtests.test(firmware=firmware, start=start, offset=offset):
+                    line = 'G0 X000000009'
+                    tool, fake, _, patches = _macro_tool([_GC_G90], offset_x=offset, source='G21\n' + line + '\n')
+                    identity = parse_grbl_identity('[FIRMWARE:%s]' % firmware if firmware else '[OPT:V,15,128]')
+                    tool.grbl._grbl_identity = identity
+                    tool.grbl._grbl_caps = grbl_capabilities(identity)
+                    tool.job_prepared_sig.emit.side_effect = tool._on_job_prepared
+                    with patches[0], patches[1]:
+                        if start:
+                            tool.on_start()
+                        else:
+                            tool.run_macro([line])
+                    assert bool(_macro_written(fake, line)) is allowed
+
+
+def test_grbl_digit_limit_applies_to_arc_endpoints_and_centers():
+    for line, allowed in [('G0 X10.12345', True), ('G0 X0000000010', False),
+                          ('G2 X0000000010 Y20 I-7.5 J0 F100', False),
+                          ('G2 I10 J11 F100', True), ('G2 I0000000010 J11 F100', False)]:
+        tool, fake, _, patches = _macro_tool([_GC_G90], offset_x=-5)
+        with patches[0], patches[1]:
+            tool.run_macro([line])
+        assert bool(_macro_written(fake, line)) is allowed
 
 
 def test_macro_refuses_when_the_machine_state_changed_after_the_check():
@@ -1790,3 +1871,64 @@ def test_a_feed_mode_that_is_not_mm_per_minute_never_passes_the_feed_limit():
     assert not _kinds(program, _bed_profile(), feed_mode=None)[1]
     # the F word of the inverse time mode is no feed after G94
     assert [k for k, _l, _s in _kinds('G93\nG1 X50 F20\nG94\nG1 X60\n', profile)[1]] == [ViolationKind.UNVERIFIED] * 2
+
+
+# ---------------------------------------------------------------- GRBL half circles and the start units (rule 8)
+
+def test_grbl_half_circle_is_a_half_turn_and_a_full_circle_stays_refused():
+    profile = _bed_profile(bed_x=200.0, bed_y=200.0)
+    grbl = dict(source='controller', dialect='GRBL_11')
+    for text in ('G0 X192.999 Y25.020\nG2 X198.999 Y33.020 I3 J4 F100\n',
+                 'G0 X198.999 Y33.020\nG3 X192.999 Y25.020 I-3 J-4 F100\n'):
+        result, found = _kinds(text, profile, **grbl)
+        assert found == []
+    _, found = _kinds('G0 X198 Y100\nG2 X198 Y100 I3 J0 F100\n', profile, **grbl)
+    assert found == [(ViolationKind.OUT_OF_BED, 2, 'reject')]
+    rng = random.Random(1)
+    lines = []
+    for _ in range(500):
+        x, y = rng.randrange(10000, 190000), rng.randrange(10000, 190000)
+        i, j = rng.randrange(1, 4000), rng.randrange(-4000, 4000)
+        lines.append('G0 X%.3f Y%.3f\n%s X%.3f Y%.3f I%.3f J%.3f F100' % (
+            x / 1e3, y / 1e3, rng.choice(('G2', 'G3')), (x + 2 * i) / 1e3, (y + 2 * j) / 1e3, i / 1e3, j / 1e3))
+    records = interpret('\n'.join(lines), _known_setup(**grbl))
+    extents = [r.arc_extent for r in records if r.arc_extent is not None]
+    assert len(extents) == 500 and max(abs(e - math.pi) for e in extents) < 1e-3
+
+
+@pytest.mark.parametrize('live, unit, fits, outside', [('mm', 'G20', 5, 9), ('inch', 'G21', 127, 228)])
+def test_the_first_unit_word_sets_the_units_of_a_corrected_program(live, unit, fits, outside):
+    from appCommon.machine_profile.correct import CorrectionRefused
+    profile = _bed_profile(bed_x=200.0, bed_y=200.0, calibration={'matrix': _SHEAR, 'enabled': True})
+    setup = _known_setup(units=live)
+    program = '%s\nG90\nG0 X%%g Y1\nG1 X%%g Y1 F10\n' % unit
+    out, result = prepare_output(program % (1, fits), Purpose.STREAM, setup, profile)
+    assert out.splitlines()[1] == unit and not has_reject(result)     # the header line is first
+    assert 'X%.4f' % (fits + 0.01) in out                           # the shear in the units of the program
+    _, result = prepare_output(program % (1, outside), Purpose.STREAM, setup, profile)
+    assert has_reject(result)
+    other = 'G21' if unit == 'G20' else 'G20'
+    for earlier in ('G0 X1 Y1\n', 'F10\n'):
+        with pytest.raises(CorrectionRefused, match='units change'):
+            prepare_output('%s\n%s%s\nG0 X2 Y2\n' % (other, earlier, unit), Purpose.STREAM, setup, profile)
+
+
+def test_a_grbl_controller_gives_incremental_arc_centers_to_the_correction():
+    import dataclasses
+    from unittest.mock import Mock
+    from appCommon.machine_profile.correct import CorrectionRefused
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+
+    profile = _bed_profile(calibration={'matrix': _SHEAR, 'enabled': True})
+    setup = _live(_FakeController(dict(_GRBL_ANSWERS)), profile)
+    program = 'G0 X10 Y10\nG2 X20 Y10 I5 J0 F100\n'
+    out, _result = prepare_output(program, Purpose.STREAM, setup, profile)
+    assert 'G2' not in out.replace('G21', '') and 'G01' in out
+    with pytest.raises(CorrectionRefused, match='G90.1'):
+        prepare_output('G90.1\n' + program, Purpose.STREAM, setup, profile)
+    # a controller that is already in G93: an arc has no chords with the same F word
+    with pytest.raises(CorrectionRefused, match='inverse time'):
+        prepare_output(program, Purpose.STREAM, dataclasses.replace(setup, feed_mode='G93'), profile)
+    ecut = _FakeController(dict(_GRBL_ANSWERS))
+    ecut.grbl.grbl_ser_port = Mock(spec=EcutSenderPort)
+    assert _live(ecut, profile).arc_mode is None
