@@ -1142,6 +1142,26 @@ class TestStream(unittest.TestCase):
         self.assertLessEqual(res['done'], 2)
         self.assertLessEqual(res['errors'][-1][0], 2)
 
+    def test_external_owner_cannot_be_cancelled_in_same_report(self):
+        for fields in (b'MPG:1|MPG:0', b'SD:Pending|SD:Mounted'):
+            with self.subTest(fields=fields):
+                writes = []
+                replies = [b'ok\n<Run|MPos:0,0,0|' + fields + b'>\n', b'ok\n']
+                result = stream_lines(['G0 X1', 'G0 X2'], lambda data: writes.append(data) or 'ok',
+                                      lambda: replies.pop(0), rx_size=6)
+                self.assertEqual(result['status'], 'error')
+                self.assertEqual(writes, [b'G0 X1\n'])
+
+    def test_host_m6_waits_for_latest_status_to_be_idle(self):
+        idle = b'<Idle|MPos:0,0,0>\n'
+        for report in (b'<Run|MPos:0,0,0>', b'<Hold:0|MPos:0,0,0>', b'<Run|MPos:1,2>', b'<'):
+            with self.subTest(report=report):
+                replies = [b'ok\n' + idle + report + b'\n', idle]
+                result = stream_lines(['G0 X1', 'M6'], lambda data: 'ok', lambda: replies.pop(0),
+                                      host_tool_change=True)
+                self.assertEqual(result['status'], 'tool_change')
+                self.assertFalse(replies)
+
     def test_lost_ok_times_out_while_a_host_m6_waits(self):
         for lines in (['G0 X1', 'G0 X2'], ['G0 X1', 'M6', 'G0 X2']):
             with self.subTest(lines=lines):

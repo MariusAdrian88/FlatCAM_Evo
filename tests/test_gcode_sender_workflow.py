@@ -114,6 +114,41 @@ class SenderSelectionTest(unittest.TestCase):
 
 
 class SenderStartWorkflowTest(unittest.TestCase):
+    def test_program_end_before_arc_refuses_start_and_restart(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        from tests.grbl_stream_helpers import make_stream_tool
+        source = 'G21 G90 G0 X90 Y0 Z5\nG91\nM3(end) 0\nG2 X-10 Y0 I-5 J0 F100'
+        tool = make_stream_tool(FakeGrbl(), source=source)
+        tool.app.options['tools_grbl_arc_mode'] = 'split'
+        prepared = SenderGen.prepare_job(tool._start_inputs(None, apply_profile=False), None)
+        self.assertTrue(prepared.error)
+        self.assertFalse(prepared.lines)
+        restart = SenderGen.prepare_restart(SenderGen.clean_lines(source), 4, 5, 'MM', 4)
+        self.assertTrue(restart.error)
+
+    def test_linear_or_unknown_a_before_units_needs_start_confirmation(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        from tests.grbl_stream_helpers import make_stream_tool
+        for mode in ('send', 'split'):
+            for axes, settings, can_start in (
+                    ('XYZA', {376: 0}, False), ('XYZA', {376: 1}, True),
+                    ('XYZA', {}, False), ('XYZ', {}, True)):
+                with self.subTest(mode=mode, axes=axes, settings=settings):
+                    tool = make_stream_tool(FakeGrbl(), source='G0 A1\nG21')
+                    tool.grbl._grbl_identity = {'firmware': 'grblHAL', 'axis_letters': axes}
+                    tool._grbl_settings = settings
+                    tool.app.options['tools_grbl_arc_mode'] = mode
+                    inputs = tool._start_inputs(None, apply_profile=False)
+                    start = SenderGen.JobStart(units='IN')
+                    prepared = SenderGen.prepare_job(inputs, None, live_start=lambda: (start, None))
+                    self.assertIsNone(prepared.error)
+                    self.assertEqual(prepared.lines, ['G0 A1', 'G21'])
+                    with patch('appPlugins.ToolGcodeSender.Sender.FCMessageBox'):
+                        self.assertEqual(tool._confirm_units(prepared), can_start)
+                        tool._target().units = 'IN'
+                        # The simulator starts in mm but does not inherit the live controller's linear A.
+                        self.assertTrue(tool.build_stream_job(apply_profile=False, rules=('native', (128, 80))))
+
     def test_check_changed_during_preparation_requires_fresh_start(self):
         for check in (False, True):
             with self.subTest(check=check):

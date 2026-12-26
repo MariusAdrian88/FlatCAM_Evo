@@ -182,6 +182,7 @@ class _Interpreter:
 
     # ------------------------------------------------------------ lexer
     def run(self, text: str) -> List[MotionRecord]:
+        grbl = self.setup.source == 'controller' or 'grbl' in (self.setup.dialect or '').lower()
         units = heidenhain_units(text)
         if units is not None:
             # the unit word of the envelope is the unit of the program, not the unit of the application
@@ -202,11 +203,25 @@ class _Interpreter:
                     continue
                 else:
                     code = COMMENT_RE.sub(' ', block).upper()
+            if grbl and not self.s.heidenhain:
+                code = ''.join(code.split())
             words = [(letter, float(value)) for letter, value in WORD_RE.findall(code)]
             leftover = WORD_RE.sub(' ', code).strip()
             if not words and not leftover:
                 continue
             self._block(number, raw, words, leftover, code)
+            if grbl and not self.s.heidenhain and any(k == 'M' and v in (2, 30) for k, v in words):
+                # GRBL executes this block first. Units, G92, tool offset and machine position survive.
+                s = self.s
+                s.sync()
+                s.active, s.dist, s.plane, s.mode = 'G54', 'G90', 'G17', 'G1'
+                s.recompute_w()
+                if s.feed_mode != 'G94':
+                    s.feed = None
+                s.feed_mode = 'G94'
+                for mode in FEED_MODE_REASONS:
+                    s.sticky.pop(mode, None)
+                s.spindle = False
         events = tuple(self.s.s_events)
         if events:
             # the speeds after the last move: the last record carries them, or a spindle-only record without a move

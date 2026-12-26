@@ -447,7 +447,7 @@ class LevellingEngine:
 
         if state.get('unsafe_rapid'):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
-                _("An XY rapid does not clear the height map"), state['unsafe_rapid']))
+                _("A rapid does not clear the height map"), state['unsafe_rapid']))
             return None
         if state.get('unsafe_motion'):
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (

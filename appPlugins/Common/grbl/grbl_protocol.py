@@ -67,10 +67,10 @@ _OFFSET_RE = re.compile(r'\[(G5[4-9](?:\.[1-3])?|G92|TLO)(?=[:\]\s]|$)(.*)')
 
 def parse_grbl_active_wcs(text):
     """Parse the active G54-G59 (or grblHAL G59.1-G59.3) work coordinate system from ``$G`` output."""
-    match = _ACTIVE_WCS_RE.search(text)
-    if not match:
-        raise ValueError("Active G54-G59 work offset not found in $G output")
-    return 'G' + match.group(1)
+    matches = _ACTIVE_WCS_RE.findall(text)
+    if len(matches) != 1:
+        raise ValueError("Expected one active G54-G59 work offset in $G output")
+    return 'G' + matches[0]
 
 
 _MODAL_GROUPS = (('distance_mode', ('G90', 'G91')), ('motion_mode', ('G0', 'G1', 'G2', 'G3')),
@@ -302,6 +302,10 @@ def parse_grbl_setting(text, number):
     return value
 
 
+def _single_status_frame(text):
+    return text.startswith('<') and text.endswith('>') and not re.search(r'[<>\r\n]', text[1:-1])
+
+
 def parse_grbl_status_state(line):
     """
     :param line: a GRBL status report, for example '<Idle|MPos:0.000,0.000,0.000|FS:0,0>'.
@@ -310,6 +314,9 @@ def parse_grbl_status_state(line):
     """
     if not line:
         return None
+    if not _single_status_frame(line.strip()):
+        # A damaged frame cannot confirm a state, but an alarm still stops motion.
+        return 'Alarm' if re.search(r'<\s*Alarm\b', line) else None
     m = _STATUS_RE.match(line)
     return m.group(1) if m else None
 
@@ -318,15 +325,20 @@ def grbl_modes_confirmed(gc_text, units_cmd):
     """
     :param gc_text: the reply of the GRBL '$G' command.
     :param units_cmd: 'G20' or 'G21'.
-    :return: True if the active modes include units_cmd, G90 and G94.
+    :return: True only for a single report with unambiguous units, distance and feed modes.
     """
     if not gc_text:
         return False
-    m = _GC_RE.search(gc_text)
-    if not m:
+    reports = _GC_RE.findall(gc_text)
+    if len(reports) != 1:
         return False
-    words = m.group(1).split()
-    return units_cmd in words and 'G90' in words and 'G94' in words
+    words = reports[0].split()
+    required = (units_cmd, 'G90', 'G94')
+    if not all(mode in words for mode in required):
+        return False
+    # Count numeric aliases too (e.g. G091), but not arc distance modes G90.1/G91.1.
+    codes = re.findall(r'G[+-]?(\d+(?:\.\d*)?)', reports[0], re.IGNORECASE)
+    return sum(float(code) in (20, 21, 90, 91, 93, 94, 95) for code in codes) == len(required)
 
 
 def parse_grbl_status_report(line):
@@ -346,7 +358,7 @@ def parse_grbl_status_report(line):
         'tool' (int, the selected tool); None if `line` is not a status report.
     """
     text = (line or '').strip()
-    if not (text.startswith('<') and text.endswith('>')):
+    if not _single_status_frame(text):
         return None
     fields = text[1:-1].split('|')
     if not fields or not fields[0]:
@@ -399,10 +411,14 @@ def parse_grbl_status_report(line):
             elif key == 'Pn':
                 report['pins'] = value
             elif key == 'MPG':
+                if 'mpg' in report:
+                    return None
                 report['mpg'] = value.strip() == '1'
             elif key == 'WCS':
                 report['wcs'] = value.strip()
             elif key == 'SD':
+                if 'sd' in report:
+                    return None
                 report['sd'] = value
             elif key == 'T':
                 report['tool'] = int(value)
@@ -425,7 +441,7 @@ def parse_grbl_ownership_claim(line):
     claim = {}
     if not text.startswith('<'):
         return claim
-    for field in text.rstrip('>').split('|')[1:]:
+    for field in re.split(r'[|<>\r\n]', text)[1:]:
         key, _sep, value = field.partition(':')
         if key == 'MPG' and value.strip() == '1':
             claim['mpg'] = True

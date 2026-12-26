@@ -1404,11 +1404,6 @@ def make_gcode(paths, cut_z=-0.1, travel_z=2.0, feed=300.0, segment_len=5.0,
         x2, y2 = last_x + 2.0, last_y
         lines.append("G02 X" + f(x2) + " Y" + f(y2) + " I1.0 J0.0 (return arc)")
 
-    # A rapid at or below Z0: rapids are never height-compensated regardless
-    # of their Z value, only cutting (G1) moves are. Without at least 1 rapid
-    # sitting at Z<=0 a mutant that also levels G0 moves would go unnoticed
-    # (every other G0 in this file is at the travel height, which is > 0).
-    lines.append("G00 Z-0.0500 (rapid at Z<=0 - must never be levelled)")
     lines.append("G00 Z" + f(travel_z))
     lines.append("G00 X0.0000 Y0.0000")
 
@@ -2817,7 +2812,8 @@ class TestGrblProbeRun(unittest.TestCase):
         tool.levelling._al_on_height_map_ready.assert_called_once_with(target, ANY)
         self.assertIsNone(tool.grbl._grbl_op)
         self.assertIsNone(tool.grbl._grbl_recovery)
-        self.assertEqual(self._after_last_probe(fake), ['G0 Z2.0000', 'G4 P0'])
+        after = [cmd for cmd in self._after_last_probe(fake) if not cmd.startswith('$')]
+        self.assertEqual(after, ['?', 'G0 Z2.0000', 'G4 P0', '?'])
         self.assertNotIn('M2', fake.commands())
 
 
@@ -2835,7 +2831,9 @@ class TestGrblProbeRun(unittest.TestCase):
 
     def test_unconfirmed_modes_send_no_motion(self):
         for gc, message in (('G91 G94 M5', ''), ('G90 G94 M3', 'Stop the spindle'),
-                            ('G90 G94', 'Stop the spindle')):    # on, and not reported
+                            ('G90 G94', 'Stop the spindle'), ('G90 G91 G94 M5', ''),
+                            ('G20 G90 G94 M5', ''), ('G90 G93 G94 M5', ''),
+                            ('G90 G95 G94 M5', ''), ('G55 G90 G94 M5', '')):
             with self.subTest(gc=gc):
                 fake = FakeGrbl(replies={'$G': ['[GC:G0 G54 G17 G21 %s]' % gc, 'ok']})
                 tool, target = self._tool(fake)
@@ -3019,6 +3017,28 @@ class TestGrblEdgeProbe(unittest.TestCase):
                     self.assertEqual(self._result(tool)['kind'], 'failed')
                     self.assertIsNone(tool.grbl._grbl_op)
                     self.assertTrue(any('units' in text.lower() for text in emitted(tool)))
+
+    def test_initial_contact_or_incremental_mode_blocks_edge_motion(self):
+        for initial in (True, False):
+            with self.subTest(initial=initial):
+                fake = AxisFakeGrbl()
+                original = fake._answer
+
+                def answer(cmd):
+                    if initial and cmd == '?':
+                        fake._send('<Idle|MPos:0,0,0|Pn:P>')
+                    elif cmd == '$G' and any(c.startswith('G38') for c in fake.commands()):
+                        fake._send('[GC:G0 G54 G17 G21 G91 G94 M5]', 'ok')
+                    else:
+                        original(cmd)
+
+                fake._answer = answer
+                tool = self._tool(fake)
+                tool.on_grbl_edge_probe()
+                run_worker(tool)
+                moves = [c for c in fake.commands() if c.startswith(('G0 ', 'G38'))]
+                self.assertEqual(moves, [] if initial else ['G38.2 X5.0000 F100.0000'])
+                self.assertEqual(self._result(tool)['kind'], 'failed')
 
     def test_directional_contact_is_published_in_work_units(self):
         fake = AxisFakeGrbl()
@@ -3396,6 +3416,25 @@ class TestPrecisionProbing(unittest.TestCase):
             self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
             tool.levelling._al_on_height_map_ready.assert_not_called()
 
+    def test_stuck_probe_blocks_next_contact_and_lateral_motion(self):
+        for precision, contact in ((False, 1), (True, 1), (True, 2)):
+            with self.subTest(precision=precision, contact=contact):
+                tool, target, fake = self.tool()
+                tool.ui.precision_probe_cb.get_value.return_value = precision
+                original = fake._answer
+
+                def answer(cmd):
+                    if cmd == '?' and fake.probe_count >= contact:
+                        fake._send('<Idle|MPos:0,0,1|Pn:P>')
+                    else:
+                        original(cmd)
+
+                fake._answer = answer
+                self.run_probe(tool)
+                self.assertEqual(fake.probe_count, contact)
+                self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
+                tool.levelling._al_on_height_map_ready.assert_not_called()
+
     def test_sequence_publishes_only_fine_after_final_retract(self):
         tool, target, fake = self.tool()
         self.run_probe(tool)
@@ -3406,7 +3445,7 @@ class TestPrecisionProbing(unittest.TestCase):
         first = commands.index(probes[0])
         fine = commands.index(probes[1])
         self.assertIn('G0 Z0.4000', commands[first + 1:fine])
-        self.assertEqual(commands[fine - 1], 'G4 P0')
+        self.assertEqual(commands[fine - 2:fine], ['G4 P0', '?'])
         lateral = commands.index('G0 X10.0000 Y0.0000')
         self.assertIn('G0 Z2.0000', commands[fine + 1:lateral])
         self.assertNotIn('G91', commands)
@@ -3415,7 +3454,7 @@ class TestPrecisionProbing(unittest.TestCase):
         tool.levelling._al_on_height_map_ready.assert_called_once_with(target, ANY)
         self.assertEqual(sum(c.args[0]['kind'] == 'probe'
                              for c in tool.al_result_ready_sig.emit.call_args_list), 1)
-        self.assertEqual(commands[-2:], ['G0 Z2.0000', 'G4 P0'])
+        self.assertEqual(commands[-3:], ['G0 Z2.0000', 'G4 P0', '?'])
 
     def test_work_offset_is_removed_before_contact_relative_retract(self):
         tool, target, fake = self.tool(PrecisionGrbl(offset=(10, 20, 30)))
@@ -3527,10 +3566,14 @@ class TestPrecisionProbing(unittest.TestCase):
 
 
     def test_unknown_modes_or_offset_after_touch_require_recovery(self):
-        for command, reply in (('$G', ['error:9']), ('$G', ['[GC:G0 G54 G17 G21 G91 G94]', 'ok']),
-                               ('$#', ['ok']), ('$#', ['[G54:0,0,1]', '[G92:0,0,0]', '[TLO:0]', 'ok'])):
-            with self.subTest(command=command, reply=reply):
+        for precision, command, reply in (
+                (True, '$G', ['error:9']), (False, '$G', ['[GC:G0 G54 G17 G21 G91 G94 M5]', 'ok']),
+                (True, '$G', ['[GC:G0 G54 G17 G21 G90 G94 M3]', 'ok']),
+                (False, '$G', ['[GC:G0 G54 G17 G21 G90 G94 M3]', 'ok']),
+                (True, '$#', ['ok']), (True, '$#', ['[G54:0,0,1]', '[G92:0,0,0]', '[TLO:0]', 'ok'])):
+            with self.subTest(precision=precision, command=command, reply=reply):
                 tool, target, fake = self.tool()
+                tool.ui.precision_probe_cb.get_value.return_value = precision
                 original = fake._answer
 
                 def answer(cmd):

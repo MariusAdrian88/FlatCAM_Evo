@@ -1,6 +1,7 @@
 """Firmware-command sequences with synthetic switch status; no hardware opens."""
 import itertools
 import struct
+import time
 
 import pytest
 
@@ -15,6 +16,7 @@ class SensorBoard(IoBoard):
         self.positions = [0] * 6
         self.contact = contact
         self.contact_at = contact_at
+        self.hold = False
         self.active = False
     def cmd(self, opcode, params=b''):
         super().cmd(opcode, params)
@@ -37,7 +39,7 @@ class SensorBoard(IoBoard):
                 self.active = False
     def poll(self):
         data = bytearray(report(tuple(self.positions), outputs=self.outputs))
-        struct.pack_into('>H', data, 31, 1 << 5 if self.active else 0)
+        struct.pack_into('>H', data, 31, (self.active << 5) | (self.hold << 6))
         struct.pack_into('>I', data, 61, ecut_crc60(data[1:61]))
         return decode_rx_report(data)
 
@@ -706,3 +708,120 @@ def test_homing_from_a_limit_alarm_moves_only_off_a_shared_home_switch(home_pin,
             api.home_axis(2)
         assert api.state == State.ESTOP
         assert not {0xa6, 0xb4} & {op for op, _ in api._usb.commands[sent:]}
+
+
+@pytest.mark.parametrize('hold', ['FEED_HOLD', 'DOOR'])
+def test_shared_limit_homing_respects_established_hold(hold):
+    api = sensor_api()
+    api.config.inputs['Z_LIMIT_MINUS'].enabled = True
+    api.config.safety.feed_hold_on_door_open = True
+    api.configure_input(hold, pin=6, polarity=SignalPolarity.ACTIVE_LOW, debounce_ms=100)
+    api.push_config()
+    api._usb.active = True
+    api.poll()
+    time.sleep(.11)
+    api.poll()
+    assert api.state == State.ESTOP and api.logical_inputs[hold]
+    sent = len(api._usb.commands)
+    with pytest.raises(EcutError):
+        api.home_axis(2)
+    assert not {0xa6, 0xb4} & {op for op, _ in api._usb.commands[sent:]}
+
+
+@pytest.mark.parametrize('hold', ['FEED_HOLD', 'DOOR'])
+def test_homing_pending_hold_blocks_retries_until_released(hold):
+    api = sensor_api()
+    api.config.safety.feed_hold_on_door_open = True
+    api.configure_input(hold, pin=6, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=1000)
+    api.push_config()
+    api._usb.hold = True
+    api.poll()
+    sent = len(api._usb.commands)
+    for _ in range(2):
+        with pytest.raises(EcutError):
+            api.home_axis(2)
+    assert not {0xa6, 0xb4} & {op for op, _ in api._usb.commands[sent:]}
+    assert api.state == State.IDLE
+    api._usb.hold = False
+    api.poll()
+    api.home_axis(2)
+    assert api.homed_axes == (2,)
+
+
+def test_homing_ignores_door_when_door_hold_disabled():
+    api = sensor_api()
+    api.config.safety.feed_hold_on_door_open = False
+    api.configure_input('DOOR', pin=6, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=1000)
+    api.push_config()
+    api._usb.hold = True
+    api.poll()
+    api.home_axis(2)
+    assert api.homed_axes == (2,)
+
+
+def test_pending_hold_after_seek_prevents_homing_retract(monkeypatch):
+    api = sensor_api()
+    api.configure_input('FEED_HOLD', pin=6, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=1000)
+    api.push_config()
+    send = api._usb.cmd
+
+    def hold_after_seek(opcode, params=b''):
+        send(opcode, params)
+        if int(opcode) == 0xa6:
+            api._usb.hold = True
+
+    monkeypatch.setattr(api._usb, 'cmd', hold_after_seek)
+    with pytest.raises(EcutError):
+        api.home_axis(2)
+    assert not api.homed_axes
+    assert 0xb4 not in {op for op, _ in api._usb.commands}
+
+
+@pytest.mark.parametrize('hold', ['FEED_HOLD', 'DOOR'])
+def test_shared_limit_pending_hold_blocks_retries_until_released(hold):
+    api = sensor_api()
+    api.config.inputs['Z_LIMIT_MINUS'].enabled = True
+    api.config.safety.feed_hold_on_door_open = True
+    api.configure_input(hold, pin=6, polarity=SignalPolarity.ACTIVE_HIGH, debounce_ms=1000)
+    api.push_config()
+    api._usb.active = api._usb.hold = True
+    api.poll()
+    assert api.state == State.ESTOP
+    sent = len(api._usb.commands)
+    for _ in range(2):
+        with pytest.raises(EcutError):
+            api.home_axis(2)
+    assert not {0xa6, 0xb4} & {op for op, _ in api._usb.commands[sent:]}
+    assert api.state == State.ESTOP and api.fault_alarm == 1
+    api._usb.hold = False
+    api.home_axis(2)
+    assert api.state == State.IDLE and api.homed_axes == (2,)
+
+
+def test_shared_limit_homing_waits_for_limit_release():
+    api = sensor_api()
+    limit = api.config.inputs['Z_LIMIT_MINUS']
+    limit.enabled = True
+    limit.debounce_ms = 100
+    api.push_config()
+    api.home_axis(2)
+    api.poll()
+    assert api.state == State.IDLE and api.homed_axes == (2,)
+    assert not api.logical_inputs['Z_LIMIT_MINUS']
+
+
+def test_shared_limit_reactivation_during_coordinate_assignment_stops_homing(monkeypatch):
+    api = sensor_api()
+    api.config.inputs['Z_LIMIT_MINUS'].enabled = True
+    api.push_config()
+    send = api._usb.cmd
+
+    def reactivate(opcode, params=b''):
+        send(opcode, params)
+        if getattr(opcode, 'name', '') == 'SET_POSITION':
+            api._usb.active = True
+
+    monkeypatch.setattr(api._usb, 'cmd', reactivate)
+    with pytest.raises(EcutError):
+        api.home_axis(2)
+    assert api.state == State.ESTOP and not api.homed_axes

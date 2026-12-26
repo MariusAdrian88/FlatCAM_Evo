@@ -2296,15 +2296,35 @@ class TestDockedJogPage(unittest.TestCase):
         jogs = [cmd for cmd in port.commands() if cmd.startswith('$J')]
         self.assertEqual(jogs, ['$J=G91 G21 X1.0000 Y-1.0000 F1500.0', '$J=G91 G21 X-1.0000 Y1.0000 F1500.0'])
 
+    def test_native_tool_jogs_require_one_axis(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.connect(FakeGrbl())
+        grbl = self.tool.grbl
+        grbl._grbl_tool_change_pending = True
+        grbl._grbl_op = MagicMock(failed=False)
+        grbl._grbl_op.cancel.is_set.return_value = False
+        self.tool._action_ok = lambda action: True
+        self.tool.on_grbl_jog('xplus_yminus')
+        self.assertFalse(grbl._grbl_tool_commands)
+        for command in ('$J=G91 X1  Y2 F100', '$j=g91x1z-1f100'):
+            self.assertTrue(self.tool._grbl_queue_tool_command(command))
+            self.assertFalse(grbl._grbl_tool_commands)
+        self.tool.on_grbl_jog('xplus')
+        self.assertEqual(len(grbl._grbl_tool_commands), 1)
+
     def test_origin_jog_sends_xy_only_with_z_at_travel_height(self):
         from tests.test_levelling_tool import FakeGrbl
 
-        self.app.options['tools_grbl_travelz'] = 15
         self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
         # 5: a hardware feed hold cancelled the Z jog, the controller reports Idle below the travel height
-        for reached, xy_jogs in ((5, 0), (15, 1)):
+        for units, travelz, reached, xy_jogs in (
+                ('MM', 15, 5, 0), ('MM', 15, 15, 1), ('MM', 0.010, -0.009, 0), ('IN', 0.0127, 0, 0)):
             with self.subTest(reached=reached):
-                port = FakeGrbl(replies={'?': ['<Idle|MPos:0.000,0.000,%d.000|WCO:0.000,0.000,0.000>' % reached]})
+                self.tool.units = self.app.app_units = units
+                self.app.decimals = 4
+                self.app.options['tools_grbl_travelz'] = travelz
+                port = FakeGrbl(replies={'?': ['<Idle|MPos:0.000,0.000,%.3f|WCO:0.000,0.000,0.000>' % reached]})
                 self.connect(port)
                 self.app.inform.emit.reset_mock()
                 self.tool.on_grbl_jog('origin')
@@ -4139,8 +4159,26 @@ class TestIOStatusMonitor(unittest.TestCase):
             port.is_open = False
             tool.grbl._grbl_release(op)
 
+    def test_merged_status_cannot_confirm_idle(self):
+        for separator in ('', '\r'):
+            with self.subTest(separator=separator):
+                tool, fake = self.make(extra='|FS:0,0>' + separator + '<Run|MPos:1,2,3|FS:100,1000')
+                op = tool.grbl._grbl_reserve('macro', motion=True)
+                self.assertFalse(tool.grbl._grbl_wait_idle(op))
+
+    def test_alarm_before_ok_requires_reset(self):
+        for alarm in (b' ALARM:1', b'\tALARM:1', b'<Idle|FS:0,0><Alarm:1|FS:0,0>'):
+            with self.subTest(alarm=alarm):
+                tool, fake = self.make()
+                tool.grbl._io_monitor_active = False
+                fake._answer = lambda cmd: fake.rx.append(alarm + b'\nok\n')
+                op = tool.grbl._grbl_reserve('macro', motion=True)
+                self.assertEqual(tool.grbl._grbl_transact(op, 'G0 X2')[1], 'error')
+                self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+
     def test_buffered_external_owner_stops_next_macro_move(self):
-        for field in ('MPG:1', 'SD:Pending'):
+        for field in ('MPG:1', 'SD:Pending', 'MPG:1|MPG:0', 'SD:Pending|SD:Mounted',
+                      'MPG:1><Idle|MPG:0', 'SD:Pending><Idle|SD:Mounted'):
             with self.subTest(field=field):
                 tool, fake = self.make()
                 op = tool.grbl._grbl_reserve('macro', motion=True)

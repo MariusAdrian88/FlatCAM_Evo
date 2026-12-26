@@ -298,15 +298,29 @@ def _has_m6(line):
     return _M6_WORD_RE.search(code) is not None
 
 
-_M6_T_RE = re.compile(r'(?:%s|T\s*[+-]?(?:\d+\.?\d*|\.\d+))' % M6_WORD_RE.pattern, re.IGNORECASE)
+_M6_T_RE = re.compile(r'(?:%s|T\s*[+-]?\s*(?:\d(?:\s*\d)*(?:\s*\.(?:\s*\d)*)?|\.\s*\d(?:\s*\d)*))'
+                      % M6_WORD_RE.pattern, re.IGNORECASE)
 
 
 def _strip_m6_block(line):
     """The block of an M6 line without its M6 and T words; '' if nothing is left."""
-    parts = _split_comments(line)
-    parts[0::2] = [_M6_T_RE.sub('', part) for part in parts[0::2]]
-    text = ' '.join(''.join(parts).split())
-    return text if _words(''.join(parts[0::2]).upper()) else ''
+    # GRBL removes comments and spaces even within a number. No digit of T may join the previous axis.
+    return ' '.join(_M6_T_RE.sub(' ', _strip_comments(line)).split())
+
+
+def _program_end_error(lines):
+    """The sender's path transformations cannot carry a position across GRBL's reset to G54."""
+    ended = False
+    for line in lines:
+        if not ended and 'M' not in line.upper():
+            continue
+        words = _code_words(line)
+        if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 30)) or (k == 'M' and v == 6)
+                         for k, v in words):
+            return _("The program continues after M2 or M30. Send the programs separately.")
+        if any(k == 'M' and v in (2, 30) for k, v in words):
+            ended = True
+    return None
 
 
 def _feed_motion_before_f(lines, motion):
@@ -347,6 +361,9 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     """
     if not 1 <= start_line <= len(lines):
         raise ValueError(_("Select a line within the program."))
+    error = _program_end_error(lines)
+    if error:
+        raise ValueError(error)
     if start_line == 1 and not tool_change:
         return [], list(lines)
     if travel_z is None or not math.isfinite(travel_z) or travel_z <= 0:
@@ -682,13 +699,15 @@ def _dwell_after_spindle_start(lines, seconds, motion):
             continue
         if starts or any(k == 'S' for k, v in words):
             free, dwelled = None, False
-        if 4 in g_words:
+        if 4 in g_words and any(k == 'P' and v > 0 for k, v in words):
             dwelled, free = True, None
         if g_words & {10, 43.1, 92}:
             continue    # offset parameters are not a move in the inherited motion mode
         axes = any(k in 'XYZA' for k, _v in words)
+        # A full circle can specify just its centre, without an endpoint.
+        arc = motion in (2, 3) and any(k in 'IJK' for k, _v in words)
         cycle = any(v in (73, 76) or 81 <= v <= 89 for v in g_words)
-        if cycle or (axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5})):
+        if cycle or arc or (axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5})):
             if dwelled:
                 return
             if free is None:
@@ -698,7 +717,7 @@ def _dwell_after_spindle_start(lines, seconds, motion):
         if dwelled:
             continue
         if free is None and not axes and not any(k == 'P' for k, _v in words) and not any(
-                v in (10, 28, 30, 53, 92, 92.1) for v in g_words) and not any(
+                v in (4, 10, 28, 30, 53, 92, 92.1) for v in g_words) and not any(
                 k == 'M' and v in (0, 1, 2, 5, 30) for k, v in words):
             free = index
     if free is not None:
@@ -853,6 +872,7 @@ class _StartInputs:
     travel_z: float = None
     spindle_dwell: float = 0.0
     options: dict = None        # the widgets and options of the Start (_start_options of the Sender), or None
+    a_linear: bool = False      # rotary A is in degrees even in G20
 
 
 @dataclasses.dataclass(frozen=True)
@@ -921,13 +941,14 @@ def missing_start_modes(lines, units):
     return ' '.join(word for group, word in groups if not seen & set(group))
 
 
-def sets_units(lines):
-    """:return: True if the program sets its units (G20/G21) before its first axis word, or moves no axis."""
+def sets_units(lines, a_linear=False):
+    """:return: True if the program sets G20/G21 before any unit-dependent axis word."""
+    axes = 'XYZAIJKR' if a_linear else 'XYZIJKR'
     for line in lines:
         words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
         if any(letter == 'G' and value in (20, 21) for letter, value in words):
             return True
-        if any(letter in 'XYZIJKR' for letter, _value in words):
+        if any(letter in axes for letter, _value in words):
             return False
     return True
 
@@ -1028,6 +1049,10 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
                 raw = raw[:at] + ' ' + raw[at + 1:]
             source_lines.append(raw)
         source = '\n'.join(source_lines)
+    numbered = clean_lines_numbered(source, optional_stop=inputs.optional_stop, block_delete=inputs.block_delete)
+    prepared.error = _program_end_error(line for _, line in numbered)
+    if prepared.error:
+        return prepared
     text = source
     if inputs.profile is not None and inputs.source.strip():
         outcome = prepared.profile = profile_compute(source, inputs.target, inputs.profile, inputs.op,
@@ -1035,7 +1060,8 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
         if outcome.refused is not None:
             return prepared
         text = outcome.out
-    numbered = clean_lines_numbered(text, optional_stop=inputs.optional_stop, block_delete=inputs.block_delete)
+        if text != source:
+            numbered = clean_lines_numbered(text, optional_stop=inputs.optional_stop, block_delete=inputs.block_delete)
     bad_number = bad_comment_line(numbered)
     if bad_number is not None:
         # the controller would refuse that text in the middle of the job
@@ -1064,7 +1090,7 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
         numbers = []
     initial = None
     if live_start is not None:
-        prepared.no_units = not sets_units(lines)
+        prepared.no_units = not sets_units(lines, inputs.a_linear)
         if prepared.no_units or (inputs.arc_mode == 'split' and arcs_need_live_modes(lines)):
             initial, prepared.error = live_start()
             if prepared.error is not None:
@@ -1128,6 +1154,9 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
         prepared.error = _system_command_error(system_number)
         return prepared
     lines = [line for _number, line in numbered]
+    prepared.error = _program_end_error(lines)
+    if prepared.error:
+        return prepared
     prepared.error = inherited_mode_error(lines, level.live_modes)
     if prepared.error is not None:
         return prepared

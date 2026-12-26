@@ -14,6 +14,9 @@ SVG export (issue #111):
 - fixed: a small but nonzero width or height no longer rounds to zero
 
 GCode Sender, GRBL and grblHAL:
+- changed: send programs separately if a move follows M2 or M30. The Sender refuses these jobs before motion. Machine profile checks account for the return to absolute positioning and G54 at program end
+- fixed: Move to Origin waits for a measured Z above work zero before travelling in X and Y, even when Travel Z is smaller than the position tolerance
+- fixed: two status reports received without a line break can no longer falsely confirm Idle. Conflicting MPG or SD card reports block streaming, and an alarm with leading spaces still requires recovery
 - fixed: Check mode refuses the first move if a newer report is unreadable or the controller has left Check mode. An alarm after Idle prevents a successful exit
 - fixed: a failed macro with moves in the controller requires recovery before disconnecting. The Sender checks the spindle state at the end of a job and keeps the connection open if a stop cannot be confirmed, including after a failed reset
 - fixed: the console rejects multiline commands and real-time characters embedded in a GRBL line, even in comments. The status query uses the controller's negotiated command
@@ -25,6 +28,8 @@ GCode Sender, GRBL and grblHAL:
 - fixed: setting the work position requires an unambiguous report of the active work coordinate system and units
 
 GCode Sender, start from a line and tool change:
+- fixed: resuming after M6 preserves the programmed coordinates even when spaces separate the digits of the tool number
+- fixed: during a native manual tool change, both the jog buttons and the console allow only one axis per jog
 - fixed: Resume starts the replacement tool at its first programmed speed. A dwell immediately after that speed runs before the return plunge. Delays after a positioning move or a coolant command stay in place
 - fixed: a restart requires known positions for incremental intermediate moves and a feed per minute for the return plunge. A probe cannot inherit a feed set by the operator during a tool change
 - fixed: tool measurement and offset application require a stopped spindle. The Sender checks the work offsets before returning to the job and blocks spindle starts and console moves while the removable probe plate is still on the board
@@ -33,6 +38,8 @@ GCode Sender, start from a line and tool change:
 - fixed: the Sender refuses a restart that would plunge back into a spindle cut with the spindle stopped, or restore a tool length offset that it cannot verify
 
 GCode Sender, probing and levelling:
+- fixed: height mapping and edge and centre finding recheck the spindle, units, positioning mode and work offsets before dependent moves. Conflicting controller reports stop probing
+- fixed: edge finding and tool measurement refuse to start with the probe already triggered
 - fixed: precision probing checks that the rounded retract exceeds the controller's position report resolution in the units of the job
 - fixed: splitting long moves preserves fractional feed rates. Arc splitting handles controller word spacing and case, reports ambiguous blocks at the source line and refuses impossible radii or arcs that need more than 10000 segments at the selected length
 - fixed: levelling checks clearance over the height map for machine coordinate moves and returns to stored positions. Drilling cycles must retain positive clearance after rounding
@@ -42,6 +49,7 @@ GCode Sender, probing and levelling:
 - fixed: importing a height map refuses damaged or conflicting headers, missing values and incomplete numeric rows
 
 GCode Sender, E-Cut:
+- fixed: probing accounts for backlash when reversing direction. A pending hold blocks the homing retract, and a shared limit switch that trips again during referencing stops homing
 - fixed: Stop during preparation, coolant switching or motion planning prevents the remaining commands from starting the spindle or moving the machine. After a stop the reported spindle and coolant modes follow the outputs
 - fixed: a failed stream write invalidates the machine reference even if the board reports Idle. The stop deadline also applies while waiting for the motion queue to empty
 - fixed: conflicting tool length and axis commands are refused. Soft limits are checked again at the actual motor counts before switching on coolant

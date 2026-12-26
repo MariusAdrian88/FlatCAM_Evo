@@ -1599,6 +1599,37 @@ class EcutAPI:
             return end
         return None
 
+    def _enabled_hold_inputs(self) -> list[str]:
+        holds = ['FEED_HOLD']
+        if self._config.safety.feed_hold_on_door_open:
+            holds.append('DOOR')
+        return [name for name in holds if self._config.inputs[name].enabled]
+
+    def _check_pending_homing_hold(self) -> None:
+        # Established holds use the normal pause/resume path.
+        for name in self._enabled_hold_inputs():
+            if self._input_pending.get(name, (False,))[0] and not self._input_values.get(name):
+                raise EcutRefused('Homing refused: a hold input is active')
+
+    def _confirm_limit_exit_inputs(self) -> None:
+        # Initialization clears debounce history. Require fresh, stable releases before moving.
+        enabled = self._enabled_hold_inputs()
+        if not enabled:
+            return
+        delay = max(self._config.inputs[name].debounce_ms for name in enabled) / 1000
+        deadline = time.monotonic() + delay + .5
+        while True:
+            self._require_state(State.IDLE)
+            self._check_resume_inputs()
+            if any(self._input_pending.get(name, (False,))[0] for name in enabled):
+                raise EcutRefused('Move off a limit refused: a hold input is active')
+            if all(self._input_values.get(name) is False for name in enabled):
+                return
+            if time.monotonic() >= deadline:
+                raise EcutRefused('Move off a limit refused: hold inputs not confirmed')
+            time.sleep(.001)
+            self.poll()
+
     def _leave_limit_alarm(self, axes: list[int]) -> None:
         """Initialize again for homing while the axis stands on a home switch that is also its limit.
 
@@ -1610,9 +1641,18 @@ class EcutAPI:
         if len(axes) == 1 and 0 <= axis < 4:
             end = self._shared_home_limit(axis)
             if end and active == [end]:
+                self._check_resume_inputs()
                 self._homing_axis = axis   # the interlock check accepts the limit on this home pin
                 try:
                     self.push_config()
+                    self._confirm_limit_exit_inputs()
+                except Exception:
+                    # Initialization cleared the alarm; a retry must not bypass the hold checks.
+                    if self._state == State.IDLE:
+                        self._fault_alarm = 1
+                        self._fault_reason = 'Homing refused at limit input %s: reset to continue' % end
+                        self.estop()
+                    raise
                 finally:
                     self._homing_axis = None
                 return
@@ -1630,6 +1670,7 @@ class EcutAPI:
             self._leave_limit_alarm(axes)
         self._require_state(State.IDLE)
         self._require_motion_allowed()
+        self._check_pending_homing_hold()
         for axis in axes:
             if not 0 <= axis < 6:
                 raise ValueError(f'Invalid axis {axis}')
@@ -1690,6 +1731,10 @@ class EcutAPI:
                         self._native_move(Cmd.JOG_ON, target, axis, speed, 0x5555)
                         self._wait_switch(name, False, target, self._sensor_timeout(axis, h.retract_mm, speed))
                         self._stop_native_axis(axis)
+                        shared = self._shared_home_limit(axis)
+                        if shared:
+                            self._wait_switch(shared, False, target, .5)
+                self._homing_axis = None
                 target = self._measured_counts()
                 target[axis] = round(h.home_offset_mm * self._axis_scale(axis))
                 self._set_board_counts(target, 1 << axis)
@@ -1920,6 +1965,8 @@ class EcutAPI:
         self._require_motion_allowed()
         if not self._running or self._state != State.RUNNING:
             raise EcutError('Sensor operation stopped before native target')
+        if self._homing_axis is not None:
+            self._check_pending_homing_hold()
         packet = build_target_packet(opcode, tuple(value * 65536 for value in targets),
                                      7 if opcode == Cmd.PROBE else axis, flags)
         self._native_motion_active = True
@@ -2197,29 +2244,11 @@ class EcutAPI:
                             'permitted, and only with one active limit input; else move the axis by hand'
                             % (', '.join(active) or 'none, reset first'))
         self._check_resume_inputs()
-        holds = ['FEED_HOLD']
-        if self._config.safety.feed_hold_on_door_open:
-            holds.append('DOOR')
-        enabled = [name for name in holds if self._config.inputs[name].enabled]
         self._limit_off = away
         self._limit_jog = True
         try:
             self.push_config()
-            # Initialization clears debounce history. Require fresh, stable releases before moving.
-            if enabled:
-                delay = max(self._config.inputs[name].debounce_ms for name in enabled) / 1000
-                deadline = time.monotonic() + delay + .5
-                while True:
-                    self._require_state(State.IDLE)
-                    self._check_resume_inputs()
-                    if any(self._input_pending.get(name, (False,))[0] for name in enabled):
-                        raise EcutRefused('Jog off a limit refused: a hold input is active')
-                    if all(self._input_values.get(name) is False for name in enabled):
-                        break
-                    if time.monotonic() >= deadline:
-                        raise EcutRefused('Jog off a limit refused: hold inputs not confirmed')
-                    time.sleep(.001)
-                    self.poll()
+            self._confirm_limit_exit_inputs()
             yield
         finally:
             self._limit_off = None

@@ -77,6 +77,14 @@ def _known_setup(**kw):
     return Setup(**base)
 
 
+def test_grbl_program_end_resets_after_the_last_move():
+    offsets = {'G54': (0., 0., 0.), 'G55': (50., 0., 0.)}
+    for end, options in [('M30', dict(source='controller')), ('M0(note) 2', dict(dialect='GRBL_11'))]:
+        setup = _known_setup(start=(90., 0., 0.), wcs_offsets=offsets, **options)
+        records = interpret('G21 G91 G55 G0\nX-5 ' + end + '\nX-10', setup)
+        assert [r.end_m[0] for r in records] == [85., -10.]
+
+
 def test_wcs_g92_change_inside_program():
     text = 'G54\nG00 X10 Y10\nG55\nG00 X10 Y10\nG92 X0 Y0\nG00 X10 Y10\n'
     setup = _known_setup(wcs_offsets={'G54': (0.0, 0.0, 0.0), 'G55': (100.0, 0.0, 0.0)})

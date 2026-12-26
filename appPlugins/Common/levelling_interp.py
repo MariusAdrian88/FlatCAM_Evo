@@ -1902,16 +1902,15 @@ def _level_line(line, state, offset_fn, decimals):
             elif state[axis] is not None:
                 state[axis] += value
 
-    if is_motion and xy_word and state['G'] == 0:
-        if not xy_known or start[:2] != (state['X'], state['Y']):
-            # Compare both physical ends of a diagonal rapid with the same bound
-            # as a drilling cycle. An absolute Z word removes prior compensation.
-            ceiling = state.get('map_ceiling')
-            applied = state['applied']
-            z_from = start[2] + applied if start[2] is not None and applied is not None else None
-            z_to = state['Z'] if absolute and z_val is not None else z_from
-            if absolute is False and z_from is not None and z_val is not None:
-                z_to = z_from + z_val
+    if is_motion and has_xyz and state['G'] == 0:
+        # An absolute Z word removes prior compensation; a delta retains it.
+        ceiling = state.get('map_ceiling')
+        applied = state['applied']
+        z_from = start[2] + applied if start[2] is not None and applied is not None else None
+        z_to = state['Z'] if absolute and z_val is not None else z_from
+        if absolute is False and z_from is not None and z_val is not None:
+            z_to = z_from + z_val
+        if xy_word and (not xy_known or start[:2] != (state['X'], state['Y'])):
             if (z_from is None and absolute and z_match is not None and ceiling is not None
                     and _in_frame(state) and math.isfinite(z_to) and z_to > ceiling - state['z_ref']
                     and not _BLOCK_DELETE_RE.match(line) and info['letters'] <= set('NGXYZF')
@@ -1927,6 +1926,20 @@ def _level_line(line, state, offset_fn, decimals):
             if (ceiling is None or not _in_frame(state) or z_to is None or z_from is None
                     or not min(z_to, z_from) > ceiling - state['z_ref']):
                 state['unsafe_rapid'] = line
+        elif z_val is not None:
+            # A vertical retract may start in the cut. Only a descent needs
+            # clearance, at this XY rather than across the entire map.
+            retract = z_from is not None and z_to >= z_from if absolute else z_val >= 0
+            if absolute is None or not _in_frame(state):
+                state['unsafe_rapid'] = line
+            elif not retract:
+                surface = ceiling - state['z_ref'] if ceiling is not None else None
+                # With cutter compensation the tool centre can be off the programmed XY.
+                if (xy_known and state['cutter_comp'] is False
+                        and (surface is None or z_to is None or z_to <= surface + 1e-12)):
+                    surface = offset_fn(*start[:2])
+                if z_to is None or surface is None or not z_to > surface + 1e-12:
+                    state['unsafe_rapid'] = line
 
     max_cut = state.get('max_cut')
     if (max_cut is not None and is_motion and state['G'] == 1 and xy_known

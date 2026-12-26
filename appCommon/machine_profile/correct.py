@@ -104,6 +104,8 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
     f = UNITS_FACTOR.get(heidenhain or setup.units)
     dist, arc_mode, plane = setup.distance_mode, setup.arc_mode, setup.plane
     inverse_time = setup.feed_mode == 'G93'
+    grbl = setup.source == 'controller' or 'grbl' in (setup.dialect or '').lower()
+    ended = False
     blocks: List[_Block] = []
     fixed = False
     for number, line in enumerate(text.splitlines(keepends=True), start=1):
@@ -137,6 +139,10 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
         block.fixed = fixed
         if leftover:
             raise CorrectionRefused(number, leftover.split()[0], 'expression or unreadable text')
+        if ended and any(m.group(1) in 'XYZIJKR' for m in words):
+            raise CorrectionRefused(number, 'M2/M30', 'cannot correct a move across a program-end frame reset')
+        if grbl and any(m.group(1) == 'M' and float(m.group(2)) in (2, 30) for m in words):
+            ended = True
         first_block = not started
         started = started or bool(words)
         if any(m.group(1) == 'G' and float(m.group(2)) == 291.0 for m in words):

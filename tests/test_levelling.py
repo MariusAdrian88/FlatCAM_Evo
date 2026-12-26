@@ -479,6 +479,23 @@ class TestToolPassesTheUnits(unittest.TestCase):
         tool.levelling._al_offset_fn = lambda x, y: bilinear_offset(grid, x, y)
         return tool.levelling.autolevell_gcode(target, 'b', strict=True)
 
+    def test_vertical_rapids_clear_local_surface(self):
+        for move in ('G0 Z0.2', 'Z0.2', 'G91 G0 Z-4.8', 'G0 X5 Z0.6'):
+            with self.subTest(move=move):
+                self.assertIsNone(self.level_over_ridge('G0 X5\n' + move))
+        # Above the valley, even a negative rapid is safe and must stay unchanged.
+        self.assertIn('G00 Z-0.0500', self.level_over_ridge('G00 Z-0.0500')[1].splitlines())
+        self.assertIsNotNone(self.level_over_ridge('G0 X5\nG0 Z1\nG1 Z-0.1 F50\nG91 G0 Z0.2'))
+        self.assertIsNone(self.level_over_ridge('G0 X5\nG1 Z1 F50\nG0 Z0.2'))
+        self.assertIsNotNone(self.level_over_ridge('G0 X5\nG1 Z-0.2 F50\nG0 Z0.5'))
+        self.assertIsNone(self.level_over_ridge('G0 X5\nG1 Z-0.2 F50\nG0 Z0.3'))
+        self.assertIsNone(self.level_over_ridge('G0 X5\nG53 G0 Z0\nG0 Z0.2'))
+
+    def test_vertical_rapid_with_cutter_comp_uses_map_ceiling(self):
+        lead_in = 'G0 X4 Y0\nG42 G0 Y2\n'
+        self.assertIsNone(self.level_over_ridge(lead_in + 'G0 Z0.5'))
+        self.assertIsNotNone(self.level_over_ridge(lead_in + 'G0 Z1'))
+
     def test_strict_machine_and_home_rapids_clear_ridge(self):
         for move in ('G53 G0 X-10', 'G53 G1 X-50 F100', 'G28 X10', 'G30 Y2', 'G28', 'G30 X10 Z0'):
             with self.subTest(move=move):

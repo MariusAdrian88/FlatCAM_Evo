@@ -4251,6 +4251,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         inches = self.grbl._grbl_report_inches
         position = work_position(report)
         if (position is not None and inches is not None and report['state'].split(':')[0] == 'Idle'
+                and position[2] > 0
                 and abs(position[2] * grbl_report_scale(units, inches) - travelz)
                 <= (0.02 / 25.4 if units == 'IN' else 0.02)):
             return True
@@ -5398,9 +5399,12 @@ class ToolGCodeSender(CNCjob, AppTool):
         step = lambda command, timeout=10.0: self._toolchange_step(op, context, command, timeout)
         try:
             self._toolchange_guard(op, context)
-            state = parse_grbl_status_state(self.grbl._grbl_query_status(op))
+            initial = parse_grbl_status_report(self.grbl._grbl_query_status(op))
+            state = initial and initial['state']
             if state != 'Idle':
                 raise _GrblProbeAbort('?', state or _("no answer"), 'not_idle')
+            if 'P' in initial.get('pins', ''):
+                raise _GrblProbeAbort('?', '', 'already_triggered')
             self._toolchange_force_modes(step, context['units'], changed_modes)
             step('G4 P0', timeout=10.0)
             frame = self._toolchange_frame(op, context, probe_clear=True)
@@ -7507,7 +7511,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         limits = self._line_limits()
         if rules is not None:
             # the Simulation: the A rule of the live port does not apply (no time estimate for a job with A)
-            inputs = dataclasses.replace(inputs, m6_policy=rules[0], a_rule=None)
+            inputs = dataclasses.replace(inputs, m6_policy=rules[0], a_rule=None, a_linear=False)
             limits = rules[1]
         # the same steps as a Start, here in the calling thread
         prepared = SenderGen.prepare_job(
@@ -7834,6 +7838,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             poll_ms=int(self.app.options.get("tools_grbl_status_ms", 200)), seq=seq, generation=generation,
             rapid_mm_min=self._rapid_mm_min(active_profile_of(self.app)), m6_policy=self._effective_m6_policy(),
             a_rule=self._a_axis_rule(), motion=self._estimate_motion(),
+            a_linear=self._a_axis_linear() is not False,  # Missing $376: A may depend on live units.
             travel_z=target.z_move,
             spindle_dwell=float(self.app.options.get("tools_grbl_spindle_dwell", 3.0)),
             options=self._start_options(target))
@@ -8799,6 +8804,9 @@ class ToolGCodeSender(CNCjob, AppTool):
                                      command, re.IGNORECASE)):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "During Tool state use axis jogs, $TPW, $TLR, $G, $#, G43.1 Z... or G49 only."))
+                return True
+            if command.upper().startswith('$J=') and len(re.findall(r'[XYZABCUVW]', command, re.IGNORECASE)) != 1:
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _("Use single-axis jogs during a native tool change."))
                 return True
             self.grbl._grbl_tool_commands.append((command, pendant_guard))
             self.grbl._grbl_tool_command_busy = True

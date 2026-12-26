@@ -302,6 +302,19 @@ class TestToolChangeSender(unittest.TestCase):
         self.assertIn('G0 Z1.0011', fake.commands())
         self.assertIsNotNone(tool.toolchange.measurement)
 
+    def test_initial_probe_contact_blocks_measurement_even_if_pin_clears(self):
+        fake = ToolChangeFake(start_z=1.0)
+        tool = make_tool(fake, options(PLATE_REMOVABLE))
+
+        def initial_contact(cmd):
+            fake.pins = 'P' if fake.commands().count('?') == 1 else ''
+
+        fake.command_hook = initial_contact
+        tool.on_toolchange_measure()
+        self.assertIn('?', fake.commands())
+        self.assertFalse(any(c.startswith('G38') for c in fake.commands()))
+        self.assertIsNone(tool.toolchange.measurement)
+
     def test_probe_still_triggered_after_retract_invalidates_measurement(self):
         fake = ToolChangeFake(start_z=1.0)
         tool = make_tool(fake, options(PLATE_REMOVABLE))
@@ -957,6 +970,13 @@ class TestHostToolChangePreamble(unittest.TestCase):
         # '10.0000' -> '10'
         return [re.sub(r'(?<=\d)\.0+\b', '', line) for line in preamble], tail
 
+    def test_tool_digits_do_not_join_the_preceding_move(self):
+        for units, mode, tool in [('MM', 'G21', 'T1 2'), ('IN', 'G20', 'T1(comment) 2')]:
+            lines = [mode + ' G90 G0 X0 Y0 Z5', 'G0 Z-1 ' + tool + ' M6', 'G1 X5 F100']
+            preamble, tail = SenderGen.tool_change_resume(lines, 1, 2, 5, units, 4, 0, self.start(units=units))
+            self.assertEqual(SenderGen.clean_lines(preamble[-1]), ['G0 Z-1'])
+            self.assertEqual(tail, lines[2:])
+
     def test_preamble_and_tail_of_the_cases(self):
         absolute = ['G21 G90', 'G0 X10 Y10', 'G1 Z-1 F300', 'G1 X20']
         cases = [
@@ -1091,6 +1111,11 @@ class TestHostToolChangePreamble(unittest.TestCase):
         drill = ['G81 X5 Y5 Z-2 R1 F100', 'G80']
         for tail, expected in (
                 (['M3 S10000'] + drill, ['M3 S10000 G4 P3'] + drill),
+                (['M3 S9000', 'G2 I1 F100', 'M5'], ['M3 S9000 G4 P3', 'G2 I1 F100', 'M5']),
+                (['G18 G3 X3 I1 F100', 'M3 S9000', 'G43.1 Z1', 'K1', 'S6000', 'M5'],
+                 ['G18 G3 X3 I1 F100', 'M3 S9000 G4 P3', 'G43.1 Z1', 'K1', 'S6000', 'M5']),
+                (['N10 M3 S12000', 'N20 G4 P0', 'N30 G1 Z-1 F100'],
+                 ['N10 M3 S12000 G4 P3', 'N20 G4 P0', 'N30 G1 Z-1 F100']),
                 (['M3 S9000', 'G0 X2', 'G1 Z-1 F100'], ['M3 S9000 G4 P3', 'G0 X2', 'G1 Z-1 F100']),
                 (['M3 S9000 X2', 'S9000', 'G1 Z-1 F100'], ['M3 S9000 X2', 'S9000 G4 P3', 'G1 Z-1 F100']),
                 (['M3 S9000', 'G0 X2', 'G4 P1', 'G1 Z-1 F100'], None),     # the dwell of the job
