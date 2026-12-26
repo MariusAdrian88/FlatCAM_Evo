@@ -19,11 +19,12 @@ Conventions:
 - `Setup.start` is a position in M.
 - `arc_center` is in M (x, y, and the Z of the start of the arc).
 - A record is verified only when start_m and end_m are complete (X, Y and Z).
-- The dialect is not used, except that GRBL_11 with G90.1 is UNVERIFIED (CONTRACTS section 1).
+- GRBL_11 with G90.1 is UNVERIFIED; native GRBL arcs include its near-zero full-turn rule.
 """
 
 import math
 import re
+from ctypes import c_float
 from dataclasses import replace
 from typing import Dict, List, Optional, Tuple
 
@@ -32,6 +33,7 @@ from appCommon.machine_profile.records import Frame, MotionRecord, Setup
 
 MM_PER_IN = 25.4
 TWO_PI = 2.0 * math.pi
+GRBL_ARC_EPSILON = 5e-7
 AXIS_INDEX = {'X': 0, 'Y': 1, 'Z': 2}
 AXIS_NAME = 'XYZ'
 WCS_IDS = {54.0: 'G54', 55.0: 'G55', 56.0: 'G56', 57.0: 'G57', 58.0: 'G58', 59.0: 'G59',
@@ -173,12 +175,36 @@ def _unknown_text(p, what: str, state: _State) -> str:
     return text
 
 
+def _f32(value):
+    return c_float(value).value
+
+
+def _grbl_number(word):
+    """GRBL read_float keeps eight digits, including leading zeroes, then scales in float32."""
+    whole, _, fraction = word.lstrip('+-').partition('.')
+    digits = (whole + fraction)[:8]
+    value = _f32(int(digits))
+    exponent = len(whole) - len(digits)
+    while exponent <= -2:
+        value = _f32(value * _f32(0.01))
+        exponent += 2
+    if exponent == -1:
+        value = _f32(value * _f32(0.1))
+    while exponent > 0:
+        value = _f32(value * 10)
+        exponent -= 1
+    return -value if word.startswith('-') else value
+
+
 class _Interpreter:
     def __init__(self, setup: Setup):
         self.setup = setup
         self.s = _State(setup)
         self.axes = setup.axes or 'XYZ'
         self.records: List[MotionRecord] = []
+        dialect = (setup.dialect or '').lower()
+        self.grbl_arcs = 'grbl' in dialect or (setup.source == 'controller' and dialect not in ('ecut', 'e-cut'))
+        self.grbl_xy = None
 
     # ------------------------------------------------------------ lexer
     def run(self, text: str) -> List[MotionRecord]:
@@ -205,7 +231,10 @@ class _Interpreter:
                     code = COMMENT_RE.sub(' ', block).upper()
             if grbl and not self.s.heidenhain:
                 code = ''.join(code.split())
-            words = [(letter, float(value)) for letter, value in WORD_RE.findall(code)]
+            tokens = WORD_RE.findall(code)
+            if self.grbl_arcs:
+                self.grbl_words = {k: v for k, v in tokens if k in 'XYIJ'}
+            words = [(letter, float(value)) for letter, value in tokens]
             leftover = WORD_RE.sub(' ', code).strip()
             if not words and not leftover:
                 continue
@@ -521,6 +550,26 @@ class _Interpreter:
                     reasons.append('distance mode unknown')
         s.sync()
         end_w, end_m = tuple(s.w), tuple(s.m)
+        # Keep the controller's parsed coordinates separate from nominal geometry
+        # used by transformations and by the rest of the profile checks.
+        if self.grbl_arcs and f is not None:
+            self.grbl_start = self.grbl_xy or start_m[:2]
+            xy = list(self.grbl_start)
+            for a, letter in enumerate('XY'):
+                if a not in ax or end_m[a] is None or letter not in self.grbl_words:
+                    if a in unk or xy[a] is None:
+                        xy[a] = end_m[a]
+                    continue
+                v = _f32(_grbl_number(self.grbl_words[letter]) * _f32(f))
+                if g53:
+                    base = 0.0
+                elif s.dist == 'G91':
+                    base = self.grbl_start[a]
+                else:
+                    # GRBL adds the two float32 offsets before adding the programmed coordinate.
+                    base = _f32(_f32(s.wcs[s.active][a]) + _f32(s.g92[a])) + s.tlo[a]
+                xy[a] = _f32(_f32(base) + v) if base is not None else end_m[a]
+            self.grbl_xy = tuple(xy)
         arc = None
         if mode in ('G2', 'G3'):
             arc = self._arc(mode, vals, start_m, end_m, reasons)
@@ -607,6 +656,21 @@ class _Interpreter:
         extent = (a0 - a1) % TWO_PI if cw else (a1 - a0) % TWO_PI
         if coincident:
             extent = TWO_PI
+        elif extent < math.pi and self.grbl_arcs:
+            # GRBL 1.1h mc_arc adds a turn at or below the directed angular epsilon.
+            # Bound both nominal and single-precision travel: even distinct endpoints
+            # can round to the same position, especially far from machine zero.
+            rx, ry = _f32(sx - cx), _f32(sy - cy)
+            if 'R' not in vals and s.arc_mode == 'G91.1':
+                rx, ry = (-_f32(_grbl_number(self.grbl_words.get(k, '0')) * _f32(f)) for k in 'IJ')
+            px, py = self.grbl_start
+            tx = _f32(self.grbl_xy[0] - _f32(_f32(px) - rx))
+            ty = _f32(self.grbl_xy[1] - _f32(_f32(py) - ry))
+            cross = _f32(_f32(rx * ty) - _f32(ry * tx))
+            dot = _f32(_f32(rx * tx) + _f32(ry * ty))
+            angle = _f32(math.atan2(-cross if cw else cross, dot))
+            if min(_f32(extent), angle) <= GRBL_ARC_EPSILON:
+                extent += TWO_PI
         # P = the number of turns: each turn after the first adds a full circle
         extent += (int(turns) - 1) * TWO_PI
         return (cx, cy, start_m[2]), 'cw' if cw else 'ccw', extent

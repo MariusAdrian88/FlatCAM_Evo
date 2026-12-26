@@ -420,6 +420,25 @@ def test_a_limit_that_can_not_be_checked_is_unverified_not_checked():
     assert found == [] and result.status is CheckStatus.CHECKED
 
 
+def test_grbl_arc_rounds_work_and_g92_offsets_before_adding_target():
+    profile = _bed_profile(bed_y=132.021)
+    setup = dict(dialect='GRBL_11', wcs_offsets={'G54': (0.0, 130.0, 0.0)}, g92=(0.0, -2.979, 0.0))
+    text = 'G0 X20 Y1\nG3 X20 Y1.000006 I-10 J0 F100\n'
+    _, found = _kinds(text, profile, **setup)
+    assert found == [(ViolationKind.OUT_OF_BED, 2, 'reject')]
+    _, found = _kinds(text.replace('1.000006', '1.000020'), profile, **setup)
+    assert found == []
+
+
+def test_grbl_arc_end_rounds_to_start_at_large_machine_coordinates():
+    text = 'G0 X20 Y200\nG3 X20 Y200.000006 I-10 J0 F100\n'
+    profile = _bed_profile(bed_y=205.0)
+    _, found = _kinds(text, profile, dialect='GRBL_11')
+    assert found == [(ViolationKind.OUT_OF_BED, 2, 'reject')]
+    _, found = _kinds(text, profile)
+    assert found == []
+
+
 def test_arc_extreme_outside_bed_is_out_of_bed():
     # both ends inside (y = 40), the top of the circle (y = 41.6) is outside the bed (y <= 41)
     text = 'G00 X40 Y40\nG02 X60 Y40 I10 J-30\n'
@@ -1245,14 +1264,48 @@ def test_sender_live_setup_requests_the_reports_once_and_a_missing_answer_is_unk
 
 
 def test_sender_live_setup_of_the_ecut_port_and_not_connected():
+    from unittest.mock import Mock
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+
     ecut = _FakeController({
         '$G': '[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]\nok\n',
         '$#': '[G54:1.000,2.000,3.000]\n[G55:0.000,0.000,0.000]\n[G28:0.000,0.000,0.000]\n[G30:0.000,0.000,0.000]\n'
               '[G92:0.000,0.000,0.000]\n[TLO:0.000]\n[MSG:Probe result unavailable]\nok\n'})
+    ecut.grbl.grbl_ser_port = Mock(spec=EcutSenderPort)
     setup = _live(ecut)
+    assert setup.dialect == 'ECUT'
     assert setup.active_wcs == 'G54' and setup.wcs_offsets['G54'] == (1.0, 2.0, 3.0)
     assert setup.g92 == (0.0, 0.0, 0.0) and setup.tlo == 0.0
     assert _live(_FakeController(dict(_GRBL_ANSWERS), connected=False)) is None
+
+
+@pytest.mark.parametrize('mode, start_y, end_y, dialect, allowed', [
+    ('G3', 1, '1.000004', 'GRBL_11', False), ('G2', 1, '0.999996', 'GRBL_11', False),
+    ('G3', 1, '1.000006', 'GRBL_11', True), ('G2', 1, '0.999994', 'GRBL_11', True),
+    ('G3', 100, '100.000006', 'GRBL_11', False), ('G3', 1, '001.000006', 'GRBL_11', False),
+    ('G3', 1, '1.000004', 'ECUT', True),
+])
+def test_start_grbl_near_full_turn(mode, start_y, end_y, dialect, allowed):
+    from unittest.mock import patch
+    from appPlugins.ToolGcodeSender import Sender as sender_module
+    from tests.grbl_stream_helpers import CheckFake, make_stream_tool
+
+    text = 'G21 G90 G17 G94\nG0 X20 Y%d\n%s X20 Y%s I-10 J0 F100\n' % (start_y, mode, end_y)
+    fake = CheckFake()
+    tool = make_stream_tool(fake, source=text)
+    tool.app.options['tools_grbl_arc_mode'] = 'send'
+    setup = _known_setup(source='controller', dialect=dialect)
+    tool._profile_setup = lambda op, profile, target, **kwargs: (setup, [], None)
+    tool.job_prepared_sig.emit.side_effect = tool._on_job_prepared
+    profile = _bed_profile(bed_y=105.0 if start_y == 100 else 5.0)
+    with patch.object(sender_module, 'active_profile_of', return_value=profile), \
+            patch.object(sender_module, 'report_gate'):
+        tool.on_start()
+    sent = [cmd for cmd in fake.commands() if cmd.startswith('G')]
+    if allowed:
+        assert text.splitlines()[-1] in sent
+    else:
+        assert not sent
 
 
 @pytest.mark.parametrize('outcome', ['warning_declined', 'reject', 'refused'])

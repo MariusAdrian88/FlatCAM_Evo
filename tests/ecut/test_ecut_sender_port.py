@@ -425,6 +425,36 @@ def test_real_api_engine_motion_status_and_manual_tool_cycle():
     assert set(board.threads) == {port._worker.ident}
 
 
+def test_real_board_pipelined_move_after_a_rejected_modal_change_does_not_move():
+    # S7-05: G21 G999 is rejected, so the machine stays in inches. The move
+    # pipelined behind it (X0.1) must be discarded, not run as 0.1 inch = 2.54 mm.
+    from appPlugins.Common.ecut.ecut_sender_port import EcutSenderPort
+    api = make_board_api()
+    port = EcutSenderPort(api=api, timeout=0.2)
+    try:
+        assert b'E-Cut host adapter' in port.readline()
+        before = list(api.position_mm)
+        port.write(b'G20 G91\nG21 G999\nG1 X0.1 F60\n')
+        assert port.readline() == b'ok\r\n'
+        assert port.readline().startswith(b'[MSG:E-Cut:')
+        assert port.readline() == b'error:20\r\n'
+        assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                                   b'were discarded]\r\n')
+        assert port.readline() == b'error:20\r\n'
+        assert list(api.position_mm) == before
+        # Control: a legitimate 0.1 mm move, sent after the failure is known, does move 0.1 mm.
+        port.write(b'G21\n')
+        assert port.readline() == b'ok\r\n'
+        port.write(b'G1 X0.1 F60\n')
+        assert port.readline() == b'ok\r\n'
+        after = list(api.position_mm)
+        assert after[0] - before[0] == pytest.approx(0.1, abs=0.01)
+        assert abs(after[1] - before[1]) < 0.01
+        assert abs(after[2] - before[2]) < 0.01
+    finally:
+        port.close()
+
+
 def test_limit_input_reports_pin_and_alarm():
     import struct
     from appPlugins.Common.ecut import SignalPolarity, decode_rx_report, ecut_crc60
@@ -1327,9 +1357,162 @@ def test_refused_line_keeps_connection_open(connection):
     port.write(b'REFUSE\nG21\n')
     assert port.readline().startswith(b'[MSG:E-Cut: refused by the controller')
     assert port.readline() == b'error:20\r\n'
-    assert port.readline() == b'ok\r\n'
+    # G21 was already queued behind the refused line: it must not run on the
+    # unchecked modal state, but it still owes the sender a reply.
+    assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                               b'were discarded]\r\n')
+    assert port.readline() == b'error:20\r\n'
     assert port.is_open
+    assert engine.lines == ['REFUSE']
+    port.write(b'G21\n')     # a new command, sent after the failure is known
+    assert port.readline() == b'ok\r\n'
     assert engine.lines == ['REFUSE', 'G21']
+
+
+def test_failure_discards_queued_lines_but_keeps_realtime_controls(connection):
+    port, api, engine = connection
+    port.write(b'REFUSE\nG21\n')
+    port.write(b'?')         # realtime status queued while the failure is processed
+    replies = []
+    for _ in range(10):
+        line = port.readline()
+        assert line
+        replies.append(line)
+        if (any(reply.startswith(b'<') for reply in replies)
+                and b'error:20\r\n' in replies
+                and any(b'were discarded' in reply for reply in replies)):
+            break
+    assert any(reply.startswith(b'<') for reply in replies)
+    assert b'error:20\r\n' in replies
+    assert engine.lines == ['REFUSE']       # the queued G21 never executed
+    port.write(b'!')                        # hold still works after the discard
+    wait_for(lambda: port._held)
+    port.write(b'~')
+    wait_for(lambda: not port._held)
+    port.write(b'\x18')                     # and so does a soft reset
+    wait_for(lambda: any(name == 'reset' for name, _ in api.calls))
+    assert b'E-Cut host adapter' in port.readline()
+    port.write(b'G21\n')
+    assert port.readline() == b'ok\r\n'
+    assert engine.lines == ['REFUSE', 'G21']
+
+
+def test_partial_line_started_before_a_failure_is_discarded(connection):
+    port, api, engine = connection
+    port.write(b'REFUSE\nG2')               # G21 only partly written when REFUSE fails
+    assert port.readline().startswith(b'[MSG:E-Cut: refused by the controller')
+    assert port.readline() == b'error:20\r\n'
+    port.write(b'1\n')                      # completing it must not execute it
+    assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                               b'were discarded]\r\n')
+    assert port.readline() == b'error:20\r\n'
+    assert engine.lines == ['REFUSE']
+    port.write(b'G21\n')
+    assert port.readline() == b'ok\r\n'
+    assert engine.lines == ['REFUSE', 'G21']
+
+
+def test_failure_discards_do_not_block_a_later_prepared_program(connection):
+    port, api, engine = connection
+    port.write(b'REFUSE\nG21\n')
+    assert port.readline().startswith(b'[MSG:E-Cut: refused by the controller')
+    assert port.readline() == b'error:20\r\n'
+    assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                               b'were discarded]\r\n')
+    assert port.readline() == b'error:20\r\n'
+    wait_for(lambda: not port._startup_pending and not port._active and not port._lines)
+    port.prepare_program(['G21', 'G91'])
+    port.write(b'G21\nG91\n')
+    assert port.readline() == b'ok\r\n'
+    assert port.readline() == b'ok\r\n'
+    wait_for(lambda: engine.programs == [('G21', 'G91')])
+    assert engine.lines == ['REFUSE', 'G21', 'G91']   # the prepared program then ran
+
+
+def test_writer_blocked_on_queue_space_before_a_failure_is_cancelled(connection):
+    port, api, engine = connection
+    port.write_timeout = 5.0
+    filler = b'G1 X0.1 F60\n' * 4000
+    port.write(b'WAIT\nREFUSE\n' + filler)
+    assert engine.entered.wait(1)
+    started, errors = threading.Event(), []
+
+    def writer():
+        with port._condition:
+            started.set()
+            try:
+                port.write(b'G91\n' + b'G1 X0.1 F60\n' * 2000)
+            except serial.SerialException as exc:
+                errors.append(exc)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    assert started.wait(1)          # the writer holds the condition until it waits for space
+    engine.release.set()            # WAIT ends, REFUSE fails, the filler is discarded
+    thread.join(2)
+    assert not thread.is_alive()
+    assert errors and 'cancelled' in str(errors[0])
+    assert not isinstance(errors[0], serial.SerialTimeoutException)
+    replies = []
+    for _ in range(5000):
+        line = port.readline()
+        if not line:
+            break
+        replies.append(line)
+    assert replies.count(b'ok\r\n') == 1                       # WAIT only
+    assert replies.count(b'error:20\r\n') == 4001              # REFUSE + discarded filler
+    assert engine.lines == ['WAIT', 'REFUSE']                  # no stale G91/moves ran
+    port.write(b'G21\n')                                       # a fresh write still works
+    assert port.readline() == b'ok\r\n'
+    assert engine.lines == ['WAIT', 'REFUSE', 'G21']
+
+
+def test_commands_queued_during_a_failed_startup_are_discarded():
+    api = FakeAPI()
+    engine = FakeEngine(api)
+    entered, gate = threading.Event(), threading.Event()
+
+    def startup():
+        entered.set()
+        gate.wait(5)
+        raise EcutError('startup refused')
+
+    engine.run_startup = startup
+    port = EcutSenderPort(api=api, engine=engine, timeout=0.03)
+    try:
+        assert b'E-Cut host adapter' in port.readline()
+        assert entered.wait(1)
+        port.write(b'G21\nG1 X0.1 F60\n')   # queued while the startup blocks run
+        gate.set()
+        assert port.readline().startswith(b'[MSG:E-Cut: startup refused')
+        assert port.readline() == b'error:20\r\n'
+        assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                                   b'were discarded]\r\n')
+        assert port.readline() == b'error:20\r\n'
+        assert port.readline() == b'error:20\r\n'
+        assert engine.lines == []
+        port.write(b'G21\n')                 # a fresh command after the failure runs
+        assert port.readline() == b'ok\r\n'
+        assert engine.lines == ['G21']
+    finally:
+        gate.set()
+        engine.release.set()
+        port.close()
+
+
+def test_partial_line_after_a_coded_failure_carries_that_error_code(connection):
+    port, api, engine = connection
+    port.write(b'M3 S2000\nG2')              # coded failure (error:3), partial G21 begun
+    assert port.readline().startswith(b'[MSG:E-Cut: Spindle run output')
+    assert port.readline() == b'error:3\r\n'
+    port.write(b'1\n')
+    assert port.readline() == (b'[MSG:E-Cut: queued commands after a failed line '
+                               b'were discarded]\r\n')
+    assert port.readline() == b'error:3\r\n'     # the original code, not generic error:20
+    assert engine.lines == ['M3 S2000']
+    port.write(b'G21\n')
+    assert port.readline() == b'ok\r\n'
+    assert engine.lines == ['M3 S2000', 'G21']
 
 
 def test_prepare_accepts_utf8_comment():

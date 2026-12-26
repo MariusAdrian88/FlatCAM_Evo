@@ -121,7 +121,15 @@ class TestGrblConfiguration(unittest.TestCase):
         tool.run_macro(['$13.75=0'])
         self.assertIs(tool.grbl._grbl_report_inches, False)
         port.written.clear()
-        tool.run_macro(['$00 1 00=300'])
+        from appPlugins.ToolGcodeSender.SenderMacros import MacroPage
+        buttons = MacroPage(tool)
+        self.addCleanup(buttons.deleteLater)
+        buttons.buttons()[:] = [{'name': 'Steps', 'tip': '', 'lines': ['$00 1 00=300']}]
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.No):
+            buttons.run(0)
+        self.assertEqual(port.written, [])
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=QtWidgets.QMessageBox.StandardButton.Yes):
+            buttons.run(0)
         self.assertIn('$$', port.commands())
         self.assertEqual(tool._grbl_settings[100], 300)
         port.written.clear()
@@ -3181,6 +3189,60 @@ class TestActionRules(unittest.TestCase):
         fake.written.clear()
         return tool, fake
 
+    def test_macro_stops_on_error_after_ok(self):
+        for timing in ('buffered', 'fragmented', 'before_next_write'):
+            with self.subTest(timing=timing):
+                tool, fake = self.make()
+                fake.replies['G91'] = ['ok', 'error:20']
+                if timing == 'fragmented':
+                    def fragment():
+                        if fake.written[-1] == b'G91\n' and fake.rx:
+                            fake.rx[:] = [b'ok\n', b'err']
+                        elif not fake.rx:
+                            fake.rx.append(b'or:20\n')
+                            fake.read_hook = None
+
+                    fake.read_hook = fragment
+                elif timing == 'before_next_write':
+                    fake.replies['G91'] = ['ok']
+                    transact = tool.grbl._grbl_transact
+
+                    def delayed(op, command, *args, **kwargs):
+                        result = transact(op, command, *args, **kwargs)
+                        if command == 'G91':
+                            fake.rx.append(b'error:20\n')
+                        return result
+
+                    tool.grbl._grbl_transact = delayed
+                tool.run_macro(['G91', 'G0 X1'])
+                self.assertIn(b'G91\n', fake.written)
+                self.assertNotIn(b'G0 X1\n', fake.written)
+
+    def test_contradicted_probe_ack_blocks_recovery_retract(self):
+        idle = b'<Idle|MPos:0,0,0>\n'
+        for response in (None, [b'error:20\n' + idle], [b'err', b'or:20\n', idle]):
+            with self.subTest(response=response):
+                tool, fake = self.make()
+                client = tool.grbl
+                op = client._grbl_reserve('probe', motion=True)
+                fake.replies['G91'] = ['ok', 'error:20'] if response is None else ['ok']
+                _, status = client._grbl_transact(op, 'G91')
+                if response is not None:
+                    self.assertEqual(status, 'ok')
+
+                    def status_reply():
+                        fake.rx[:] = response
+                        fake.read_hook = None
+
+                    fake.read_hook = status_reply
+                    report = client._grbl_query_status(op)
+                client._grbl_transact(op, 'G0 Z1')
+                self.assertNotIn(b'G0 Z1\n', fake.written)
+                self.assertIn(b'!', fake.written)
+                self.assertEqual(client._grbl_recovery, 'needs_reset')
+                if response is not None:
+                    self.assertIsNone(report)
+
     def situation(self, tool, name):
         if name == 'not_connected':
             tool.grbl.grbl_ser_port = None
@@ -4936,6 +4998,41 @@ def test_pendant_closes_connections_over_the_limit():
 
 
 class TestMacroButtons(unittest.TestCase):
+    def test_confirm_settings_and_motion_after_program_end(self):
+        from appPlugins.ToolGcodeSender.SenderMacros import MacroPage
+
+        tool = ToolGCodeSender(make_app())
+        ran = []
+        tool.run_macro = ran.append
+        page = MacroPage(tool)
+        self.addCleanup(page.deleteLater)
+        yes, no = QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No
+        for lines in (['$+100=300'], ['$1(comment)00.5=300'], ['$R ST=*'], ['$N+0=G0X1'], ['$N0.0=G0X1'],
+                      ['M2', 'X2'], ['M3(end)0', 'G0 Z5']):
+            with self.subTest(lines=lines):
+                page.buttons()[:] = [{'name': 'Test', 'tip': '', 'lines': lines}]
+                ran.clear()
+                with patch.object(QtWidgets.QMessageBox, 'question', return_value=no) as ask:
+                    page.run(0)
+                self.assertEqual(ran, [])
+                self.assertEqual(ask.call_args.args[4], no)
+                with patch.object(QtWidgets.QMessageBox, 'question', return_value=yes):
+                    page.run(0)
+                self.assertEqual(ran, [lines])
+
+        def reconnect(*args):
+            tool.grbl._grbl_safety_generation += 1
+            return yes
+
+        ran.clear()
+        with patch.object(QtWidgets.QMessageBox, 'question', side_effect=reconnect):
+            page.run(0)
+        self.assertEqual(ran, [])
+        page.buttons()[0]['lines'] = ['$N', '(M2) G0 X1', 'M30']
+        with patch.object(QtWidgets.QMessageBox, 'question', return_value=no):
+            page.run(0)
+        self.assertEqual(ran, [['$N', '(M2) G0 X1', 'M30']])
+
     def test_import_and_a_settings_macro_ask_first(self):
         import json
         import tempfile
@@ -4945,7 +5042,10 @@ class TestMacroButtons(unittest.TestCase):
         ran = []
         options = {'tools_grbl_user_buttons': [{'name': 'Reset', 'tip': '', 'lines': ['$RST=*', '$110=500', 'G0 X0']},
                                                {'name': 'Park', 'tip': '', 'lines': ['G0 Z5']}]}
-        page = MacroPage(SimpleNamespace(app=SimpleNamespace(options=options), run_macro=ran.append))
+        tool = ToolGCodeSender(make_app())
+        tool.app.options = options
+        tool.run_macro = ran.append
+        page = MacroPage(tool)
         self.addCleanup(page.deleteLater)
         box = 'PyQt6.QtWidgets.QMessageBox.question'
         with patch(box, return_value=no) as ask:

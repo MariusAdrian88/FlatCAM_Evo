@@ -16,6 +16,9 @@ import re
 
 
 _PRB_RE = re.compile(r'\[PRB:\s*([^\]:]+):\s*([01])\s*\]')
+_PRB_MARKER_RE = re.compile(r'[Pp][Rr][Bb]')
+_MSG_RE = re.compile(r'\[[Mm][Ss][Gg]:[^\]]*\]')
+_PRB_NUMBER_RE = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
 
 
 def parse_grbl_probe_output(text):
@@ -26,30 +29,53 @@ def parse_grbl_probe_output(text):
     ``[PRB:10.000,5.000,-1.234:1]``. Other lines (``ok``, status reports
     ``<Idle|...>``, ``[MSG:...]``, blank lines, ...) are ignored. A PRB
     line can carry more than 3 axis values; only the first 3 (X, Y, Z)
-    are kept.
+    are kept, but every axis value of the record must be a finite number.
+
+    A line carrying PRB evidence must be exactly one well-formed
+    record: the ``PRB`` marker counts in any letter case and with or
+    without the opening bracket, so a malformed, truncated or merged
+    record (missing or empty axes, a bad or non-finite value in any
+    axis, another record or other text on the same line) is rejected
+    instead of being skipped, and a damaged record can never leave a
+    neighbouring valid one to be accepted on its own. The contents of
+    a ``[MSG:...]`` message are not PRB evidence. Every axis value must
+    be a plain ASCII controller number (optional sign, digits with an
+    optional fraction, optional exponent): spellings ``float()`` would
+    leniently accept, such as ``1_0``, ``nan`` or non-ASCII digits, are
+    malformed.
 
     :param text: raw text captured from the controller.
     :return: list of (x, y, z) tuples, in the order the probes occurred.
     :raises ValueError: if a probe line reports flag ``:0`` (the probe
-        did not touch the surface).
+        did not touch the surface), or if a PRB record is malformed.
     """
     results = []
-    for line in text.splitlines():
-        m = _PRB_RE.search(line)
-        if not m:
+    for line in (text or '').splitlines():
+        # PRB evidence is any case of the marker outside a [MSG:...]
+        # message: a damaged record counts even without its bracket.
+        if not _PRB_MARKER_RE.search(_MSG_RE.sub('', line)):
             continue
+
+        record = line.strip()
+        m = _PRB_RE.fullmatch(record)
+        if not m:
+            raise ValueError("Malformed PRB probe result: %s" % record)
 
         coords_str, flag = m.group(1), m.group(2)
-        parts = [p.strip() for p in coords_str.split(',') if p.strip() != '']
-        if len(parts) < 3:
-            continue
+        parts = [p.strip(' \t') for p in coords_str.split(',')]
+        if (len(parts) < 3 or any(p == '' for p in parts) or
+                any(not _PRB_NUMBER_RE.fullmatch(p) for p in parts)):
+            raise ValueError("Malformed PRB probe result: %s" % record)
 
-        x = float(parts[0])
-        y = float(parts[1])
-        z = float(parts[2])
+        try:
+            values = tuple(float(p) for p in parts)
+        except (ValueError, OverflowError) as err:
+            raise ValueError("Malformed PRB probe result: %s" % record) from err
 
-        if not all(math.isfinite(value) for value in (x, y, z)):
+        if not all(math.isfinite(value) for value in values):
             raise ValueError("Probe result contains non-finite coordinates")
+
+        x, y, z = values[:3]
 
         if flag == '0':
             raise ValueError(

@@ -415,6 +415,24 @@ class TestToolChangeSender(unittest.TestCase):
                 if not retract_allowed:
                     self.assertFalse(any(c.startswith('G0 Z') for c in fake.commands()))
 
+    def test_malformed_prb_evidence_is_not_a_toolchange_measurement(self):
+        cases = {
+            'mixed_valid_and_bad': ['[PRB:0,0,-5:1]', '[PRB:bad:1]', 'ok'],
+            'merged': ['[PRB:0,0,-5:1][PRB:bad:1]', 'ok'],
+            'empty_axis': ['[PRB:0,,-5:1]', 'ok'],
+            'missing_axis': ['[PRB:0,-5:1]', 'ok'],
+            'nonfinite_extra_axis': ['[PRB:0,0,-5,nan:1]', 'ok'],
+        }
+        for name, lines in cases.items():
+            with self.subTest(case=name):
+                fake = ToolChangeFake(heights={(0.0, 0.0): -5.0},
+                                      replies={'G38.2': lines})
+                tool = make_tool(fake, options(PLATE_REMOVABLE))
+                tool.on_toolchange_measure()
+                self.assertIsNone(tool.toolchange.measurement, name)
+                self.assertNotEqual(tool.toolchange.state(), STATE_MEASURED, name)
+                self.assertFalse(any(c.startswith('G0 Z') for c in fake.commands()), name)
+
     def test_wrong_fixed_xy_is_refused_before_probe(self):
         fake = ToolChangeFake(wcs_z=-50, heights={(0.0, 0.0): -40})
         tool = make_tool(fake, options())

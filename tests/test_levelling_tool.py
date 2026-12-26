@@ -183,6 +183,8 @@ class FakeGrbl:
         self.rx = []
         self.x = 0.0
         self.y = 0.0
+        self.z = 0.0
+        self.offset = (0.0, 0.0, 0.0)
         self.units_word = 'G21'
         self.heights = heights or {}
         self.report_inches = report_inches
@@ -242,7 +244,9 @@ class FakeGrbl:
                 self._send(*lines)
                 return
         if cmd == '?':
-            self._send('<%s|MPos:0.000,0.000,0.000|FS:0,0>' % self.state)
+            machine = tuple(self._report(v + o) for v, o in zip((self.x, self.y, self.z), self.offset))
+            coords = ','.join(format(v, '.4f' if self.report_inches else '.3f') for v in machine)
+            self._send('<%s|MPos:%s|FS:0,0>' % (self.state, coords))
             return
         if cmd == '\x18':
             self._send("Grbl 1.1h ['$' for help]")
@@ -271,6 +275,8 @@ class FakeGrbl:
                     self.x = float(word[1:])
                 elif word[0] == 'Y':
                     self.y = float(word[1:])
+                elif word[0] == 'Z':
+                    self.z = float(word[1:])
             self._send('ok')
             return
         if cmd.startswith('G38.2'):
@@ -279,8 +285,9 @@ class FakeGrbl:
                 self._send('ALARM:4')
                 return
             z_mm = self.heights.get((round(self.x, 3), round(self.y, 3)), 0.0)
-            z = z_mm / 25.4 if self.report_inches else z_mm
-            self._send('[PRB:%.4f,%.4f,%.4f:1]' % (self._report(self.x), self._report(self.y), z), 'ok')
+            self.z = z_mm / 25.4 if self.units_word == 'G20' else z_mm
+            machine = tuple(self._report(v + o) for v, o in zip((self.x, self.y, self.z), self.offset))
+            self._send('[PRB:%.4f,%.4f,%.4f:1]' % machine, 'ok')
             return
         self._send('ok')
 
@@ -2881,7 +2888,7 @@ class TestGrblProbeRun(unittest.TestCase):
         fake = FakeGrbl(replies={'G0 X10': ['error:9']})
         tool, target = self._tool(fake)
         self._run(tool)
-        self.assertEqual(fake.commands()[-2:], ['G0 Z2.0000', 'G4 P0'])
+        self.assertEqual(fake.commands()[-3:], ['G0 Z2.0000', 'G4 P0', '?'])
         self.assertTrue(any('error:9' in t for t in emitted(tool)))
         self.assertIsNone(tool.grbl._grbl_recovery)
         tool.levelling._al_on_height_map_ready.assert_not_called()
@@ -2911,6 +2918,12 @@ class TestGrblProbeRun(unittest.TestCase):
 
     def test_probe_record_at_wrong_position_stops(self):
         fake = FakeGrbl(replies={'G38.2': ['[PRB:0.000,0.000,0.100:1]', 'ok']})
+
+        def contact():
+            if fake.commands()[-1].startswith('G38.2'):
+                fake.z = 0.1
+
+        fake.read_hook = contact
         tool, target = self._tool(fake)
         self._run(tool)
         self._assert_stopped_at_probe(tool, fake, probes=2)
@@ -3378,15 +3391,13 @@ class PrecisionGrbl(FakeGrbl):
         self.fine = fine
 
     def _answer(self, cmd):
-        if cmd == '?':     # the tool stands at work Z 0
-            self._send('<%s|MPos:%.4f,%.4f,%.4f|FS:0,0>' % (
-                (self.state,) + tuple(self._report(v) for v in self.offset)))
-        elif cmd == '$#':
+        if cmd == '$#':
             self._send('[G54:%.4f,%.4f,%.4f]' % tuple(self._report(v) for v in self.offset),
                        '[G92:0,0,0]', '[TLO:0]', 'ok')
         elif cmd.startswith('G38.2') and self.fail_probe_at != self.probe_count + 1:
             self.probe_count += 1
             z = self.coarse if self.probe_count % 2 else self.fine
+            self.z = z
             self._send('[PRB:%.4f,%.4f,%.4f:1]' % (
                 self._report(self.x + self.offset[0]), self._report(self.y + self.offset[1]),
                 self._report(z + self.offset[2])), 'ok')
@@ -3406,6 +3417,96 @@ class TestPrecisionProbing(unittest.TestCase):
     def run_probe(self, tool):
         tool.on_grbl_autolevel()
         run_worker(tool)
+
+    def test_probe_accounts_for_motor_steps_only_when_known(self):
+        for x, setting, actual, safe in (
+                (10.0018, ['$100=250'], 10.000, True),
+                (10.0022, ['$100=250'], 10.004, True),
+                (10.0018, [], 10.000, False),
+                (10.0018, ['$100=250', '$100=500'], 10.000, False),
+                (10.0018, ['$100=250'], 10.008, False),
+                (10.0018, ['$100=0.01'], 4.000, False)):
+            with self.subTest(x=x, setting=setting, actual=actual):
+                fake = FakeGrbl(replies={'$$': ['$13=0', *setting, 'ok']})
+                original = fake._answer
+
+                def answer(cmd):
+                    if cmd == '?':
+                        fake._send('<Idle|MPos:%.3f,0,%.3f|WCO:0,0,0>' % (fake.x, fake.z))
+                    else:
+                        original(cmd)
+                        if cmd.startswith('G0 X'):
+                            fake.x = actual
+
+                fake._answer = answer
+                run = TestGrblProbeRun()
+                run.POINTS = {1: (x, 0.0)}
+                tool, target = run._tool(fake)
+                self.run_probe(tool)
+                if safe:
+                    tool.levelling._al_on_height_map_ready.assert_called_once()
+                else:
+                    self.assertEqual(fake.probe_count, 0)
+                    self.assertIn('!', fake.commands())
+
+    def test_independently_rounded_probe_offsets(self):
+        # Each of G54, G92 and TLO rounds to zero; their sum does not.
+        for inches, offset, extra, safe in (
+                (True, 3 * 0.00004 * 25.4, '', True),
+                (True, 3 * 0.00004 * 25.4, '|WCO:0,0,0.0001|WPos:0,0,0.0787', True),
+                (False, 3 * 0.00049, '|WCO:0,0,0.001', True),
+                (True, 3 * 0.00004 * 25.4, '|WCO:0,0,0.0000', False),
+                (True, 3 * 0.00004 * 25.4, '|WPos:0,0,0.0786', False),
+                (True, 0.0003 * 25.4, '', False)):
+            with self.subTest(inches=inches, offset=offset, extra=extra):
+                fake = FakeGrbl(report_inches=inches)
+                fake.offset = (0, 0, offset)
+                original = fake._send
+
+                def send(*lines):
+                    if lines[0].startswith('<Idle') and fake.z == 2 and fake.x == 0:
+                        lines = (lines[0][:-1] + extra + '>',)
+                    original(*lines)
+
+                fake._send = send
+                tool, target = TestGrblProbeRun()._tool(fake)
+                self.run_probe(tool)
+                if safe:
+                    self.assertEqual(fake.probe_count, 2)
+                    tool.levelling._al_on_height_map_ready.assert_called_once()
+                else:
+                    self.assertFalse(any(c.startswith('G0 X') for c in fake.commands()))
+                    self.assertIn('!', fake.commands())
+
+    def test_unconfirmed_motion_stops_before_dependent_move(self):
+        for move, contacts, report in (
+                ('G0 Z2', 0, 'WPos:0,0,0.1'),
+                ('G0 X10', 1, 'WPos:4,0,2'),
+                ('G0 X0', 0, 'WPos:0,0,1'),
+                ('G0 X0', 0, 'FS:0,0'),
+                ('G0 X0', 0, 'WPos:0,0,2|MPos:4,0,2'),
+                ('G0 X0', 0, 'MPos:4,0,2|MPos:0,0,2'),
+                ('G0 X0', 0, 'MPos:0,0,2|WCO:0,0,1'),
+                ('G0 Z0.4000', 1, 'WPos:0,0,0.1'),
+                ('G0 Z2', 2, 'WPos:10,0,0.1')):
+            with self.subTest(move=move, contacts=contacts, report=report):
+                tool, target, fake = self.tool()
+                tool.ui.precision_probe_cb.get_value.return_value = move == 'G0 Z0.4000'
+                fake.replies['$$'] = ['$13=0', '$102=0.1', 'ok']
+                original = fake._answer
+
+                def answer(cmd):
+                    original(cmd)
+                    if cmd.startswith(move) and fake.probe_count == contacts:
+                        fake.replies['?'] = ['<Idle|%s>' % report]
+
+                fake._answer = answer
+                self.run_probe(tool)
+                self.assertEqual(fake.probe_count, contacts)
+                self.assertIn('!', fake.commands())
+                if move == 'G0 Z2' and not contacts:
+                    self.assertFalse(any(c.startswith('G0 X') for c in fake.commands()))
+                tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_ordinary_probe_requires_clearance_before_next_point(self):
         for contact in (2.0, 2.01):
@@ -3942,10 +4043,9 @@ def test_captured_units_drive_probe_scaling():
 
 def test_nonzero_wcs_g92_tlo_offsets():
     fake = SafetyGrbl(replies={
-        '?': ['<Idle|MPos:5.000,7.000,16.000>'],     # work Z 0
         '$#': ['[G54:1,2,3]', '[G92:4,5,6]', '[TLO:7]', 'ok'],
-        'G38.2': ['[PRB:5,7,16.25:1]', 'ok'],
-    })
+    }, heights={(0, 0): 0.25})
+    fake.offset = (5, 7, 16)
     tool = probe_tool(fake)
     # One point makes a fixed controller record unambiguous.
     tool.levelling.al_voronoi_geo_storage.pop(2)

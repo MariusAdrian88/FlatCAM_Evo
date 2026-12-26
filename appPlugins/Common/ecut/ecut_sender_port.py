@@ -95,10 +95,12 @@ class EcutSenderPort:
         self._condition = threading.Condition()
         self._rx = bytearray()
         self._partial = bytearray()
+        self._partial_discard_code = None
         self._lines = deque()
         self._controls = deque()
         self._queued_bytes = 0
         self._epoch = 0
+        self._discard_generation = 0
         self._closing = False
         self._open = True
         self._active = False
@@ -500,6 +502,7 @@ class EcutSenderPort:
         self._startup_pending = False  # cancellation also cancels startup that has not run yet
         self._lines.clear()
         self._partial.clear()
+        self._partial_discard_code = None
         self._utf8_remaining = 0
         self._queued_bytes = 0
         self._controls.clear()
@@ -522,6 +525,47 @@ class EcutSenderPort:
         self._program_failed = False
         self._epoch += 1
         self._condition.notify_all()
+
+    @staticmethod
+    def _reply_error_code(replies):
+        """The last error:N code of a reply block, or None when it has none."""
+        failed = [reply for reply in replies if reply.startswith('error:')]
+        if not failed:
+            return None
+        try:
+            return int(failed[-1].split(':')[1])
+        except (IndexError, ValueError):
+            return 20
+
+    def _discard_queued_lines(self, code, dropped_self=False):
+        """Drop ordinary lines already queued behind a failed line. The caller holds
+        the condition and emits the returned replies: an explanation, then one error
+        per dropped line, so the sender's reply accounting stays intact. A rejected
+        modal change (e.g. units) must not let the next pipelined move run on the old
+        state. Realtime controls are kept, and writes after the caller releases the
+        condition are legitimate subsequent commands again. The discard generation
+        also cancels writers that were already blocked waiting for queue space when
+        the failure happened: their bytes were submitted before the failure, so they
+        must not resume into the freed space and run as stale moves. (A separate
+        counter, not ``_epoch``, so prepared/motion/tool lifecycle is untouched.)
+        ``dropped_self`` counts the already-popped line that is being discarded
+        itself (a partial line that was started before the failure); a partial line
+        still being written carries ``code`` through its completion."""
+        if self._prepared_job is not None or self._prepare_request is not None:
+            return []       # a prepared upload is not ordinary pipelined commands
+        self._discard_generation += 1
+        dropped = 1 if dropped_self else 0
+        while self._lines:
+            _, raw, _discard_code = self._lines.popleft()
+            self._queued_bytes -= len(raw)
+            dropped += 1
+        if self._partial:
+            self._partial_discard_code = code
+        self._condition.notify_all()        # queue space, and blocked writers recheck
+        if not dropped:
+            return []
+        return (['[MSG:E-Cut: queued commands after a failed line were discarded]']
+                + ['error:%d' % code] * dropped)
 
     def prepare_program(self, lines):
         """Preflight on the board worker, then accept an exact source upload."""
@@ -662,6 +706,7 @@ class EcutSenderPort:
                     self._rx.clear()
                 self._controls.append(('realtime', emergency))
             epoch = self._epoch
+            discard_generation = self._discard_generation
             while True:
                 if normal and (self._program_failed or self._prepare_request is not None or self._prepared_ready
                                or self._jog_request is not None or self._motion_request is not None):
@@ -677,6 +722,10 @@ class EcutSenderPort:
                 self._require_open()
                 if epoch != self._epoch:
                     raise serial.SerialException('E-Cut write cancelled while waiting for queue space')
+                if discard_generation != self._discard_generation:
+                    # submitted before a failed line: do not resume into the freed space
+                    raise serial.SerialException('E-Cut write cancelled while waiting for queue space '
+                                                 'after a failed line')
             candidate = self._partial + normal
             if any(len(line) > self.MAX_LINE_BYTES for line in candidate.replace(b'\r', b'\n').split(b'\n')):
                 raise serial.SerialException('E-Cut command line is too long')
@@ -693,14 +742,18 @@ class EcutSenderPort:
                     self._controls.append(('realtime', value))
                 elif value in (10, 13):
                     if self._partial:
-                        self._lines.append((self._epoch, bytes(self._partial)))
+                        self._lines.append((self._epoch, bytes(self._partial),
+                                            self._partial_discard_code))
                         self._partial.clear()
+                        self._partial_discard_code = None
                         self._wake_banner = False
                     # Empty CR/LF wakes the host adapter after the sender clears its banner.
                     elif self._wake_banner:
                         self._controls.append(('wake', None))
                         self._wake_banner = False
                 else:
+                    if not self._partial:
+                        self._partial_discard_code = None
                     self._partial.append(value)
                     self._queued_bytes += 1
             # after the loop: a reset inside the loop clears the state
@@ -1079,7 +1132,7 @@ class EcutSenderPort:
                         else:
                             startup = False
                             request = job = None
-                            epoch, raw = self._lines.popleft()
+                            epoch, raw, discard_code = self._lines.popleft()
                             self._queued_bytes -= len(raw)
                             self._condition.notify_all()
                         epoch = self._epoch
@@ -1094,6 +1147,10 @@ class EcutSenderPort:
                         with self._condition:
                             if epoch == self._epoch and not self._closing:
                                 self._emit(replies)
+                                code = self._reply_error_code(replies)
+                                if code is not None:
+                                    # commands queued behind a failed startup run on its state
+                                    self._emit(self._discard_queued_lines(code))
                         continue
                     if jog is not None:
                         self._jog_on_worker(jog)
@@ -1129,10 +1186,20 @@ class EcutSenderPort:
                         continue
                     if self._accept_prepared_line(raw):
                         continue
+                    if discard_code is not None:
+                        # started before a failure: discard it (with the failure's
+                        # own error code) and everything queued behind it
+                        with self._condition:
+                            if epoch == self._epoch and not self._closing:
+                                self._emit(self._discard_queued_lines(discard_code, dropped_self=True))
+                        continue
                     try:
                         line = raw.decode('utf-8')
                     except UnicodeDecodeError:
-                        self._emit(['error:1'])
+                        with self._condition:
+                            if epoch == self._epoch and not self._closing:
+                                self._emit(['error:1'])
+                                self._emit(self._discard_queued_lines(1))
                         continue
                     try:
                         replies = self._engine.execute_line(line)
@@ -1146,6 +1213,9 @@ class EcutSenderPort:
                     with self._condition:
                         if epoch == self._epoch and not self._closing:
                             self._emit(replies)
+                            code = self._reply_error_code(replies)
+                            if code is not None:
+                                self._emit(self._discard_queued_lines(code))
                     self._snapshot()
                 except _Interrupted:
                     continue

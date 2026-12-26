@@ -123,20 +123,34 @@ class MacroPage(QtWidgets.QWidget):
         self.add_button.setEnabled(len(self.buttons()) < MAX_BUTTONS)
 
     def run(self, index):
-        lines = self.buttons()[index]['lines']
+        button = self.buttons()[index]
+        lines = list(button['lines'])
         if not lines:
             QtWidgets.QMessageBox.information(self, _("Button"), _("This button has no G-code lines. Edit it to add some."))
             return
-        # a settings write ($nnn=, $N0=, $I=) or a settings reset ($RST=) changes the controller: ask first
-        # (on the lines that run_macro sends: with no comments and no BOM)
-        changes = [line for line in SenderGen.clean_lines('\n'.join(lines)) if re.match(r'\$(RST=|\d+\s*=|N\d*\s*=|I\s*=)', line, re.IGNORECASE)]
-        if changes and QtWidgets.QMessageBox.question(
-                self, _("Controller settings"),
-                '%s\n\n%s\n\n%s' % (_("This button changes the settings of the controller:"),
-                                    '\n'.join(changes[:10]), _("Run it?")),
-                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
-                QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
+        stream = SenderGen.clean_lines('\n'.join(lines))
+        changes = [line for line in stream if self.tool._setting_ids([line])
+                   or re.match(r'\$(N[^=]*|I)=', ''.join(line.split()), re.IGNORECASE)]
+        warnings = []
+        if changes:
+            warnings.append('%s\n%s' % (_("This button changes the settings of the controller:"), '\n'.join(changes[:10])))
+        program = [line for line in stream if not line.startswith('$') or ''.join(line.split()).upper().startswith('$J=')]
+        if SenderGen._program_end_error(program):
+            warnings.append(_("This button moves the machine after M2 or M30. GRBL resets modal settings, "
+                              "including the work coordinate system (G54)."))
+        if warnings:
+            grbl = self.tool.grbl
+            port, generation = grbl.grbl_ser_port, grbl._grbl_safety_generation
+            if QtWidgets.QMessageBox.question(
+                    self, _("Controller settings") if changes else _("Button"),
+                    '\n\n'.join(warnings + [_("Run it?")]),
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No) != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+            buttons = self.buttons()
+            if (self.tool.grbl is not grbl or grbl.grbl_ser_port is not port or generation != grbl._grbl_safety_generation
+                    or index >= len(buttons) or buttons[index] is not button or button['lines'] != lines):
+                return
         self.tool.run_macro(lines)
 
     def add(self):

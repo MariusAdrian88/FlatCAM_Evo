@@ -14,6 +14,9 @@ SVG export (issue #111):
 - fixed: a small but nonzero width or height no longer rounds to zero
 
 GCode Sender, GRBL and grblHAL:
+- fixed: machine profile checks now include the full circle when GRBL can interpret a very short arc as a complete turn because of its angular tolerance or coordinate rounding
+- fixed: an error received after an OK, including during a status query, blocks further movement and recovery moves until reset
+- fixed: user buttons ask for confirmation before writing controller settings or startup lines even with spaces, signs or decimal setting numbers. They also warn before moving after M2 or M30 resets the controller modes
 - changed: send programs separately if a move follows M2 or M30. The Sender refuses these jobs before motion. Machine profile checks account for the return to absolute positioning and G54 at program end
 - fixed: Move to Origin waits for a measured Z above work zero before travelling in X and Y, even when Travel Z is smaller than the position tolerance
 - fixed: two status reports received without a line break can no longer falsely confirm Idle. Conflicting MPG or SD card reports block streaming, and an alarm with leading spaces still requires recovery
@@ -38,6 +41,8 @@ GCode Sender, start from a line and tool change:
 - fixed: the Sender refuses a restart that would plunge back into a spindle cut with the spindle stopped, or restore a tool length offset that it cannot verify
 
 GCode Sender, probing and levelling:
+- fixed: Levelling verifies the reported Z clearance before travelling in X and Y and the starting position before each probe and precision reprobe. The checks account for work offsets, report units and motor step rounding
+- fixed: probing and tool changes reject malformed or merged probe records even when a valid contact is also reported
 - fixed: height mapping and edge and centre finding recheck the spindle, units, positioning mode and work offsets before dependent moves. Conflicting controller reports stop probing
 - fixed: edge finding and tool measurement refuse to start with the probe already triggered
 - fixed: precision probing checks that the rounded retract exceeds the controller's position report resolution in the units of the job
@@ -49,6 +54,7 @@ GCode Sender, probing and levelling:
 - fixed: importing a height map refuses damaged or conflicting headers, missing values and incomplete numeric rows
 
 GCode Sender, E-Cut:
+- fixed: when startup or a command fails, the adapter discards commands already waiting to run, including incomplete lines and writes waiting for queue space. This prevents a move from running in the previous units after a refused unit change
 - fixed: probing accounts for backlash when reversing direction. A pending hold blocks the homing retract, and a shared limit switch that trips again during referencing stops homing
 - fixed: Stop during preparation, coolant switching or motion planning prevents the remaining commands from starting the spindle or moving the machine. After a stop the reported spindle and coolant modes follow the outputs
 - fixed: a failed stream write invalidates the machine reference even if the board reports Idle. The stop deadline also applies while waiting for the motion queue to empty

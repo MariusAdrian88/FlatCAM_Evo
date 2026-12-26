@@ -10144,6 +10144,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 machine_pos = scaled(tuple(w + c for w, c in zip(report['wpos'], report['wco'])))
 
         modal = parse_grbl_modal(gc_text)
+        if isinstance(port, EcutSenderPort):
+            dialect = 'ECUT'
         setup = setup_from_controller(profile, dialect, units, machine_pos, wcs_offsets, active_wcs, g92, tlo,
                                       feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],

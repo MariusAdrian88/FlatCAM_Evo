@@ -140,9 +140,10 @@ class TestParseGrbl(unittest.TestCase):
             "[PRB:1.000,2.000,-0.100:1]\n"
             "ok\n"
             "[PRB:3.000,4.000,-0.200:1]\n"
-            "[MSG:Probe complete]\n"
-            "[PRB:5.000,6.000,-0.300:1]\n"
+            "[MSG:PRB probe complete]\n"
+            "[PRB:5.000,6.000,-0.300,7.000:1]\n"
             "ok\n"
+            "[PRB:1e2,-.5,3.:1]\n"
         )
         result = parse_grbl_probe_output(text)
         self.assertEqual(
@@ -151,6 +152,7 @@ class TestParseGrbl(unittest.TestCase):
                 (1.0, 2.0, -0.1),
                 (3.0, 4.0, -0.2),
                 (5.0, 6.0, -0.3),
+                (100.0, -0.5, 3.0),
             ],
         )
 
@@ -162,6 +164,26 @@ class TestParseGrbl(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertIn("1.0", msg)
         self.assertIn("2.0", msg)
+
+
+    def test_probe_output_malformed_prb_raises(self):
+        malformed = (
+            # valid record beside a damaged marker (lowercase, no bracket)
+            "[PRB:0.000,0.000,0.000:1]\nprb:bad:1]\nok\n",
+            # two records merged on one line
+            "[PRB:0.000,0.000,0.000:1][PRB:bad:1]\nok\n",
+            # missing axis, and empty axis (the remaining values must not shift)
+            "[PRB:1.000,2.000:1]\n",
+            "[PRB:1.000,,3.000:1]\n",
+            # number outside the controller ASCII grammar
+            "[PRB:1_0,2.000,3.000:1]\n",
+            # non-finite value in an extra axis beyond XYZ
+            "[PRB:0.000,0.000,0.000,nan:1]\n",
+        )
+        for text in malformed:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    parse_grbl_probe_output(text)
 
 
     def test_work_offset_full_sample(self):

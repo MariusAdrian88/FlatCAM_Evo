@@ -1278,7 +1278,7 @@ class GrblClient:
                     for line in (text or '').splitlines())
         unexpected_reset = status != 'handshake' and any(
             is_controller_banner(line) for line in (text or '').splitlines())
-        uncertain = status in ('timeout', 'port_error', 'probe_invalid')
+        uncertain = status in ('timeout', 'port_error', 'probe_invalid', 'reply_conflict')
         if status == 'port_error':
             self._grbl_port_lost = True
         if alarm or unexpected_reset or status == 'probe_failed' or (uncertain and (op is None or op.motion)):
@@ -1337,6 +1337,18 @@ class GrblClient:
         self._grbl_rx_buffer += chunk or b''
         return None
 
+    def _grbl_drain_reply_locked(self, op, line):
+        """Consume stale replies, but never let a late error contradict this operation's ok."""
+        reply = line.strip().lower()
+        if reply.startswith('error:') and not self._grbl_reply_pending and op.__dict__.get('transaction_acknowledged'):
+            self._grbl_error_op = op
+            self._grbl_failure_locked(op, 'reply_conflict')
+            op.failed = True
+            return False
+        if reply == 'ok' or reply.startswith('error:'):
+            self._grbl_reply_pending = False
+        return True
+
     def _grbl_prepare_locked(self, op, port, observe=False):
         """
         Classify buffered async data before writing; old ok is not a new acknowledgement.
@@ -1392,9 +1404,9 @@ class GrblClient:
             self._grbl_failure_locked(op, 'error', text, observe=observe)
             if op.failed:
                 return text, 'error'
-            if any(line.strip().lower() == 'ok' or line.strip().lower().startswith('error:')
-                   for line in text.splitlines()):
-                self._grbl_reply_pending = False
+            for line in text.splitlines():
+                if not self._grbl_drain_reply_locked(op, line):
+                    return text, 'error'
             if op.motion and any(line.strip().startswith('[PRB:') for line in text.splitlines()):
                 self._grbl_failure_locked(op, 'probe_invalid')
                 return text, 'error'
@@ -1579,6 +1591,7 @@ class GrblClient:
             try:
                 self._grbl_reply_pending = True
                 self._grbl_stale_notified = False
+                op.transaction_acknowledged = False
                 op.homing = HOMING_LINE_RE.fullmatch(cmd.replace(' ', '')) is not None
                 write_all(port, (cmd + '\n').encode('utf-8'))
             except (serial.SerialException, OSError) as err:
@@ -1647,12 +1660,13 @@ class GrblClient:
                     if lowered == 'ok':
                         self._grbl_reply_pending = False
                         op.homing = False
-                        spindle = spindle_state_of_line(cmd)
-                        if spindle is not None:
-                            self.host.spindle_state_sig.emit(spindle)
+                        op.transaction_acknowledged = True
                         text, status = self._grbl_prepare_locked(op, port, observe=monitor)
                         if status is not None:
                             return '\n'.join(decoded_lines + [text]), status
+                        spindle = spindle_state_of_line(cmd)
+                        if spindle is not None:
+                            self.host.spindle_state_sig.emit(spindle)
                         return '\n'.join(decoded_lines), 'ok'
                     if lowered.startswith('error:'):
                         self._grbl_reply_pending = False
@@ -1724,8 +1738,8 @@ class GrblClient:
                 while b'\n' in self._grbl_rx_buffer:
                     raw_line, self._grbl_rx_buffer = self._grbl_rx_buffer.split(b'\n', 1)
                     line = raw_line.decode('utf-8', errors='replace').strip()
-                    if observe and (line.lower() == 'ok' or line.lower().startswith('error:')):
-                        self._grbl_reply_pending = False
+                    if not self._grbl_drain_reply_locked(op, line):
+                        return None
                     if line.startswith('[MSG:'):
                         self.host.console_line_sig.emit(line)
                     if line.startswith('<'):
@@ -2002,31 +2016,86 @@ class GrblClient:
                 raise _GrblProbeAbort(command, text, status)
             return text
 
-        def check_release():
-            step('G4 P0', timeout=120.0)
-            report = parse_grbl_status_report(self._grbl_query_status(op))
+        def position_report(text):
+            # The general status parser retains only the last repeated field.
+            if any((text or '').count(field) > 1 for field in ('|MPos:', '|WPos:', '|WCO:', '|WCS:', '|Pn:')):
+                raise _GrblProbeAbort('?', _('Ambiguous GRBL status report.'), 'probe_invalid')
+            return parse_grbl_status_report(text)
+
+        def motor_rounding(settings):
+            # $100–102 are steps/mm regardless of $13. Never widen the check
+            # for missing settings or a half-step beyond the probe depth slack.
+            limits = []
+            for number in (100, 101, 102):
+                steps = parse_grbl_setting(settings, number)
+                half_step = 0.5 * mm_scale / steps if steps and steps > 0 else 0.0
+                limits.append(half_step if half_step <= slack else 0.0)
+            return limits
+
+        def check_position(report, expected=(None, None, None)):
+            # Each independently rounded field contributes half a report step.
+            # Intersect the possible offsets before subtracting from MPos, so
+            # neither a direct WCO nor WPos inherits the looser $# allowance.
+            half = resolution / 2
+            position = work_position(report, offset)
+            if position is None or report.get('wcs', active_wcs) != active_wcs:
+                raise _GrblProbeAbort('?', _('Missing position or changed work frame.'), 'probe_invalid')
+            for axis, target in enumerate(expected):
+                allowance = motor_limits[axis] + 1e-12
+                radius = offset_fields[axis] * half
+                low, high = offset[axis] * scale - radius, offset[axis] * scale + radius
+                if 'wco' in report:
+                    wco = report['wco'][axis] * scale
+                    low, high = max(low, wco - half), min(high, wco + half)
+                    if low > high + 1e-12:
+                        raise _GrblProbeAbort('?', _('The reported work offset changed.'), 'probe_invalid')
+                if 'mpos' in report:
+                    machine = report['mpos'][axis] * scale
+                    low, high = machine - half - high, machine + half - low
+                if 'wpos' in report:
+                    work = report['wpos'][axis] * scale
+                    if 'mpos' in report and (work + half < low - 1e-12 or work - half > high + 1e-12):
+                        raise _GrblProbeAbort('?', _('Conflicting position reports.'), 'probe_invalid')
+                    if target is not None and abs(work - round(target, 4)) > half + allowance:
+                        raise _GrblProbeAbort('?', _('GRBL did not reach the commanded position.'), 'probe_invalid')
+                if ('mpos' in report and target is not None
+                        and not low - allowance <= round(target, 4) <= high + allowance):
+                    raise _GrblProbeAbort('?', _('GRBL did not reach the commanded position.'), 'probe_invalid')
+            if expected[2] is not None and position[2] * scale <= round(depth, 4):
+                raise _GrblProbeAbort('?', _('Probe start is at or below depth.'), 'probe_invalid')
+            return position[2] * scale
+
+        def check_release(expected, synchronized=False):
+            if not synchronized:
+                step('G4 P0', timeout=120.0)
+            report = position_report(self._grbl_query_status(op))
             if not report or report['state'] != 'Idle':
                 raise _GrblProbeAbort('?', _('GRBL did not confirm Idle after retract.'), 'probe_invalid')
             if 'P' in report.get('pins', ''):
                 raise _GrblProbeAbort('?', _('The probe is still touching after retract.'), 'probe_invalid')
+            return check_position(report, expected)
 
-        def check_frame(release=False):
+        def check_frame(expected=(None, None, None), release=False):
             # A changed/unknown coordinate frame must not produce a guessed lift.
             try:
                 text = step('$G')
                 if not spindle_reported_off(text):
                     raise ValueError(_('GRBL must explicitly report M5.'))
-                if parse_grbl_setting(step('$$'), 13) != report_setting:
+                settings = step('$$')
+                if parse_grbl_setting(settings, 13) != report_setting:
                     raise ValueError('report units changed')
+                if motor_rounding(settings) != motor_limits:
+                    raise ValueError('motor step settings changed')
                 if not grbl_modes_confirmed(text, units_cmd) or parse_grbl_active_wcs(text) != active_wcs:
                     raise ValueError('distance mode, units or active WCS changed')
                 if parse_grbl_work_offset(step('$#'), active_wcs) != offset:
                     raise ValueError('work offset changed')
-                report = parse_grbl_status_report(self._grbl_query_status(op))
+                report = position_report(self._grbl_query_status(op))
                 if not report or report['state'] != 'Idle':
                     raise ValueError('GRBL is not Idle')
                 if not release and 'P' in report.get('pins', ''):
                     raise ValueError(_('The probe is still touching.'))
+                return check_position(report, expected)
             except ValueError as err:
                 raise _GrblProbeAbort('$G / $# / ?', str(err), 'probe_invalid')
             except _GrblProbeAbort as abort:
@@ -2039,14 +2108,19 @@ class GrblClient:
             state = parse_grbl_status_state(status_text)
             if state != 'Idle':
                 raise _GrblProbeAbort('?', state or _("no answer"), 'not_idle')
-            status = parse_grbl_status_report(status_text) or {}
+            status = position_report(status_text) or {}
             if 'P' in status.get('pins', ''):
                 raise _GrblProbeAbort('?', '', 'already_triggered')
 
-            report_setting = parse_grbl_setting(step('$$'), 13)
+            settings = step('$$')
+            report_setting = parse_grbl_setting(settings, 13)
             if report_setting not in (0.0, 1.0):
                 raise _GrblProbeAbort('$$', '', 'unknown_units')
             scale = grbl_report_scale(context.units, report_setting == 1.0)
+            mm_scale = grbl_report_scale(context.units, False)
+            # Contact depth slack is not a blanket clearance tolerance.
+            slack = 0.02 * mm_scale
+            motor_limits = motor_rounding(settings)
             start = work_position(status)
             if start is not None and start[2] * scale <= depth:
                 raise _GrblProbeAbort('?', '', 'below_depth')
@@ -2065,7 +2139,11 @@ class GrblClient:
             if not grbl_modes_confirmed(gc_text, units_cmd):
                 raise _GrblProbeAbort('$G', gc_text, 'modes_not_confirmed')
             active_wcs = parse_grbl_active_wcs(gc_text)
-            offset = parse_grbl_work_offset(step('$#'), active_wcs)
+            offset_text = step('$#')
+            offset = parse_grbl_work_offset(offset_text, active_wcs)
+            # G54–G59 plus G92, and TLO on Z (all axes for vector TLO).
+            vector_tlo = isinstance(parse_grbl_offsets(offset_text)['TLO'], tuple)
+            offset_fields = (3, 3, 3) if vector_tlo else (2, 2, 3)
             modes_ok = True
             self.grbl_work_offset = offset
 
@@ -2076,19 +2154,20 @@ class GrblClient:
                 if (status['mpos'][2] - offset[2]) * scale <= depth:
                     raise _GrblProbeAbort('?', '', 'below_depth')
 
+            check_position(status)
             probe_cmd = 'G38.2 Z{0:.4f} F{1:.4f}'.format(depth, probe_fr)
-            # Allow report rounding at depth, never at the clearance used for XY moves.
-            slack = 0.02 / 25.4 if str(context.units).upper() == 'IN' else 0.02
             work_points = points if commanded is None else commanded
             step('G0 Z{0:.4f}'.format(travel_z))
-            check_release()
+            clearance = (None, None, travel_z)
+            check_release(clearance)
             for key, (x, y) in work_points.items():
-                check_frame()
+                check_frame(clearance)
+                clearance = (x, y, travel_z)
                 step('G0 X{0:.4f} Y{1:.4f}'.format(x, y))
                 # GRBL answers 'ok' to G4 P0 only when all queued moves are done,
                 # so the probe time limit starts when the probe move starts
                 step('G4 P0', timeout=120.0)
-                check_frame()
+                check_frame(clearance)
                 text = step(probe_cmd, timeout=probe_timeout)
                 height = self._al_check_probe_reply(probe_cmd, text, key, work_points, tol, offset, scale)
                 if not depth - slack <= height or round(height, 4) >= round(travel_z, 4):
@@ -2099,22 +2178,25 @@ class GrblClient:
                     if not depth <= height or not height + resolution + 1e-12 < retract_z <= travel_z:
                         raise _GrblProbeAbort(probe_cmd, _(
                             'Contact or precision retract is outside the depth/clearance limits.'), 'probe_invalid')
-                    check_frame(release=True)
+                    if check_frame((x, y, None), release=True) >= retract_z:
+                        raise _GrblProbeAbort('?', _('Precision retract would not lift Z.'), 'probe_invalid')
                     # PRB is machine position in report units. height is already
                     # converted to the active work frame and job units. Stay G90
                     # so every normal/error recovery lift uses the same frame.
                     step('G0 Z{0:.4f}'.format(retract_z))
                     step('G4 P0', timeout=120.0)
-                    check_frame()
-                    check_release()
+                    check_frame((x, y, retract_z))
+                    if check_release((x, y, retract_z)) <= height:
+                        raise _GrblProbeAbort('?', _('Precision retract did not lift Z.'), 'probe_invalid')
                     fine_cmd = 'G38.2 Z{0:.4f} F{1:.4f}'.format(depth, fine_feed)
                     text = step(fine_cmd, timeout=probe_timeout_s(retract_z, depth, fine_feed))
                     height = self._al_check_probe_reply(fine_cmd, text, key, work_points, tol, offset, scale)
                     if not depth <= height < retract_z:
                         raise _GrblProbeAbort(fine_cmd, text, 'probe_invalid')
-                check_frame(release=True)
+                if check_frame((x, y, None), release=True) >= round(travel_z, 4):
+                    raise _GrblProbeAbort('?', _('Retract would not lift Z.'), 'probe_invalid')
                 step('G0 Z{0:.4f}'.format(travel_z))
-                check_release()
+                check_release(clearance)
                 staged[key] = height
 
             with self._grbl_op_lock:
@@ -2123,10 +2205,16 @@ class GrblClient:
         except _GrblProbeAbort as abort:
             if modes_ok and abort.status == 'error' and not op.failed:
                 try:
-                    check_frame(release=True)
+                    if check_frame(release=True) > round(travel_z, 4):
+                        raise _GrblProbeAbort('?', _('Recovery would lower Z.'), 'probe_invalid')
                 except _GrblProbeAbort as unsafe:
                     abort = unsafe
             self._grbl_handle_abort(op, abort, travel_z, modes_ok and not op.failed)
+            if modes_ok and abort.status == 'error' and not op.failed:
+                try:
+                    check_release((None, None, travel_z), synchronized=True)
+                except _GrblProbeAbort as unsafe:
+                    self._grbl_handle_abort(op, unsafe, travel_z, False)
             self.host.al_result_ready_sig.emit(dict(evidence, kind='failed'))
             return False
         except ValueError as err:

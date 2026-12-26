@@ -424,6 +424,8 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
                    '[G57:0.000,0.000,0.000]', '[G58:0.000,0.000,0.000]', '[G59:0.000,0.000,0.000]',
                    '[G28:0.000,0.000,0.000]', '[G30:0.000,0.000,0.000]', '[G92:0.000,0.000,0.000]',
                    '[TLO:0.000]', 'ok']})
+        fake.offset = profile.work_offset
+        fake.z = 20.0     # start at machine Z zero
         if levelled:
             tool = make_levelled_stream_tool(fake, **({} if source is None else {'text': source}))[0]
         else:
@@ -794,15 +796,6 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
         self.assertEqual(tool.job_lines, ['G21', 'G90', 'G0 X10 Y10', 'G0 X0 Y0', 'M6', 'G1 X20 Y10 F100'])
         tool._confirm_profile_stream.assert_not_called()
 
-    class MachineZGrbl(FakeGrbl):
-        """PRB reports the machine Z: the work Z zero of make_tool is at machine Z -20."""
-
-        def _send(self, *lines):
-            if lines[0].startswith('[PRB:'):
-                x, y, z = lines[0][5:].split(':')[0].split(',')
-                lines = ('[PRB:%s,%s,%.4f:1]' % (x, y, float(z) - 20.0),) + lines[1:]
-            super()._send(*lines)
-
     def test_probe_commands_the_mapped_points_and_stores_the_heights_under_the_grid_points(self):
         import tempfile
         from appCommon.machine_profile.facts import active_profile_of
@@ -811,8 +804,7 @@ class SenderMachineProfileBlockTest(unittest.TestCase):
             with self.subTest(correction=correction), tempfile.TemporaryDirectory() as folder:
                 shift = 0.05 if correction else 0.0
                 heights = {(round(5.0 + shift, 3), 5.0): 0.3, (round(10.0 + 2 * shift, 3), 10.0): 0.4}
-                tool, fake = self.make_tool(folder, correction, levelled=True, heights=heights,
-                                            fake_cls=self.MachineZGrbl)
+                tool, fake = self.make_tool(folder, correction, levelled=True, heights=heights)
                 tool.on_grbl_autolevel()
                 self.assertEqual(fake.probe_count, 9)
                 moves = [cmd for cmd in fake.commands() if cmd.startswith('G0 X')]
@@ -1471,8 +1463,10 @@ class SenderSmallUiFixesTest(unittest.TestCase):
 
         self.assertEqual(clean_button({'name': 'N', 'lines': ['G0 X0\n$RST=*']})['lines'], ['G0 X0', '$RST=*'])
         ran = []
-        options = {'tools_grbl_user_buttons': [{'name': 'Set', 'tip': '', 'lines': ['(note)$110=99999']}]}
-        page = MacroPage(SimpleNamespace(app=SimpleNamespace(options=options), run_macro=ran.append))
+        tool = ToolGCodeSender(make_app())
+        tool.app.options['tools_grbl_user_buttons'] = [{'name': 'Set', 'tip': '', 'lines': ['(note)$110=99999']}]
+        tool.run_macro = ran.append
+        page = MacroPage(tool)
         self.addCleanup(page.deleteLater)
         no = QtWidgets.QMessageBox.StandardButton.No
         with patch('appPlugins.ToolGcodeSender.SenderMacros.QtWidgets.QMessageBox.question', return_value=no) as asked:
