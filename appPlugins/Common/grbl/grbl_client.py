@@ -131,8 +131,7 @@ def is_tool_change_line(line):
     text = _GCODE_COMMENT_RE.sub('', (line or '').split(';', 1)[0])
     if text.lstrip().startswith('$'):
         return False
-    words = _GCODE_WORD_RE.findall(text)
-    return any(letter.upper() == 'M' and float(value) == 6.0 for letter, value in words)
+    return M6_WORD_RE.search(text) is not None
 
 
 def validate_stream_lines(lines, rx_size=GRBL_RX_BUFFER, max_line=GRBL_MAX_LINE):
@@ -215,7 +214,7 @@ def _code_of(line):
 
 # the one M6 word rule: M6, M06, M6.0, M06.0 in any case; not M60, M61 or M6.1. A word starts at its letter,
 # also after a number (T2M6, G1X2M6).
-M6_WORD_RE = re.compile(r'M\s*0*6(?:\.0*)?(?![0-9.])', re.IGNORECASE)
+M6_WORD_RE = re.compile(r'M\s*\+?\s*(?:0\s*)*6(?:\s*\.(?:\s*0)*)?(?!\s*[0-9.])', re.IGNORECASE)
 
 
 def _has_m6_word(line):
@@ -1386,6 +1385,11 @@ class GrblClient:
                     self._grbl_publish_status(line, op)
                     # A malformed newer report must not leave an earlier Check or Idle in force.
                     self._grbl_drained_status = line
+                    if op.__dict__.get('require_check'):
+                        report = parse_grbl_status_report(line)
+                        if not report or report['state'] != 'Check':
+                            self._grbl_abort_stream_locked(op, 'error', text)
+                            return text, 'error'
             self._grbl_failure_locked(op, 'error', text, observe=observe)
             if op.failed:
                 return text, 'error'
@@ -1784,6 +1788,9 @@ class GrblClient:
             except (serial.SerialException, OSError) as err:
                 self.app.log.error("GrblClient._grbl_confirm_reset() -> %s" % str(err))
                 with self._grbl_op_lock:
+                    if (self._grbl_op is op and self.grbl_ser_port is port and
+                            op.safety_generation == self._grbl_safety_generation):
+                        self._grbl_reset_pending = False
                     self._grbl_failure_locked(op, 'port_error')
                 return False
             with self._grbl_op_lock:
@@ -1807,6 +1814,8 @@ class GrblClient:
 
         with self._grbl_op_lock:
             if self._grbl_active_locked(op, port) and op.safety_generation == self._grbl_safety_generation:
+                # The banner wait ended, but only a confirmed reset can retire dirty replies.
+                self._grbl_reset_pending = False
                 self._grbl_failure_locked(op, 'timeout')
         return False
 
@@ -1873,7 +1882,7 @@ class GrblClient:
         report text to _grbl_failure_locked, which takes '<Alarm|...>' as a new alarm. After a reset
         with the homing lock, Alarm is the expected state.
 
-        :return: the state word of the first status report, or None (an ALARM:N line, a timeout,
+        :return: the latest complete state in the response, or None (an ALARM:N line, a timeout,
             a port error or a stop; the failure is latched where it applies).
         """
         with self._grbl_op_lock:
@@ -1903,17 +1912,20 @@ class GrblClient:
                 if not self._grbl_active_locked(op, port):
                     return None
                 self._grbl_rx_buffer += chunk or b''
+                state = None
                 while b'\n' in self._grbl_rx_buffer:
                     raw_line, self._grbl_rx_buffer = self._grbl_rx_buffer.split(b'\n', 1)
                     line = raw_line.decode('utf-8', errors='replace').strip()
-                    if line.lower().startswith('alarm:'):
+                    if line.lower().startswith('alarm:') or is_controller_banner(line):
                         self._grbl_failure_locked(op, 'error', line)
                         return None
                     if line.startswith('<'):
                         # the GUI learns the state after the reset (not a failure check: Alarm is expected)
                         self._grbl_publish_status(line, op)
-                        return parse_grbl_status_state(line)
+                        state = parse_grbl_status_state(line)
                     # '[MSG:...]' and 'ok' lines are ignored
+                if state is not None:
+                    return state
 
         with self._grbl_op_lock:
             if self._grbl_active_locked(op, port):
@@ -2024,7 +2036,8 @@ class GrblClient:
             start = work_position(status)
             if start is not None and start[2] * scale <= depth:
                 raise _GrblProbeAbort('?', '', 'below_depth')
-            if precision and precision[1] <= 0.0001 * scale:
+            resolution = (0.0001 if report_setting == 1.0 else 0.001) * scale
+            if precision and precision[1] <= resolution:
                 raise _GrblProbeAbort('precision retract', _(
                     'Increase the precision retract above the GRBL position report resolution.'), 'error')
 
@@ -2067,7 +2080,7 @@ class GrblClient:
                 if precision:
                     fine_feed, retract = precision
                     retract_z = round(height + retract, 4)
-                    if not depth <= height < retract_z <= travel_z:
+                    if not depth <= height or not height + resolution + 1e-12 < retract_z <= travel_z:
                         raise _GrblProbeAbort(probe_cmd, _(
                             'Contact or precision retract is outside the depth/clearance limits.'), 'probe_invalid')
                     check_frame()

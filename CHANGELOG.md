@@ -8,30 +8,51 @@ CHANGELOG for FlatCAM Evo
 
 26.12.2026
 
+SVG export (issue #111):
+- added: in General Preferences > SVG Export, set the number of decimals separately for the physical size and the geometry of the file. The defaults are 2 and 4 decimals in millimeters, 4 and 5 in inches
+- added: Export SVG in millimeters converts the size, viewBox, coordinates and stroke widths of an inch object together. By default the file keeps the units of the object
+- fixed: a small but nonzero width or height no longer rounds to zero
+
 GCode Sender, GRBL and grblHAL:
+- fixed: Check mode refuses the first move if a newer report is unreadable or the controller has left Check mode. An alarm after Idle prevents a successful exit
+- fixed: a failed macro with moves in the controller requires recovery before disconnecting. The Sender checks the spindle state at the end of a job and keeps the connection open if a stop cannot be confirmed, including after a failed reset
+- fixed: the console rejects multiline commands and real-time characters embedded in a GRBL line, even in comments. The status query uses the controller's negotiated command
+- fixed: console commands and macros refresh the report units, homing and laser settings even when a setting number has leading zeros, a sign or a decimal point. The spindle toggle during Feed Hold requires confirmed milling mode
+- fixed: jog preset buttons show the steps they select after a change in Preferences
 - fixed: the Sender waits for a complete controller reply before sending more lines or reporting that a job has finished. A damaged status report can no longer make an earlier Idle report count as the current state
 - fixed: Stop interrupts the wait for a manual tool change reply. Disconnect keeps the port open while the machine brakes, a reset is pending, moves may still be queued or the spindle is on. Closing the Sender also stops the connected machine when the simulation is open
 - fixed: a refused continuous jog no longer sends a single step on release. The Sender checks that a web pendant command is still current and allowed before writing it to the controller
 - fixed: setting the work position requires an unambiguous report of the active work coordinate system and units
 
 GCode Sender, start from a line and tool change:
+- fixed: Resume starts the replacement tool at its first programmed speed. A dwell immediately after that speed runs before the return plunge. Delays after a positioning move or a coolant command stay in place
+- fixed: a restart requires known positions for incremental intermediate moves and a feed per minute for the return plunge. A probe cannot inherit a feed set by the operator during a tool change
+- fixed: tool measurement and offset application require a stopped spindle. The Sender checks the work offsets before returning to the job and blocks spindle starts and console moves while the removable probe plate is still on the board
 - fixed: a restart or a return after M6 clears the highest part of the height map before moving in X and Y. The calculation takes account of the units of the job and the precision of the Z command
 - fixed: a replacement spindle start needs a positive speed for the new tool, even when positioning moves separate M6, the spindle start and the speed setting. The spin-up delay starts when the speed takes effect
 - fixed: the Sender refuses a restart that would plunge back into a spindle cut with the spindle stopped, or restore a tool length offset that it cannot verify
 
 GCode Sender, probing and levelling:
+- fixed: precision probing checks that the rounded retract exceeds the controller's position report resolution in the units of the job
+- fixed: splitting long moves preserves fractional feed rates. Arc splitting handles controller word spacing and case, reports ambiguous blocks at the source line and refuses impossible radii or arcs that need more than 10000 segments at the selected length
+- fixed: levelling checks clearance over the height map for machine coordinate moves and returns to stored positions. Drilling cycles must retain positive clearance after rounding
 - fixed: probing checks the controller report units and the clearance that can be sent at the selected precision. Tool measurement checks that the probe has released after the retract and that the machine is idle before applying the result
 - fixed: levelling uses the units of the lines that will run after block delete. It refuses cuts from an unknown position, moves combined with a dwell that it cannot compensate and XY rapids that do not clear the map
 - changed: where the first rapid gives X or Y and a safe absolute Z but the starting Z is unknown, the Sender moves to that Z before travelling across the work
 - fixed: importing a height map refuses damaged or conflicting headers, missing values and incomplete numeric rows
 
 GCode Sender, E-Cut:
+- fixed: Stop during preparation, coolant switching or motion planning prevents the remaining commands from starting the spindle or moving the machine. After a stop the reported spindle and coolant modes follow the outputs
+- fixed: a failed stream write invalidates the machine reference even if the board reports Idle. The stop deadline also applies while waiting for the motion queue to empty
+- fixed: conflicting tool length and axis commands are refused. Soft limits are checked again at the actual motor counts before switching on coolant
+- fixed: G28 and G30 rapids respect G61 and G64 corner settings. Arc splitting leaves room for blending, and rotary timing and helical arcs account for rounding to motor counts
 - changed: emergency inputs must use I0 to I15, which the board reports continuously. An imported expansion input stays visible so it can be corrected
 - fixed: the spindle direction outputs cannot run together. Reversing direction, stopping for M6 and resuming after a spindle stop during Feed Hold respect the configured stop and start delays
 - fixed: the door and Feed Hold prevent switching the coolant on. Switching it off remains possible
 - fixed: homing limits the move off a shared home and limit switch. The feed override can no longer raise the speed of a recovery jog above its limit
 
 Machine profiles:
+- fixed: the active profile's calibration cannot be applied or turned off during a job, including a tool change pause
 - fixed: the check of the machine limits and exclusion areas follows the line segments sent in place of arcs, including the tool diameter. It also accounts for the active feed and spindle speed, extended work offsets and the cancellation of tool and work offsets
 - fixed: calibration and check cuts set feed per minute (G94). Loading a profile refuses invalid exclusion areas and unknown rules or rule settings
 

@@ -456,6 +456,13 @@ class TestSplitArcs(unittest.TestCase):
         self.assertEqual(set(source_index[3:]), {3})
         self.assertEqual(len(source_index), len(out))
 
+    def test_split_arc_uses_controller_word_spacing_and_case(self):
+        start = 'G0 X0 Y0 Z0'
+        expected = SenderGen.split_arcs([start, 'G2 X10 I5 F100'], 'MM', 1.0)
+        self.assertEqual(expected[1], 1)
+        for arc in ('g2 x10 i5 f100', 'G2 X1 0 I5 F100'):
+            self.assertEqual(SenderGen.split_arcs([start, arc], 'MM', 1.0), expected)
+
     def test_no_arcs(self):
         lines = ['G90', 'G21', 'G0 X0 Y0 Z5', 'G1 X10 Y0 Z-1 F100']
         out, count, source_index, unsplit = SenderGen.split_arcs(lines, 'MM', 1.0)
@@ -513,11 +520,11 @@ class TestSplitLongMoves(unittest.TestCase):
         self.assertEqual(out[-1], 'G1 X10.0000 Y0.0000 Z-0.1000')
 
     def test_feed_on_first_piece_only(self):
-        out, count = split_long_moves(['G0 X0 Y0 Z0', 'G1 X10 F300'], 2)
-        pieces = out[1:]
-        self.assertEqual(count, 1)
-        self.assertEqual(len(pieces), 5)
-        self.assertTrue(pieces[0].endswith('F300.00'))
+        out, count = split_long_moves(['G20', 'G0 X0 Y0 Z0', 'G1 X.1 F.004', 'X.2'], 0.05)
+        pieces = out[2:]
+        self.assertEqual(count, 2)
+        self.assertEqual(len(pieces), 4)
+        self.assertEqual([float(word[1:]) for word in pieces[0].split() if word.startswith('F')], [0.004])
         for piece in pieces[1:]:
             self.assertNotIn('F', piece)
 
@@ -735,9 +742,9 @@ class TestStream(unittest.TestCase):
         for host in (True, False):
             with self.subTest(host=host):
                 port = FakeStreamPort(errors={1: 'error:20'})
-                result = run(port, ['M6', 'T2M06G1X2', 'G1 X3'], check_mode=True, host_tool_change=host)
+                result = run(port, ['M6', 'T2M0 6G1X2', 'G1 X3'], check_mode=True, host_tool_change=host)
                 self.assertEqual(port.written, [b'G4 P0\n', b'T2 G1X2\n', b'G1 X3\n'] if host else
-                                 [b'M6\n', b'T2M06G1X2\n', b'G1 X3\n'])
+                                 [b'M6\n', b'T2M0 6G1X2\n', b'G1 X3\n'])
                 self.assertEqual(result['errors'], [(1, 'error:20')])
                 self.assertEqual(result['done'], 3)
 
@@ -939,6 +946,7 @@ class TestStream(unittest.TestCase):
 
     def test_m6_drains_earlier_lines_and_waits_after_early_ok(self):
         clock = FakeClock()
+        changes = []
         written, queue = [], []
         pending = []
         acknowledged = False
@@ -947,7 +955,7 @@ class TestStream(unittest.TestCase):
             nonlocal acknowledged
             written.append(data)
             if data == b'?':
-                if b'M6\n' in written:
+                if b'T2 M0 6\n' in written:
                     state = 'Tool' if clock.now < 12 else 'Idle'
                     queue.append(('<%s|MPos:0,0,0>\n' % state).encode())
                 else:
@@ -957,7 +965,7 @@ class TestStream(unittest.TestCase):
             elif data == b'$G\n':
                 queue.append(b'[GC:G0 G54 G17 G21 G90 G94 M5]\nok\n')
             else:
-                if data == b'M6\n':
+                if data == b'T2 M0 6\n':
                     self.assertFalse(pending)
                 if data == b'G1 X2\n':
                     self.assertTrue(acknowledged)
@@ -973,8 +981,9 @@ class TestStream(unittest.TestCase):
                 return b'ok\n'
             return queue.pop(0) if queue else b''
 
-        res = stream_lines(['G1 X1', 'M6', 'G1 X2'], write, readline,
-                           tool_change_ack=True, poll_status=True, clock=clock)
+        res = stream_lines(['G1 X1', 'T2 M0 6', 'G1 X2'], write, readline,
+                           tool_change_ack=True, poll_status=True, clock=clock, on_manual_tool_change=changes.append)
+        self.assertEqual(changes, [1])
         self.assertEqual(res['status'], 'finished')
         self.assertEqual(written.count(b'\xa3'), 1)
 

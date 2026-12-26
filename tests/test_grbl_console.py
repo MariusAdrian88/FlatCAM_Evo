@@ -53,6 +53,7 @@ class TestGrblConfiguration(unittest.TestCase):
                     self._send(*['$%s=%s' % pair for pair in self.settings.items()], 'ok')
                 elif cmd.startswith('$') and '=' in cmd:
                     number, value = cmd[1:].split('=', 1)
+                    number = str(int(float(number.replace('(units)', '').replace(' ', ''))))
                     if number == '101':
                         self._send('error:3')
                     else:
@@ -75,6 +76,88 @@ class TestGrblConfiguration(unittest.TestCase):
         tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
         self.addCleanup(drop_console_event_filters)
         return tool, port, page
+
+    def test_console_rejects_native_realtime_bytes_even_in_comments(self):
+        tool, port, page = self.make_configuration()
+        for char in ('\u00a0', '\u2011', '!', '~', '?', '\x18', '\x7f'):
+            with self.subTest(char=char):
+                tool.ui.grbl_command_entry.set_value('G90 (a%sb)' % char)
+                tool.on_grbl_send_command()
+                self.assertEqual(port.written, [])
+
+    def test_console_accepts_adapter_text_but_never_a_second_line(self):
+        tool, port, page = self.make_configuration()
+        for adapter in (None, lambda: None):
+            port.prepare_program = adapter
+            for separator in ('\r', '\n'):
+                tool.ui.grbl_command_entry.set_value('G5000%sG91' % separator)
+                tool.on_grbl_send_command()
+                self.assertEqual(port.written, [])
+        tool.ui.grbl_command_entry.set_value('G90 (café)')
+        tool.on_grbl_send_command()
+        self.assertEqual([cmd for cmd in port.commands() if cmd != '?'], ['G90 (café)'])
+
+    def test_console_status_uses_negotiated_byte_and_displays_reply(self):
+        tool, port, page = self.make_configuration()
+        tool.grbl._grbl_top_bit_realtime = True
+        port.replies['\ufffd'] = ['<Idle|MPos:1,2,3>']
+        replies = []
+        tool.console_line_sig.connect(replies.append)
+        tool.ui.grbl_command_entry.set_value(' ? ')
+        tool.on_grbl_send_command()
+        self.assertEqual(port.written, [b'\x80'])
+        self.assertIn('<Idle|MPos:1,2,3>', replies)
+
+    def test_padded_console_and_macro_settings_are_read_back(self):
+        tool, port, page = self.make_configuration()
+        for command in ('$ 013=1', '$0 13=1', '$01(units)3 =1', '$+13=1', '$13.0=1'):
+            with self.subTest(command=command):
+                tool.grbl._grbl_report_inches = False
+                tool.ui.grbl_command_entry.set_value(command)
+                tool.on_grbl_send_command()
+                self.assertIn(command, port.commands())
+                self.assertIs(tool.grbl._grbl_report_inches, True)
+        port.written.clear()
+        tool.run_macro(['$13.75=0'])
+        self.assertIs(tool.grbl._grbl_report_inches, False)
+        port.written.clear()
+        tool.run_macro(['$00 1 00=300'])
+        self.assertIn('$$', port.commands())
+        self.assertEqual(tool._grbl_settings[100], 300)
+        port.written.clear()
+        tool.run_macro(['$0 10=3'])
+        self.assertIn('$$', port.commands())
+
+    def test_homing_setting_tracks_console_and_macro(self):
+        tool, port, page = self.make_configuration()
+        tool.ui.grbl_command_entry.set_value('$22=1')
+        tool.on_grbl_send_command()
+        self.assertEqual(tool._grbl_settings[22], 1)
+        tool.run_macro(['$22=0'])
+        self.assertEqual(tool._grbl_settings[22], 0)
+
+    def test_hold_spindle_requires_confirmed_milling_mode(self):
+        tool, port, page = self.make_configuration()
+
+        def can_stop():
+            tool.grbl._controller_state = 'Hold'
+            tool._spindle_on = True
+            try:
+                return tool._held_spindle_allowed('spindle_off')
+            finally:
+                tool.grbl._controller_state = 'Idle'
+
+        self.assertFalse(can_stop())
+        port.settings['32'] = '0'
+        page.refresh_button.click()
+        self.assertTrue(can_stop())
+        tool.run_macro(['$32=1'])
+        self.assertFalse(can_stop())
+        tool.ui.grbl_command_entry.set_value('$32=0')
+        tool.on_grbl_send_command()
+        self.assertTrue(can_stop())
+        tool.run_macro(['$32=1', '$101=400'])
+        self.assertFalse(can_stop())
 
     def test_explicit_apply_reads_back_partial_success_and_preserves_string_setting(self):
         tool, port, page = self.make_configuration()
@@ -1634,6 +1717,58 @@ class TestDockedJogPage(unittest.TestCase):
         self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.progress_row))
         self.assertTrue(canvas.native.isAncestorOf(self.tool.ui.jog_wdg))
         self.assertTrue(console.isAncestorOf(self.tool.ui.camera_page))
+
+    def test_open_jog_presets_show_the_steps_they_select_after_preferences_change(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.connect(FakeGrbl())
+        self.tool.grbl._grbl_caps = {'axes': 'XYZA'}
+        self.tool._grbl_apply_capabilities()
+        ui = self.tool.ui
+        for key, buttons, entry in (
+                ('tools_grbl_jog_presets', ui.jog_preset_buttons, ui.jog_step_entry),
+                ('tools_grbl_jog_presets_a', ui.jog_a_preset_buttons, ui.jog_a_step_entry)):
+            self.app.options[key] = '2,3,4,5'
+            self.tool.preferences_option_changed(key)
+            for value, button in enumerate(buttons, 2):
+                self.assertEqual(float(button.text()), value)
+                button.click()
+                self.assertEqual(entry.get_value(), value)
+
+            self.app.options[key] = '0.000001,600,123.45678,2'
+            self.tool.preferences_option_changed(key)
+            self.assertEqual(entry.get_value(), 5)
+            for button, value in zip(buttons, (entry.spinner.minimum(), entry.spinner.maximum(), 123.4568, 2)):
+                self.assertEqual(button.text(), str(value).removesuffix('.0'))
+                button.click()
+                self.assertEqual(entry.get_value(), value)
+
+        self.tool.units = self.app.app_units = 'IN'
+        self.app.options['tools_grbl_jog_presets'] = '0.000001,25.4,1,2'
+        self.tool.preferences_option_changed('tools_grbl_jog_presets')
+        for button, value in zip(ui.jog_preset_buttons, (ui.jog_step_entry.spinner.minimum(), 1, 0.0394, 0.0787)):
+            self.assertEqual(float(button.text()), value)
+            button.click()
+            self.assertEqual(ui.jog_step_entry.get_value(), value)
+
+    def test_plate_blocks_spindle_and_console_motion_but_not_queries_or_stop(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.connect(FakeGrbl())
+        with patch.object(self.tool, '_plate_removal_pending', return_value=True), \
+                patch.object(self.tool.grbl, '_grbl_start_op') as send:
+            self.tool.on_spindle_button(True)
+            for command in ('M3', 'G1 X2', 'M5 M4', '$J=G91 X1 F100'):
+                self.tool.ui.grbl_command_entry.set_value(command)
+                self.tool.on_grbl_send_command()
+            send.assert_not_called()
+            for command in ('$G', 'M5'):
+                self.tool.ui.grbl_command_entry.set_value(command)
+                self.tool.on_grbl_send_command()
+                send.assert_called_once()
+                send.reset_mock()
+            self.tool.on_spindle_button(False)
+            send.assert_called_once()
 
     def test_preferences_changed_for_a_kept_sender_show_after_the_next_run(self):
         self.full_mode()
@@ -3525,7 +3660,9 @@ class TestActionRules(unittest.TestCase):
         self.assertIn(b'!', fake.written)
         self.assertIsNotNone(tool.action_allowed('start'))
         self.assertIsNotNone(tool.action_allowed('jog'))
-        tool.grbl._grbl_recovery = None
+        tool.on_grbl_reset()
+        tool.on_grbl_homing()
+        self.assertIsNone(tool.grbl._grbl_recovery)
         tool.grbl._controller_state = 'Run'
         self.assertIsNotNone(tool.action_allowed('start'))
         # a refusal needs a fresh report: the old Run of a machine that stopped does not block

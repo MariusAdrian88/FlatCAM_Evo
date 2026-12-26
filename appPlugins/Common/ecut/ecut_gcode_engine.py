@@ -645,13 +645,15 @@ class EcutGcodeEngine:
         text = line.strip()
         if text.startswith('$'):
             return self._system(text.upper())
+        marker = self._stop_marker()
         parser, wcs, stored, lines, coolant, ended = self._validated_plan(text)
+        self._check_stop(marker)
         record = []
         if not self.check_mode:
             self._active_parser = parser
             self._line_running = True
             try:
-                self._execute(lines, coolant)
+                self._execute(lines, coolant, marker)
             finally:
                 self._active_parser = None
                 self._line_running = False
@@ -791,6 +793,7 @@ class EcutGcodeEngine:
             raise GcodeError(8, 'Prepared program is stale; prepare it again')
         self._program_epoch += 1
         epoch = self._program_epoch
+        marker = self._stop_marker()
         if not self.check_mode:
             requested_feed = self.api.feed_override
             # Plan at the same baseline as preflight, then apply realtime changes to the stream only.
@@ -817,10 +820,11 @@ class EcutGcodeEngine:
         self.api._spindle_action_callback = spindle_action
         try:
             for batch in prepared.batches:
-                if self._program_epoch != epoch:
-                    raise GcodeError(8, 'Prepared program was interrupted')
+                self._check_stop(marker)
                 self.program_line = batch.source_index + 1
+                previous = self._parser, self._wcs, self._stored
                 self._restore_program_state(batch.stage)
+                staged = self._parser
                 spindle, speed = self._live_spindle
                 if self.check_mode:
                     for letter, value in batch.spindle_words:
@@ -830,10 +834,22 @@ class EcutGcodeEngine:
                             spindle = int(value)
                 self._live_spindle = (spindle, speed)
                 self._parser.spindle, self._parser.speed = spindle, speed
-                self._save()
+                try:
+                    self._save()
+                    self._check_stop(marker)
+                    if batch.coolant and not self.check_mode:
+                        self._execute((), batch.coolant, marker)
+                finally:
+                    # Discard an interrupted stage, but never replace the fresh parser installed by reset.
+                    if marker != self._stop_marker() and self._parser is staged:
+                        changed = (self._wcs, self._stored) != previous[1:]
+                        self._parser, self._wcs, self._stored = previous
+                        self._outputs_stopped()
+                        if changed:
+                            self._save()
                 if not self.check_mode:
                     self._active_parser = self._parser
-                    self._execute(list(batch.lines), batch.coolant)
+                    self._execute(list(batch.lines), (), marker)
                 if self._program_epoch != epoch:
                     raise GcodeError(8, 'Prepared program was interrupted')
                 self._restore_program_state(batch.final)
@@ -937,8 +953,11 @@ class EcutGcodeEngine:
         return words
 
     def _validated_plan(self, text, jog=False):
+        marker = self._stop_marker()
         try:
-            return self._plan(text, jog)
+            plan = self._plan(text, jog)
+            self._check_stop(marker)
+            return plan
         except GcodeError:
             raise
         except (EcutError, ValueError, OverflowError) as error:
@@ -1016,7 +1035,7 @@ class EcutGcodeEngine:
         non = next((g for g in gs if _GROUPS[g] == 'nonmodal'), None)
         explicit_motion = 'motion' in groups
         axis_non = non in (10, 28, 30, 92)
-        if (axis_non or 'tlo' in groups) and explicit_motion:
+        if ((axis_non or 'tlo' in groups) and explicit_motion) or (43.1 in gs and (axis_non or non == 53)):
             raise GcodeError(24, 'Conflicting axis commands')
         lines, coolant = [], []
         if 43.1 in gs:
@@ -1087,6 +1106,10 @@ class EcutGcodeEngine:
                 raise GcodeError(4, 'G64 P must be a positive tolerance')
             parser.path_tolerance = values['P'] * scale
             consumed.add('P')
+        if non in (28, 30):
+            corner = self.path_deviation_mm(parser)
+            if corner is not None:
+                lines = [MotionLine(line, corner) for line in lines]
         points = []
         if moving or arc:
             if parser.motion == 80:
@@ -1099,19 +1122,21 @@ class EcutGcodeEngine:
                 consumed.update('IJKRP')
             else:
                 points = [target]
-                length = feed_path_length([t - p for p, t in zip(parser.position, target)])
+                distance = self._linear_distances(parser.position, target)
+                # A zero-count move still needs a positive F before the planner skips it.
+                length = feed_path_length(distance) or 1.0
             # G94 feed is stored in mm/min of the linear part; a pure rotary move uses the modal angular feed
             # (degrees/min as written). A mixed move keeps the inch feed of its linear part.
-            # Compare rounded endpoint counts, including the precision of the normalized motion words.
-            pure_rotary = bool(axes) and not arc and not any(
-                round(float(f'{target[i]:.9f}') * self.api._axis_scale(i), 0)
-                != round(float(f'{parser.position[i]:.9f}') * self.api._axis_scale(i), 0) for i in range(3))
+            pure_rotary = bool(axes) and not arc and not any(distance[:3])
             feed = (parser.angular_feed if pure_rotary else parser.feed) if parser.feed_mode == 94 else length * parser.feed
             # Path control: only the end of the programmed move gets the mode's corner limit. G61's 0 would
             # stop at every chord vertex of an arc, so interior vertices keep the junction setting, or the
             # G64 P tolerance, which bounds how far the chords may leave the programmed arc.
             end = None if jog else self.path_deviation_mm(parser)
             interior = None if parser.path_mode == 61 else end
+            if arc and parser.path_tolerance:
+                # Reserve half the G64 P budget for chord approximation in _arc.
+                interior = min(end, parser.path_tolerance / 2)
             if parser.motion in (31, 38.2):
                 if len(axes) != 1 or next(iter(axes)) > 2:
                     raise GcodeError(26 if not axes else 20, 'Probe requires exactly one X, Y or Z word')
@@ -1139,16 +1164,20 @@ class EcutGcodeEngine:
                 value = wordmap.get(name, parser.position[i])
                 if not axis.enabled and abs(value - self._parser.position[i]) > 1e-9:
                     raise GcodeError(20, f'Axis {name} is disabled')
+                scale = self.api._axis_scale(i)
+                raw = value * scale
+                if not math.isfinite(raw) or not -2147483648 <= raw <= 2147483647:
+                    raise GcodeError(15, 'Target outside signed 32-bit counts')
                 if name in wordmap and axis.enabled and axis.soft_limits_enabled:
                     try:
                         check_soft_limit_move(axis, previous[i], value, tolerance, name)
+                        # The planner checks the actual count endpoints, not just the requested coordinates.
+                        check_soft_limit_move(axis, round(previous[i] * scale) / scale, round(raw) / scale,
+                                              tolerance, name)
                     except EcutError as error:
                         raise GcodeError(15, f'Soft limit on {name}') from error
                 if name in wordmap:
                     previous[i] = value
-                raw = value * axis.steps_per_mm * self.api.config.interpolation_factor * int(axis.direction)
-                if not math.isfinite(raw) or not -2147483648 <= raw <= 2147483647:
-                    raise GcodeError(15, 'Target outside signed 32-bit counts')
         before = []
         if 'T' in values:
             before.append(f'T{parser.tool}')
@@ -1189,11 +1218,21 @@ class EcutGcodeEngine:
         compile_program(lines, checkpoint=self.api._planning_checkpoint)
         return parser, wcs, stored, lines, coolant, ended
 
+    def _linear_distances(self, start, target):
+        # Match the normalized motion words and the planner's rounding of each endpoint.
+        distances = []
+        for i in range(self._axis_count()):
+            scale = self.api._axis_scale(i)
+            first = round(float(f'{start[i]:.9f}') * scale, 0)
+            last = round(float(f'{target[i]:.9f}') * scale, 0)
+            distances.append(abs((last - first) / scale))
+        return distances
+
     def _linear(self, motion, target, feed, start=None, base=None):
         reduced_rapid = motion == 0 and self._rapid_override != 100
         if reduced_rapid:
             start = self._parser.position if start is None else start
-            distance = [abs(target[i] - start[i]) for i in range(self._axis_count())]
+            distance = self._linear_distances(start, target)
             length = math.sqrt(sum(v*v for v in distance))
             limits = [self.api.config.axes[i].max_velocity_mm_s * length / distance[i]
                       for i in range(len(distance)) if distance[i] > 0]
@@ -1245,11 +1284,8 @@ class EcutGcodeEngine:
                 raise GcodeError(33, 'Arc endpoint radius mismatch')
         begin = math.atan2(start[b] - center[1], start[a] - center[0])
         end = math.atan2(target[b] - center[1], target[a] - center[0])
-        # A full circle is a programmed end on the programmed start. A measured start is at most half a count away
-        # from it: there an end on the start count is a full circle, an end on the next count is a short arc.
-        counts = [abs(self.api._axis_scale(i)) for i in (a, b)]
-        on_start = all(abs(delta) <= 1e-9 if start[i] == parser.programmed[i] else abs(delta) * count <= .501
-                       for i, delta, count in zip((a, b), (dx, dy), counts))
+        # Decide direction before rounding to motor counts, even from a measured start.
+        on_start = abs(dx) <= 1e-9 and abs(dy) <= 1e-9
         if 'R' not in values and on_start:
             sweep = -2 * math.pi if clockwise else 2 * math.pi
         else:
@@ -1259,8 +1295,8 @@ class EcutGcodeEngine:
             # An end beside the start on the same radius line has no angle: the rounding of atan2 must not turn it
             # into a full circle.
             short = math.remainder(end - begin, 2 * math.pi)
-            if 'R' not in values and abs(short) * radius * max(counts) <= .501:
-                sweep = short
+            if 'R' not in values and abs(short) <= 1e-15:
+                sweep = 0.0
         # P = number of turns (LinuxCNC): P1 is the plain arc, each count above 1 adds one full circle.
         turns = float(values.get('P', 1))
         if not turns.is_integer() or turns < 1:
@@ -1270,6 +1306,8 @@ class EcutGcodeEngine:
                 raise GcodeError(14, 'Arc exceeds host segment limit')
             sweep += (turns - 1) * (-2 * math.pi if clockwise else 2 * math.pi)
         tolerance = self._host[12]
+        if parser.path_tolerance:
+            tolerance = min(tolerance, parser.path_tolerance / 2)
         # At least 8 segments per full circle, whatever the tolerance.
         step = min(math.pi / 4, 2 * math.acos(max(-1, min(1, 1 - tolerance / radius))))
         count = max(1, math.ceil(abs(sweep) / max(step, 1e-9)))
@@ -1315,14 +1353,41 @@ class EcutGcodeEngine:
                 responses.append(f'>{line}:ok')
         return responses
 
-    def _execute(self, lines, coolant):
-        if lines or coolant:
-            self.api._require_motion_allowed()
-        for name, on in coolant:
-            self.api.wait_for_hold_release(on)
-            self.api.set_output(name, on)
-        if lines:
-            self.api.run_gcode(lines)
+    def _outputs_stopped(self):
+        for parser in (self._parser, self._active_parser):
+            if parser is not None:
+                parser.spindle, parser.coolant = 5, set()
+        self._held_modal = None
+        self._live_spindle = (5, self._parser.speed)
+
+    def _stop_marker(self):
+        return self.api._stop_generation, self._program_epoch
+
+    def _check_stop(self, marker):
+        if marker != self._stop_marker():
+            raise GcodeError(8, 'G-code block was interrupted')
+
+    def _execute(self, lines, coolant, marker):
+        generation, epoch = marker
+        try:
+            self._check_stop(marker)
+            if lines or coolant:
+                self.api._require_motion_allowed()
+                self._check_stop(marker)
+            for name, on in coolant:
+                self.api.wait_for_hold_release(on)
+                self._check_stop(marker)
+                self.api.set_output(name, on)
+                self._check_stop(marker)
+            if lines:
+                self.api.run_gcode(lines)
+                # M2/M30 normally stops the controller too, but doesn't cancel the program.
+                if lines[-1] != 'M30' or epoch != self._program_epoch:
+                    self._check_stop(marker)
+        finally:
+            # A streamed stop shuts down the outputs only after braking.
+            if generation != self.api._stop_generation:
+                self._outputs_stopped()
 
     def _probe_report(self):
         result = self.api.last_probe_result
@@ -1389,9 +1454,11 @@ class EcutGcodeEngine:
                 raise GcodeError(8, 'Jog unavailable in check mode')
             if self.api.state == State.ESTOP and self.api.limits_triggered:
                 return self._step_off_limit(text[3:])
+            marker = self._stop_marker()
             parser, _, _, lines, coolant, _ = self._validated_plan(text[3:], jog=True)
+            self._check_stop(marker)
             self.api.forget_settle()   # no settle pause belongs to a jog
-            self._execute(lines, coolant)
+            self._execute(lines, coolant, marker)
             self._parser.position = parser.position
             return ['ok']
         if text == '$N':
@@ -1657,6 +1724,8 @@ class EcutGcodeEngine:
         elif code == 0x85:
             self._program_epoch += 1
             self.api.request_stop()
+            if not self.api.stop_pending:
+                self._outputs_stopped()
         elif code in (0x90, 0x91, 0x92, 0x93, 0x94):
             increments = {0x91: .1, 0x92: -.1, 0x93: .01, 0x94: -.01}
             self.api.feed_override = 1 if code == 0x90 else max(.1, min(2,

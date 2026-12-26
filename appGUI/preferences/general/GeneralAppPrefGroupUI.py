@@ -599,9 +599,82 @@ class GeneralAppPrefGroupUI(OptionsGroupUI):
         automation_grid.addWidget(self.ai_instructions_label, 0, 0)
         automation_grid.addWidget(self.ai_instructions_entry, 0, 1, 1, 2)
 
+        # SVG Export
+        self.svg_export_label = FCLabel('%s' % _("SVG Export"), bold=True)
+        self.svg_export_label.setToolTip(_("Number formatting of the standard SVG export (File > Export SVG)."))
+        self.layout.addWidget(self.svg_export_label)
+
+        svg_export_frame = FCFrame()
+        self.layout.addWidget(svg_export_frame)
+
+        svg_export_grid = GLay(v_spacing=5, h_spacing=3)
+        svg_export_frame.setLayout(svg_export_grid)
+
+        tooltip = _("Decimals of the physical width and height of the exported SVG for a millimeter object.\n"
+                    "LaserPecker Design Space reads more than two decimals incorrectly, so the default is 2.\n"
+                    "Range: 0 to 10. Trailing zeros are removed.\n"
+                    "Used also when 'Export SVG in millimeters' is checked.")
+        self.svg_export_physical_mm_label = FCLabel('%s:' % _('Physical size decimals (mm)'))
+        self.svg_export_physical_mm_label.setToolTip(tooltip)
+        self.svg_export_physical_mm_sp = FCSpinner()
+        self.svg_export_physical_mm_sp.set_range(0, 10)
+        self.svg_export_physical_mm_sp.setToolTip(tooltip)
+
+        svg_export_grid.addWidget(self.svg_export_physical_mm_label, 0, 0)
+        svg_export_grid.addWidget(self.svg_export_physical_mm_sp, 0, 1)
+
+        tooltip = _("Decimals of the physical width and height of the exported SVG for an inch object (default 4).\n"
+                    "When 'Export SVG in millimeters' is checked, the physical size is converted to millimeters\n"
+                    "and the millimeter value above is used instead.\n"
+                    "Range: 0 to 10. Trailing zeros are removed.")
+        self.svg_export_physical_in_label = FCLabel('%s:' % _('Physical size decimals (in)'))
+        self.svg_export_physical_in_label.setToolTip(tooltip)
+        self.svg_export_physical_in_sp = FCSpinner()
+        self.svg_export_physical_in_sp.set_range(0, 10)
+        self.svg_export_physical_in_sp.setToolTip(tooltip)
+
+        svg_export_grid.addWidget(self.svg_export_physical_in_label, 1, 0)
+        svg_export_grid.addWidget(self.svg_export_physical_in_sp, 1, 1)
+
+        tooltip = _("Decimals of the viewBox, the coordinates and the stroke widths of the exported SVG\n"
+                    "for a millimeter object (default 4).\n"
+                    "Range: 0 to 10. Trailing zeros are removed.\n"
+                    "Used also when 'Export SVG in millimeters' is checked.")
+        self.svg_export_geometry_mm_label = FCLabel('%s:' % _('Geometry decimals (mm)'))
+        self.svg_export_geometry_mm_label.setToolTip(tooltip)
+        self.svg_export_geometry_mm_sp = FCSpinner()
+        self.svg_export_geometry_mm_sp.set_range(0, 10)
+        self.svg_export_geometry_mm_sp.setToolTip(tooltip)
+
+        svg_export_grid.addWidget(self.svg_export_geometry_mm_label, 2, 0)
+        svg_export_grid.addWidget(self.svg_export_geometry_mm_sp, 2, 1)
+
+        tooltip = _("Decimals of the viewBox, the coordinates and the stroke widths of the exported SVG\n"
+                    "for an inch object (default 5).\n"
+                    "When 'Export SVG in millimeters' is checked, the whole export is in millimeters and\n"
+                    "the millimeter value above is used instead.\n"
+                    "Range: 0 to 10. Trailing zeros are removed.")
+        self.svg_export_geometry_in_label = FCLabel('%s:' % _('Geometry decimals (in)'))
+        self.svg_export_geometry_in_label.setToolTip(tooltip)
+        self.svg_export_geometry_in_sp = FCSpinner()
+        self.svg_export_geometry_in_sp.set_range(0, 10)
+        self.svg_export_geometry_in_sp.setToolTip(tooltip)
+
+        svg_export_grid.addWidget(self.svg_export_geometry_in_label, 3, 0)
+        svg_export_grid.addWidget(self.svg_export_geometry_in_sp, 3, 1)
+
+        self.svg_export_in_mm_cb = FCCheckBox(_('Export SVG in millimeters'))
+        self.svg_export_in_mm_cb.setToolTip(_(
+            "When checked, an inch object is exported entirely in millimeters: the physical size, the viewBox,\n"
+            "every coordinate, radius and stroke width is converted (× 25.4) and rounded with the millimeter\n"
+            "precisions above. The object itself is not changed.\n"
+            "Unchecked (the default): the export stays in inches."))
+
+        svg_export_grid.addWidget(self.svg_export_in_mm_cb, 4, 0, 1, 2)
+
         self.layout.addStretch()
 
-        GLay.set_common_column_size([grid0, grid1, grid6, grid7, automation_grid], 0)
+        GLay.set_common_column_size([grid0, grid1, grid6, grid7, automation_grid, svg_export_grid], 0)
 
         if sys.platform != 'win32':
             self.portability_cb.hide()

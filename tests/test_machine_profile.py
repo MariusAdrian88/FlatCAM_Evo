@@ -1608,7 +1608,15 @@ def test_a_rename_keeps_the_profile_and_the_selection_and_never_overwrites_anoth
 
     select(old)
     tab.name_entry.set_value(new)
-    app.grbl_sender_tool = SimpleNamespace(job_active=lambda: True)
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+    sender = SimpleNamespace(_machine_situation=lambda: 'tool_pause')
+    sender.job_active = lambda: ToolGCodeSender.job_active(sender)
+    app.grbl_sender_tool = sender
+    tab.cal_solution = dict(matrix=_CAL_MATRIX, date='2026-01-01', residual=0.01)
+    tab.on_cal_apply()
+    assert tab.profile.calibration == active_profile(old, folder).calibration == calibration
+    tab.on_cal_turn_off()
+    assert tab.profile.calibration == active_profile(old, folder).calibration == calibration
     tab.on_delete()
     tab.on_save()
     assert {p.name for p in list_profiles(folder)} == {old, 'other'}

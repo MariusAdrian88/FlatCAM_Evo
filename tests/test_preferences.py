@@ -2177,6 +2177,46 @@ def test_every_key_writes_and_reads_its_widget_through_the_window(pref_app):
     assert group.atc_external_xy_cb.get_value() is True
 
 
+def test_svg_export_preferences_are_bound(pref_app):
+    # issue #111: the standard SVG export precisions and the millimeters conversion are Preferences:
+    # four integer spinners (0 to 10) with tooltips and the conversion checkbox, bound to their keys
+    manager = pref_app.preferencesUiManager
+    group = pref_app.ui.general_pref_form.general_app_group
+    spinners = {
+        'svg_export_physical_decimals_mm': (group.svg_export_physical_mm_sp, 2),
+        'svg_export_physical_decimals_in': (group.svg_export_physical_in_sp, 4),
+        'svg_export_geometry_decimals_mm': (group.svg_export_geometry_mm_sp, 4),
+        'svg_export_geometry_decimals_in': (group.svg_export_geometry_in_sp, 5),
+    }
+    for key, (spinner, factory) in spinners.items():
+        assert manager.defaults_form_fields[key] is spinner
+        assert spinner.get_value() == factory
+        assert spinner.minimum() == 0 and spinner.maximum() == 10
+        assert spinner.toolTip()
+
+    checkbox = group.svg_export_in_mm_cb
+    assert manager.defaults_form_fields['svg_export_in_mm'] is checkbox
+    assert checkbox.text() == 'Export SVG in millimeters'
+    assert checkbox.get_value() is False
+    assert checkbox.toolTip()
+
+    # edit every field (zero included), read the form into the defaults, then write it back unchanged
+    values = {'svg_export_physical_decimals_mm': 0, 'svg_export_physical_decimals_in': 7,
+              'svg_export_geometry_decimals_mm': 9, 'svg_export_geometry_decimals_in': 3,
+              'svg_export_in_mm': True}
+    for key, (spinner, _) in spinners.items():
+        spinner.set_value(values[key])
+    checkbox.set_value(True)
+    manager.defaults_read_form()
+    for key, value in values.items():
+        assert pref_app.defaults.get(key) == value
+
+    manager.defaults_write_form()
+    for key, (spinner, _) in spinners.items():
+        assert spinner.get_value() == values[key]
+    assert checkbox.get_value() is True
+
+
 def test_automation_ai_instructions_field_is_app_only_and_resets(pref_app, tmp_path):
     key = 'global_automation_ai_instructions'
     manager = pref_app.preferencesUiManager

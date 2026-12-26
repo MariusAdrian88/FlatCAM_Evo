@@ -225,6 +225,14 @@ class AppDefaults:
 
         "svg_drill_detect": True,  # SVG import: white circles with a dark stroke become an Excellon object
 
+        # Standard SVG export (issue #111): decimals of the physical size and of the geometry, per unit system;
+        # an inch export can be converted entirely to millimeters in the exported text
+        "svg_export_physical_decimals_mm": 2,
+        "svg_export_physical_decimals_in": 4,
+        "svg_export_geometry_decimals_mm": 4,
+        "svg_export_geometry_decimals_in": 5,
+        "svg_export_in_mm": False,
+
         # General GUI Preferences
         "global_appearance": 'light',
         "global_styling": 'default',

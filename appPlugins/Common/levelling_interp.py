@@ -864,7 +864,11 @@ def _arc_centre(start, end, words, clockwise, arc_abs, decimals):
     chord = math.hypot(dx, dy)
     if chord <= 10 ** -decimals or radius == 0.0:
         return None
-    if chord > 2.0 * abs(radius) + max(0.001 * abs(radius), 5 * 10 ** -decimals):
+    diameter = 2.0 * abs(radius)
+    # Subtracting translated endpoints can expose half an ulp from each coordinate.
+    error_x = (math.ulp(start[0]) + math.ulp(end[0])) / 2 if dx else 0.0
+    error_y = (math.ulp(start[1]) + math.ulp(end[1])) / 2 if dy else 0.0
+    if chord > diameter + math.hypot(error_x, error_y) + 4 * math.ulp(diameter):
         return None
     height = math.sqrt(max(0.0, radius * radius - chord * chord / 4.0))
     # the centre of the short arc is to the left of the chord for G3 and to
@@ -921,12 +925,13 @@ def _arc_points(start, end, centre, radius, sweep, arc_segment):
     :param radius: radius of the circle through the start point.
     :param sweep: signed sweep angle, negative for clockwise.
     :param arc_segment: largest chord length of 1 segment.
-    :return: list of (x, y, z), the last one is exactly `end`.
+    :return: list of (x, y, z) ending at `end`, or None if the segment limit would be exceeded.
     """
     count = max(1,
                 math.ceil(radius * abs(sweep) / arc_segment - 1e-9),
                 math.ceil(abs(sweep) / _ARC_MAX_ANGLE - 1e-9))
-    count = min(count, _ARC_MAX_SEGMENTS)
+    if count > _ARC_MAX_SEGMENTS:
+        return None
     a_start = math.atan2(start[1] - centre[1], start[0] - centre[0])
     points = []
     for i in range(1, count):
@@ -1281,6 +1286,14 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
         z_abs = z_word if absolute else r_abs + z_word
     else:
         z_abs = state['cycle_z']
+
+    def unsafe_cycle():
+        # Do not let a non-strict caller use the original unsafe cycle either.
+        state['unsafe_motion'] = line
+        return reject()
+
+    if r_abs is not None and r_abs <= 0:
+        return unsafe_cycle()
     if (r_abs is None or z_abs is None or not math.isfinite(r_abs)
             or not math.isfinite(z_abs) or z_abs >= r_abs):
         return reject()
@@ -1350,8 +1363,8 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
     actual_start = start[2] + state['applied']
     # the XY segment of a hole is crossed at a plane that clears the whole
     # segment, not only its 2 ends: the caller must give a provable ceiling
-    if abs(x - start[0]) > 0 or abs(y - start[1]) > 0:
-        ceiling = state.get('map_ceiling')
+    ceiling = state.get('map_ceiling')
+    if (x, y) != start[:2]:
         if ceiling is None or not math.isfinite(ceiling):
             return reject()
         travel_phys = max(actual_start, ceiling - (state.get('z_ref') or 0.0) + r_abs)
@@ -1374,7 +1387,6 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
         nonlocal actual_z
         target = float(_fmt(target, decimals))
         if abs(target - actual_z) < 0.5 * 10 ** -decimals:
-            actual_z = target
             return
         if absolute:
             actual_z = target
@@ -1425,7 +1437,14 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
     # down to its R plane; the full retract clears the mapped surface
     rapid_z(travel_phys)
     rapid_xy(x, y)
+    # Check the emitted positions: rounding can erase a positive clearance.
+    if (cur_x, cur_y) != start[:2]:
+        if ceiling is None or not actual_z > ceiling - state['z_ref'] + 1e-12:
+            return unsafe_cycle()
+    surface = hole_offset if (cur_x, cur_y) == (x, y) else offset_fn(cur_x, cur_y)
     rapid_z(r_phys)
+    if not actual_z > surface + 1e-12:
+        return unsafe_cycle()
 
     if cycle_code in (81.0, 82.0):
         feed_z(z_abs)
@@ -1439,11 +1458,15 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
                 # G83 retracts to the R plane between pecks, then rapids back
                 # to the bottom of the previous peck (never below it).
                 rapid_z(r_phys)
+                if not actual_z > surface + 1e-12:
+                    return unsafe_cycle()
                 rapid_z(cut_actual)
             depth = next_depth
     if cycle_code == 82.0:
         lines.append('G4 P%s' % _fmt(p_val, decimals))
     rapid_z(retract_phys)
+    if not actual_z > surface + 1e-12:
+        return unsafe_cycle()
 
     if not lines:
         # every motion of the block rounds away: make the expansion explicit
@@ -1741,13 +1764,21 @@ def _level_line(line, state, offset_fn, decimals):
             motion_gs = [g for g in g_words if g in (0.0, 1.0)]
             if motion_gs:
                 state['G'] = int(motion_gs[-1])
-            # The work offset is unknown, so machine positions cannot
-            # establish work coordinates for the moved axes.
+        if any(g in non_modal_gs for g in (28.0, 30.0, 53.0)):
+            home = 28.0 in non_modal_gs or 30.0 in non_modal_gs
+            if home and not moved:
+                moved = ['X', 'Y', 'Z']
+            # Only a constant, known work Z can prove clearance for both
+            # the intermediate and stored legs, or a machine-coordinate move.
+            machine_feed = not home and state['G'] == 1
+            if (not machine_feed or state.get('strict')) and ('X' in moved or 'Y' in moved):
+                ceiling = state.get('map_ceiling')
+                if ('Z' in moved or ceiling is None or not _in_frame(state)
+                        or state['Z'] is None or state['applied'] is None
+                        or not state['Z'] + state['applied'] > ceiling - state['z_ref'] + 1e-12):
+                    state['unsafe_motion' if machine_feed else 'unsafe_rapid'] = line
+            # Neither machine nor stored positions establish work coordinates.
             _lose_axes(state, moved)
-        elif 28.0 in non_modal_gs or 30.0 in non_modal_gs:
-            # Go to the predefined position: the axes it moves are unknown
-            # after it (all 3 if none is named).
-            _lose_axes(state, moved or ['X', 'Y', 'Z'])
         elif any(g in non_modal_gs for g in (92.1, 92.2, 92.3)):
             # The axis offsets are cleared or restored: every work position changes.
             _lose_axes(state, ['X', 'Y', 'Z'])

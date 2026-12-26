@@ -920,6 +920,31 @@ class TestRestartPreamble(unittest.TestCase):
     def preamble(self, lines=PROGRAM, start=10, travel=3, units='MM'):
         return SenderGen.restart_preamble(lines, start, travel, units)[0]
 
+    def test_restart_plunge_requires_a_feed_in_units_per_minute(self):
+        lines = ['G21 G90 G17 G94', 'M3 S12000', 'G0 X1 Y2 Z3', 'G1 Z-0.2', 'X5']
+        for mode in (93, 95, 94):
+            initial = SenderGen.JobStart(pos=(3, 4, 5), units='MM', dist=90, motion=0, feed_mode=mode,
+                                         plane=17, wcs=54, feed=2300, spindle=5, speed=0, coolant=())
+            with self.subTest(mode=mode):
+                if mode != 94:
+                    with self.assertRaisesRegex(ValueError, 'feed'):
+                        SenderGen.restart_preamble(lines, 5, 5, 'MM', initial=initial, confirmed_tlo=0)
+                else:
+                    out, _tail = SenderGen.restart_preamble(lines, 5, 5, 'MM', initial=initial, confirmed_tlo=0)
+                    self.assertIn('G1 Z-0.2000 F2300.0000', out)
+
+    def test_restart_incremental_intermediate_moves_require_fixed_axes(self):
+        initial = SenderGen.JobStart(pos=(3, 4, 5), units='MM', dist=90, motion=0, feed_mode=94,
+                                     plane=17, wcs=54, feed=None, spindle=5, speed=0, coolant=())
+        for move in ('G91 G28 X10', 'G91 G30 X0 Y-2', 'G0 X1 Y2\nG91 G28 A10', 'G0 X1 Y2\nG91 G0 A1'):
+            lines = ['G90 G0 Z5', 'M3 S500'] + move.splitlines()
+            with self.subTest(move=move), self.assertRaisesRegex(ValueError, 'G91'):
+                SenderGen.restart_preamble(lines, 2, 3, 'MM', initial=initial, confirmed_tlo=0)
+
+        lines = ['G90 G0 Z5', 'M3 S500', 'G91 G0 Z1', 'G28 X0 Z2', 'G30 Y0 A0']
+        self.assertEqual(SenderGen.restart_preamble(lines, 2, 3, 'MM', initial=initial, confirmed_tlo=0)[1],
+                         lines[1:])
+
     def test_clearance_xy_spindle_plunge_then_restore_arc_mode(self):
         result = self.preamble()
         lift = result.index('G0 Z3.0000')
@@ -934,6 +959,9 @@ class TestRestartPreamble(unittest.TestCase):
         self.assertNotIn('M2', result)
 
     def test_optional_stop_and_block_delete(self):
+        for enabled in (False, True):
+            self.assertEqual(SenderGen.clean_lines_numbered('G0 X10 M1 0', optional_stop=enabled),
+                             [(1, 'G0 X10 M1 0')])
         text = '/G1 X1\nM1\nG1 X2 M1'
         numbered = SenderGen.clean_lines_numbered(text, optional_stop=False, block_delete=True)
         self.assertEqual(numbered, [(3, 'G1 X2')])
@@ -951,7 +979,7 @@ class TestRestartPreamble(unittest.TestCase):
             units='MM', decimals=4, profile=None, poll_ms=20, seq=0, generation=0, **kwargs)
 
     def test_m6_skip_policy_removes_compact_m6_words(self):
-        source = 'G1X2\nT2M6\nM06\nm6\nN10M6 T3\nG1X3'
+        source = 'G1X2\nT2M0 6\nM06\nm6\nN10M6 T3\nG1X3'
         prepared = SenderGen.prepare_job(self.start_inputs(source, m6_policy='skip'), None)
         self.assertEqual(prepared.lines, ['G1X2', 'T2', 'N10 T3', 'G1X3'])
 
@@ -966,6 +994,22 @@ class TestRestartPreamble(unittest.TestCase):
                 prepared = SenderGen.prepare_job(self.start_inputs('G0 Z1\n' + broken), None)
                 self.assertEqual(prepared.lines, [])
                 self.assertIn('2', prepared.error)
+
+    def test_split_refuses_ambiguous_blocks_at_source_line_without_profile(self):
+        from dataclasses import replace
+
+        source = '(header)\nG21 G90 G17 G94\nG0 X0 Y0 Z1\n'
+        for block in ('G2 X200 X10 Y0 I5 F100', 'G3 G2 X10 Y0 I5 F100', 'G0 A1 A2', 'T1 T2',
+                      'G2 X10 Y0 I5 F100 G4 G53'):
+            with self.subTest(block=block):
+                inputs = replace(self.start_inputs(source + block), arc_mode='split')
+                prepared = SenderGen.prepare_job(inputs, None)
+                self.assertEqual(prepared.lines, [])
+                self.assertIn('4', prepared.error)
+        inputs = replace(self.start_inputs(source + 'M3 M8\nG2 X10 Y0 I5 F100\nG53 G0 X0'), arc_mode='split')
+        prepared = SenderGen.prepare_job(inputs, None)
+        self.assertIsNone(prepared.error)
+        self.assertEqual(prepared.split_count, 1)
 
     def test_split_chord_tool_edge_enters_exclusion_clear_of_the_arc(self):
         from dataclasses import replace
@@ -1263,11 +1307,17 @@ class TestSenderRestart(unittest.TestCase):
             self.assertEqual(out[out.index('G1 Z-1.0000 F60.0000') + 1], 'F300.0000')
 
     def test_restart_of_a_relative_program_without_a_program_start_position_is_refused(self):
-        tool, fake = self.make_tool(4)
-        tool._target().source_file = 'G21 G90 G17 G94\nG0 Z3\nM3 S12000\nG91 G1 X5 F100\nZ-3.1 F10'
+        tool, fake = self.make_tool(3)
+        tool._target().source_file = 'G21 G90 G17 G94\nG0 Z3\nM3 S12000\nG0 X1 Y2\nG91 G1 X5 F100'
         tool.on_start()
-        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
-        self.assertIn('G91', str(tool.app.inform.emit.call_args_list[-1]))
+        self.assertIn('G91 G1 X5 F100', fake.commands())
+
+        for start in (3, 4):
+            tool, fake = self.make_tool(start)
+            tool._target().source_file = 'G21 G90 G17 G94\nG0 Z3\nM3 S12000\nG91 G1 X5 F100\nZ-3.1 F10'
+            tool.on_start()
+            self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
+            self.assertIn('G91', str(tool.app.inform.emit.call_args_list[-1]))
 
         tool, fake = self.make_tool(5)
         tool._target().source_file = '\n'.join(
@@ -1426,7 +1476,7 @@ class ToolChangeFake(CheckFake):
         self._answer(data.decode('utf-8', errors='replace').strip())
 
     def _answer(self, cmd):
-        if cmd == 'M6':
+        if cmd in ('M6', 'T2 M0 6'):
             # the M6 line is not acknowledged until the tool change is done
             self.tool_waiting = True
             self.state = 'Tool'
@@ -1542,7 +1592,8 @@ class TestGrblHalController(unittest.TestCase):
         for early in (False, True):
             with self.subTest(early=early):
                 fake = ToolChangeFake()
-                tool = make_stream_tool(fake, source='G21\nM6\nG0 Z10\nG0 X1\n')
+                change = 'T2 M0 6' if early else 'M6'
+                tool = make_stream_tool(fake, source=f'G21\n{change}\nG0 Z10\nG0 X1\n')
                 tool.grbl._grbl_caps = {'manual_tool_change': True}
                 write = fake.write
 
@@ -2838,6 +2889,81 @@ class TestUnexpectedReset(unittest.TestCase):
         self.assertEqual(result['status'], 'cancelled')
         self.assertEqual(writes[-1], b'$G\n')
 
+    def test_status_arriving_after_check_confirmation_blocks_first_move(self):
+        for report in ('<Idle|MPos:0,0,0>', '<Check|MPos:0,0>'):
+            with self.subTest(report=report):
+                fake = CheckFake()
+                tool = make_stream_tool(fake, check_mode=True)
+                enter = tool._grbl_enter_check_mode
+
+                def confirm(op):
+                    self.assertIsNone(enter(op))
+                    fake._send(report)
+
+                tool._grbl_enter_check_mode = confirm
+                tool.on_start()
+                self.assertIn('$C', fake.commands())
+                self.assertFalse(any(cmd.startswith('G1 ') for cmd in fake.commands()))
+                self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+
+    def test_failed_macro_cannot_disconnect_before_hold(self):
+        fake = CheckFake(replies={'G1 X2': ['error:2']})
+        tool = make_stream_tool(fake)
+        tool.run_macro(['G1 X1 F1', 'G1 X2'])
+        self.assertIn('G1 X1 F1', fake.commands())
+        self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+        tool.on_grbl_connect()
+        self.assertTrue(fake.is_open)
+
+    def test_disconnect_requires_confirmed_spindle_stop_after_job(self):
+        for mode, reset in (('M3', False), ('', False), ('M5', False), ('M3', True)):
+            with self.subTest(mode=mode, reset=reset):
+                fake = CheckFake()
+                answer = fake._answer
+
+                def reply(cmd):
+                    if 'G0 X1' in fake.commands():
+                        if cmd == '?':
+                            fake._send('<Idle|MPos:0,0,0|FS:0,1000>')
+                            return
+                        if cmd == '$G':
+                            fake._send('[GC:G0 G54 G17 G21 G90 G94 %s M9 T0 F0 S1000]' % mode)
+                            fake._send('ok')
+                            return
+                    answer(cmd)
+
+                fake._answer = reply
+                tool = make_stream_tool(fake, source='M3 S1000\nG0 X1\n' + ('M5\n' if mode == 'M5' else ''))
+                tool.stream_ended_sig.emit.side_effect = None
+                tool.on_start()
+                self.assertEqual(ended_how(tool), 'finished')
+                tool.on_grbl_connect()
+                self.assertTrue(fake.is_open)
+                if reset:
+                    tool.spindle_state_sig.emit.side_effect = tool._on_spindle_state
+                    with patch.object(tool.grbl, '_grbl_write_realtime_locked', return_value=False):
+                        tool.on_grbl_reset()
+                    self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+                    tool._on_stream_ended(ended_how(tool))
+                    tool.on_grbl_connect()
+                    self.assertTrue(fake.is_open)
+                    tool.on_grbl_reset()
+                    tool.on_grbl_connect()
+                    self.assertFalse(fake.is_open)
+                    continue
+                tool._on_stream_ended(ended_how(tool))
+                if mode != 'M5':
+                    tool.on_grbl_connect()
+                    self.assertTrue(fake.is_open)
+                    report = {'state': 'Idle', 'ov': (100, 100, 100)}
+                    for status in (dict(report, spindle=1000), report):
+                        tool._on_status_report(status)
+                        tool.on_grbl_connect()
+                        self.assertTrue(fake.is_open)
+                    tool._on_status_report(dict(report, spindle=0))
+                tool.on_grbl_connect()
+                self.assertFalse(fake.is_open)
+
     def test_malformed_idle_supersedes_check_before_the_first_move(self):
         for position in ('nan,0,0', '0,0'):
             with self.subTest(position=position):
@@ -3061,6 +3187,11 @@ class TestStopResets(unittest.TestCase):
         tool.on_grbl_connect()
         self.assertTrue(port.is_open)
         tool._spindle_on = False
+        tool._spindle_unknown = True
+        tool.build_ui()
+        tool.on_grbl_connect()
+        self.assertTrue(port.is_open)
+        tool._on_spindle_state(False)
         tool.on_grbl_connect()
         self.assertFalse(port.is_open)
 

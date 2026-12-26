@@ -18,11 +18,12 @@ from appCommon.machine_profile.correct import MARKER_RE
 from appPlugins.Common.grbl.grbl_client import validate_stream_lines, GRBL_RX_BUFFER, GRBL_MAX_LINE, M6_WORD_RE
 from appPlugins.ToolGcodeSender import SenderEstimate
 from appPlugins.Common.gcode_arcs import arcs_need_live_modes, split_arcs
-from appPlugins.Common.gcode_segment import _ModalState, _WORD_RE, _words, _fmt, parse_toolpath, split_long_moves
+from appPlugins.Common.gcode_segment import (
+    _ModalState, _WORD_RE, _words, _fmt, ambiguous_block, parse_toolpath, split_long_moves)
 
 _COMMENT_PAREN_RE = re.compile(r'\([^)]*\)')
 # a word starts at its letter, also after a number (N10M1, G1X2M01), as in _words()
-_OPTIONAL_STOP_RE = re.compile(r'M\s*0*1(?![0-9.])', re.IGNORECASE)
+_OPTIONAL_STOP_RE = re.compile(r'M\s*\+?\s*(?:0\s*)*1(?:\s*\.(?:\s*0)*)?(?!\s*[0-9.])', re.IGNORECASE)
 _ = builtins.__dict__.get('_', gettext.gettext)
 
 
@@ -294,7 +295,7 @@ def has_output_word(line):
 
 def _has_m6(line):
     code = ''.join(_split_comments(line)[0::2]).upper()
-    return any(k == 'M' and v == 6 for k, v in _words(code))
+    return _M6_WORD_RE.search(code) is not None
 
 
 _M6_T_RE = re.compile(r'(?:%s|T\s*[+-]?(?:\d+\.?\d*|\.\d+))' % M6_WORD_RE.pattern, re.IGNORECASE)
@@ -309,15 +310,15 @@ def _strip_m6_block(line):
 
 
 def _feed_motion_before_f(lines, motion):
-    """True if a G1/G2/G3 move (also inherited from `motion`) comes before any F word of `lines`."""
+    """True if a feed move, including a probe, precedes the first programmed feed."""
     for line in lines:
-        words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
+        words = _code_words(line)
         if any(k == 'F' for k, _v in words):
             return False
         for k, value in words:
-            if k == 'G' and value in (0, 1, 2, 3, 80):
-                motion = int(value)
-        if motion in (1, 2, 3) and any(k in 'XYZAIJKR' for k, _v in words):
+            if k == 'G' and value in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80):
+                motion = value
+        if motion in (1, 2, 3, 38.2, 38.3, 38.4, 38.5) and any(k in 'XYZAIJKR' for k, _v in words):
             return True
     return False
 
@@ -374,7 +375,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         state.dist, state.motion = initial.dist, initial.motion
         state.inverse = {94: False, 93: True}.get(initial.feed_mode)
         plane, wcs = initial.plane, initial.wcs
-        if initial.feed is not None:
+        if initial.feed is not None and initial.feed_mode == 94:
             feed = initial.feed * (25.4 if state.units == 20 else 1.0)
         if initial.spindle is not None:
             spindle = int(initial.spindle)
@@ -426,7 +427,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     offset = 'G43.1'
                     offset_z = z * (25.4 if state.units == 20 else 1.0)
             elif k == 'F':
-                feed = None if state.units is None else value * (25.4 if state.units == 20 else 1.0)
+                feed = None if state.units is None or state.inverse is not False else value * (
+                    25.4 if state.units == 20 else 1.0)
                 if feed is not None and feed > 0:
                     feeds.append(feed)
             elif k == 'S':
@@ -485,11 +487,26 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         raise ValueError(_("The X, Y and Z position before the selected line is not known. Start from Beginning."))
     if state.a_seen and (state.a is None or not math.isfinite(state.a)):
         raise ValueError(_("The A position before the selected line is not known. Start from Beginning."))
-    selected_g = {v for k, v in _code_words(lines[start_line - 1]) if k == 'G'}
-    if not tool_change and (state.dist == 91 or 91 in selected_g) and not {'X', 'Y', 'Z'} <= fixed:
-        # the moves after the selected line start from this position
-        raise ValueError(_("The program uses incremental moves (G91) from a position that it does not set. "
-                           "Start from Beginning."))
+    if not tool_change and not {'X', 'Y', 'Z', 'A'} <= fixed:
+        # A spindle start or other non-motion block can precede the first incremental move.
+        distance = state.dist
+        for line in lines[start_line - 1:]:
+            words = _code_words(line)
+            codes = {v for k, v in words if k == 'G'}
+            if codes & {90, 91}:
+                distance = 91 if 91 in codes else 90
+            if codes & {10, 43.1, 53, 92}:
+                continue
+            # G28/G30 travel via an intermediate point; a zero offset doesn't move that axis.
+            home = codes & {28, 30}
+            axes = {k for k, v in words if k in 'XYZA' and (not home or v != 0)}
+            if distance == 91 and not axes <= fixed:
+                raise ValueError(_("The program uses incremental moves (G91) from a position that it does not set. "
+                                   "Start from Beginning."))
+            if distance == 90 and not home:
+                fixed.update(axes)
+            if {'X', 'Y', 'Z', 'A'} <= fixed:
+                break
     if live_z is not None and live_frame is not None:
         live_wcs, wcs_z, live_tlo = live_frame
         if wcs != live_wcs:
@@ -507,6 +524,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     clearance = max(travel, z)
     resumed = list(lines[start_line - 1:])
     replacement, replacement_speed = None, None
+    startup_speed = None
     if tool_change:
         # S and M may arrive in either order. Never seed a new start with the previous tool's RPM.
         motion = state.motion
@@ -518,10 +536,14 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                 if k == 'M' and value in (3, 4, 5):
                     replacement = value
                 elif k == 'S':
+                    if startup_speed is None:
+                        startup_speed = value
                     replacement_speed = value
                 elif k == 'G' and value in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80):
                     motion = value
             # Positioning rapids, including inherited G0, can separate the speed and start.
+            if any(k == 'G' and v in (10, 43.1, 92) for k, v in words):
+                continue    # offset parameters are not a move in the inherited motion mode
             if any(k == 'G' and (v in (73, 76) or 81 <= v <= 89) for k, v in words):
                 break
             if motion != 0 and any(k in 'XYZAIJKR' for k, v in words):
@@ -529,7 +551,10 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         if replacement is not None:
             spindle, speed = 5, 0
         elif replacement_speed is not None:
-            speed = replacement_speed if spindle in (3, 4) else 0
+            # Restore the first RPM, not a later change intended for the cut.
+            speed = startup_speed if spindle in (3, 4) else 0
+            if spindle in (3, 4) and (replacement_speed <= 0 or not math.isfinite(replacement_speed)):
+                raise ValueError(_("A positive spindle speed is needed for the replacement tool."))
     # a feed is needed only where the re-entry has a feed move: the plunge, or a feed motion before any F word
     feed_known = feed is not None and feed > 0
     # (an unknown feed is treated like a feed of 0: GRBL would use a leftover F, for example of a probe)
@@ -560,7 +585,12 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     else:
         out.extend([move_z, move_xy])
     out.append('M%d' % spindle + ('' if speed is None else ' S%s' % _fmt(speed, decimals)))
-    if spindle in (3, 4) and spindle_dwell > 0:
+    startup_dwell = None
+    if tool_change and spindle in (3, 4) and z < clearance:
+        startup_dwell = _take_startup_dwell(resumed)
+    if startup_dwell is not None:
+        out.append(startup_dwell)
+    elif spindle in (3, 4) and spindle_dwell > 0:
         # G4 P is in seconds; '%g' gives 3 and 1.5, never an exponent for 0..60
         out.append('G4 P%g' % spindle_dwell)
     out.extend('M%d' % m for m in sorted(coolant))
@@ -601,6 +631,24 @@ def _code_words(line):
     return _words(''.join(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].split()))
 
 
+def _take_startup_dwell(lines):
+    """Move only an initial S / G4 pair's wait before the plunge, leaving numbered rows in place."""
+    for index, line in enumerate(lines):
+        code = ''.join(_split_comments(line)[0::2]).upper()
+        code = ''.join(code.split())
+        if not code or re.fullmatch(r'N\d+', code):
+            continue     # e.g. the stripped M6 block
+        if not re.fullmatch(r'(?:N\d+)?S\+?(?:\d+\.?\d*|\.\d+)', code) or index + 1 == len(lines):
+            return None
+        following = ''.join(_split_comments(lines[index + 1])[0::2]).upper()
+        dwell = re.fullmatch(r'(N\d+)?G0*4(?:\.0*)?P(\+?(?:\d+\.?\d*|\.\d+))', ''.join(following.split()))
+        if dwell is None or float(dwell[2]) <= 0:
+            return None
+        lines[index + 1] = (dwell[1] + ' ' if dwell[1] else '') + 'G4 P0'
+        return 'G4 P' + dwell[2]
+    return None
+
+
 def _starts_spindle(line):
     return any(k == 'M' and v in (3, 4) for k, v in _code_words(line))
 
@@ -636,6 +684,8 @@ def _dwell_after_spindle_start(lines, seconds, motion):
             free, dwelled = None, False
         if 4 in g_words:
             dwelled, free = True, None
+        if g_words & {10, 43.1, 92}:
+            continue    # offset parameters are not a move in the inherited motion mode
         axes = any(k in 'XYZA' for k, _v in words)
         cycle = any(v in (73, 76) or 81 <= v <= 89 for v in g_words)
         if cycle or (axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5})):
@@ -1023,6 +1073,11 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
             if prepared.no_units and initial.units != str(inputs.units).upper():
                 prepared.size = program_size(lines)
     if inputs.arc_mode == 'split':
+        for index, line in enumerate(lines):
+            if ambiguous_block(_words(''.join(line.split()))):
+                prepared.error = _("Repeated words or conflicting modes in the G-code. Line %d.") % (
+                    numbers[index] if numbers else index + 1)
+                return prepared
         original = lines        # `unsplit` holds indexes of these lines, not of the split ones
         lines, count, source_index, unsplit = split_arcs(lines, inputs.units, inputs.arc_segment,
                                                          decimals=inputs.decimals, initial=initial)

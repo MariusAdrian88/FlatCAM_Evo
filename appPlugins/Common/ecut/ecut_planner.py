@@ -317,7 +317,7 @@ def _xyz_corner_cap(config, previous, following, deviation, junction_deviation_m
     dot = max(-1.0, min(1.0, sum(a * b for a, b in zip(previous[13], following[13]))))
     cap = math.inf
     turn = tuple(b - a for a, b in zip(previous[13], following[13]))
-    if dot <= -0.999999 or (deviation == 0 and dot < 0.999999):
+    if dot <= -0.999999:
         return 0.0
     acceleration = min(min(config.axes[j].acceleration_mm_s2, config.axes[j].effective_deceleration_mm_s2)
                        for j in range(3) if previous[13][j] or following[13][j])
@@ -449,6 +449,13 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
     for i in _with_checkpoint(range(1, len(geometry)), checkpoint):
         previous, following = geometry[i - 1], geometry[i]
         deviation = junction_deviation_mm if previous[8] is None else previous[8]
+        if deviation == 0:
+            # Only proportional count deltas are straight. A rounded dot product
+            # can hide a shallow turn and let a record skip the exact vertex.
+            before, after = previous[2], following[2]
+            axis = next(j for j, value in enumerate(before) if value)
+            if any(a * after[axis] != b * before[axis] for a, b in zip(before, after)):
+                continue
         # `speeds` holds the speed along the path; along the XYZ path at a junction with a rotary move
         # (ratio 1 elsewhere): the XYZ speed is then the same on both sides of the junction.
         cap = min(previous[5] / previous[10], following[5] / following[10])
@@ -460,7 +467,7 @@ def plan_linear_path(config: EcutBoardConfig, start_steps, moves, *, feed_overri
             speeds[i] = cap
             continue
         dot = max(-1.0, min(1.0, sum(a * b for a, b in zip(previous[4], following[4]))))
-        if junction_deviation_mm == 0 or dot <= -0.999999 or (deviation == 0 and dot < 0.999999):
+        if junction_deviation_mm == 0 or dot <= -0.999999:
             cap = 0.0
         elif dot < 0.999999:
             turn = tuple(b - a for a, b in zip(previous[4], following[4]))

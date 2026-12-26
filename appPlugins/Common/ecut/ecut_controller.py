@@ -1218,8 +1218,8 @@ class EcutAPI:
             return
         if not self._stop_requested:
             self.stop_completed = False
-            self._stop_requested = True
             self._stop_deadline = time.monotonic() + 5.0
+            self._stop_requested = True
             self._set_state(State.PAUSED)  # _HoldableRecords brakes while PAUSED
 
     def is_stationary(self, frame: Optional[EcutRxFrame]) -> bool:
@@ -2290,6 +2290,7 @@ class EcutAPI:
         Modal state starts as: units from config.units_mm (G21 by default), G90, no motion mode, no feed.
         """
         self._require_state(State.IDLE)
+        generation = self._stop_generation
         modal = _Modal(units_mm=self._config.units_mm)
         actions = compile_program(lines, modal, checkpoint=self._planning_checkpoint)
         if any(isinstance(action, _ProbeAction) for _, action in actions):
@@ -2313,11 +2314,15 @@ class EcutAPI:
                 except EcutError as error:
                     raise EcutError(f'line {lineno}: {error}') from error
         actions = self._plan_program_actions(actions)
+        if generation != self._stop_generation:
+            raise EcutError('Stopped during program planning')
         self._modal = modal
         self._queue_plan(actions)
         self._set_state(State.RUNNING)
         self._running = True
         try:
+            if generation != self._stop_generation:
+                return  # stopped by the state callback; leave the board idle, not in error
             for _lineno, action in actions:
                 if self._stop_requested:
                     self._finish_requested_stop()
@@ -3106,6 +3111,11 @@ class EcutAPI:
             if first_record_time is not None:
                 pending_seconds = max(0.0, sent * 0.001 - (time.monotonic() - first_record_time) + paused_seconds)
             self._wait_for_motion(timeout=2.0 + pending_seconds)
+        except Exception:
+            # A failed write or drain can leave records in flight despite an older idle report.
+            if first_record_time is not None:
+                self._forget_reference_if_moving()
+            raise
         finally:
             self._streaming = False
             self._submitting = False
@@ -3377,7 +3387,7 @@ class EcutAPI:
         """Require measured target counts, configured idle state and drained FIFO."""
         end = time.monotonic() + timeout
         # a requested stop has its own deadline: it never ends in the timeout error below
-        while time.monotonic() < (max(end, self._stop_deadline) if self._stop_requested else end):
+        while time.monotonic() < (self._stop_deadline if self._stop_requested else end):
             if self._state in (State.ESTOP, State.ERROR):
                 raise EcutError('E-stop/error while waiting')
             frame = self._poll_latest()  # an old report in the USB queue can show an earlier stop of this path

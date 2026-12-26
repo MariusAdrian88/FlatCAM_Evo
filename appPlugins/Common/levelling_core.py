@@ -410,6 +410,7 @@ class LevellingEngine:
                         self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
                             _("Repeated words or conflicting modes in the G-code"), line))
                         return None
+            state['strict'] = True
             state['max_cut'] = getattr(target_obj, 'level_segment', None)
         if target_obj.gcode_imported is True:
             if strict and state['max_cut'] is None:

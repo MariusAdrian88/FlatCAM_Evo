@@ -17,6 +17,7 @@ $tests = @(
     'tests/test_grbl_toolchange.py'
     'tests/test_grbl_view3d.py'
     'tests/test_levelling.py'
+    'tests/test_levelling_arc_g91.py'
     'tests/test_levelling_tool.py'
     'tests/test_machine_profile.py'
     'tests/test_move_tool.py'

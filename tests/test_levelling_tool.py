@@ -3426,6 +3426,17 @@ class TestPrecisionProbing(unittest.TestCase):
         self.assertAlmostEqual(tool.levelling.al_voronoi_geo_storage[1]['height'], -0.12)
 
 
+    def test_precision_retract_must_exceed_report_step_after_rounding(self):
+        for units, inches, retract, probes in (('MM', False, 0.0002, 0), ('MM', False, 0.001, 0),
+                                              ('MM', False, 0.00104, 0), ('MM', True, 0.002, 0),
+                                              ('IN', False, 0.0001, 4), ('IN', True, 0.0001, 0)):
+            with self.subTest(units=units, inches=inches, retract=retract):
+                tool, target, fake = self.tool(PrecisionGrbl(report_inches=inches), units)
+                tool.ui.precision_retract_entry.get_value.return_value = retract
+                self.run_probe(tool)
+                self.assertEqual(fake.probe_count, probes)
+                self.assertEqual(tool.levelling.al_heights_valid, probes == 4)
+
     def test_inch_units_and_inch_reports(self):
         for units, report_inches in (('MM', True), ('IN', False), ('IN', True)):
             with self.subTest(units=units, report_inches=report_inches):

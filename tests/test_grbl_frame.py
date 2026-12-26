@@ -692,6 +692,36 @@ class TestFirstJobWrite(unittest.TestCase):
         self.assertEqual(write(b'G1 X1.000 Y1.000\n'), 'ok')
 
 
+class TestResetRecovery(unittest.TestCase):
+    def test_alarm_after_idle_prevents_check_exit_success(self):
+        port = MagicMock(spec=sender_module.serial.Serial)
+        port.is_open = True
+        port.in_waiting = 0
+        port.write.side_effect = len
+        port.read.side_effect = [b"Grbl 1.1h ['$' for help]\r\n", b'<Idle|MPos:0,0,0>\r\nALARM:1\r\n']
+        client = make_stream_tool(port).grbl
+        op = client._grbl_reserve('stream', motion=True)
+        self.assertEqual(client._grbl_exit_check_mode(op), 'failed')
+        self.assertEqual(client._grbl_recovery, 'needs_reset')
+
+    def test_failed_banner_wait_allows_disconnect_without_authorizing_motion(self):
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                port = CheckFake()
+                if lost:
+                    port.readline = MagicMock(side_effect=sender_module.serial.SerialException('lost'))
+                client = make_stream_tool(port).grbl
+                client._grbl_reset_pending = client._grbl_stream_dirty = True
+                client._grbl_recovery = 'needs_reset'
+                op = client._grbl_reserve('reset', allow_in_recovery=True)
+                self.assertFalse(client._grbl_confirm_reset(op, timeout=1 if lost else 0))
+                client._grbl_release(op)
+                self.assertFalse(client._grbl_reset_pending)
+                self.assertTrue(client._grbl_stream_dirty)
+                self.assertEqual(client._grbl_recovery, 'needs_reset')
+                self.assertEqual(client._grbl_port_ready(), not lost)
+
+
 class TestInvalidationEvents(unittest.TestCase):
     """Each event adds 1 to _start_seq and ends in 2 s (a deadlock fails the test)."""
 

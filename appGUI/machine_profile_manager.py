@@ -451,6 +451,8 @@ class MachineProfilesTab(QtWidgets.QWidget):
         self._cal_store(dict(self.profile.calibration, enabled=False), _("Calibration turned off"))
 
     def _cal_store(self, calibration, done):
+        if self._active_profile_in_use(self.profile.name):
+            return
         profile = replace(self.profile, calibration=calibration)
         try:
             save_profile(profile, profiles_folder(self.app))

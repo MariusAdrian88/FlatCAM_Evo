@@ -83,6 +83,50 @@ class ProjectLoadError(Exception):
     """A project file cannot be loaded. The text of the exception is shown to the user."""
 
 
+def _svg_number(value, decimals):
+    """A number with at most `decimals` decimals: fixed point, trailing zeros removed, never '-0'."""
+    text = '%.*f' % (decimals, float(value))
+    if float(text) == 0.0:
+        text = '%.*f' % (decimals, 0.0)
+    return text.rstrip('0').rstrip('.') if '.' in text else text
+
+
+def _svg_size(value, decimals):
+    """A size like _svg_number, but a tiny nonzero size is kept at one step instead of rounded to 0."""
+    if float(value) != 0.0 and float(_svg_number(value, decimals)) == 0.0:
+        return _svg_number(10.0 ** -decimals, decimals)
+    return _svg_number(value, decimals)
+
+
+_SVG_NUMBER_RE = re.compile(r'-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?')
+_SVG_COORD_RE = re.compile(r'\b(d|points|cx|cy|r|stroke-width)="([^"]*)"')
+
+
+def _svg_decimals(app, key, fallback):
+    """An SVG export precision preference: an integer of 0 to 10, the factory `fallback` when unset or invalid.
+
+    Zero is a value like any other: it is not replaced by the fallback.
+    """
+    try:
+        decimals = int(app_option(app, key, fallback))
+    except (TypeError, ValueError):
+        return fallback
+    return min(10, max(0, decimals))
+
+
+def _round_svg_numbers(svg_text, decimals, factor=1.0):
+    """Scale the coordinates and stroke widths of SVG elements by `factor` and round them to `decimals` decimals.
+
+    All other text (colors, opacities, and every other dimensionless value) is left alone.
+    """
+    def replace(match):
+        numbers = _SVG_NUMBER_RE.sub(
+            lambda number: _svg_number(float(number.group(0)) * factor, decimals), match.group(2))
+        return '%s="%s"' % (match.group(1), numbers)
+
+    return _SVG_COORD_RE.sub(replace, svg_text)
+
+
 class appIO(QtCore.QObject):
     # board import through the PcbDoc pipeline: filename, parsed result, request id (see _import_pcb_file)
     pcbdoc_parsed = QtCore.pyqtSignal(str, object, object)
@@ -2663,13 +2707,33 @@ class appIO(QtCore.QObject):
         bounds = obj.bounds()
         size = obj.size()
 
-        # Convert everything to strings for use in the xml doc
-        svg_width = str(size[0])
-        svg_height = str(size[1])
-        minx = str(bounds[0])
-        # the content is inside the group that flips the Y axis: it spans y from -ymax to -ymin
-        miny = str(-bounds[3])
+        # Convert everything to strings for use in the xml doc. Issue #111: LaserPecker Design Space misreads
+        # a physical size with more than two decimals, so the precisions are Preferences: by default two
+        # decimals for the physical size and four for the viewBox, the coordinates and the stroke widths in
+        # millimeters, four and five in inches. With 'Export SVG in millimeters' an inch object is exported
+        # entirely in millimeters: every length of the exported text is multiplied by 25.4 (never mixed units
+        # in one file) and rounded with the metric precisions. Only the exported text is scaled and rounded:
+        # the geometry itself is unchanged.
         uom = obj.units.lower()
+        convert_in_mm = uom.startswith('in') and bool(app_option(self.app, 'svg_export_in_mm', False))
+        factor = 25.4 if convert_in_mm else 1.0
+        if uom.startswith('in') and not convert_in_mm:
+            physical_decimals = _svg_decimals(self.app, 'svg_export_physical_decimals_in', 4)
+            coord_decimals = _svg_decimals(self.app, 'svg_export_geometry_decimals_in', 5)
+            physical_uom = uom
+        else:
+            physical_decimals = _svg_decimals(self.app, 'svg_export_physical_decimals_mm', 2)
+            coord_decimals = _svg_decimals(self.app, 'svg_export_geometry_decimals_mm', 4)
+            physical_uom = 'mm' if convert_in_mm else uom
+
+        svg_width = _svg_size(size[0] * factor, physical_decimals)
+        svg_height = _svg_size(size[1] * factor, physical_decimals)
+        view_width = _svg_size(size[0] * factor, coord_decimals)
+        view_height = _svg_size(size[1] * factor, coord_decimals)
+        minx = _svg_number(bounds[0] * factor, coord_decimals)
+        # the content is inside the group that flips the Y axis: it spans y from -ymax to -ymin
+        miny = _svg_number(-bounds[3] * factor, coord_decimals)
+        exported_svg = _round_svg_numbers(exported_svg, coord_decimals, factor)
 
         # Add an SVG Header and footer to the svg output from shapely
         # The transform flips the Y Axis so that everything renders
@@ -2678,9 +2742,9 @@ class appIO(QtCore.QObject):
                      'version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" '
         # the viewBox holds the real coordinates of the object: only the FlatCAM import reads this and keeps them
         svg_header += 'xmlns:flatcam="' + FLATCAM_NS + '" flatcam:origin="viewbox" '
-        svg_header += 'width="' + svg_width + uom + '" '
-        svg_header += 'height="' + svg_height + uom + '" '
-        svg_header += 'viewBox="' + minx + ' ' + miny + ' ' + svg_width + ' ' + svg_height + '">'
+        svg_header += 'width="' + svg_width + physical_uom + '" '
+        svg_header += 'height="' + svg_height + physical_uom + '" '
+        svg_header += 'viewBox="' + minx + ' ' + miny + ' ' + view_width + ' ' + view_height + '">'
         svg_header += '<g transform="scale(1,-1)">'
         svg_footer = '</g> </svg>'
         svg_elem = svg_header + exported_svg + svg_footer

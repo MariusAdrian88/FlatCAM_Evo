@@ -448,6 +448,52 @@ class TestToolPassesTheUnits(unittest.TestCase):
                         if cycle == 'G82':
                             self.assertEqual(output.count('G4 P0.5000'), 2)
 
+    def test_impossible_and_over_budget_arcs_remain_unsplit_and_fail_strict(self):
+        from appPlugins.Common.gcode_arcs import split_arcs
+
+        for arc, segment in (('G2 X200.05 Y0 R100 F50', 1.0), ('G2 X0 Y0 I100 J0 F50', 0.01)):
+            with self.subTest(arc=arc):
+                lines = ['G21 G54', 'G0 X0 Y0 Z5', arc]
+                out, count, _, unsplit = split_arcs(lines, 'MM', segment)
+                self.assertEqual((count, unsplit), (0, [2]))
+                self.assertEqual(out, lines)
+                tool, target = self.tool_and_target('\n'.join(lines))
+                tool.app.options['tools_grbl_arc_segment'] = segment
+                self.assertIsNone(tool.levelling.autolevell_gcode(target, 'v', strict=True))
+        self.assertEqual(split_arcs(['G0 X0 Y0 Z5', 'G2 X200 Y0 R100 F50'], 'MM', 1.0)[1], 1)
+        for end, valid in (('100.2', True), ('100.200001', False)):
+            with self.subTest(end=end):
+                lines = ['G0 X100 Y0 Z0', 'G2 X%s Y0 R0.1 F50' % end]
+                _, count, _, unsplit = split_arcs(lines, 'MM', 1.0)
+                self.assertEqual((count, unsplit), (1, []) if valid else (0, [1]))
+                tool, target = self.tool_and_target('G21 G54\nG0 X100 Y0 Z5\nG1 Z0 F50\n' + lines[1])
+                result = tool.levelling.autolevell_gcode(target, 'v', strict=True)
+                self.assertEqual(result is not None, valid)
+
+    def level_over_ridge(self, moves):
+        tool, target = self.tool_and_target('G21 G54\nG0 X0 Y1 Z5\n' + moves)
+        tool.levelling._al_points = [(x, y, z) for y in (0, 2)
+                                     for x, z in ((0, -0.5), (5, 0.6), (10, 0))]
+        grid = build_bilinear_grid(tool.levelling._al_points)
+        tool.levelling._al_grid = grid
+        tool.levelling._al_offset_fn = lambda x, y: bilinear_offset(grid, x, y)
+        return tool.levelling.autolevell_gcode(target, 'b', strict=True)
+
+    def test_strict_machine_and_home_rapids_clear_ridge(self):
+        for move in ('G53 G0 X-10', 'G53 G1 X-50 F100', 'G28 X10', 'G30 Y2', 'G28', 'G30 X10 Z0'):
+            with self.subTest(move=move):
+                self.assertIsNone(self.level_over_ridge('G1 Z0.8 F50\n' + move))
+        self.assertIsNone(self.level_over_ridge('G53 G0 Z0\nG53 G1 Y-50 F100'))
+        for move in ('G53 G0 X-10', 'G53 G1 X-50 F100', 'G28 X10', 'G30 Z0'):
+            with self.subTest(safe=move):
+                self.assertIsNotNone(self.level_over_ridge(move))
+        self.assertIsNone(self.level_over_ridge('G28 X10 Z0'))
+
+    def test_strict_cycle_requires_positive_clearance_after_rounding(self):
+        for r in ('-0.1', '0', '0.00001'):
+            with self.subTest(r=r):
+                self.assertIsNone(self.level_over_ridge('G99 G81 X0 Y1 Z-1 R%s F50\nX10\nG80' % r))
+
     def test_strict_rejects_a_cycle_without_a_provable_traverse_clearance(self):
         from tests.test_levelling_tool import emitted
         tool, target = self.tool_and_target(
@@ -772,22 +818,22 @@ class TestCannedCycles(unittest.TestCase):
 
     def test_g83_pecks_and_retracts_between_the_pecks(self):
         self.assertEqual(
-            self.lines('G83 X5 Y5 Z-2 R0 Q0.8 F100'),
-            ['G0 X5.0000 Y5.0000', 'G0 Z0.5000', 'G1 Z-0.3000 F100', 'G0 Z0.5000',
-             'G0 Z-0.3000', 'G1 Z-1.1000', 'G0 Z0.5000', 'G0 Z-1.1000', 'G1 Z-1.5000',
+            self.lines('G83 X5 Y5 Z-2 R0.1 Q0.8 F100'),
+            ['G0 X5.0000 Y5.0000', 'G0 Z0.6000', 'G1 Z-0.2000 F100', 'G0 Z0.6000',
+             'G0 Z-0.2000', 'G1 Z-1.0000', 'G0 Z0.6000', 'G0 Z-1.0000', 'G1 Z-1.5000',
              'G0 Z5.0000']
         )
 
     def test_g83_rapids_never_go_below_the_previous_physical_bottom(self):
         # a small Q on a raised map: every re-entry rapid must stop at the
         # physical bottom already cut, and the first feed must go down
-        out = self.lines('G83 X5 Y5 Z-1 R0 Q0.2 F100')
+        out = self.lines('G83 X5 Y5 Z-1 R0.2 Q0.2 F100')
         moves = []
         for line in out:
             parts = line.split()
             if len(parts) >= 2 and parts[0] in ('G0', 'G1') and parts[1].startswith('Z'):
                 moves.append((parts[0], float(parts[1][1:])))
-        self.assertEqual(moves[0], ('G0', 0.5))
+        self.assertEqual(moves[0], ('G0', 0.7))
         feed_bottoms = []
         previous_rapid = None
         for kind, z in moves:
@@ -800,7 +846,7 @@ class TestCannedCycles(unittest.TestCase):
                 if feed_bottoms:
                     self.assertGreaterEqual(z, min(feed_bottoms) - 1e-9)
                 previous_rapid = z
-        self.assertEqual(feed_bottoms, [0.3, 0.1, -0.1, -0.3, -0.5])
+        self.assertEqual(feed_bottoms, [0.5, 0.3, 0.1, -0.1, -0.3, -0.5])
 
     def test_g98_initial_plane_is_the_physical_start_after_a_compensated_move(self):
         # the compensated G1 leaves the tool 0.5 above the programmed Z: the

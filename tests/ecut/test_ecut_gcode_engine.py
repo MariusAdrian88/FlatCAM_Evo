@@ -20,10 +20,10 @@ def test_prepared_spindle_manual_rpm_lasts_until_source_speed_and_stop(monkeypat
     seen = []
     execute = engine._execute
 
-    def run(lines, coolant):
+    def run(lines, coolant, marker):
         if any(line.startswith('M4 ') for line in lines):
             engine.manual_spindle('S11000')    # an edit after normalization, before the next source action
-        execute(lines, coolant)
+        execute(lines, coolant, marker)
         if any('G1 ' in line for line in lines) and api.position_mm[0] == pytest.approx(.01):
             engine.manual_spindle('S9000')
         seen.append((api._spindle_direction, api._spindle_rpm))
@@ -433,10 +433,30 @@ def test_disabled_axis_request_is_refused_before_spindle_or_coolant():
         engine.execute_line('M3 S6000 G0 Z1')
     assert api._usb.events == []
 
+
+def test_rounded_target_outside_limit_refused_before_flood():
+    engine, api = engine_api()
+    api.configure_output('FLOOD', pin=2)
+    axis = api.config.axes[0]
+    axis.steps_per_mm = 51200 / api.config.interpolation_factor
+    axis.soft_limits_enabled, axis.soft_limit_positive_mm = True, 1.003
+    api.config.soft_limit_tolerance_mm = 0
+    api.push_config()
+    api._usb.events.clear()
+    line = 'M8 G1 X1.003 F100'
+    with pytest.raises(Exception):
+        engine.prepare_program([line])
+    with pytest.raises(Exception):
+        engine.execute_line(line)
+    assert not api.read_output('FLOOD')
+    assert api._usb.events == []
+
+
 REJECTED_BLOCKS = [
     'G2 X.1 Y.1 I0 J0 F60', 'G18 G2 X.1 I.1 J.2 F60',
     'G1 X.1 F0', 'G10 L2 P7 X1', 'G10 L3 P1 X1',
     'G43.1 X1', 'G80 X1', 'G49 G0 X1', 'G93 G1 X1',
+    'G43.1 G28 Z1', 'G43.1 G30 Z1', 'G43.1 G92 Z1', 'G43.1 G10 L20 P1 Z1', 'G43.1 G53 Z1',
     'N10000001', 'T256', 'T1.5', 'G0 X1 S-1', 'M6',
 ]
 
@@ -714,8 +734,76 @@ def test_prepared_job_reset_invalidates_job_before_writes():
     assert api._usb.events == []
 
 
+@pytest.mark.parametrize('boundary', ['validated', 'wait', 'flood', 'mist_off', 'planning', 'prepared', 'save'])
+def test_stop_before_motion_cancels_remaining_block(boundary):
+    engine, api = engine_api()
+    api.configure_output('FLOOD', pin=2)
+    api.configure_output('MIST', pin=3)
+    api.push_config()
+    modal = engine.execute_line('$G')
+    line = ('M9' if boundary == 'mist_off' else 'M8') + ' M3 S6000 G1 X.1 F100'
+    job = engine.prepare_program([line]) if boundary in ('prepared', 'save') else None
+    wait, write = api.wait_for_hold_release, api.set_output
+    writes = []
+
+    def release(on):
+        wait(on)
+        if boundary == 'wait':
+            engine.realtime(0x85)
+
+    def stop_planning():
+        api._planning_checkpoint = None
+        engine.realtime(0x85)
+
+    def output(name, on):
+        write(name, on)
+        writes.append(name)
+        if boundary == 'planning':
+            api._planning_checkpoint = stop_planning
+        elif boundary in ('flood', 'mist_off', 'prepared'):
+            engine.realtime(0x85)
+
+    if boundary in ('validated', 'save'):
+        method = '_validated_plan' if boundary == 'validated' else '_save'
+        original = getattr(engine, method)
+
+        def interrupt_once(*args):
+            setattr(engine, method, original)
+            result = original(*args)
+            engine.realtime(0x85)
+            return result
+
+        setattr(engine, method, interrupt_once)
+
+    api.wait_for_hold_release, api.set_output = release, output
+    with pytest.raises(Exception):
+        if job is not None:
+            engine.execute_program(job)
+        else:
+            engine.execute_line(line)
+    if boundary in ('validated', 'wait', 'save'):
+        assert not writes
+    else:
+        assert writes == ['MIST' if boundary == 'mist_off' else 'FLOOD']
+    assert ('motion',) not in api._usb.events and not api.spindle_spinning
+    assert api.state.name == 'IDLE' and not api.stop_pending
+    assert not api.read_output('FLOOD') and not api.read_output('MIST')
+    assert engine.execute_line('$G') == modal
+
+
+def test_realtime_stop_requires_explicit_spindle_restart():
+    engine, api = engine_api()
+    engine.execute_line('M3 S6000')
+    engine.realtime(0x85)
+    engine.execute_line('S7000')
+    engine.execute_line('G1 X.1 F100')
+    assert ' M5 ' in engine.execute_line('$G')[0]
+    assert not api.spindle_spinning
+
+
 def test_prepared_program_stop_does_not_continue_later_batches():
     engine, api = engine_api()
+    engine.execute_line('M3 S6000')
     job = engine.prepare_program(['G1 X.01 F60', 'G10 L2 P1 X2', 'G0 X0'])
     original = api._usb.send_motion
     stopped = []
@@ -727,6 +815,8 @@ def test_prepared_program_stop_does_not_continue_later_batches():
     api._usb.send_motion = send
     with pytest.raises(Exception):
         engine.execute_program(job)
+    assert ' M5 ' in engine.execute_line('$G')[0]
+    assert not api.spindle_spinning
     assert '[G54:0.000,0.000,0.000]' in engine.execute_line('$#')
 
 @pytest.mark.parametrize('tool', [None, 2])
@@ -985,6 +1075,16 @@ def test_exact_path_passes_collinear_moves_and_stops_rapid_corners():
     assert _corner_speed(stopped, (1, 0)) > .9 and _corner_speed(stopped, (2, 0)) > .9
     api = _run_prepared(['G61 G0 X1', 'Y1', 'X0'])
     assert max(_corner_speed(api, corner) for corner in ((1, 0), (1, 1))) < .1
+
+
+@pytest.mark.parametrize('command, mode, deviation', [('G28', 'G61', 0), ('G30', 'G64 P.001', .001)])
+def test_stored_position_rapid_respects_path_control(command, mode, deviation):
+    engine, api = engine_api()
+    engine.execute_line('G0 X2')
+    engine.execute_line(command + '.1')
+    engine.execute_line('G0 X0 Y1')
+    blocks = _planned_paths(engine, api, f'{mode} {command} X2 Y1')[0].segments.blocks
+    assert [block.corner_deviation_mm for block in blocks] == [deviation, deviation]
 
 
 def test_exact_path_arc_does_not_stop_at_chord_vertices():
@@ -1253,6 +1353,14 @@ def test_g61_moves_with_a_stop_at_each_corner():
         assert (paths[0].segments.blocks[0].exit_speed_mm_s == 0) == (expected == 0)
 
 
+@pytest.mark.parametrize('x', ['.000005', '.000029'])
+def test_rotary_timing_uses_quantized_linear_travel(x):
+    engine, api = a_engine()
+    assert _planned_seconds(engine, api, f'G93 G1 X{x} A1 F60') == pytest.approx(1, abs=.002)
+    engine.realtime(0x96)
+    assert _planned_seconds(engine, api, f'G0 X{x} A1') == _planned_seconds(engine, api, 'G0 A1')
+
+
 def test_inverse_time_mixed_xyz_and_a_move_takes_the_requested_time():
     engine, api = a_engine()
     xyz = _planned_seconds(engine, api, 'G93 G1 X1 F6')
@@ -1274,6 +1382,30 @@ def test_unverified_switches_are_writable():
     payload = engine.get_motion_settings()
     payload['hardware']['unverified']['homing'] = True
     assert engine.save_motion_settings(payload)['hardware']['unverified']['homing'] is True
+
+
+@pytest.mark.parametrize('programmed', [False, True])
+def test_subcount_arc_endpoint_preserves_helical_direction(programmed):
+    engine, api = engine_api()
+    if programmed:
+        engine.execute_line('G0 X0 Y0')
+    step = .4 / abs(api._axis_scale(1))
+    line = f'X0 Y{step:.9f} Z-5 I10 J0 F120'
+    long = _arc_points(engine, 'G3 ' + line)
+    assert min(y for x, y, z in long) < -9
+    assert max(x for x, y, z in long if -3 < z < -2) > 19
+    assert max(x for x, y, z in _arc_points(engine, 'G2 ' + line)) < .01
+
+
+def test_g64_arc_chords_leave_room_for_blending():
+    engine, api = engine_api()
+    engine.execute_line('G64 P0.001')
+    line = 'G3 X0 Y0 I10 J0 F120'
+    points = [(0, 0, 0), *_arc_points(engine, line)]
+    error = max(10 - math.hypot((a[0] + b[0]) / 2 - 10, (a[1] + b[1]) / 2)
+                for a, b in zip(points, points[1:]))
+    blocks = _planned_paths(engine, api, line)[0].segments.blocks
+    assert error + max(block.corner_deviation_mm for block in blocks[:-1]) <= .001
 
 
 def test_an_arc_shorter_than_a_count_from_a_programmed_start_is_not_a_full_circle():

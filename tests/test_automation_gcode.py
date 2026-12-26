@@ -132,23 +132,33 @@ def machine_client():
     return client, sender, job, calls
 
 
-def test_machine_disconnect_reports_native_refusal(subtests):
+def test_machine_connection_reports_native_refusal(subtests):
     from types import SimpleNamespace
 
     from appMCP import Machine
     from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
 
-    for situation in ('held', 'idle'):
+    for situation in ('held', 'idle', 'disconnected'):
         with subtests.test(situation):
             client, sender, job, calls = machine_client()
             sender._connect_dialog_open = sender._reconnect_ticking = False
             sender._reconnect_stop = lambda: False
             sender._continuous_jog = None
+            sender._stream_job = None
+            sender._spindle_unknown = False
+            sender._grbl_stop_phase = sender.grbl._grbl_reset_pending = sender.grbl._grbl_stream_dirty = False
+            sender.grbl._controller_state = 'Hold' if situation == 'held' else 'Idle'
+            action = 'disconnect'
+            if situation == 'disconnected':
+                action = 'connect'
+                sender.grbl._grbl_connected = False
+                sender.grbl.grbl_ser_port = sender.grbl._grbl_connect_attempt = None
+                sender._simulation = object()
             sender._spindle_on = situation == 'idle'
             sender._machine_situation = lambda: situation
             sender.app.inform = SimpleNamespace(emit=lambda text: None)
             sender.on_grbl_connect = lambda: ToolGCodeSender.on_grbl_connect(sender)
-            assert Machine.dispatch(client, 'flatcam_machine_disconnect', {})['status'] == 'error'
+            assert Machine.dispatch(client, 'flatcam_machine_' + action, {})['code'] == 'sender_rejected'
 
 
 def test_machine_approved_native_actions(monkeypatch, subtests):

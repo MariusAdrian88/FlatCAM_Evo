@@ -8,8 +8,12 @@ _COMMENT_RE = re.compile(r'\([^)]*\)|;.*$')
 _WORD_RE = re.compile(r'([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))')
 
 
+def _controller_code(line):
+    return ''.join(_COMMENT_RE.sub('', line).split()).upper()
+
+
 def _code_words(line):
-    return [(letter, float(value)) for letter, value in _WORD_RE.findall(_COMMENT_RE.sub('', line).upper())]
+    return [(letter, float(value)) for letter, value in _WORD_RE.findall(_controller_code(line))]
 
 
 def arcs_need_live_modes(lines):
@@ -99,7 +103,7 @@ def split_arcs(lines, units, arc_segment, decimals=4, initial=None):
             state['units'] = state['home_units'] = new_units
         state['arc_segment'] = segments.get(state['units'], state['arc_segment'])
         places = decimals + 1 if (job_units, state['units']) == (21, 20) else decimals
-        text = level_gcode_line(line, state, lambda x, y: 0.0, places)
+        text = level_gcode_line(_controller_code(line), state, lambda x, y: 0.0, places)
         # a work coordinate system makes the position unknown until absolute words set it; no map belongs to it
         state['home_wcs'] = state['wcs']
         if state['arcs_split'] > split_before:

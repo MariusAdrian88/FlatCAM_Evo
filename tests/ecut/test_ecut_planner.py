@@ -333,6 +333,7 @@ def test_per_move_corner_deviation_sets_corner_speed_and_exact_path(planner):
     default = exit_speed(None)
     assert exit_speed(0.0025) == pytest.approx(default / 2)             # speed ~ sqrt(deviation)
     assert exit_speed(0) == 0                                          # exact path: stop at the corner
+    assert exit_speed(0, move(planner, x=20, y=.01)) == 0              # even a shallow turn needs its vertex
     assert exit_speed(5.0) == pytest.approx(default)                   # never looser than the setting
     assert exit_speed(0.0025, junction_deviation_mm=0) == 0            # setting 0 stops everywhere
     collinear = exit_speed(0, move(planner, x=20))                     # exact path does not stop on a straight line

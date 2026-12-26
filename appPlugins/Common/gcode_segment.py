@@ -13,6 +13,7 @@ No Qt imports, no app imports - standard library only.
 
 import math
 import re
+from decimal import Decimal
 
 _WORD_RE = re.compile(r'([A-Z])\s*([+\-]?(?:\d+\.?\d*|\.\d+))')
 _COMMENT_RE = re.compile(r'\([^)]*\)')
@@ -192,7 +193,7 @@ def ambiguous_block(words):
     for letter, value in words:
         if letter == 'G':
             key = next((group for group in _MODAL_GROUPS if value in group), ('G', value))
-        elif letter in 'XYZFSNIJKRPQL':
+        elif letter in 'XYZAFSTNIJKRPQL':
             key = letter
         else:
             continue
@@ -202,7 +203,8 @@ def ambiguous_block(words):
     return False
 
 
-_MODAL_GROUPS = ((0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80, 81, 82, 83),
+_MODAL_GROUPS = ((4, 10, 28, 28.1, 30, 30.1, 53, 92, 92.1, 92.2, 92.3),
+                 (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80, 81, 82, 83),
                  (17, 18, 19), (20, 21), (40, 41, 42), (43, 43.1, 49),
                  (54, 55, 56, 57, 58, 59, 59.1, 59.2, 59.3),
                  (90, 91), (90.1, 91.1), (93, 94, 95), (98, 99))
@@ -280,7 +282,9 @@ def split_long_moves(lines, max_len, decimals=4):
             if n == 1:
                 piece = prefix + piece
                 if feed:
-                    piece += ' F%s' % _fmt(feed[0], 2)
+                    # Preserve small feeds without introducing exponent notation.
+                    places = max(2, -Decimal(str(feed[0])).as_tuple().exponent)
+                    piece += ' F%s' % _fmt(feed[0], places)
             out.append(piece)
         split_count += 1
     return out, split_count

@@ -251,6 +251,58 @@ def test_no_motion_period_refuses_with_zero_writes():
     assert api._acc.steps == [0] * 6
 
 
+def test_failed_stream_write_loses_reference_despite_idle_report():
+    api = make_api()
+    api._homed_axes.update({0, 1})
+    send = api._usb.send_motion
+
+    def fail_second(records):
+        if api._usb.motion_packets:
+            raise EcutError('motion write failed')
+        send(records)
+
+    api._usb.send_motion = fail_second
+    with pytest.raises(EcutError, match='motion write failed'):
+        api.run_gcode(['G1 X1 F600'])
+    assert api.homed_axes == ()
+
+
+def test_stop_deadline_replaces_long_stream_drain_timeout(monkeypatch):
+    from test_ecut_verified import report
+
+    api = make_api()
+    api._homed_axes.update({0, 1})
+    now = 0.0
+    requested = stopped = None
+    cmd, poll = api._usb.cmd, api._usb.poll
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def command(opcode, params=b''):
+        nonlocal requested, stopped
+        cmd(opcode, params)
+        if opcode == Cmd.END_STREAM:
+            requested = now
+            api.request_stop()
+        elif opcode == Cmd.STOP and requested is not None and stopped is None:
+            stopped = now
+
+    def status():
+        if requested is not None and stopped is None:
+            return decode_rx_report(report(tuple(api._usb.positions), status=0x81))
+        return poll()
+
+    monkeypatch.setattr(ecut_controller, 'time', SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    api._usb.cmd = command
+    api._usb.poll = status
+    api.run_gcode(["G1 X44.5 F600"])  # 4500 records, including the acceleration ramps
+    assert stopped - requested == pytest.approx(5.0, abs=0.002)
+    assert api.homed_axes == ()
+    assert api.state == State.IDLE
+
+
 def test_estop_mid_program_stops_writes_and_stays_estop():
     api = make_api()
     # the E-stop arrives (e.g. from the UI) after the 2nd motion packet of the first move

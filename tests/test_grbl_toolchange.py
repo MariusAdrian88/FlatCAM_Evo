@@ -220,6 +220,32 @@ def make_tool(fake, options_data, units='MM'):
 
 class TestToolChangeSender(unittest.TestCase):
 
+    def test_measure_and_apply_refuse_running_spindle_before_changing_modes(self):
+        for apply in (False, True):
+            fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
+            tool = make_tool(fake, options(PLATE_REMOVABLE))
+            if apply:
+                tool.on_toolchange_measure()
+            fake.replies['$G'] = ['[GC:G0 G54 G17 G20 G91 G94 M3 F0]', 'ok']
+            before = len(fake.commands())
+            (tool.on_toolchange_apply if apply else tool.on_toolchange_measure)()
+            commands = fake.commands()[before:]
+            self.assertIn('$G', commands)
+            self.assertFalse(any(c.startswith('G') for c in commands))
+            self.assertIsNone(tool.grbl._grbl_recovery)
+
+    def test_invalid_frame_after_forcing_modes_requires_recovery(self):
+        for apply in (False, True):
+            fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
+            tool = make_tool(fake, options(PLATE_REMOVABLE))
+            if apply:
+                tool.on_toolchange_measure()
+            fake.replies['$G'] = ['[GC:G0 G54 G17 G20 G91 G94 M5 F0]', 'ok']
+            before = len(fake.commands())
+            (tool.on_toolchange_apply if apply else tool.on_toolchange_measure)()
+            self.assertIn('G90', fake.commands()[before:])
+            self.assertIsNotNone(tool.grbl._grbl_recovery)
+
     def test_apply_requires_idle_before_g10(self):
         for state in ('Run', 'Hold'):
             fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
@@ -995,7 +1021,60 @@ class TestHostToolChangePreamble(unittest.TestCase):
         preamble, _rest = self.resume(head + ['G0 X1', 'G1', 'Z-1 F80', 'M5'], 3)
         self.assertIn('M3 S12000', preamble)
 
+    def test_replacement_starts_at_first_speed_before_reentry(self):
+        head = ['G21 G90', 'G0 X10 Y10 Z5', 'M3 S12000']
+        tail = ['S3000', 'G4 P10', 'S18000', 'G1 X20 F200']
+        for plunge in ([], ['G1 Z-1 F80']):
+            with self.subTest(plunge=plunge):
+                lines = head + plunge + ['T2 M6']
+                preamble, rest = self.resume(lines + tail, len(lines) - 1)
+                self.assertIn('M3 S3000', preamble)
+                self.assertNotIn('M3 S18000', preamble)
+                self.assertEqual(rest[-2:], tail[-2:])
+                self.assertEqual((preamble + rest).count('G4 P10'), 1)
+                if plunge:
+                    self.assertLess(preamble.index('G4 P10'), preamble.index(plunge[0]))
+        numbered = ['N90 S3000', 'N100 G4 P10', 'N110 S18000', 'N120 G1 X20 F200']
+        preamble, rest = self.resume(head + ['G1 Z-1 F80', 'T2 M6'] + numbered, 4)
+        self.assertLess(preamble.index('G4 P10'), preamble.index('G1 Z-1 F80'))
+        self.assertEqual(rest, ['N90 S3000', 'N100 G4 P0'] + numbered[2:])
+
+    def test_reentry_does_not_move_a_dwell_across_other_commands(self):
+        head = ['G21 G90', 'G0 X10 Y10 Z5', 'M3 S12000', 'G1 Z-1 F80', 'T2 M6']
+        for setup in (['S3000', 'M8'], ['S3000', 'G0 Z6'], ['M8 S3000'], ['M8', 'S3000']):
+            with self.subTest(setup=setup):
+                tail = setup + ['G4 P10', 'G1 X20 F200']
+                preamble, rest = self.resume(head + tail, 4, dwell=3.0)
+                start = preamble.index('M3 S3000')
+                self.assertEqual(preamble[start:start + 3], ['M3 S3000', 'G4 P3', 'G1 Z-1 F80'])
+                self.assertEqual(rest, tail)
+
+    def test_probe_needs_program_feed_after_restart_or_tool_change(self):
+        head = ['G21 G90', 'G0 X10 Y10 Z5']
+        for probe in ('G38.2', 'G38.3', 'G38.4', 'G38.5'):
+            with self.subTest(probe=probe):
+                tail = [probe + ' Z-5', 'G0 Z10']
+                with self.assertRaisesRegex(ValueError, 'positive feed'):
+                    self.resume(head + ['T2 M6'] + tail, 2, feed=0)
+                with self.assertRaisesRegex(ValueError, 'positive feed'):
+                    SenderGen.restart_preamble(head + tail, 3, 5.0, 'MM', initial=self.start(feed=0),
+                                               confirmed_tlo=0)
+                tail[0] += ' F20'
+                self.assertEqual(self.resume(head + ['T2 M6'] + tail, 2, feed=0)[1], tail)
+                self.assertEqual(SenderGen.restart_preamble(head + tail, 3, 5.0, 'MM', initial=self.start(feed=0),
+                                                            confirmed_tlo=0)[1], tail)
+
     def test_the_spindle_start_of_the_job_after_the_resume_waits_once_before_the_first_cut(self):
+        lines = ['M3 S20000', 'G1 Z6 F200', 'T2 M6', 'G43.1 Z1', 'M3 S2000', 'G1 Z-1 F80']
+        preamble, rest = self.resume(lines, 2, dwell=3.0)
+        self.assertFalse(any(line.startswith(('M3', 'M4')) for line in preamble))
+        self.assertEqual(rest[1], 'M3 S2000 G4 P3')
+        for first, last in (('M3', 'S2000'), ('S2000', 'M3')):
+            with self.subTest(first=first):
+                tail = [first, 'G43.1 Z1', last, 'G1 Z-1 F80']
+                preamble, rest = self.resume(lines[:3] + tail, 2, dwell=3.0)
+                self.assertFalse(any(line.startswith(('M3', 'M4')) for line in preamble))
+                self.assertEqual(rest, [first, 'G43.1 Z1', last + ' G4 P3', 'G1 Z-1 F80'])
         head = ['G0 Z5', 'M3 S20000 F100', 'T2 M6 M5']
         with self.subTest('no replacement speed'), self.assertRaisesRegex(ValueError, 'speed'):
             self.resume(head + ['M3', 'G1 Z-1 F80'], 2, dwell=3.0)
@@ -1158,6 +1237,31 @@ class TestHostToolChangePolicy(unittest.TestCase):
         fake.mpos = (100.0, 100.0, 0.0)
         written = self.resume(tool, fake)
         self.assertLess(written.index('G0 Z5.0000'), written.index('G0 X20.0000 Y10.0000'))
+
+    def test_incomplete_offsets_cannot_establish_clearance_from_mpos(self):
+        class PartialOffsets(ToolPauseFake):
+            records = None
+
+            def _answer(self, cmd):
+                if cmd == '$#' and self.records is not None:
+                    self._send('[G54:0,0,0]', self.records, 'ok')
+                else:
+                    super()._answer(cmd)
+
+        for record in ('[G92:0,0,0]', '[TLO:0]'):
+            with self.subTest(record=record):
+                fake = PartialOffsets()
+                fake.records = record
+                tool, fake = self.start('pause', fake=fake)
+                self.assertFalse([c for c in fake.commands() if c.startswith(('G0', 'G1', 'M'))])
+                self.assertIsNone(tool._tool_pause)
+
+                tool, fake = self.start('pause', fake=PartialOffsets())
+                fake.mpos = (100.0, 100.0, 10.0)
+                fake.records = record
+                written = self.resume(tool, fake)
+                self.assertFalse([c for c in written if c.startswith(('G0', 'G1', 'X'))], written)
+                self.assertIsNotNone(tool._tool_pause)
 
     def test_resume_raises_before_xy_with_the_new_tool_offset(self):
         tool, fake = self.start('pause', 'G49\n' + self.PROGRAM)
