@@ -623,6 +623,9 @@ class TestStreamAbort(unittest.TestCase):
         self.assertEqual(SenderGen.FinishedLines(['G21'] + lines[1:], 15, 6, settings).count(len(lines) - 1, 0), 0)
         # an unknown resolution gives no move: no line is marked
         self.assertEqual(SenderGen.FinishedLines(lines, 15, 6, {}).count(len(lines), 0), 0)
+        for tail in (['X10 0', 'X100'] * 30, ['G91', 'M30'] + ['X100'] * 60):
+            lines = ['G21 G90', 'G1 X100 F600'] + tail
+            self.assertEqual(SenderGen.FinishedLines(lines, 15, 6, settings).count(len(lines), 0), 0)
 
     def test_an_option_changed_in_the_start_dialog_sends_no_job(self):
         fake = FakeGrbl()
@@ -964,6 +967,28 @@ class TestRestartPreamble(unittest.TestCase):
                 self.assertEqual(prepared.lines, [])
                 self.assertIn('2', prepared.error)
 
+    def test_split_chord_tool_edge_enters_exclusion_clear_of_the_arc(self):
+        from dataclasses import replace
+        from appCommon.machine_profile.output import setup_from_profile, prepare_output, has_reject
+        from appCommon.machine_profile.profile import MachineProfile
+        from appCommon.machine_profile.records import Purpose
+
+        profile = MachineProfile(name='mill', bed_x=100, bed_y=100, end=(10, 20, 0), exclusions=[
+            dict(name='clamp', polygon=[(10.15, 19.1), (12, 19.1), (12, 19.2), (10.15, 19.2)],
+                 strategy='forbid', over_z=None)])
+        setup = setup_from_profile(profile, 'grbl', 'mm')
+
+        def compute(text, target, profile, op, line_map):
+            out, result = prepare_output(text, Purpose.STREAM, setup, profile, line_map=line_map)
+            return SenderGen._ProfileOutcome(out=out, result=result, setup=setup)
+
+        source = '(Tool diameter: 0.2 MM)\nG21 G90 G17 G94 G91.1\nG0 X10 Y20 Z0\nG3 X30 Y20 I10 F90'
+        inputs = replace(self.start_inputs(source), profile=profile, arc_segment=2)
+        self.assertFalse(has_reject(SenderGen.prepare_job(inputs, compute).profile.result))
+        split = SenderGen.prepare_job(replace(inputs, arc_mode='split'), compute)
+        self.assertEqual([(v.line, v.area) for v in split.profile.result.violations if v.severity == 'reject'],
+                         [(4, 'clamp')])
+
     def test_block_delete_applies_before_the_profile_check(self):
         seen = []
 
@@ -1238,6 +1263,12 @@ class TestSenderRestart(unittest.TestCase):
             self.assertEqual(out[out.index('G1 Z-1.0000 F60.0000') + 1], 'F300.0000')
 
     def test_restart_of_a_relative_program_without_a_program_start_position_is_refused(self):
+        tool, fake = self.make_tool(4)
+        tool._target().source_file = 'G21 G90 G17 G94\nG0 Z3\nM3 S12000\nG91 G1 X5 F100\nZ-3.1 F10'
+        tool.on_start()
+        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
+        self.assertIn('G91', str(tool.app.inform.emit.call_args_list[-1]))
+
         tool, fake = self.make_tool(5)
         tool._target().source_file = '\n'.join(
             ['G21 G94 G17 M5 M9', 'G91', 'G0 Z5', 'G0 X10 Y10', 'G1 X5 F100'])
@@ -1246,6 +1277,20 @@ class TestSenderRestart(unittest.TestCase):
         self.assertIn('G91', str(tool.app.inform.emit.call_args_list[-1]))
 
     def test_a_cancelled_or_unknown_restart_writes_nothing(self):
+        tool, fake = self.make_tool()
+        fake.replies['?'] = ['<Idle|MPos:50,60,-5|WCO:0,0,-10|FS:0,0>']
+        fake.replies['$#'] = ['[G54:0,0,0]', '[G92:0,0,0]', 'ok']
+        tool.on_start()
+        self.assertTrue(all(cmd in ('?', '$$', '$G', '$#') for cmd in fake.commands()))
+        lines = PROGRAM[:8] + ['M3 S12000', 'G1 Z-1 F60', 'M5', 'G0 Z3']
+        with self.assertRaisesRegex(ValueError, 'spindle off'):
+            SenderGen.restart_preamble(lines, len(lines), 3, 'MM')
+        initial = SenderGen.JobStart(pos=(0, 0, 5), units='MM', dist=90, motion=0, feed_mode=94,
+                                     plane=17, wcs=54, feed=None, spindle=3, speed=12000, coolant=())
+        lines = ['G0 X2 Y3 Z5', 'G1 Z-1 F80', 'M5', 'G0 Z3']
+        with self.assertRaisesRegex(ValueError, 'spindle off'):
+            SenderGen.restart_preamble(lines, 4, 3, 'MM', initial=initial, confirmed_tlo=0)
+
         with self.subTest('cancel releases the reserved operation'):
             tool, fake = self.make_tool(None)
             tool.on_start()
@@ -1315,6 +1360,21 @@ class TestSenderRestart(unittest.TestCase):
         commands = fake.commands()
         self.assertIn('G0 X1.0000 Y2.0000', commands)
         self.assertLess(commands.index('$C'), commands.index('G0 Z3.0000'))
+
+    def test_levelled_restart_clears_the_ridge_between_live_and_target_xy(self):
+        source = ('G21 G90 G54 G94 G17\nG0 Z2\nG0 X10 Y5\nM3 S12000\nG1 Z-0.1 F100\n'
+                  'G1 X9 Y5\nG0 Z2\nM2')
+        fake = CheckFake(replies={'?': ['<Idle|MPos:0,5,0.2|FS:0,0>']})
+        tool, target = make_levelled_stream_tool(fake, text=source)
+        for sample in tool.levelling.al_voronoi_geo_storage.values():
+            sample['height'] = 0.80001 if sample['point'].x == 5 else 0.0
+        target.z_move = 0.5
+        tool._choose_start_line.return_value = 6
+        tool.on_start()
+        self.assertEqual(ended_how(tool), 'finished')
+        commands = fake.commands()
+        xy = commands.index('G0 X10.0000 Y5.0000')
+        self.assertGreaterEqual(float(commands[xy - 1].split('Z')[1]), 1.30001)
 
     def test_levelled_restart_uses_the_preceding_compensated_z(self):
         from tests.grbl_stream_helpers import CheckFake, make_levelled_stream_tool, ended_how, JOB
@@ -1874,6 +1934,31 @@ class TestStopResetsAfterHold(unittest.TestCase):
             self.step()
             limit -= 1
         self.assertFalse(self.queue)
+
+    def test_disconnect_between_stream_release_and_brake_keeps_reset(self):
+        fake = BrakeFake(self.clock)
+        tool = self.make_tool(fake)
+        op = tool.grbl._grbl_reserve('stream', motion=True)
+        fake.written.clear()
+        tool.on_stream_stop()
+        tool.grbl._grbl_release(op)
+        self.assertEqual(fake.written, [b'!'])
+        tool.on_grbl_connect()
+        self.assertIs(tool.grbl.grbl_ser_port, fake)
+        self.pump()
+        self.assertIn(b'\x18', fake.written)
+
+    def test_disconnect_during_recovery_keeps_pending_reset_or_held_motion(self):
+        for state, pending, dirty in (('Idle', True, False), ('Hold', False, False), ('Run', False, True)):
+            with self.subTest(state=state):
+                fake = BrakeFake(self.clock)
+                tool = self.make_tool(fake)
+                tool.grbl._controller_state = state
+                tool.grbl._grbl_reset_pending = pending
+                tool.grbl._grbl_stream_dirty = dirty
+                tool.grbl._grbl_recovery = 'needs_reset'
+                tool.on_grbl_connect()
+                self.assertIs(tool.grbl.grbl_ser_port, fake)
 
     def test_stop_resets_after_hold_complete(self):
         # Hold:1 three times, then Hold:0: the reset byte is written after the Hold:0 report only
@@ -2723,6 +2808,54 @@ class TestUnexpectedReset(unittest.TestCase):
         self.assertEqual(result['status'], 'unexpected_reset')
         self.assertEqual(writes, [b'G1 X1 F100\n'])
 
+    def test_ack_cannot_pass_a_partial_controller_record(self):
+        for record, status in ((b"Grbl 1.1h ['$' for help]\r\n", 'unexpected_reset'),
+                               (b'<Check|MPos:0,0,0|MPG:1>\r\n', 'error'),
+                               (b'<Check|MPos:0,0,0>\r\n', 'finished')):
+            for count in (1, 2):
+                for split in range(1, len(record) + 1):
+                    with self.subTest(record=record, split=split, count=count):
+                        writes = []
+                        chunks = iter([b'ok\r\n' + record[:split], record[split:], b'ok\r\n'])
+                        result = stream_lines(['G1 X1'] * count, lambda data: writes.append(data) or 'ok',
+                                              lambda: next(chunks), rx_size=6, check_mode=True)
+                        self.assertEqual(len(writes), count if status == 'finished' else 1)
+                        self.assertEqual(result['status'], status)
+
+    def test_partial_record_after_last_ack_times_out(self):
+        ticks = iter(range(100))
+        chunks = iter([b'ok\r\nGr'])
+        result = stream_lines(['G1 X1'], lambda data: 'ok', lambda: next(chunks, b''),
+                              clock=lambda: next(ticks), reply_timeout=5)
+        self.assertEqual(result['status'], 'timeout')
+
+    def test_stop_does_not_wait_for_the_manual_tool_fence(self):
+        writes = []
+        replies = iter([b'<Tool|MPos:0,0,0>\r\n', b''])
+        result = stream_lines(['M6', 'G1 X1'], lambda data: writes.append(data) or 'ok',
+                              lambda: next(replies), tool_change_ack=True, poll_status=True,
+                              cancelled=lambda: b'$G\n' in writes)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(writes[-1], b'$G\n')
+
+    def test_malformed_idle_supersedes_check_before_the_first_move(self):
+        for position in ('nan,0,0', '0,0'):
+            with self.subTest(position=position):
+                class LostCheck(CheckFake):
+                    def _answer(self, cmd):
+                        super()._answer(cmd)
+                        if cmd == '?' and self.in_check:
+                            self.in_check = False
+                            self.state = 'Idle'
+                            self._send('<Idle|MPos:%s>' % position)
+
+                fake = LostCheck()
+                tool = make_stream_tool(fake, check_mode=True)
+                tool.on_start()
+                self.assertIn('$C', fake.commands())
+                self.assertFalse(any(cmd.startswith('G1 ') for cmd in fake.commands()))
+                self.assertFalse(has_success(tool))
+
     def test_reset_during_final_idle_query_is_not_success(self):
         class ResetAtCompletion(FakeGrbl):
             def _answer(self, cmd):
@@ -2805,6 +2938,21 @@ class TestStopResets(unittest.TestCase):
                 if action != 'on_grbl_reset':
                     # the hold wait read a status report before the reset byte
                     self.assertLess(fake.written.index(b'?'), fake.written.index(b'\x18'))
+
+    def test_simulation_blocks_normal_writes_but_not_physical_shutdown(self):
+        for hold in (1, 0):
+            with self.subTest(hold=hold):
+                tool, fake = self.make_tool()
+                with patch.object(tool.grbl.host, 'simulation_open', return_value=True), \
+                        patch.object(fake, 'write', side_effect=[hold, 1]) as write:
+                    with tool.grbl._grbl_op_lock:
+                        self.assertFalse(tool.grbl._grbl_write_realtime_locked(b'~'))
+                    tool.grbl._grbl_shutdown()
+                self.assertEqual([call.args[0] for call in write.call_args_list], [b'!', b'\x18'])
+                self.assertFalse(fake.is_open)
+                if not hold:
+                    self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+                    self.assertTrue(any('[ERROR' in text for text in emitted(tool)))
 
     def test_plugin_close_resets_and_leaves_the_controller_state(self):
         for case in ('resets_and_disconnects', 'during_motion'):

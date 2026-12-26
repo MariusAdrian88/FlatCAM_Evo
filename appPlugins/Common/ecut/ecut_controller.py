@@ -613,6 +613,8 @@ def encode_config(config: EcutBoardConfig) -> bytes:
                                 or sig.polarity != config.safety.estop_polarity):
                 raise EcutError('Conflicting emergency-stop input assignments')
             sig = InputSignal(True, config.safety.estop_input_pin, config.safety.estop_polarity, 0)
+        if name == 'ESTOP' and sig.enabled and sig.pin >= 16:
+            raise EcutError('The emergency-stop input requires continuous status; use I0-I15')
         signals.append((sig.enabled and sig.port == 1, sig.pin,
                         sig.polarity == SignalPolarity.ACTIVE_LOW))
     mpg = bytearray(63)
@@ -743,6 +745,7 @@ class EcutAPI:
         self._spindle_action_active = False
         self._spindle_waiting = False           # a program spindle word waits for the end of a hold
         self._operator_stopped_spindle = False  # M5 in that wait: the program word starts it again
+        self._spindle_restart_at = 0.0
         self._limit_off = None                  # the limit input that a jog leaves now
         self._limit_jog = False                 # a limit jog runs, also after its input is released
         self._hold_spindle = None   # (direction, rpm) at the hold, when a manual command changed the spindle
@@ -1502,10 +1505,18 @@ class EcutAPI:
             restore = (self._spindle_direction, self._spindle_rpm,
                        {name: self._logical_outputs.get(name, False) for name in aliases
                         if name not in ('SPINDLE_CW', 'SPINDLE_CCW')})
-        if self._spindle_pwm_owned:
-            self._send_spindle_pwm(0)
-        for name in aliases:
-            self.set_output(name, False)
+        stopping = action.tool is not None and self.spindle_spinning
+        # A status callback must not restart the spindle before the tool prompt is armed.
+        self._spindle_action_active = action.tool is not None
+        try:
+            if self._spindle_pwm_owned:
+                self._send_spindle_pwm(0)
+            for name in aliases:
+                self.set_output(name, False)
+            if stopping:
+                self._spindle_dwell(self._config.spindle.dwell_off_seconds)
+        finally:
+            self._spindle_action_active = False
         if self._state in (State.ESTOP, State.ERROR) or not self._running:
             raise EcutError('Manual pause interrupted before operator confirmation')
         self._spindle_direction = None
@@ -1577,6 +1588,17 @@ class EcutAPI:
     def home_axis(self, axis: int) -> None:
         self.home_axes([axis])
 
+    def _shared_home_limit(self, axis: int) -> Optional[str]:
+        h = self._config.homing[axis]
+        letter = 'XYZABC'[axis]
+        end = letter + ('_LIMIT_PLUS' if int(h.direction) > 0 else '_LIMIT_MINUS')
+        home, limit = self._config.inputs[letter + '_HOME'], self._config.inputs[end]
+        if (h.enabled and not h.hw_limit_when_homing and self._config.homing_mode in (2, 3)
+                and home.enabled and limit.enabled and home.port == limit.port == 1
+                and home.pin == limit.pin < 16 and home.polarity == limit.polarity):
+            return end
+        return None
+
     def _leave_limit_alarm(self, axes: list[int]) -> None:
         """Initialize again for homing while the axis stands on a home switch that is also its limit.
 
@@ -1586,12 +1608,8 @@ class EcutAPI:
         active = self.limits_triggered
         axis = axes[0]
         if len(axes) == 1 and 0 <= axis < 4:
-            homing = self._config.homing[axis]
-            end = 'XYZABC'[axis] + ('_LIMIT_PLUS' if int(homing.direction) > 0 else '_LIMIT_MINUS')
-            home = self._config.inputs['XYZABC'[axis] + '_HOME']
-            if (active == [end] and homing.enabled and not homing.hw_limit_when_homing
-                    and self._config.homing_mode in (2, 3) and home.enabled
-                    and self._config.inputs[end].pin == home.pin):
+            end = self._shared_home_limit(axis)
+            if end and active == [end]:
                 self._homing_axis = axis   # the interlock check accepts the limit on this home pin
                 try:
                     self.push_config()
@@ -1650,8 +1668,18 @@ class EcutAPI:
                             raise EcutError('Repeated homing ratio must be 1..100 percent')
                         speed = max(h.slow_velocity_mm_s, speed * ratio ** attempt)
                     start = self._measured_counts()
-                    target = list(start)
                     scale = self._axis_scale(axis)
+                    if self._shared_home_limit(axis) and self._raw_input_active(name):
+                        target = list(start)
+                        target[axis] -= round(h.retract_mm * int(h.direction) * scale)
+                        if target == start:
+                            raise EcutError('Home switch release is below one count')
+                        self._native_move(Cmd.JOG_ON, target, axis, h.slow_velocity_mm_s, 0x5555)
+                        timeout = self._sensor_timeout(axis, h.retract_mm, h.slow_velocity_mm_s)
+                        self._wait_switch(name, False, target, timeout)
+                        self._stop_native_axis(axis)
+                        start = self._measured_counts()
+                    target = list(start)
                     target[axis] += round(h.max_travel_mm * int(h.direction) * scale)
                     self._native_move(Cmd.HOME, target, axis, speed, 0x5555)
                     self._wait_switch(name, True, target, self._sensor_timeout(axis, h.max_travel_mm, speed))
@@ -1885,6 +1913,10 @@ class EcutAPI:
         packet = build_motion_limits_packet(accel, velocity)
         self._usb.cmd(packet[1], packet[2:])
         self._drain_rx()
+        if opcode == Cmd.HOME and self._shared_home_limit(axis):
+            frame = self._wait_for_rx(0.5)
+            if frame is None or self._raw_input_active('XYZABC'[axis] + '_HOME', frame) is not False:
+                raise EcutError('Shared home limit is active or unavailable before seek')
         self._require_motion_allowed()
         if not self._running or self._state != State.RUNNING:
             raise EcutError('Sensor operation stopped before native target')
@@ -2218,9 +2250,7 @@ class EcutAPI:
         if not 0 < abs(distance_mm) <= self.LIMIT_OFF_MAX_MM:
             raise EcutError('Jog off a limit: the step must be at most %g mm' % self.LIMIT_OFF_MAX_MM)
         with self._leaving_limit(axis, 0 if distance_mm > 0 else 1):
-            # the planner multiplies the feed by the override: the cap is for the speed after it
-            cap = self.LIMIT_OFF_FEED_MM_MIN / max(1.0, self._feed_override)
-            self.jog_step(axis, distance_mm, min(feed_mm_min, cap))
+            self.jog_step(axis, distance_mm, feed_mm_min)
 
     def jog_step(self, axis: int, distance_mm: float, feed_mm_min: Optional[float] = None) -> None:
         self._require_connected()
@@ -2506,7 +2536,10 @@ class EcutAPI:
 
     def stop_held_program_spindle(self) -> None:
         """M5 in that wait. The program word starts the spindle again at Resume and waits for the spin-up."""
+        was_on = any(self._logical_outputs.get(name) for name in ('SPINDLE_CW', 'SPINDLE_CCW'))
         self._spindle_off_outputs()
+        if was_on:
+            self._spindle_restart_at = time.monotonic() + self._config.spindle.dwell_off_seconds
         self._operator_stopped_spindle = True
 
     def _spindle_off_outputs(self) -> None:
@@ -2530,6 +2563,8 @@ class EcutAPI:
             self._check_spindle_interlocks()
             if generation != self._stop_generation:
                 raise EcutError('Spindle command cancelled by stop/reset')
+            if energized and self._spindle_action_active and self._operator_stopped_spindle:
+                return
             # an operator command has no program action to pause: the input ends it
             if energized and not self._spindle_action_active and self._input_hold():
                 self._spindle_off_outputs()
@@ -2585,18 +2620,29 @@ class EcutAPI:
                     raise EcutRefused('Spindle start refused: door or feed hold input is active')
                 spin_up = not was_running or previous != direction
                 while True:
+                    # The M5 callback only cuts power. Count time already spent stopped in the hold.
+                    if program and self._operator_stopped_spindle:
+                        remaining = self._spindle_restart_at - time.monotonic()
+                        if remaining > 0:
+                            self._spindle_dwell(remaining)
+                            if not self._wait_spindle_release(generation):
+                                return
+                        spin_up, self._operator_stopped_spindle = True, False
                     check_active_command()
                     duty = round(self._spindle_period_counts * rpm / self._config.spindle.speed_rpm_max)
                     self._send_spindle_pwm(duty)
                     self.set_output(direction, True)
                     check_active_command()
-                    if program and self._operator_stopped_spindle:
-                        spin_up, self._operator_stopped_spindle = True, False
                     if spin_up:
-                        self._spindle_dwell(self._config.spindle.dwell_on_seconds, energized=True)
+                        self._spindle_waiting = program
+                        try:
+                            self._spindle_dwell(self._config.spindle.dwell_on_seconds, energized=True)
+                        finally:
+                            self._spindle_waiting = False
                     if not program:
                         break
-                    self._spindle_direction, self._spindle_rpm = direction, rpm    # it turns during the hold
+                    if not self._operator_stopped_spindle:
+                        self._spindle_direction, self._spindle_rpm = direction, rpm    # it turns during the hold
                     if not self._wait_spindle_release(generation):
                         return
                     if not self._operator_stopped_spindle:
@@ -2909,10 +2955,8 @@ class EcutAPI:
             else:
                 limits = [name for name in limits if name != self._limit_off]
         if self._homing_axis is not None:
-            homing = self._config.homing[self._homing_axis]
-            home = self._config.inputs['XYZABC'[self._homing_axis] + '_HOME']
-            if not homing.hw_limit_when_homing:
-                limits = [name for name in limits if self._config.inputs[name].pin != home.pin]
+            shared = self._shared_home_limit(self._homing_axis)
+            limits = [name for name in limits if name != shared]
         if emergency or limits:
             self._fault_reason = 'Emergency input' if emergency else 'Limit input: ' + ', '.join(limits)
             self._fault_alarm = 10 if emergency else 1
@@ -3187,9 +3231,12 @@ class EcutAPI:
         virtual.steps = [start_steps[i] - offsets[i] for i in range(6)]
         moves = []
         feeds = []
+        override = self._feed_override
+        takeup_feed = None
         for index, (lineno, action) in enumerate(actions):
             if self._planning_checkpoint is not None:
                 self._planning_checkpoint()
+            override = self._feed_override
             current = virtual.position_mm()
             target = [None] * 6
             for axis, value in action.words.items():
@@ -3201,13 +3248,17 @@ class EcutAPI:
             # G20: only a move with a real X, Y or Z displacement has its feed in inch/min; else degrees/min
             linear = any(total[:3])
             feed = action.feed_mm_min if linear or action.angular_feed is None else action.angular_feed
+            if self._limit_jog:
+                # The recovery step and its take-up use the same override, after realtime updates.
+                takeup_feed = self.LIMIT_OFF_FEED_MM_MIN / max(1.0, override)
+                feed = min(feed, takeup_feed)
             feeds.append(feed)
             moves.append(LinearMove(tuple(target), action.rapid, feed, action.corner_deviation_mm,
                                     reduced_rapid=action.reduced_rapid, source=index))
             virtual.advance(total)
         moves, end = apply_backlash(moves, BacklashState(tuple(start_steps), tuple(dirs), tuple(offsets)), self._config,
-                                    takeup_feed_mm_min=self._limit_takeup_feed())
-        segments = plan_path_segments(self._config, tuple(start_steps), moves, feed_override=self._feed_override,
+                                    takeup_feed_mm_min=takeup_feed)
+        segments = plan_path_segments(self._config, tuple(start_steps), moves, feed_override=override,
                                       junction_deviation_mm=self._config.junction_deviation_mm,
                                       checkpoint=self._planning_checkpoint, start_offsets=tuple(offsets))
         target_steps = tuple(virtual.steps[i] + end.offsets[i] for i in range(6))

@@ -157,7 +157,7 @@ class ToolChangeFake(FakeGrbl):
         scale = 25.4 if self.report_inches else 1.0
         command_scale = 25.4 if self.units_word == 'G20' else 1.0
         if cmd == '$G':
-            self._send('[GC:G0 %s G17 %s G90 G94 M5 %s]' %
+            self._send('[GC:G0 %s G17 %s G90 G94 M5 F0 %s]' %
                        (self.wcs, self.units_word, self.modal_extra), 'ok')
             return
         if cmd.startswith('G10'):
@@ -226,13 +226,23 @@ class TestToolChangeSender(unittest.TestCase):
             tool = make_tool(fake, options(PLATE_REMOVABLE))
             tool.on_toolchange_measure()
             fake.state = state
+            before = len(fake.commands())
             tool.on_toolchange_apply()
-            self.assertFalse(any(c.startswith('G10') for c in fake.commands()), state)
+            self.assertFalse(any(c.startswith('G') for c in fake.commands()[before:]), state)
+
+    def test_measure_refuses_feed_per_revolution_before_changing_modes(self):
+        fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
+        fake.replies['$G'] = ['[GC:G1 G54 G17 G21 G90 G95 M5 F0.1]', 'ok']
+        tool = make_tool(fake, options(PLATE_REMOVABLE))
+        tool.on_toolchange_measure()
+        self.assertIn('$G', fake.commands())
+        self.assertFalse(any(c.startswith('G') for c in fake.commands()))
 
     def test_measure_and_apply_restore_the_modes_of_the_console(self):
         fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
-        typed = ['[GC:G0 G54 G17 G21 G91 G93 M5]', 'ok']
+        typed = ['[GC:G1 G54 G17 G21 G91 G93 M5 F12.5]', 'ok']
         fake.replies['$G'] = typed
+        fake.replies['$$'] = ['$13=0 (report inches, bool)', 'ok']
 
         def follow(cmd):
             if cmd == 'G90':
@@ -242,10 +252,42 @@ class TestToolChangeSender(unittest.TestCase):
         fake.command_hook = follow
         tool = make_tool(fake, options(PLATE_REMOVABLE))
         tool.on_toolchange_measure()
-        self.assertEqual(fake.commands()[-2:], ['G91', 'G93'])
+        self.assertEqual(fake.commands()[-3:], ['G91', 'G93', 'G1 F12.5'])
         tool.on_toolchange_apply()
         self.assertTrue(any(c.startswith('G10') for c in fake.commands()))
-        self.assertEqual(fake.commands()[-2:], ['G91', 'G93'])
+        self.assertEqual(fake.commands()[-3:], ['G91', 'G93', 'G1 F12.5'])
+
+    def test_clearance_below_command_resolution_refuses_probe(self):
+        for units, clearance_mm in (('MM', 0.00001), ('IN', 0.001)):
+            fake = ToolChangeFake(start_z=1.0)
+            settings = options(PLATE_REMOVABLE)
+            settings['tools_grbl_toolchange_clearance'] = clearance_mm
+            tool = make_tool(fake, settings, units=units)
+            tool.on_toolchange_measure()
+            self.assertEqual(fake.probe_count, 0, units)
+            self.assertIsNone(tool.toolchange.measurement)
+
+    def test_minimum_clearance_retracts_one_command_step(self):
+        fake = ToolChangeFake(start_z=2.0, heights={(0.0, 0.0): 1.001})
+        settings = options(PLATE_REMOVABLE)
+        settings['tools_grbl_toolchange_clearance'] = 0.0001
+        tool = make_tool(fake, settings)
+        tool.on_toolchange_measure()
+        self.assertIn('G0 Z1.0011', fake.commands())
+        self.assertIsNotNone(tool.toolchange.measurement)
+
+    def test_probe_still_triggered_after_retract_invalidates_measurement(self):
+        fake = ToolChangeFake(start_z=1.0)
+        tool = make_tool(fake, options(PLATE_REMOVABLE))
+
+        def stuck(cmd):
+            if cmd.startswith('G0 Z'):
+                fake.pins = 'P'
+
+        fake.command_hook = stuck
+        tool.on_toolchange_measure()
+        self.assertIn('G0 Z1.0000', fake.commands())
+        self.assertIsNone(tool.toolchange.measurement)
 
     def test_changed_frame_after_contact_never_retracts(self):
         fake = ToolChangeFake(heights={(0.0, 0.0): -5.0})
@@ -938,7 +980,34 @@ class TestHostToolChangePreamble(unittest.TestCase):
         self.assertEqual(preamble[:2], ['M5', 'M9'])
         self.assertFalse([line for line in preamble if line.split()[0] in ('M3', 'M4', 'M7', 'M8', 'G4')])
 
+    def test_replacement_speed_across_rapid_positioning(self):
+        head = ['G21 G90 G54 G17 G94', 'G0 X0 Y0 Z5', 'M3 S12000', 'T2 M6']
+        cut = ['G1 Z-1 F80']
+        for setup, dwell in ((['M5', 'G0 X1', 'M3'], 1.0), (['X1', 'M4'], 0.0),
+                             (['G0 X1', 'M3 S0'], 0.0)):
+            with self.subTest(setup), self.assertRaisesRegex(ValueError, 'speed'):
+                self.resume(head + setup + cut + ['S9000'], 3, dwell=dwell)
+        for setup in (['S9000', 'G0 X1', 'M3'], ['M3', 'X1', 'S9000'], ['G0 X1', 'M5']):
+            with self.subTest(setup):
+                preamble, rest = self.resume(head + setup + cut, 3, dwell=0.0)
+                self.assertFalse(any(line.startswith(('M3', 'M4')) for line in preamble))
+                self.assertEqual(rest, setup + cut)
+        preamble, _rest = self.resume(head + ['G0 X1', 'G1', 'Z-1 F80', 'M5'], 3)
+        self.assertIn('M3 S12000', preamble)
+
     def test_the_spindle_start_of_the_job_after_the_resume_waits_once_before_the_first_cut(self):
+        head = ['G0 Z5', 'M3 S20000 F100', 'T2 M6 M5']
+        with self.subTest('no replacement speed'), self.assertRaisesRegex(ValueError, 'speed'):
+            self.resume(head + ['M3', 'G1 Z-1 F80'], 2, dwell=3.0)
+        with self.subTest('speed before stop'):
+            preamble, _rest = self.resume(head[:2] + ['T2 M6', 'S2000', 'M5'], 2, dwell=3.0)
+            self.assertFalse(any(line.startswith(('M3', 'M4')) for line in preamble))
+        preamble, rest = self.resume(head + ['M3 S2000', 'G1 Z-1 F80'], 2, dwell=3.0)
+        self.assertFalse(any('S20000' in line for line in preamble))
+        self.assertEqual(rest[0], 'M3 S2000 G4 P3')
+        head = ['G0 Z5', 'M5 S0', 'T2 M6']
+        self.assertEqual(self.resume(head + ['M3', 'S12000', 'G1 Z-1 F80'], 2, dwell=3.0)[1],
+                         ['M3', 'S12000 G4 P3', 'G1 Z-1 F80'])
         head = ['G0 X1 Y1 Z5', 'M5', 'T2 M6']
         drill = ['G81 X5 Y5 Z-2 R1 F100', 'G80']
         for tail, expected in (
@@ -1040,6 +1109,10 @@ class TestHostToolChangePolicy(unittest.TestCase):
         return [c for c in fake.commands()[before:] if c != '?']
 
     def test_host_m6_prompts_for_tool_selected_on_previous_line(self):
+        tool, _fake = self.start('pause', self.PROGRAM.replace('T2 M6', 'T1\nT2.0 M6'))
+        self.assertIn('T2', tool.ui.status_strip.set_recovery.call_args.args[0])
+        tool, fake = self.start('pause', self.PROGRAM.replace('T2 M6', 'T1\nT2.5 M6'))
+        self.assertNotIn('G0 X10 Y10', fake.commands())
         tool, _fake = self.start('pause', self.PROGRAM.replace('T2 M6', 'N10T7\nM6'))
         self.assertEqual(tool.stream_ended_sig.emit.call_args.args[0], 'tool_change')
         self.assertIn('T7', tool.ui.status_strip.set_recovery.call_args.args[0])

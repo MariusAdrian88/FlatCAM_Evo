@@ -57,6 +57,11 @@ def test_unknown_key_refused():
         from_dict(data)
     # a wrong type or a non-finite number is a damaged profile
     for key, value in (('bed_x', float('nan')), ('bed_y', '300'), ('work_offset', [1.0]), ('rpm_max', float('inf')),
+                       ('rule_modes', {'out_of_bed': 'Reject'}), ('rule_modes', {'unknown': 'warn'}),
+                       ('exclusions', [{'polygon': [(0, 0), (1, 0)], 'strategy': 'forbid'}]),
+                       ('exclusions', [{'polygon': [(0, 0), (1, 0), (2, 0)]}]),
+                       ('exclusions', [{'polygon': [(0, 0), (1, 0), (1, 1)], 'strategy': 'unknown'}]),
+                       ('calibration', {'enabled': 'false'}),
                        ('calibration', {'enabled': True, 'matrix': [[1.0, float('nan')], [0.0, 1.0]]})):
         with pytest.raises(ValueError, match=key):
             from_dict(dict(to_dict(_profile()), **{key: value}))
@@ -298,8 +303,70 @@ def test_the_probe_preflight_is_no_cut():
     profile = _bed_profile(cut_depth_max=1.0, feed_z_max=50.0, rule_modes={'cut_depth': 'reject', 'feed': 'reject'})
     result = check_probe_moves(profile, _known_setup(), [(10.0, 10.0)], 0.0, -2.0, 'MM', 30.0)
     assert not has_reject(result)
-    result = check_probe_moves(profile, _known_setup(), [(10.0, 10.0)], 0.0, -2.0, 'MM', 80.0)
-    assert [v.kind for v in result.violations if v.severity == 'reject'] == [ViolationKind.FEED]
+    for mode in ('G94', 'G93', None):
+        result = check_probe_moves(profile, _known_setup(feed_mode=mode), [(10.0, 10.0)], 0.0, -2.0, 'MM', 300.0)
+        assert [v.kind for v in result.violations if v.severity == 'reject'] == [ViolationKind.FEED]
+
+
+def test_offset_cancellations_take_effect_after_the_block_motion():
+    setup = _known_setup(g92=(10, 0, 0), tlo=-5)
+    moves = interpret('G49 G0 Z-1\nG92.1 G0 X95 Z-2\nG0 X20', setup)
+    assert [r.end_m for r in moves] == [(0, 0, -6), (105, 0, -2), (20, 0, -2)]
+    assert moves[1].start_m == moves[0].end_m and moves[1].start_w == (-10, 0, -6)
+    assert moves[2].start_m == moves[1].end_m and moves[2].start_w == (105, 0, -2)
+
+
+def test_dynamic_z_offset_does_not_assume_vector_tool_behavior():
+    text = 'G43.1 Z-2\nG0 X95 Z0'
+    move, = interpret(text, _known_setup(tlo=-5))
+    assert move.verified and move.end_m == (95, 0, -2)
+    move, = interpret(text, _known_setup(tlo_xy=(10, 0)))
+    assert not move.verified and move.end_m is None
+
+
+def test_live_vector_tool_offset_cancellation_checks_the_actual_bed_position():
+    profile = _bed_profile(rule_modes={'out_of_bed': 'reject'})
+    fake = _FakeController({'$G': '[GC:G0 G54 G17 G21 G90 G94 M5]',
+                            '$#': '[G54:0,0,0]\n[G92:0,0,0]\n[TLO:10,-5,0]\n'},
+                           status='<Idle|MPos:10,20,0|FS:0,0>')
+    setup = _live(fake, profile)
+    moves = interpret('G49 G0 X95 Y30\nG0 X105 Y31', setup)
+    assert [r.end_m for r in moves] == [(105, 25, 0), (105, 31, 0)]
+    assert [v.line for v in check_motion(moves, profile).violations if v.severity == 'reject'] == [1, 2]
+    fake.answers['$#'] = '[G54:0,0,0]\n[G92:0,0,0]\n[TLO:-10,-5,0]\n'
+    setup = _live(fake, profile, refresh=True)
+    assert has_reject(check_motion(interpret('G49\nG0 X105', setup), profile))
+    old_key = fake.live_setup_key
+    fake.answers['$#'] = '[G54:-10,-5,0]\n[G92:0,0,0]\n[TLO:0,0,0]\n'
+    other = _live(fake, profile, refresh=True)
+    assert old_key != fake.live_setup_key
+    assert not has_reject(check_motion(interpret('G49 G0 X105', other), profile))
+
+
+def test_extended_wcs_selects_the_stored_or_programmed_offset():
+    setup = _known_setup(wcs_offsets={'G54': (0, 0, 0), 'G59.1': (80, 0, 0)})
+    moves = interpret('G59.1 G0 X50\nG59.2 X50\nG10 L2 P9 X90 Y0 Z0\nG59.3 X50', setup)
+    assert [r.end_m for r in moves] == [(130, 0, 0), None, (140, 0, 0)]
+
+
+def test_unrelated_word_does_not_hide_arc_feed():
+    profile = _bed_profile(feed_xy_max=100, rule_modes={'feed': 'reject'})
+    _, found = _kinds('M8 G3 X30 Y20 R10 F900', profile, start=(10, 20, 0))
+    assert (ViolationKind.FEED, 1, 'reject') in found
+
+
+def test_live_modal_feed_and_spindle_limits():
+    profile = _bed_profile(feed_xy_max=100, rpm_max=5000, rule_modes={'feed': 'reject', 'rpm': 'reject'})
+    fake = _FakeController(dict(_GRBL_ANSWERS), inches=True)
+    fake.answers['$G'] = '[GC:G0 G55 G17 G21 G90 G94 M5 F5 S12000]'
+    setup = _live(fake, profile)
+    result = check_motion(interpret('M3\nG1 X20', setup), profile)
+    assert {v.kind for v in result.violations if v.severity == 'reject'} == {ViolationKind.RPM, ViolationKind.FEED}
+    old_key = fake.live_setup_key
+    fake.answers['$G'] = '[GC:G0 G55 G17 G21 G90 G94 M3 F5 S3000]'
+    setup = _live(fake, profile, refresh=True)
+    assert old_key != fake.live_setup_key
+    assert has_reject(check_motion(interpret('S12000', setup), profile))
 
 
 def test_z_feed_limit_applies_to_the_z_part_of_diagonal_moves_and_probes():
@@ -767,6 +834,14 @@ def _correct(text, C=_SHEAR, decimals=4, **setup_kw):
     return correct_program(text, _known_setup(**setup_kw), C, decimals)
 
 
+def test_correction_accepts_g49_only_without_a_tool_offset():
+    from appCommon.machine_profile.correct import CorrectionRefused
+    text = 'G49\nG0 X10 Y20\n'
+    assert _path(_correct(text)) == pytest.approx([10.2, 20.0])
+    with pytest.raises(CorrectionRefused, match='G49'):
+        _correct(text, tlo_xy=(-10.0, 0.0))
+
+
 def _path(text):
     return [v for r in interpret(text, _known_setup()) for v in r.end_w[:2]]
 
@@ -857,6 +932,8 @@ def test_calibration_file_is_never_corrected_and_the_check_cut_is(tmp_path):
     # the check cut: the same square as a file output is corrected by the matrix
     check = gate_file_text('Cal', folder, '', text, None, 'MM', correct=True, uncorrected_source=True)
     assert check.ok and check.text is not None
+    for output in (gate.text, check.text):
+        assert 'G94' in output.split('G01', 1)[0].splitlines()
     for (x, y), (cx, cy) in zip(_square_path(text), _square_path(check.text)):
         assert (cx, cy) == pytest.approx(apply_matrix(_CAL_MATRIX, x, y), abs=1e-4)
 

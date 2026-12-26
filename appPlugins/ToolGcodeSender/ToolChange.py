@@ -83,6 +83,9 @@ class ToolChangeSettings:
         probe_feed = _positive(options.get('tools_grbl_toolchange_probe_feed'))
         if probe_distance is None or clearance is None or probe_feed is None:
             return None
+        # The retract is floored to four decimals in the active command units.
+        if clearance * factor < 0.0001:
+            return None
         xy_tolerance = _positive(options.get('tools_grbl_toolchange_xy_tolerance'))
         plate_thickness = _positive(options.get('tools_grbl_toolchange_thickness'))
         if mode == PLATE_FIXED and xy_tolerance is None:

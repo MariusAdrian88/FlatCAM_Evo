@@ -330,6 +330,7 @@ def test_limit_step_inherits_inches_unless_overridden(monkeypatch):
     from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
 
     api, clock = jog_api(monkeypatch, reverse=True)
+    api.config.axes[0].acceleration_mm_s2 = 100
     api.configure_input('X_LIMIT_PLUS', pin=2, polarity=SignalPolarity.ACTIVE_HIGH)
     engine = EcutGcodeEngine(api)
     engine.execute_line('G20')
@@ -340,6 +341,15 @@ def test_limit_step_inherits_inches_unless_overridden(monkeypatch):
     assert api.logical_position_mm()[0] == pytest.approx(.73)
     engine.execute_line('$J=G21 G91 X-0.1 F50')
     assert api.logical_position_mm()[0] == pytest.approx(.63)
+
+    def increase_feed():
+        api._planning_checkpoint = None
+        engine.realtime(0x91)
+
+    api._planning_checkpoint = increase_feed
+    engine.execute_line('$J=G91 G21 X-0.5 F600')
+    assert api.logical_position_mm()[0] == pytest.approx(.13)
+    assert max(abs(d[0]) for d in sent_deltas(api)) <= math.ceil(abs(api._axis_scale(0)) * 100 / 60000)
 
 
 @pytest.mark.parametrize('name, already_active', [('DOOR', True), ('FEED_HOLD', False)])

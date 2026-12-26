@@ -16,6 +16,7 @@ import random
 import re
 import threading
 import time
+from decimal import Decimal, ROUND_FLOOR
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1908,18 +1909,22 @@ class ToolGCodeSender(CNCjob, AppTool):
             self.grbl._grbl_disconnect()
             self._connection_controls()
             return
-        if self._continuous_jog is not None and self.grbl.grbl_ser_port is not None:
+        jogging = self._continuous_jog is not None and self.grbl.grbl_ser_port is not None
+        if jogging:
             self._stop_continuous_jog()
-            self.grbl._grbl_disconnect()
-            return
-        if self.grbl._grbl_op is not None or self.grbl._grbl_close_pending:
+        if (self.grbl._grbl_op is not None and not jogging) or self.grbl._grbl_close_pending or \
+                self._grbl_stop_phase or self.grbl._grbl_reset_pending:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("The controller is busy. Wait until the running operation stops."))
             return
 
         # the Connect button toggles: a click while a port is open closes it
         if self.grbl.grbl_ser_port is not None:
             # a closed port stops nothing: the spindle runs on, a held motion stays in the controller
-            if self._spindle_on or self._machine_situation() == 'held':
+            if self.grbl._grbl_stream_dirty:
+                self.app.inform.emit('[WARNING_NOTCL] %s' % _(
+                    "The controller may still have queued moves. Press Reset before disconnecting."))
+                return False
+            if self._spindle_on or self.grbl._controller_state in ('Hold', 'Door'):
                 self.app.inform.emit('[WARNING_NOTCL] %s' % _(
                     "The spindle is on or the controller holds. Press Stop, then disconnect."))
                 return False
@@ -3775,6 +3780,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._continuous_jog_click_button = button
             return
         if self.ui.check_mode_cb.isChecked():
+            self._continuous_jog_click_button = button
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("Turn off check mode before jogging."))
             return
         # set before the reserve: the machine-state refresh of the new op keeps this held button enabled and down
@@ -4024,7 +4030,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return None
         return not linear
 
-    def on_grbl_jog(self, direction=None, step=None):
+    def on_grbl_jog(self, direction=None, step=None, *, pendant_guard=None):
         """Jog by the step entry or pendant step in display units; degrees only for rotary A."""
         if direction is None or not self._action_ok('jog'):
             return
@@ -4089,7 +4095,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             if direction == 'origin':
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("Use single-axis jogs during a native tool change."))
             else:
-                self._grbl_queue_tool_command(commands[0])
+                self._grbl_queue_tool_command(commands[0], pendant_guard=pendant_guard)
             return
 
         limit = self._limit_jog()
@@ -4101,6 +4107,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                         or self.grbl._start_seq != session
                         or op.safety_generation != self.grbl._grbl_safety_generation):
                     raise InterruptedError('Jog context changed')
+                if pendant_guard is not None:
+                    return pendant_guard()
 
             for idx, cmd in enumerate(commands):
                 try:
@@ -5279,15 +5287,34 @@ class ToolGCodeSender(CNCjob, AppTool):
         """
         gc = step('$G')
         units_cmd = 'G20' if units == 'IN' else 'G21'
-        changed.extend(word for word in gc.replace('[GC:', '').replace(']', '').split()
-                       if word in ('G20', 'G21', 'G91', 'G93') and word != units_cmd)
+        reports = re.findall(r'\[GC:([^\]]*)\]', gc)
+        if len(reports) != 1:
+            raise _GrblProbeAbort('$G', gc, 'invalid_frame')
+        words = reports[0].upper().split()
+        feeds = [word for word in words if word.startswith('F')]
+        motion = [word for word in words if re.fullmatch(r'G(?:0?[0123]|38\.\d|8\d)', word)]
+        if (len(motion) != 1 or motion[0] not in ('G0', 'G00', 'G1', 'G01') or
+                len(feeds) != 1 or not re.fullmatch(r'F(?:\d+\.?\d*|\.\d+)', feeds[0]) or
+                sum(word in ('G20', 'G21') for word in words) != 1 or
+                sum(word in ('G90', 'G91') for word in words) != 1 or
+                sum(word in ('G93', 'G94') for word in words) != 1 or 'G95' in words):
+            raise _GrblProbeAbort('$G', gc, 'invalid_frame')
+        # A nonzero $G feed cannot safely be replayed verbatim across different
+        # report and program units (controller variants differ in their scaling).
+        if float(feeds[0][1:]) != 0.0:
+            report_setting = parse_grbl_setting(step('$$'), 13)
+            if report_setting not in (0.0, 1.0) or bool(report_setting) != ('G20' in words):
+                raise _GrblProbeAbort('$$', '', 'unknown_units')
+        changed.extend(word for word in words if word in ('G20', 'G21') and word != units_cmd)
+        changed.extend(word for word in ('G91', 'G93') if word in words)
+        changed.append('G1 ' + feeds[0] if motion[0] in ('G1', 'G01') else feeds[0])
         for command in (units_cmd, 'G90', 'G94'):
             step(command)
 
     def _toolchange_modes_warning(self, changed):
         if changed:
             self.app.inform.emit('[WARNING_NOTCL] %s' % _(
-                "The original units, distance and feed mode were not restored. "
+                "The original units, distance, motion mode or feed may not have been restored. "
                 "Reset GRBL before relying on its modal state."))
 
     def _toolchange_probe_worker(self, op, settings, context, reference):
@@ -5348,12 +5375,15 @@ class ToolGCodeSender(CNCjob, AppTool):
 
             self._toolchange_frame(op, context, expected=frame, position=contact_machine, start=machine,
                                    feed=settings.probe_feed)
-            retract_z = min(start_work_z, contact_work[2] + settings.clearance)
-            retract_z = math.floor(retract_z * 10000.0) / 10000.0
+            lift = Decimal(str(contact_work[2])) + Decimal(str(settings.clearance))
+            capped = min(Decimal(str(start_work_z)), lift)
+            retract_z = float(capped.quantize(Decimal('0.0001'), rounding=ROUND_FLOOR))
+            if retract_z <= contact_work[2]:
+                raise _GrblProbeAbort(probe_cmd, text, 'probe_invalid')
             # Never lift above the known starting height, even for an oversized clearance.
             step('G0 Z%.4f' % retract_z)
             step('G4 P0', timeout=10.0)
-            self._toolchange_frame(op, context, expected=frame,
+            self._toolchange_frame(op, context, expected=frame, probe_clear=True,
                                    position=(machine[0], machine[1], retract_z + offset[2]))
             for word in changed_modes:
                 step(word)
@@ -5446,6 +5476,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         write_attempted = False
         changed_modes = []
         try:
+            self._toolchange_guard(op, context)
+            state = parse_grbl_status_state(self.grbl._grbl_query_status(op))
+            if state != 'Idle':
+                raise _GrblProbeAbort('?', state or _("no answer"), 'not_idle')
             self._toolchange_force_modes(step, context['units'], changed_modes)
             frame = self._toolchange_frame(op, context)
             current = frame['offset']
@@ -5679,12 +5713,21 @@ class ToolGCodeSender(CNCjob, AppTool):
         try:
             if status != 'ok':
                 raise ValueError(status)
-            self._active_wcs = parse_grbl_active_wcs(text)
+            records = re.findall(r'\[GC:([^\[\]]*)\]', text)
+            if len(records) != 1:
+                raise ValueError(_("Expected one modal report."))
+            words = records[0].upper().split()
+            units = [word for word in words if re.search(r'G2[01]', word)]
+            offsets = [word for word in words if re.search(r'G5[4-9]', word)]
+            if (len(units) != 1 or units[0] not in ('G20', 'G21') or len(offsets) != 1
+                    or not re.fullmatch(r'G5[4-9]|G59\.[1-3]', offsets[0])):
+                raise ValueError(_("Missing or ambiguous units or work coordinate system."))
+            self._active_wcs = parse_grbl_active_wcs(offsets[0])
         except ValueError as err:
             self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
                 _("Could not read the active work coordinate system"), str(err)))
             return None
-        self._gc_inches = 'G20' in text.replace(']', ' ').split()
+        self._gc_inches = units[0] == 'G20'
         return self._active_wcs
 
     def _show_active_wcs(self):
@@ -5733,7 +5776,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return
         self.set_work_position({axis: 0.0})
 
-    def on_grbl_zero(self, axis):
+    def on_grbl_zero(self, axis, *, pendant_guard=None):
         has_a = axis in ('a', 'all') and (self.grbl._grbl_caps or {}).get('axes') == 'XYZA'
         if axis == 'a' and not has_a:
             self.app.log.warning("Zero A refused: the controller has no A axis.")
@@ -5741,9 +5784,9 @@ class ToolGCodeSender(CNCjob, AppTool):
         axes = {'x': ('X',), 'y': ('Y',), 'z': ('Z',), 'a': ('A',)}.get(axis, ('X', 'Y', 'Z'))
         if axis == 'all' and has_a:
             axes += ('A',)
-        self.set_work_position({letter: 0.0 for letter in axes})
+        self.set_work_position({letter: 0.0 for letter in axes}, pendant_guard=pendant_guard)
 
-    def set_work_position(self, values, resolve=None):
+    def set_work_position(self, values, resolve=None, *, pendant_guard=None):
         """
         Make the current position the given work position in the active WCS (G10 L20).
 
@@ -5757,6 +5800,8 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         def task(op):
             nonlocal values
+            if pendant_guard is not None and pendant_guard():
+                return
             if self._grbl_read_active_wcs(op) is None:
                 return
             if resolve is not None:
@@ -5787,7 +5832,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 words.append('%s%s' % (letter, text))
             axes = ' '.join(words)
             cmd = 'G10 L20 P%d %s' % (p_number, axes)
-            text, status = self.grbl._grbl_transact(op, cmd, timeout=5.0, echo=False)
+            text, status = self.grbl._grbl_transact(op, cmd, timeout=5.0, echo=False, guard=pendant_guard)
             if status != 'ok':
                 self.app.inform.emit('[ERROR_NOTCL] %s: %s -> %s' % (
                     _("Zero failed"), cmd, grbl_reply_error(text) or status))
@@ -5810,7 +5855,7 @@ class ToolGCodeSender(CNCjob, AppTool):
     def on_grbl_homing(self):
         self._start_homing()
 
-    def _start_homing(self, axis=None):
+    def _start_homing(self, axis=None, *, pendant_guard=None):
         if not self._action_ok('home'):
             return
         if axis is not None and axis not in self._single_axis_homing_axes():
@@ -5829,6 +5874,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                     generation = self.grbl._grbl_safety_generation
                 self.homing_failure_sig.emit((attempt, ui, op.port, generation, message))
 
+            if pendant_guard is not None and pendant_guard():
+                return False
             with self.grbl._grbl_op_lock:
                 pending = self.grbl._grbl_reset_pending
             if pending and not self.grbl._grbl_confirm_reset(op):
@@ -5846,7 +5893,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.io_discovery_sig.emit(op.port)
             # a home cycle of a large slow machine can take minutes; GRBL answers 'ok' at the end. Stop and E-Stop
             # end the wait at once
-            text, status = self.grbl._grbl_transact(op, '$H' + (axis or ''), timeout=600.0)
+            text, status = self.grbl._grbl_transact(op, '$H' + (axis or ''), timeout=600.0, guard=pendant_guard)
             if status == 'ok' and self.grbl._grbl_wait_idle(op):
                 with self.grbl._grbl_op_lock:
                     if not self.grbl._grbl_active_locked(op) or \
@@ -7547,7 +7594,8 @@ class ToolGCodeSender(CNCjob, AppTool):
     def _restart_frame(self, wcs, offsets_text):
         records = parse_grbl_offsets(offsets_text)
         to_mm = grbl_report_scale('MM', self.grbl._grbl_report_inches)
-        tlo = records.get('TLO')
+        # parse_grbl_offsets supplies zero for a missing TLO, not evidence for a frame change.
+        tlo = records.get('TLO') if any(line.strip().startswith('[TLO:') for line in offsets_text.splitlines()) else None
         tlo_z = tlo[2] if isinstance(tlo, tuple) else tlo
         return (wcs, {float(name[1:]): value[2] * to_mm for name, value in records.items()
                       if re.fullmatch(r'G5[4-9](\.[1-3])?', name)},
@@ -8066,7 +8114,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 prepared = SenderGen.prepare_levelled_job(
                     inputs, self._profile_compute, self.levelling.autolevell_gcode, self._tlo_line, limits)
                 if inputs.m6_policy == 'pause' and not inputs.check_mode and prepared.error is None and prepared.lines:
-                    self._prepare_job_start(inputs, prepared)
+                    self._prepare_job_start(prepared.inputs, prepared)
             except Exception as err:
                 self.app.log.exception("ToolGcodeSender._on_frame_ready() -> %s" % str(err))
                 prepared = SenderGen._PreparedJob(inputs=inputs, error=str(err))
@@ -8589,7 +8637,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         first_job_line_written = [False]
         status_request = self.grbl._grbl_realtime_byte(b'?')
 
-        def write(data):
+        def write(data, guard=None):
             job_line = data not in (b'?', status_request)
             # the request check, the write and the flag are 1 locked section: an invalidation either gets
             # the lock first (no job line is written) or comes after the first job line (the job runs on)
@@ -8607,6 +8655,9 @@ class ToolGCodeSender(CNCjob, AppTool):
                 if (job_line and not first_job_line_written[0] and self._start_option_changed(op) and
                         not callable(getattr(op.port, 'prepare_program', None))):
                     return 'stale'
+                if guard is not None and guard():
+                    self.grbl._grbl_tool_command_busy = False
+                    return 'refused'
                 try:
                     count = op.port.write(data)
                 except (serial.SerialException, OSError) as err:
@@ -8645,7 +8696,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 return 'port_error'
             return 'ok'
 
-    def _grbl_queue_tool_command(self, command):
+    def _grbl_queue_tool_command(self, command, *, pendant_guard=None):
         """Tool-state commands share the stream reader; never reserve a competing operation."""
         with self.grbl._grbl_op_lock:
             if not self.grbl._grbl_tool_change_pending:
@@ -8668,7 +8719,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _(
                     "During Tool state use axis jogs, $TPW, $TLR, $G, $#, G43.1 Z... or G49 only."))
                 return True
-            self.grbl._grbl_tool_commands.append(command)
+            self.grbl._grbl_tool_commands.append((command, pendant_guard))
             self.grbl._grbl_tool_command_busy = True
             probe = self._tool_tlo_probe
             if probe is not None and command == probe.get('command', '$#'):
@@ -8912,9 +8963,11 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         def tool_command():
             with self.grbl._grbl_op_lock:
-                command = self.grbl._grbl_tool_commands.pop(0) if self.grbl._grbl_tool_commands else None
+                if not self.grbl._grbl_tool_commands:
+                    return None
+                command, guard = self.grbl._grbl_tool_commands.pop(0)
                 last_command[0] = command
-                return command
+                return command, guard
 
         def tool_command_done(text):
             with self.grbl._grbl_op_lock:
@@ -8958,6 +9011,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             self._step_gate.reset()     # a press of an ended stream (Stop, error) must not release this one
         res = stream_lines(
             program, write, readline, rx_size=rx_size, max_line=max_line, check_mode=check_mode,
+            cancelled=op.cancel.is_set,
             on_progress=on_progress,
             on_line=on_stream_line,
             poll_status=True, poll_interval=poll_interval,
@@ -9146,13 +9200,13 @@ class ToolGCodeSender(CNCjob, AppTool):
                 return 'stopped'
         tool = None
         for index in range(m6_index, -1, -1):
-            tool = re.search(r'T\s*(\d+)(?![\d.])', lines[index], re.IGNORECASE)
+            tool = dict(SenderGen._code_words(lines[index])).get('T')
             if tool is not None:
                 break
         self._stream_result['tool_pause'] = {
             'index': next_index,
             'm6_index': m6_index,
-            'tool': None if tool is None else int(tool.group(1))}
+            'tool': None if tool is None else int(tool)}
         return 'tool_change'
 
     def _grbl_stream_finish(self, op, res, check_mode):
@@ -9560,6 +9614,20 @@ class ToolGCodeSender(CNCjob, AppTool):
         if self._kept_across_reset and action not in ('hold', 'feed_ov', 'stop', 'estop'):
             self._pendant_refused(action, _("Not available now."), request_id)
             return      # the widgets of the old project are deleted: only the handlers without a widget run
+        if action in SenderPendant.MOTION_ACTIONS:
+            if session is None:
+                session = self._pendant_session()
+            if received is None:
+                received = self._pendant_now()
+
+            def pendant_guard():
+                if (self._pendant is None or generation != self._pendant_generation
+                        or session != self._pendant_session()
+                        or self._pendant_now() - received > self.PENDANT_MAX_AGE_S
+                        or self.app.options.get('tools_grbl_pendant_monitor_only', False)
+                        or not self.app.options.get('tools_grbl_pendant_motion', False)):
+                    return _("Pendant motion is no longer authorized.")
+
         if action == 'hold':
             self._on_hold_button()
         elif action == 'resume':
@@ -9571,11 +9639,11 @@ class ToolGCodeSender(CNCjob, AppTool):
         elif action == 'feed_ov':
             self.on_grbl_override(self.PENDANT_FEED_BYTES[args['value']])
         elif action == 'jog':
-            self.on_grbl_jog(args['direction'], step=args['step'])
+            self.on_grbl_jog(args['direction'], step=args['step'], pendant_guard=pendant_guard)
         elif action == 'zero':
-            self.on_grbl_zero(args['axis'])
+            self.on_grbl_zero(args['axis'], pendant_guard=pendant_guard)
         else:
-            self.on_grbl_homing()
+            self._start_homing(pendant_guard=pendant_guard)
         self._pendant_result(request_id, 'dispatched')  # handler called, no controller acknowledgement
 
     def _pendant_show(self):
@@ -9814,14 +9882,6 @@ class ToolGCodeSender(CNCjob, AppTool):
                 if self._tool_tlo_probe is probe:
                     self._tool_tlo_probe = None
 
-    @staticmethod
-    def _offsets_with_tlo_xy(offsets, tlo, factor):
-        """The check knows a tool length offset on Z: the X and Y part of a vector TLO goes to the WCS offsets."""
-        if not isinstance(tlo, tuple) or not (tlo[0] or tlo[1]):
-            return offsets
-        return {name: (pos[0] + tlo[0] * factor, pos[1] + tlo[1] * factor) + tuple(pos[2:])
-                for name, pos in offsets.items()}
-
     def _tool_recheck_state(self):
         """:return: a copy of the open tool change that Resume must check against the machine profile, else None."""
         with self.grbl._grbl_op_lock:
@@ -9874,7 +9934,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         # needs measured offsets: an omitted record leaves that axis unverified.
         g92 = records.get('G92') if '[G92:' in offsets_text else None
         tlo = records.get('TLO') if '[TLO:' in offsets_text else None
-        offsets = self._offsets_with_tlo_xy(offsets, tlo, factor)
+        tlo_xy = (tlo[0] * factor, tlo[1] * factor) if isinstance(tlo, tuple) else (0.0, 0.0)
         for name in records.get('rotated', {}):
             offsets.pop(name, None)
         mpos =self._report_machine_position(report)
@@ -9887,7 +9947,9 @@ class ToolGCodeSender(CNCjob, AppTool):
             None if tlo is None else (tlo[2] if isinstance(tlo, tuple) else tlo) * factor,
             feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
-                                    plane=modal['plane'], arc_mode=modal['arc_mode'], axes=state['setup'].axes)
+                                    plane=modal['plane'], arc_mode=modal['arc_mode'], axes=state['setup'].axes,
+                                    tlo_xy=tlo_xy, spindle=modal.get('spindle'), speed=modal.get('speed'),
+                                    feed=None if modal.get('feed') is None else modal['feed'] * factor)
         _out, result = prepare_output(state['text'], Purpose.STREAM, setup, profile, correct=False)
         numbers = state['numbers']
 
@@ -9960,6 +10022,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             return None if value is None or factor is None else tuple(v * factor for v in value[:3])
 
         wcs_offsets = g92 = tlo = None
+        tlo_xy = (0.0, 0.0)
         if offsets_text:
             try:
                 records = parse_grbl_offsets(offsets_text)
@@ -9974,8 +10037,8 @@ class ToolGCodeSender(CNCjob, AppTool):
             if '[TLO' in offsets_text and 'TLO' in records and factor is not None:
                 raw = records['TLO']
                 tlo = (raw[2] if isinstance(raw, tuple) else raw) * factor
-                if wcs_offsets is not None:
-                    wcs_offsets = ToolGCodeSender._offsets_with_tlo_xy(wcs_offsets, raw, factor)
+                if isinstance(raw, tuple):
+                    tlo_xy = (raw[0] * factor, raw[1] * factor)
             if wcs_offsets is not None:
                 for name in records.get('rotated', {}):
                     wcs_offsets.pop(name, None)     # a turned work coordinate system is not known to the check
@@ -9994,11 +10057,14 @@ class ToolGCodeSender(CNCjob, AppTool):
                                       feed_mode=modal['feed_mode'])
         setup = dataclasses.replace(setup, distance_mode=modal['distance_mode'], motion_mode=modal['motion_mode'],
                                     plane=modal['plane'], arc_mode=modal['arc_mode'],
-                                    axes=(self.grbl._grbl_caps or {}).get('axes'))
+                                    axes=(self.grbl._grbl_caps or {}).get('axes'),
+                                    tlo_xy=tlo_xy, spindle=modal['spindle'], speed=modal['speed'],
+                                    feed=None if modal['feed'] is None or factor is None else modal['feed'] * factor)
         self.live_setup_key = (setup.profile_hash,
                                None if wcs_offsets is None else tuple(sorted(setup.wcs_offsets.items())),
                                active_wcs, setup.g92, setup.tlo, setup.start, setup.units,
-                               setup.distance_mode, setup.arc_mode, setup.plane, setup.motion_mode, setup.feed_mode)
+                               setup.distance_mode, setup.arc_mode, setup.plane, setup.motion_mode, setup.feed_mode,
+                               setup.feed, setup.spindle, setup.speed, setup.tlo_xy)
         return setup
 
     def live_setup_changed(self, old_key, op, profile, dialect=None):

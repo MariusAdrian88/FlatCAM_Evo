@@ -166,7 +166,7 @@ def _scan(text: str, setup: Setup) -> List[_Block]:
                 # Other frame/TLO changes still need a rewrite that this corrector cannot do.
                 same_frame = (54 <= value <= 59 and value.is_integer() and
                               setup.active_wcs == 'G%d' % value)
-                no_tlo = value == 49 and setup.tlo == 0.0
+                no_tlo = value == 49 and setup.tlo == 0.0 and setup.tlo_xy == (0.0, 0.0)
                 if value not in ALLOWED_G and not same_frame and not no_tlo:
                     raise CorrectionRefused(number, _label(value), 'G word that the correction does not rewrite')
                 gs.append((value, m))

@@ -6,6 +6,35 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+26.12.2026
+
+GCode Sender, GRBL and grblHAL:
+- fixed: the Sender waits for a complete controller reply before sending more lines or reporting that a job has finished. A damaged status report can no longer make an earlier Idle report count as the current state
+- fixed: Stop interrupts the wait for a manual tool change reply. Disconnect keeps the port open while the machine brakes, a reset is pending, moves may still be queued or the spindle is on. Closing the Sender also stops the connected machine when the simulation is open
+- fixed: a refused continuous jog no longer sends a single step on release. The Sender checks that a web pendant command is still current and allowed before writing it to the controller
+- fixed: setting the work position requires an unambiguous report of the active work coordinate system and units
+
+GCode Sender, start from a line and tool change:
+- fixed: a restart or a return after M6 clears the highest part of the height map before moving in X and Y. The calculation takes account of the units of the job and the precision of the Z command
+- fixed: a replacement spindle start needs a positive speed for the new tool, even when positioning moves separate M6, the spindle start and the speed setting. The spin-up delay starts when the speed takes effect
+- fixed: the Sender refuses a restart that would plunge back into a spindle cut with the spindle stopped, or restore a tool length offset that it cannot verify
+
+GCode Sender, probing and levelling:
+- fixed: probing checks the controller report units and the clearance that can be sent at the selected precision. Tool measurement checks that the probe has released after the retract and that the machine is idle before applying the result
+- fixed: levelling uses the units of the lines that will run after block delete. It refuses cuts from an unknown position, moves combined with a dwell that it cannot compensate and XY rapids that do not clear the map
+- changed: where the first rapid gives X or Y and a safe absolute Z but the starting Z is unknown, the Sender moves to that Z before travelling across the work
+- fixed: importing a height map refuses damaged or conflicting headers, missing values and incomplete numeric rows
+
+GCode Sender, E-Cut:
+- changed: emergency inputs must use I0 to I15, which the board reports continuously. An imported expansion input stays visible so it can be corrected
+- fixed: the spindle direction outputs cannot run together. Reversing direction, stopping for M6 and resuming after a spindle stop during Feed Hold respect the configured stop and start delays
+- fixed: the door and Feed Hold prevent switching the coolant on. Switching it off remains possible
+- fixed: homing limits the move off a shared home and limit switch. The feed override can no longer raise the speed of a recovery jog above its limit
+
+Machine profiles:
+- fixed: the check of the machine limits and exclusion areas follows the line segments sent in place of arcs, including the tool diameter. It also accounts for the active feed and spindle speed, extended work offsets and the cancellation of tool and work offsets
+- fixed: calibration and check cuts set feed per minute (G94). Loading a profile refuses invalid exclusion areas and unknown rules or rule settings
+
 25.12.2026
 
 GCode Sender, settings:

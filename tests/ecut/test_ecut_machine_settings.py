@@ -218,13 +218,16 @@ def test_io_monitor_is_cached_and_manual_output_preserves_other_bits(tmp_path, m
         monkeypatch.setattr(api, 'poll', worker_poll)
         assert port.get_io_state()['fresh']
         revision = port.get_motion_settings()['revision']
-        for pin in range(8):
+        for pin in range(1, 8):
             port.set_manual_output(pin, True, revision)
-        assert port.get_io_state()['outputs'] == 255
-        assert api._expected_outputs == 255
-        for pin in range(8):
+        assert port.get_io_state()['outputs'] == 254
+        assert api._expected_outputs == 254
+        port.set_manual_output(1, False, revision)
+        port.set_manual_output(0, True, revision)
+        assert port.get_io_state()['outputs'] == 253
+        for pin in (0, *range(2, 8)):
             port.set_manual_output(pin, False, revision)
-            assert port.get_io_state()['outputs'] == 255 & ~((1 << (pin + 1)) - 1)
+            assert port.get_io_state()['outputs'] == 253 & ~((1 << (pin + 1)) - 1)
         assert port.get_motion_settings()['revision'] == revision
         assert not any(event[0] == 'motion' for event in api._usb.events)
     finally:
@@ -296,6 +299,8 @@ def test_manual_generic_output_preserves_spindle_cache_and_manual_spindle_off_re
     from test_ecut_sender_port import wait_for
     port, engine, api = real_port(tmp_path)
     try:
+        api.config.spindle.dwell_off_seconds = .05
+        api._initialized_config = api.config.to_dict()
         port.write(b'M3 S1000\n')
         assert read_reply(port) == b'ok\r\n'
         wait_for(lambda: not port._active)
@@ -303,8 +308,13 @@ def test_manual_generic_output_preserves_spindle_cache_and_manual_spindle_off_re
         port.set_manual_output(7, True, revision)
         assert api._spindle_rpm == 1000
         assert api._spindle_direction == 'SPINDLE_CW'
+        with pytest.raises(Exception, match='direction'):
+            port.set_manual_output(1, True, revision)
+        assert api._usb.outputs & 3 == 1
         port.set_manual_output(7, False, revision)
+        stopping = time.monotonic()
         port.set_manual_output(0, False, revision)
+        assert time.monotonic() - stopping >= .05
         port.set_manual_output(0, True, revision)       # the spindle output by hand: the status says it runs
         port.reset_input_buffer()
         port.write(b'?')
@@ -319,6 +329,8 @@ def test_manual_generic_output_preserves_spindle_cache_and_manual_spindle_off_re
         assert not refused
         port.set_manual_output(0, False, engine.get_motion_settings()['revision'])
         assert refused
+        with pytest.raises(Exception, match='direction'):
+            port.set_manual_output(1, True, engine.get_motion_settings()['revision'])
         api._check_resume_inputs = check
         api.config.outputs['SPINDLE_CW'].inverted = False
         api._initialized_config = api.config.to_dict()

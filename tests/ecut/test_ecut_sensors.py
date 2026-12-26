@@ -673,19 +673,32 @@ def test_probe_that_stays_active_at_the_start_bound_fails_with_alarm_5():
     assert max(api._usb.reached) <= 0   # no move behind the start
 
 
-@pytest.mark.parametrize('home_pin', [5, 6])
-def test_homing_from_a_limit_alarm_moves_only_off_a_shared_home_switch(home_pin):
+def test_expansion_emergency_input_refuses_initialization():
+    api = sensor_api()
+    api.config.safety.estop_input_enabled = True
+    api.config.safety.estop_input_pin = 16
+    with pytest.raises(EcutError, match='emergency-stop'):
+        api.push_config()
+
+
+@pytest.mark.parametrize('home_pin, inverted', [(5, False), (6, False), (5, True)])
+def test_homing_from_a_limit_alarm_moves_only_off_a_shared_home_switch(home_pin, inverted):
     api = sensor_api()
     api.config.inputs['PROBE'].enabled = False
     api.config.inputs['Z_LIMIT_MINUS'].enabled = True
     api.config.inputs['Z_HOME'].pin = home_pin
+    if inverted:
+        api.config.inputs['Z_HOME'].polarity = SignalPolarity.ACTIVE_LOW
     api.push_config()
     api._usb.positions[2], api._usb.active = -128, True      # the axis stands on the limit switch
     api.poll()
     assert api.state == State.ESTOP
     sent = len(api._usb.commands)
-    if home_pin == 5:
+    if home_pin == 5 and not inverted:
         api.home_axis(2)
+        first = next(params for op, params in api._usb.commands[sent:] if op in (0xa6, 0xb4))
+        low, high = struct.unpack_from('>Ii', first, 20)
+        assert -128 < ((high << 32) | low) // 65536 <= 128
         assert api.state == State.IDLE and api.homed_axes == (2,)
         assert not api.read_inputs()['Z_LIMIT_MINUS']
     else:

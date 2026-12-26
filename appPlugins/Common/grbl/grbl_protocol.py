@@ -229,7 +229,7 @@ def parse_grbl_work_offset(text, active_wcs='G54'):
 
 
 _GRBL_ERROR_RE = re.compile(r'^\s*((?:error|ALARM)\s*:\s*\d+)', re.IGNORECASE | re.MULTILINE)
-_SETTING_RE = re.compile(r'^\s*\$(\d+)\s*=\s*([+\-]?\d*\.?\d+)', re.MULTILINE)
+_SETTING_RE = re.compile(r'^\s*\$(\d+)\s*=\s*(.*)$')
 _STATUS_RE = re.compile(r'^\s*<\s*([A-Za-z]+)')
 _GC_RE = re.compile(r'\[GC:([^\]]*)\]')
 
@@ -287,10 +287,19 @@ def parse_grbl_setting(text, number):
     """
     if not text:
         return None
-    for m in _SETTING_RE.finditer(text):
-        if int(m.group(1)) == int(number):
-            return float(m.group(2))
-    return None
+    value = None
+    for line in text.splitlines():
+        record = _SETTING_RE.match(line)
+        if not record or int(record.group(1)) != int(number):
+            continue
+        match = re.fullmatch(r'([+\-]?\d*\.?\d+)\s*(?:\([^()]*\))?\s*', record.group(2))
+        if not match:
+            return None
+        current = float(match.group(1))
+        if value is not None and current != value:
+            return None
+        value = current
+    return value
 
 
 def parse_grbl_status_state(line):

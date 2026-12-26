@@ -91,6 +91,7 @@ class _ProgramBatch:
     ended: bool
     spindle_words: tuple = ()
     source_index: int = 0  # the first sent line of the batch
+    tool_change: bool = False
 
 
 @dataclass(frozen=True)
@@ -757,7 +758,7 @@ class EcutGcodeEngine:
                     spindle_words = tuple((letter, value) for letter, value in words
                                           if letter == 'S' or (letter == 'M' and value in (3, 4, 5)))
                     batches.append(_ProgramBatch(tuple(block), tuple(coolant), stage, final, ended, spindle_words,
-                                                 index))
+                                                 index, tool_change=('M', 6) in words))
                     if ended:
                         break
                 else:
@@ -836,7 +837,7 @@ class EcutGcodeEngine:
                 if self._program_epoch != epoch:
                     raise GcodeError(8, 'Prepared program was interrupted')
                 self._restore_program_state(batch.final)
-                if batch.ended:
+                if batch.ended or batch.tool_change:
                     self._live_spindle = (5, self._live_spindle[1])
                 self._parser.spindle, self._parser.speed = self._live_spindle
                 if batch.ended and not self.check_mode:
@@ -1675,12 +1676,14 @@ class EcutGcodeEngine:
                 self._spindle_override = previous
                 raise
         elif code in (0xa0, 0xa1):
-            if self.pause_reason is not None or self.api.state == State.PAUSED:
-                raise GcodeError(20, 'Coolant toggle refused during operator confirmation/hold')
             name, modal = ('FLOOD', 8) if code == 0xa0 else ('MIST', 7)
             if not self.api.config.outputs[name].enabled:
                 raise GcodeError(20, f'{name} output is not configured')
             active = not self.api.read_output(name)
+            if active:
+                if self.pause_reason is not None or self.api.state == State.PAUSED or self.api.hold_requested:
+                    raise GcodeError(20, 'Coolant toggle refused during operator confirmation/hold')
+                self.api._check_resume_inputs()
             self.api.set_output(name, active)
             if active:
                 (self._active_parser or self._parser).coolant.add(modal)

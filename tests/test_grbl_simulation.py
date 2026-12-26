@@ -1087,7 +1087,7 @@ class TestSimulationControls(unittest.TestCase):
                 target = fake_job(units=units, coords_decimals=6,
                                   obj_options={'name': 'simulation'}, is_segmented_gcode=True,
                                   source_file=('G20' if units == 'IN' else 'G21') +
-                                  '\nG90\nG0 X0 Y0 Z0.1\nG1 Z-0.01 F600\nG1 X0.01\n')
+                                  '\nG90\nG0 Z1\nG0 X0 Y0\nG1 Z-0.01 F600\nG1 X0.01\n')
                 tool._target = lambda: target
                 tool.ui.al_method_radio.set_value('b')
                 tool.ui.autolevel_cb.setChecked(True)

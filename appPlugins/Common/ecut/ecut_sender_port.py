@@ -368,11 +368,15 @@ class EcutSenderPort:
         if energize:
             self._api._check_resume_inputs()
         mask = frame.outputs | (1 << pin) if active else frame.outputs & ~(1 << pin)
+        logical = {name: bool(mask & (1 << sig.pin)) != bool(sig.inverted)
+                   for name, sig in self._api.config.outputs.items()
+                   if sig.enabled and not name.startswith(('STEP_', 'DIR_'))}
+        if logical.get('SPINDLE_CW') and logical.get('SPINDLE_CCW'):
+            raise ValueError('Conflicting spindle directions; stop the spindle before reversing')
+        stopping = self._api.spindle_spinning and not logical.get(self._api._spindle_direction)
         self._api._usb.cmd(Cmd.SET_OUTPUTS, struct.pack('>III', 0, 0xffff, mask & 0xffff))
         self._api._expected_outputs = mask & 0xffff
-        self._api._logical_outputs = {name: bool(mask & (1 << sig.pin)) != bool(sig.inverted)
-                                     for name, sig in self._api.config.outputs.items()
-                                     if sig.enabled and not name.startswith(('STEP_', 'DIR_'))}
+        self._api._logical_outputs = logical
         # Keep a nonzero DAC speed guarded until an explicit M5 clears it.
         if any(sig.enabled and sig.pin == pin for name, sig in self._api.config.outputs.items()
                if name in ('SPINDLE_CW', 'SPINDLE_CCW', 'SPINDLE_PWM')):
@@ -389,6 +393,8 @@ class EcutSenderPort:
             if energize and self._api.state in (State.ESTOP, State.ERROR, State.PAUSED):
                 raise serial.SerialException('Manual output activation interrupted by interlock')
             if frame is not None and frame.outputs == mask & 0xffff:
+                if stopping:
+                    self._api._spindle_dwell(self._api.config.spindle.dwell_off_seconds)
                 return self.get_io_state()
             time.sleep(.001)
         self._api._initialized = False
@@ -887,6 +893,8 @@ class EcutSenderPort:
                             self._api.stop_held_program_spindle()
                             self._emit(['[MSG:E-Cut: spindle stopped in the hold; Resume starts it again]'])
                         elif (self._api._spindle_action_active or
+                                (self._motion_request is not None and
+                                 self._motion_request.operation == 'set_manual_output') or
                                 ((self._prepare_request is not None or self._prepared_job is not None)
                                  and not self._engine._program_running)):
                             # Do not change the prepared start snapshot before execute_program validates it.

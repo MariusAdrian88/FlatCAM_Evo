@@ -2014,9 +2014,15 @@ def pref_app(_pref_env):
     from appGUI import shortcuts
     app = _reset_pref_app(_pref_env)
     ui = app.ui
+    collection = app.collection
+    active = collection.get_active.return_value
+    tab = ui.notebook.currentWidget()
     yield app
     if ui.preferences_window is not None:
         ui.preferences_window.close_quietly()
+    app.collection = collection
+    collection.get_active.return_value = active
+    ui.notebook.setCurrentWidget(tab)
     shortcuts.registry().reset_all()
 
 

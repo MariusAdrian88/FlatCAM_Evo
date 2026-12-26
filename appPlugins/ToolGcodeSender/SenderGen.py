@@ -243,7 +243,12 @@ class FinishedLines:
 
     def _is_move(self, line):
         """1 if the tool is 1 step or more away from the place of the last counted line, else 0."""
-        words = _words(line.upper())
+        # GRBL removes spaces and comments before reading numbers (X10 0 is X100).
+        words = _code_words(line)
+        if any(k == 'M' and v in (2, 30) for k, v in words):
+            self._relative = None
+            self._pos, self._ref = {}, {}
+            return 0
         codes = [value for letter, value in words if letter == 'G']
         for code in codes:
             if code in (0, 1, 2, 3, 80) or 38 < code < 39 or code in (73, 76) or 81 <= code <= 89:
@@ -292,7 +297,7 @@ def _has_m6(line):
     return any(k == 'M' and v == 6 for k, v in _words(code))
 
 
-_M6_T_RE = re.compile('(?:%s|T\\s*[+-]?\\d+\\.?\\d*)' % M6_WORD_RE.pattern, re.IGNORECASE)
+_M6_T_RE = re.compile(r'(?:%s|T\s*[+-]?(?:\d+\.?\d*|\.\d+))' % M6_WORD_RE.pattern, re.IGNORECASE)
 
 
 def _strip_m6_block(line):
@@ -480,7 +485,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         raise ValueError(_("The X, Y and Z position before the selected line is not known. Start from Beginning."))
     if state.a_seen and (state.a is None or not math.isfinite(state.a)):
         raise ValueError(_("The A position before the selected line is not known. Start from Beginning."))
-    if state.dist == 91 and not tool_change and not {'X', 'Y', 'Z'} <= fixed:
+    selected_g = {v for k, v in _code_words(lines[start_line - 1]) if k == 'G'}
+    if not tool_change and (state.dist == 91 or 91 in selected_g) and not {'X', 'Y', 'Z'} <= fixed:
         # the moves after the selected line start from this position
         raise ValueError(_("The program uses incremental moves (G91) from a position that it does not set. "
                            "Start from Beginning."))
@@ -500,6 +506,30 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     # Never lower to travel Z if the preceding position was above it.
     clearance = max(travel, z)
     resumed = list(lines[start_line - 1:])
+    replacement, replacement_speed = None, None
+    if tool_change:
+        # S and M may arrive in either order. Never seed a new start with the previous tool's RPM.
+        motion = state.motion
+        for line in resumed:
+            words = _code_words(line)
+            if ('M', 6) in words:
+                break
+            for k, value in words:
+                if k == 'M' and value in (3, 4, 5):
+                    replacement = value
+                elif k == 'S':
+                    replacement_speed = value
+                elif k == 'G' and value in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80):
+                    motion = value
+            # Positioning rapids, including inherited G0, can separate the speed and start.
+            if any(k == 'G' and (v in (73, 76) or 81 <= v <= 89) for k, v in words):
+                break
+            if motion != 0 and any(k in 'XYZAIJKR' for k, v in words):
+                break
+        if replacement is not None:
+            spindle, speed = 5, 0
+        elif replacement_speed is not None:
+            speed = replacement_speed if spindle in (3, 4) else 0
     # a feed is needed only where the re-entry has a feed move: the plunge, or a feed motion before any F word
     feed_known = feed is not None and feed > 0
     # (an unknown feed is treated like a feed of 0: GRBL would use a leftover F, for example of a probe)
@@ -518,7 +548,11 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
         out.append(offset + (' Z%s' % _fmt(offset_z / scale, decimals) if offset == 'G43.1' else ''))
     if tool is not None:
         out.append('T%s' % _fmt(tool, 0))
-    move_z = 'G0 Z%s' % _fmt(clearance, decimals)
+    # Rounding down can consume the whole clearance above a measured ridge.
+    lift = _fmt(clearance, decimals)
+    if float(lift) < travel:
+        lift = _fmt(float(lift) + 10.0 ** -decimals, decimals)
+    move_z = 'G0 Z%s' % lift
     move_xy = ('G0 X%s Y%s' % (_fmt(x, decimals), _fmt(y, decimals)) +
                ('' if state.a is None else ' A%s' % _fmt(state.a, decimals)))
     if live_z is not None and live_z / scale > clearance:
@@ -551,16 +585,20 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     else:
         out.append('G%d' % state.motion if state.motion is not None else 'G80')
     if spindle not in (3, 4):
-        if z < 0 and any(_starts_spindle(line) for line in resumed):
+        if z < 0 and ((initial is not None and initial.spindle in (3, 4)) or
+                      any(_starts_spindle(line) for line in lines)):
             # the re-entry would put the tool into the material before the M3 of the job
             raise ValueError(_("The tool is below Z0 with the spindle off at this line. Start from another line."))
         if spindle_dwell > 0:
             _dwell_after_spindle_start(resumed, spindle_dwell, state.motion)
+        if replacement in (3, 4) and (not replacement_speed or not math.isfinite(replacement_speed)
+                                      or replacement_speed < 0):
+            raise ValueError(_("A positive spindle speed is needed for the replacement tool."))
     return out, resumed
 
 
 def _code_words(line):
-    return _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0])
+    return _words(''.join(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].split()))
 
 
 def _starts_spindle(line):
@@ -577,6 +615,7 @@ def _dwell_after_spindle_start(lines, seconds, motion):
     if start is None or any(_has_m6(line) for line in lines[:start]):
         return      # a tool change before it: its own Resume starts the spindle
     free = None     # the first block from the M3 on that can take the G4: no axis word and no other one-shot word
+    running, dwelled = False, False
     for index, line in enumerate(lines):
         words = _code_words(line)
         g_words = {v for k, v in words if k == 'G'}
@@ -586,15 +625,28 @@ def _dwell_after_spindle_start(lines, seconds, motion):
             continue
         if index > start and _has_m6(line):
             return
+        if ('M', 5) in words:
+            running, free = False, None
+        starts = ('M', 3) in words or ('M', 4) in words
+        if starts:
+            running = True
+        if not running:
+            continue
+        if starts or any(k == 'S' for k, v in words):
+            free, dwelled = None, False
         if 4 in g_words:
-            return      # the dwell of the job
+            dwelled, free = True, None
         axes = any(k in 'XYZA' for k, _v in words)
         cycle = any(v in (73, 76) or 81 <= v <= 89 for v in g_words)
         if cycle or (axes and (motion != 0 or g_words & {38.2, 38.3, 38.4, 38.5})):
+            if dwelled:
+                return
             if free is None:
                 raise ValueError(_("Cannot add the spindle dwell before the first feed move. "
                                    "Put M3 or M4 on a separate line."))
             break
+        if dwelled:
+            continue
         if free is None and not axes and not any(k == 'P' for k, _v in words) and not any(
                 v in (10, 28, 30, 53, 92, 92.1) for v in g_words) and not any(
                 k == 'M' and v in (0, 1, 2, 5, 30) for k, v in words):
@@ -626,6 +678,8 @@ def check_tool_change_job(lines, numbers, travel_z, units, decimals, spindle_dwe
     :return: None, or the reason with the source line number of the first M6 line that cannot be resumed.
     """
     for index, line in enumerate(lines):
+        if any(k == 'T' and (v < 0 or not v.is_integer()) for k, v in _code_words(line)):
+            return _("Line %d: %s") % (numbers[index], _("The tool number must be a non-negative integer."))
         if not _has_m6(line):
             continue
         try:
@@ -645,8 +699,18 @@ def job_proxy(target_obj, lines):
     A stand-in for the CNCJob that LevellingEngine.autolevell_gcode() can level:
     1 tool with the stream text.
     """
+    # Edits and optional block deletion can invalidate the imported file's unit tag.
+    stream_units = None
+    for line in lines:
+        words = _words(_COMMENT_PAREN_RE.sub('', line).split(';', 1)[0].upper())
+        for letter, value in words:
+            if letter == 'G' and value in (20, 21):
+                stream_units = 'IN' if value == 20 else 'MM'
+        if any(letter in 'XYZIJKR' for letter, _value in words):
+            break
     return SimpleNamespace(
         tools={'job': {'gcode': '\n'.join(lines) + '\n'}},
+        stream_units=stream_units,
         units=target_obj.units,
         gcode_imported=target_obj.gcode_imported is True,
         coords_decimals=target_obj.coords_decimals,
@@ -856,6 +920,37 @@ def inherited_mode_error(lines, live):
     return None
 
 
+def _check_split_path(prepared, numbered, lines, source_index, numbers):
+    """Check the emitted chords against the same setup, without applying XY correction again."""
+    from appCommon.machine_profile.check import check_motion
+    from appCommon.machine_profile.motion import interpret
+    from appParsers.ParseGCode import COMMENT_TEXT_RE
+
+    outcome = prepared.profile
+    # The stream omits comments, but they tell the checker the diameter at each tool change.
+    # Keep them at their original position, including comments on the arc block itself.
+    rows = iter(outcome.out.splitlines())
+    checked, origins = [], []
+    consumed = 0
+    for index, line in enumerate(lines):
+        row = numbered[source_index[index]][0]
+        origin = numbers[index] if numbers else row
+        while consumed < row:
+            for comment in COMMENT_TEXT_RE.finditer(next(rows)):
+                checked.append(comment.group())
+                origins.append(origin)
+            consumed += 1
+        checked.append(line)
+        origins.append(origin)
+    result = check_motion(interpret('\n'.join(checked), outcome.setup), prepared.inputs.profile)
+    existing = set(outcome.result.violations)
+    for violation in result.violations:
+        mapped = dataclasses.replace(violation, line=origins[violation.line - 1])
+        if mapped not in existing:
+            outcome.result.violations.append(mapped)
+            existing.add(mapped)
+
+
 def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), live_start=None):
     """
     The full-file steps of a Start, with no GUI call (a worker): the machine profile computation, the clean, the
@@ -946,6 +1041,8 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
                 numbers[bad_index] if numbers else bad_index + 1)
             return prepared
         prepared.split_count = count
+        if count and prepared.profile is not None:
+            _check_split_path(prepared, numbered, lines, source_index, numbers)
     prepared.lines = lines
     prepared.numbers = numbers
     prepared.cumulative = _cumulative(lines, inputs)
@@ -992,20 +1089,33 @@ def prepare_levelled_job(inputs, profile_compute, autolevell, tlo_line, limits=(
         prepared.error = (_("The program changes the tool length offset (line %d). A levelled job can not do this. "
                             "Remove it, or make a new height map after the change.") % numbered[tlo_index][0])
         return prepared
+    job = job_proxy(target, lines)
+    if job.stream_units is None and not sets_units(lines):
+        prepared.error = _("Set G20 or G21 before the first move of a levelled job.")
+        return prepared
     if level.split_moves:
-        lines, count = split_long_moves(lines, level.seg_len, decimals=target.coords_decimals)
+        from appPlugins.Common.levelling_core import LevellingEngine
+
+        # The GUI measured seg_len in the original file units.
+        segment = level.seg_len * LevellingEngine._al_text_scale(target)[1] / LevellingEngine._al_text_scale(job)[1]
+        lines, count = split_long_moves(lines, segment, decimals=target.coords_decimals)
         if count:
             prepared.diagnostics.append('%s: %d' % (_("Long G1 moves split for the levelling"), count))
+            job.tools['job']['gcode'] = '\n'.join(lines) + '\n'
+        job.level_segment = segment
     stats = {}
-    job = job_proxy(target, lines)
-    if level.split_moves:
-        job.level_segment = level.seg_len
     result = autolevell(job, level.method, snapshot=level.snapshot,
                         diagnostics=prepared.diagnostics, home_wcs=level.home_wcs, strict=True, stats=stats)
     if result is None:
         prepared.error = ''
         return prepared
     prepared.outside = stats.get('outside', 0)
+    # Restart and manual M6 both traverse from a live XY that may be on the other side of a ridge.
+    # Their reconstructable prefix excludes probes and origin writes, so the original map zero applies.
+    if inputs.travel_z is not None and inputs.travel_z > 0:
+        ceiling = stats.get('map_ceiling')
+        travel = None if ceiling is None else inputs.travel_z + max(0.0, ceiling)
+        prepared.inputs = dataclasses.replace(inputs, travel_z=travel)
     if inputs.profile is None:
         job_lines = [line for line in result['job'].splitlines() if line.strip()]
     else:

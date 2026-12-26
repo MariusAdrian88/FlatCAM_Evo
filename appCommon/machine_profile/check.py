@@ -156,8 +156,14 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             add(ViolationKind.FEED, r.line, 'XY feed %.3f is above the limit %.3f' % (xy_feed, profile.feed_xy_max))
 
     def known_lengths(r):
-        """The XY and Z lengths of a move from its W values (None = unknown): W - M is constant along a move."""
-        sw, ew = r.start_w, r.end_w
+        """Use machine geometry when available, otherwise known work coordinates (W - M is constant)."""
+        if r.start_m is not None and r.end_m is not None and None not in r.start_m and None not in r.end_m:
+            sw, ew = r.start_m, r.end_m
+            if r.arc_center is not None and r.arc_extent is not None:
+                radius = math.hypot(sw[0] - r.arc_center[0], sw[1] - r.arc_center[1])
+                return radius * r.arc_extent, abs(ew[2] - sw[2])
+        else:
+            sw, ew = r.start_w, r.end_w
         z_length = None if sw[2] is None or ew[2] is None else abs(ew[2] - sw[2])
         if r.no_xy_motion:
             xy_length = 0.0
@@ -238,12 +244,7 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
                 if distance <= (r.tool_diameter or 0.0) / 2.0 + EPS:
                     add(ViolationKind.EXCLUSION, r.line, 'the tool path enters the exclusion area %s' % name,
                         area=name)
-        if r.arc_center is not None and r.arc_extent is not None:
-            radius = math.hypot(r.start_m[0] - r.arc_center[0], r.start_m[1] - r.arc_center[1])
-            xy_length = radius * r.arc_extent
-        else:
-            xy_length = math.hypot(r.end_m[0] - r.start_m[0], r.end_m[1] - r.start_m[1])
-        check_feed(r, xy_length, abs(r.end_m[2] - r.start_m[2]), True)
+        check_feed(r, *known_lengths(r), True)
         check_spindle(r)
         # Z is linear along a line and a helix: the deepest point of the move is one of its 2 ends
         check_cut_depth(r, [r.start_w[2], r.end_w[2]])

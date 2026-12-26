@@ -124,6 +124,20 @@ def test_unsupported_expansion_input_is_preserved_and_refused(tabs, hardware):
     assert tabs.values()['inputs']['PROBE']['pin'] == 20
 
 
+def test_legacy_estop_preserves_expansion_pin_but_requires_native_input_when_enabled(tabs, hardware):
+    hardware['safety'].update(estop_input_enabled=True, estop_input_pin=31)
+    tabs.load_settings(hardware)
+    safety = tabs.section_fields['safety']
+    assert safety['estop_input_pin'].value() == 31
+    with pytest.raises(ValueError, match='I0–I15'):
+        tabs.values()
+    safety['estop_input_enabled'].setChecked(False)
+    assert tabs.values()['safety']['estop_input_pin'] == 31
+    safety['estop_input_pin'].setValue(15)
+    safety['estop_input_enabled'].setChecked(True)
+    assert tabs.values()['safety']['estop_input_pin'] == 15
+
+
 def test_motor_changes_do_not_modify_tuning_or_imply_driver_power(tabs, hardware):
     tabs.axis_fields[0]['enabled'].setChecked(False)
     tabs.axis_fields[0]['step_pin'].setValue(12)

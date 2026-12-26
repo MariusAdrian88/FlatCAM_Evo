@@ -2186,6 +2186,29 @@ class TestDockedJogPage(unittest.TestCase):
                 self.assertEqual(port.commands(), [])
                 self.assertIn('Travel Z', self.app.inform.emit.call_args.args[0])
 
+    def test_check_mode_refusal_does_not_jog_on_release(self):
+        from PyQt6 import QtTest
+        port = self.native_ready()
+        self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        self.tool.ui.check_mode_cb.setChecked(True)
+        QtTest.QTest.mouseClick(self.tool.ui.jog_wdg.jog_right_button, QtCore.Qt.MouseButton.LeftButton)
+        self.assertFalse(any(data.startswith(b'$J') for data in port.written))
+
+    def test_keyboard_jog_disconnect_brakes_but_keeps_spindle_control(self):
+        port = DockJogFake()
+        self.connect(port)
+        self.tool.ui.continuous_jog_cb.setChecked(True)
+        self.app.options['tools_grbl_keyboard_jog'] = True
+        self.show_jog_page()
+        with patch.object(QtWidgets.QWidget, 'isActiveWindow', return_value=True):
+            self.tool.key_jog('xplus', True)
+        self.assertTrue(port.started)
+        self.tool._spindle_on = True
+        self.tool.on_grbl_connect()
+        self.assertEqual(port.stopped, 1)
+        self.tool.grbl._grbl_release(self.tool.grbl._grbl_op)
+        self.assertIs(self.tool.grbl.grbl_ser_port, port)
+
     def test_refused_continuous_jog_shows_the_reason_once(self):
         class RefusingEcut(NativeJogFake):
             def start_jog(self, axis, direction, feed):
@@ -3213,6 +3236,17 @@ class TestActionRules(unittest.TestCase):
         self.assertEqual([c for c in fake.commands() if c != '?'][:2], ['G55', '$G'])
         self.assertEqual(tool._active_wcs, 'G55')
 
+    def test_work_position_requires_one_modal_frame_and_unit(self):
+        for modal, expected in (('G55 G20', ['G10 L20 P2 X1']), ('G55', []), ('G55 G20 G21', []),
+                                ('G54 G55 G21', []), ('G21', []), ('G59.3 g20', ['G10 L20 P9 X1']),
+                                ('G54 G21 G55X', []), ('G54 G21 G20X', [])):
+            with self.subTest(modal=modal):
+                tool, fake = self.make()
+                tool.units = 'MM'
+                fake.replies['$G'] = ['[MSG:using G54]', '[GC:G0 %s G90]' % modal, 'ok']
+                tool.set_work_position({'X': 25.4})
+                self.assertEqual([cmd for cmd in fake.commands() if cmd.startswith('G10')], expected)
+
     def test_set_work_position(self):
         tool, fake = self.make()
         tool.app.decimals = 4
@@ -3723,6 +3757,71 @@ class TestActionRules(unittest.TestCase):
                 change(tool)                                # a disconnect + new connection, or a Stop/reset
                 tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, tool._pendant_generation, session)
                 self.assertEqual(fake.written, [])
+
+    def test_tool_jog_rechecks_pendant_permission_after_dequeue(self):
+        from tests.test_grbl_job_control import ToolChangeFake
+        from tests.grbl_stream_helpers import ended_how
+        from appPlugins.Common.grbl import grbl_client
+
+        for revoke in (False, True):
+            with self.subTest(revoke=revoke):
+                fake = ToolChangeFake()
+                tool = make_stream_tool(fake, source='G21\nM6\nG1 X1\n')
+                tool.grbl._grbl_caps = {'manual_tool_change': True}
+                tool.app.options['tools_grbl_pendant_motion'] = True
+                tool.app.app_units = tool.units = 'MM'
+                tool.ui.jog_fr_entry.get_value.return_value = 100.0
+                tool._pendant = MagicMock()
+                tool._pendant_data = {}
+                queued = False
+
+                def operator():
+                    nonlocal queued
+                    if not (fake.tool_waiting and tool.grbl._grbl_tool_change_pending):
+                        return
+                    if not queued:
+                        queued = True
+                        tool.grbl._controller_state = 'Tool'
+                        tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, tool._pendant_generation)
+                    elif not tool.grbl._grbl_tool_command_busy:
+                        tool._on_resume_button()
+
+                validate = grbl_client.validate_stream_lines
+
+                def validate_after_dequeue(lines, *args):
+                    if revoke and lines[0].startswith('$J'):
+                        tool.app.options['tools_grbl_pendant_motion'] = False
+                    return validate(lines, *args)
+
+                fake.read_hook = operator
+                with patch.object(grbl_client, 'validate_stream_lines', validate_after_dequeue):
+                    tool.on_start()
+                self.assertEqual(ended_how(tool), 'finished')
+                self.assertEqual(any(data.startswith(b'$J') for data in fake.written), not revoke)
+
+    def test_queued_pendant_motion_rechecks_authorization(self):
+        for action, args, change in (
+                ('jog', {'direction': 'xplus', 'step': 1.0}, 'expired'),
+                ('jog', {'direction': 'xplus', 'step': 1.0}, 'stopped'),
+                ('zero', {'axis': 'x'}, 'motion_off'), ('home', {}, 'monitor')):
+            with self.subTest(change=change):
+                tool, fake = self.pendant_jog_tool()
+                fake.replies['$G'] = ['[GC:G54 G21]', 'ok']
+                queued = []
+                tool.app.worker_task.emit.side_effect = queued.append
+                tool._pendant_now = lambda: 10.0
+                tool._on_pendant_request(action, dict(args, received=10.0), tool._pendant_generation)
+                self.assertTrue(queued)
+                if change == 'expired':
+                    tool._pendant_now = lambda: 40.0
+                elif change == 'stopped':
+                    tool._pendant_stop()
+                elif change == 'motion_off':
+                    tool.app.options['tools_grbl_pendant_motion'] = False
+                else:
+                    tool.app.options['tools_grbl_pendant_monitor_only'] = True
+                queued[0]['fcn']()
+                self.assertFalse(any(cmd.startswith(('$J', 'G10', '$H')) for cmd in fake.commands()))
 
     def pendant_zero_tool(self, axes):
         from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report

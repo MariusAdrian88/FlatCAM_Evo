@@ -582,7 +582,7 @@ def test_a_spindle_stop_in_the_held_spin_up_of_a_program_is_accepted_and_resume_
     api = make_board_api()
     bits = reporting_outputs(api)
     board = api._usb
-    sent, started = [], []
+    sent, started, stopped = [], [], []
     send, command = board.send_motion, board.cmd
 
     def send_motion(records):
@@ -594,12 +594,15 @@ def test_a_spindle_stop_in_the_held_spin_up_of_a_program_is_accepted_and_resume_
         result = command(opcode, params)
         if bits[0] & 1 and not was_on:
             started.append(time.monotonic())
+        elif was_on and not bits[0] & 1:
+            stopped.append(time.monotonic())
         return result
 
     board.send_motion, board.cmd = send_motion, cmd
     api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
     api.config.spindle.pwm_period_counts = 1000
     api.config.spindle.dwell_on_seconds = 0.5
+    api.config.spindle.dwell_off_seconds = 0.15
     api.configure_output('SPINDLE_CW', enabled=True, pin=0)
     port = EcutSenderPort(api=api, timeout=0.2)
     try:
@@ -613,11 +616,56 @@ def test_a_spindle_stop_in_the_held_spin_up_of_a_program_is_accepted_and_resume_
         port.write(b'!')                                # hold during the spin-up
         wait_for(lambda: api.state == State.PAUSED)
         port.request_spindle('M5')
-        wait_for(lambda: not bits[0] & 1, timeout=3)
-        assert not sent
         port.write(b'~')
+        wait_for(lambda: stopped, timeout=0.25)
+        assert not sent
         wait_for(lambda: sent, timeout=5)
-        assert bits[0] & 1 and sent[0] - started[-1] >= 0.5
+        assert started[1] - stopped[0] >= 0.15
+        assert len(started) == 2 and bits[0] & 1 and sent[0] - started[-1] >= 0.5
         wait_for(lambda: api.state == State.IDLE, timeout=8)
     finally:
         port.close()
+
+
+def test_prepared_tool_change_waits_for_stop_and_keeps_m5():
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    api = pwm_api()
+    api.config.spindle.dwell_off_seconds = .08
+    api.push_config()
+    engine = EcutGcodeEngine(api)
+    job = engine.prepare_program(['M3 S12000', 'T2 M6', 'G4 P.01'])
+    poll = api._usb.poll
+    stopped, prompted = [], []
+
+    def confirm():
+        if pwm_values(api) and pwm_values(api)[-1] == 0 and 500 in pwm_values(api) and not api._usb.outputs:
+            stopped.append(time.monotonic())
+        if api.pending_tool_change == 2 and not prompted:
+            prompted.append(time.monotonic())
+            engine.confirm_tool_change(2)
+        return poll()
+
+    api._usb.poll = confirm
+    engine.execute_program(job)
+    assert ' M5 ' in engine.execute_line('$G')[0]
+    assert prompted[0] - stopped[0] >= .08
+
+
+def test_realtime_coolant_interlocks_allow_switching_off():
+    from appPlugins.Common.ecut.ecut_gcode_engine import EcutGcodeEngine
+    api = pwm_api()
+    api.configure_output('FLOOD', enabled=True, pin=3)
+    api.config.safety.feed_hold_on_door_open = True
+    api.push_config()
+    engine = EcutGcodeEngine(api)
+    engine.realtime(0xa0)
+    api._input_values['DOOR'] = True
+    engine.realtime(0xa0)
+    with pytest.raises(Exception):
+        engine.realtime(0xa0)
+    assert not api._usb.outputs
+    api._input_values['DOOR'] = False
+    api.pause()
+    with pytest.raises(Exception):
+        engine.realtime(0xa0)
+    assert not api._usb.outputs

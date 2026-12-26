@@ -20,6 +20,8 @@ import tempfile
 from dataclasses import dataclass, field, fields
 from typing import Dict, List, Optional, Tuple
 
+from shapely.geometry import Polygon
+
 from appCommon.machine_profile.records import ViolationKind
 
 if '_' not in builtins.__dict__:
@@ -87,16 +89,19 @@ def _is_point(value, length: int) -> bool:
 
 
 def _is_area(area) -> bool:
-    return (isinstance(area, dict) and isinstance(area.get('polygon', []), (list, tuple))
-            and all(_is_point(p, 2) for p in area.get('polygon', []))
+    if not isinstance(area, dict):
+        return False
+    points = area.get('polygon')
+    return (isinstance(points, (list, tuple)) and len(points) >= 3
+            and all(_is_point(p, 2) for p in points) and Polygon(points).is_valid
             and (area.get('over_z') is None or _is_number(area['over_z']))
-            and isinstance(area.get('strategy', ''), str))
+            and area.get('strategy', 'forbid') in ('forbid', 'around', 'over'))
 
 
 def _is_calibration(value) -> bool:
     if value is None:
         return True
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or not isinstance(value.get('enabled', False), bool):
         return False
     matrix = value.get('matrix')
     return matrix is None or (isinstance(matrix, (list, tuple)) and len(matrix) == 2
@@ -117,7 +122,8 @@ _CHECKS = {
     'probe_plate': lambda v: v is None or _is_point(v, 2),
     'exclusions': lambda v: isinstance(v, list) and all(map(_is_area, v)),
     'calibration': _is_calibration,
-    'rule_modes': lambda v: isinstance(v, dict) and all(isinstance(mode, str) for mode in v.values()),
+    'rule_modes': lambda v: isinstance(v, dict) and v.keys() <= _default_rule_modes().keys()
+                            and all(mode in ('warn', 'reject') for mode in v.values()),
 }
 
 

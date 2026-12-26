@@ -243,7 +243,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                  status_request=b'?', write_control=None, tool_change_ack=False,
                  on_tool_change=None, tool_command=None, on_tool_command_done=None, reply_timeout=5.0,
                  step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None,
-                 spindle_command=None, error_reset=False):
+                 spindle_command=None, error_reset=False, cancelled=None):
     """
     Send `lines` to GRBL with the character-counting protocol: a new line
     is written only while the bytes of the lines in flight (each line + '\\n')
@@ -252,9 +252,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     a port: all I/O goes through `write` and `readline`.
 
     Without polling, the streamer does not see motion, so a long move can
-    time out. The sender always passes poll_status=True. Also, the streamer
-    sees a stop request only in `write`, so it sees a stop while it polls.
+    time out. The sender always passes poll_status=True.
 
+    :param cancelled:    callable() -> True on Stop, even while the reply fence prevents polling.
     :param lines:        list of str, no line ends, no empty lines.
     :param write:        callable(data: bytes) -> 'ok', 'cancelled', 'port_error' or 'stale'.
         The streamer calls it for each job line and for each status request. On any status
@@ -288,7 +288,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         the tool change is completed by a Cycle Start.
     :param on_tool_change: callable(), once after 0xA3 and the temporary stream's $G reply fence.
     :param on_manual_tool_change: callable(M6 line index), at the manual tool-change reply fence.
-    :param tool_command: callable() -> a queued touch-off/jog command or None, read after the fence in Tool.
+    :param tool_command: callable() -> a queued command, (command, guard) or None after the fence in Tool.
+        A guarded write can return 'refused' without sending a command or expecting an acknowledgement.
         Temporary commands have separate acknowledgements; finish them before issuing Cycle Start.
     :param on_tool_command_done: callable(text), only after a successful touch-off/jog acknowledgement.
         A temporary command/fence error returns 'error' with 'tool_command' and 'last_text', without
@@ -321,6 +322,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     done = 0
     errors = []
     buf = b''
+    partial_until = None
     last_text = ''
     last_progress = clock()
     last_reply = last_progress   # the last time any data came from the controller
@@ -369,10 +371,12 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         return result('line_too_long', line_index=bad_index)
 
     while True:
-        if (spindle_command is not None and not check_mode and not tool_wait and tool_index is None
+        if cancelled is not None and cancelled():
+            return result('cancelled')
+        if (not buf and spindle_command is not None and not check_mode and not tool_wait and tool_index is None
                 and manual_command is None and not sync_inflight and pending_spindle is None):
             pending_spindle = spindle_command()
-        if pending_spindle is not None:
+        if not buf and pending_spindle is not None:
             if validate_stream_lines([pending_spindle], rx_size, max_line) is not None:
                 return result('error', command=pending_spindle, last_text='Spindle command is too long.')
             data = (pending_spindle + '\n').encode('utf-8')
@@ -388,11 +392,11 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 if on_line is not None:
                     on_line(pending_spindle)
                 pending_spindle = None
-        if (done == total and not in_flight and tool_index is None and not tool_wait
+        if (not buf and done == total and not in_flight and tool_index is None and not tool_wait
                 and manual_command is None and pending_spindle is None and not reset_pending):
             break
         # write while the next line fits; the Tool state of a manual M6 takes no motion
-        while (not tool_wait and tool_index is None and manual_command is None
+        while (not buf and not tool_wait and tool_index is None and manual_command is None
                and (sent < total or reset_pending) and pending_spindle is None):
             if reset_pending:
                 # before the next job line: grblHAL refuses it if the line before had an error
@@ -441,7 +445,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                         on_progress(done, total)
                 return result('tool_change', index=next_index)
             changing_tool = tool_change_ack and not check_mode and is_tool_change_line(lines[sent])
-            if changing_tool and (in_flight or poll_pending or buf):
+            if changing_tool and (in_flight or poll_pending):
                 break  # retire every earlier acknowledgement before sending M6
             line = lines[sent]
             if host_tool_change and check_mode:
@@ -498,16 +502,42 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
         if not poll_status:
             arm_dwell()
 
+        if not buf and tool_wait and tool_change_ack and not tool_ready and tool_fence_deadline is None:
+            try:
+                status = control(b'\xa3')
+            except (serial.SerialException, OSError):
+                return result('port_error')
+            if status != 'ok':
+                return result(status)
+            # $G is permitted in Tool. Its synchronous [GC:...] then ok establishes
+            # reply ownership without assuming that an empty serial read drained M6.
+            try:
+                status = write(b'$G\n')
+            except (serial.SerialException, OSError):
+                return result('port_error', tool_command='$G')
+            if status != 'ok':
+                return result(status, tool_command='$G')
+            tool_fence_deadline = clock() + stall_timeout
+            if on_line is not None:
+                on_line('$G')
+
         if (tool_wait and tool_ready and not buf and
                 manual_command is None and tool_command is not None):
             manual_command = tool_command()
             if manual_command is not None:
+                guard = None
+                if isinstance(manual_command, tuple):
+                    manual_command, guard = manual_command
                 if validate_stream_lines([manual_command], rx_size, max_line) is not None:
                     return result('error', tool_command=manual_command, last_text='Tool change command is too long.')
                 try:
-                    status = write((manual_command + '\n').encode('utf-8'))
+                    data = (manual_command + '\n').encode('utf-8')
+                    status = write(data, guard=guard) if guard is not None else write(data)
                 except (serial.SerialException, OSError):
                     return result('port_error')
+                if status == 'refused':
+                    manual_command = None
+                    continue
                 if status != 'ok':
                     return result(status)
                 manual_deadline = clock() + stall_timeout
@@ -521,7 +551,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
             poll_pending = False
             poll_sent_at = None
         # Don't solicit asynchronous parser-state reports while the $G fence is pending.
-        if (poll_status and (not tool_change_ack or not poll_pending) and clock() >= next_poll and
+        if (not buf and poll_status and (not tool_change_ack or not poll_pending) and clock() >= next_poll and
                 tool_fence_deadline is None):
             try:
                 status = write(status_request)
@@ -593,25 +623,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     # a manual M6 of grblHAL: no job line until the tool change is done, after the acknowledge
                     if not tool_wait:
                         tool_wait = True
-                        if tool_change_ack and not tool_ready and tool_fence_deadline is None:
-                            try:
-                                status = control(b'\xa3')
-                            except (serial.SerialException, OSError):
-                                return result('port_error')
-                            if status != 'ok':
-                                return result(status)
-                            # $G is permitted in Tool. Its synchronous [GC:...] then ok establishes
-                            # reply ownership without assuming that an empty serial read drained M6.
-                            try:
-                                status = write(b'$G\n')
-                            except (serial.SerialException, OSError):
-                                return result('port_error', tool_command='$G')
-                            if status != 'ok':
-                                return result(status, tool_command='$G')
-                            tool_fence_deadline = clock() + stall_timeout
-                            if on_line is not None:
-                                on_line('$G')
-                        elif not tool_change_ack and on_tool_change is not None:
+                        if not tool_change_ack and on_tool_change is not None:
                             on_tool_change()
                 elif (state == 'Idle' and not report.get('tool_pending') and
                       (tool_status_requested or not tool_change_ack)):
@@ -709,6 +721,13 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
 
         if tool_fence_deadline is not None and clock() > tool_fence_deadline:
             return result('timeout', tool_command='$G', last_text='Tool change reply fence did not acknowledge.')
+        # A partial reset or ownership report blocks writes and completion even after the last ok.
+        if not buf:
+            partial_until = None
+        elif partial_until is None or b'\n' in chunk:
+            partial_until = clock() + reply_timeout
+        elif clock() >= partial_until:
+            return result('timeout')
         if in_flight or tool_index is not None or tool_wait or sent < total:
             deadline = last_progress + stall_timeout
             if dwell_until is not None and dwell_until > deadline:
@@ -1003,8 +1022,8 @@ class GrblClient:
             if op is not None:
                 op.cancel.set()
             if self._grbl_port_ready():
-                held = self._grbl_write_realtime_locked(b'!')
-                sent = self._grbl_write_realtime_locked(b'\x18') and held
+                held = self._grbl_write_physical_locked(b'!')
+                sent = self._grbl_write_physical_locked(b'\x18') and held
                 port = self.grbl_ser_port
             elif moving:
                 sent = False        # no port took the stop of this motion
@@ -1024,6 +1043,9 @@ class GrblClient:
             sent = False
             self.app.log.error("GrblClient._grbl_shutdown() -> %s" % str(err))
         self._grbl_force_close()
+        if not sent:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "Could not send the shutdown stop. Check the machine and spindle immediately."))
         with self._grbl_op_lock:
             # a stop that nothing confirmed stays known through a second shutdown and a reconnect: only the
             # startup banner and Home (or the reset that keeps the position) end it
@@ -1361,8 +1383,9 @@ class GrblClient:
             # a drained status report is a report: ownership and the GUI know it before any write guard runs
             for line in text.splitlines():
                 if line.startswith('<'):
-                    if self._grbl_publish_status(line, op) is not None:
-                        self._grbl_drained_status = line
+                    self._grbl_publish_status(line, op)
+                    # A malformed newer report must not leave an earlier Check or Idle in force.
+                    self._grbl_drained_status = line
             self._grbl_failure_locked(op, 'error', text, observe=observe)
             if op.failed:
                 return text, 'error'
@@ -1445,6 +1468,10 @@ class GrblClient:
         """
         if self.host.simulation_open() or not self._grbl_port_ready():
             return False
+        return self._grbl_write_physical_locked(data)
+
+    def _grbl_write_physical_locked(self, data):
+        """The caller checked the port. Only shutdown may bypass the simulation guard."""
         try:
             write_all(self.grbl_ser_port, self._grbl_realtime_byte(data))
         except (serial.SerialException, OSError) as err:
@@ -1723,7 +1750,12 @@ class GrblClient:
                         return None
                     if op.motion and (self._grbl_mpg_owned or self._grbl_sd_owned):
                         return None
-                    return self._grbl_drained_status or answer
+                    if self._grbl_drained_status is not None:
+                        answer = self._grbl_drained_status
+                        if parse_grbl_status_state(answer) is None or (
+                                op.motion and parse_grbl_status_report(answer) is None):
+                            return None
+                    return answer
                 if op.failed:
                     return None
         with self._grbl_op_lock:
@@ -2019,7 +2051,7 @@ class GrblClient:
                     raise _GrblProbeAbort('?', '', 'below_depth')
 
             probe_cmd = 'G38.2 Z{0:.4f} F{1:.4f}'.format(depth, probe_fr)
-            # a contact can not be outside the probe move; 0.02 mm is the report rounding
+            # Allow report rounding at depth, never at the clearance used for XY moves.
             slack = 0.02 / 25.4 if str(context.units).upper() == 'IN' else 0.02
             work_points = points if commanded is None else commanded
             for key, (x, y) in work_points.items():
@@ -2030,7 +2062,7 @@ class GrblClient:
                 step('G4 P0', timeout=120.0)
                 text = step(probe_cmd, timeout=probe_timeout)
                 height = self._al_check_probe_reply(probe_cmd, text, key, work_points, tol, offset, scale)
-                if not depth - slack <= height <= travel_z + slack:
+                if not depth - slack <= height or round(height, 4) >= round(travel_z, 4):
                     raise _GrblProbeAbort(probe_cmd, text, 'probe_invalid')
                 if precision:
                     fine_feed, retract = precision

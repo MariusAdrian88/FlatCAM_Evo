@@ -1058,10 +1058,10 @@ def test_unknown_or_moving_board_is_not_idle_and_silence_ends_in_an_alarm(monkey
         wait_for(lambda: not port._startup_pending and not port._active)
         assert state().startswith(b'<Idle')
         status['busy'] = True
-        time.sleep(.05)
+        wait_for(lambda: port.get_queue_state()['board_queued'] is True)
         assert state().startswith(b'<Run')
         status['busy'] = False
-        time.sleep(.05)
+        wait_for(lambda: port.get_queue_state()['board_queued'] is False)
         assert state().startswith(b'<Idle')
         # the host stood still for longer than the limit (a sleep of the PC): no poll of that time counts as silence
         api._silent_since, api._silent_last, api._silent_polls = time.monotonic() - 9, time.monotonic() - 8, 60

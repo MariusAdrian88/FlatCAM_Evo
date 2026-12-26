@@ -85,7 +85,7 @@ def pattern_gcode(L, z_cut, z_move, feed, decimals=4, spindle=0, dwell='G4 P3'):
         return '%.*f' % (decimals, value)
 
     corners = pattern_square(L)
-    lines = ['(Calibration square, side %s mm)' % num(L), 'G21', 'G90', 'G00 Z%s' % num(z_move)]
+    lines = ['(Calibration square, side %s mm)' % num(L), 'G21', 'G90', 'G94', 'G00 Z%s' % num(z_move)]
     if spindle:
         lines += ['M3 S%d' % spindle, dwell]
     lines += ['G00 X%s Y%s' % (num(0), num(0)), 'G01 Z%s F%s' % (num(z_cut), num(feed))]

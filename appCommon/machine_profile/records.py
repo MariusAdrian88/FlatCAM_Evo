@@ -26,6 +26,7 @@ class Frame:
     g92: Optional[XYZ] = None
     tlo: Optional[float] = None             # Z only
     units: Optional[str] = None             # 'mm' or 'inch'
+    tlo_xy: Tuple[Optional[float], Optional[float]] = (0.0, 0.0)
 
 
 @dataclass
@@ -47,6 +48,10 @@ class Setup:
     feed_mode: Optional[str] = 'G94'
     source: Optional[str] = None            # 'controller' = the live state of the controller
     axes: Optional[str] = None              # the axis letters of the controller, 'XYZ' or 'XYZA'; None = 'XYZ'
+    feed: Optional[float] = None            # G94 feed in mm/min
+    spindle: Optional[int] = None           # M3, M4 or M5
+    speed: Optional[float] = None           # modal S, even while stopped
+    tlo_xy: Tuple[float, float] = (0.0, 0.0)   # XY components of a vector tool offset, in mm
 
 
 @dataclass(frozen=True)

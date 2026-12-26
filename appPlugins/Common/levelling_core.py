@@ -346,7 +346,7 @@ class LevellingEngine:
         :param strict:      if True, a program with any move that was not compensated
                              (arcs, relative, unparsed, unknown, frame, cutter, cycles)
                              gives 1 error and None.
-        :param stats:       optional dict that receives 'outside': the count of the samples outside the map.
+        :param stats:       optional dict for the outside sample count and map ceiling in the job's units.
         :return:             {tooluid: levelled G-code text} for every tool
                               in target_obj.tools, or None on error.
         :rtype:              dict | None
@@ -444,6 +444,15 @@ class LevellingEngine:
                     ', '.join('%s %d' % (name, count) for name, count in counts if count > 0)))
                 return None
 
+        if state.get('unsafe_rapid'):
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                _("An XY rapid does not clear the height map"), state['unsafe_rapid']))
+            return None
+        if state.get('unsafe_motion'):
+            self.app.inform.emit('[ERROR_NOTCL] %s: %s' % (
+                _("The path of this move can not be height-compensated"), state['unsafe_motion']))
+            return None
+
         if state['arcs'] > 0:
             self.app.inform.emit(
                 '[WARNING_NOTCL] %s: %d' % (_("Arc moves were not height-compensated"), state['arcs'])
@@ -495,6 +504,8 @@ class LevellingEngine:
 
         if stats is not None:
             stats['outside'] = state['outside']
+            if state['map_ceiling'] is not None:
+                stats['map_ceiling'] = state['map_ceiling'] * text_factor
         if state['outside'] > 0:
             warning = '[WARNING_NOTCL] %s: %d. %s' % (
                 _("Compensation samples outside the measured height map"), state['outside'],
@@ -542,11 +553,12 @@ class LevellingEngine:
         :return: (units of the text, factor); the factor is 1.0 when the text is in the units of the job
         """
         units = str(target_obj.units or '').upper()
-        if target_obj.gcode_imported is True:
+        file_units = getattr(target_obj, 'stream_units', None)
+        if file_units is None and target_obj.gcode_imported is True:
             # a worker calls this: an object that is deleted meanwhile has no obj_options (FlatCAMObj.delete())
             file_units = str((getattr(target_obj, 'obj_options', None) or {}).get('gcode_units') or '').upper()
-            if file_units in ('MM', 'IN') and units in ('MM', 'IN') and file_units != units:
-                return file_units, (25.4 if file_units == 'IN' else 1 / 25.4)
+        if file_units in ('MM', 'IN') and units in ('MM', 'IN') and file_units != units:
+            return file_units, (25.4 if file_units == 'IN' else 1 / 25.4)
         return units, 1.0
 
     def _al_arc_segment(self, target_obj):
@@ -1791,10 +1803,17 @@ class LevellingCore(LevellingEngine):
         for line_no, line in enumerate(stream, start=1):
             parsed = parse_height_map_line(line)
             if parsed is None:
-                if line.strip() != '':
-                    self.app.log.debug(
-                        "LevellingCore.import_height_map() -> could not parse line %d: %r" % (line_no, line)
-                    )
+                row = line.strip()
+                if not row or row.startswith(('(', ';', '#', '//')):
+                    continue
+                fields = row.split(',') if ',' in row else row.split()
+                if any(not field.strip() or field.strip()[0] in '0123456789+-.' for field in fields[:3]):
+                    self.app.inform.emit('[ERROR_NOTCL] %s' % (_("Invalid height map row at line %d.") % line_no))
+                    self.host.al_result_ready_sig.emit(failed)
+                    return
+                self.app.log.debug(
+                    "LevellingCore.import_height_map() -> could not parse line %d: %r" % (line_no, line)
+                )
                 continue
             rows.append(parsed)
             labels.append(line_no)
@@ -1808,8 +1827,13 @@ class LevellingCore(LevellingEngine):
         # A saved height map holds the design points already
         profile = active_profile_of(self.app)
         text = ''.join(stream)
-        header = parse_probe_header(text)
-        map_header = parse_heightmap_header(text)
+        try:
+            header = parse_probe_header(text)
+            map_header = parse_heightmap_header(text)
+        except ValueError:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _("Invalid probe log or height map header."))
+            self.host.al_result_ready_sig.emit(failed)
+            return
         # the 2 functions above read only the first header: a second one must say the same
         if any(len({found.groups() for found in pattern.finditer(text)}) > 1
                for pattern in (PROBE_HEADER, HEIGHTMAP_HEADER)):

@@ -539,7 +539,7 @@ class TestHeightMapCoverage(unittest.TestCase):
 
     def test_bilinear_warns_once_across_tools_without_changing_clamped_values(self):
         tool = make_tool(storage=make_storage_grid([0, 10], [0, 10]))
-        target = make_tool_target({1: 'G21 G90\nG1 X20 Y0 Z-1\n',
+        target = make_tool_target({1: 'G21 G90\nG0 X10 Y0 Z2\nG1 X20 Y0 Z-1\n',
                                    2: 'G1 X30 Y0\nG1 X40 Y0\n'})
         result = tool.levelling.autolevell_gcode(target, 'b')
         self.assertIn('Z-0.8000', result[1])
@@ -575,7 +575,7 @@ class TestConcurrentLevelling(unittest.TestCase):
         results = {}
 
         def run(name):
-            target = make_tool_target({1: 'G21 G90\nG1 X5 Y5 Z-1\n'})
+            target = make_tool_target({1: 'G21 G90\nG0 X5 Y5 Z2\nG1 X5 Y5 Z-1\n'})
             results[name] = tool.levelling.autolevell_gcode(target, 'b', snapshot=snapshots[name])
 
         first = threading.Thread(target=run, args=('A',))
@@ -697,6 +697,40 @@ class TestHeightmapSave(unittest.TestCase):
                 self.assertIsNone(tool.levelling.al_map_calibration)
 
 
+class TestLevelledStart(unittest.TestCase):
+    def prepare(self, source, height, file_units='MM'):
+        from appPlugins.ToolGcodeSender import SenderGen
+
+        tool = make_tool(storage=make_storage_grid([0, 5, 10], [0, 5]))
+        points = [(x, y, height(x)) for x in (0, 5, 10) for y in (0, 5)]
+        target = fake_job(gcode_imported=True, obj_options={'gcode_units': file_units})
+        level = SenderGen._LevelInput('b', (points, 'MM', 1e-6), 1.0, live_modes=('G17', 'G0'))
+        inputs = SenderGen._StartInputs(None, target, source, False, True, 'split', 1.0, 'MM', 4,
+                                       None, 100, 1, 1, level=level)
+        return SenderGen.prepare_levelled_job(inputs, None, tool.levelling.autolevell_gcode, lambda lines: None)
+
+    def test_deleted_inches_do_not_scale_metric_compensation(self):
+        moves = 'G90 G54 G94\nG0 X0 Y0 Z2\nG1 Z-0.1 F10'
+        deleted = self.prepare('/G20\n' + moves, lambda x: 0.254, 'IN')
+        self.assertFalse(deleted.lines)
+        metric = self.prepare('G21\n' + moves, lambda x: 0.254, 'IN')
+        self.assertIn('Z0.154', '\n'.join(metric.lines))
+
+    def test_first_diagonal_rapid_lifts_before_traversing(self):
+        source = 'G21 G90\nG0 X20 Y0 Z2 F100\nG1 Z-0.1'
+        result = self.prepare(source, lambda x: 1.0)
+        self.assertEqual(result.lines[1:3], ['G0 Z2', 'G0 X20 Y0 Z2 F100'])
+        self.assertIn('Z0.9000', result.lines[-1])
+
+    def test_unsafe_moves_are_not_streamed(self):
+        for moves in ('G0 Z0.1\nG1 X10 Y5 Z-0.1 F100',
+                      'G0 X0 Y5 Z2\nG1 Z-0.1 F100\nG4 P0.1 X10',
+                      'G0 X0 Y5 Z2\nG0 Z0.5\nG0 X10\nG1 Z-0.1 F100'):
+            with self.subTest(moves=moves):
+                result = self.prepare('G21 G90 G54 G94\n' + moves, lambda x: 0.8 if x == 5 else 0)
+                self.assertFalse(result.lines)
+
+
 class TestImportHeightMap(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -709,8 +743,18 @@ class TestImportHeightMap(unittest.TestCase):
         return path
 
 
+    def test_bad_map_header_or_missing_height_invalidates_the_file(self):
+        for bad in ('(MP:HEIGHTMAP hash=none units=inch', '0,0,,-8,0,0', 'bad,10,1.5',
+                    '10 20', '(MP: PROBE hash=abc units=inch frame=G54)',
+                    '(MP: HEIGHTMAP hash=none units=inch)',
+                    '(MP:HEIGHTMAP hash=none units=mm)\n(MP : HEIGHTMAP hash=none units=inch)'):
+            with self.subTest(bad=bad):
+                tool = make_tool(storage={}, heights_valid=False)
+                tool.levelling.import_height_map(self._write('map.txt', bad + '\n10,0,0\n'))
+                self.assertFalse(tool.levelling.al_heights_valid)
+
     def test_mach3_comma_format_empty_storage_creates_points(self):
-        path = self._write('mach3.txt', "0.0,0.0,-0.010\n10.0,0.0,-0.020\n")
+        path = self._write('mach3.txt', "; probe,1,2\nX,Y,Z\n0.0,0.0,-0.010\n10.0,0.0,-0.020\n")
         tool = make_tool(storage={}, heights_valid=False)
         tool.levelling.import_height_map(path)
 
@@ -1058,7 +1102,7 @@ class TestApplyAutolevel(unittest.TestCase):
 class TestApplyInputFreshness(unittest.TestCase):
     def setUp(self):
         self.target = make_apply_target({
-            1: 'G21\nG90\nG1 X0 Y0 Z-0.1000\n',
+            1: 'G21\nG90\nG0 X0 Y0 Z2\nG1 X0 Y0 Z-0.1000\n',
             2: 'X10 Y0\n',
         })
         self.tool = make_tool(storage=make_storage_grid([0, 10], [0, 10]))
@@ -1365,6 +1409,7 @@ def make_gcode(paths, cut_z=-0.1, travel_z=2.0, feed=300.0, segment_len=5.0,
     # sitting at Z<=0 a mutant that also levels G0 moves would go unnoticed
     # (every other G0 in this file is at the travel height, which is > 0).
     lines.append("G00 Z-0.0500 (rapid at Z<=0 - must never be levelled)")
+    lines.append("G00 Z" + f(travel_z))
     lines.append("G00 X0.0000 Y0.0000")
 
     lines += ["M05", "G00 X0.0000 Y0.0000", "M2"]
@@ -1718,7 +1763,7 @@ class TestJourneyMultiTool(LevellingJourneyTestCase):
         # machine there (no rapid lift at the end).
         gcode_1 = (
             "G21\nG90\nG94\n"
-            "G00 X{0:.4f} Y{1:.4f}\n"
+            "G00 X{0:.4f} Y{1:.4f} Z2\n"
             "G01 Z-0.1500 F300\n"
         ).format(ax0, ay0)
 
@@ -2008,7 +2053,8 @@ _TC = unittest.TestCase()   # reuse the independent G-code verifier of the journ
 def make_source_job(gerber_path, name):
     """A real camlib.CNCjob with G-code made from a real Gerber file."""
     paths = gerber_toolpaths(gerber_path)
-    gcode = make_gcode(paths, include_arc=False)
+    # The synthetic PLANE reaches Z76.6 over the simple_line fixture.
+    gcode = make_gcode(paths, travel_z=80.0, include_arc=False)
     job = make_real_cncjob()
     job.obj_options = {'name': name, 'type': 'Geometry'}
     job.kind = 'cncjob'
@@ -2277,7 +2323,7 @@ def test_file_controller_incomplete_height_map_makes_no_levelled_job(env, contro
 ARC_G91_MARKER = '(ARC AND G91 BLOCK)'
 ARC_G91_BLOCK = [
     ARC_G91_MARKER,
-    'G00 Z2.0000',
+    'G00 Z80.0000',
     'G00 X1000.0000 Y1000.0000',
     'G01 Z-0.1000 F300.0000',
     'G03 X995.0000 Y1005.0000 I-5.0000 J0.0000',     # quarter arc around (995, 1000)
@@ -2285,7 +2331,7 @@ ARC_G91_BLOCK = [
     'G01 X2.0000 Y1.0000 Z-0.0500',
     'G01 X1.0000',
     'G90',
-    'G00 Z2.0000',
+    'G00 Z80.0000',
 ]
 
 
@@ -2330,7 +2376,7 @@ def test_file_controller_arc_and_g91_block_is_levelled(env):
         assert ((x - 995.0) ** 2 + (y - 1000.0) ** 2) ** 0.5 == pytest.approx(5.0, abs=2e-4)
     assert (cuts[-3][0], cuts[-3][1]) == (995.0, 1005.0)
     assert (cuts[-1][0], cuts[-1][1]) == pytest.approx((998.0, 1006.0), abs=1e-9)
-    assert moves[-1][2] == 2.0                               # the final rapid is not compensated
+    assert moves[-1][2] == 80.0                              # the final rapid is not compensated
 
 
 # --------------------------------------------------------------------------------------
@@ -2904,6 +2950,16 @@ class TestGrblProbeRun(unittest.TestCase):
 
 
 class TestGrblEdgeProbe(unittest.TestCase):
+    def test_unreliable_report_units_prevent_motion(self):
+        for settings in (['$13=1abc'], ['$13=1', '$13=0']):
+            fake = AxisFakeGrbl(replies={'$$': settings + ['ok']})
+            tool = self._tool(fake)
+            tool.on_grbl_edge_probe()
+            run_worker(tool)
+            self.assertIn('$$', fake.commands())
+            self.assertFalse(any(c.startswith(('G0', 'G38')) for c in fake.commands()))
+            self.assertEqual(self._result(tool)['kind'], 'failed')
+
     def _tool(self, fake, units='MM'):
         tool = make_audit_tool(units=units)
         tool.grbl.grbl_ser_port = fake
@@ -3330,6 +3386,15 @@ class TestPrecisionProbing(unittest.TestCase):
     def run_probe(self, tool):
         tool.on_grbl_autolevel()
         run_worker(tool)
+
+    def test_ordinary_probe_requires_clearance_before_next_point(self):
+        for contact in (2.0, 2.01):
+            fake = PrecisionGrbl(coarse=contact)
+            tool, target = TestGrblProbeRun()._tool(fake)
+            self.run_probe(tool)
+            self.assertEqual(fake.probe_count, 1)
+            self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
+            tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_sequence_publishes_only_fine_after_final_retract(self):
         tool, target, fake = self.tool()

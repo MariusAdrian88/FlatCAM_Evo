@@ -327,7 +327,8 @@ def parse_height_map_line(line):
     if not stripped:
         return None
 
-    tokens = [t for t in re.split(r'[,\s]+', stripped) if t != '']
+    # Never shift an auxiliary axis into an empty X, Y or Z field.
+    tokens = stripped.split(',') if ',' in stripped else stripped.split()
     if len(tokens) < 3:
         return None
 
@@ -1720,6 +1721,12 @@ def _level_line(line, state, offset_fn, decimals):
                 line = line[:match.start()] + line[match.end():]
         return line
 
+    if 4.0 in g_words and has_xyz:
+        # A controller can execute these axes under the inherited motion mode.
+        state['unsafe_motion'] = line
+        _lose_axes(state, ['X', 'Y', 'Z'])
+        return line
+
     if non_modal_gs:
         # One-shot code: X/Y/Z here are not work-coordinate moves. A motion or
         # a coordinate change also ends a canned cycle (the next bare hole is
@@ -1864,6 +1871,32 @@ def _level_line(line, state, offset_fn, decimals):
             elif state[axis] is not None:
                 state[axis] += value
 
+    if is_motion and xy_word and state['G'] == 0:
+        if not xy_known or start[:2] != (state['X'], state['Y']):
+            # Compare both physical ends of a diagonal rapid with the same bound
+            # as a drilling cycle. An absolute Z word removes prior compensation.
+            ceiling = state.get('map_ceiling')
+            applied = state['applied']
+            z_from = start[2] + applied if start[2] is not None and applied is not None else None
+            z_to = state['Z'] if absolute and z_val is not None else z_from
+            if absolute is False and z_from is not None and z_val is not None:
+                z_to = z_from + z_val
+            if (z_from is None and absolute and z_match is not None and ceiling is not None
+                    and _in_frame(state) and math.isfinite(z_to) and z_to > ceiling - state['z_ref']
+                    and not _BLOCK_DELETE_RE.match(line) and info['letters'] <= set('NGXYZF')
+                    and all(g in (0, 17, 18, 19, 20, 21, 40, 90, 94) + _WCS_G_CODES for g in g_words)
+                    and all(masked.count(axis) <= 1 for axis in 'XYZ')):
+                # The initial rapid's destination says nothing about the live Z.
+                # Establish its clearance first, in the same units, WCS and mode.
+                # Keep the original N, F and comments on the original block.
+                modes = [text for text, g in zip(info['g_texts'], g_words) if g != 0]
+                lift = ' '.join(modes + ['G0', 'Z' + z_match.group(2)])
+                line = lift + '\n' + line
+                z_from = z_to
+            if (ceiling is None or not _in_frame(state) or z_to is None or z_from is None
+                    or not min(z_to, z_from) > ceiling - state['z_ref']):
+                state['unsafe_rapid'] = line
+
     max_cut = state.get('max_cut')
     if (max_cut is not None and is_motion and state['G'] == 1 and xy_known
             and absolute is not None and has_xyz):
@@ -1916,6 +1949,9 @@ def _level_line(line, state, offset_fn, decimals):
         return line
 
     if state['G'] == 1 and all(state[axis] is not None for axis in ('X', 'Y', 'Z')):
+        if xy_word and not xy_known:
+            # A known endpoint cannot establish the length or path of the first cut.
+            state['unsafe_motion'] = line
         new_z = state['Z'] + offset_fn(state['X'], state['Y'])
         new_z_str = "{0:.{1}f}".format(new_z, decimals)
         state['applied'] = float(new_z_str) - state['Z']

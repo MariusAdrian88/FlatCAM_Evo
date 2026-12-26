@@ -119,10 +119,16 @@ def probe_header(profile: Optional[MachineProfile], units: str, frame: str = 'G5
 
 def parse_probe_header(text: str) -> Optional[dict]:
     """The `(MP:PROBE ...)` data of a probe log or a probing program: {hash, units, frame}, or None without it."""
-    found = PROBE_HEADER.search(text)
-    if found is None:
-        return None
-    return {'hash': found.group(1), 'units': found.group(2), 'frame': found.group(3)}
+    header = None
+    for line in text.splitlines():
+        if not re.search(r'\bMP\s*:\s*PROBE', line, re.IGNORECASE):
+            continue
+        found = PROBE_HEADER.fullmatch(line.strip())
+        if found is None or any('(' in value or ')' in value for value in found.groups()):
+            raise ValueError("Malformed probe header")
+        if header is None:
+            header = {'hash': found.group(1), 'units': found.group(2), 'frame': found.group(3)}
+    return header
 
 
 # a saved height map holds design points, so it must not look like a probe log, which is mapped back on import
@@ -137,10 +143,16 @@ def heightmap_header(digest: Optional[str], units: str) -> str:
 
 def parse_heightmap_header(text: str) -> Optional[dict]:
     """The `(MP:HEIGHTMAP ...)` data of a saved height map: {hash, units}, or None without it."""
-    found = HEIGHTMAP_HEADER.search(text)
-    if found is None:
-        return None
-    return {'hash': found.group(1), 'units': found.group(2)}
+    header = None
+    for line in text.splitlines():
+        if not re.search(r'\bMP\s*:\s*HEIGHT\s*MAP', line, re.IGNORECASE):
+            continue
+        found = HEIGHTMAP_HEADER.fullmatch(line.strip())
+        if found is None:
+            raise ValueError("Malformed height map header")
+        if header is None:
+            header = {'hash': found.group(1), 'units': found.group(2)}
+    return header
 
 
 def check_probe_moves(profile: MachineProfile, setup: Setup, points, travel_z: float, depth: float,
@@ -150,7 +162,8 @@ def check_probe_moves(profile: MachineProfile, setup: Setup, points, travel_z: f
     the plunge to `depth` at the probe `feed` (the probe move itself). The points are the commanded work points
     (already mapped). Without a feed, a feed limit of the profile is unverified for the plunge.
     """
-    lines = ['G20' if str(units).upper() in ('IN', 'INCH') else 'G21', 'G90']
+    lines = ['G20' if str(units).upper() in ('IN', 'INCH') else 'G21', 'G90 G94']
+    setup = dataclasses.replace(setup, feed=None)
     if feed is not None:
         lines.append('F%.4f' % feed)
     for x, y in points:

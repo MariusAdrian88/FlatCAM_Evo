@@ -34,7 +34,9 @@ MM_PER_IN = 25.4
 TWO_PI = 2.0 * math.pi
 AXIS_INDEX = {'X': 0, 'Y': 1, 'Z': 2}
 AXIS_NAME = 'XYZ'
-WCS_IDS = {54.0: 'G54', 55.0: 'G55', 56.0: 'G56', 57.0: 'G57', 58.0: 'G58', 59.0: 'G59'}
+WCS_IDS = {54.0: 'G54', 55.0: 'G55', 56.0: 'G56', 57.0: 'G57', 58.0: 'G58', 59.0: 'G59',
+           59.1: 'G59.1', 59.2: 'G59.2', 59.3: 'G59.3'}
+WCS_BY_P = dict(enumerate(WCS_IDS.values(), start=1))
 KNOWN_LETTERS = 'GMXYZIJKRFSTPLN'
 EXPR_AXIS_RE = re.compile(r'([XYZ])\s*[#\[]')
 CANNED = frozenset((73.0, 74.0, 76.0) + tuple(float(x) for x in range(81, 90)))
@@ -98,12 +100,12 @@ class _State:
         self.wcs: Dict[str, list] = {k: list(v) for k, v in (setup.wcs_offsets or {}).items()}
         self.active = setup.active_wcs
         self.g92 = list(setup.g92) if setup.g92 is not None else [None, None, None]
-        self.tlo = setup.tlo
+        self.tlo = [*setup.tlo_xy, setup.tlo]
         self.m = list(setup.start) if setup.start is not None else [None, None, None]
         self.w = [None, None, None]
-        self.feed: Optional[float] = None
-        self.s_val: Optional[float] = None
-        self.spindle = False
+        self.feed = setup.feed if setup.feed_mode == 'G94' else None
+        self.s_val = setup.speed
+        self.spindle = setup.spindle in (3, 4)
         self.s_events: List[Tuple[int, float]] = []
         self.tool: Optional[int] = None
         self.tool_next: Optional[int] = None
@@ -129,7 +131,7 @@ class _State:
         slot = self.wcs.get(self.active) if self.active else None
         base = slot[a] if slot is not None else None
         g = self.g92[a]
-        t = self.tlo if a == 2 else 0.0
+        t = self.tlo[a]
         if base is None or g is None or t is None:
             return None
         return base + g + t
@@ -152,7 +154,7 @@ class _State:
     def frame(self) -> Frame:
         slot = self.wcs.get(self.active) if self.active else None
         return Frame(wcs_id=self.active, wcs_offset=tuple(slot) if slot is not None else None,
-                     g92=tuple(self.g92), tlo=self.tlo, units=self.units)
+                     g92=tuple(self.g92), tlo=self.tlo[2], units=self.units, tlo_xy=tuple(self.tlo[:2]))
 
     def slot(self, wcs_id: str) -> list:
         return self.wcs.setdefault(wcs_id, [None, None, None])
@@ -330,16 +332,21 @@ class _Interpreter:
                 s.sticky.pop('G41', None)
             elif x in (41.0, 42.0):
                 s.sticky['G41'] = '%s cutter compensation is not verified' % _label(x)
-            elif x in WCS_IDS:
+            elif 54.0 <= x < 60.0:
                 s.sync()
-                s.active = WCS_IDS[x]
+                s.active = WCS_IDS.get(x)
+                if s.active is None:
+                    s.pending.append('%s work coordinate system is unknown' % _label(x))
                 s.recompute_w()
             elif x == 53.0:
                 g53 = True
             elif x in (0.0, 1.0, 2.0, 3.0) or x in PROBES:
                 motion = _label(x)
                 s.mode = motion
-            elif x in (10.0, 92.0, 92.1, 43.1, 49.0, 28.0, 30.0):
+            elif x in (92.1, 49.0):
+                # GRBL computes the target with the old offsets, then cancels them.
+                continue
+            elif x in (10.0, 92.0, 43.1, 28.0, 30.0):
                 consumer = x
             elif x in CANNED:
                 s.mode = 'unsupported ' + _label(x)
@@ -349,7 +356,7 @@ class _Interpreter:
                 s.mode = None
             elif x == 43.0:
                 s.sync()
-                s.tlo = None
+                s.tlo[2] = None
                 s.recompute_w()
                 s.pending.append('G43 uses the tool table (not verified)')
             else:
@@ -365,27 +372,32 @@ class _Interpreter:
         has_arc_words = any(k in vals for k in 'IJKR')
         if consumer is not None:
             self._consume(number, raw, consumer, vals, ax, unk)
-            return
-        if ax or unk or (has_arc_words and s.mode in ('G2', 'G3')):
+        elif ax or unk or (has_arc_words and s.mode in ('G2', 'G3')):
             self._motion(number, raw, s.mode, vals, ax, unk, g53=g53)
         elif has_arc_words or (g53 and not ax):
             s.pending.append('arc word without an arc move')
+        if 92.1 in g or 49.0 in g:
+            s.sync()
+            if 92.1 in g:
+                s.g92 = [0.0, 0.0, 0.0]
+            if 49.0 in g:
+                s.tlo = [0.0, 0.0, 0.0]
+                s.sticky.pop('G43.1', None)
+            s.recompute_w()
 
     # ------------------------------------------------------------ consumers of axis words
     def _consume(self, number, raw, x, vals, ax, unk):
         s = self.s
         f = s.f
         s.sync()
-        if x == 92.1:
-            s.g92 = [0.0, 0.0, 0.0]
-            s.recompute_w()
-        elif x == 49.0:
-            s.tlo = 0.0
-            s.recompute_w()
-        elif x == 43.1:
+        if x == 43.1:
             if set(ax) - {2} or 2 not in ax:
                 s.pending.append('G43.1 needs a Z word only')
-            s.tlo = ax[2] * f if (2 in ax and f) else None
+            for a in (0, 1):
+                if s.tlo[a] != 0.0 or a in ax or a in unk:
+                    s.tlo[a] = None
+                    s.sticky['G43.1'] = 'G43.1 with a vector tool offset is not verified'
+            s.tlo[2] = ax[2] * f if (2 in ax and f) else None
             s.recompute_w()
         elif x == 92.0:
             if not ax and not unk:
@@ -395,7 +407,7 @@ class _Interpreter:
                     continue
                 slot = s.wcs.get(s.active) if s.active else None
                 base = slot[a] if slot is not None else None
-                t = s.tlo if a == 2 else 0.0
+                t = s.tlo[a]
                 if a in unk or f is None or base is None or t is None or s.m[a] is None:
                     s.g92[a] = None
                 else:
@@ -415,7 +427,7 @@ class _Interpreter:
             s.pending.append('G10 form is not verified')
             return
         p = int(p)
-        wcs_id = s.active if p == 0 else (WCS_IDS.get(53.0 + p) if 1 <= p <= 6 else None)
+        wcs_id = s.active if p == 0 else WCS_BY_P.get(p)
         if wcs_id is None:
             s.pending.append('G10 P%d: WCS is unknown' % p)
             return
@@ -428,7 +440,7 @@ class _Interpreter:
             elif level == 2.0:
                 slot[a] = ax[a] * f
             else:
-                t = s.tlo if a == 2 else 0.0
+                t = s.tlo[a]
                 if s.m[a] is None or s.g92[a] is None or t is None:
                     slot[a] = None
                 else:

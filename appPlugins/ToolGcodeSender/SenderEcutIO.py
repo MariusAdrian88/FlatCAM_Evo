@@ -196,6 +196,7 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             'SH9001 inputs I0–I15: raw 1 means closed to Vo12V. Active Low treats raw 0 as active; '
             'use it for a normally closed switch that opens on a limit or broken wire. '
             'Home and limits may share an input. Logical states use applied settings. '
+            'Both the ESTOP row and the E-stop input under Safety support only I0–I15. '
             'Sensor homing and probing require separate opt-in under Not verified and correctly configured inputs. '
             'Probe results are unverified stationary controller counts, not a calibrated contact latch. '
             'Probing is available as an explicit operation, not inside a prepared job.'))
@@ -404,11 +405,11 @@ class EcutHardwareTabs(QtWidgets.QWidget):
             return self._spin(('safety', key), 0, 250)
 
         self._form_page(_('Safety'), _(
-            'The E-stop input here is an extra to the ESTOP row of Input signals: with both on, the pin and the '
-            'active level must agree.'), 'safety', (
+            'This E-stop input and the ESTOP row under Input signals support only I0–I15. '
+            'If both are enabled, the pin and active level must agree.'), 'safety', (
                 ('estop_input_enabled', _('E-stop input enabled'), _('Use this pin as an emergency stop.'),
                  check('estop_input_enabled')),
-                ('estop_input_pin', _('E-stop input pin'), _('Input number; 16 to 31 are expansion inputs.'),
+                ('estop_input_pin', _('E-stop input pin'), _('Use I0–I15. Expansion inputs lack continuous status.'),
                  self._spin(('safety', 'estop_input_pin'), 0, 31)),
                 ('estop_polarity', _('E-stop active level'), _('The level of the pin that stops the machine.'),
                  self._combo(('safety', 'estop_polarity'), [(_('Active Low'), 0), (_('Active High'), 1)])),
@@ -601,6 +602,10 @@ class EcutHardwareTabs(QtWidgets.QWidget):
 
     def values(self):
         result = self._pending()
+        safety = result.get('safety', {})
+        if safety.get('estop_input_enabled') and safety.get('estop_input_pin', 0) not in range(16):
+            raise ValueError(_('Legacy E-stop input I%s is unsupported; disable it or select I0–I15.')
+                             % safety['estop_input_pin'])
         for name, signal in result.get('inputs', {}).items():
             if signal.get('enabled') and signal.get('pin', 0) not in range(16):
                 raise ValueError(_('%s uses an unverified expansion input; disable it or select I0–I15.') % name)
