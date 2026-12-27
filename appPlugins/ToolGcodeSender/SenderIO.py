@@ -354,6 +354,25 @@ class SenderIOController:
             return _("The controller is in Hold or Door")
         if not wanted:
             return None
+        # Energizing a load (spindle, coolant or aux, under any alias or inversion) takes the
+        # shared tool-setup gate and fresh feedback, at the click and again in the write guard.
+        # Switching off above stays permitted.
+        tool = self.tool
+        setup = getattr(tool, '_output_setup_block', None)
+        if callable(setup):
+            reason = setup(True)
+        else:
+            reason = tool._tool_setup_block('spindle')
+            if reason is None and getattr(tool, '_plate_on_board', False):
+                reason = tool._plate_text()
+        if reason is not None:
+            return reason
+        if self.kind == 'grbl':
+            if self.report_time is None or self.clock() - self.report_time > IO_STALE_S:
+                return _("no fresh status")
+        elif self.kind == 'ecut':
+            if not (self.ecut_state.get('fresh') and self.ecut_state.get('configured')):
+                return _("no fresh status")
         if self.kind == 'ecut':
             # the E-Cut outputs carry the role names of the board settings; 1 pin can have several
             roles = next((e['names'] for e in self.ecut_outputs if e['names'][0] == name), [])
@@ -521,6 +540,11 @@ class SenderIOController:
         sent = False
         with tool.grbl._grbl_op_lock:
             reason = self.block_reason(for_write=True)
+            if reason is None:
+                reason = self._output_refusal(name, wanted)
+            if reason is None and self.kind == 'grbl' and \
+                    (self.report_time is None or self.clock() - self.report_time > IO_STALE_S):
+                reason = _("no fresh status")   # the toggle follows the shown state: stale could switch on
             if reason is None and tool.grbl._controller_state.split(':')[0] not in ('Idle', 'Run', 'Hold'):
                 reason = _("The controller is not ready")
             if reason is None:
@@ -607,7 +631,9 @@ class SenderIOController:
         pending['accepted'] = True
 
         def guard():
-            return None if self._current(pending) else _("The request is old")
+            if not self._current(pending):
+                return _("The request is old")
+            return self._output_refusal(name, wanted)
 
         tool._ecut_settings_task(op, None, 'output', (entry['pin'], wanted != entry['inverted'], self.revision),
                                  guard, token=pending)

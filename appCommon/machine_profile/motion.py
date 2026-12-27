@@ -92,7 +92,8 @@ def heidenhain_code(body: str) -> Optional[str]:
 
 
 class _State:
-    def __init__(self, setup: Setup):
+    def __init__(self, setup: Setup, numeric=False):
+        self.q = _f32 if numeric else float
         self.units = setup.units
         self.dist = setup.distance_mode
         self.arc_mode = setup.arc_mode
@@ -122,6 +123,9 @@ class _State:
         # the Sinumerik ISO dialect (G291); `started`: a block with code was read
         self.iso = False
         self.started = False
+        if numeric:
+            for values in [self.m, self.g92, self.tlo, *self.wcs.values()]:
+                values[:] = [None if v is None else self.q(v) for v in values]
         self.recompute_w()
 
     # ---- units and offsets
@@ -136,7 +140,7 @@ class _State:
         t = self.tlo[a]
         if base is None or g is None or t is None:
             return None
-        return base + g + t
+        return self.q(self.q(base + g) + t)
 
     def sync(self):
         for a in range(3):
@@ -197,14 +201,17 @@ def _grbl_number(word, limit):
 
 
 class _Interpreter:
-    def __init__(self, setup: Setup):
+    def __init__(self, setup: Setup, controller_math=False):
         self.setup = setup
-        self.s = _State(setup)
         self.axes = setup.axes or 'XYZ'
         self.records: List[MotionRecord] = []
         dialect = (setup.dialect or '').lower()
         self.grbl_arcs = 'grbl' in dialect or (setup.source == 'controller' and dialect not in ('ecut', 'e-cut'))
         self.grbl_digits = setup.grbl_digits or (9 if 'grblhal' in dialect and setup.source != 'controller' else 8)
+        # Nominal interpretation remains available to geometric rewriting. Safety checks walk
+        # the emitted words with the controller's parser and round every stored operation.
+        self.numeric = controller_math and self.grbl_arcs
+        self.s = _State(setup, numeric=self.numeric)
         self.truncated = False
         self.grbl_xy = None
 
@@ -236,12 +243,14 @@ class _Interpreter:
             tokens = WORD_RE.findall(code)
             if self.grbl_arcs:
                 self.grbl_words = {k: v for k, v in tokens if k in 'XYIJ'}
-                # Only overlong words need GRBL's digit limit. Keep ordinary decimal
-                # values exact at profile boundaries instead of rounding them to float32.
+                # Rewriters keep ordinary decimals nominal; the output check also parses
+                # short length words, whose binary32 rounding can change the emitted path.
                 words = []
                 for letter, value in tokens:
-                    if len(value.lstrip('+-').replace('.', '')) > self.grbl_digits:
+                    overlong = len(value.lstrip('+-').replace('.', '')) > self.grbl_digits
+                    if overlong:
                         self.truncated = True
+                    if overlong or (self.numeric and letter in 'XYZIJKRF'):
                         words.append((letter, _grbl_number(value, self.grbl_digits)))
                     else:
                         words.append((letter, float(value)))
@@ -420,7 +429,7 @@ class _Interpreter:
 
         # the F word is in the units of its block: a G20/G21 of the same block applies first
         if 'F' in vals:
-            s.feed = vals['F'] * s.f if s.f else None
+            s.feed = s.q(vals['F'] * s.q(s.f)) if s.f else None
             if s.feed is not None and s.heidenhain and s.units == 'inch':
                 # G70 programs the feed in 1/10 inch/min
                 s.feed /= 10.0
@@ -453,7 +462,7 @@ class _Interpreter:
                 if s.tlo[a] != 0.0 or a in ax or a in unk:
                     s.tlo[a] = None
                     s.sticky['G43.1'] = 'G43.1 with a vector tool offset is not verified'
-            s.tlo[2] = ax[2] * f if (2 in ax and f) else None
+            s.tlo[2] = s.q(ax[2] * s.q(f)) if (2 in ax and f) else None
             s.recompute_w()
         elif x == 92.0:
             if not ax and not unk:
@@ -467,7 +476,8 @@ class _Interpreter:
                 if a in unk or f is None or base is None or t is None or s.m[a] is None:
                     s.g92[a] = None
                 else:
-                    s.g92[a] = s.m[a] - base - t - ax[a] * f
+                    v = s.q(ax[a] * s.q(f))
+                    s.g92[a] = s.q(s.q(s.q(s.m[a] - base) - v) - t)
                 s.w[a] = ax[a] * f if (a in ax and f) else None
         elif x == 10.0:
             self._g10(vals, ax, unk)
@@ -494,13 +504,14 @@ class _Interpreter:
             if a in unk or f is None:
                 slot[a] = None
             elif level == 2.0:
-                slot[a] = ax[a] * f
+                slot[a] = s.q(ax[a] * s.q(f))
             else:
                 t = s.tlo[a]
                 if s.m[a] is None or s.g92[a] is None or t is None:
                     slot[a] = None
                 else:
-                    slot[a] = s.m[a] - s.g92[a] - t - ax[a] * f
+                    v = s.q(ax[a] * s.q(f))
+                    slot[a] = s.q(s.q(s.q(s.m[a] - s.g92[a]) - v) - t)
         s.recompute_w()
 
     def _home(self, number, raw, name, vals, ax, unk):
@@ -545,7 +556,7 @@ class _Interpreter:
                     s.m[a] = s.w[a] = None
                     reasons.append('units unknown')
                     continue
-                v = ax[a] * f
+                v = s.q(ax[a] * s.q(f))
                 if g53:
                     s.m[a] = v
                     off = s.off(a)
@@ -553,9 +564,15 @@ class _Interpreter:
                 elif s.dist == 'G90':
                     off = s.off(a)
                     s.w[a] = v
-                    s.m[a] = None if off is None else v + off
+                    if off is None:
+                        s.m[a] = None
+                    elif self.numeric:
+                        base = s.q(s.wcs[s.active][a] + s.g92[a])
+                        s.m[a] = s.q(s.q(v + base) + s.tlo[a])
+                    else:
+                        s.m[a] = v + off
                 elif s.dist == 'G91':
-                    s.m[a] = None if s.m[a] is None else s.m[a] + v
+                    s.m[a] = None if s.m[a] is None else s.q(s.m[a] + v)
                     s.w[a] = None if s.w[a] is None else s.w[a] + v
                 else:
                     s.m[a] = s.w[a] = None
@@ -564,7 +581,9 @@ class _Interpreter:
         end_w, end_m = tuple(s.w), tuple(s.m)
         # Keep the controller's parsed coordinates separate from nominal geometry
         # used by transformations and by the rest of the profile checks.
-        if self.grbl_arcs and f is not None:
+        if self.numeric:
+            self.grbl_start, self.grbl_xy = start_m[:2], end_m[:2]
+        elif self.grbl_arcs and f is not None:
             self.grbl_start = self.grbl_xy or start_m[:2]
             xy = list(self.grbl_start)
             for a, letter in enumerate('XY'):
@@ -636,10 +655,29 @@ class _Interpreter:
             dx, dy = ex - sx, ey - sy
             cx = (sx + ex) / 2.0 + sign * h * dy / d
             cy = (sy + ey) / 2.0 - sign * h * dx / d
+            if self.numeric:
+                # gcode.c constructs the R center from the rounded chord, not its
+                # nominal decimal endpoints. Preserve diameters (h == 0) as half turns.
+                q = s.q
+                r = q(vals['R'] * q(f))
+                dx, dy = q(ex - sx), q(ey - sy)
+                h2 = q(q(q(4.0 * r) * r) - q(dx * dx))
+                h2 = q(h2 - q(dy * dy))
+                if h2 < 0:
+                    reasons.append('R is smaller than half of the controller chord')
+                    return None
+                h = q(-q(math.sqrt(h2)) / q(math.hypot(dx, dy)))
+                if not cw:
+                    h = -h
+                if r < 0:
+                    h = -h
+                i = q(0.5 * q(dx - q(dy * h)))
+                j = q(0.5 * q(dy + q(dx * h)))
+                cx, cy = q(sx + i), q(sy + j)
         elif 'I' in vals or 'J' in vals:
-            i, j = vals.get('I', 0.0) * f, vals.get('J', 0.0) * f
+            i, j = (s.q(vals.get(k, 0.0) * s.q(f)) for k in 'IJ')
             if s.arc_mode == 'G91.1':
-                cx, cy = sx + i, sy + j
+                cx, cy = s.q(sx + i), s.q(sy + j)
             elif s.arc_mode == 'G90.1':
                 if s.dialect == 'GRBL_11':
                     reasons.append('G90.1 is not verified for GRBL_11')
@@ -666,7 +704,26 @@ class _Interpreter:
         a0 = math.atan2(sy - cy, sx - cx)
         a1 = math.atan2(ey - cy, ex - cx)
         extent = (a0 - a1) % TWO_PI if cw else (a1 - a0) % TWO_PI
-        if coincident:
+        rounding_error = 0.0
+        if self.numeric:
+            # mc_arc starts with -offset, which need not equal start - rounded_center.
+            rx, ry = -i, -j
+            if 'R' not in vals and s.arc_mode == 'G90.1':
+                rx, ry = s.q(sx - cx), s.q(sy - cy)
+            tx, ty = s.q(ex - cx), s.q(ey - cy)
+            cross = s.q(s.q(rx * ty) - s.q(ry * tx))
+            dot = s.q(s.q(rx * tx) + s.q(ry * ty))
+            angle = s.q(math.atan2(cross, dot))
+            if cw:
+                if angle >= -GRBL_ARC_EPSILON:
+                    angle = s.q(angle - s.q(TWO_PI))
+            elif angle <= GRBL_ARC_EPSILON:
+                angle = s.q(angle + s.q(TWO_PI))
+            extent = abs(angle)
+            # Rotation preserves the distance between these two start vectors. This
+            # bounds the whole controller sweep, without refusing harmless small arcs.
+            rounding_error = math.hypot(sx - cx - rx, sy - cy - ry)
+        elif coincident:
             extent = TWO_PI
         elif extent < math.pi and self.grbl_arcs:
             # GRBL 1.1h mc_arc adds a turn when the single-precision directed travel is at or
@@ -686,7 +743,7 @@ class _Interpreter:
                 extent += TWO_PI
         # P = the number of turns: each turn after the first adds a full circle
         extent += (int(turns) - 1) * TWO_PI
-        return (cx, cy, start_m[2]), 'cw' if cw else 'ccw', extent
+        return (cx, cy, start_m[2]), 'cw' if cw else 'ccw', extent, rounding_error
 
     # ------------------------------------------------------------ record
     def _emit(self, number, raw, mode, start_w, end_w, start_m, end_m, reasons, arc=None, no_xy=False):
@@ -702,15 +759,17 @@ class _Interpreter:
             reasons.append(_unknown_text(end_m, 'end', s))
         # the geometry of an arc stays with an unrelated reason (M8), so the check still follows its path
         if arc is not None:
-            center, direction, extent = arc
+            center, direction, extent, rounding_error = arc
         else:
             center = direction = extent = None
+            rounding_error = 0.0
         # an unknown (None) or other feed mode: the F value can not be compared with a limit in mm/min
         feed = s.feed if s.feed_mode == 'G94' else None
         self.records.append(MotionRecord(
             line=number, block=raw.strip(), start_w=tuple(start_w), end_w=tuple(end_w), frame=s.frame(),
             start_m=sm, end_m=em, motion_mode=mode, arc_center=center, arc_direction=direction,
-            arc_extent=extent, feed=feed, s=s.s_val if s.spindle else None, tool=s.tool, tool_diameter=s.dia,
+            arc_extent=extent, arc_rounding_error=rounding_error, feed=feed,
+            s=s.s_val if s.spindle else None, tool=s.tool, tool_diameter=s.dia,
             unverified_reason='; '.join(dict.fromkeys(reasons)) if reasons else None,
             end_m_axes=None if end_m is None else tuple(end_m), s_events=s_events, no_xy_motion=no_xy))
 
@@ -734,7 +793,7 @@ def interpret(text: str, setup: Setup) -> List[MotionRecord]:
 
 def interpretations_for_check(text: str, setup: Setup):
     """An unidentified controller may be grblHAL in compatibility mode. Check both complete paths."""
-    interpreter = _Interpreter(setup)
+    interpreter = _Interpreter(setup, controller_math=True)
     yield interpreter.run(text)
     if interpreter.truncated and setup.source == 'controller' and setup.grbl_digits is None:
-        yield interpret(text, replace(setup, grbl_digits=9))
+        yield _Interpreter(replace(setup, grbl_digits=9), controller_math=True).run(text)

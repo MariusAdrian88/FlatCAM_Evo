@@ -256,6 +256,9 @@ class FakeGrbl:
             return
         if cmd in ('!', '~', ''):
             return
+        if cmd == '$N':
+            self._send('$N0=', '$N1=', 'ok')
+            return
         if cmd == '$$':
             if self.has_report_setting:
                 self._send('$10=1', '$13=%d' % (1 if self.report_inches else 0), 'ok')
@@ -341,8 +344,8 @@ class MovingAxisFakeGrbl(AxisFakeGrbl):
 
     def _answer(self, cmd):
         if cmd == '?':
-            self._send('<Idle|MPos:%.4f,%.4f,0.000|FS:0,0>' % (
-                self._report(self.x), self._report(self.y)))
+            self._send('<Idle|MPos:%.4f,%.4f,%.4f|FS:0,0>' % (
+                self._report(self.x), self._report(self.y), self._report(self.z)))
             return
         super()._answer(cmd)
 
@@ -359,10 +362,6 @@ class OffsetAxisFakeGrbl(AxisFakeGrbl):
         if cmd == '$#':
             self._send('[G54:%.4f,%.4f,%.4f]' % tuple(self._report(value) for value in self.offset),
                        '[G92:0,0,0]', '[TLO:0]', 'ok')
-            return
-        if cmd == '?':
-            self._send('<Idle|MPos:%.4f,%.4f,%.4f|FS:0,0>' % tuple(
-                self._report(value) for value in self.offset))
             return
         super()._answer(cmd)
 
@@ -3133,6 +3132,64 @@ class TestGrblProbeRun(unittest.TestCase):
         self._run(tool)
         self._assert_stopped_at_probe(tool, fake, probes=2)
 
+    def test_stopped_position_behind_the_contact_is_not_published(self):
+        # Downward probe to a contact at -0.8: stopping above it (+0.6) can not be
+        # deceleration past the contact, but stopping below it (-0.9) can.
+        for stopped, valid in ((0.6, False), (-0.9, True)):
+            with self.subTest(stopped=stopped):
+                fake = FakeGrbl(heights={(0.0, 0.0): -0.8, (10.0, 0.0): -0.8})
+                original = fake._answer
+
+                def answer(cmd):
+                    original(cmd)
+                    if cmd.startswith('G38.2') and fake.probe_count == 1:
+                        fake.z = stopped
+
+                fake._answer = answer
+                tool, target = self._tool(fake)
+                self._run(tool)
+                if valid:
+                    self.assertEqual(fake.probe_count, 2)
+                    self.assertTrue(tool.levelling.al_heights_valid)
+                    tool.levelling._al_on_height_map_ready.assert_called_once()
+                else:
+                    # the stopped position is read back ($G/$$/$#/?) before the hold
+                    self.assertEqual(fake.probe_count, 1)
+                    self.assertFalse([c for c in self._after_last_probe(fake)
+                                      if c.startswith(('G0 ', 'G38'))])
+                    self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+                    self.assertFalse(tool.levelling.al_heights_valid)
+                    tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_stopped_position_uses_the_report_resolution(self):
+        # Reports in inches: 1 report step is 0.00254 mm, not the 0.001 mm step.
+        for stopped, valid in ((-0.798, True), (0.6, False)):
+            with self.subTest(stopped=stopped):
+                fake = FakeGrbl(heights={(0.0, 0.0): -0.8, (10.0, 0.0): -0.8},
+                                report_inches=True)
+                original = fake._answer
+
+                def answer(cmd):
+                    original(cmd)
+                    if cmd.startswith('G38.2') and fake.probe_count == 1:
+                        fake.z = stopped
+
+                fake._answer = answer
+                tool, target = self._tool(fake)
+                self._run(tool)
+                if valid:
+                    self.assertEqual(fake.probe_count, 2)
+                    self.assertTrue(tool.levelling.al_heights_valid)
+                    self.assertAlmostEqual(
+                        tool.levelling.al_voronoi_geo_storage[1]['height'], -0.8, delta=0.0026)
+                else:
+                    self.assertEqual(fake.probe_count, 1)
+                    self.assertFalse([c for c in self._after_last_probe(fake)
+                                      if c.startswith(('G0 ', 'G38'))])
+                    self.assertEqual(tool.grbl._grbl_recovery, 'needs_reset')
+                    self.assertFalse(tool.levelling.al_heights_valid)
+                    tool.levelling._al_on_height_map_ready.assert_not_called()
+
     def test_a_contact_outside_the_probe_range_is_not_published(self):
         for z in (-99.0, 2.5):     # depth -1, travel Z 2
             with self.subTest(z=z):
@@ -3295,6 +3352,50 @@ class TestGrblEdgeProbe(unittest.TestCase):
         self.assertEqual(fake.commands().count('G38.2 Y5.0000 F100.0000'), 1)
         self.assertEqual(fake.commands().count('G38.2 Y-5.0000 F100.0000'), 1)
 
+    def test_unattained_lift_stops_before_the_lateral_return(self):
+        fake = AxisFakeGrbl(edges={'xplus': 3.0, 'xminus': -3.0, 'yplus': 3.0, 'yminus': -3.0})
+        original = fake._answer
+
+        def answer(cmd):
+            original(cmd)
+            if cmd.startswith('G0 Z'):
+                fake.z = 0.0        # the lift is acknowledged but never attained
+
+        fake._answer = answer
+        tool = self._tool(fake)
+        tool.on_grbl_center_probe()
+        run_worker(tool)
+        result = self._result(tool)
+        self.assertEqual(result['kind'], 'failed')
+        self.assertNotIn('center', result)
+        self.assertEqual(fake.probe_count, 1)
+        self.assertNotIn('G0 X0.0000 Y0.0000', fake.commands())
+
+    def test_stopped_position_behind_the_contact_is_not_published(self):
+        # xplus contact at 3.0: stopping at 2.5 is behind it, stopping at 3.4 is
+        # ordinary deceleration past it in the probing direction.
+        for stopped, valid in ((2.5, False), (3.4, True)):
+            with self.subTest(stopped=stopped):
+                fake = AxisFakeGrbl(edges={'xplus': 3.0})
+                original = fake._answer
+
+                def answer(cmd):
+                    original(cmd)
+                    if cmd.startswith('G38.2'):
+                        fake.x = stopped
+
+                fake._answer = answer
+                tool = self._tool(fake)
+                tool.on_grbl_edge_probe()
+                run_worker(tool)
+                result = self._result(tool)
+                if valid:
+                    self.assertEqual(result['kind'], 'edge')
+                    self.assertEqual(result['contact'], (3.0, 0.0, 0.0))
+                else:
+                    self.assertEqual(result['kind'], 'failed')
+                    self.assertEqual(fake.probe_count, 1)
+                    self.assertNotIn('G0 X2.0000', fake.commands())
 
     def test_cancel_between_contacts_publishes_no_partial_result(self):
         fake = AxisFakeGrbl(edges={'xplus': 3.2, 'xminus': -3.8, 'yplus': 2.5, 'yminus': -1.5})
@@ -3525,8 +3626,8 @@ def run_home(tool):
     tool.on_grbl_homing()
     if not tool.app.worker_task.emit.call_args_list:
         return
-    ticks = iter(range(10000))
-    with patch('appPlugins.Common.grbl.grbl_client.time.monotonic', side_effect=lambda: next(ticks)), \
+    ticks = iter(range(100000))
+    with patch('appPlugins.Common.grbl.grbl_client.time.monotonic', side_effect=lambda: next(ticks) / 10), \
             patch('appPlugins.Common.grbl.grbl_client.time.sleep'):
         run_worker(tool)
 
@@ -3694,6 +3795,29 @@ class TestPrecisionProbing(unittest.TestCase):
                     self.assertNotIn('G0 Z0.4000', fake.commands())
                 else:
                     self.assertIn('G0 Z-0.0600', fake.commands())
+                tool.levelling._al_on_height_map_ready.assert_not_called()
+
+    def test_stopped_position_behind_the_contact_is_not_published(self):
+        # Stopping at 0 is above both contacts (-0.1 coarse, -0.12 fine) but below
+        # the retract and clearance heights the old checks compared against.
+        for stage, probes in ((1, 1), (2, 2)):
+            with self.subTest(stage=stage):
+                tool, target, fake = self.tool()
+                original = fake._answer
+
+                def answer(cmd):
+                    original(cmd)
+                    if cmd.startswith('G38.2') and fake.probe_count == stage:
+                        fake.z = 0.0
+
+                fake._answer = answer
+                self.run_probe(tool)
+                self.assertEqual(fake.probe_count, probes)
+                if stage == 1:
+                    self.assertNotIn('G0 Z0.4000', fake.commands())
+                self.assertEqual(fake.commands().count('G0 Z2.0000'), 1)
+                self.assertNotIn('G0 X10.0000 Y0.0000', fake.commands())
+                self.assertFalse(tool.levelling.al_heights_valid)
                 tool.levelling._al_on_height_map_ready.assert_not_called()
 
     def test_active_probe_pin_blocks_the_move_and_the_map(self):

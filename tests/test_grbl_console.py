@@ -2385,6 +2385,30 @@ class TestDockedJogPage(unittest.TestCase):
                 self.assertEqual(port.commands(), [])
                 self.assertIn('Travel Z', self.app.inform.emit.call_args.args[0])
 
+    def test_origin_jog_rejects_conflicting_clearance_evidence(self):
+        from tests.test_levelling_tool import FakeGrbl
+
+        self.tool.app.worker_task.emit.side_effect = lambda task: task['fcn']()
+        self.tool.units = self.app.app_units = 'MM'
+        for fields, inches, travel, allowed in (
+                ('MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0', False, 15, False),
+                ('MPos:0,0,-5|MPos:0,0,15|WCO:0,0,0', False, 15, False),
+                ('MPos:0,0,-5|WCO:0,0,0|WCO:0,0,-20', False, 15, False),
+                ('MPos:0,0,-5|WCO:0,0,0', False, 15, False),
+                ('MPos:0,0,10|WCO:0,0,-5', False, 15, True),
+                ('MPos:0.000,0.000,10.000|WPos:0.000,0.000,15.001|WCO:0.000,0.000,-5.000',
+                 False, 15, True),
+                ('MPos:0,0,-0.5000|WPos:0,0,0.5000|WCO:0,0,0', True, 12.7, False),
+                ('MPos:0,0,0.5000|WCO:0,0,0', True, 12.7, True),
+                ('MPos:0,0,0.5000|WCO:0,0,0', False, 12.7, False)):
+            with self.subTest(fields=fields):
+                port = FakeGrbl(replies={'?': ['<Idle|%s>' % fields]})
+                self.connect(port)
+                self.tool.grbl._grbl_report_inches = inches
+                self.app.options['tools_grbl_travelz'] = travel
+                self.tool.on_grbl_jog('origin')
+                self.assertEqual(any('X0.0 Y0.0' in c for c in port.commands()), allowed, port.commands())
+
     def test_check_mode_refusal_does_not_jog_on_release(self):
         from PyQt6 import QtTest
         port = self.native_ready()
@@ -3790,10 +3814,13 @@ class TestActionRules(unittest.TestCase):
         with patch.object(PendantServer, 'start'):
             tool._pendant_start()
         self.addCleanup(tool._pendant_stop)
+        tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
 
         def call(path='/state', body=None):
             cls = tool._pendant._handler()
             handler = object.__new__(cls)
+            if body is not None:
+                body = dict(self.pendant_args(tool, {}), **body)
             data = json.dumps(body).encode()
             handler.path = path + '?t=tok'
             handler.client_address = ('127.0.0.1', 50000)
@@ -3804,6 +3831,11 @@ class TestActionRules(unittest.TestCase):
             (handler.do_GET if body is None else handler.do_POST)()
             return replies.pop()
         return call, posted
+
+    @staticmethod
+    def pendant_args(tool, args):
+        from appPlugins.ToolGcodeSender.SenderPendant import PendantServer
+        return dict(args, seq=PendantServer.state_number(), machine=tool._pendant_machine())
 
     def test_pendant_state_ages_shows_recovery_and_units(self):
         from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_report
@@ -3856,6 +3888,7 @@ class TestActionRules(unittest.TestCase):
         tool, fake = self.make()
         call, posted = self.pendant_state(tool)
         self.situation(tool, 'stream_run')
+        tool._pendant_set(report_time=tool._pendant_now(), report_session=tool._pendant_session())
         self.assertIsNone(call()['last_refusal'])
         receipt = call('/cmd', {'action': 'home'})
         self.assertEqual(receipt['status'], 'queued')
@@ -3872,6 +3905,33 @@ class TestActionRules(unittest.TestCase):
         tool._on_pendant_request(*posted.pop())
         self.assertEqual(call()['results'][receipt['id']]['status'], 'dispatched')
         self.assertIn(b'!', fake.written)
+
+    def test_pendant_display_is_bound_at_receipt_and_dispatch(self):
+        for boundary in ('receipt', 'dispatch'):
+            for change in ('machine', 'report', None):
+                with self.subTest(boundary=boundary, change=change):
+                    tool, fake = self.make()
+                    tool.ui.jog_fr_entry.get_value.return_value = 100.0
+                    call, posted = self.pendant_state(tool)
+                    shown = call()
+                    body = dict(action='jog', direction='xplus', step=1, units='MM',
+                                seq=shown['seq'], machine=shown['machine'])
+                    if boundary == 'dispatch':
+                        receipt = call('/cmd', body)
+                        self.assertEqual(receipt['status'], 'queued')
+                    replacement = FakeGrbl()
+                    if change == 'machine':
+                        tool.grbl.grbl_ser_port = replacement
+                    elif change == 'report':
+                        tool._pendant_set(report_time=tool._pendant_now() - 10)
+                    if boundary == 'receipt':
+                        receipt = call('/cmd', body)
+                        if change is not None:
+                            self.assertIn('error', receipt)
+                    if posted:
+                        tool._on_pendant_request(*posted.pop())
+                    writes = fake.written + replacement.written
+                    self.assertEqual(any(data.startswith(b'$J') for data in writes), change is None)
 
     def test_pendant_refuses_late_or_other_unit_motion(self):
         tool, fake = self.make()
@@ -4100,9 +4160,10 @@ class TestActionRules(unittest.TestCase):
         tool.grbl._grbl_identity = {'firmware': 'grblHAL', 'axis_letters': 'XYZA'}
         tool._grbl_settings = {376: 0}
         tool._pendant_data = {'a_linear': True}
-        server = PendantServer(lambda: tool._pendant_data, None, 'tok', lambda: True, lambda: 20.0)
+        server = PendantServer(tool._pendant_snapshot, None, 'tok', lambda: True, lambda: 20.0)
         tool._pendant = server
-        request = dict(action='jog', direction='aplus', step=21, units='IN', a_linear=True, seq=server.state_number())
+        tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+        request = self.pendant_args(tool, dict(action='jog', direction='aplus', step=21, units='IN', a_linear=True))
         with self.assertRaises(_BadRequest):
             server.checked_command(json.dumps(request).encode())
         request['step'] = 0.125
@@ -4127,7 +4188,9 @@ class TestActionRules(unittest.TestCase):
                     allowed = tool.action_allowed(names.get(action, action)) is None
                     tool._pendant = MagicMock()
                     tool._pendant_data = {}
-                    tool._on_pendant_request(action, args, tool._pendant_generation)
+                    tool._pendant_set(connected=True, report_time=tool._pendant_now(),
+                                      report_session=tool._pendant_session())
+                    tool._on_pendant_request(action, self.pendant_args(tool, args), tool._pendant_generation)
                     self.assertEqual(bool(fake.written), allowed)
         # named cases
         for situation, action, args, motion, expected in (
@@ -4139,13 +4202,16 @@ class TestActionRules(unittest.TestCase):
                 ('idle', 'jog', {'direction': 'xplus', 'step': 1.0}, False, False)):
             with self.subTest(situation=situation, action=action, motion=motion):
                 tool, fake = self.make()
+                fake.replies['$N'] = ['$N0=', '$N1=', 'ok']
                 tool.app.options['tools_grbl_pendant_motion'] = motion
                 tool.app.app_units = tool.units = 'MM'
                 tool.ui.jog_fr_entry.get_value.return_value = 100.0
                 self.situation(tool, situation)
                 tool._pendant = MagicMock()
                 tool._pendant_data = {}
-                tool._on_pendant_request(action, args, tool._pendant_generation)
+                tool._pendant_set(connected=True, report_time=tool._pendant_now(),
+                                  report_session=tool._pendant_session())
+                tool._on_pendant_request(action, self.pendant_args(tool, args), tool._pendant_generation)
                 self.assertEqual(bool(fake.written), expected)
                 if situation == 'needs_home' and action == 'home':
                     self.assertIn('$H', fake.commands())
@@ -4157,7 +4223,8 @@ class TestActionRules(unittest.TestCase):
         tool.ui.jog_fr_entry.get_value.return_value = 100.0
         self.situation(tool, 'idle')
         tool._pendant = MagicMock()
-        tool._pendant_data = {}
+        tool._pendant_data = {'connected': True, 'report_time': tool._pendant_now(),
+                              'report_session': tool._pendant_session()}
         return tool, fake
 
     def test_a_pendant_request_writes_nothing_after_its_link_or_machine_session_is_replaced(self):
@@ -4209,7 +4276,10 @@ class TestActionRules(unittest.TestCase):
                     if not queued:
                         queued = True
                         tool.grbl._controller_state = 'Tool'
-                        tool._on_pendant_request('jog', {'direction': 'xplus', 'step': 1.0}, tool._pendant_generation)
+                        tool._pendant_set(connected=True, report_time=tool._pendant_now(),
+                                          report_session=tool._pendant_session())
+                        tool._on_pendant_request('jog', self.pendant_args(tool, {'direction': 'xplus', 'step': 1.0}),
+                                                 tool._pendant_generation)
                     elif not tool.grbl._grbl_tool_command_busy:
                         tool._on_resume_button()
 
@@ -4237,7 +4307,9 @@ class TestActionRules(unittest.TestCase):
                 queued = []
                 tool.app.worker_task.emit.side_effect = queued.append
                 tool._pendant_now = lambda: 10.0
-                tool._on_pendant_request(action, dict(args, received=10.0), tool._pendant_generation)
+                tool._pendant_set(report_time=10.0)
+                tool._on_pendant_request(action, self.pendant_args(tool, dict(args, received=10.0)),
+                                         tool._pendant_generation)
                 self.assertTrue(queued)
                 if change == 'expired':
                     tool._pendant_now = lambda: 40.0
@@ -4266,13 +4338,13 @@ class TestActionRules(unittest.TestCase):
         tool, fake = self.pendant_zero_tool('XYZ')
         self.assertNotIn('A', tool._pendant_snapshot()['axes'])
         for axis in ('a', 'all'):
-            tool._on_pendant_request('zero', {'axis': axis}, tool._pendant_generation)
+            tool._on_pendant_request('zero', self.pendant_args(tool, {'axis': axis}), tool._pendant_generation)
         writes = self.zero_writes(fake)
         self.assertEqual(1, len(writes))        # 'all' zeroes XYZ; 'a' writes nothing
         self.assertNotIn('A', writes[0].replace('G10', ''))
         tool, fake = self.pendant_zero_tool('XYZA')
         self.assertIn('A', tool._pendant_snapshot()['axes'])
-        tool._on_pendant_request('zero', {'axis': 'a'}, tool._pendant_generation)
+        tool._on_pendant_request('zero', self.pendant_args(tool, {'axis': 'a'}), tool._pendant_generation)
         writes = self.zero_writes(fake)
         self.assertEqual(1, len(writes))
         self.assertIn('A0', writes[0])
@@ -4511,8 +4583,8 @@ class TestIOStatusMonitor(unittest.TestCase):
                 self.assertEqual(status, 'ok')
                 self.assertGreaterEqual(time.monotonic() - started, 0.45)
                 self.assertGreaterEqual(seen[0], 3)         # the inputs changed before $H ended
-                self.assertEqual(fake.written[0], b'$H\n')
-                self.assertEqual(set(fake.written[1:]), {rt_byte})
+                self.assertEqual(fake.written[:2], [b'$N\n', b'$H\n'])
+                self.assertEqual(set(fake.written[2:]), {rt_byte})
                 self.assertNotIn('<', text)
                 self.assertIs(tool.grbl._grbl_op, op)            # no other operation, no second reader
                 tool.grbl._grbl_release(op)
@@ -4524,7 +4596,7 @@ class TestIOStatusMonitor(unittest.TestCase):
         op = tool.grbl._grbl_reserve('home', allow_in_recovery=True)
         with patch.object(grbl_client_module, 'IO_STATUS_PERIOD', 0.05):
             self.assertEqual(tool.grbl._grbl_transact(op, '$H', timeout=5.0)[1], 'ok')
-        self.assertEqual(fake.written, [b'$H\n'])
+        self.assertEqual(fake.written, [b'$N\n', b'$H\n'])
         tool.grbl._grbl_release(op)
 
     def test_guard_reason_writes_nothing(self):
@@ -4818,7 +4890,8 @@ class TestIOTab(unittest.TestCase):
         with self.subTest(case='retired_ecut_page'):
             tool, fake, io = self.make()
             fake.set_manual_output = MagicMock(return_value={})
-            io.kind, io.revision, io.ecut_state = 'ecut', 1, {}
+            io.kind, io.revision = 'ecut', 1
+            io.ecut_state = {'fresh': True, 'configured': True, 'inputs': 0, 'outputs': 0}
             io.ecut_outputs = [{'names': ['FLOOD'], 'pin': 3, 'inverted': False}]
             io.inputs_spec, io.outputs_spec = [], [('FLOOD', 'O3', 'FLOOD')]
             io._build_page()
@@ -5044,6 +5117,141 @@ class TestIOTab(unittest.TestCase):
         self.assertEqual(tasks, [])
         self.assertTrue(self.page.message.text())
 
+    def test_energizing_an_output_waits_for_the_open_tool_setup(self):
+        def open_setup(tool, case):
+            from appPlugins.ToolGcodeSender.ToolChange import ToolChangeMeasurement
+            tool.toolchange = ToolChangeMeasurement()
+            tool._plate_on_board = False
+            if case == 'measured':
+                tool.toolchange.mode = 'removable'
+                tool.toolchange.measurement = 1.0
+            elif case == 'needs_removal':
+                tool.toolchange.mode = 'removable'
+                tool.toolchange.measurement = 1.0
+                tool.toolchange.applied = True
+            elif case == 'retained_plate':
+                tool.toolchange.mode = 'removable'
+                tool._plate_on_board = True
+
+        for case in ('measured', 'needs_removal', 'retained_plate'):
+            with self.subTest(case=case, output='spindle on'):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:>')
+                open_setup(tool, case)
+                io.on_output_requested('Spindle CW', True)
+                self.assertEqual(fake.commands(), [])
+                self.assertTrue(self.page.message.text())
+            with self.subTest(case=case, output='spindle off'):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:S>')
+                open_setup(tool, case)
+                io.on_output_requested('Spindle CW', False)
+                self.assertEqual(fake.commands(), ['M5'])
+            with self.subTest(case=case, output='coolant on'):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:>')
+                open_setup(tool, case)
+                io.on_output_requested('Flood', True)
+                self.assertEqual(fake.written, [])
+            with self.subTest(case=case, output='coolant off'):
+                tool, fake, io = self.make()
+                io.evaluate()
+                self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:F>')
+                open_setup(tool, case)
+                io.on_output_requested('Flood', False)
+                self.assertEqual(fake.written, [b'\xa0'])
+
+    def test_aux_on_waits_for_the_open_tool_setup_but_aux_off_is_allowed(self):
+        tool, fake, io = self.make(ident=self.IDENT + ['[FIRMWARE:grblHAL]', '[AUX IO:0,1,0,0]'], hal=True)
+        io.evaluate()
+        self.feed(io, '<Idle|MPos:0.000,0.000,0.000|A:>')
+        from appPlugins.ToolGcodeSender.ToolChange import ToolChangeMeasurement
+        tool.toolchange = ToolChangeMeasurement()
+        tool.toolchange.mode = 'removable'
+        tool.toolchange.measurement = 1.0
+        io.on_output_requested('Aux 0', True)
+        self.assertEqual(fake.commands(), [])
+        self.assertTrue(self.page.message.text())
+
+    def test_spindle_start_after_the_status_aged_writes_nothing_but_m5_is_allowed(self):
+        tool, fake, io = self.make()
+        io.evaluate()
+        self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:>')
+        self.clock[0] = 10.0
+        io.on_output_requested('Spindle CW', True)
+        self.assertEqual(fake.commands(), [])
+        self.assertIn('no fresh status', self.page.message.text())
+
+        tool, fake, io = self.make()
+        io.evaluate()
+        self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:S>')
+        self.clock[0] = 10.0
+        io.on_output_requested('Spindle CW', False)
+        self.assertEqual(fake.commands(), ['M5'])
+
+    def test_a_queued_spindle_start_is_refused_when_the_setup_opens_before_the_write(self):
+        tool, fake, io = self.make()
+        io.evaluate()
+        self.feed(io, '<Idle|MPos:0,0,0|Ov:100,100,100|A:>')
+        tasks = []
+        tool.grbl._grbl_start_op = lambda name, task, **kwargs: tasks.append(task) or True
+        io.on_output_requested('Spindle CW', True)
+        from appPlugins.ToolGcodeSender.ToolChange import ToolChangeMeasurement
+        tool.toolchange = ToolChangeMeasurement()
+        tool.toolchange.mode = 'removable'
+        tool.toolchange.measurement = 1.0
+        op = tool.grbl._grbl_reserve('IO output', motion=True)
+        tasks[0](op)
+        tool.grbl._grbl_release(op)
+        self.assertEqual(fake.commands(), [])
+
+    def test_ecut_mapped_output_waits_for_setup_fresh_state_and_the_plate(self):
+        def make_ecut(self, outputs=0):
+            tool, fake, io = self.make()
+            io.kind, io.revision = 'ecut', 1
+            io.ecut_state = {'fresh': True, 'configured': True, 'inputs': 0, 'outputs': outputs}
+            io.ecut_outputs = [{'names': ['SPINDLE_CW', 'ENABLE1'], 'pin': 0, 'inverted': True}]
+            io.inputs_spec = []
+            io.outputs_spec = [('SPINDLE_CW', 'O0', 'SPINDLE_CW / ENABLE1')]
+            io._build_page()
+            tasks = []
+            tool.app.worker_task.emit.side_effect = tasks.append
+            return tool, fake, io, tasks
+
+        def open_setup(tool, case):
+            from appPlugins.ToolGcodeSender.ToolChange import ToolChangeMeasurement
+            tool.toolchange = ToolChangeMeasurement()
+            tool._plate_on_board = False
+            if case == 'measured':
+                tool.toolchange.mode = 'removable'
+                tool.toolchange.measurement = 1.0
+            elif case == 'retained_plate':
+                tool.toolchange.mode = 'removable'
+                tool._plate_on_board = True
+
+        for case in ('measured', 'retained_plate'):
+            with self.subTest(case=case, output='on'):
+                tool, fake, io, tasks = make_ecut(self)
+                open_setup(tool, case)
+                io.on_output_requested('SPINDLE_CW', True)
+                self.assertEqual(tasks, [])
+                self.assertTrue(self.page.message.text())
+            with self.subTest(case=case, output='off'):
+                tool, fake, io, tasks = make_ecut(self, outputs=1)
+                open_setup(tool, case)
+                fake.set_manual_output = MagicMock(return_value={})
+                io.on_output_requested('SPINDLE_CW', False)
+                self.assertEqual(len(tasks), 1, self.page.message.text())
+
+        with self.subTest(case='stale'):
+            tool, fake, io, tasks = make_ecut(self)
+            io.ecut_state = {'fresh': False, 'configured': True, 'inputs': 0, 'outputs': 0}
+            io.on_output_requested('SPINDLE_CW', True)
+            self.assertEqual(tasks, [])
+
 
 def test_pendant_rules():
     import json
@@ -5053,7 +5261,7 @@ def test_pendant_rules():
 
     posted = []
     motion = [False]
-    server = PendantServer(lambda: {'state': 'Idle', 'connected': True},
+    server = PendantServer(lambda: {'state': 'Idle', 'connected': True, 'fresh': True, 'machine': 'first'},
                            lambda action, args: posted.append((action, args)),
                            'tok', lambda: motion[0], lambda: 10.0, port=0)
     server.start()
@@ -5062,7 +5270,8 @@ def test_pendant_rules():
         url = 'http://127.0.0.1:%d%s' % (server.port, path)
         if token:
             url += ('&' if '?' in url else '?') + 't=' + token
-        data = None if body is None else json.dumps(body).encode()
+        data = None if body is None else json.dumps(
+            dict({'seq': server.state_number(), 'machine': 'first'}, **body)).encode()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=5) as reply:
                 return reply.status, reply.headers.get('Content-Type', ''), reply.read()
@@ -5089,7 +5298,8 @@ def test_pendant_rules():
         assert call('/cmd', {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM', 'seq': seq})[0] == 200
         assert call('/cmd', {'action': 'stop'})[0] == 200
         assert call('/cmd', {'action': 'feed_ov', 'value': '+50'})[0] == 400
-        assert posted == [('jog', {'direction': 'xplus', 'step': 1.0, 'units': 'MM'}), ('stop', {})]
+        assert posted == [('jog', {'direction': 'xplus', 'step': 1.0, 'units': 'MM',
+                                    'seq': seq, 'machine': 'first'}), ('stop', {})]
         assert call('/', token='')[0] == 200        # a reload has no token in the URL
 
         # the port in use is refused, and a restart serves the same port again

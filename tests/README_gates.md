@@ -159,3 +159,119 @@ Run `tests/run_sender.ps1` for the Sender selection. The full gate includes the 
 | LT, LV, LA | `tests/test_levelling_tool.py`, `tests/test_levelling.py`, `tests/test_levelling_arc_g91.py` |
 | EE, EP, EM | `tests/ecut/test_ecut_gcode_engine.py`, `tests/ecut/test_ecut_sender_port.py`, `tests/ecut/test_ecut_motion_dialog.py` |
 | EXP, CAM, AG | `tests/test_cncjob_export_gcode.py`, `tests/test_camera_calibration.py`, `tests/test_automation_gcode.py` |
+
+### Audit 7 regression tests
+
+The path numbers refer to section 8. These are entry points for reproducing the findings in
+`docs/SENDER_SAFETY_AUDIT_7.md`. Run the surrounding topical suites for the acceptance controls.
+
+| Finding | Paths | Tests |
+|---|---|---|
+| S1 | 01, 07, 08 | `TestStartupSafety` in `test_grbl_simulation.py`, including powered peers after close, stale Idle and rejected discovery |
+| S2 | 04, 05 | `test_reconnect_keeps_the_connected_endpoint_until_explicit_action`, `test_native_hold_all_ui_exits_cancel_without_a_later_segment` |
+| S3 | 24, 26 | `test_program_end_refuses_an_output_start_after_end`, `test_program_end_keeps_comments_and_output_stops_valid` |
+| R1 | 17, 46 | `test_spindle_start_after_the_status_aged_writes_nothing_but_m5_is_allowed`, `test_mapped_ecut_settings_output_rechecks_setup_plate_and_freshness_at_dispatch` |
+| R2 | 29 | `test_m6_speed_at_the_cut_with_an_approach_before_the_start`, `test_m6_cut_after_an_approach_without_a_program_speed_is_refused` |
+| R3 | 27, 28 | `test_native_grbl_numeric_path_cannot_be_fully_approved_outside_bed`, `test_native_small_arc_center_rounding_is_bounded_not_unverified` |
+| R4 | 33, 34 | `test_stopped_position_behind_the_contact_is_not_published`, `test_unattained_lift_stops_before_the_lateral_return` |
+| R5 | 13, 33 | `test_ambiguous_status_cannot_confirm_a_safe_position_or_clear_probe`, `test_origin_jog_rejects_conflicting_clearance_evidence` |
+| R6 | 25 | `test_check_entry_requires_an_unambiguous_check_state`, `test_check_terminal_contradiction_cannot_be_hidden_by_the_last_ok` |
+| R7 | 22, 46 | `test_machine_spindle_approval_survives_native_question`, `test_machine_spindle_rechecks_actual_worker_and_fresh_retry`, `test_queued_spindle_approval_expires_before_board_dispatch_and_fresh_retry` |
+| R8 | 19, 20, 32 | `test_pendant_display_is_bound_at_receipt_and_dispatch`, `test_pendant_resume_cannot_use_another_jobs_display`, `test_pendant_host_resume_authority_survives_async_only_while_current` |
+| R9 | 44 | `test_probe_second_seek_refuses_a_reactivated_input`, `test_probe_hit_at_the_backlash_adjusted_endpoint_is_accepted` |
+| P1 | 35 | `test_set_zero_refused_when_live_report_units_changed_then_a_fresh_probe`, `test_set_zero_without_a_g92_record_needs_a_coherent_wco` |
+| P2 | 43 | `test_stuck_dedicated_home_switch_never_establishes_a_zero`, `test_mode1_dedicated_home_releases_a_parked_switch_then_seeks_fresh` |
+| P3 | 14, 15, 25 | `test_check_refuses_stored_coordinates_before_the_first_job_line`, `test_checked_console_and_macro_cannot_store_coordinates` |
+| Console Resume | 09, 14 | `test_console_cycle_start_waits_for_the_hold_to_finish`, `test_resume_of_a_console_tool_change_acknowledges_then_cycle_starts` |
+
+## 8. Sender safety cases by path
+
+Use the test names in section 7 to locate existing coverage. This table defines the cases those tests
+and their companions must cover. Each cell has the **unsafe case to refuse / legitimate case to accept**.
+Keep the other inputs identical. In the Stop column, refusal means preventing the abandoned effect;
+**never delay a stop to ask for permission or wait for fresh status**. For a read-only operation, test
+cancellation and publication of its result. For an exit, test what survives in the controller.
+
+| Rule | Evidence required at the end of each case |
+|---|---|
+| S — Stop and exit | Record the last permitted byte or board target, cancellation of queued work, reset and recovery state. Advance the simulated controller past close and drain delayed callbacks. Check the next legitimate operation too. |
+| R — Ready to act | Check the exact axes, clearance, speed, outputs, mode and owner at the final write. Exercise both a normal request and one interrupted after approval. Keep Stop, Hold and permitted maintenance available. |
+| P — Position and reference | Bind evidence to the connection, units, axes, frame, tool, settings, map and source it describes. Change one dependency between capture and use. Repeat with a fresh measurement or approval. |
+
+These are paired test requirements. A row is covered only when both outcomes have executable assertions
+on the relevant path. `docs/SENDER_SAFETY_AUDIT_7.md` records which cases were run, which failed and
+where coverage is still open. A passing test on a different button, backend or transport does not close a cell.
+
+### 8.1. Lifecycle, control and recovery
+
+| ID and path | S: refuse / accept | R: refuse / accept | P: refuse / accept |
+|---|---|---|---|
+| 01 Close, quit, headless end, restart or language restart | Old worker writes after committed exit / cancel exit and keep the live job | Report a failed shutdown as safe / stop all registered controllers even if one raises | Carry old requests through restart / new session can establish its own reference |
+| 02 Save, update or project replacement | Held jog continues during delayed close / release jog immediately and keep session on cancellation | New motion with deleted controls / explicitly retained job keeps its stop controls | Reuse a deleted target / select a current target with fresh approval |
+| 03 Panel hide, tool switch, lost focus, key release | Refresh after release or focus loss / held control keeps jogging while valid | A disabled key starts a jog / valid press starts one jog | Deliver a release or timer to a replacement port / release the original held jog |
+| 04 Explicit disconnect | Close on unowned Jog, Home, Run, Hold or pending Tool / close on confirmed stopped Idle | Disconnect with unresolved stop or spindle / disconnect after confirmed stop | Delayed close clears the replacement / matching close clears its own data |
+| 05 Link loss, reconnect, failed handshake | Auto-replay the old job / reconnect without resuming | Motion before identification or on switched endpoint / freshly identified, approved endpoint | Reuse a queued action on the new port / new request after recovery |
+| 06 Stop, E-Stop, second Stop, timeout | Write a later program block / deliver both valid stop requests | Suppress Stop during a dialog or stalled GUI / accept the stop action | Old queued Stop hits a new machine / current Stop reaches its owner |
+| 07 Reset, alarm, unlock and Home | Pending motion survives reset / cancel it and recognize a confirmed reset | Unlock substitutes for required homing / allow the required Home then a new Start | Pre-home probe still sets zero / a new probe can set zero |
+| 08 Stored startup blocks, Check exit and full Home | Reset re-energizes an output or moves an axis / empty startup leaves outputs off | Treat motion-capable startup as motion-free / verified benign setup preserves the advertised action | Reuse the pre-reset setup / verify resulting modes and reference |
+| 09 Feed hold, Door and cycle start | Restart abandoned work / resume the current intact job | Resume during braking or with open door / resume after stopped hold and clearance | Resume on another job or tool / same approved job and tool |
+| 10 Single block, Next and paused program | Next steps a stopped stream / release exactly one current block | Advance while the hold is braking / advance a waiting step | A late Next enters a new stream / Next belongs to the displayed block |
+| 11 External handwheel or SD owner | Continue the queue on ownership loss / stop it and start fresh after release | Damaged or duplicate ownership clears a claim / explicit clean release permits work | Reuse pre-owner report units / read them again after release |
+
+### 8.2. Manual and remote commands
+
+| ID and path | S: refuse / accept | R: refuse / accept | P: refuse / accept |
+|---|---|---|---|
+| 12 Step or held jog, mouse or keyboard | Extra step on cancelled release / fresh press after successful cancel | Unknown linear A unit or stale feed / correct XYZ scale and unscaled rotary degrees | Old axis interpretation after settings change / jog after rereading the axis type |
+| 13 Origin return | XY after Stop during Z / XY after uninterrupted lift | Contradictory or duplicate position fields / one consistent work Z at travel | Old WCO or inch factor / current frame with the correct scale |
+| 14 Console line or real-time byte | `~` after reset or dirty stream / `!` during a recoverable hold | `~` while decelerating, embedded real-time byte or cut during setup / clean cycle start or maintenance query | Old units after a setting or Home / current readback before dependent motion |
+| 15 Macro or user button | Next move after a late error / next line after a clean reply | Out-of-bed move or cut before Apply / checked in-bounds move after setup | Changed profile or WCS during approval / live setup matches the approval |
+| 16 Main spindle and RPM edit | Deferred start after Stop / permitted spindle-off request | Start with plate pending / start at the approved RPM after removal | Settings changed during confirmation / current session and exact speed |
+| 17 I/O tab CW, CCW, coolant and auxiliary outputs | Old pending write after closing the page or port / de-energize a current output | Start with open measurement, plate pending or stale direction / fresh authorized start after removal | Use old pin map or accessory state / current mapping and feedback |
+| 18 Feed, rapid, spindle and coolant overrides | Stale toggle after reset / safe reduction on an active supported job | Start a load in an interlock / switch it off where permitted | Apply a cached toggle after readback changes / fresh matching feedback |
+| 19 Pendant jog, zero and Home | Delayed request after Stop / new authorized request | Stale page or controller report / fresh authorized state and bounded step | Deliver an old page request to a new machine / request from the current page and session |
+| 20 Pendant Resume, Hold and Stop | Aged Resume after interruption / protective Hold or Stop despite age | Resume after monitor-only is enabled / current allowed Resume | Old displayed job or units / current held job and frame |
+| 21 Automation connect, disconnect, jog, Start and Resume | Deferred request after revocation or Stop / immediate authorized Hold or Stop | Changed feed, permission or selected job / locally approved exact request | Changed connection or job during a dialog / unchanged snapshot at dispatch |
+| 22 Automation spindle | Delayed On after cancellation / authorized Off | Changed RPM or revoked permission during the later plate question / same approved RPM and permission | Approval from another connection / current connection through the final write |
+| 23 Configuration, WCS, zero and offsets | Cancelled edit reaches the board / accepted current edit is read back | Ambiguous `$G`, damaged `$#` or newline in a setting / one valid setting or `G10` | Reuse old scale or active WCS / read new scale and correct `P` number |
+
+### 8.3. Generated motion, tools and measurement
+
+| ID and path | S: refuse / accept | R: refuse / accept | P: refuse / accept |
+|---|---|---|---|
+| 24 Start, direct stream, program end | Block after Stop or output start after `M2` or `M30` / clean end with outputs off | Cut before the program sets a needed depth / valid first plunge | Change target, text or options during approval / unchanged approved source |
+| 25 Check mode | Send after Check is lost / complete clean validation and exit | Malformed Check token or unowned error after OK / explicit Check and one clean reply per line | Silent persistent frame edit / side-effect-free check with verified final setup |
+| 26 Start from line, preamble and re-entry | First payload after failed preamble / payload after all prerequisites succeed | Traverse below a ridge or plunge with spindle off / lift in the restored frame before XY | Reuse pre-dialog offsets / verify the approved live setup again |
+| 27 Native lines and arcs, profile and correction | Send rejected path / complete an in-bounds program | Controller-rounded full turn, radius excursion or drift outside bed / independently in-bounds path | Check an old offset or apply correction twice / evaluate final emitted coordinates once |
+| 28 Split, helical, relative and levelled moves | Partial output from cancelled transformation / publish complete checked job | Ambiguous arc, ridge collision or lost relative displacement / safe chords and correct final depth and feed | Reuse a stale map or calibration / matching map and one compensation |
+| 29 Host `M6` | Tail after stopped pause / resume that pause once | Bare `M3` effectively at zero after a feed approach / positive programmed speed and required dwell before cut | Replace profile, TLO or tool after approval / recheck new tool and offsets |
+| 30 Native tool change, queued jog or console | Old command after leaving Tool / current command gets its own reply | Multi-axis tool jog or Resume before the reply / one-axis jog and fenced Resume | Change tool commands during recheck / retry with current reports |
+| 31 Fixed plate calibration, Measure, Apply, Clear | Restore modes or commit a sample after cancellation / clean completion restores supported modes | Moving spindle, stuck probe or unapplied result / released probe and verified `G10` | Old reference or offset after Home / fresh fixed reference and measured correction |
+| 32 Removable plate and acknowledgement | Cancelled answer opens a cut / negative answer keeps the stop path open | Cut before Apply or acknowledgement / acknowledge removal and proceed | Reuse an answer after session change / same setup and answer |
+| 33 Grid, fine probe and automatic Start | Publish partial grid or start after aborted probing / valid grid enables intended start | PRB inconsistent with travel, direction or stationary position / plausible contact and verified retract | Change `$13`, steps or frame mid-run / stable scale and matching frame |
+| 34 Edge and centre | Next direction after Stop / complete the uninterrupted sequence | Active or duplicate `Pn`, or missing lift before XY / released contact and attained clearance | Late pre-home result / valid current-machine contact |
+| 35 Set Zero from a probe | Pending `G10` survives Stop / current write gets one reply | Unknown scale, conflicting G92 or unsupported rotation / coherent axis-aligned frame | Inch report interpreted as mm / fresh conversion preserves physical edge |
+| 36 Probe error and recovery retract | Retract after alarm, reset or contradictory reply / abort safely | Motion down to a lower “safe” Z / verified upward recovery in a known frame | Changed recovery offset / same verified frame |
+| 37 Height map, camera registration, imported or generated probe text | Stale callback overwrites a newer edit / current result can be saved | Damaged map or insufficient rounded travel / valid import and clearance | Reuse after camera, units or calibration change / recalculated registration or regenerated text |
+| 38 CNC Job, Tcl and automation check or export | Publish cancelled or rejected output / write the complete accepted text | Claim full verification for unknown axes or out-of-bed job / bounded checked output | Reuse stale source or profile / recheck current text against current profile |
+| 39 Host simulation or virtual connection | Physical write during simulation / stop the simulation and retain physical shutdown | Silently open physical device / explicitly selected memory backend | Carry synthetic setup to a physical port / fresh discovery and approval |
+
+### 8.4. E-Cut board paths
+
+Apply rows 01–39 where supported. For the following rows use a memory board and inspect packet
+targets, masks, counts, alarms, references and subsequent requests. A GRBL text acknowledgement
+alone cannot prove an E-Cut result.
+
+| ID and path | S: refuse / accept | R: refuse / accept | P: refuse / accept |
+|---|---|---|---|
+| 40 Line queue, prepared upload and FIFO refill | Old or partial command after reset, startup or write failure / fresh upload works | Report success before the board drains / fresh stationary target and empty queue | Keep reference after uncertain write / explicit recovery and new reference |
+| 41 Planner, rapid, backlash, blending and A | Remaining target after cancellation / complete an uninterrupted path | Quantized or backlash target crosses limit / independently bounded motor counts | Reuse obsolete scale or backlash direction / correct applied settings and direction |
+| 42 Continuous jog, limit escape and calibration | Renewal after release or Stop / valid held jog or calibration | Move deeper into limit, exceed cap or calibrate with dirty settings / capped escape or applied revision | Queued move after settings replacement / current revision and axes |
+| 43 Sensor Home, shared switch and manual reference | Retract or reference after hold or failure / complete safe cycle | Stuck dedicated switch establishes zero / genuine transition and required release | Old probe survives partial reference / re-establish and remeasure |
+| 44 Native probe, second seek and retract | Late target after Stop or USB fault / clean two-pass cycle | Already active at either seek or contact outside commanded counts / inbound contact and bounded automatic retract | Publish stale sample after reset / current stationary counts with backlash applied |
+| 45 `M6`, program pause and prepared resume | Old confirmation after reset / resume only matching request | Continue during interlock / explicit confirmation and required output timing | Prior request confirms a replacement / current tool and request identity |
+| 46 Board outputs, settings, door and E-stop | Re-energize after shutdown / confirm de-energized outputs | Mapped run pin with plate present or conflicting directions / authorized single direction and safe Off | Stale revision, role or polarity / current verified physical mask |
+
+When adding a case, record the test name in section 7 and include its path ID. Exercise each named
+entry point separately where it can bypass a shared guard. For a new failure, preserve the smallest
+pair that proves the missing rule at the controller boundary in the existing topical test file.

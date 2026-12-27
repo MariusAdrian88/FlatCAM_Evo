@@ -503,7 +503,9 @@ def pendant_server(monkeypatch):
     """(server, clock, the number that GET /state gives now)."""
     clock = [1000.0]
     monkeypatch.setattr(SenderPendant.time, 'monotonic', lambda: clock[0])
-    server = SenderPendant.PendantServer(lambda: {'state': 'Idle'}, None, 'tok', lambda: True, lambda: 20.0)
+    server = SenderPendant.PendantServer(
+        lambda: {'state': 'Idle', 'fresh': True, 'machine': 'first'},
+        None, 'tok', lambda: True, lambda: 20.0)
     handler = object.__new__(server._handler())
     handler.path, handler.headers, handler.client_address = '/state?t=tok', {}, ('127.0.0.1', 50000)
     replies = []
@@ -512,7 +514,7 @@ def pendant_server(monkeypatch):
     return server, clock, replies[0]['seq']
 
 
-PENDANT_JOG = {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM'}
+PENDANT_JOG = {'action': 'jog', 'direction': 'xplus', 'step': 1, 'units': 'MM', 'machine': 'first'}
 
 
 @pytest.mark.parametrize('delay, accepted', [(0.3, True), (1.9, True), (2.5, False), (60.0, False)])
@@ -537,6 +539,117 @@ def test_pendant_jog_without_a_state_number_is_refused(monkeypatch, seq):
     body = PENDANT_JOG if seq is None else dict(PENDANT_JOG, seq=seq)
     with pytest.raises(PermissionError, match='too old' if seq == 10 ** 400 else '[Rr]eload the page'):
         server.checked_command(json.dumps(body).encode())
+
+
+@pytest.mark.parametrize('action', ['jog', 'zero', 'home', 'resume'])
+@pytest.mark.parametrize('changed', ['machine', 'fresh', 'age'])
+def test_pendant_display_authority_expires(monkeypatch, action, changed):
+    server, clock, seq = pendant_server(monkeypatch)
+    body = dict(PENDANT_JOG, action=action, axis='x', seq=seq)
+    assert server.checked_command(json.dumps(body).encode())[0] == action
+    if changed == 'age':
+        clock[0] += 60
+    else:
+        state = {'fresh': True, 'machine': 'first'}
+        state[changed] = 'replacement' if changed == 'machine' else False
+        server.snapshot = lambda: state
+    with pytest.raises(PermissionError):
+        server.checked_command(json.dumps(body).encode())
+    for protective in ('hold', 'stop', 'estop'):
+        assert server.checked_command(json.dumps({'action': protective}).encode())[0] == protective
+
+
+@pytest.mark.parametrize('change', ['monitor', 'expired', 'report', 'machine', None])
+def test_pendant_resume_rechecks_after_plate_question(change):
+    tool, fake = tool_setup(PLATE_REMOVABLE)
+    in_job(tool, fake, 'Hold')
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool.app.options['tools_grbl_pendant_motion'] = False  # Resume does not need jog/Home/zero permission
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_machine(),
+            'received': tool._pendant_now()}
+    replacement = FakeGrbl()
+
+    def answer():
+        if change == 'monitor':
+            tool.app.options['tools_grbl_pendant_monitor_only'] = True
+        elif change == 'expired':
+            args['seq'] -= 60000
+        elif change == 'report':
+            tool._pendant_set(report_time=tool._pendant_now() - 10)
+        elif change == 'machine':
+            tool.grbl.grbl_ser_port = replacement
+        return True
+
+    tool._plate_removed_ok = answer
+    tool._on_pendant_request('resume', args, tool._pendant_generation, tool._pendant_session())
+    assert (b'~' in fake.written + replacement.written) is (change is None)
+
+
+@pytest.mark.parametrize('boundary', ['receipt', 'dispatch', 'write'])
+@pytest.mark.parametrize('change', ['job', 'sequence'])
+def test_pendant_resume_cannot_use_another_jobs_display(boundary, change):
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    job = tool.grbl._grbl_reserve('stream', motion=True)
+    assert job is not None
+    fake.state = tool.grbl._controller_state = 'Hold'
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    server = SenderPendant.PendantServer(tool._pendant_snapshot, None, 'tok', lambda: False, lambda: 10.0)
+    shown = tool._pendant_snapshot()
+    body = dict(action='resume', seq=server.state_number(), machine=shown['machine'])
+
+    def replace():
+        if change == 'job':
+            tool.grbl._grbl_release(job)
+            fake.state = tool.grbl._controller_state = 'Idle'
+            assert tool.grbl._grbl_reserve('stream', motion=True) is not None
+            fake.state = tool.grbl._controller_state = 'Hold'
+        else:
+            tool.grbl._start_seq += 1
+        return True
+
+    if boundary == 'receipt':
+        replace()
+        with pytest.raises(PermissionError):
+            server.checked_command(json.dumps(body).encode())
+    else:
+        action, args = server.checked_command(json.dumps(body).encode())
+        if boundary == 'dispatch':
+            replace()
+        else:
+            tool._plate_removed_ok = replace
+        tool._on_pendant_request(action, args, tool._pendant_generation)
+    assert b'~' not in fake.written
+    # Refreshing the page cannot give B authority backed by A's still-recent report.
+    refreshed = tool._pendant_snapshot()
+    assert not refreshed['fresh']
+    with pytest.raises(PermissionError):
+        server.checked_command(json.dumps(
+            dict(action='resume', seq=server.state_number(), machine=refreshed['machine'])).encode())
+    # A fresh B report authorizes this job, without granting optional jog/Home/zero permission.
+    tool._pendant_set(report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    assert tool._pendant_snapshot()['fresh']
+    tool._plate_removed_ok = lambda: True
+    action, args = server.checked_command(json.dumps(
+        dict(action='resume', seq=server.state_number(), machine=tool._pendant_snapshot()['machine'])).encode())
+    tool._on_pendant_request(action, args, tool._pendant_generation)
+    assert fake.written.count(b'~') == 1
+
+
+def test_pendant_resume_keeps_display_authority_during_live_monitor_reads():
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    fake.state = tool.grbl._controller_state = 'Hold'
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_snapshot()['machine']}
+    monitor = tool.grbl._grbl_reserve(Sender.MONITOR_OPS[0], read_only=True)
+    assert monitor is not None
+    tool._on_pendant_request('resume', args, tool._pendant_generation)
+    tool.grbl._grbl_release(monitor)
+    assert fake.written.count(b'~') == 1
 
 
 class TimedJogGrbl(JogGrbl):
@@ -804,7 +917,9 @@ def test_removable_plate_resume_of_a_held_job(route, applied):
         tool._on_resume_button()
     elif route == 'pendant':
         tool._pendant, tool._pendant_refused, tool._pendant_data = MagicMock(), Mock(), {}
-        tool._on_pendant_request('resume', {}, tool._pendant_generation)
+        tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+        tool._on_pendant_request('resume', {'seq': SenderPendant.PendantServer.state_number(),
+                                          'machine': tool._pendant_machine()}, tool._pendant_generation)
     else:
         SenderKeys._hold_resume(tool)
     assert (b'~' in fake.written) is applied
@@ -952,7 +1067,7 @@ def test_macro_buttons_keep_maintenance_but_not_a_move_before_home(parent, line)
     tool._apply_machine_state()
     before = len(fake.written)
     page.grid.itemAt(1).widget().click()
-    assert [data.strip() for data in fake.written[before:] if data != b'?'] == [b'G0 Z5', b'$H']
+    assert [data.strip() for data in fake.written[before:] if data not in (b'?', b'$N\n')] == [b'G0 Z5', b'$H']
 
 
 @pytest.mark.parametrize('mode', [PLATE_FIXED, PLATE_REMOVABLE])
@@ -1101,6 +1216,8 @@ class EdgeGrbl(LevellingGrbl):
             self._send("Grbl 1.1h ['$' for help]")
         elif cmd == '?':
             self._send('<Idle|MPos:%s|WCO:%s|FS:0,0>' % (self._machine(), wco))
+        elif cmd == '$N':
+            self._send('$N0=', '$N1=', 'ok')      # empty startup blocks, as a stock controller reports them
         elif cmd == '$$':
             self._send('$13=0', 'ok')
         elif cmd == '$G':
@@ -1156,7 +1273,9 @@ def edge_tool():
 def pendant_home(tool):
     tool._pendant, tool._pendant_refused, tool._pendant_data = MagicMock(), Mock(), {}
     tool.app.options['tools_grbl_pendant_motion'] = True
-    tool._on_pendant_request('home', {}, tool._pendant_generation)
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    tool._on_pendant_request('home', {'seq': SenderPendant.PendantServer.state_number(),
+                                    'machine': tool._pendant_machine()}, tool._pendant_generation)
     tool._pendant_refused.assert_not_called()
 
 
@@ -1259,6 +1378,75 @@ def test_set_zero_after_a_new_probe():
     tool.on_edge_set_zero()
     assert [text for text in fake.commands() if text.startswith('G10')] == ['G10 L20 P1 X-3']
     assert fake.wco[0] + fake.origin[0] == pytest.approx(fake.edge_phys, abs=1e-9)
+
+
+def g10_writes(fake):
+    return [text for text in fake.commands() if text.startswith('G10')]
+
+
+def test_set_zero_refused_when_live_report_units_changed_then_a_fresh_probe():
+    tool, fake = edge_tool()
+    fake.replies['$$'] = ['$13=1', 'ok']          # $13 changed without the Sender seeing it; its cache still says mm
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == []
+    fake.replies['$$'] = ['$13=0', 'ok']
+    fake.phys[2] = -1.0       # the first probe lifted the tool to the travel Z; lower it back to the probing height
+    probe_edge(tool)
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == ['G10 L20 P1 X-3']
+
+
+def test_set_zero_refused_when_the_live_report_units_cannot_be_read():
+    tool, fake = edge_tool()
+    fake.replies['$$'] = ['ok']
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == []
+
+
+def test_set_zero_refused_when_the_active_wcs_is_rotated():
+    tool, fake = edge_tool()
+    fake.replies['$#'] = ['[G54:0.000,0.000,0.000:90]', '[G92:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == []
+
+
+@pytest.mark.parametrize('wco, allowed', [(5.0, True), (9.0, False)], ids=['wco_matches_active', 'wco_conflicts_active'])
+def test_set_zero_without_a_g92_record_needs_a_coherent_wco(wco, allowed):
+    tool, fake = edge_tool()
+    fake.wco = [wco, 0.0, 0.0]
+    fake.replies['$#'] = ['[G54:5.000,0.000,0.000]', '[TLO:0.000]', 'ok']
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == (['G10 L20 P1 X-3'] if allowed else [])
+
+
+def test_set_zero_without_a_g92_record_or_a_wco_report_is_refused():
+    tool, fake = edge_tool()
+    fake.replies['$#'] = ['[G54:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']
+    fake.replies['?'] = ['<Idle|MPos:22.000,30.000,-1.000|FS:0,0>']
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == []
+
+
+def test_set_zero_preserves_a_wcs_change_in_machine_coordinates():
+    tool, fake = edge_tool()
+    fake.replies['$G'] = ['[GC:G0 G55 G17 G21 G90 G94 M5 M9 T0 F0 S0]', 'ok']
+    fake.replies['$#'] = ['[G54:0.000,0.000,0.000]', '[G55:10.000,0.000,0.000]',
+                          '[G92:0.000,0.000,0.000]', '[TLO:0.000]', 'ok']
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == ['G10 L20 P2 X-3']
+
+
+def test_set_zero_preserves_the_inch_report_conversion():
+    tool, fake = edge_tool()
+    fake.replies['$$'] = ['$13=1', 'ok']
+    fake.replies['$#'] = ['[G54:0.0000,0.0000,0.0000]', '[G92:0.0000,0.0000,0.0000]', '[TLO:0.0000]', 'ok']
+    fake.replies['?'] = ['<Idle|MPos:0.5000,0.0000,0.0000|WCO:0.0000,0.0000,0.0000|FS:0,0>']
+    tool.grbl._grbl_report_inches = True
+    tool._edge_result = {'units': 'MM', 'safety_generation': tool.grbl._grbl_safety_generation,
+                         'frame': ('G54', (0.0, 0.0, 0.0), True), 'report_inches': True,
+                         'kind': 'edge', 'contacts': {'xplus': (25.4, 0.0, 0.0)}, 'contact': (25.4, 0.0, 0.0)}
+    tool.on_edge_set_zero()
+    assert g10_writes(fake) == ['G10 L20 P1 X-13.7']
 
 
 def test_probe_result_of_before_the_home_is_not_stored():
@@ -1778,6 +1966,56 @@ def test_bare_m3_after_a_tool_change_without_a_speed_in_the_program_is_refused(s
     assert 'positive spindle speed' in message
 
 
+@pytest.mark.parametrize('approach, expected', [
+    (['G1 Z1 F100', 'M3'], 1000.0),
+    (['G0 Z1', 'M3'], 1000.0),
+    (['G1 Z1 F100', 'M3 S2500'], 2500.0),
+    (['G0 Z1', 'M3 S2500'], 2500.0),
+    (['G1 Z1 F100', 'S2500', 'M3'], 2500.0),
+], ids=['feed-bare', 'rapid-bare', 'feed-explicit', 'rapid-explicit', 'feed-explicit-before'])
+def test_m6_speed_at_the_cut_with_an_approach_before_the_start(approach, expected):
+    program = _m6_program(['M3 S1000', 'G0 X10 Y10', 'G1 Z-1 F300', 'G0 Z2'],
+                          ['M5'] + approach + ['G1 Z-1 F100', 'G1 X30'])
+    written = _resume_on_port(program)
+    speed, at_cut = 0.0, None
+    for line in written:
+        word = re.search(r'(?:^|\s)S(\d+(?:\.\d+)?)', line)
+        if word:
+            speed = float(word.group(1))
+        if line == 'G1 Z-1 F100':
+            at_cut = speed
+            break
+    assert at_cut == expected
+
+
+@pytest.mark.parametrize('before, after', [
+    ([], ['M5', 'G1 Z1 F100', 'M3', 'G1 Z-1 F100']),
+    (['M3 S0', 'M5'], ['M5', 'G1 Z1 F100', 'M3', 'G1 Z-1 F100']),
+    (['M3 S1000', 'M5'], ['M5', 'G1 Z1 F100', 'M3 S0', 'G1 Z-1 F100']),
+    ([], ['M5', 'G0 Z1', 'M3', 'G1 Z-1 F100']),
+], ids=['feed-none', 'feed-program-zero', 'feed-explicit-zero', 'rapid-none'])
+def test_m6_cut_after_an_approach_without_a_program_speed_is_refused(before, after):
+    from appPlugins.ToolGcodeSender import SenderGen
+
+    program = _m6_program(before + ['G0 X10 Y10', 'G0 Z2'], after)
+    start = _job_start(2.0)
+    start.speed = 12000.0   # the controller has a speed, the program does not
+    message = SenderGen.check_tool_change_job(program, list(range(1, len(program) + 1)), 5.0, 'MM', 4, 0.0, start)
+    assert 'positive spindle speed' in message
+
+
+def test_m6_feed_approach_stays_before_the_start_and_the_dwell_follows_it():
+    from appPlugins.ToolGcodeSender import SenderGen
+
+    program = _m6_program(['M3 S1000', 'G0 X10 Y10', 'G1 Z-1 F300', 'G0 Z2'],
+                          ['M5', 'G1 Z1 F100', 'M3', 'G1 Z-1 F100', 'G1 X30'])
+    m6 = program.index('T2 M6')
+    _preamble, tail = SenderGen.tool_change_resume(program, m6, m6 + 1, 5.0, 'MM', 4, 3.0, _job_start(2.0))
+    starts = [i for i, line in enumerate(tail) if line.startswith('M3')]
+    assert starts and 'S1000' in tail[starts[0]] and 'G4 P3' in tail[starts[0]]
+    assert tail.index('G1 Z1 F100') < starts[0] < tail.index('G1 Z-1 F100')
+
+
 @pytest.mark.parametrize('program, z, refused', [
     # M6 at the top, no F before it, the first motion is a rapid
     (['G21', 'G90', 'T1 M6', 'G0 Z5', 'G0 X1 Y1', 'M3 S100', 'G1 Z-1 F100', 'M2'], 1.0, False),
@@ -2103,6 +2341,17 @@ def test_height_map_refuses_coarse_motor_steps_before_the_first_move(setting):
     assert said(tool, '$100 to $102')
 
 
+def test_console_cycle_start_waits_for_the_hold_to_finish():
+    tool, fake = tool_setup(PLATE_FIXED)
+    tool.grbl._controller_state = 'Hold'
+    tool._hold_substate = '1'
+    console(tool, '~')
+    assert not any(b'~' in data for data in fake.written)
+    tool._hold_substate = '0'
+    console(tool, '~')
+    assert [data for data in fake.written if b'~' in data] == [b'~']
+
+
 # D19: the check mode ($C) typed in the console or in a macro
 def check_console(**kwargs):
     fake = CheckFake(**kwargs)
@@ -2113,6 +2362,37 @@ def check_console(**kwargs):
     tool.machine_reference_sig.emit.side_effect = tool._machine_reference_changed
     tool.io_result_sig = MagicMock()
     return tool, fake
+
+
+def test_check_refuses_stored_coordinates_before_the_first_job_line(subtests):
+    for edit in ('N10 G1(comment)0 L2 P1 X10', 'G28.1', 'g030.10', 'G000000010.9 L2 P1 X10'):
+        with subtests.test(edit):
+            fake = CheckFake()
+            tool = make_stream_tool(fake, 'G1 X1 F100\n%s\n' % edit, check_mode=True)
+            tool.on_start()
+            assert '$C' not in fake.commands() and 'G1 X1 F100' not in fake.commands()
+            assert ended_how(tool) == 'rejected'
+
+    # A commented edit leaves the move available for Check.
+    fake = CheckFake()
+    tool = make_stream_tool(fake, 'G1 X1 F100 (G10 L2 P1 X10)\n', check_mode=True)
+    tool.on_start()
+    assert 'G1 X1 F100' in fake.commands() and ended_how(tool) == 'check_passed'
+
+
+def test_checked_console_and_macro_cannot_store_coordinates():
+    tool, fake = check_console()
+    console(tool, '$C')
+    assert fake.in_check
+    console(tool, 'G10 L2 P1 X10')
+    # Native GRBL ends the comment at the first closing parenthesis.
+    hidden = '((note)G10 L2 P1 X10;)'
+    console(tool, hidden)
+    tool.run_macro(['G28.1'])
+    assert not {'G10 L2 P1 X10', hidden, 'G28.1'}.intersection(fake.commands())
+    console(tool, '$C')
+    console(tool, 'G10 L2 P1 X10')
+    assert 'G10 L2 P1 X10' in fake.commands()
 
 
 @pytest.mark.parametrize('send', [
@@ -2317,6 +2597,82 @@ def resume_moves(tool, fake):
     return [c for c in fake.commands()[before:] if c.startswith(('G0 ', 'G1 ', 'X'))]
 
 
+@pytest.mark.parametrize('boundary', ['prepared', 'first write', 'after first write'])
+@pytest.mark.parametrize('revoke', [True, False])
+def test_pendant_host_resume_authority_survives_async_only_while_current(boundary, revoke):
+    tool, fake = paused_at_m6(SlashSim())
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    tool.app.options['tools_grbl_pendant_motion'] = False
+    before = len(fake.written)
+    if boundary == 'prepared':
+        prepare = tool._prepare_tool_resume
+
+        def delayed(*args):
+            result = prepare(*args)
+            tool.app.options['tools_grbl_pendant_monitor_only'] = revoke
+            return result
+
+        tool._prepare_tool_resume = delayed
+    else:
+        stream_io = tool._grbl_stream_io
+
+        def delayed(*args):
+            write, read = stream_io(*args)
+            if boundary == 'first write':
+                tool.app.options['tools_grbl_pendant_monitor_only'] = revoke
+                return write, read
+
+            def after_write(data, guard=None):
+                result = write(data, guard)
+                if data != b'?' and result == 'ok':
+                    tool.app.options['tools_grbl_pendant_monitor_only'] = revoke
+                return result
+
+            return after_write, read
+
+        tool._grbl_stream_io = delayed
+    tool._on_pendant_request('resume', {'seq': SenderPendant.PendantServer.state_number(),
+                                      'machine': tool._pendant_machine()}, tool._pendant_generation)
+    sent = fake.written[before:]
+    refused = revoke and boundary != 'after first write'
+    assert any(data.startswith((b'G0 ', b'G1 ', b'X')) for data in sent) is not refused
+    if not refused:
+        assert ended_how(tool) == 'finished'
+    if refused:
+        assert tool._tool_pause is not None
+        revoke = False
+        tool.app.options['tools_grbl_pendant_monitor_only'] = False
+        tool._pendant_set(report_time=tool._pendant_now(), report_session=tool._pendant_session())
+        before = len(fake.written)
+        tool._on_pendant_request('resume', {'seq': SenderPendant.PendantServer.state_number(),
+                                          'machine': tool._pendant_machine()}, tool._pendant_generation)
+        assert any(data.startswith((b'G0 ', b'G1 ', b'X')) for data in fake.written[before:])
+
+
+@pytest.mark.parametrize('expired', [True, False])
+def test_pendant_host_hold_resume_expires_during_status_refresh(expired):
+    tool, fake = paused_at_m6(SlashSim())
+    fake.state = tool.grbl._controller_state = 'Hold'
+    tool._hold_substate = '0'
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+    args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_machine()}
+    refresh = tool.grbl._grbl_refresh_state
+
+    def delayed():
+        report = refresh()
+        if expired:
+            args['seq'] -= 60000
+        return report
+
+    tool.grbl._grbl_refresh_state = delayed
+    before = len(fake.written)
+    tool._on_pendant_request('resume', args, tool._pendant_generation)
+    assert (b'~' in fake.written[before:]) is not expired
+    assert tool._tool_pause is not None
+
+
 @pytest.mark.parametrize('z_mm, xy_first', [(30.0, True), (0.5, False)], ids=['above-travel', 'below-travel'])
 @pytest.mark.parametrize('change', ['/$13=1', '$/13=1', '/$13=0', 'external'])
 def test_resume_reads_the_report_units_again(change, z_mm, xy_first):
@@ -2403,6 +2759,43 @@ def test_the_tool_state_takes_the_settings_read():
     tool.grbl._grbl_op = SimpleNamespace(cancel=threading.Event(), failed=False)
     assert tool._grbl_queue_tool_command('$$')
     assert [c for c, _guard in tool.grbl._grbl_tool_commands] == ['$$']
+
+
+@pytest.mark.parametrize('boundary', ['read', 'profile check'])
+@pytest.mark.parametrize('revoke', [True, False])
+def test_pendant_native_resume_rechecks_async_authority(tmp_path, boundary, revoke):
+    workflow = test_gcode_sender_workflow.SenderMachineProfileBlockTest()
+    tool, fake = workflow.make_stream(str(tmp_path), False, workflow.TOOL_CHANGE, NativeToolFake)
+    tool._pendant, tool._pendant_data = MagicMock(), {}
+    tool.app.options['tools_grbl_pendant_motion'] = False
+
+    def resume(tool):
+        tool._pendant_set(connected=True, report_time=tool._pendant_now(), report_session=tool._pendant_session())
+        args = {'seq': SenderPendant.PendantServer.state_number(), 'machine': tool._pendant_machine()}
+        read = tool._read_tool_reports
+        check = tool._tool_change_recheck
+
+        def delayed_read():
+            result = read()
+            if boundary == 'read' and revoke:
+                tool.app.options['tools_grbl_pendant_monitor_only'] = True
+            return result
+
+        def delayed_check(*check_args):
+            result = check(*check_args)
+            if boundary == 'profile check' and revoke:
+                args['seq'] -= 60000
+            return result
+
+        tool._read_tool_reports = delayed_read
+        tool._tool_change_recheck = delayed_check
+        tool._confirm_profile_resume = lambda *_args: True
+        return workflow.gui_thread(lambda: tool._on_pendant_request(
+            'resume', args, tool._pendant_generation, tool._pendant_session()))
+
+    workflow.run_tool_change(tool, fake, 'G43.1 Z-2', resume)
+    assert fake.written.count(b'~') == (0 if revoke else 1)
+    assert ended_how(tool) == ('stopped' if revoke else 'finished')
 
 
 @pytest.mark.parametrize('changed', [False, True], ids=['unchanged', 'offset-changed-in-the-read'])

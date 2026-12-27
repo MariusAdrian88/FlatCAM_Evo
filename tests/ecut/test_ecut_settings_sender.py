@@ -27,7 +27,8 @@ def sender():
                            save_motion_settings=MagicMock(return_value=snapshot('r2')),
                            calibration_move=MagicMock(return_value={'position_mm':[1,0,0,0,0,0],
                                                                      'distance_mm':1,'revision':'r1'}),
-                           get_io_state=MagicMock(return_value=dict(connected=True,age_s=0,inputs=0,outputs=0,busy=False)),
+                           effective_outputs=MagicMock(return_value=[]),
+                           get_io_state=MagicMock(return_value=dict(connected=True,fresh=True,age_s=0,configured=True,inputs=0,outputs=0,busy=False)),
                            set_manual_output=MagicMock(return_value=dict(connected=True,age_s=0,inputs=0,outputs=1,busy=False)))
     tool.grbl.grbl_ser_port = port
     tool.grbl._grbl_connected = True

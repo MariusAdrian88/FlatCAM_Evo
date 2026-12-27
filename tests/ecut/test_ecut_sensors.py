@@ -638,9 +638,9 @@ def probe_targets(api, axis):
     logical = []
     original = api._native_move
 
-    def spy(opcode, targets, move_axis, speed, flags):
+    def spy(opcode, targets, move_axis, speed, flags, **kwargs):
         logical.append((targets[move_axis] - api._backlash_offset[move_axis]) / api._axis_scale(axis))
-        original(opcode, targets, move_axis, speed, flags)
+        original(opcode, targets, move_axis, speed, flags, **kwargs)
     api._native_move = spy
     return logical
 
@@ -825,3 +825,170 @@ def test_shared_limit_reactivation_during_coordinate_assignment_stops_homing(mon
     with pytest.raises(EcutError):
         api.home_axis(2)
     assert api.state == State.ESTOP and not api.homed_axes
+
+
+def test_probe_seek_refuses_raw_active_that_appears_after_the_initial_check(monkeypatch):
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api.config.inputs['PROBE'].debounce_ms = 1000   # raw must not be hidden by the pending debounce
+    api.push_config()
+    api._usb.commands.clear()
+    send = api._usb.cmd
+
+    def activate(opcode, params=b''):
+        send(opcode, params)
+        if int(opcode) == int(Cmd.MOTION_LIMITS):
+            api._usb.active = True
+
+    monkeypatch.setattr(api._usb, 'cmd', activate)
+    with pytest.raises(EcutError, match='active or unavailable'):
+        api.probe(2, -.005)
+    assert int(Cmd.PROBE) not in {int(op) for op, _ in api._usb.commands}
+    assert api.last_probe_result is None
+
+
+def test_probe_second_seek_refuses_a_reactivated_input(monkeypatch):
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api._usb.commands.clear()
+    send = api._usb.cmd
+
+    def reactivate(opcode, params=b''):
+        send(opcode, params)
+        if int(opcode) == int(Cmd.PROBE_FINISH):
+            api._usb.active = True
+
+    monkeypatch.setattr(api._usb, 'cmd', reactivate)
+    with pytest.raises(EcutError, match='active or unavailable'):
+        api.probe(2, -.005)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert commands.count(int(Cmd.PROBE)) == 2   # first seek and its retract only
+    assert api.last_probe_result is None
+    assert api._fault_alarm == 5
+
+
+def test_probe_second_seek_refuses_a_debounced_active_input(monkeypatch):
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api.config.inputs['PROBE'].debounce_ms = 200
+    api.push_config()
+    api._usb.commands.clear()
+    send = api._usb.cmd
+    sent = []
+
+    def latch_debounced(opcode, params=b''):
+        send(opcode, params)
+        if int(opcode) == int(Cmd.MOTION_LIMITS):
+            sent.append(True)
+            if len(sent) == 3:   # seek, retract, then the second seek: raw off, debounced still on
+                api._input_values['PROBE'] = True
+                api._input_pending['PROBE'] = (False, time.monotonic())
+
+    monkeypatch.setattr(api._usb, 'cmd', latch_debounced)
+    with pytest.raises(EcutError, match='active or unavailable'):
+        api.probe(2, -.005)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert commands.count(int(Cmd.PROBE)) == 2
+    assert api.last_probe_result is None
+
+
+def test_probe_hit_beyond_the_requested_travel_is_rejected_after_the_retract():
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api._usb.contact_at = -384   # the requested travel ends at -256 counts
+    api._usb.commands.clear()
+    with pytest.raises(EcutError, match='outside requested travel'):
+        api.probe(2, -.005)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert commands.count(int(Cmd.PROBE)) == 2   # the bounded retract still ran, the slow pass did not
+    assert api._usb.positions[2] == -128
+    assert api.last_probe_result is None
+    assert api._fault_alarm == 5
+    assert api.state == State.ERROR
+
+
+def backlash_sensor_api(contact_at):
+    api = sensor_api()
+    ax = api.config.axes[2]
+    ax.backlash_mm, ax.backlash_compensation_enabled = .0025, True
+    api.config.unverified.backlash = True
+    api.push_config()
+    api._usb.contact_at = contact_at
+    api._backlash_dir[2] = 1   # the seek reverses the axis: its hit offset is -128 counts
+    return api
+
+
+def test_probe_hit_at_the_backlash_adjusted_endpoint_is_accepted():
+    api = backlash_sensor_api(-384)   # logical hit: -384 - (-128) = -256 counts, the requested end
+    assert api.probe(2, -.005)[2] == pytest.approx(-.005)
+    assert api.last_probe_result is not None
+
+
+def test_probe_hit_beyond_the_backlash_adjusted_endpoint_is_rejected():
+    api = backlash_sensor_api(-512)   # logical hit: -512 - (-128) = -384 counts, past the end
+    with pytest.raises(EcutError, match='outside requested travel'):
+        api.probe(2, -.005)
+    assert api.last_probe_result is None
+    assert api._fault_alarm == 5
+
+
+@pytest.mark.parametrize('mode', [1, 2])
+def test_stuck_dedicated_home_switch_never_establishes_a_zero(mode):
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api.config.inputs['PROBE'].enabled = False
+    api.config.homing_mode = mode
+    api.push_config()
+    api._usb = ContactBoard(2, -1, -128, release_at=10 ** 9)
+    api._usb.positions[2], api._usb.active = 51200, True
+    api.poll()
+    api._usb.commands.clear()
+    with pytest.raises(EcutError):
+        api.home_axis(2)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert not api.homed_axes
+    assert int(Cmd.SET_POSITION) not in commands
+    assert api._fault_alarm == 9
+    if mode == 1:
+        assert int(Cmd.HOME) not in commands
+        assert api._usb.positions[2] == 51200 + 256   # the bounded release ran to its end and still failed
+
+
+def test_mode1_dedicated_home_releases_a_parked_switch_then_seeks_fresh():
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api.config.inputs['PROBE'].enabled = False
+    api.config.homing_mode = 1
+    api.push_config()
+    api._usb.positions[2], api._usb.active = 0, True   # parked on the switch
+    api.poll()
+    api._usb.commands.clear()
+    api.home_axis(2)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert api.homed_axes == (2,)
+    assert commands.index(int(Cmd.JOG_ON)) < commands.index(int(Cmd.HOME))
+    assert commands.count(int(Cmd.HOME)) == 1
+
+
+def test_mode1_dedicated_home_seek_refuses_an_input_activated_before_the_target(monkeypatch):
+    from appPlugins.Common.ecut import Cmd
+    api = sensor_api()
+    api.config.inputs['PROBE'].enabled = False
+    api.config.inputs['Z_HOME'].debounce_ms = 1000
+    api.config.homing_mode = 1
+    api.push_config()
+    api._usb.commands.clear()
+    send = api._usb.cmd
+
+    def activate(opcode, params=b''):
+        send(opcode, params)
+        if int(opcode) == int(Cmd.MOTION_LIMITS):
+            api._usb.active = True
+
+    monkeypatch.setattr(api._usb, 'cmd', activate)
+    with pytest.raises(EcutError, match='active or unavailable'):
+        api.home_axis(2)
+    commands = [int(op) for op, _ in api._usb.commands]
+    assert int(Cmd.HOME) not in commands
+    assert int(Cmd.SET_POSITION) not in commands
+    assert not api.homed_axes

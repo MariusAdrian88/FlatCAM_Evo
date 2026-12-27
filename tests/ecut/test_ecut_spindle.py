@@ -671,3 +671,60 @@ def test_realtime_coolant_interlocks_allow_switching_off():
     with pytest.raises(Exception):
         engine.realtime(0xa0)
     assert not api._usb.outputs
+
+
+@pytest.mark.parametrize('path', ['idle', 'stream'])
+def test_queued_spindle_approval_expires_before_board_dispatch_and_fresh_retry(path):
+    from grbl_stream_helpers import make_stream_tool
+
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    tool = make_stream_tool(port)
+    tasks = []
+    tool.app.worker_task.emit.side_effect = tasks.append
+    # Keep the board queue locked until revocation; status waiting is not the boundary under test.
+    tool.grbl._grbl_wait_idle = lambda op: None
+    allowed = [True]
+    lines = []
+
+    def guard():
+        return None if allowed[0] else 'Spindle approval expired'
+
+    class Approval:
+        def __call__(self):
+            return True
+
+        transaction_guard = staticmethod(guard)
+
+    def refused():
+        lines.extend(port.readlines())
+        return any(b'Spindle approval expired' in line for line in lines)
+
+    def submit():
+        assert tool._send_spindle_command('M3 S1000', True, approval_valid=Approval())
+        if path == 'idle':
+            tasks.pop(0)['fcn']()
+
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        if path == 'stream':
+            assert tool.grbl._grbl_reserve('stream', motion=True) is not None
+        with port._condition:  # hold only the in-memory queue until permission has been revoked
+            submit()
+            allowed[0] = False
+        wait_for(lambda: bits[0] & 1 or refused())
+        assert not bits[0] & 1 and port.is_open, 'the expired MAIN spindle request reached the board'
+        allowed[0] = True
+        submit()
+        wait_for(lambda: bits[0] & 1)
+        port.request_spindle('M5')  # the established local Off does not acquire an approval lease
+        wait_for(lambda: not bits[0] & 1)
+    finally:
+        if tool.grbl._grbl_op is not None:
+            tool.grbl._grbl_release(tool.grbl._grbl_op)
+        port.close()

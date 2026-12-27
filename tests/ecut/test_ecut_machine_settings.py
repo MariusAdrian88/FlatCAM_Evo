@@ -418,3 +418,164 @@ def test_settings_read_is_cached_available_during_jobs_and_does_not_expose_mutat
     finally:
         engine.release.set()
         port.close()
+
+
+def test_mapped_ecut_settings_output_rechecks_setup_plate_and_freshness_at_dispatch():
+    from unittest.mock import MagicMock
+    from PyQt6 import QtWidgets
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from tests.grbl_stream_helpers import make_stream_tool
+    from tests.test_levelling_tool import FakeGrbl
+    from appPlugins.ToolGcodeSender.ToolChange import ToolChangeMeasurement
+
+    class Port(FakeGrbl):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+            self.state = {'fresh': True, 'configured': True, 'connected': True, 'busy': False,
+                          'inputs': 0, 'outputs': 0, 'age_s': 0.0}
+
+        def effective_outputs(self):
+            # SPINDLE_CW is inverted on pin 0 (an alias shares the pin): physical low energizes it.
+            return [{'names': ['SPINDLE_CW', 'ENABLE1'], 'pin': 0, 'inverted': True},
+                    {'names': ['FLOOD'], 'pin': 3, 'inverted': False}]
+
+        def get_io_state(self):
+            return dict(self.state)
+
+        def set_manual_output(self, pin, active, revision):
+            self.calls.append((pin, active, revision))
+            return {}
+
+    def make_case():
+        port = Port()
+        tool = make_stream_tool(port)
+        dialog = MagicMock()
+        tool._ecut_motion_dialog, tool._ecut_motion_port = dialog, port
+        tool.grbl._grbl_connected = True
+        tasks = []
+        tool.app.worker_task.emit.side_effect = tasks.append
+        return tool, port, dialog, tasks
+
+    def open_setup(tool, case):
+        tool.toolchange = ToolChangeMeasurement()
+        tool._plate_on_board = False
+        if case == 'measured':
+            tool.toolchange.mode = 'removable'
+            tool.toolchange.measurement = 1.0
+        elif case == 'retained_plate':
+            tool.toolchange.mode = 'removable'
+            tool._plate_on_board = True
+
+    def run_queued(tasks):
+        for task in tasks:
+            task['fcn']()
+
+    # Clean setup: the inverted spindle output energizes, queued and dispatched.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))
+    run_queued(tasks)
+    assert port.calls == [(0, False, 'r1')]
+
+    # The setup opens between the click and the worker dispatch: nothing is written.
+    for case in ('measured', 'retained_plate'):
+        tool, port, dialog, tasks = make_case()
+        tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))
+        open_setup(tool, case)
+        run_queued(tasks)
+        assert port.calls == [], case
+
+    # Freshness is rechecked at dispatch too.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))
+    port.state['fresh'] = False
+    run_queued(tasks)
+    assert port.calls == []
+
+    # Logical Off (physical high on the inverted pin) is permitted even with the setup open.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (0, True, 'r1'))
+    open_setup(tool, 'measured')
+    run_queued(tasks)
+    assert port.calls == [(0, True, 'r1')]
+
+    # The click itself is refused while the setup is already open.
+    tool, port, dialog, tasks = make_case()
+    open_setup(tool, 'measured')
+    tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))
+    run_queued(tasks)
+    assert port.calls == []
+    assert dialog.show_error.called
+
+    # An unassigned pin (7 is in no effective output) energizes at the high level, as the port
+    # classifies it: blocked at dispatch while the plate is retained, and at the click itself.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (7, True, 'r1'))
+    open_setup(tool, 'retained_plate')
+    run_queued(tasks)
+    assert port.calls == []
+
+    tool, port, dialog, tasks = make_case()
+    open_setup(tool, 'retained_plate')
+    tool._ecut_motion_action(dialog, 'output', (7, True, 'r1'))
+    run_queued(tasks)
+    assert port.calls == []
+    assert dialog.show_error.called
+
+    # The low level on an unassigned pin is Off: permitted even with the plate retained.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (7, False, 'r1'))
+    open_setup(tool, 'retained_plate')
+    run_queued(tasks)
+    assert port.calls == [(7, False, 'r1')]
+
+    def broken(port, which, mode):
+        def fail():
+            raise RuntimeError('lost')
+        if which == 'role':
+            port.effective_outputs = None if mode == 'absent' else fail
+        elif mode == 'absent':
+            port.get_io_state = None
+        elif mode == 'throwing':
+            port.get_io_state = fail
+        elif mode == 'empty':
+            port.get_io_state = lambda: {}
+        else:
+            port.get_io_state = lambda: {'fresh': True}
+
+    # An unverified role fails closed at both levels: classification is not established, so
+    # even the would-be Off on the inverted pin does not go out (paired control above).
+    for mode in ('absent', 'throwing'):
+        for active in (False, True):
+            tool, port, dialog, tasks = make_case()
+            broken(port, 'role', mode)
+            tool._ecut_motion_action(dialog, 'output', (0, active, 'r1'))
+            run_queued(tasks)
+            assert port.calls == [], (mode, active)
+
+    # Unverified feedback refuses an activation; an established Off still goes out.
+    for mode in ('absent', 'throwing', 'empty', 'unconfigured'):
+        tool, port, dialog, tasks = make_case()
+        broken(port, 'feedback', mode)
+        tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))    # energizes the inverted pin
+        run_queued(tasks)
+        assert port.calls == [], mode
+
+        tool, port, dialog, tasks = make_case()
+        broken(port, 'feedback', mode)
+        tool._ecut_motion_action(dialog, 'output', (0, True, 'r1'))     # logical Off
+        run_queued(tasks)
+        assert port.calls == [(0, True, 'r1')], mode
+
+        tool, port, dialog, tasks = make_case()
+        broken(port, 'feedback', mode)
+        tool._ecut_motion_action(dialog, 'output', (7, False, 'r1'))    # known-unassigned low: Off
+        run_queued(tasks)
+        assert port.calls == [(7, False, 'r1')], mode
+
+    # Feedback lost between the click and the dispatch is refused at the final guard too.
+    tool, port, dialog, tasks = make_case()
+    tool._ecut_motion_action(dialog, 'output', (0, False, 'r1'))
+    broken(port, 'feedback', 'throwing')
+    run_queued(tasks)
+    assert port.calls == []

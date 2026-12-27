@@ -126,6 +126,36 @@ class SenderStartWorkflowTest(unittest.TestCase):
         restart = SenderGen.prepare_restart(SenderGen.clean_lines(source), 4, 5, 'MM', 4)
         self.assertTrue(restart.error)
 
+    def test_program_end_refuses_an_output_start_after_end(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        from tests.grbl_stream_helpers import make_stream_tool
+        for end, tail in (('M30', 'M3 S9000'), ('M2', 'M8'), ('M02', 'M04 S12000'),
+                          ('m30', 'm03 s9000'), ('M30', 'M7'), ('M30', 'M62 P1'),
+                          ('M2', 'M64 P2'), ('M30', 'N10 M08'), ('M3/0', 'M/3 S9000'),
+                          ('M2.0001', 'M8.0001')):
+            with self.subTest(end=end, tail=tail):
+                source = 'G21 G90\nG0 X0 Y0\nG1 X1 F100\n%s\n%s' % (end, tail)
+                tool = make_stream_tool(FakeGrbl(), source=source)
+                prepared = SenderGen.prepare_job(tool._start_inputs(None, apply_profile=False), None)
+                self.assertTrue(prepared.error)
+                self.assertFalse(prepared.lines)
+                restart = SenderGen.prepare_restart(SenderGen.clean_lines(source), 4, 5, 'MM', 4)
+                self.assertTrue(restart.error)
+
+    def test_program_end_keeps_comments_and_output_stops_valid(self):
+        from appPlugins.ToolGcodeSender import SenderGen
+        from tests.grbl_stream_helpers import make_stream_tool
+        for end, tail in (('M30', '(M3 S9000)'), ('M2', '; M8'), ('M30', 'M5 M9'),
+                          ('M30', 'M05\nM09'), ('M30', 'M63 P1'), ('M30', 'M65 P2'),
+                          ('M30', 'M30'), ('M30', 'M2')):
+            with self.subTest(end=end, tail=tail):
+                source = 'G21 G90\nG0 X0 Y0\nG1 X1 F100\n%s\n%s' % (end, tail)
+                tool = make_stream_tool(FakeGrbl(), source=source)
+                prepared = SenderGen.prepare_job(tool._start_inputs(None, apply_profile=False), None)
+                self.assertFalse(prepared.error)
+                restart = SenderGen.prepare_restart(SenderGen.clean_lines(source), 1, 5, 'MM', 4)
+                self.assertFalse(restart.error)
+
     def test_linear_or_unknown_a_before_units_needs_start_confirmation(self):
         from appPlugins.ToolGcodeSender import SenderGen
         from tests.grbl_stream_helpers import make_stream_tool

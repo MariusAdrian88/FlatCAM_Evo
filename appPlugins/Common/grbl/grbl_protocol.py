@@ -350,7 +350,12 @@ def parse_grbl_status_state(line):
     if not _single_status_frame(line.strip()):
         # A damaged frame cannot confirm a state, but an alarm still stops motion.
         return 'Alarm' if re.search(r'<\s*Alarm\b', line) else None
-    m = _STATUS_RE.match(line)
+    token = line.strip()[1:-1].split('|', 1)[0]
+    m = re.fullmatch(r'(Idle|Run|Hold|Jog|Alarm|Door|Check|Home|Sleep|Tool)(?::[0-9]+)?', token)
+    if token.startswith('Check') and token != 'Check':
+        return None
+    if m is None and re.match(r'\s*Alarm\b', token):
+        return 'Alarm'
     return m.group(1) if m else None
 
 
@@ -396,7 +401,10 @@ def parse_grbl_status_report(line):
     fields = text[1:-1].split('|')
     if not fields or not fields[0]:
         return None
-    report = {'state': fields[0].split(':')[0]}
+    state = parse_grbl_status_state(text)
+    if state is None:
+        return None
+    report = {'state': state}
     if ':' in fields[0]:
         report['substate'] = fields[0].split(':', 1)[1]
 
@@ -410,9 +418,18 @@ def parse_grbl_status_report(line):
             raise ValueError(value)
         return result[:count + 1] if rotary else result
 
+    positions = {}
+    seen = set()
     for field in fields[1:]:
         key, _sep, value = field.partition(':')
+        if key in ('MPos', 'WPos', 'WCO', 'Pn', 'A', 'WCS', 'FS', 'F', 'Ov', 'Bf', 'Ln', 'T') and key in seen:
+            return None
+        if (key == 'FS' and 'F' in seen) or (key == 'F' and 'FS' in seen):
+            return None
+        seen.add(key)
         try:
+            if key in ('MPos', 'WPos', 'WCO'):
+                positions[key] = value.split(',')[:4]
             if key == 'MPos':
                 report['mpos'] = floats(value, 3, True)
             elif key == 'WPos':
@@ -459,6 +476,19 @@ def parse_grbl_status_report(line):
             if key in ('MPos', 'WPos', 'WCO'):
                 return None     # a position is safety information: no guess
             # 1 odd optional field (FS, F, Ov, Bf, Ln, T) is dropped; the state and the position stay
+    if all(key in report for key in ('mpos', 'wpos', 'wco')):
+        if len(report['mpos']) != len(report['wpos']) or len(report['mpos']) != len(report['wco']):
+            return None
+        for axis, (machine, work, offset) in enumerate(zip(report['mpos'], report['wpos'], report['wco'])):
+            # Each independently rounded coordinate contributes half its last reported decimal.
+            # Integer / non-decimal forms do not widen the tolerance.
+            tolerance = 0.0
+            for key in ('MPos', 'WPos', 'WCO'):
+                value = positions[key][axis].strip()
+                if re.fullmatch(r'[+-]?\d*\.\d+', value):
+                    tolerance += 0.5 * 10 ** -len(value.partition('.')[2])
+            if abs(machine - offset - work) > tolerance + 1e-9:
+                return None
     return report
 
 

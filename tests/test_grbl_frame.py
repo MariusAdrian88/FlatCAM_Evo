@@ -662,6 +662,58 @@ class TestFirstJobWrite(unittest.TestCase):
             tool._reconnect_tick()
             self.assertEqual(tool.on_grbl_connect.call_count, 1)
 
+    def test_reconnect_keeps_the_connected_endpoint_until_explicit_action(self):
+        ports = []
+
+        def open_port(port_name, *args, **kwargs):
+            ports.append(port_name)
+            return CheckFake()
+
+        tool = make_stream_tool(CheckFake())
+        tool.grbl.grbl_ser_port = None
+        tool.grbl._grbl_unclosed_ports = []
+        tool.grbl._grbl_connected = False
+        tool._grbl_set_ui_connected = MagicMock()
+        tool.ui.controller_combo.currentData.return_value = 'grbl'
+        tool.ui.connection_combo.currentData.return_value = 'serial'
+        tool.ui.com_list_combo.currentText.return_value = 'COM3'
+        tool.ui.baudrates_list_combo.currentText.return_value = '115200'
+        tool.app.options = {'tools_grbl_auto_reconnect': True}
+        self.addCleanup(tool._reconnect_stop)
+        with patch.object(sender_module.serial, 'serial_for_url', side_effect=open_port), \
+                patch.object(sender_module.QtCore.QTimer, 'singleShot'):
+            tool.on_grbl_connect()
+            self.assertEqual(ports, ['COM3'])
+            self.assertTrue(tool.machine_connected())
+            tool.grbl.grbl_ser_port = None
+            tool.grbl._grbl_connected = False
+            tool.grbl._grbl_connect_attempt = None
+            tool.grbl._grbl_lost_close = 'port'
+            tool._on_grbl_port_closed()
+            self.assertTrue(tool._reconnect_active())
+            tool._reconnect_tick()
+            self.assertEqual(ports, ['COM3', 'COM3'])
+            self.assertFalse(tool._reconnect_active())
+            tool.grbl.grbl_ser_port = None
+            tool.grbl._grbl_connected = False
+            tool.grbl._grbl_connect_attempt = None
+            tool.grbl._grbl_lost_close = 'port'
+            tool._on_grbl_port_closed()
+            self.assertTrue(tool._reconnect_active())
+            tool.ui.com_list_combo.currentText.return_value = 'COM9'
+            tool._save_connection_settings()
+            self.assertFalse(tool._reconnect_active())
+            tool._reconnect_start()
+            self.assertTrue(tool._reconnect_active())
+            tool._reconnect_tick()
+            self.assertFalse(tool._reconnect_active())
+            self.assertEqual(ports, ['COM3', 'COM3'])
+            tool.grbl.grbl_ser_port = None
+            tool.grbl._grbl_connected = False
+            tool.grbl._grbl_connect_attempt = None
+            tool.on_grbl_connect()
+            self.assertEqual(ports, ['COM3', 'COM3', 'COM9'])
+
     def test_close_uninstall_and_shutdown_cancel_the_reconnect(self):
         from unittest.mock import MagicMock, patch
 

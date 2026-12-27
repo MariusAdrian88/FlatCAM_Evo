@@ -105,13 +105,14 @@ function api(path, body, signal) {
     return r.json();
   });
 }
-var latest = 0, pending = null, units = null, aLinear = null, stateSeq = null;
+var latest = 0, pending = null, units = null, aLinear = null, stateSeq = null, machine = null;
 function feedback(text) { $('refusal').textContent = text; $('refusal').style.display = 'block'; }
 function send(body) {
   var attempt = ++latest;
   pending = null;
   feedback(body.action + ': sending');
   body.seq = stateSeq;
+  body.machine = machine;
   // A late Stop or Hold must still arrive: only the other requests are aborted.
   var controller = ['stop', 'estop', 'hold'].indexOf(body.action) < 0 ? new AbortController() : null;
   setTimeout(function () {
@@ -212,6 +213,7 @@ function poll() {
   Promise.race([api('/state', null, controller.signal), deadline]).then(function (s) {
     show(s);
     stateSeq = s.seq;
+    machine = s.machine;
     lastStatus = performance.now();
   }).catch(function (err) {
     $('offline').textContent = err.message === 'Refused: forbidden' ?

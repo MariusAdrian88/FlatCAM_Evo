@@ -83,6 +83,8 @@ class MotionRecord:
     s_events: Tuple[Tuple[int, float], ...] = ()
     # True when the block moves no XY (G0/G1/probe without X and Y words): the XY length is 0 also when XY is unknown
     no_xy_motion: bool = False
+    # XY envelope around the nominal arc for the controller's rounded center/start vector, in mm.
+    arc_rounding_error: float = 0.0
 
     @property
     def verified(self) -> bool:

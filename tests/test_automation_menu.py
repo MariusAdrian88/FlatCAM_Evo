@@ -4069,3 +4069,166 @@ def test_bridge_lists_tools_without_flatcam(tmp_path, monkeypatch, subtests):
         for item in servers:
             if os.path.exists(item.file):
                 item.stop()
+
+
+@pytest.mark.parametrize('change', ['unchanged', 'rpm', 'permission', 'owner', 'cancel', 'stop', 'hold', 'refused'])
+def test_machine_spindle_approval_survives_native_question(change):
+    from appGUI.MachineQuestion import ask_beside_stop
+    from appMCP import Machine
+    from appPlugins.ToolGcodeSender.Sender import ToolGCodeSender
+    from test_automation_gcode import machine_client
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    connection, sender, job, calls = machine_client()
+    parent = QtWidgets.QWidget()
+    rpm = QtWidgets.QSpinBox(parent)
+    rpm.setRange(0, 20000)
+    rpm.setValue(1000)
+    sender.ui.spindle_rpm_entry = SimpleNamespace(get_value=rpm.value)
+    sender.ui.spindle_button = QtWidgets.QPushButton(parent)
+    sender._spindle_on = False
+    sender._action_ok = lambda action: True
+    sender._late_spindle_stop = lambda: False
+    sent = []
+    def send(cmd, motion, **kwargs):
+        if change == 'refused':
+            return False
+        sent.append(cmd)
+        return True
+
+    sender._send_spindle_command = send
+    sender.on_spindle_button = lambda checked, **kwargs: ToolGCodeSender.on_spindle_button(sender, checked, **kwargs)
+
+    def answer():
+        boxes = [widget for widget in QtWidgets.QApplication.topLevelWidgets()
+                 if isinstance(widget, QtWidgets.QMessageBox) and widget.isVisible()]
+        assert len(boxes) == 1
+        assert boxes[0].windowModality() == QtCore.Qt.WindowModality.NonModal
+        if change == 'rpm':
+            rpm.setValue(12000)  # real valueChanged signal while the second question runs
+        elif change == 'permission':
+            connection.runner.permissions['machine'] = False
+        elif change == 'owner':
+            connection.app.automation = object()
+        elif change in ('stop', 'hold'):
+            assert Machine.dispatch(connection, 'flatcam_machine_' + change, {})['status'] == 'ok'
+            sender.grbl._grbl_safety_generation += 1
+        button = QtWidgets.QMessageBox.StandardButton.No if change == 'cancel' else \
+            QtWidgets.QMessageBox.StandardButton.Yes
+        boxes[0].button(button).click()
+
+    def plate():
+        QtCore.QTimer.singleShot(0, answer)
+        return ask_beside_stop(parent, 'Tool change', 'Is the plate off the board?')
+
+    sender._plate_removed_ok = plate
+    try:
+        result = Machine.dispatch(connection, 'flatcam_machine_spindle', dict(enabled=True))
+        if change == 'unchanged':
+            assert result['status'] == 'ok' and sent == ['M3 S1000'], result
+        else:
+            assert result['status'] == 'error' and sent == [], result
+        if change in ('stop', 'hold'):
+            assert calls[0][0] == ('on_stream_stop' if change == 'stop' else '_on_hold_button')
+    finally:
+        parent.deleteLater()
+
+
+@pytest.mark.parametrize('path', ['idle', 'stream'])
+@pytest.mark.parametrize('change', ['permission', 'owner', 'rpm', 'hold', 'state', 'external', 'recovery'])
+def test_machine_spindle_rechecks_actual_worker_and_fresh_retry(path, change):
+    from appMCP import Machine
+    from grbl_stream_helpers import make_stream_tool, FakeGrbl
+    from test_automation_gcode import machine_client
+
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    connection, fields, job, calls = machine_client()
+    fake = FakeGrbl()
+    tool = make_stream_tool(fake)
+    original_app = tool.app
+    tool.app = connection.app
+    tool.grbl.app = tool.app
+    tool.app.grbl_sender_tool = tool
+    tool.app.inform = original_app.inform
+    tool.app.log = original_app.log
+    tasks = []
+    tool.app.worker_task = SimpleNamespace(emit=tasks.append)
+    tool.ui = fields.ui
+    parent = QtWidgets.QWidget()
+    rpm = QtWidgets.QSpinBox(parent)
+    rpm.setRange(0, 20000)
+    rpm.setValue(1000)
+    rpm.valueChanged.connect(lambda value: tool._spindle_rpm_changed(value))
+    gui_thread = threading.get_ident()
+
+    def value():
+        assert threading.get_ident() == gui_thread, 'worker read a Qt widget'
+        return rpm.value()
+
+    tool.ui.spindle_rpm_entry = SimpleNamespace(get_value=value)
+    tool.ui.spindle_button = QtWidgets.QPushButton(parent)
+    tool._spindle_on = False
+    tool._action_ok = lambda action: True
+    tool.action_allowed = lambda action: None
+    tool._machine_situation = lambda: path
+    tool._plate_removed_ok = lambda: True
+    tool._late_spindle_stop = lambda: False
+    runner = connection.runner
+
+    def work():
+        failures = []
+
+        def run():
+            try:
+                if path == 'stream':
+                    tool.service_stream_spindle(tool.grbl._grbl_op)
+                else:
+                    tasks.pop(0)['fcn']()
+            except BaseException as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(5)
+        assert not worker.is_alive()
+        assert not failures, failures
+
+    try:
+        if path == 'stream':
+            assert tool.grbl._grbl_reserve('stream', motion=True) is not None
+        assert Machine.dispatch(connection, 'flatcam_machine_spindle', dict(enabled=True))['status'] == 'ok'
+        if change == 'permission':
+            runner.permissions['machine'] = False
+        elif change == 'owner':
+            connection.app.automation = object()
+        elif change == 'rpm':
+            rpm.setValue(12000)
+        elif change == 'hold':
+            generation = tool.grbl._grbl_safety_generation
+            tool._on_hold_button()
+            assert b'!' in fake.written
+            assert tool.grbl._grbl_safety_generation == generation
+        elif change == 'state':
+            tool.grbl._controller_state = 'Door'
+        elif change == 'external':
+            tool.grbl._grbl_mpg_owned = True
+        else:
+            tool.grbl._grbl_recovery = 'needs_reset'
+        work()
+        assert b'M3 S1000\n' not in fake.written
+
+        runner.permissions['machine'] = True
+        connection.app.automation = runner
+        rpm.setValue(1000)
+        tool._hold_requested = False
+        tool.grbl._controller_state = fake.state = 'Idle'
+        tool.grbl._grbl_mpg_owned = False
+        tool.grbl._grbl_recovery = None
+        tool.grbl._controller_state_time = time.monotonic()
+        assert Machine.dispatch(connection, 'flatcam_machine_spindle', dict(enabled=True))['status'] == 'ok'
+        work()
+        assert fake.written.count(b'M3 S1000\n') == 1
+    finally:
+        if tool.grbl._grbl_op is not None:
+            tool.grbl._grbl_release(tool.grbl._grbl_op)
+        parent.deleteLater()

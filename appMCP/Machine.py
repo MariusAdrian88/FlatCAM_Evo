@@ -149,6 +149,67 @@ def _snapshot(client, sender, action, args):
     return identities, deepcopy(values)
 
 
+class _SpindleApproval:
+    """GUI validation plus a widget-free guard for the last asynchronous write."""
+
+    def __init__(self, client, sender, args):
+        self.client, self.sender, self.args = client, sender, args
+        self.approved = _snapshot(client, sender, 'spindle', args)
+        self.rpm_generation = vars(sender).get('_spindle_approval_generation', 0)
+        self.readiness = self._readiness()
+        self.plate_on_board = getattr(sender, '_plate_on_board', None)
+
+    def _readiness(self):
+        # Cached Python state only. The native operation identity is checked by _grbl_transact;
+        # reserving that operation is expected, but Hold and other interruptions are not.
+        sender, grbl = self.sender, self.sender.grbl
+        native = tuple(getattr(grbl, key, None) for key in (
+            '_controller_state', '_grbl_motion_blocked', '_grbl_identity_pending', '_grbl_close_pending',
+            '_grbl_reset_pending', '_grbl_recovery', '_grbl_mpg_owned', '_grbl_sd_owned'))
+        local = tuple(getattr(sender, key, None) for key in (
+            '_grbl_brake_request', '_grbl_stop_phase', '_hold_requested', '_hold_requested_time', '_hold_substate',
+            '_toolchange_session_id', '_toolchange_request_id', '_position_generation'))
+        return native, local
+
+    def __call__(self):
+        _permission(self.client, 'spindle')
+        if self.client.app.grbl_sender_tool is not self.sender:
+            return False
+        _eligible(self.sender, 'spindle', self.args)
+        current = _snapshot(self.client, self.sender, 'spindle', self.args)
+        valid = (all(a is b for a, b in zip(self.approved[0], current[0]))
+                 and self.approved[1] == current[1] and self._readiness() == self.readiness)
+        if valid:
+            # The plate question can legitimately clear plate_on_board. Bind the final dispatch
+            # state only after that question; no worker is allowed to refresh this approval.
+            self.plate_on_board = getattr(self.sender, '_plate_on_board', None)
+        return valid
+
+    def transaction_guard(self):
+        # Called under the native operation lock, possibly in a worker. Never inspect Qt here.
+        try:
+            _permission(self.client, 'spindle')
+        except PermissionError as exc:
+            return str(exc)
+        sender, grbl = self.sender, self.sender.grbl
+        identities, values = self.approved
+        stamp = grbl._controller_state_time
+        if (self.client.app.grbl_sender_tool is not sender
+                or grbl.grbl_ser_port is not identities[1]
+                or vars(sender).get('_tool_pause') is not identities[3]
+                or grbl._grbl_connect_attempt is not identities[4]
+                or grbl._grbl_safety_generation != values['safety']
+                or grbl._start_seq != values['seq']
+                or grbl._grbl_connected != values['connected']
+                or sender.units != values['units']
+                or vars(sender).get('_spindle_approval_generation', 0) != self.rpm_generation
+                or self._readiness() != self.readiness
+                or getattr(sender, '_plate_on_board', None) != self.plate_on_board
+                or not _number(stamp) or not 0 <= time.monotonic() - stamp <= 3):
+            return 'Spindle approval expired. Request again.'
+        return None
+
+
 def dispatch(client, name, args):
     try:
         schema = TOOLS.get(name, {}).get('inputSchema')
@@ -212,7 +273,8 @@ def dispatch(client, name, args):
         elif action == 'jog':
             result = sender.on_grbl_jog(direction=args['direction'], step=before[1]['step'])
         else:
-            result = sender.on_spindle_button(args['enabled'])
+            approval_valid = _SpindleApproval(client, sender, args)
+            result = sender.on_spindle_button(args['enabled'], approval_valid=approval_valid)
         if result is False:
             return _error('sender_rejected', 'The native sender rejected the action.')
         return dict(status='ok', action=action, requested=True, completed=False)

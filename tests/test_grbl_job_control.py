@@ -172,6 +172,58 @@ class TestStoppedLine(unittest.TestCase):
 
 
 class TestCheckModeJob(unittest.TestCase):
+    def test_check_entry_requires_an_unambiguous_check_state(self):
+        for state, allowed in (('Check0', False), ('Check,Idle', False), ('Check:0', False),
+                               ('Idle', False), ('Check', True),
+                               ('Check|MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0', False),
+                               ('Check|Pn:P|Pn:X', False)):
+            class EntryFake(CheckFake):
+                def _answer(self, cmd):
+                    if cmd == '?' and self.in_check:
+                        self._send('<%s|MPos:0,0,0>' % state)
+                        return
+                    super()._answer(cmd)
+            with self.subTest(state=state):
+                fake = EntryFake(replies={'$N': ['$N0=', '$N1=', 'ok']})
+                tool = make_stream_tool(fake, source='G1 X1 F100', check_mode=True)
+                fast_timeouts(tool)
+                tool.on_start()
+                self.assertEqual('G1 X1 F100' in fake.commands(), allowed, fake.commands())
+                self.assertEqual(ended_how(tool) == 'check_passed', allowed)
+
+    def test_check_terminal_contradiction_cannot_be_hidden_by_the_last_ok(self):
+        for replies, passed in (([b'ok\r\n'], True), ([b'error:20\r\n'], False),
+                                ([b'ok\r\nerror:20\r\n'], False),
+                                ([b'ok\r\nerr', b'or:20\r\n'], False),
+                                ([b'ok\r\n<Check0|MPos:0,0,0>\r\n'], False),
+                                ([b'ok\r\n', b'error:20\r\n'], False),
+                                ([b'ok\r\n', b'err', b'or:20\r\n'], False),
+                                ([b'ok\r\n', b'<Check0|MPos:0,0,0>\r\n'], False),
+                                ([b'ok\r\n', b'<Idle|MPos:0,0,0>\r\n'], False),
+                                ([b'ok\r\n<Check|MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0>\r\n'], False),
+                                ([b'ok\r\n<Check|Pn:P|Pn:X>\r\n'], False),
+                                ([b'ok\r\n', b'<Check|MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0>\r\n'], False),
+                                ([b'ok\r\n', b'<Check|Pn:P|Pn:X>\r\n'], False),
+                                ([b'ok\r\n<Check|MPos:0,0,0>\r\n'], True)):
+            class ReplyFake(CheckFake):
+                def _answer(self, cmd):
+                    if cmd == 'G1 X1 F100':
+                        self.rx.extend(replies)
+                        return
+                    super()._answer(cmd)
+            with self.subTest(replies=replies):
+                fake = ReplyFake(replies={'$N': ['$N0=', '$N1=', 'ok']})
+                tool = make_stream_tool(fake, source='G1 X1 F100', check_mode=True)
+                fast_timeouts(tool)
+                tool.on_start()
+                self.assertIn('G1 X1 F100', fake.commands())
+                self.assertEqual(ended_how(tool) == 'check_passed', passed, emitted(tool))
+                if not passed:
+                    self.assertFalse(has_success(tool))
+                    self.assertNotEqual(ended_how(tool), 'port_error')
+                    if replies != [b'error:20\r\n']:
+                        self.assertEqual(fake.commands().count('$C'), 1, fake.commands())
+
     def test_check_job_on_the_virtual_controllers_passes_and_leaves_check_mode(self):
         from appPlugins.ToolGcodeSender.SenderVirtual import create_virtual_port
         for backend in ('virtual_grbl', 'virtual_grblhal'):
@@ -2867,7 +2919,7 @@ class TestUnexpectedReset(unittest.TestCase):
                         writes = []
                         chunks = iter([b'ok\r\n' + record[:split], record[split:], b'ok\r\n'])
                         result = stream_lines(['G1 X1'] * count, lambda data: writes.append(data) or 'ok',
-                                              lambda: next(chunks), rx_size=6, check_mode=True)
+                                              lambda: next(chunks, b''), rx_size=6, check_mode=True)
                         self.assertEqual(len(writes), count if status == 'finished' else 1)
                         self.assertEqual(result['status'], status)
 
@@ -2961,6 +3013,23 @@ class TestUnexpectedReset(unittest.TestCase):
                     tool._on_status_report(dict(report, spindle=0))
                 tool.on_grbl_connect()
                 self.assertFalse(fake.is_open)
+
+        for state in ('Jog', 'Home', 'Tool', 'Run', 'Hold', 'Door'):
+            with self.subTest(controller_state=state):
+                fake = CheckFake()
+                tool = make_stream_tool(fake)
+                tool._on_status_report({'state': state, 'ov': (100, 100, 100), 'spindle': 0})
+                self.assertTrue(tool.job_active())
+                writes = list(fake.written)
+                tool.on_grbl_connect()
+                self.assertTrue(fake.is_open)
+                self.assertEqual(fake.written, writes)
+        fake = CheckFake()
+        tool = make_stream_tool(fake)
+        tool._on_status_report({'state': 'Idle', 'ov': (100, 100, 100), 'spindle': 0})
+        self.assertFalse(tool.job_active())
+        tool.on_grbl_connect()
+        self.assertFalse(fake.is_open)
 
     def test_malformed_idle_supersedes_check_before_the_first_move(self):
         for position in ('nan,0,0', '0,0'):

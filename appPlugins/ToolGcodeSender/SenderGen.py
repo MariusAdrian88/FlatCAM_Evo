@@ -15,6 +15,7 @@ import builtins
 from types import SimpleNamespace
 
 from appCommon.machine_profile.correct import MARKER_RE
+from appCommon.machine_profile.motion import _grbl_number
 from appPlugins.Common.grbl.grbl_client import validate_stream_lines, GRBL_RX_BUFFER, GRBL_MAX_LINE, M6_WORD_RE
 from appPlugins.ToolGcodeSender import SenderEstimate
 from appPlugins.Common.gcode_arcs import arcs_need_live_modes, split_arcs
@@ -308,14 +309,35 @@ def _strip_m6_block(line):
     return ' '.join(_M6_T_RE.sub(' ', _strip_comments(line)).split())
 
 
+def _safety_words(line):
+    """Include possible command codes on both eight- and nine-digit GRBL parsers.
+
+    For refusal checks only: the dialect is not always known during preparation. GRBL ignores
+    slashes and compares the fractional part of a command in hundredths, even on an M word.
+    """
+    code = ''.join(_strip_comments(line).split()).replace('/', '').upper()
+    for letter, word in _WORD_RE.findall(code):
+        yield letter, float(word)
+        if letter in 'GM' and ('.' in word or len(word) > 8):
+            for digits in (8, 9):
+                yield letter, round(_grbl_number(word, digits), 2)
+
+
+def stores_coordinates(line):
+    """GRBL executes these EEPROM writes even in Check mode."""
+    return any(k == 'G' and v in (10, 28.1, 30.1) for k, v in _safety_words(line))
+
+
 def _program_end_error(lines):
-    """The sender's path transformations cannot carry a position across GRBL's reset to G54."""
+    """The sender's path transformations cannot carry a position across GRBL's reset to G54,
+    and no spindle, coolant or aux output may start after the program end."""
     ended = False
     for line in lines:
         if not ended and 'M' not in line.upper():
             continue
-        words = _code_words(line)
-        if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 30)) or (k == 'M' and v == 6)
+        words = list(_safety_words(line))
+        if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 30)) or
+                         (k == 'M' and v in (3, 4, 6, 7, 8, 62, 64))
                          for k, v in words):
             return _("The program continues after M2 or M30. Send the programs separately.")
         if any(k == 'M' and v in (2, 30) for k, v in words):
@@ -549,6 +571,7 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
     if tool_change:
         # S and M may arrive in either order. Never seed a new start with the previous tool's RPM.
         motion = state.motion
+        running = False    # the replacement start of the tail, while it is not stopped again
         for index, line in enumerate(resumed):
             words = _code_words(line)
             if ('M', 6) in words:
@@ -556,7 +579,8 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
             for k, value in words:
                 if k == 'M' and value in (3, 4, 5):
                     replacement = value
-                    if start_index is None and value != 5:
+                    running = value != 5
+                    if value != 5:
                         start_index = index
                 elif k == 'S':
                     if startup_speed is None:
@@ -564,12 +588,15 @@ def restart_preamble(lines, start_line, travel_z, units, decimals=4, spindle_dwe
                     replacement_speed = value
                 elif k == 'G' and value in (0, 1, 2, 3, 38.2, 38.3, 38.4, 38.5, 80):
                     motion = value
-            # Positioning rapids, including inherited G0, can separate the speed and start.
+            # Positioning moves before the replacement start, rapid or feed, can separate the speed and
+            # the start. The search stops at the first feed move of the running start (the cut), or at
+            # one under the restored modal spindle when the tail has no M word yet.
             if any(k == 'G' and v in (10, 43.1, 92) for k, v in words):
                 continue    # offset parameters are not a move in the inherited motion mode
             if any(k == 'G' and (v in (73, 76) or 81 <= v <= 89) for k, v in words):
                 break
-            if motion != 0 and any(k in 'XYZAIJKR' for k, v in words):
+            if motion != 0 and any(k in 'XYZAIJKR' for k, v in words) and \
+                    (running or (replacement is None and spindle in (3, 4))):
                 break
         if replacement in (3, 4) and replacement_speed is None and program_speed is not None and program_speed > 0:
             # S is modal in GRBL: a bare M3/M4 takes the S that the program set before the tool change

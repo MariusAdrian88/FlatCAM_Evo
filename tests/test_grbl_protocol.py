@@ -72,6 +72,32 @@ class TestParseModal(unittest.TestCase):
 
 
 class TestStatusReport(unittest.TestCase):
+    def test_ambiguous_status_cannot_confirm_a_safe_position_or_clear_probe(self):
+        from appPlugins.Common.grbl.grbl_protocol import parse_grbl_status_state, parse_grbl_ownership_claim
+        for fields in ('MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0',
+                       'MPos:0,0,-5|MPos:0,0,15|WCO:0,0,0',
+                       'MPos:0,0,-5|WCO:0,0,0|WCO:0,0,-20',
+                       'Pn:P|Pn:X', 'Pn:X|Pn:P', 'FS:100,1000|FS:0,0', 'F:100|F:0',
+                       'FS:100,1000|F:0', 'Ov:100,100,100|Ov:0,0,0', 'Bf:15,127|Bf:0,0',
+                       'Ln:1|Ln:2', 'T:1|T:2'):
+            with self.subTest(fields=fields):
+                self.assertIsNone(parse_grbl_status_report('<Idle|%s>' % fields))
+                alarm = '<Alarm:1|%s|MPG:1>' % fields
+                self.assertEqual(parse_grbl_status_state(alarm), 'Alarm')
+                self.assertEqual(parse_grbl_ownership_claim(alarm), {'mpg': True})
+        for fields in ('MPos:0,0,10|WCO:0,0,-5', 'WPos:0,0,15', 'Pn:P',
+                       'MPos:0.000,0.000,10.000|WPos:0.000,0.000,15.001|WCO:0.000,0.000,-5.000',
+                       'MPos:0.0000,0.0000,0.5000|WPos:0.0000,0.0000,0.5001|WCO:0.0000,0.0000,0.0000',
+                       'MPos: 0.000, 0.000, 10.000 |WPos: 0.000, 0.000, 15.001 |WCO: 0.000, 0.000, -5.000 '):
+            with self.subTest(fields=fields):
+                self.assertIsNotNone(parse_grbl_status_report('<Idle|%s>' % fields))
+        for state in ('Check0', 'Check,Idle', 'Check:0', 'Check:'):
+            with self.subTest(state=state):
+                self.assertIsNone(parse_grbl_status_state('<%s|MPos:0,0,0>' % state))
+                self.assertIsNone(parse_grbl_status_report('<%s|MPos:0,0,0>' % state))
+        for state in ('Check', 'Hold:0', 'Door:3', 'Tool', 'Home'):
+            self.assertIsNotNone(parse_grbl_status_report('<%s|MPos:0,0,0>' % state))
+
     def test_work_position_from_wco(self):
         self.assertEqual(work_position({'mpos': (10.0, 10.0, 0.0)}, last_wco=(1.0, 2.0, 3.0)),
                          (9.0, 8.0, -3.0))
@@ -1051,6 +1077,14 @@ class TestStream(unittest.TestCase):
                   stall_timeout=30.0)
         self.assertEqual(res['status'], 'finished')
 
+        # Acknowledging the last line is not a final confirmation of Check. Missing status must
+        # time out without the reset that would otherwise discard a delayed controller error.
+        clock = FakeClock()
+        port = TimedPort(clock, ack_at=1.0, step=1.0, limit=20.0)
+        res = run(port, ['G1 X1'], check_mode=True, poll_status=True, clock=clock, reply_timeout=3.0)
+        self.assertEqual((res['status'], res['done']), ('timeout', 1))
+        self.assertLessEqual(clock.now, 6.0)
+
     def test_a_status_report_with_a_bad_field_still_gives_the_state(self):
         def job(report, check_mode=True):
             clock = FakeClock()
@@ -1061,6 +1095,8 @@ class TestStream(unittest.TestCase):
             return res['status'], len(port.written)
 
         self.assertEqual(job(lambda now: '<Idle|MPos:nan,0,0>'), ('error', 1))
+        self.assertEqual(job(lambda now: '<Check|MPos:0,0,-5|WPos:0,0,15|WCO:0,0,0>'), ('error', 1))
+        self.assertEqual(job(lambda now: '<Check|Pn:P|Pn:X>'), ('error', 1))
         for check_mode in (True, False):
             self.assertEqual(job(lambda now: '<Alarm|MPos:nan,0,0>', check_mode), ('alarm', 1))
         # no readable state in check mode: nothing more is written until a Check report comes

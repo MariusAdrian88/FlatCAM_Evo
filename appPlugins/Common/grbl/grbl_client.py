@@ -351,6 +351,9 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     reset_pending = False   # grblHAL check mode: the empty line that did not fit with its job line
     control = write if write_control is None else write_control
     state_unreadable = False    # check mode: no job line until a report shows Check again
+    final_check_deadline = None
+    final_check_confirmed = False
+    final_check_empty = False
 
     def result(status, **extra):
         res = {'status': status, 'done': done, 'errors': errors, 'last_text': last_text,
@@ -395,7 +398,30 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 pending_spindle = None
         if (not buf and done == total and not in_flight and tool_index is None and not tool_wait
                 and manual_command is None and pending_spindle is None and not reset_pending):
-            break
+            if state_unreadable:
+                return result('error', last_text='The controller check state is unreadable.')
+            if not check_mode:
+                break
+            if final_check_deadline is None:
+                # Do not let the reset used to leave Check discard a separately queued contradiction.
+                # Confirm Check after the last acknowledgement, then drain through an empty read.
+                final_check_deadline = clock() + reply_timeout
+                if poll_status:
+                    try:
+                        status = write(status_request)
+                    except (serial.SerialException, OSError):
+                        return result('port_error')
+                    if status != 'ok':
+                        return result(status)
+                    poll_pending = True
+                    poll_sent_at = clock()
+                    next_poll = final_check_deadline
+                else:
+                    final_check_confirmed = True
+            elif final_check_confirmed and final_check_empty:
+                break
+        if final_check_deadline is not None and clock() >= final_check_deadline:
+            return result('timeout', last_text='The final check-mode confirmation did not complete.')
         # write while the next line fits; the Tool state of a manual M6 takes no motion
         while (not buf and not tool_wait and tool_index is None and manual_command is None
                and (sent < total or reset_pending) and pending_spindle is None):
@@ -572,6 +598,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
             chunk = readline()
         except (serial.SerialException, OSError):
             return result('port_error')
+        if final_check_deadline is not None:
+            final_check_empty = not chunk
         if chunk:
             buf += chunk
             last_reply = clock()
@@ -591,9 +619,13 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     # a bad field: only the state word and an ownership claim still count
                     state = parse_grbl_status_state(text)
                     claim = parse_grbl_ownership_claim(text)
+                    if check_mode and state is not None and state != 'Alarm' and not claim:
+                        return result('error', last_text='Ambiguous controller status in check mode.')
                     if state is None:
                         if claim:
                             return result('error', last_text='External SD/MPG execution owns the controller.')
+                        if check_mode and done == total and not in_flight:
+                            return result('error', last_text='The controller check state is unreadable.')
                         state_unreadable = state_unreadable or (check_mode and poll_status)
                         continue
                     if state != 'Alarm' and not check_mode and not claim:
@@ -610,6 +642,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                 if check_mode and state != 'Check':
                     # the controller left the check mode: the next line would move the machine
                     return result('error', last_text='The controller is not in check mode: %s.' % state)
+                if check_mode and state == 'Check' and final_check_deadline is not None:
+                    final_check_confirmed = True
                 if report.get('mpg') or ',' in report.get('sd', '') or report.get('sd') == 'Pending':
                     return result('error', last_text='External SD/MPG execution owns the controller.')
                 if state in ('Run', 'Jog', 'Home', 'Hold', 'Door', 'Tool'):
@@ -686,7 +720,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                         return result('error')
                     continue
                 if not in_flight:
-                    if lowered.startswith('error:') and not check_mode:
+                    if lowered.startswith('error:'):
                         # an error that belongs to no line of the job: the reply stream is out of step, the job stops
                         errors.append((done, text))
                         return result('error')
@@ -892,6 +926,8 @@ class GrblClient:
         self._grbl_tool_change_pending = False
         # True until the controller identity of the connect read is known
         self._grbl_identity_pending = False
+        # A Check entered after $N verification, tied to this port and safety epoch.
+        self._grbl_check_startup_verified = None
         self._grbl_tool_commands = []
         self._grbl_tool_command_busy = False
         # True while an MPG pendant has taken the input stream (grblHAL |MPG:1)
@@ -1026,23 +1062,41 @@ class GrblClient:
 
     def _grbl_shutdown(self):
         """
-        The plugin closes: feed hold and soft reset (motion, spindle and outputs stop), then close the
-        port. The next session starts clean; only a motion that the reset cut leaves 'needs_home'.
+        Stop immediately, then close. A positively idle native controller needs output-off commands,
+        not a reset which could execute its resident startup blocks. Uncertain/active work still resets.
         """
         port = None
         sent = True
         with self._grbl_op_lock:
+            # A recently reported Idle can predate an accepted line. Only the normal idle
+            # exit may take a bounded status reading. Active work goes straight to the stop.
+            check_idle = (self._grbl_port_ready() and self._controller_state == 'Idle'
+                          and self._controller_state_generation == self._grbl_safety_generation
+                          and time.monotonic() - self._controller_state_time <= 3.0
+                          and (self._grbl_op is None or self._grbl_op.name in MONITOR_OPS)
+                          and not self._grbl_stream_dirty and self._grbl_recovery is None
+                          and not self._grbl_reset_pending and not self._grbl_reply_pending
+                          and not self._grbl_mpg_owned and not self._grbl_sd_owned
+                          and not callable(getattr(self.grbl_ser_port, 'prepare_program', None)))
+            generation = self._grbl_safety_generation
+        report = self._grbl_refresh_state() if check_idle else None
+        with self._grbl_op_lock:
             op = self._grbl_op
             recovery = self._grbl_recovery
             moving = (op is not None and op.motion) or self._grbl_stream_dirty
+            idle = (report is not None and report['state'] == 'Idle' and generation == self._grbl_safety_generation
+                    and not moving and op is None
+                    and recovery is None and not self._grbl_reset_pending and not self._grbl_reply_pending
+                    and not self._grbl_mpg_owned and not self._grbl_sd_owned)
             # cancel before the stop bytes, in 1 locked section: the worker writes nothing after the reset
             self._start_seq += 1
             self._grbl_safety_generation += 1
             if op is not None:
                 op.cancel.set()
             if self._grbl_port_ready():
-                held = self._grbl_write_physical_locked(b'!')
-                sent = self._grbl_write_physical_locked(b'\x18') and held
+                held = True if idle else self._grbl_write_physical_locked(b'!')
+                # grblHAL may block G-code after a refused line; an empty line releases that error block.
+                sent = self._grbl_write_physical_locked(b'\nM5\nM9\n' if idle else b'\x18') and held
                 port = self.grbl_ser_port
             elif moving:
                 sent = False        # no port took the stop of this motion
@@ -1556,6 +1610,8 @@ class GrblClient:
             self._grbl_mpg_owned = True
         if 'sd' in claim:
             self._grbl_sd_owned = True
+        if self._grbl_mpg_owned or self._grbl_sd_owned:
+            self._grbl_check_startup_verified = None
 
     def _grbl_transact(self, op, command, timeout=10.0, echo=True, guard=None):
         """
@@ -1584,6 +1640,20 @@ class GrblClient:
             status: 'ok', 'error', 'timeout', 'cancelled' or 'port_error'.
         """
         cmd = command.strip()
+        if not callable(getattr(op.port, 'prepare_program', None)):
+            system = self._grbl_startup_command(cmd)
+            # Stock GRBL reads the slot with read_float, including signed and fractional indices.
+            startup_write = re.fullmatch(r'\$N[+\-.\d]+=(.*)', system)
+            if startup_write is not None and not self._grbl_benign_startup(startup_write[1]):
+                return _("Startup writes execute during validation. Only benign modal startup blocks are allowed."), 'error'
+            if startup_write is not None:
+                op.startup_verified = None
+                self._grbl_check_startup_verified = None
+            if system == '$C' or HOMING_LINE_RE.fullmatch(system):
+                op.startup_refused = False
+                if not self._grbl_verify_startup(op):
+                    op.startup_refused = True
+                    return _("Startup blocks are unsafe or could not be verified. No Home or Check command was sent."), 'error'
         if (self._grbl_caps or {}).get('probe') is False and re.search(
                 r'G\s*38\.[2345](?!\d)', cmd, re.IGNORECASE):
             return _("The controller has no probe input. Probing is unavailable."), 'error'
@@ -1690,6 +1760,8 @@ class GrblClient:
                         text, status = self._grbl_prepare_locked(op, port, observe=monitor)
                         if status is not None:
                             return '\n'.join(decoded_lines + [text]), status
+                        if self._grbl_startup_command(cmd) == '$C' and '[msg:enabled]' in '\n'.join(decoded_lines).lower():
+                            self._grbl_check_startup_verified = getattr(op, 'startup_verified', None)
                         spindle = spindle_state_of_line(cmd)
                         if spindle is not None:
                             self.host.spindle_state_sig.emit(spindle)
@@ -1715,6 +1787,8 @@ class GrblClient:
             self._grbl_mpg_owned = report['mpg']
         sd = report.get('sd', '')
         self._grbl_sd_owned = sd == 'Pending' or ',' in sd
+        if owned or self._grbl_mpg_owned or self._grbl_sd_owned:
+            self._grbl_check_startup_verified = None
         if owned and not (self._grbl_mpg_owned or self._grbl_sd_owned):
             self._grbl_report_inches = None
             self._grbl_units_stale = True
@@ -1975,6 +2049,48 @@ class GrblClient:
                 self._grbl_failure_locked(op, 'timeout')
         return None
 
+    @staticmethod
+    def _grbl_startup_command(line):
+        # Match native comment/space/block-delete removal; never pass a hidden word to the allow-list.
+        text = re.sub(r'\([^)]*(?:\)|$)|;.*', '', line)
+        return ''.join(text.split()).replace('/', '').upper()
+
+    @classmethod
+    def _grbl_benign_startup(cls, line):
+        """Only modal selections and output-off words; no motion, stored edits, outputs-on or plugins."""
+        command = cls._grbl_startup_command(line)
+        words = re.findall(r'[GM]\d+(?:\.\d+)?', command)
+        return ''.join(words) == command and all(word in (
+            'G17', 'G18', 'G19', 'G20', 'G21', 'G40', 'G49', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59',
+            'G80', 'G90', 'G91', 'G93', 'G94', 'M5', 'M9') for word in words)
+
+    def _grbl_verify_startup(self, op):
+        """Read resident $N blocks, never write/clear them. This qualifies the GRBL $N interface only,
+        not vendor boot macros or grblHAL plugins outside that interface."""
+        if callable(getattr(op.port, 'prepare_program', None)):
+            return True                     # E-Cut has no GRBL startup-block execution
+        text, status = self._grbl_transact(op, '$N', timeout=5.0, echo=False)
+        blocks = {}
+        valid = status == 'ok'
+        for line in text.splitlines():
+            if not line.startswith('$N'):
+                continue
+            match = re.fullmatch(r'\$N(\d+)=(.*)', line)
+            if match is None or int(match[1]) in blocks:
+                valid = False
+                continue
+            blocks[int(match[1])] = match[2]
+        valid = (valid and 0 in blocks and 1 in blocks
+                 and sorted(blocks) == list(range(len(blocks)))
+                 and all(self._grbl_benign_startup(line) for line in blocks.values()))
+        if not valid:
+            self.app.inform.emit('[ERROR_NOTCL] %s' % _(
+                "Startup policy could not be verified: $N must report benign modal/output-off blocks only. "
+                "No stored configuration was changed. Vendor boot scripts and grblHAL plugins require separate qualification."))
+        else:
+            op.startup_verified = (op.port, self._grbl_safety_generation)
+        return valid
+
     def _grbl_exit_check_mode(self, op):
         """
         Leave the check mode of GRBL with $C. GRBL resets when it leaves the check mode, so this is
@@ -1983,6 +2099,11 @@ class GrblClient:
         :return: 'idle' (recovery is clear), 'alarm' (GRBL is in alarm after the reset: it needs
             Home; the recovery stays 'needs_home') or 'failed' (the caller must not commit).
         """
+        # Stock GRBL permits $N only in Idle/Alarm, not Check. Retain the verified Check entry for
+        # this connection/epoch, including separate console operations. Writes/external owners invalidate it.
+        if self._grbl_check_startup_verified != (op.port, self._grbl_safety_generation):
+            if not self._grbl_verify_startup(op):
+                return 'failed'
         with self._grbl_op_lock:
             if not self._grbl_active_locked(op):
                 return 'failed'
@@ -2107,6 +2228,13 @@ class GrblClient:
                 raise _GrblProbeAbort('?', _('The probe is still touching after retract.'), 'probe_invalid')
             return check_position(report, expected)
 
+        def check_contact(stopped_z, height, command, text):
+            # Deceleration may carry the tool past the contact, further down, but
+            # stopping above the reported contact (past one report/motor step) is
+            # not the position the PRB record claims.
+            if stopped_z > height + resolution + motor_limits[2] + 1e-9:
+                raise _GrblProbeAbort(command, text, 'probe_invalid')
+
         def check_frame(expected=(None, None, None), release=False):
             # A changed/unknown coordinate frame must not produce a guessed lift.
             try:
@@ -2210,7 +2338,9 @@ class GrblClient:
                     if not depth <= height or not height + resolution + 1e-12 < retract_z <= travel_z:
                         raise _GrblProbeAbort(probe_cmd, _(
                             'Contact or precision retract is outside the depth/clearance limits.'), 'probe_invalid')
-                    if check_frame((x, y, None), release=True) >= retract_z:
+                    stopped_z = check_frame((x, y, None), release=True)
+                    check_contact(stopped_z, height, probe_cmd, text)
+                    if stopped_z >= retract_z:
                         raise _GrblProbeAbort('?', _('Precision retract would not lift Z.'), 'probe_invalid')
                     # PRB is machine position in report units. height is already
                     # converted to the active work frame and job units. Stay G90
@@ -2225,7 +2355,9 @@ class GrblClient:
                     height = self._al_check_probe_reply(fine_cmd, text, key, work_points, tol, offset, scale)
                     if not depth <= height < retract_z:
                         raise _GrblProbeAbort(fine_cmd, text, 'probe_invalid')
-                if check_frame((x, y, None), release=True) >= round(travel_z, 4):
+                stopped_z = check_frame((x, y, None), release=True)
+                check_contact(stopped_z, height, fine_cmd if precision else probe_cmd, text)
+                if stopped_z >= round(travel_z, 4):
                     raise _GrblProbeAbort('?', _('Retract would not lift Z.'), 'probe_invalid')
                 step('G0 Z{0:.4f}'.format(travel_z))
                 check_release(clearance)
@@ -2328,22 +2460,70 @@ class GrblClient:
                          for match in _GCODE_WORD_RE.finditer(text or '')
                          if (match.group(1).upper() + match.group(2)) in choices), None)
 
-        def check_frame(release):
+        def position_report(text):
+            # The general status parser retains only the last repeated field.
+            if any((text or '').count(field) > 1 for field in ('|MPos:', '|WPos:', '|WCO:', '|WCS:', '|Pn:')):
+                raise _GrblProbeAbort('?', _('Ambiguous GRBL status report.'), 'probe_invalid')
+            return parse_grbl_status_report(text)
+
+        def motor_rounding(settings):
+            # $100-102 are steps/mm regardless of $13: allow half a motor step.
+            mm_scale = grbl_report_scale(units, False)
+            limits = []
+            for number in (100, 101, 102):
+                steps = parse_grbl_setting(settings, number)
+                limits.append(0.5 * mm_scale / steps if steps and steps > 0 else 0.0)
+            return limits
+
+        def check_position(report, expected=(None, None, None)):
+            # Each independently rounded field contributes half a report step.
+            half = resolution / 2
+            position = work_position(report, offset)
+            if position is None or report.get('wcs', active_wcs) != active_wcs:
+                raise _GrblProbeAbort('?', _('Missing position or changed work frame.'), 'probe_invalid')
+            for axis, target in enumerate(expected):
+                allowance = motor_limits[axis] + 1e-12
+                radius = offset_fields[axis] * half
+                low, high = offset[axis] * scale - radius, offset[axis] * scale + radius
+                if 'wco' in report:
+                    wco = report['wco'][axis] * scale
+                    low, high = max(low, wco - half), min(high, wco + half)
+                    if low > high + 1e-12:
+                        raise _GrblProbeAbort('?', _('The reported work offset changed.'), 'probe_invalid')
+                if 'mpos' in report:
+                    machine = report['mpos'][axis] * scale
+                    low, high = machine - half - high, machine + half - low
+                if 'wpos' in report:
+                    work = report['wpos'][axis] * scale
+                    if 'mpos' in report and (work + half < low - 1e-12 or work - half > high + 1e-12):
+                        raise _GrblProbeAbort('?', _('Conflicting position reports.'), 'probe_invalid')
+                    if target is not None and abs(work - round(target, 4)) > half + allowance:
+                        raise _GrblProbeAbort('?', _('GRBL did not reach the commanded position.'), 'probe_invalid')
+                if ('mpos' in report and target is not None
+                        and not low - allowance <= round(target, 4) <= high + allowance):
+                    raise _GrblProbeAbort('?', _('GRBL did not reach the commanded position.'), 'probe_invalid')
+            return tuple(value * scale for value in position[:3])
+
+        def check_frame(release, expected=(None, None, None)):
             # A changed/unknown coordinate frame must not produce a guessed move.
             try:
                 text = step('$G')
                 check_spindle(text)
-                if parse_grbl_setting(step('$$'), 13) != report_setting:
+                settings = step('$$')
+                if parse_grbl_setting(settings, 13) != report_setting:
                     raise ValueError('report units changed')
+                if motor_rounding(settings) != motor_limits:
+                    raise ValueError('motor step settings changed')
                 if not grbl_modes_confirmed(text, units_cmd) or parse_grbl_active_wcs(text) != active_wcs:
                     raise ValueError('distance mode, units or active WCS changed')
                 if parse_grbl_work_offset(step('$#'), active_wcs) != offset:
                     raise ValueError('work offset changed')
-                report = parse_grbl_status_report(self._grbl_query_status(op))
+                report = position_report(self._grbl_query_status(op))
                 if not report or report['state'] != 'Idle':
                     raise ValueError('GRBL is not Idle')
                 if not release and 'P' in report.get('pins', ''):
                     raise ValueError(_('The probe is still touching.'))
+                return check_position(report, expected)
             except ValueError as err:
                 raise _GrblProbeAbort('$G / $# / ?', str(err), 'probe_invalid')
             except _GrblProbeAbort as abort:
@@ -2360,10 +2540,13 @@ class GrblClient:
             if 'P' in initial.get('pins', ''):
                 raise _GrblProbeAbort('?', '', 'already_triggered')
 
-            report_setting = parse_grbl_setting(step('$$'), 13)
+            settings = step('$$')
+            report_setting = parse_grbl_setting(settings, 13)
             if report_setting not in (0.0, 1.0):
                 raise _GrblProbeAbort('$$', '', 'unknown_units')
             scale = grbl_report_scale(units, report_setting == 1.0)
+            motor_limits = motor_rounding(settings)
+            resolution = (0.0001 if report_setting == 1.0 else 0.001) * scale
 
             # Keep the supported modal state that the probe forces, and restore it after the run.
             original_gc = step('$G')
@@ -2380,7 +2563,11 @@ class GrblClient:
             if not grbl_modes_confirmed(gc_text, units_cmd):
                 raise _GrblProbeAbort('$G', gc_text, 'modes_not_confirmed')
             active_wcs = parse_grbl_active_wcs(gc_text)
-            offset = parse_grbl_work_offset(step('$#'), active_wcs)
+            offset_text = step('$#')
+            offset = parse_grbl_work_offset(offset_text, active_wcs)
+            # G54-G59 plus G92, and TLO on Z (all axes for vector TLO).
+            vector_tlo = isinstance(parse_grbl_offsets(offset_text)['TLO'], tuple)
+            offset_fields = (3, 3, 3) if vector_tlo else (2, 2, 3)
             modes_ok = True
             self.grbl_work_offset = offset
 
@@ -2420,6 +2607,17 @@ class GrblClient:
                 text = step(command, timeout=probe_timeout)
                 position = self._al_check_axis_probe_reply(
                     command, text, direction, start, distance, offset, scale, report_setting == 1.0)
+                primary_axis = 0 if axis == 'x' else 1
+                expected = [None, None, None]
+                expected[1 - primary_axis] = start[1 - primary_axis]
+                expected[2] = start[2]
+                stopped = check_frame(True, tuple(expected))
+                # Deceleration may carry the probe past the contact, further along
+                # the approach, but not back behind it (past one report/motor step).
+                if ((stopped[primary_axis] - primary_start) * sign
+                        < (position[primary_axis] - primary_start) * sign
+                        - (resolution + motor_limits[primary_axis] + 1e-9)):
+                    raise _GrblProbeAbort(command, text, 'probe_invalid')
                 staged[direction] = position
 
                 # Pull off the contact along the approach axis, then lift to the safe Z.
@@ -2443,15 +2641,22 @@ class GrblClient:
                 else:
                     step('G0 Y%.4f' % endpoint, release=True)
                 step('G4 P0', timeout=120.0)
+                pulloff_pose = [start[0], start[1], start[2]]
+                pulloff_pose[primary_axis] = endpoint
+                check_frame(False, tuple(pulloff_pose))
                 step('G0 Z%.4f' % travel_z)
                 step('G4 P0', timeout=120.0)
+                # The lift must be attained before any lateral travel at probing Z.
+                check_frame(False, (pulloff_pose[0], pulloff_pose[1], travel_z))
 
                 if index + 1 < len(directions):
                     # return to the starting point at the safe Z, then to the probing Z
                     step('G0 X%.4f Y%.4f' % (start[0], start[1]))
                     step('G4 P0', timeout=120.0)
+                    check_frame(False, (start[0], start[1], travel_z))
                     step('G0 Z%.4f' % start[2])
                     step('G4 P0', timeout=120.0)
+                    check_frame(False, start)
             with self._grbl_op_lock:
                 if not self._grbl_active_locked(op) or self._grbl_safety_generation != op.safety_generation:
                     raise _GrblProbeAbort('G4 P0', '', 'cancelled')

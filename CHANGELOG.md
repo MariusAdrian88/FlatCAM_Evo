@@ -6,6 +6,24 @@ Based on FlatCAM:
 
 CHANGELOG for FlatCAM Evo
 
+27.12.2026
+
+GCode Sender, machine profiles and levelling (safety audit 7):
+- fixed: the Sender checks GRBL startup blocks on connection and before Home or Check. The console and macros refuse startup writes that could move the machine or turn on outputs
+- fixed: shutdown confirms Idle before switching off the spindle and coolant without a reset. Active or uncertain work still gets an immediate stop and reset, which can run stored startup commands
+- fixed: Disconnect keeps control during Jog, Home and tool waits. A local held jog can still be cancelled. Changing the selected connection cancels automatic reconnect
+- fixed: Check refuses G10, G28.1 and G30.1 writes to controller memory, including console and macro commands. Malformed states and conflicting replies after the last acknowledgement can no longer pass Check
+- fixed: job preparation and Start from line reject spindle, coolant and auxiliary output starts after M2 or M30
+- fixed: after a host M6, an approach move preserves the programmed spindle speed for a later M3 or M4. A cut requiring a spindle start without a valid program speed is refused
+- fixed: machine profile checks account for GRBL rounding in arcs, incremental moves and coordinate offsets, including moves near bed edges and excluded areas
+- fixed: duplicate or contradictory status fields cannot confirm clearance or a released probe. Grid, edge and centre probing check the contact direction and the position reached before continuing
+- fixed: Set Zero after an edge probe checks the current report units, offsets and work coordinate rotation before writing the new zero
+- fixed: the I/O tab and E-Cut settings check tool setup, plate removal and fresh controller feedback before energizing outputs. Switching a verified output off remains available
+- fixed: automation rechecks spindle approval after operator questions and at dispatch, including delayed commands, Hold and the E-Cut board queue
+- fixed: pendant jog, zero, Home and Resume require a fresh display for the current machine and job. Typing ~ in the console now follows the Resume button checks
+- fixed: E-Cut checks the probe before each seek, rejects contacts outside the requested travel and requires the dedicated Home switch to release before establishing zero
+- added: the audit report, paired refusal and acceptance tests, and operator guidance for Check, startup blocks, reconnect and the web pendant
+
 26.12.2026
 
 GCode Sender, machine profiles and levelling:

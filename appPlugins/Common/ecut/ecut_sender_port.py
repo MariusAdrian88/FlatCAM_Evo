@@ -277,13 +277,13 @@ class EcutSenderPort:
                     'homed_axes': list(self._api.homed_axes),
                     'logical_inputs': self._api.logical_inputs}
 
-    def request_spindle(self, command):
-        """Queue a spindle-only operator command; only the board worker may apply it."""
+    def request_spindle(self, command, *, guard=None):
+        """Queue a spindle-only command. A widget-free guard returns a refusal reason at board dispatch."""
         with self._condition:
             self._require_open()
             if len(self._controls) >= self.MAX_CONTROLS:
                 raise serial.SerialTimeoutException('E-Cut control queue is full')
-            self._controls.append(('spindle', (self._epoch, command)))
+            self._controls.append(('spindle', (self._epoch, command, guard)))
             self._condition.notify_all()
 
     def available_overrides(self):
@@ -960,9 +960,17 @@ class EcutSenderPort:
                     if kind == 'wake':
                         self._emit([self.BANNER])
                     elif kind == 'spindle':
-                        epoch, command = value
+                        epoch, command, guard = value
                         if epoch != self._epoch:
                             continue
+                        if guard is not None:
+                            try:
+                                reason = guard()
+                            except (PermissionError, ValueError) as error:
+                                reason = str(error) or 'Spindle approval expired'
+                            if reason:
+                                self._emit(['[MSG:E-Cut spindle request refused: %s]' % reason])
+                                continue
                         if command.startswith('M5') and self._api.program_spindle_held:
                             self._api.stop_held_program_spindle()
                             self._emit(['[MSG:E-Cut: spindle stopped in the hold; Resume starts it again]'])

@@ -60,7 +60,8 @@ def swept_bounds(record: MotionRecord) -> Tuple[float, float, float, float, floa
             if _in_sweep(angle, a0, record.arc_extent, cw):
                 xs.append(cx + radius * math.cos(angle))
                 ys.append(cy + radius * math.sin(angle))
-    return min(xs), max(xs), min(ys), max(ys), min(sz, ez), max(sz, ez)
+    error = record.arc_rounding_error
+    return min(xs) - error, max(xs) + error, min(ys) - error, max(ys) + error, min(sz, ez), max(sz, ez)
 
 
 def swept_path(record: MotionRecord):
@@ -205,7 +206,7 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
                         'Z %.3f is outside the travel 0..-%.3f' % (ez, profile.z_travel))
             if ex is not None and ey is not None:
                 # the tool edge must not enter the area (an unknown tool is at least 0 wide)
-                reach = (r.tool_diameter or 0.0) / 2.0 + EPS
+                reach = (r.tool_diameter or 0.0) / 2.0 + EPS + r.arc_rounding_error
                 # a known path: an unrelated word (M8, G93) must not hide an area that the move crosses
                 shape = swept_path(r) if path_known else Point(ex, ey)
                 work_z = (r.start_w[2], r.end_w[2]) if path_known else (r.end_w[2],)
@@ -234,7 +235,7 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             for name, polygon, strategy, over_z in areas:
                 if strategy != 'forbid' and over_z is not None and low_z is not None and low_z >= over_z - EPS:
                     continue
-                distance = path.distance(polygon)
+                distance = max(0.0, path.distance(polygon) - r.arc_rounding_error)
                 if r.tool_diameter is None and distance > EPS:
                     # the centerline itself is outside: the violation depends on the unknown tool size
                     if distance <= unknown_reach:

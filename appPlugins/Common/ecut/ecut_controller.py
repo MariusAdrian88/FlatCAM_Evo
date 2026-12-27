@@ -1718,7 +1718,16 @@ class EcutAPI:
                         speed = max(h.slow_velocity_mm_s, speed * ratio ** attempt)
                     start = self._measured_counts()
                     scale = self._axis_scale(axis)
-                    if self._shared_home_limit(axis) and self._raw_input_active(name):
+                    # a mode-1 seek must prove a fresh approach: release a parked dedicated
+                    # switch first (bounded), like a shared one; a stuck switch fails there
+                    end = 'XYZABC'[axis] + ('_LIMIT_PLUS' if int(h.direction) > 0 else '_LIMIT_MINUS')
+                    home_sig, limit_sig = self._config.inputs[name], self._config.inputs[end]
+                    dedicated = not (limit_sig.enabled and home_sig.enabled
+                                     and home_sig.port == limit_sig.port == 1
+                                     and home_sig.pin == limit_sig.pin < 16
+                                     and home_sig.polarity == limit_sig.polarity)
+                    if (self._shared_home_limit(axis)
+                            or (self._config.homing_mode == 1 and dedicated)) and self._raw_input_active(name):
                         target = list(start)
                         target[axis] -= round(h.retract_mm * int(h.direction) * scale)
                         if target == start:
@@ -1730,7 +1739,8 @@ class EcutAPI:
                         start = self._measured_counts()
                     target = list(start)
                     target[axis] += round(h.max_travel_mm * int(h.direction) * scale)
-                    self._native_move(Cmd.HOME, target, axis, speed, 0x5555)
+                    seek_input = name if self._config.homing_mode == 1 else None
+                    self._native_move(Cmd.HOME, target, axis, speed, 0x5555, seek_input=seek_input)
                     self._wait_switch(name, True, target, self._sensor_timeout(axis, h.max_travel_mm, speed))
                     self._stop_native_axis(axis)
                     if self._config.homing_mode in (2, 3):
@@ -1823,7 +1833,7 @@ class EcutAPI:
                 hit_offset = self._backlash_offset[axis]
                 # the target is a logical position: it carries the offset that the reversal just set
                 target[axis] = start_logical + delta + hit_offset
-                self._native_move(Cmd.PROBE, target, axis, speed, 0)
+                self._native_move(Cmd.PROBE, target, axis, speed, 0, seek_input='PROBE')
                 self._wait_switch('PROBE', True, target, self._sensor_timeout(axis, cfg.max_travel_mm, speed))
                 self._stop_native_axis(axis)
                 hit = tuple(self._acc.steps)
@@ -1839,6 +1849,10 @@ class EcutAPI:
                 self._wait_switch('PROBE', False, retract, self._sensor_timeout(axis, cfg.retract_mm, cfg.retract_velocity_mm_s))
                 self._usb.cmd(Cmd.PROBE_FINISH)
                 self._wait_native_target(retract, self._sensor_timeout(axis, cfg.retract_mm, cfg.retract_velocity_mm_s))
+                # the hit is only evidence inside the requested backlash-adjusted interval
+                travelled = sign * (hit[axis] - hit_offset - start_logical)
+                if not 0 <= travelled <= abs(delta):
+                    raise EcutError('Probe contact outside requested travel')
             offsets = list(self._backlash_offset)
             offsets[axis] = hit_offset
             point = tuple((hit[i] - offsets[i]) / self._axis_scale(i) for i in range(6))
@@ -1924,7 +1938,8 @@ class EcutAPI:
     def _sensor_timeout(self, axis: int, distance: float, speed: float) -> float:
         return distance / min(speed, self._config.axes[axis].max_velocity_mm_s) + 2.0
 
-    def _native_move(self, opcode: int, targets: list[int], axis: int, speed: float, flags: int) -> None:
+    def _native_move(self, opcode: int, targets: list[int], axis: int, speed: float, flags: int,
+                     seek_input: Optional[str] = None) -> None:
         self._require_motion_allowed()
         self._apply_hold()
         self._wait_while_paused()
@@ -1970,6 +1985,12 @@ class EcutAPI:
             frame = self._wait_for_rx(0.5)
             if frame is None or self._raw_input_active('XYZABC'[axis] + '_HOME', frame) is not False:
                 raise EcutError('Shared home limit is active or unavailable before seek')
+        elif seek_input is not None:
+            # neither the raw nor the debounced signal may be active when a seek target goes out
+            frame = self._wait_for_rx(0.5)
+            if (frame is None or self._raw_input_active(seek_input, frame) is not False
+                    or self._input_values.get(seek_input) is not False):
+                raise EcutError(f'{seek_input} input is active or unavailable before seek')
         self._require_motion_allowed()
         if not self._running or self._state != State.RUNNING:
             raise EcutError('Sensor operation stopped before native target')

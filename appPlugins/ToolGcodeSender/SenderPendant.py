@@ -232,6 +232,19 @@ class PendantServer:
                     return False
         return origin is None or self._host_of(origin) == host
 
+    @staticmethod
+    def check_authority(data, snapshot):
+        """Movement authority expires from the displayed state, not from HTTP receipt."""
+        seq = data.get('seq')
+        if isinstance(seq, bool) or not isinstance(seq, int):
+            raise PermissionError('Reload the page.')
+        if not 0 <= PendantServer.state_number() - seq <= STATE_MAX_AGE_S * 1000:
+            raise PermissionError('The status of the page is too old.')
+        if not data.get('machine') or data['machine'] != snapshot.get('machine'):
+            raise PermissionError('Machine session changed. Reload the page.')
+        if snapshot.get('fresh') is not True:
+            raise PermissionError('No fresh controller status.')
+
     def checked_command(self, body):
         """Return (action, plain args) for a body that passes every rule; raise _BadRequest or PermissionError."""
         try:
@@ -248,6 +261,10 @@ class PendantServer:
             raise PermissionError('Monitor only: commands are disabled.')
         if action in MOTION_ACTIONS and not self.motion_allowed():
             raise PermissionError('motion not allowed')
+        authority = {}
+        if action in MOTION_ACTIONS or action == 'resume':
+            self.check_authority(data, snapshot)
+            authority = {'seq': data['seq'], 'machine': data['machine']}
         if action == 'feed_ov':
             if data.get('value') not in FEED_VALUES:
                 raise _BadRequest('bad value')
@@ -262,7 +279,7 @@ class PendantServer:
                 step = float(step)      # an integer of 400 digits is no float: OverflowError
             except (OverflowError, ValueError, TypeError):
                 raise _BadRequest('bad step')
-            args = {'direction': data['direction'], 'step': step, 'units': data.get('units')}
+            args = dict(authority, direction=data['direction'], step=step, units=data.get('units'))
             cap = self.max_jog_step()
             if data['direction'] in ('aplus', 'aminus'):
                 linear = snapshot.get('a_linear')
@@ -275,18 +292,12 @@ class PendantServer:
                 raise _BadRequest('bad step')
             if data.get('units') not in ('MM', 'IN'):
                 raise _BadRequest('bad units')     # a step has no meaning without the units that the page shows
-            # only jogs: Stop and Hold are taken whatever their number or age
-            seq = data.get('seq')
-            if isinstance(seq, bool) or not isinstance(seq, int):
-                raise PermissionError('The jog was not sent: reload the page.')
-            if not 0 <= self.state_number() - seq <= STATE_MAX_AGE_S * 1000:
-                raise PermissionError('The jog was not sent: the status of the page is too old.')
             return action, args
         if action == 'zero':
             if data.get('axis') not in AXES:
                 raise _BadRequest('bad axis')
-            return action, {'axis': data['axis']}
-        return action, {}
+            return action, dict(authority, axis=data['axis'])
+        return action, authority
 
     def _handler(self):
         server = self

@@ -441,6 +441,53 @@ def test_grbl_arc_end_rounds_to_start_at_large_machine_coordinates():
     assert found == []
 
 
+@pytest.mark.parametrize('unsafe, safe, endpoint', [
+    ('G0 X5 Y100\nG92 Y500.00019\nG3 X5 Y500.00020 I-10 F100',
+     'G0 X5 Y100\nG92 Y500.00019\nG3 X5 Y500.10000 I-10 F100', (5, 100, 0)),
+    ('G0 X0 Y149.98\nG3 X299.99999 Y149.98 R150 F100',
+     'G0 X0 Y151\nG3 X299.99999 Y151 R150 F100', (300, 149.97999572753906, 0)),
+    ('G0 X299 Y10\nG91\n' + 'G0 X0.00002\n' * 50000,
+     'G0 X299 Y10\nG91\n' + 'G0 X0.00002\n' * 30000, (300.52587890625, 10, 0)),
+    ('G0 X299 Y10\nG92 X99999995\nG0 X99999996',
+     'G0 X299 Y10\nG92 X95\nG0 X96', (304, 10, 0)),
+], ids=['g92-full-turn', 'radius-diameter', 'incremental-accumulation', 'large-g92'])
+def test_native_grbl_numeric_path_cannot_be_fully_approved_outside_bed(unsafe, safe, endpoint):
+    from dataclasses import replace
+    from appCommon.machine_profile.motion import interpretations_for_check
+
+    profile = _bed_profile(bed_x=300, bed_y=300)
+    setup = _known_setup(dialect='GRBL_11', source='controller',
+                         wcs_offsets={'G54': (0, 0, -20)}, feed_mode='G94')
+    _, result = prepare_output(unsafe, Purpose.STREAM, setup, profile)
+    assert has_reject(result)
+    assert any(v.kind is ViolationKind.OUT_OF_BED for v in result.violations)
+    _, result = prepare_output(safe, Purpose.STREAM, setup, profile)
+    assert result.status is CheckStatus.CHECKED
+    records = next(interpretations_for_check(unsafe, setup))
+    # Independently calculated GRBL 1.1h parser/float32 results from the audit.
+    assert records[-1].end_m == endpoint
+    _, nominal = prepare_output(unsafe, Purpose.FILE, replace(setup, dialect='default', source='file'), profile)
+    assert nominal.status is CheckStatus.CHECKED
+
+
+@pytest.mark.parametrize('center', ['I0 J0.1', 'R0.1'])
+def test_native_small_arc_center_rounding_is_bounded_not_unverified(center):
+    setup = _known_setup(dialect='GRBL_11', source='controller', feed_mode='G94')
+    text = 'G0 X100 Y100\nG3 X100.1 Y100.1 %s F100' % center
+    _, result = prepare_output(text, Purpose.STREAM, setup, _bed_profile(bed_x=300, bed_y=300))
+    assert result.status is CheckStatus.CHECKED
+
+
+def test_native_arc_center_rounding_bound_still_protects_the_bed():
+    setup = _known_setup(dialect='GRBL_11', source='controller', feed_mode='G94')
+    text = 'G0 X100 Y100\nG3 I0 J0.1 F100'
+    # Rounded center Y=100.0999984741, but the controller radius is 0.0999999940,
+    # not the nominal start-to-center distance 0.0999984741.
+    _, result = prepare_output(text, Purpose.STREAM, setup,
+                               _bed_profile(bed_x=300, bed_y=100.199996))
+    assert any(v.kind is ViolationKind.OUT_OF_BED for v in result.violations)
+
+
 def test_arc_extreme_outside_bed_is_out_of_bed():
     # both ends inside (y = 40), the top of the circle (y = 41.6) is outside the bed (y <= 41)
     text = 'G00 X40 Y40\nG02 X60 Y40 I10 J-30\n'

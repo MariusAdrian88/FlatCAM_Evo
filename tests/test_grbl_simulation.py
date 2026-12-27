@@ -1951,5 +1951,184 @@ class TestSimulationControls(unittest.TestCase):
             create_virtual_port('virtual_ecut', init_timeout=3.0).close()
 
 
+class TestStartupSafety(unittest.TestCase):
+    def sender(self, hal=False, startup=''):
+        from unittest.mock import MagicMock
+        from tests.grbl_stream_helpers import make_stream_tool
+
+        class PoweredLink:
+            """Closing the host does not switch off the controller."""
+            def __init__(self):
+                self.peer = VirtualGrblPort(grblhal=hal)
+                self.peer.settings[22] = 0
+                self.peer.startup_lines[0] = startup
+                self.peer.readlines()
+                self.is_open = True
+                self.written = []
+
+            def __getattr__(self, name):
+                return getattr(self.peer, name)
+
+            def write(self, data):
+                self.written.append(data)
+                return self.peer.write(data)
+
+            def close(self):
+                self.is_open = False
+
+        port = PoweredLink()
+        self.addCleanup(port.peer.close)
+        tool = make_stream_tool(port, source='G1 X1 F100', check_mode=True)
+        tool.io_result_sig = MagicMock()
+        return tool, port
+
+    def test_home_and_check_refuse_hazardous_resident_startup(self):
+        for hal in (False, True):
+            for startup in ('G91G0X1', 'M3S9000', 'G10L2P1X4'):
+                for command in ('$H', '$C'):
+                    with self.subTest(hal=hal, startup=startup, command=command):
+                        tool, port = self.sender(hal, startup)
+                        if command == '$H':
+                            port.peer.settings[22] = 1
+                        op = tool.grbl._grbl_reserve('command', motion=True)
+                        self.assertEqual(tool.grbl._grbl_transact(op, command)[1], 'error')
+                        self.assertNotIn((command + '\n').encode(), port.written)
+                        self.assertEqual(port.peer.position, (0, 0, 0))
+                        self.assertEqual(port.peer.startup_lines[0], startup)
+
+    def test_unverified_check_exit_does_not_reset_hazardous_peer(self):
+        for hal in (False, True):
+            with self.subTest(hal=hal):
+                tool, port = self.sender(hal, 'M3S9000')
+                port.peer.write(b'$C\n')
+                port.peer.readlines()
+                op = tool.grbl._grbl_reserve('command', motion=True)
+                port.written.clear()
+                self.assertEqual(tool.grbl._grbl_exit_check_mode(op), 'failed')
+                self.assertNotIn(b'$C\n', port.written)
+                self.assertNotIn(b'\x18', port.written)
+
+    def test_unsafe_startup_write_is_not_executed_by_console_or_macro_transaction(self):
+        for hal in (False, True):
+            with self.subTest(hal=hal):
+                tool, port = self.sender(hal)
+                op = tool.grbl._grbl_reserve('command', motion=True)
+                for command in ('$N0=M3S9000', ' / $ n 1 = G91 G0 X1 (move)', '$N+0=G0X1', '$N1.0=M3S9000'):
+                    self.assertEqual(tool._typed_transact(op, command, 5)[1], 'error')
+                self.assertEqual(port.written, [])
+                self.assertEqual(port.peer.startup_lines, ['', ''])
+
+    def test_idle_shutdown_does_not_run_startup_on_powered_peer(self):
+        for hal in (False, True):
+            for startup in ('G91G0X1', 'M3S9000', ''):
+                with self.subTest(hal=hal, startup=startup):
+                    tool, port = self.sender(hal, startup)
+                    port.peer.write(b'M3S3000M8\n')
+                    port.peer.readlines()
+                    self.assertEqual(tool.grbl._grbl_refresh_state()['state'], 'Idle')
+                    tool.stop_machine()
+                    port.peer.advance()
+                    self.assertNotIn(b'\x18', port.written)
+                    self.assertEqual(port.peer.position, (0, 0, 0))
+                    port.peer.write(b'$G\n')
+                    modes = b''.join(port.peer.readlines())
+                    self.assertIn(b'M5', modes)
+                    self.assertIn(b'M9', modes)
+
+    def test_uncertain_shutdown_still_resets_without_discovery(self):
+        tool, port = self.sender(startup='M3S9000')
+        tool.grbl._controller_state_time = float('-inf')
+        tool.stop_machine()
+        self.assertIn(b'\x18', port.written)
+        self.assertNotIn(b'$N\n', port.written)
+
+    def test_idle_report_before_an_accepted_move_cannot_suppress_shutdown(self):
+        tool, port = self.sender()
+        clock = [0.0]
+        port.peer.clock = lambda: clock[0]
+        port.peer.last_time = 0.0
+        self.assertEqual(tool.grbl._grbl_refresh_state()['state'], 'Idle')
+        op = tool.grbl._grbl_reserve('command', motion=True)
+        self.assertEqual(tool.grbl._grbl_transact(op, 'G1 X30 F60')[1], 'ok')
+        tool.grbl._grbl_release(op)
+        clock[0] = 0.5
+        port.peer.advance()
+        tool.stop_machine()
+        clock[0] = 50.0
+        port.peer.advance()
+        self.assertLess(port.peer.position[0], 30.0)
+        self.assertIn(b'\x18', port.written)
+
+    def test_rejected_idle_controller_cannot_start_on_later_shutdown(self):
+        tool, port = self.sender(startup='M3S9000')
+        port.peer.write(b'M3S3000M8\n')
+        port.peer.readlines()
+        tool.grbl._grbl_identity_pending = True
+        op = tool.grbl._grbl_reserve('units')
+        self.assertEqual(tool._grbl_read_after_connect(op), 'error')
+        tool.grbl._grbl_release(op)
+        tool.grbl._controller_state_time = float('-inf')
+        tool.stop_machine()
+        port.peer.write(b'$G\n')
+        modes = b''.join(port.peer.readlines())
+        self.assertIn(b'M5', modes)
+        self.assertIn(b'M9', modes)
+        self.assertNotIn(b'\x18', port.written)
+
+    def test_benign_startup_allows_motion_free_check_and_discovery(self):
+        for hal in (False, True):
+            for startup in ('', 'G21 G90 G17 M5 M9'):
+                with self.subTest(hal=hal, startup=startup):
+                    tool, port = self.sender(hal, startup)
+                    op = tool.grbl._grbl_reserve('command', motion=True)
+                    self.assertEqual(tool.grbl._grbl_transact(op, '$C')[1], 'ok')
+                    self.assertEqual(tool.grbl._grbl_transact(op, 'G1 X1 F100')[1], 'ok')
+                    self.assertEqual(tool.grbl._grbl_exit_check_mode(op), 'idle')
+                    self.assertEqual(port.peer.position, (0, 0, 0))
+                    self.assertEqual(port.peer.startup_lines[0], startup)
+                    port.peer.write(b'$G\n')
+                    modes = b''.join(port.peer.readlines())
+                    self.assertIn(b'M5', modes)
+                    self.assertIn(b'M9', modes)
+
+    def test_connection_discovery_requires_complete_benign_startup_report(self):
+        for hal in (False, True):
+            for blocks, accepted in ((['', ''], True), (['G21G90M5M9', ''], True),
+                                     (['M3S9000', ''], False), ([''], False)):
+                with self.subTest(hal=hal, blocks=blocks):
+                    tool, port = self.sender(hal)
+                    port.peer.startup_lines = blocks[:]
+                    tool.grbl._grbl_identity_pending = True
+                    op = tool.grbl._grbl_reserve('discovery')
+                    self.assertEqual(tool._grbl_read_after_connect(op), 'ok' if accepted else 'error')
+                    self.assertEqual(tool.grbl._grbl_identity_pending, not accepted)
+                    if not accepted:
+                        self.assertTrue(tool.grbl._grbl_motion_blocked)
+                    self.assertIn(b'$N\n', port.written)
+                    self.assertFalse(any(b'$N0=' in data or b'$N1=' in data for data in port.written))
+                    self.assertEqual(port.peer.startup_lines, blocks)
+
+    def test_refused_check_admission_does_not_create_reset_recovery(self):
+        tool, port = self.sender(startup='M3S9000')
+        op = tool.grbl._grbl_reserve('stream', motion=True)
+        self.assertEqual(tool._grbl_enter_check_mode(op), 'rejected')
+        self.assertIsNone(tool.grbl._grbl_recovery)
+        self.assertFalse(tool.grbl._grbl_stream_dirty)
+        self.assertNotIn(b'!', port.written)
+        self.assertNotIn(b'\x18', port.written)
+
+    def test_console_can_leave_a_verified_check_from_a_later_operation(self):
+        for hal in (False, True):
+            with self.subTest(hal=hal):
+                tool, port = self.sender(hal)
+                op = tool.grbl._grbl_reserve('command', motion=True)
+                self.assertEqual(tool._typed_transact(op, '$C', 5)[1], 'ok')
+                tool.grbl._grbl_release(op)
+                op = tool.grbl._grbl_reserve('command', motion=True)
+                self.assertEqual(tool._typed_transact(op, '$C', 5)[1], 'ok')
+                self.assertFalse(port.peer.check_mode)
+                self.assertEqual(port.peer.position, (0, 0, 0))
+
+
 if __name__ == '__main__':
     unittest.main()
