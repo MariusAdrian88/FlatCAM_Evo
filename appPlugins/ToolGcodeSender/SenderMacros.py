@@ -145,7 +145,7 @@ class MacroPage(QtWidgets.QWidget):
             warnings.append('%s\n%s' % (_("This button changes the settings of the controller:"), '\n'.join(changes[:10])))
         program = [line for line in stream if not line.startswith('$') or ''.join(line.split()).upper().startswith('$J=')]
         if SenderGen._program_end_error(program):
-            warnings.append(_("This button moves the machine after M2 or M30. GRBL resets modal settings, "
+            warnings.append(_("This button continues the program after M2 or M30. GRBL resets modal settings, "
                               "including the work coordinate system (G54)."))
         if warnings:
             grbl = self.tool.grbl

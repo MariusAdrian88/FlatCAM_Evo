@@ -746,6 +746,15 @@ def test_prepared_upload_mismatch_discards_job_without_execution(connection):
     assert engine.programs == []
     with pytest.raises(serial.SerialException):
         port.write(b'G1X1\n')
+    with pytest.raises(serial.SerialException):
+        port.request_spindle('M3 S6000')
+    port.write(b'\x85')
+    with pytest.raises(serial.SerialException):
+        port.write(b'G1X1\n')
+    port.write(b'\x18')
+    assert port.readline().startswith(port.BANNER.encode())
+    port.write(b'G21\n')
+    assert port.readline().strip() == b'ok'
 
 
 @pytest.mark.parametrize('lines', [[], ['G21\n'], ['G1X?1'], ['M3!'], ['G21\ud800'],['G' * 4097]])
@@ -2747,13 +2756,13 @@ def test_jog_line_during_a_feed_hold_is_refused_and_never_runs(queued):
         port.write(b'!')
         if queued:
             port.write(b'G21\n')
-        port.write(b'$J=G91 X1 F100\n')
+        port.write(b'$J=G91 X1 F100\nG91G0X2\n')
         replies = []
-        if not queued:      # nothing waits before it: the reply comes during the hold
-            read_until(port, replies, lambda: errors_and_oks(replies))
-            assert errors_and_oks(replies) == [b'error:8']
+        expected = ([b'ok'] if queued else []) + [b'error:8', b'error:8']
+        if not queued:      # nothing waits before it: both replies come during the hold
+            read_until(port, replies, lambda: len(errors_and_oks(replies)) >= len(expected))
+            assert errors_and_oks(replies) == expected
         port.write(b'~')
-        expected = [b'ok', b'error:8'] if queued else [b'error:8']
         read_until(port, replies, lambda: len(errors_and_oks(replies)) >= len(expected))
         assert errors_and_oks(replies) == expected
         assert list(api.position_mm) == before

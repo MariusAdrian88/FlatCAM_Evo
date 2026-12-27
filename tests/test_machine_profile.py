@@ -719,6 +719,12 @@ def test_rapid_crossing_a_forbid_area_with_both_ends_outside_is_an_exclusion():
     assert result.status is CheckStatus.VIOLATIONS
 
 
+@pytest.mark.parametrize('text', ['M8\nG38.2 X90 F100', 'G38.2 Z-5 F100\nG0 X90'])
+def test_unverified_move_with_known_xy_crosses_clamp(text):
+    result, found = _exclusion_lines(text, _area_profile(), start=(10, 10, -1))
+    assert found == [(2, 'clamp')] and has_reject(result)
+
+
 @pytest.mark.parametrize('offset_z', [0.0, -30.0])
 def test_over_area_passes_above_over_z_and_fails_below(offset_z):
     # Over Z is a work height (the travel router lifts to it): the work offset Z does not move it

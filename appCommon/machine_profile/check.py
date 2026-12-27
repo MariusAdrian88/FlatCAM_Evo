@@ -200,7 +200,8 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
             ex, ey, ez = axes if axes is not None else (None, None, None)
             # an unrelated word (M8, G93) leaves the path known: a line, or an arc with a computed center
             path_known = start_known and end_known and (
-                r.motion_mode in ('G0', 'G1') or (r.motion_mode in ('G2', 'G3') and r.arc_center is not None))
+                r.motion_mode in ('G0', 'G1') or r.motion_mode in PROBES_LABELS or
+                (r.motion_mode in ('G2', 'G3') and r.arc_center is not None))
             if path_known and r.arc_center is not None:
                 check_extent(r, *swept_bounds(r), 'path')
             elif end_known:
@@ -219,6 +220,14 @@ def check_motion(records: List[MotionRecord], profile: MachineProfile) -> CheckR
                 reach = (r.tool_diameter or 0.0) / 2.0 + EPS + r.arc_rounding_error
                 # a known path: an unrelated word (M8, G93) must not hide an area that the move crosses
                 shape = swept_path(r) if path_known else Point(ex, ey)
+                # With only Z unknown the work XY delta is also the machine XY delta.
+                if (not path_known and (r.motion_mode in ('G0', 'G1') or r.motion_mode in PROBES_LABELS)
+                        and None not in r.start_w[:2] + r.end_w[:2]):
+                    sx = ex + (r.start_w[0] - r.end_w[0])
+                    sy = ey + (r.start_w[1] - r.end_w[1])
+                    if (sx, sy) != (ex, ey):
+                        shape = LineString([(sx, sy), (ex, ey)])
+                    path_known = True
                 work_z = (r.start_w[2], r.end_w[2]) if path_known else (r.end_w[2],)
                 wz = None if None in work_z else min(work_z)
                 for name, polygon, strategy, over_z in areas:

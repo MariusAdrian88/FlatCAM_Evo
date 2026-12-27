@@ -1121,8 +1121,8 @@ class EcutGcodeEngine:
             raise GcodeError(31, 'Unused axis words')
         arc = parser.motion in (2, 3) and not axis_non and 'tlo' not in groups and (
             axes or explicit_motion or any(k in values for k in 'IJKR'))
-        if arc and 6 in ms:
-            raise GcodeError(20, 'M6 cannot include arc motion')
+        if 6 in ms and (arc or non in (28, 30)):
+            raise GcodeError(20, 'M6 cannot include motion')
         if arc and non == 4:
             raise GcodeError(24, 'G4 P conflicts with arc P')
         if non in (10, 92, 92.1) or 'tlo' in groups or 'wcs' in groups:

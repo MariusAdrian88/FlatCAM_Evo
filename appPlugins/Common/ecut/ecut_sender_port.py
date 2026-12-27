@@ -288,6 +288,8 @@ class EcutSenderPort:
         """Queue a spindle-only command. A widget-free guard returns a refusal reason at board dispatch."""
         with self._condition:
             self._require_open()
+            if self._program_failed and not command.startswith('M5'):
+                raise serial.SerialException('E-Cut program requires reset')
             if len(self._controls) >= self.MAX_CONTROLS:
                 raise serial.SerialTimeoutException('E-Cut control queue is full')
             self._controls.append(('spindle', (self._epoch, command, guard)))
@@ -529,7 +531,6 @@ class EcutSenderPort:
         self._prepared_lines = ()
         self._prepared_index = 0
         self._prepared_ready = False
-        self._program_failed = False
         self._epoch += 1
         self._condition.notify_all()
 
@@ -715,7 +716,10 @@ class EcutSenderPort:
             epoch = self._epoch
             discard_generation = self._discard_generation
             while True:
-                if normal and (self._program_failed or self._prepare_request is not None or self._prepared_ready
+                # The Sender's standalone Off still needs its ordinary line acknowledgement.
+                stop_only = not self._partial and data in (b'M5\n', b'M5\r', b'M5\r\n')
+                if normal and ((self._program_failed and not stop_only)
+                               or self._prepare_request is not None or self._prepared_ready
                                or self._jog_request is not None or self._motion_request is not None):
                     raise serial.SerialException('E-Cut program is preparing, executing or requires reset')
                 if len(normal) > self.MAX_PENDING_BYTES:
@@ -738,6 +742,7 @@ class EcutSenderPort:
                 raise serial.SerialException('E-Cut command line is too long')
             if len(self._controls) + len(controls) > self.MAX_CONTROLS:
                 raise serial.SerialTimeoutException('E-Cut real-time queue is full')
+            rejected_jog = False
             for i, value in enumerate(data):
                 if flags[i]:
                     if value in (0x18, 0x85):
@@ -752,9 +757,10 @@ class EcutSenderPort:
                         code = self._partial_discard_code
                         if code is None and self._partial.strip()[:3].upper() == b'$J=' and self._hold_active():
                             code = 8    # as GRBL: no jog in a hold, and none after Resume
-                        if code == 8 and not (self._lines or self._active):
+                        if code == 8 and not (self._lines or self._active or rejected_jog):
                             self._queued_bytes -= len(self._partial)    # nothing waits before it: reply now
                             self._emit(['error:8'])
+                            rejected_jog = True
                         else:
                             self._lines.append((self._epoch, bytes(self._partial), code))
                         self._partial.clear()
@@ -769,6 +775,8 @@ class EcutSenderPort:
                         self._partial_discard_code = None
                     self._partial.append(value)
                     self._queued_bytes += 1
+            if rejected_jog:
+                self._emit(self._discard_queued_lines(8))
             # after the loop: a reset inside the loop clears the state
             self._utf8_remaining = utf8_remaining
             self._condition.notify_all()
@@ -970,6 +978,9 @@ class EcutSenderPort:
                         epoch, command, guard = value
                         if epoch != self._epoch:
                             continue
+                        if self._program_failed and not command.startswith('M5'):
+                            self._emit(['[MSG:E-Cut spindle request refused: program requires reset]'])
+                            continue
                         if guard is not None:
                             try:
                                 reason = guard()
@@ -1024,6 +1035,8 @@ class EcutSenderPort:
                             # with it the jog off that switch. An E-stop is reported again.
                             self._alarm_announced = self._api.fault_alarm != 10
                             interlock = ['[MSG:E-Cut: %s]' % self._api.fault_reason]
+                        with self._condition:
+                            self._program_failed = False
                         self._held = False
                         self._stop_wait = False
                         # Stop/reset must not replay persisted motion or output commands.

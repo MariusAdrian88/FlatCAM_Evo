@@ -673,6 +673,43 @@ def test_realtime_coolant_interlocks_allow_switching_off():
     assert not api._usb.outputs
 
 
+def test_sender_spindle_off_after_upload_mismatch():
+    import serial
+    from grbl_stream_helpers import make_stream_tool
+
+    api = make_board_api()
+    bits = reporting_outputs(api)
+    api.configure_spindle(SpindleControl.PWM, rpm_max=24000.0)
+    api.config.spindle.pwm_period_counts = 1000
+    api.configure_output('SPINDLE_CW', enabled=True, pin=0)
+    port = EcutSenderPort(api=api, timeout=0.2)
+    tool = make_stream_tool(port)
+    tasks = []
+    tool.app.worker_task.emit.side_effect = tasks.append
+    try:
+        port.readline()
+        wait_for(lambda: not port._startup_pending and not port._active)
+        port.write(b'M3 S6000\n')
+        assert port.readline().strip() == b'ok'
+        assert bits[0] & 1
+        port.prepare_program(['G21'])
+        port.write(b'G91\n')
+        assert port.readline().startswith(b'error:')
+        port.readline()
+        with pytest.raises(serial.SerialException):
+            port.write(b'M5\nG91G0X2\n')
+        tool._spindle_on = True
+        assert tool.on_spindle_button(False)
+        tasks.pop(0)['fcn']()
+        assert not bits[0] & 1
+        port.write(b'M5\n')
+        assert port.readline().strip() == b'ok'
+        with pytest.raises(serial.SerialException):
+            port.write(b'G91G0X2\n')
+    finally:
+        port.close()
+
+
 @pytest.mark.parametrize('path', ['idle', 'stream'])
 def test_queued_spindle_approval_expires_before_board_dispatch_and_fresh_retry(path):
     from grbl_stream_helpers import make_stream_tool

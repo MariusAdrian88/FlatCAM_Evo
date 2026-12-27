@@ -2887,6 +2887,16 @@ def test_pendant_native_resume_rechecks_async_authority(tmp_path, boundary, revo
     assert ended_how(tool) == ('stopped' if revoke else 'finished')
 
 
+def test_profile_start_reads_report_units_before_checking_bed(tmp_path):
+    workflow = test_gcode_sender_workflow.SenderMachineProfileBlockTest()
+    tool, fake = workflow.make_stream(str(tmp_path), False, 'G21 G90 G0 X90')
+    fake.replies['$$'] = ['$13=1', 'ok']
+    fake.replies['$#'][0] = '[G54:10,0,0]'
+    tool.on_start()
+    assert '$$' in fake.commands()
+    assert not workflow.streamed(fake)
+
+
 @pytest.mark.parametrize('changed', [False, True], ids=['unchanged', 'offset-changed-in-the-read'])
 def test_recheck_that_has_to_read_the_report_units_resumes_in_1_press(tmp_path, changed):
     workflow = test_gcode_sender_workflow.SenderMachineProfileBlockTest()

@@ -2518,6 +2518,8 @@ class ToolGCodeSender(CNCjob, AppTool):
         text, status = self.grbl._grbl_transact(op, '$$', timeout=5.0, echo=False)
         value = parse_grbl_setting(text, 13) if status == 'ok' else None
         self.grbl._grbl_report_inches = (value == 1.0) if value in (0.0, 1.0) else None
+        if getattr(op, 'name', None) == 'stream':
+            op.report_units_read = True
         settings = ({number: parse_grbl_setting(text, number) for number in ESTIMATE_SETTINGS}
                     if status == 'ok' else None)
         if status == 'ok':
@@ -3893,6 +3895,8 @@ class ToolGCodeSender(CNCjob, AppTool):
                 return True
             text, status = self.grbl._grbl_transact(op, cmd, timeout=30.0, guard=guard)
             if status != 'ok':
+                if motion and op.__dict__.get('transaction_acknowledged') is False and status != 'error':
+                    self._spindle_unknown = True
                 self.app.inform.emit('[ERROR_NOTCL] %s -> %s' % (
                     cmd, code_text(grbl_reply_error(text), self.grbl._grbl_grblhal) or status))
             return status == 'ok'
@@ -9523,7 +9527,7 @@ class ToolGCodeSender(CNCjob, AppTool):
         first_job_line_written = [False]
         status_request = self.grbl._grbl_realtime_byte(b'?')
 
-        def write(data, guard=None):
+        def write(data, guard=None, manual=False):
             job_line = data not in (b'?', status_request)
             # the request check, the write and the flag are 1 locked section: an invalidation either gets
             # the lock first (no job line is written) or comes after the first job line (the job runs on)
@@ -9566,7 +9570,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 # a short write is a transport failure, never 'stale'
                 if count is not None and count != len(data):
                     return 'port_error'
-                if job_line:
+                if job_line and not manual:
                     first_job_line_written[0] = True
                     # Resume has committed. Its authority is not a lease on the running job.
                     op.__dict__.pop('pendant_resume_guard', None)
@@ -9727,7 +9731,8 @@ class ToolGCodeSender(CNCjob, AppTool):
 
         # 2. A5.4 step 2.2: a levelled job compares the live frame ($$, $G, $#) with the bound frame
         #    here. GRBL runs $# only in Idle, so this step comes before $C.
-        if req is None:
+        expected = op.__dict__.get('live_start')
+        if req is None and expected is None:
             # a plain job reads $13 (the report units of the status reports) before $C
             status = self._grbl_read_report_units(op)
             if status == 'cancelled' or op.cancel.is_set():
@@ -9736,7 +9741,7 @@ class ToolGCodeSender(CNCjob, AppTool):
                 with self.grbl._grbl_op_lock:
                     self.grbl._grbl_abort_stream_locked(op, status)
                 return status
-        else:
+        elif req is not None:
             result = self.grbl._grbl_read_live_frame(op, 'G20' if req.al_ctx.units == 'IN' else 'G21')
             if 'error' in result:
                 return self._grbl_frame_refused(op, result['error'], result.get('cancelled', False))
@@ -9746,7 +9751,6 @@ class ToolGCodeSender(CNCjob, AppTool):
             if restart is not None and req.confirmed_tlo != result.get('tlo'):
                 return self._grbl_frame_refused(op, _("The tool length offset changed. Press Start again."))
         # the arc split and the units question used these modes: they must still be in force
-        expected = op.__dict__.get('live_start')
         if expected is not None:
             start, error = self._read_live_start(op)
             if error is not None:
@@ -9756,6 +9760,11 @@ class ToolGCodeSender(CNCjob, AppTool):
             if not same or any(abs(a - b) > 0.002 for a, b in zip(start.pos, expected.pos)):
                 return self._grbl_frame_refused(op, _(
                     "The modes or the position of the controller changed after the preparation. Press Start again."))
+
+        if native and req is None and self._stream_setup_key is not None and (
+                self.grbl._grbl_report_inches is None or
+                self.grbl._grbl_report_inches != self._stream_setup.report_inches):
+            return self._grbl_frame_refused(op, _("The report units changed. Press Start again."))
 
         # The stream epoch is dirty from the first write: until a confirmed completion or the reset
         # banner, GRBL can hold lines (and their ok replies) of this job.
@@ -9781,7 +9790,6 @@ class ToolGCodeSender(CNCjob, AppTool):
         # old data in the receive buffer is not a reply to the job
         with self.grbl._grbl_op_lock:
             op.require_check = check_mode
-            op.stops_before_stream = self.grbl._grbl_stop_requests
             text, status = self.grbl._grbl_prepare_locked(op, port)
             op.require_check = False
             if status is not None:
@@ -9972,6 +9980,7 @@ class ToolGCodeSender(CNCjob, AppTool):
             on_manual_tool_change=on_tool_change if tool_change_ack else None, tool_command=tool_command,
             on_tool_command_done=tool_command_done,
             spindle_command=lambda: self._pop_stream_spindle(op),
+            write_spindle=lambda data, guard=None: write(data, guard=guard, manual=True),
             step_gate=None if callable(prepare_program) else self._step_gate, on_step_wait=self._on_step_wait,
             host_tool_change=self._m6_policy == 'pause' and not callable(prepare_program),
             error_reset=self.grbl._grbl_grblhal)
@@ -11102,6 +11111,10 @@ class ToolGCodeSender(CNCjob, AppTool):
         port = self.grbl.grbl_ser_port
         if not self.grbl._grbl_connected or port is None:
             return None
+        # Use this reservation's $13 for both profile checks, then verify it again at dispatch.
+        if (getattr(op, 'name', None) == 'stream' and not op.__dict__.get('report_units_read')
+                and not callable(getattr(port, 'prepare_program', None))):
+            self._grbl_read_report_units(op)
         cache = self._live_cache
         fresh = refresh or cache is None or cache[0] is not port
         if fresh:

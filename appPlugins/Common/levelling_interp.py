@@ -1518,6 +1518,24 @@ def _level_cycle(line, info, state, offset_fn, decimals, start, was_known, absol
     return '\n'.join(lines)
 
 
+def _check_vertical_rapid(line, state, offset_fn, start, z_val, z_from, z_to):
+    # A retract may start in the cut. Only a descent needs clearance at this XY.
+    absolute = state.get('abs', True)
+    if absolute is None or not _in_frame(state):
+        state['unsafe_rapid'] = line
+        return
+    retract = z_from is not None and z_to >= z_from if absolute else z_val >= 0
+    if retract:
+        return
+    surface = _map_top(state) if state.get('map_ceiling') is not None else None
+    # With cutter compensation the tool centre can be off the programmed XY.
+    if ({'X', 'Y'} <= state['known'] and state['cutter_comp'] is False
+            and (surface is None or z_to is None or z_to <= surface + 1e-12)):
+        surface = offset_fn(*start[:2]) + max(state['z_zero'], 0.0)
+    if z_to is None or surface is None or not z_to > surface + 1e-12:
+        state['unsafe_rapid'] = line
+
+
 def _level_line(line, state, offset_fn, decimals):
     """
     Apply height-map compensation to 1 line of G-code, modally tracking
@@ -1799,6 +1817,13 @@ def _level_line(line, state, offset_fn, decimals):
             home = 28.0 in non_modal_gs or 30.0 in non_modal_gs
             if home and not moved:
                 moved = ['X', 'Y', 'Z']
+            elif home and moved == ['Z'] and state.get('strict'):
+                # The intermediate leg is a work-coordinate rapid, not a stored position.
+                start = (state['X'], state['Y'], state['Z'])
+                applied = state['applied']
+                z_from = start[2] + applied if start[2] is not None and applied is not None else None
+                z_to = z_val if state.get('abs', True) else (None if z_from is None else z_from + z_val)
+                _check_vertical_rapid(line, state, offset_fn, start, z_val, z_from, z_to)
             # Only a constant, known work Z can prove clearance for both
             # the intermediate and stored legs, or a machine-coordinate move.
             machine_feed = not home and state['G'] == 1
@@ -1961,19 +1986,7 @@ def _level_line(line, state, offset_fn, decimals):
                     or not min(z_to, z_from) > _map_top(state)):
                 state['unsafe_rapid'] = line
         elif z_val is not None:
-            # A vertical retract may start in the cut. Only a descent needs
-            # clearance, at this XY rather than across the entire map.
-            retract = z_from is not None and z_to >= z_from if absolute else z_val >= 0
-            if absolute is None or not _in_frame(state):
-                state['unsafe_rapid'] = line
-            elif not retract:
-                surface = _map_top(state) if ceiling is not None else None
-                # With cutter compensation the tool centre can be off the programmed XY.
-                if (xy_known and state['cutter_comp'] is False
-                        and (surface is None or z_to is None or z_to <= surface + 1e-12)):
-                    surface = offset_fn(*start[:2]) + max(state['z_zero'], 0.0)
-                if z_to is None or surface is None or not z_to > surface + 1e-12:
-                    state['unsafe_rapid'] = line
+            _check_vertical_rapid(line, state, offset_fn, start, z_val, z_from, z_to)
 
     max_cut = state.get('max_cut')
     if (max_cut is not None and is_motion and state['G'] == 1 and xy_known

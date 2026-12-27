@@ -243,7 +243,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                  status_request=b'?', write_control=None, tool_change_ack=False,
                  on_tool_change=None, tool_command=None, on_tool_command_done=None, reply_timeout=5.0,
                  step_gate=None, on_step_wait=None, host_tool_change=False, on_manual_tool_change=None,
-                 spindle_command=None, error_reset=False, cancelled=None, ordered=0):
+                 spindle_command=None, error_reset=False, cancelled=None, ordered=0, write_spindle=None):
     """
     Send `lines` to GRBL with the character-counting protocol: a new line
     is written only while the bytes of the lines in flight (each line + '\\n')
@@ -285,6 +285,7 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
     :param status_request: the byte written to request a status report ('?', or 0x80 on a grblHAL
         that reports RT-).
     :param write_control: callable(data: bytes) -> status, for the real-time bytes; by default `write`.
+    :param write_spindle: like `write`, for manual spindle requests outside the program.
     :param tool_change_ack: True to acknowledge the grblHAL Tool state (a manual M6) with 0xA3.
         No job line is written while the state is Tool: the controller accepts no motion until
         the tool change is completed by a Cycle Start.
@@ -398,7 +399,8 @@ def stream_lines(lines, write, readline, rx_size=GRBL_RX_BUFFER, max_line=GRBL_M
                     return refusals[-1]
 
                 try:
-                    status = write(data, guard=checked) if pending_guard is not None else write(data)
+                    send = write if write_spindle is None else write_spindle
+                    status = send(data, guard=checked) if pending_guard is not None else send(data)
                 except (serial.SerialException, OSError):
                     return result('port_error')
                 if status == 'refused':
@@ -842,7 +844,7 @@ class _GrblOperation:
         # first job line; None: the job sets its modes itself
         self.live_start = None
         self.job_inputs = None
-        # stream: the count of the stop requests before the drain of its first line
+        # stream: the count of stop requests at reservation, before preflight
         self.stops_before_stream = None
         # a hold or jog cancel kept a command or the first job line back
         self.held_write = False
@@ -1252,6 +1254,8 @@ class GrblClient:
                 self.app.inform.emit('[ERROR_NOTCL] %s' % _("The controller has no probe input. Probing is unavailable."))
                 return None
             op = _GrblOperation(name, motion)
+            if name == 'stream':
+                op.stops_before_stream = self._grbl_stop_requests
             op.safety_generation = self._grbl_safety_generation
             op.port = self.grbl_ser_port
             self._grbl_op = op

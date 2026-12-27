@@ -581,7 +581,9 @@ class TestToolPassesTheUnits(unittest.TestCase):
             with self.subTest(move=move):
                 self.assertIsNone(self.level_over_ridge('G1 Z0.8 F50\n' + move))
         self.assertIsNone(self.level_over_ridge('G53 G0 Z0\nG53 G1 Y-50 F100'))
-        for move in ('G53 G0 X-10', 'G53 G1 X-50 F100', 'G28 X10', 'G30 Z0'):
+        for move in ('G28 Z-1', 'G30 Z-1'):
+            self.assertIsNone(self.level_over_ridge(move))
+        for move in ('G53 G0 X-10', 'G53 G1 X-50 F100', 'G28 X10', 'G30 Z0', 'G91 G28 Z0', 'G53 G0 Z-1'):
             with self.subTest(safe=move):
                 self.assertIsNotNone(self.level_over_ridge(move))
         self.assertIsNone(self.level_over_ridge('G28 X10 Z0'))

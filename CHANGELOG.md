@@ -8,6 +8,16 @@ CHANGELOG for FlatCAM Evo
 
 27.12.2026
 
+GCode Sender, machine profiles and levelling:
+- fixed: a Hold during GRBL job preparation or before the first Single Block move keeps the first program line from being sent, even after a manual spindle command
+- fixed: Disconnect stays blocked if GRBL did not acknowledge a spindle start and the spindle state is still unknown
+- fixed: Start reads the GRBL report units before checking the machine profile and refuses the job if the units change before sending
+- fixed: nested comments no longer hide moves from the machine profile check. Known XY paths through forbidden areas are checked even when Z is unknown or a coolant command precedes a probe
+- fixed: levelling checks the intermediate Z rapid of G28 and G30 against the height map
+- fixed: jobs cannot overwrite stored return positions with G28.1 or G30.1 after M2 or M30
+- fixed: after an E-Cut upload failure, Jog Cancel no longer clears the reset requirement. Spindle Off remains available
+- fixed: E-Cut discards moves queued behind a jog refused during Hold and rejects G28 or G30 on the same line as M6
+
 Teardrops:
 - fixed: Apply no longer reports "The source changed" for an unchanged Gerber containing aperture macros (#113)
 

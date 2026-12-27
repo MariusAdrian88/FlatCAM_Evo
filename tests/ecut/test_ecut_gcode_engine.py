@@ -917,8 +917,9 @@ def test_arc_point_checkpoint_propagates_baseexception_without_live_effects():
 
 
 
-@pytest.mark.parametrize('block', ['T1 M6 G2 I.1 F240', 'T1 M6 I.1', 'G4 P2 G3 X.1 Y.1 J.1 F240'])
-def test_arc_block_conflicts_before_motion(block):
+@pytest.mark.parametrize('block', ['T1 M6 G2 I.1 F240', 'T1 M6 I.1', 'G4 P2 G3 X.1 Y.1 J.1 F240',
+                                   'T1 M6 G28', 'T1 M6 G30'])
+def test_block_conflicts_before_motion(block):
     from appPlugins.Common.ecut.ecut_gcode_engine import GcodeError
     engine, api = engine_api()
     with pytest.raises(GcodeError):

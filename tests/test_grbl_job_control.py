@@ -2966,6 +2966,36 @@ class TestUnexpectedReset(unittest.TestCase):
         tool.on_grbl_connect()
         self.assertTrue(fake.is_open)
 
+    def test_hold_during_start_preflight_keeps_the_first_line_back(self):
+        fake = CheckFake()
+        tool = make_stream_tool(fake, source='G21 G90 G0 X12')
+        read = tool._grbl_read_report_units
+
+        def hold(op):
+            status = read(op)
+            tool._on_hold_button()
+            return status
+
+        tool._grbl_read_report_units = hold
+        tool.on_start()
+        self.assertIn('!', fake.commands())
+        self.assertNotIn('G21 G90 G0 X12', fake.commands())
+
+    def test_disconnect_after_unanswered_spindle_start(self):
+        fake = CheckFake()
+        fake.replies['M3'] = []
+        tool = make_stream_tool(fake)
+        transact = tool.grbl._grbl_transact
+
+        def short_wait(op, cmd, **kwargs):
+            return transact(op, cmd, **dict(kwargs, timeout=0.01))
+
+        with patch.object(tool.grbl, '_grbl_transact', short_wait):
+            tool._send_spindle_command('M3', motion=True)
+        self.assertIn('M3', fake.commands())
+        tool.on_grbl_connect()
+        self.assertTrue(fake.is_open)
+
     def test_disconnect_requires_confirmed_spindle_stop_after_job(self):
         for mode, reset in (('M3', False), ('', False), ('M5', False), ('M3', True)):
             with self.subTest(mode=mode, reset=reset):

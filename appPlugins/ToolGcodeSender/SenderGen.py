@@ -336,7 +336,8 @@ def _program_end_error(lines):
         if not ended and 'M' not in line.upper():
             continue
         words = list(_safety_words(line))
-        if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 30)) or
+        # G28.1 and G30.1 overwrite stored return positions even without axis words.
+        if ended and any(k in 'XYZAIJKR' or (k == 'G' and v in (28, 28.1, 30, 30.1)) or
                          (k == 'M' and v in (3, 4, 6, 7, 8, 62, 64))
                          for k, v in words) or (
                 # an analog output (M67/M68): Q is its value
@@ -1101,6 +1102,31 @@ def _check_split_path(prepared, numbered, lines, source_index, numbers):
             existing.add(mapped)
 
 
+def _without_nested_comments(raw):
+    """Remove nested comments the profile parser cannot read, keeping ordinary tool and marker comments."""
+    if raw.count('(') < 2:
+        return raw
+    depth = 0
+    kept = []
+    last = 0
+    for i, char in enumerate(raw):
+        if char == '(':
+            if not depth:
+                start = i
+                nested = False
+            else:
+                nested = True
+            depth += 1
+        elif char == ')' and depth:
+            depth -= 1
+            if not depth and nested:
+                kept.append(raw[last:start])
+                last = i + 1
+        elif char == ';' and not depth:
+            break
+    return ''.join(kept) + raw[last:]
+
+
 def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE), live_start=None):
     """
     The full-file steps of a Start, with no GUI call (a worker): the machine profile computation, the clean, the
@@ -1114,14 +1140,15 @@ def prepare_job(inputs, profile_compute, limits=(GRBL_RX_BUFFER, GRBL_MAX_LINE),
     """
     prepared = _PreparedJob(inputs=inputs)
     source = inputs.source
+    rows = (_without_nested_comments(raw) for raw in source.splitlines())
     if inputs.block_delete:
         # a block-deleted line does not run: the profile must not check it (a blank line keeps the numbers)
-        source = '\n'.join('' if _is_block_deleted(raw) else raw for raw in source.splitlines())
+        source = '\n'.join('' if _is_block_deleted(raw) else raw for raw in rows)
     else:
         # The operator enabled these blocks: the correction must see executable words, not an ambiguous '/'.
         # Mask comments to find the slash without changing fixed-sequence markers or source line numbers.
         source_lines = []
-        for raw in source.splitlines():
+        for raw in rows:
             if _is_block_deleted(raw):
                 masked = _COMMENT_PAREN_RE.sub(lambda match: ' ' * len(match.group()), raw)
                 at = masked.index('/')
